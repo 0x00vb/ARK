@@ -183,8 +183,33 @@ test("a face whose eyes the app keeps hidden is never brought to life", () => {
   const plain = face();
   plain.eyes.forEach((eye) => { eye.shown = false; });
   const { page } = watched({}, plain);
-  assert.equal(page.pending(), 0);
+  page.advance(5000);
+  assert.equal(page.pending(), 0, "it looks a few times, then leaves it be");
   assert.equal(page.doc.count("pointermove"), 0);
+});
+
+test("eyes an app shows after the face was seen still come alive", () => {
+  const late = face();
+  late.eyes.forEach((eye) => { eye.shown = false; });
+  const { page } = watched({}, late);
+  assert.equal(page.doc.count("pointermove"), 0);
+  late.eyes.forEach((eye) => { eye.shown = true; });
+  page.advance(1100);
+  assert.equal(page.doc.count("pointermove"), 1);
+  assert.ok(page.pending() > 0);
+});
+
+test("watching a face twice keeps one life, and leaving view stops every timer", () => {
+  const page = browser();
+  const watch = createFaceEyes(page.env);
+  const f = face();
+  watch(f, ...f.eyes);
+  watch(f, ...f.eyes);
+  page.see(f);
+  const timers = page.pending();
+  assert.equal(timers, 2, "one blink and one glance");
+  page.see(f, false);
+  assert.equal(page.pending(), 0);
 });
 
 test("a face under 24 px only blinks", () => {

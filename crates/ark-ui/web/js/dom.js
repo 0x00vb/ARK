@@ -125,7 +125,8 @@ export function agentFace(name, size, look = "") {
 /// empty `span.face-eye` children, hidden until the app's CSS shows and places them; the face is
 /// marked `data-eyes` so that CSS can swap in a body without painted eyes.
 export function faceEyes(face) {
-  if (face.getAttribute?.("data-eyes") != null) return face;
+  if (!(face instanceof Node)) throw new Error("ark.faceEyes needs an element");
+  if (face.getAttribute("data-eyes") != null) return face;
   const eyes = ["l", "r"].map(side => h("span.face-eye", { "aria-hidden": "true", "data-side": side }));
   face.setAttribute("data-eyes", "");
   for (const eye of eyes) face.append(eye);

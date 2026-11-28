@@ -215,9 +215,8 @@ test("a face has two eyes in its markup, hidden until an app shows them; shown, 
     await page.addStyleTag({ content: ".agent-face { position: relative } .agent-face .face-eye { display: block; position: absolute; top: 40%; width: 10%; height: 20%; background: #000 } .face-eye[data-side=l] { left: 30% } .face-eye[data-side=r] { left: 60% }" });
     const shown = await faces(page);
     assert.deepEqual(shown.map(({ width, height }) => [width, height]), before.map(({ width, height }) => [width, height]), "no layout shift");
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // the style came after the faces were seen: look again
     const box = await page.locator(".agent-face").first().boundingBox();
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(1300); // the style came after the faces were seen: they look again
     await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2);
     await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector(".agent-face .face-eye")).translate) > 1, null, { timeout: 2000 });
     await page.mouse.move(box.x + box.width / 2 - 120, box.y + box.height / 2);
@@ -227,7 +226,6 @@ test("a face has two eyes in its markup, hidden until an app shows them; shown, 
   });
   await fixture(async (page) => {
     await page.addStyleTag({ content: ".agent-face { position: relative } .agent-face .face-eye { display: block; position: absolute; width: 10%; height: 20% }" });
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // the style came after the faces were seen: look again
     const box = await page.locator(".agent-face").first().boundingBox();
     await page.waitForTimeout(100);
     await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2);

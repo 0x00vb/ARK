@@ -19,6 +19,8 @@ const RECT_MAX_AGE = 1000;
 // Each blink and glance repaints. Past this many live faces their timers stretch, so a screen of
 // thirty faces does about as much work a second as six.
 const BUSY_FACES = 6;
+const LOOKS = 3; // times to check again whether the app shows the eyes
+const LOOK_EVERY = 1000;
 
 const between = (random, [lo, hi]) => lo + (hi - lo) * random();
 const tenth = (n) => Math.round(n * 10) / 10;
@@ -46,7 +48,7 @@ export function createFaceEyes(env) {
   const { doc, win } = env;
   const reducedQuery = env.matchMedia("(prefers-reduced-motion: reduce)");
   const fineQuery = env.matchMedia("(hover: hover) and (pointer: fine)");
-  const states = new Map(); // face element -> state
+  const states = new WeakMap(); // face element -> state; a face that leaves the page is not held
   const inView = new Set();
   let running = 0;
   let pointer = null;
@@ -103,7 +105,12 @@ export function createFaceEyes(env) {
   }
 
   function start(state) {
-    if (state.live || !env.shown(state.eyes[0])) return;
+    if (state.live) return;
+    if (!env.shown(state.eyes[0])) {
+      // The app's CSS may arrive after the face: look again a few times, then leave it be.
+      if (state.looks++ < LOOKS) later(state, "wake", LOOK_EVERY, () => start(state));
+      return;
+    }
     state.live = true;
     running++;
     if (running === 1) listen(true);
@@ -112,11 +119,12 @@ export function createFaceEyes(env) {
   }
 
   function stop(state) {
+    for (const name of Object.keys(state.timers)) env.clearTimeout(state.timers[name]);
+    state.timers = {};
+    state.looks = 0;
     if (!state.live) return;
     state.live = false;
     running--;
-    for (const name of Object.keys(state.timers)) env.clearTimeout(state.timers[name]);
-    state.timers = {};
     state.near = false;
     setClosed(state, false);
     setGaze(state, 0, 0);
@@ -208,13 +216,13 @@ export function createFaceEyes(env) {
       } else {
         inView.delete(state);
         stop(state);
-        if (!entry.target.isConnected) states.delete(entry.target);
       }
     }
   });
 
   return function watch(face, ...eyes) {
-    states.set(face, { face, eyes, rect: null, size: 0, gaze: { x: 0, y: 0 }, near: false, live: false, timers: {} });
+    if (states.has(face)) return;
+    states.set(face, { face, eyes, rect: null, size: 0, gaze: { x: 0, y: 0 }, near: false, live: false, looks: 0, timers: {} });
     observer.observe(face);
   };
 }

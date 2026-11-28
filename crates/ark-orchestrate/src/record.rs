@@ -318,6 +318,10 @@ pub struct TaskRecord {
     pub owner: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff_key: Option<String>,
+    /// The computer whose agent does this work (ADR 0140): this task only stands for it and
+    /// never runs here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elsewhere: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submission: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -531,6 +535,7 @@ impl TaskRecord {
             project,
             owner,
             handoff_key: None,
+            elsewhere: None,
             submission: None,
             run: None,
             execution_scope: None,

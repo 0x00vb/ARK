@@ -119,7 +119,7 @@ impl Drop for Links {
 
 /// The calls a runtime makes on a computer that joined it about that joining (ADR 0138):
 /// signing itself out there when the person removes the computer.
-pub const HUB_CALLS: &[&str] = &["hub_leave", "hub_agents"];
+pub const HUB_CALLS: &[&str] = &["hub_leave", "hub_agents", "hub_reached_done"];
 
 /// Whether `path` is one of the reads a runtime makes on a joined computer's `client/v1` for
 /// a client of its own (ADR 0139): an agent's conversations, or one chat. Nothing else.

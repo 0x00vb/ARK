@@ -36,6 +36,8 @@ pub const VERSION: &str = "1";
 pub const PATH: &str = "/hub/v1/dial";
 /// Where a computer trades its code.
 pub const JOIN_PATH: &str = "/hub/v1/join";
+/// Where a computer's agent reaches the person's agents on other computers (ADR 0140).
+pub const REACH_PATH: &str = "/hub/v1/reach";
 
 const OPEN: u8 = 1;
 const DATA: u8 = 2;
@@ -697,6 +699,92 @@ pub(crate) async fn member(
         }
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(60));
+    }
+}
+
+/// The person's agents on their other computers, through the runtime this computer joined
+/// (ADR 0140). Without a membership there are none.
+pub(crate) struct HubOthers {
+    pub(crate) store: PathBuf,
+}
+
+impl HubOthers {
+    async fn reach(&self, body: serde_json::Value) -> Result<serde_json::Value, String> {
+        let m = membership(&self.store)
+            .filter(|m| !m.removed)
+            .ok_or("this computer has not joined a runtime")?;
+        let res = reqwest::Client::new()
+            .post(format!("{}{REACH_PATH}", m.url))
+            .bearer_auth(&m.credential)
+            .json(&body)
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+            .map_err(|_| format!("{} is not answering", m.url))?;
+        let ok = res.status().is_success();
+        let v: serde_json::Value = res.json().await.unwrap_or_default();
+        match ok {
+            true => Ok(v),
+            false => Err(v["error"]
+                .as_str()
+                .unwrap_or("the runtime this computer joined refused it")
+                .to_string()),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl ark_interact::ark_orchestrate::others::OtherAgents for HubOthers {
+    async fn listed(
+        &self,
+        project: &str,
+        from: &str,
+        task: &str,
+    ) -> Vec<ark_interact::ark_orchestrate::others::OtherAgent> {
+        if membership(&self.store).is_none_or(|m| m.removed) {
+            return Vec::new();
+        }
+        let body =
+            serde_json::json!({ "op": "list", "project": project, "from": from, "task": task });
+        let Ok(v) = self.reach(body).await else {
+            return Vec::new();
+        };
+        v["agents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| {
+                Some(ark_interact::ark_orchestrate::others::OtherAgent {
+                    name: a["name"].as_str()?.to_string(),
+                    title: a["title"].as_str().unwrap_or("").to_string(),
+                    place: a["place"].as_str()?.to_string(),
+                })
+            })
+            .collect()
+    }
+
+    async fn start(&self, h: ark_interact::ark_orchestrate::others::Handoff) -> Result<(), String> {
+        self.reach(serde_json::json!({
+            "op": "start", "project": h.project, "stand_in": h.stand_in, "from": h.from,
+            "task": h.task, "to": h.to.name, "place": h.to.place,
+            "objective": h.objective, "context": h.context,
+        }))
+        .await
+        .map(|_| ())
+    }
+
+    async fn message(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        to: &ark_interact::ark_orchestrate::others::OtherAgent,
+        _: &str,
+    ) -> Result<(), String> {
+        Err(format!(
+            "{} is on {}: to give it work, call agents.start",
+            to.name, to.place
+        ))
     }
 }
 

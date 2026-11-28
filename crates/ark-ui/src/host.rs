@@ -2196,6 +2196,14 @@ impl Host {
         let _ = self.computers.set(c);
     }
 
+    /// This runtime's agents reach the person's agents on other computers through the runtime
+    /// it joined, when it joined one (ADR 0140).
+    pub(crate) fn use_others(&self, store: &std::path::Path) {
+        self.orchs.set_others(Arc::new(crate::dial::HubOthers {
+            store: store.to_path_buf(),
+        }));
+    }
+
     /// The person's computers, when the app offers them.
     pub(crate) fn computers_handle(&self) -> Option<Arc<crate::computers::Computers>> {
         self.computers.get().cloned()
@@ -2221,6 +2229,20 @@ impl Host {
             .values()
             .map(|(shown, _)| shown.clone())
             .collect();
+        // What waits on the computers that joined this runtime (ADR 0140): a request that
+        // ended there, a question an agent there asks. A phone paired here is told, as for
+        // this runtime's own. Computers linked over SSH or by address keep their own devices.
+        let joined = self
+            .computers_handle()
+            .map(|c| c.dial_names())
+            .unwrap_or_default();
+        out.extend(
+            self.links
+                .items()
+                .iter()
+                .filter(|i| i.runtime.as_ref().is_some_and(|r| joined.contains(r)))
+                .map(ark_interact::attention::notice),
+        );
         for shown in local.iter().chain(self.held_questions().iter()) {
             // An agent's question is the list's (its task keeps it).
             if !shown["request"]["agent"].is_null() {
@@ -4817,6 +4839,8 @@ impl Host {
             }
             // The runtime this one joined asks for its agents (ADR 0139).
             "hub_agents" => self.hub_agents(&s("origin")).await,
+            // Work this computer's agent handed to another computer ended there (ADR 0140).
+            "hub_reached_done" => self.hub_reached_done(&params).await,
             "computer_hosts" => match self.computers.get() {
                 Some(c) => Ok(json!(c.hosts().await)),
                 None => Ok(json!([])),
@@ -4997,7 +5021,8 @@ impl Host {
             }
             // This runtime's items and the linked runtimes' (ADR 0043 step 4), with what is wrong
             // with a link, if anything. `attention` stays this runtime's own: a runtime that
-            // links this one reads it, and its devices hear only of its own items.
+            // links this one reads it, and its devices hear only of its own items and those of
+            // the computers that joined it (ADR 0140).
             "attention_all" => {
                 let links = self.links();
                 Ok(json!({

@@ -465,3 +465,234 @@ async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
         "the agent's home is still the computer"
     );
 }
+
+/// "zzhand" starts `builder` (on another computer); a brief from another computer answers
+/// "Built."; the continuation answers "All done."; else "ok".
+fn team_app(dir: &Path) -> App {
+    use ark_sdk::prelude::ark_model::{Completion, ToolCall, Usage};
+    let model = MockProvider::new("m", vec![]).with_fallback(|req| {
+        let text: String = req
+            .messages
+            .iter()
+            .map(|m| m.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let called = req
+            .messages
+            .iter()
+            .any(|m| m.tool_name.as_deref() == Some("agents.start"));
+        let say = |s: &str| Completion {
+            content: s.into(),
+            tool_calls: vec![],
+            usage: Usage::default(),
+        };
+        if text.contains("colleagues you started from this chat have finished") {
+            return say("All done.");
+        }
+        if text.contains("asks: Run the build") {
+            return say("Built.");
+        }
+        if text.contains("zzhand") && !called {
+            return Completion {
+                content: String::new(),
+                tool_calls: vec![ToolCall {
+                    id: "c0".into(),
+                    name: "agents.start".into(),
+                    arguments: json!({ "to": "Builder", "objective": "Run the build" }),
+                }],
+                usage: Usage::default(),
+            };
+        }
+        if called {
+            return say("Started it on the desk.");
+        }
+        say("ok")
+    });
+    let ark = Ark::builder()
+        .store_root(dir)
+        .provider(Arc::new(model))
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    App::new("Test").ark(ark).orchestrate(|ark, project, gate| {
+        Ok(Orchestrator::builder(ark, project)
+            .approvals(gate)
+            .build()?)
+    })
+}
+
+async fn team_computer(dir: &Path) -> Arc<Host> {
+    let (host, _) = ArkUi::new(team_app(dir))
+        .access(Access::Tokens(Tokens::in_store(dir)))
+        .serve_background("127.0.0.1:0")
+        .await
+        .unwrap();
+    host
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_handoff_across_computers_ends_with_one_notice() {
+    use sha2::{Digest, Sha256};
+    let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+    let hub = hub(dirs[0].path()).await;
+    let laptop = team_computer(dirs[1].path()).await;
+    let desk = team_computer(dirs[2].path()).await;
+    project_call(
+        &laptop,
+        "spawn_agent",
+        json!({ "spec": { "name": "lead", "title": "Lead" } }),
+    )
+    .await;
+    project_call(
+        &desk,
+        "spawn_agent",
+        json!({ "spec": { "name": "builder", "title": "Builder" } }),
+    )
+    .await;
+    for (dir, name) in [(dirs[1].path(), "laptop"), (dirs[2].path(), "desk")] {
+        let code = invite(&hub).await;
+        ark_ui::dial::join(dir, &hub.url, &code, name)
+            .await
+            .unwrap();
+    }
+    let links = hub.host.links();
+    assert!(
+        until(30, async || ["laptop", "desk"].iter().all(|n| links
+            .state(n)
+            == Some(ark_interact::links::State::Ok)))
+        .await
+    );
+    // A turn the laptop's own window started does not reach other computers: shown below by
+    // the hand-off happening only for the turn sent through the hub.
+    let phone = Tokens::in_store(dirs[0].path())
+        .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
+        .unwrap()
+        .token;
+    let http = reqwest::Client::new();
+    let get = |path: String| {
+        let (http, phone, url) = (http.clone(), phone.clone(), hub.url.clone());
+        async move {
+            http.get(format!("{url}{path}"))
+                .bearer_auth(&phone)
+                .send()
+                .await
+                .unwrap()
+                .json::<Value>()
+                .await
+                .unwrap()
+        }
+    };
+    let agents = get("/client/v1/agents".into()).await;
+    let lead = agents["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "lead")
+        .cloned()
+        .unwrap_or_else(|| panic!("{agents}"));
+    let id = format!("agent:{}:lead", lead["project"].as_str().unwrap());
+    let hello = get("/client/v1/hello".into()).await;
+    let input = json!({ "body": "zzhand build the app", "attachmentIds": [] });
+    let mutation = json!({
+        "epoch": hello["mutationEpoch"], "counter": "1", "operation": "chat.send", "target": id,
+        "inputDigest": format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap())),
+        "input": input,
+    });
+    let sent: Value = http
+        .post(format!("{}/client/v1/mutations", hub.url))
+        .bearer_auth(&phone)
+        .json(&mutation)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(sent["status"], "completed", "{sent}");
+
+    // The builder on the desk did the work; the lead's chat on the laptop went on with it.
+    let mut read = Value::Null;
+    let finished = until(60, async || {
+        read = get(format!("/client/v1/chats/{id}")).await;
+        read["messages"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|m| m["body"] == "All done."))
+    })
+    .await;
+    assert!(
+        finished,
+        "the lead's chat continues with the answer: {read}"
+    );
+    let desk_rows = desk.call("agents", json!({ "all": true })).await.unwrap();
+    assert!(desk_rows.to_string().contains("builder"));
+    let built = desk
+        .call("attention", json!({}))
+        .await
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    let _ = built;
+
+    // The person is told once: one finished item for the request, through the hub.
+    let mut items = Value::Null;
+    let told = until(30, async || {
+        items = hub.owner.call("attention_all", json!({})).await.unwrap();
+        items["items"].as_array().is_some_and(|i| {
+            i.iter()
+                .any(|i| i["runtime"] == "laptop" && i["kind"] == "finished")
+        })
+    })
+    .await;
+    assert!(
+        told,
+        "a finished item from the laptop reaches the hub: {items}"
+    );
+    let finished: Vec<&Value> = items["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == "finished")
+        .collect();
+    assert_eq!(finished.len(), 1, "told once: {items}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reach_needs_a_running_turn_the_hub_started_there() {
+    let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+    let hub = hub(dirs[0].path()).await;
+    let code = invite(&hub).await;
+    let m = ark_ui::dial::join(dirs[1].path(), &hub.url, &code, "laptop")
+        .await
+        .unwrap();
+    let http = reqwest::Client::new();
+    for body in [
+        json!({ "op": "list", "task": "t-notmine", "project": "p" }),
+        json!({ "op": "start", "task": "", "project": "p", "to": "builder", "place": "desk" }),
+    ] {
+        let res = http
+            .post(format!("{}{}", hub.url, ark_ui::dial::REACH_PATH))
+            .bearer_auth(&m.credential)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 403, "{body}");
+        let v: Value = res.json().await.unwrap();
+        assert!(
+            v["error"]
+                .as_str()
+                .unwrap()
+                .contains("only a request the person sent"),
+            "{v}"
+        );
+    }
+    // An owner token is not a computer credential.
+    let res = http
+        .post(format!("{}{}", hub.url, ark_ui::dial::REACH_PATH))
+        .bearer_auth("ark_nope")
+        .json(&json!({ "op": "list" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 401);
+}

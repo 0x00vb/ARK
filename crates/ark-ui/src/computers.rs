@@ -233,6 +233,14 @@ impl Computers {
             .collect()
     }
 
+    /// The name here of the computer `id` that dials in.
+    pub(crate) fn dial_name(&self, id: &str) -> Option<String> {
+        self.records()
+            .into_iter()
+            .find(|r| r.dial.as_deref() == Some(id))
+            .map(|r| r.name)
+    }
+
     /// Whether the computer `id` is one kept here (it may dial).
     pub(crate) fn dials(&self, id: &str) -> bool {
         self.records().iter().any(|r| r.dial.as_deref() == Some(id))

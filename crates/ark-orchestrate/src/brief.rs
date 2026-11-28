@@ -191,6 +191,7 @@ mod tests {
     fn task(id: &str, owner: &str) -> TaskRecord {
         TaskRecord {
             handoff_key: None,
+            elsewhere: None,
             submission: None,
             run: None,
             execution_scope: None,

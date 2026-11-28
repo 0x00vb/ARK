@@ -18,7 +18,6 @@ use crate::resource::{
 use ark_interact::ark_orchestrate::{AgentRecord, AgentState};
 use ark_interact::held::HeldChat;
 use ark_interact::links::State;
-use sha2::Digest as _;
 
 /// The chat of a project here that anchors the runtime this one joined: by project id.
 const HUB_ANCHOR: &str = "hub_anchor";
@@ -324,17 +323,22 @@ impl Host {
         if let Some(thread) = thread {
             task["thread"] = json!(thread);
         }
-        self.mirror_op(
-            chat,
-            ResourceOperationKind::SubmitTask,
-            // The mutation's id, shortened to the bound a request id has there.
-            json!({
-                "agent": placed.record.name,
-                "request_id": format!("{:x}", sha2::Sha256::digest(request.as_bytes())),
-                "task": task,
-            }),
-        )
-        .await
+        let v = self
+            .mirror_op(
+                chat,
+                ResourceOperationKind::SubmitTask,
+                // The mutation's id, shortened to the bound a request id has there.
+                json!({
+                    "agent": placed.record.name,
+                    "request_id": format!("{:x}", sha2::Sha256::digest(request.as_bytes())),
+                    "task": task,
+                }),
+            )
+            .await?;
+        if let Some(task) = v["task"].as_str() {
+            self.remember_turn(&chat.place, task);
+        }
+        Ok(v)
     }
 
     /// A new conversation with a mirrored agent, on its computer: its id there.
@@ -360,5 +364,242 @@ impl Host {
             (placed.project.clone(), placed.record.name.clone()),
         );
         Ok(id)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Across computers (ADR 0140).
+
+/// A person's turn this runtime started on a computer: `<place>:<task>`.
+const HUB_TURN: &str = "hub_turn";
+/// Work one computer's agent handed to another's: `<place>:<stand-in task>`.
+const HUB_HANDOFF: &str = "hub_handoff";
+/// How often a hand-off's work there is read.
+const WATCH: std::time::Duration = std::time::Duration::from_secs(3);
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct Handed {
+    from_place: String,
+    from_project: String,
+    stand_in: String,
+    to_place: String,
+    to_session: String,
+    remote_task: String,
+    #[serde(default)]
+    done: bool,
+}
+
+impl Host {
+    /// Keep that the person started `task` on `place` through this runtime: only such a turn
+    /// may reach the person's agents on other computers.
+    pub(super) fn remember_turn(&self, place: &str, task: &str) {
+        let key = format!("{place}:{task}");
+        let _ = self.engine.store.put_record(
+            HUB_TURN,
+            &key,
+            place,
+            &json!({ "place": place, "task": task }),
+        );
+    }
+
+    /// What the computer `place` asks for one of its agents' turns (`POST /hub/v1/reach`).
+    /// The turn must be the person's, started here, and still running there.
+    pub(crate) async fn hub_reach(
+        self: &Arc<Self>,
+        place: &str,
+        body: &Value,
+    ) -> Result<Value, String> {
+        let s = |k: &str| body[k].as_str().unwrap_or("").to_string();
+        let (task, project) = (s("task"), s("project"));
+        let started_here = self
+            .engine
+            .store
+            .get_record(HUB_TURN, &format!("{place}:{task}"))
+            .ok()
+            .flatten()
+            .is_some();
+        if task.is_empty() || !started_here {
+            return Err(
+                "only a request the person sent through this runtime reaches other computers"
+                    .into(),
+            );
+        }
+        let Some(chat) = ark_interact::held::list(&self.engine, None)
+            .into_iter()
+            .find(|c| c.mirror && c.place == place && c.remote_project == project)
+        else {
+            return Err("that project is not kept here".into());
+        };
+        let state = self
+            .mirror_op(&chat, ResourceOperationKind::Task, json!({ "task": task }))
+            .await
+            .map_err(|e| e.to_string())?;
+        if matches!(
+            state["task"]["state"].as_str(),
+            Some("done" | "failed" | "cancelled") | None
+        ) {
+            return Err("the request that asked for it has ended".into());
+        }
+        let elsewhere: Vec<Placed> = self
+            .placed_all()
+            .into_iter()
+            .filter(|p| p.mirror && p.place != place && p.record.state != AgentState::Terminated)
+            .collect();
+        match s("op").as_str() {
+            "list" => Ok(json!({
+                "agents": elsewhere.iter().map(|p| json!({
+                    "name": p.record.name, "title": p.record.spec.title, "place": p.place,
+                })).collect::<Vec<_>>(),
+            })),
+            "start" => {
+                let key = format!("{place}:{}", s("stand_in"));
+                if let Ok(Some(v)) = self.engine.store.get_record(HUB_HANDOFF, &key) {
+                    return Ok(json!({ "task": v["remote_task"] }));
+                }
+                let Some(target) = elsewhere
+                    .iter()
+                    .find(|p| p.place == s("place") && p.record.name == s("to"))
+                else {
+                    return Err(format!("there is no agent `{}` on {}", s("to"), s("place")));
+                };
+                let Some(target_chat) = self.held_chat(&target.session) else {
+                    return Err(format!("{} is not kept here", s("place")));
+                };
+                let mut task_spec = json!({
+                    "objective": format!("{} (on {place}) asks: {}", s("from"), s("objective")),
+                });
+                if !s("context").is_empty() {
+                    task_spec["context"] = json!(s("context"));
+                }
+                let request = format!("{:x}", sha2::Sha256::digest(key.as_bytes()));
+                let v = self
+                    .mirror_op(
+                        &target_chat,
+                        ResourceOperationKind::SubmitTask,
+                        json!({ "agent": target.record.name, "request_id": request, "task": task_spec }),
+                    )
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let remote = v["task"]
+                    .as_str()
+                    .or_else(|| v["task"]["id"].as_str())
+                    .ok_or("the other computer did not start it")?
+                    .to_string();
+                let handed = Handed {
+                    from_place: place.to_string(),
+                    from_project: project,
+                    stand_in: s("stand_in"),
+                    to_place: target.place.clone(),
+                    to_session: target.session.clone(),
+                    remote_task: remote.clone(),
+                    done: false,
+                };
+                let _ = self.engine.store.put_record(
+                    HUB_HANDOFF,
+                    &key,
+                    place,
+                    &serde_json::to_value(&handed).unwrap_or_default(),
+                );
+                self.watch_handoff(key, handed);
+                Ok(json!({ "task": remote }))
+            }
+            _ => Err("not something a computer asks".into()),
+        }
+    }
+
+    /// Follow a hand-off's work on its computer until it ends, then give its answer to the
+    /// computer that handed it on. Both may be away meanwhile: it waits for them.
+    fn watch_handoff(self: &Arc<Self>, key: String, handed: Handed) {
+        let me = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let answer = loop {
+                tokio::time::sleep(WATCH).await;
+                let Some(host) = me.upgrade() else { return };
+                let Some(chat) = host.held_chat(&handed.to_session) else {
+                    break Err(format!("{} was removed", handed.to_place));
+                };
+                let Ok(v) = host
+                    .mirror_op(
+                        &chat,
+                        ResourceOperationKind::Task,
+                        json!({ "task": handed.remote_task }),
+                    )
+                    .await
+                else {
+                    continue;
+                };
+                let t = &v["task"];
+                match t["state"].as_str() {
+                    Some("done") => break Ok(t["result"].as_str().unwrap_or("").to_string()),
+                    Some("failed") => {
+                        break Err(t["error"].as_str().unwrap_or("it failed").to_string())
+                    }
+                    Some("cancelled") => break Err("it was stopped before it finished".to_string()),
+                    _ => {}
+                }
+            };
+            let (ok, text) = match answer {
+                Ok(text) => (true, text),
+                Err(error) => (false, error),
+            };
+            loop {
+                let Some(host) = me.upgrade() else { return };
+                let sent = host
+                    .links
+                    .hub(
+                        &handed.from_place,
+                        "hub_reached_done",
+                        json!({ "project": handed.from_project, "task": handed.stand_in, "ok": ok, "answer": text }),
+                    )
+                    .await;
+                if sent.is_ok() {
+                    let mut done = handed.clone();
+                    done.done = true;
+                    let _ = host.engine.store.put_record(
+                        HUB_HANDOFF,
+                        &key,
+                        &handed.from_place,
+                        &serde_json::to_value(&done).unwrap_or_default(),
+                    );
+                    return;
+                }
+                drop(host);
+                tokio::time::sleep(WATCH).await;
+            }
+        });
+    }
+
+    /// Follow again the hand-offs a stopped process left open.
+    pub(crate) fn resume_handoffs(self: &Arc<Self>) {
+        let open: Vec<(String, Handed)> = self
+            .engine
+            .store
+            .list_records(HUB_HANDOFF, None)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|v| serde_json::from_value::<Handed>(v).ok())
+            .filter(|h| !h.done)
+            .map(|h| (format!("{}:{}", h.from_place, h.stand_in), h))
+            .collect();
+        for (key, h) in open {
+            self.watch_handoff(key, h);
+        }
+    }
+
+    /// `hub_reached_done` on a computer: the runtime it joined says work its agent handed on
+    /// ended there.
+    pub(super) async fn hub_reached_done(&self, params: &Value) -> anyhow::Result<Value> {
+        let project = params["project"].as_str().unwrap_or("");
+        let task = params["task"].as_str().unwrap_or("");
+        let o = self
+            .siblings
+            .project_orchestrator(&ProjectId(project.to_string()))?;
+        let text = params["answer"].as_str().unwrap_or("").to_string();
+        let answer = match params["ok"].as_bool() {
+            Some(true) => Ok(text),
+            _ => Err(text),
+        };
+        let ended = o.finish_elsewhere(task, answer).await;
+        Ok(json!({ "ended": ended }))
     }
 }

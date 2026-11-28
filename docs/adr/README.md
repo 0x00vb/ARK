@@ -184,3 +184,4 @@ Local integration decisions:
 - [0137-a-message-to-an-idle-agent-says-how-to-start-it](0137-a-message-to-an-idle-agent-says-how-to-start-it.md)
 - [0138-a-computer-joins-a-runtime-by-dialing-out](0138-a-computer-joins-a-runtime-by-dialing-out.md)
 - [0139-a-runtime-shows-the-agents-of-the-computers-that-joined-it](0139-a-runtime-shows-the-agents-of-the-computers-that-joined-it.md)
+- [0140-an-agent-hands-work-to-an-agent-on-another-computer](0140-an-agent-hands-work-to-an-agent-on-another-computer.md)

@@ -331,6 +331,11 @@ async fn serve_with(
                 // Computers may dial in, and this runtime dials the one it joined (ADR 0138).
                 if let Some(c) = host.computers_handle() {
                     c.use_tokens(tokens.clone());
+                    host.resume_handoffs();
+                }
+                // Its agents reach the person's agents on other computers (ADR 0140).
+                if let Some(store) = tokens.path().parent() {
+                    host.use_others(store);
                 }
             }
             (served, Check::Tokens(tokens))
@@ -975,6 +980,46 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 answer.to_string().as_bytes(),
             )
             .await
+        }
+        ("POST", crate::dial::REACH_PATH) if surface == ListenerSurface::Full => {
+            let (Check::Tokens(tokens), Some(computers)) = (check, host.computers_handle()) else {
+                return respond(&mut sock, "404 Not Found", "text/plain", b"not found").await;
+            };
+            let place = match tokens.check_computer(req.bearer_token()) {
+                crate::access::ComputerCheck::Live(id) => computers.dial_name(&id),
+                _ => None,
+            };
+            let Some(place) = place else {
+                return respond(
+                    &mut sock,
+                    "401 Unauthorized",
+                    "application/json",
+                    br#"{"error":"unknown"}"#,
+                )
+                .await;
+            };
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            match host.hub_reach(&place, &body).await {
+                Ok(v) => {
+                    respond(
+                        &mut sock,
+                        "200 OK",
+                        "application/json",
+                        v.to_string().as_bytes(),
+                    )
+                    .await
+                }
+                Err(words) => {
+                    let v = json!({ "error": words });
+                    respond(
+                        &mut sock,
+                        "403 Forbidden",
+                        "application/json",
+                        v.to_string().as_bytes(),
+                    )
+                    .await
+                }
+            }
         }
         ("GET", crate::dial::PATH) if surface == ListenerSurface::Full => {
             let (Check::Tokens(tokens), Some(computers)) = (check, host.computers_handle()) else {

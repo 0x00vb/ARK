@@ -2135,6 +2135,7 @@ impl Host {
             mode: None,
             images: Value::Null,
             request: Some(record_id.to_string()),
+            queue: true,
         };
         match self.send_message(conv.clone(), message).await {
             Ok(send::Sent::Started) => {}
@@ -2180,6 +2181,7 @@ impl Host {
             mode: None,
             images: Value::Null,
             request: Some(record_id.to_string()),
+            queue: true,
         };
         let session = conv.session();
         if self.send_message(conv, message).await.is_err() {

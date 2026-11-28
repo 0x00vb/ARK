@@ -30,6 +30,9 @@ pub(crate) struct Message {
     pub images: Value,
     /// A client's own id for this message: a retry of it is queued once.
     pub request: Option<String>,
+    /// False: a client that follows its turn live (the terminal) is refused while the chat is
+    /// busy, as before, instead of queued.
+    pub queue: bool,
 }
 
 impl Message {
@@ -48,6 +51,7 @@ impl Message {
             mode,
             images: params["images"].clone(),
             request: None,
+            queue: params["queue"].as_bool().unwrap_or(true),
         })
     }
 
@@ -77,6 +81,7 @@ impl Message {
             mode,
             images: Value::Null,
             request: item["request"].as_str().map(str::to_string),
+            queue: true,
         }
     }
 }
@@ -108,6 +113,7 @@ impl Host {
         anyhow::ensure!(!m.text.trim().is_empty(), "nothing to send");
         let session = conv.session();
         if conv.is_running() || !self.queue_items(&session)?.is_empty() {
+            anyhow::ensure!(m.queue, "the agent is already working");
             self.queue_message(&session, &m)?;
             // Messages waited for a turn that has ended: the oldest starts now.
             if !conv.is_running() {

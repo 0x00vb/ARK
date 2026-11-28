@@ -196,7 +196,10 @@ impl Follow {
             return finished(&json!({ "ok": true, "cancelled": true, "answer": "", "steps": 0 }));
         } else if let Err(e) = self
             .client
-            .call("send", json!({ "text": self.input, "ask": self.ask }))
+            .call(
+                "send",
+                json!({ "text": self.input, "ask": self.ask, "queue": false }),
+            )
             .await
         {
             return Ended::failed(e, RETRY);

@@ -43,7 +43,7 @@ Agents work together on the board, tell the person once, and keep what the perso
 ### Breaking
 
 - `ark_model::ModelOption` has a new field `chat`; struct literals add it (the catalog sets it).
-- `send` and `chat_send` are one method. `send` takes an optional `session`; `chat_send` is an alias that requires it. While a turn runs, both answer `{queued: true}` instead of failing with "the agent is already working"; a client that queued on its own may send as soon as the person does. Pictures are still refused while a turn runs.
+- `send` and `chat_send` are one method. `send` takes an optional `session`; `chat_send` is an alias that requires it. While a turn runs, both answer `{queued: true}` instead of failing with "the agent is already working"; a client that follows its own turn live sends `queue: false` and is still refused (the terminal's remote client does). Pictures are still refused while a turn runs.
 - With no `ARK_PROVIDER`, `ark_model::from_env()`, `from_env_arc()` and `ModelRouter::from_env()` return `ark_model::NoModel` instead of Ollama with `qwen3:4b-instruct`. Set `ARK_PROVIDER=ollama` (and `ARK_MODEL`) to keep Ollama. A tier's `ARK_MODEL_FAST` or `ARK_MODEL_STRONG` alone, or a bare model in `model_spec`, no longer means Ollama: name the provider. `ProviderError` has a new variant `NoModel`; `Provider::chosen()` and `ModelRouter::chosen()` are new.
 - `ark_bench::Verdict` has a new field `scores` (struct literals add it; `Verdict::pass`/`fail` set it).
 

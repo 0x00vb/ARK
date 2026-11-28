@@ -591,19 +591,17 @@ async fn a_model_picked_in_one_client_is_the_one_an_agent_runs_on_after_a_restar
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let agents = host.call("agents", json!({})).await.unwrap();
-    let cfo = agents
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|a| a["name"] == "cfo")
-        .unwrap();
+    // The run ended (no Ollama here, so it failed reaching the model) on the person's pick.
     assert!(
-        cfo["model"]
+        ran["state"] != "queued" && ran["state"] != "running",
+        "the run ended: {ran}"
+    );
+    assert!(
+        ran["model"]
             .as_str()
             .unwrap_or_default()
             .contains("picked:1b"),
-        "the agent runs on the person's pick: {cfo} {ran}"
+        "the run used the person's pick: {ran}"
     );
 }
 

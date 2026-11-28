@@ -827,6 +827,8 @@ pub struct Host {
     pub(crate) dial_state: Arc<Mutex<crate::dial::DialState>>,
     /// Conversations of mirrored agents a client was shown: id -> (project here, agent).
     mirror_threads: Mutex<HashMap<String, (String, String)>>,
+    /// When the agents of joined computers were last read (ADR 0139).
+    adopted: tokio::sync::Mutex<Option<std::time::Instant>>,
     /// What this runtime knows of held chats while they run.
     held_live: Mutex<HashMap<String, held::HeldLive>>,
     /// One follower of events per place that holds chats here, and whether it is following.
@@ -1332,6 +1334,7 @@ impl Host {
             computers: Default::default(),
             dial_state: Arc::new(Mutex::new(crate::dial::DialState::None)),
             mirror_threads: Mutex::new(HashMap::new()),
+            adopted: tokio::sync::Mutex::new(None),
             feed: Feed::new(),
             approvals: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
@@ -2202,6 +2205,12 @@ impl Host {
         self.orchs.set_others(Arc::new(crate::dial::HubOthers {
             store: store.to_path_buf(),
         }));
+    }
+
+    /// Where this runtime keeps its store.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn store_root(&self) -> std::path::PathBuf {
+        self.engine.store.root().to_path_buf()
     }
 
     /// The person's computers, when the app offers them.

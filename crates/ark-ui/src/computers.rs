@@ -94,6 +94,8 @@ pub(crate) struct Computers {
     terminals: Mutex<HashMap<String, Vec<String>>>,
     /// This runtime's saved tokens, once it serves with them: computers can dial in then.
     tokens: std::sync::OnceLock<crate::access::Tokens>,
+    /// One join at a time: a name is checked and kept together.
+    joining: Mutex<()>,
     /// The line a person runs on a computer to join, from the app.
     join_command: std::sync::OnceLock<String>,
     /// The dial carried for each computer id: a new dial ends the one before.
@@ -142,6 +144,7 @@ impl Computers {
             terminals: Mutex::new(HashMap::new()),
             tokens: std::sync::OnceLock::new(),
             join_command: std::sync::OnceLock::new(),
+            joining: Mutex::new(()),
             dials: Mutex::new(HashMap::new()),
         })
     }
@@ -185,6 +188,7 @@ impl Computers {
     /// token it gave for this runtime, and link it. Its name here.
     pub(crate) fn joined(&self, id: &str, name: &str, token: &str) -> anyhow::Result<String> {
         anyhow::ensure!(!token.is_empty(), "the computer sent no token");
+        let _one = self.joining.lock().unwrap();
         let base: String = name
             .chars()
             .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '))
@@ -216,7 +220,11 @@ impl Computers {
             .store
             .put_record(KIND, &name, "", &serde_json::to_value(&r)?)?;
         let _ = self.engine.store.delete_record(REMOVED, &name);
-        self.connect(&r)?;
+        if let Err(e) = self.connect(&r) {
+            let _ = self.engine.store.delete_record(KIND, &name);
+            let _ = self.setup.secrets.delete(&secret_name(&name));
+            return Err(e);
+        }
         Ok(name)
     }
 

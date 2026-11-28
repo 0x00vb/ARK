@@ -104,6 +104,13 @@ impl Host {
         let Some(computers) = self.computers_handle() else {
             return;
         };
+        // One read at a time, and not again within two seconds: the page and phones list
+        // agents often, and each read makes projects and records here.
+        let mut last = self.adopted.lock().await;
+        if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(2)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
         let me = ark_interact::held::runtime_id(&self.engine);
         let places: Vec<String> = computers
             .dial_names()
@@ -247,6 +254,9 @@ impl Host {
         );
         let v = self.links.client_read(&chat.place, &path).await?;
         let mut threads = self.mirror_threads.lock().unwrap();
+        if threads.len() > 4096 {
+            threads.clear();
+        }
         for c in v["conversations"].as_array().into_iter().flatten() {
             if let Some(id) = c["id"].as_str() {
                 threads.insert(
@@ -297,16 +307,22 @@ impl Host {
             id: String::new(),
             authority: ResourceAuthority::Chat,
         };
-        self.on_place(
-            chat,
-            "chat_resource",
-            json!({
-                "session": chat.session,
-                "ref": reference,
-                "operation": { "kind": kind, "input": input },
-            }),
-        )
-        .await
+        // Straight to the link, not through `on_place`: what this runtime submits itself (a
+        // hand-off) is never kept as the person's turn.
+        if let Some(why) = self.unreachable(chat) {
+            anyhow::bail!(why);
+        }
+        self.links
+            .chat(
+                &chat.place,
+                "chat_resource",
+                json!({
+                    "session": chat.session,
+                    "ref": reference,
+                    "operation": { "kind": kind, "input": input },
+                }),
+            )
+            .await
     }
 
     /// The person's message from a client to a mirrored agent: a person's turn on its
@@ -327,7 +343,8 @@ impl Host {
             .mirror_op(
                 chat,
                 ResourceOperationKind::SubmitTask,
-                // The mutation's id, shortened to the bound a request id has there.
+                // The mutation's id as a fixed-length digest, within the bound a request id has
+                // there.
                 json!({
                     "agent": placed.record.name,
                     "request_id": format!("{:x}", sha2::Sha256::digest(request.as_bytes())),
@@ -518,6 +535,12 @@ impl Host {
                 let Some(chat) = host.held_chat(&handed.to_session) else {
                     break Err(format!("{} was removed", handed.to_place));
                 };
+                if !host
+                    .computers_handle()
+                    .is_some_and(|c| c.dial_names().contains(&handed.from_place))
+                {
+                    return;
+                }
                 let Ok(v) = host
                     .mirror_op(
                         &chat,
@@ -544,6 +567,13 @@ impl Host {
             };
             loop {
                 let Some(host) = me.upgrade() else { return };
+                let joined = host
+                    .computers_handle()
+                    .is_some_and(|c| c.dial_names().contains(&handed.from_place));
+                if !joined {
+                    // The computer that handed it on was removed: nobody waits for it.
+                    return;
+                }
                 let sent = host
                     .links
                     .hub(

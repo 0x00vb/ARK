@@ -4,6 +4,12 @@
 
 Agents work together on the board, tell the person once, and keep what the person said.
 
+### Added
+
+- A computer joins the person's always-on runtime by dialing out to it (ADR 0138): Settings › Computers, "Add with a command", gives one line with a one-time code (`ArkUi::join_command`); `dial::join` trades it at `/hub/v1/join`, and the serving process keeps one WebSocket to `/hub/v1/dial` whose streams carry the runtime's link to the computer. Computer credentials are hashed in their own array and open only the dial and reach routes. Remove signs the runtime out there.
+- A runtime shows the agents of the computers that joined it (ADR 0139), in the page's sidebar and in `GET /client/v1/agents` with `place` and `online`; the phone reads their chats and sends to them through the runtime. An agent whose computer does not answer is dimmed.
+- On the person's own turn an agent hands work to an agent on another computer (ADR 0140): `ark_orchestrate::others::OtherAgents`, a stand-in task with its card, `Orchestrator::finish_elsewhere`; the chat continues with the answer and the person is told once. A phone paired with the runtime hears of what waits on the computers that joined it.
+
 ### Changed
 
 - Work an agent hands on without naming a board item (`agents.start`, `agents.delegate`, `work.later`) gets a card on the board of the request it serves, owned by the agent doing it (`WorkItem.handed`); it moves to done with the task, and a stopped hand-off's card goes to done too (ADR 0134). Titles are scrubbed. A card made from the brief alone is not repeated in the worker's brief.

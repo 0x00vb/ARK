@@ -83,7 +83,7 @@ impl Host {
     }
 
     /// Words for a held chat that cannot take a call now; `None` when it can.
-    fn unreachable(&self, chat: &HeldChat) -> Option<String> {
+    pub(super) fn unreachable(&self, chat: &HeldChat) -> Option<String> {
         match self.links.state(&chat.place) {
             Some(State::Ok) => None,
             Some(State::Refused) => Some(format!(

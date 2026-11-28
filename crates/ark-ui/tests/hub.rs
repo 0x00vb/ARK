@@ -654,6 +654,12 @@ async fn a_handoff_across_computers_ends_with_one_notice() {
         .filter(|i| i["kind"] == "finished")
         .collect();
     assert_eq!(finished.len(), 1, "told once: {items}");
+    // The work the hub handed to the desk is not a turn the person started there: it cannot
+    // reach other computers in turn.
+    let store = ark_store::Store::open(dirs[0].path()).unwrap();
+    let turns = store.list_records("hub_turn", None).unwrap();
+    assert!(turns.iter().all(|t| t["place"] == "laptop"), "{turns:?}");
+    assert_eq!(turns.len(), 1, "only the phone's message: {turns:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

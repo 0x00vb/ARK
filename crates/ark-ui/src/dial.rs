@@ -130,13 +130,17 @@ impl Credit {
     }
 
     fn give(&self, n: u32) {
-        *self.left.lock().unwrap() += n as u64;
+        let mut left = self.left.lock().unwrap();
+        *left = (*left + n as u64).min(WINDOW as u64);
+        drop(left);
         self.more.notify_waiters();
     }
 }
 
 struct End {
     to_local: mpsc::UnboundedSender<Vec<u8>>,
+    /// Bytes received and not yet written to this end: never more than the window.
+    queued: Arc<std::sync::atomic::AtomicU64>,
     credit: Arc<Credit>,
     reader: tokio::task::JoinHandle<()>,
 }
@@ -157,14 +161,17 @@ impl Mux {
         let (mut read, mut write) = tokio::io::split(conn);
         let (to_local, mut from_peer) = mpsc::unbounded_channel::<Vec<u8>>();
         let credit = Credit::new();
+        let queued = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let out = self.out.clone();
         let writer = {
             let out = out.clone();
+            let queued = queued.clone();
             async move {
                 while let Some(data) = from_peer.recv().await {
                     if write.write_all(&data).await.is_err() {
                         break;
                     }
+                    queued.fetch_sub(data.len() as u64, Ordering::Relaxed);
                     let _ = out.send(Frame::Credit(id, data.len() as u32));
                 }
                 let _ = write.shutdown().await;
@@ -200,6 +207,7 @@ impl Mux {
             id,
             End {
                 to_local,
+                queued,
                 credit,
                 reader,
             },
@@ -211,6 +219,12 @@ impl Mux {
         match frame {
             Frame::Data(id, data) => {
                 if let Some(end) = self.streams.lock().unwrap().get(&id) {
+                    // More than the credit it was given: the other side broke the protocol.
+                    let after = end.queued.fetch_add(data.len() as u64, Ordering::Relaxed)
+                        + data.len() as u64;
+                    if after > WINDOW as u64 {
+                        return false;
+                    }
                     let _ = end.to_local.send(data);
                 }
                 true
@@ -286,7 +300,7 @@ where
                             }
                             (frame, _) => {
                                 if !mux.take(frame) {
-                                    anyhow::bail!("only the runtime opens streams");
+                                    anyhow::bail!("the other side broke the protocol");
                                 }
                             }
                         }
@@ -898,6 +912,37 @@ mod tests {
             .expect("the runtime side sees the end")
             .unwrap();
         assert_eq!(all, b"bye");
+    }
+
+    #[tokio::test]
+    async fn a_peer_that_sends_past_its_credit_is_cut_off() {
+        let (hub, mut computer) = pair().await;
+        let (open_tx, open_rx) = mpsc::channel::<BoxConn>(4);
+        let ended = tokio::spawn(async move {
+            let mut chan = Chan(open_rx);
+            run(hub, Some(&mut chan), None).await
+        });
+        // The runtime's end of the stream is never read: nothing is written through, so no
+        // credit comes back.
+        let (_never_read, there) = tokio::io::duplex(1024);
+        open_tx.send(Box::new(there)).await.unwrap();
+        let Some(Ok(Message::Binary(open))) = computer.next().await else {
+            panic!("an OPEN first");
+        };
+        let Some(Frame::Open(id)) = Frame::decode(&open) else {
+            panic!("an OPEN first");
+        };
+        for _ in 0..(WINDOW as usize / MAX_DATA + 2) {
+            let frame = Frame::Data(id, vec![1u8; MAX_DATA]).encode();
+            if computer.send(Message::binary(frame)).await.is_err() {
+                break;
+            }
+        }
+        let result = tokio::time::timeout(Duration::from_secs(5), ended)
+            .await
+            .expect("the runtime ends the connection")
+            .unwrap();
+        assert!(result.is_err(), "past the window is a broken protocol");
     }
 
     #[tokio::test(start_paused = true)]

@@ -5359,13 +5359,25 @@ impl Inner {
         let id = {
             let _guard = self.conversations.lock().await;
             let mut st = self.state.lock().unwrap();
-            if let Some(existing) = st
+            // The same request again: the work still open there; one that ended (it could not
+            // start, the computer was away) is started again under a new key.
+            let tried = st
                 .tasks
                 .values()
-                .find(|t| t.record.handoff_key.as_deref() == Some(&key))
-            {
-                return Ok(existing.record.id.clone());
+                .filter(|t| {
+                    t.record
+                        .handoff_key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with(&key))
+                })
+                .collect::<Vec<_>>();
+            if let Some(open) = tried.iter().find(|t| !t.record.state.is_final()) {
+                return Ok(open.record.id.clone());
             }
+            let key = match tried.len() {
+                0 => key.clone(),
+                n => format!("{key}:{n}"),
+            };
             let active = st.tasks.get(task).is_some_and(|t| {
                 t.record.owner == from
                     && t.record.own_chat_turn()

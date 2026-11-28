@@ -493,6 +493,20 @@ impl ArkUi {
         let opened = tauri::async_runtime::block_on(async move {
             let (host, assets) = self.open().await?;
             opened(host.clone())?;
+            // A window whose runtime joined another dials it (ADR 0138): the dial's streams
+            // reach this runtime through a loopback server that takes only its saved tokens.
+            let store = host.store_root();
+            if dial::membership(&store).is_some_and(|m| !m.removed) {
+                serve::serve(
+                    host.clone(),
+                    assets.clone(),
+                    "127.0.0.1:0",
+                    Access::Tokens(access::Tokens::in_store(&store)),
+                    None,
+                    None,
+                )
+                .await?;
+            }
             Ok::<_, anyhow::Error>((host, assets))
         });
         match opened {

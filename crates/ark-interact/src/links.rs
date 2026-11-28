@@ -552,6 +552,18 @@ async fn follow(f: Arc<Followed>, changed: broadcast::Sender<()>) {
 mod hub_reads {
     use super::client_read_allowed;
 
+    #[tokio::test]
+    async fn a_joined_computer_gets_only_the_hub_calls() {
+        let links = std::sync::Arc::new(super::Links::default());
+        for method in ["rpc", "chat_send", "terminal_open", "computers", "agents"] {
+            let refused = links.hub("laptop", method, serde_json::json!({})).await;
+            let words = refused.unwrap_err().to_string();
+            assert!(words.contains("does not cross"), "{method}: {words}");
+        }
+        let unknown = links.client_read("laptop", "/client/v1/session").await;
+        assert!(unknown.unwrap_err().to_string().contains("is not read"));
+    }
+
     #[test]
     fn a_runtime_reads_only_an_agents_conversations_and_one_chat_of_a_computer() {
         for ok in [

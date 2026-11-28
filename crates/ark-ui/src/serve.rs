@@ -250,6 +250,9 @@ struct RequestContext {
     route_id: Arc<Option<String>>,
     provider_authorization: Option<Arc<ark_model::authorization::ClaudeAuthorization>>,
     provider_listener_id: Option<String>,
+    /// The connections this listener serves at once. A computer's dial lasts for hours, so it
+    /// gives its place back while it is carried (ADR 0138).
+    connection_limit: Arc<tokio::sync::Semaphore>,
 }
 
 struct ProviderAuthorizationGuard {
@@ -352,7 +355,15 @@ async fn serve_with(
     let provider_listener_id = provider_authorization
         .as_ref()
         .map(|_| uuid::Uuid::new_v4().to_string());
+    let connection_limit = Arc::new(tokio::sync::Semaphore::new(
+        if surface == ListenerSurface::ClientOnly {
+            CLIENT_CONNECTIONS
+        } else {
+            FULL_CONNECTIONS
+        },
+    ));
     let request_context = RequestContext {
+        connection_limit: connection_limit.clone(),
         host: host.clone(),
         assets,
         check: check.clone(),
@@ -397,13 +408,6 @@ async fn serve_with(
             });
         let mut mutations = tokio::time::interval(std::time::Duration::from_millis(250));
         let mut connections = tokio::task::JoinSet::new();
-        let connection_limit = Arc::new(tokio::sync::Semaphore::new(
-            if surface == ListenerSurface::ClientOnly {
-                CLIENT_CONNECTIONS
-            } else {
-                FULL_CONNECTIONS
-            },
-        ));
         loop {
             tokio::select! {
                 accepted = listener.accept() => {
@@ -801,6 +805,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
         route_id,
         provider_authorization,
         provider_listener_id,
+        connection_limit,
     } = context;
     let check = check.as_ref();
     let entry = entry.as_ref();
@@ -1064,7 +1069,11 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             sock.write_all(crate::dial::upgrade_answer(key).as_bytes())
                 .await?;
             let ws = crate::dial::server(sock).await;
-            if let Err(e) = computers.carry(&id, ws).await {
+            // Carried for hours: its place goes back to the other requests meanwhile.
+            connection_limit.add_permits(1);
+            let carried = computers.carry(&id, ws).await;
+            connection_limit.forget_permits(1);
+            if let Err(e) = carried {
                 tracing::info!("dial of {id}: {e:#}");
             }
             Ok(())

@@ -1,31 +1,15 @@
-# One hub per person: computers dial out, their agents everywhere, hand-offs across computers (2026-11-28, branch `hub`, not released)
+# Core 0.57.0 release: teamwork, the hub, one default model, one send, pets' eyes (2026-11-28)
 
 | Item | State |
 |---|---|
-| Branch | `hub` (worktree `ark-hub`), on top of `teamwork` (58a2497). Commits 07eb4fc, 3273b44, f857b37, 0a397e9. Not merged, not released |
-| Change | ADR 0138 (a computer joins a runtime by dialing out), 0139 (a runtime shows the agents of the computers that joined it, page and `client/v1`), 0140 (an agent hands work to an agent on another computer; one notice) |
-| Tests | `ark-ui --test hub` 7 of 7, `dial` unit 5 of 5, `ark-orchestrate --test elsewhere_agents` 2 of 2, `links::hub_reads` 2 of 2; full CI in `../board/evidence/hub-20261128/ark-ci.log` |
-| Live | Local hub on this Mac through a Cloudflare quick tunnel; the MacBook and two runtimes on this Mac joined; phone protocol listed and sent; live Claude Haiku hand-off between two joined runtimes ended with one finished item. `../board/evidence/hub-20261128/README.md` |
-| Not done | The browser page opens a placed or mirrored agent on the hub's own project (tab path for held chats); a model on the MacBook (owner); Desktop's one-step switch to the hub; moving SSH-placed agents; phone events for mirrored chats; owner.aiark.dev on this build |
-| Next | Owner: merge order (teamwork, then hub), release, Desktop pin, owner runtime image |
-
-# Pets come alive: ADR 0145 on branch pet-eyes, not released (2026-11-28)
-
-| Item | State |
-|---|---|
-| Change | `agentFace` and `ark.faceEyes(el)` add two empty `span.face-eye` (hidden until an app's CSS shows them); `face-eyes.js` blinks, glances and follows a near mouse with `translate` and `scale` only, in view only, off when the tab is hidden or under reduced motion |
-| Tests | `face-eyes.test.mjs` (11, stand-in browser), `avatar-initial.test.mjs`, a WebKit case in `agent-sidebar.test.mjs` (hidden without app CSS, no layout shift, follows, still under reduced motion); `ci.sh` runs the first |
-| Next | Release a Core tag with it, then Desktop (`ark-desktop` branch `pet-eyes`) bumps its pin; until then Desktop's pets stay still |
-| Evidence | `../board/evidence/pet-eyes-20261128/` |
-
-# Teamwork and agent memory on branch `teamwork`, not released (2026-11-28)
-
-| Item | State |
-|---|---|
-| Change | ADR 0134 (work handed on is a card the agent owns), 0135 (one notice when a request that went to colleagues ends), 0136 (an agent keeps the person's lasting sentences, amends 0079), 0137 (`agents.message` to an idle agent on the person's turn says to start it). `ark-bench`: `teamwork`, `agent-memory`, `agent-memory-aside` through a named agent's chat |
-| Measured | Live n=3 unless said, before to after: Haiku teamwork 0/3 to 5/6, Sonnet 0/3 to 2/3 (board 0 to 1.0, notices 0 to 1); fact said in passing 0/6 to 9/9; "how I work" fact, Haiku n=6: names the manager 3/6 before, 1/6 with memory and role both, 4/6 with one copy (shipped). Sim: 23 earlier workloads no delta. Spend $2.54 of $25. `../board/evidence/teamwork-20261128/README.md` |
-| Gates | qa plan and implementation (haiku), coordinator recheck (3 blockers, 5 majors): fixed with tests, see README "Recheck fixes". Touched crates: tests, clippy, fmt pass |
-| Not done | A live run through Desktop; `agents.create` making a duplicate agent with only its creator's tools (1 of 21 live after-runs) |
+| Latest tag | v0.57.0 (2026-11-28), over v0.56.1 (2011260). Released from worktree `ark-release` (branch `release-next`) |
+| Change | UI pass (ADR 0133) and dogfood fixes; teamwork and agent memory (ADR 0134 to 0137); the hub: computers dial out, their agents everywhere, hand-offs across computers (ADR 0138 to 0140); the runtime owns the model it starts on (ADR 0142); one send that never drops a message (ADR 0143); one model picker rule and a chat mark (ADR 0144); pets' eyes (ADR 0145); schedule agents marked on the agent (ADR 0120 amendment); hub fixes: the page opens a held chat on its computer, a phone hears a joined computer's chats (ADR 0139) |
+| Gates | qa (haiku) per refactor step: steps 1 and 5 FAIL (1 blocker, 4 majors) then PASS; steps 2, 3 and hub fixes FAIL (3 blockers) then FAIL (1 blocker) then PASS. Release commit: `ARK_UI_PAGE_TESTS=1 scripts/ci.sh`, log `../board/evidence/release-20261128/ark-ci.log` |
+| Protocol | Client protocol 1.11 plus `AgentRow.online` (optional); generated Swift compiles (`default` escaped). The iPhone regenerates its models from this tag |
+| Known | Only `send` is one session operation; `steer`, `cancel`, `approve`, `model`, `execution_mode`, `rename` keep their `chat_*` twins. A queued message may run twice if the process dies in the instant between its start and leaving the queue. The page's wait for a held chat gives up after 5 s with a toast. iPhone still shows a queued phone message as pending until its turn starts |
+| Next | Desktop 0.23.0 pins this tag; the owner runtime (owner.aiark.dev) runs that build as the hub; the iPhone regenerates its models from this tag's `ARKProtocol.swift` |
+| Open (cards) | The Desktop window switching to the hub in one step; moving SSH-placed agents to the hub (one placement, audit step 11); a model signed in on the MacBook (owner); `agents.create` can make a duplicate agent with only its creator's tools (1 of 21 live teamwork runs); audit steps 4 and 6 to 16 |
+| Evidence | `../board/evidence/release-20261128/` (PLAN, RESULT), `../board/evidence/teamwork-20261128/`, `../board/evidence/hub-20261128/`, `../board/evidence/pet-eyes-20261128/`, `../board/evidence/ui-pass-20261128/` |
 
 # Core 0.56.1 patch: a step an app shows for review stays in sight (2026-11-28)
 

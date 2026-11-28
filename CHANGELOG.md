@@ -2,7 +2,9 @@
 
 ## [Unreleased]
 
-Agents work together on the board, tell the person once, and keep what the person said.
+## [0.57.0] - 2026-11-28
+
+Agents work together on the board, tell the person once, and keep what the person said. Computers dial out to the person's runtime and their agents work from there. The runtime owns the model it starts on, a message sent while a turn runs is never dropped, and pets' eyes move.
 
 ### Added
 

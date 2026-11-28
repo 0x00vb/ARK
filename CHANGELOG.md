@@ -31,7 +31,7 @@ Agents work together on the board, tell the person once, and keep what the perso
 - A turn that failed because its model could not be reached reads "That model is not available here. Pick another." with a Choose model button that opens the model menu, instead of the runtime's "provider: http: error sending request for url (...)".
 - The tray of questions and failures no longer covers the composer of an app's chat view: it sits above the composer and follows a resize.
 - A failure notice goes away once a later task of the same agent finishes in the same chat.
-- The agent a schedule made for itself (`agents.schedule` without `to`) is no longer listed in `agents {all}`, so the sidebar shows no agent row for it.
+- The agent a schedule made for itself (`agents.schedule` without `to`) is no longer listed as one of the person's agents: not in `agents`, `agents {all}` (the sidebar and `client/v1/agents`), `agent_contacts`, the phone's chats and home, the board, delegation or the names a chat turn reaches. The agent record says so (`AgentRecord.kind`, `for_schedule`), set when it is made; an older store is marked when its project loads (ADR 0120 amendment).
 
 ### Breaking
 

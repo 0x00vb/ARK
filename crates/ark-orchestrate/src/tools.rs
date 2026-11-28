@@ -1104,7 +1104,7 @@ impl Scheduling<'_> {
                         Some(me) => me.spec.colleague(&to, &role, "", ""),
                         None => AgentSpec::new(&to).role(role),
                     };
-                    self.orch.spawn(spec).await.map_err(fail)?;
+                    self.orch.spawn_for_schedule(spec).await.map_err(fail)?;
                 }
                 let mut task = TaskSpec::new(objective).context(s("context"));
                 if let Some(chat) = self.chat {
@@ -1157,7 +1157,7 @@ impl Scheduling<'_> {
 /// `ChatTools::roster`: the live agents and their roles.
 fn roster(orch: &Orchestrator) -> String {
     let live: Vec<String> = orch
-        .agents()
+        .colleagues()
         .into_iter()
         .filter(|a| a.state != AgentState::Terminated)
         .map(|a| match a.spec.role.trim() {
@@ -1280,7 +1280,7 @@ impl Adapter for ChatTools {
             DELEGATE => {
                 let live: Vec<(String, String)> = self
                     .orch
-                    .agents()
+                    .colleagues()
                     .into_iter()
                     .filter(|a| a.state != AgentState::Terminated)
                     .map(|a| (a.name, a.spec.title))

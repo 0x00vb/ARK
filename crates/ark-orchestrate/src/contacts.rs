@@ -27,6 +27,9 @@ pub fn agent_contacts(
                 "agent belongs to another project".into(),
             ));
         }
+        if !record.is_colleague() {
+            continue;
+        }
         contacts.push(AgentContact {
             name: record.name,
             title: record.spec.title,

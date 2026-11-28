@@ -3374,7 +3374,7 @@ impl Host {
             }
             O::Agents if input["all"].as_bool() == Some(true) => self.all_agents(),
             O::Agents => Ok(serde_json::to_value(
-                self.resource_orchestrator(&r).await?.agents(),
+                self.resource_orchestrator(&r).await?.colleagues(),
             )?),
             O::AgentConversations if !s("project").is_empty() => {
                 self.project_agent_conversations(&s("project"), &s("agent"))
@@ -4137,7 +4137,7 @@ impl Host {
                     }
                 }
                 let agents: Vec<Value> = o
-                    .agents()
+                    .colleagues()
                     .into_iter()
                     .filter(|a| a.state != ark_interact::ark_orchestrate::AgentState::Terminated)
                     .map(|a| json!({ "name": a.name, "role": a.spec.role, "state": a.state }))

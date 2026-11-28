@@ -41,8 +41,8 @@ use crate::event::{EventKind, OrchEvent};
 use crate::group;
 use crate::models::{AgentModels, ModelResolver, Models, ModelsBuilder};
 use crate::record::{
-    now_ms, AgentRecord, AgentState, ArtifactRef, Mail, Origin, Question, Step, TaskRecord,
-    TaskState, ToolCallRecord, Usage, TOOL_CALLS_KEPT,
+    now_ms, AgentKind, AgentRecord, AgentState, ArtifactRef, Mail, Origin, Question, Step,
+    TaskRecord, TaskState, ToolCallRecord, Usage, TOOL_CALLS_KEPT,
 };
 use crate::schedule::{IfMissed, ScheduleChange, ScheduleRecord, When, SCHEDULE};
 use crate::spec::{AgentSpec, TaskSpec};
@@ -298,7 +298,7 @@ impl Orchestrator {
         let mut spec = record.spec;
         spec.model = Some(model.to_string());
         self.inner
-            .spawn_record(spec, None, None, Some(request), None)
+            .spawn_record(spec, None, None, Some(request), None, AgentKind::Colleague)
             .await
     }
 
@@ -319,7 +319,7 @@ impl Orchestrator {
             };
         }
         self.inner
-            .spawn_record(spec, None, Some(request), None, None)
+            .spawn_record(spec, None, Some(request), None, None, AgentKind::Colleague)
             .await
     }
 
@@ -362,7 +362,14 @@ impl Orchestrator {
         let effect =
             serde_json::json!({"agent":spec.name,"project":self.project().id,"digest":digest});
         self.inner
-            .spawn_record(spec, None, Some(request), None, Some(&effect))
+            .spawn_record(
+                spec,
+                None,
+                Some(request),
+                None,
+                Some(&effect),
+                AgentKind::Colleague,
+            )
             .await
     }
 
@@ -403,7 +410,9 @@ impl Orchestrator {
                 self.inner.models.validate_selection(model).await?;
             }
         }
-        self.inner.spawn_record(spec, None, None, None, None).await
+        self.inner
+            .spawn_record(spec, None, None, None, None, AgentKind::Colleague)
+            .await
     }
 
     pub fn agent(&self, name: &str) -> Option<AgentRecord> {
@@ -494,6 +503,22 @@ impl Orchestrator {
             }
         }
         names
+    }
+
+    /// The person's agents, in the order they were spawned: every list of agents shows these,
+    /// not the agents schedules made for themselves.
+    pub fn colleagues(&self) -> Vec<AgentRecord> {
+        let mut v = self.agents();
+        v.retain(AgentRecord::is_colleague);
+        v
+    }
+
+    /// Run a schedule's work on an agent made for it alone ([`AgentKind::ForSchedule`]).
+    pub(crate) async fn spawn_for_schedule(
+        &self,
+        spec: AgentSpec,
+    ) -> Result<AgentRecord, OrchError> {
+        self.inner.spawn_for_schedule(spec).await
     }
 
     /// Every agent, in the order they were spawned.
@@ -2248,6 +2273,7 @@ impl Inner {
         let mut recover = Vec::new();
         let mut late = Vec::new();
         let mut retired_leases = Vec::new();
+        let mut migrated = Vec::new();
         {
             let mut st = self.state.lock().unwrap();
             for v in store.list_records(AGENT, Some(self.project.id.as_str()))? {
@@ -2408,6 +2434,21 @@ impl Inner {
                     }
                 }
             }
+            // Records from before the kind was stored: a schedule that made its agent says so.
+            let own: Vec<String> = st
+                .schedules
+                .values()
+                .filter(|s| s.own_agent)
+                .map(|s| s.agent.clone())
+                .collect();
+            for name in own {
+                if let Some(a) = st.agents.get_mut(&name) {
+                    if a.record.is_colleague() {
+                        a.record.kind = AgentKind::ForSchedule;
+                        migrated.push(a.record.clone());
+                    }
+                }
+            }
             for v in store.list_records(BOARD, Some(self.project.id.as_str()))? {
                 if let Ok(b) = serde_json::from_value::<Board>(v) {
                     st.boards.insert(b.id.clone(), b);
@@ -2426,6 +2467,9 @@ impl Inner {
                 })?;
             st.boards = boards;
             st.work = items;
+        }
+        for r in &migrated {
+            self.save_agent(r);
         }
         for id in &recover {
             let st = self.state.lock().unwrap();
@@ -2464,7 +2508,18 @@ impl Inner {
 
     async fn spawn(&self, spec: AgentSpec) -> Result<AgentRecord, OrchError> {
         let _guard = self.conversations.lock().await;
-        self.spawn_record(spec, None, None, None, None).await
+        self.spawn_record(spec, None, None, None, None, AgentKind::Colleague)
+            .await
+    }
+
+    /// The agent a schedule makes to run itself: marked so in the same write that makes it.
+    pub(crate) async fn spawn_for_schedule(
+        &self,
+        spec: AgentSpec,
+    ) -> Result<AgentRecord, OrchError> {
+        let _guard = self.conversations.lock().await;
+        self.spawn_record(spec, None, None, None, None, AgentKind::ForSchedule)
+            .await
     }
 
     async fn spawn_record(
@@ -2474,6 +2529,7 @@ impl Inner {
         creation_request: Option<&str>,
         model_request: Option<&str>,
         chat_creation: Option<&serde_json::Value>,
+        kind: AgentKind,
     ) -> Result<AgentRecord, OrchError> {
         self.require_agent_control(&spec.name)?;
         if spec.title.chars().count() > 120
@@ -2571,6 +2627,7 @@ impl Inner {
                     creation_task: creation.map(|(task, _)| task.to_string()),
                     creation_root: creation.map(|(_, root)| root.to_string()),
                     spec: spec.clone(),
+                    kind,
                     state: AgentState::Idle,
                     current_task: None,
                     running: Vec::new(),
@@ -5039,7 +5096,11 @@ impl Inner {
         let live: Vec<(String, String)> = st
             .agents
             .values()
-            .filter(|a| a.record.state != AgentState::Terminated && a.record.name != from)
+            .filter(|a| {
+                a.record.state != AgentState::Terminated
+                    && a.record.name != from
+                    && a.record.is_colleague()
+            })
             .map(|a| (a.record.name.clone(), a.record.spec.title.clone()))
             .collect();
         let reach: Vec<(String, String)> =
@@ -5261,7 +5322,14 @@ impl Inner {
             }
         }
         let created = self
-            .spawn_record(spec, Some((task, &root)), Some(&request), None, None)
+            .spawn_record(
+                spec,
+                Some((task, &root)),
+                Some(&request),
+                None,
+                None,
+                AgentKind::Colleague,
+            )
             .await?;
         self.share_folder(from, &created)?;
         Ok(created)

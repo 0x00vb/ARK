@@ -16,6 +16,25 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// What an agent is for. Stored on the agent when it is made, so every list reads it from the
+/// agent itself (ADR 0120, amended 2026-11-28).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentKind {
+    /// One of the person's agents: listed, messaged, given work.
+    #[default]
+    Colleague,
+    /// Made by a schedule to run it (`agents.schedule` without `to`). It runs the schedule's
+    /// work and is in no list of agents.
+    ForSchedule,
+}
+
+impl AgentKind {
+    pub fn is_colleague(&self) -> bool {
+        *self == AgentKind::Colleague
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
@@ -225,6 +244,10 @@ pub struct AgentRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creation_root: Option<String>,
     pub spec: AgentSpec,
+    /// What it is for. Older records are colleagues; a schedule's own agent is marked when the
+    /// project loads.
+    #[serde(default, skip_serializing_if = "AgentKind::is_colleague")]
+    pub kind: AgentKind,
     pub state: AgentState,
     /// The first of `running`, written for older readers. Read only to migrate a record.
     #[serde(default)]
@@ -259,6 +282,11 @@ pub struct AgentRecord {
 }
 
 impl AgentRecord {
+    /// One of the person's agents, not one a schedule made for itself.
+    pub fn is_colleague(&self) -> bool {
+        self.kind.is_colleague()
+    }
+
     /// It runs on an agent program (`agent:<name>`), which holds one conversation.
     pub fn on_program(&self) -> bool {
         self.spec

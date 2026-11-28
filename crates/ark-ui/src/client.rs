@@ -32,7 +32,11 @@ pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
         .flatten()
         .map(working_item)
         .collect::<Vec<_>>();
-    for entry in host.client_agents()? {
+    for entry in host
+        .client_agents()?
+        .into_iter()
+        .filter(|entry| entry.agent.is_colleague())
+    {
         for task in host
             .client_agent_tasks(&entry, None)?
             .iter()
@@ -96,16 +100,13 @@ async fn all_chats(host: &Arc<Host>) -> anyhow::Result<Vec<Value>> {
         })
         .map(chat_item)
         .collect::<Vec<_>>();
-    rows.extend(
-        agents
-            .iter()
-            .filter(|entry| entry.agent.state != AgentState::Terminated)
-            .map(agent_item),
-    );
-    for entry in agents
-        .iter()
-        .filter(|entry| entry.agent.state != AgentState::Terminated)
-    {
+    // An agent a schedule made for itself is no chat of the person's; its own chats stay out
+    // of the plain chats above too.
+    let listed = |entry: &&ClientAgent| {
+        entry.agent.state != AgentState::Terminated && entry.agent.is_colleague()
+    };
+    rows.extend(agents.iter().filter(listed).map(agent_item));
+    for entry in agents.iter().filter(listed) {
         let threads = match agent_threads(
             host.engine_for_client(),
             entry.project.id.as_str(),

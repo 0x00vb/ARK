@@ -31,3 +31,20 @@ The owner (2026-11-12): a named agent schedules work from its own chat, and each
 - A schedule made on a group turn is the member's own: its answers copy into the group as that member's message (0118).
 - A schedule keeps its own agent's context between runs; its growth is not measured. Change, resume, run now and stop of the schedules it sees are Observe in Auto, as the creation is: they only touch work the asker or its own agent made. A chat whose mode cannot be read is offered no schedule tools.
 - Not verified: the real app (no dogfood, the page is unchanged); a live model choosing to schedule at the right moment and not for a one-off request.
+
+## Amendment 2026-11-28: the agent says it is a schedule's
+
+A schedule's own agent was marked only on the schedule (`own_agent`), after the agent was made.
+One list filtered it by reading another crate's raw records; the others listed it as one of the
+person's agents (architecture audit step 2).
+
+| Part | Rule |
+|---|---|
+| Kind | `AgentRecord.kind: AgentKind` (`colleague`, the default, or `for_schedule`), written in the same record write that makes the agent (`spawn_for_schedule`) |
+| Older stores | When a project loads, the agent a schedule says it made (`own_agent`) is marked `for_schedule` and saved |
+| Lists | `Orchestrator::colleagues()` and `AgentRecord::is_colleague()`. Not listed: `agents` and `agents {all}` (so `client/v1/agents` and the sidebar), `agent_contacts`, the phone's chats and home, the board's agents, `agents.delegate`, the roster in chat tools, and the names a person's turn can reach (ADR 0130) |
+| Still shown | The graph keeps every agent: it shows the work that runs, a schedule's runs too. The schedule's own tools, runs and calendar are unchanged |
+
+Check: `ark-orchestrate/tests/schedules.rs` `the_chat_schedules_without_naming_an_agent_and_manages_it_in_words`,
+`ark-ui/tests/orchestration.rs` `an_agent_made_for_a_schedule_is_not_listed_as_an_agent` (a store
+from before the kind, after a reload).

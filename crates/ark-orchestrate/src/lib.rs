@@ -66,8 +66,8 @@ pub use orchestrator::{
 };
 pub use participants::chat_participants;
 pub use record::{
-    AgentRecord, AgentState, ArtifactRef, Mail, Origin, Question, Step, TaskImage, TaskRecord,
-    TaskState, ToolCallRecord, Usage,
+    AgentKind, AgentRecord, AgentState, ArtifactRef, Mail, Origin, Question, Step, TaskImage,
+    TaskRecord, TaskState, ToolCallRecord, Usage,
 };
 pub use schedule::{
     all_tasks, projects_with_work, scheduled_projects, stored_turn_chat, tasks_where,

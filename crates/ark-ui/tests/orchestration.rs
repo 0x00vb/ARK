@@ -506,14 +506,32 @@ async fn an_agent_made_for_a_schedule_is_not_listed_as_an_agent() {
             )
             .unwrap();
     }
+    // A store from before the kind was kept: the project marks the agent when it loads.
+    drop(host);
+    let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
+    let names = |v: &Value| -> Vec<String> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["name"].as_str().unwrap().to_string())
+            .collect()
+    };
     let all = host.call("agents", json!({ "all": true })).await.unwrap();
-    let names: Vec<&str> = all
+    assert_eq!(names(&all), vec!["cfo"], "{all}");
+    let here = host.call("agents", json!({})).await.unwrap();
+    assert_eq!(names(&here), vec!["cfo"], "{here}");
+    let contacts = host
+        .call("agent_contacts", json!({ "project": project }))
+        .await
+        .unwrap();
+    assert_eq!(names(&contacts), vec!["cfo"], "{contacts}");
+    let graph = host.call("graph", json!({})).await.unwrap();
+    let own = graph["agents"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|a| a["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(names, vec!["cfo"], "{all}");
+        .any(|a| a["name"] == "weekly-cfo-check");
+    assert!(own, "the graph still shows the work that runs: {graph}");
 }
 
 #[tokio::test]

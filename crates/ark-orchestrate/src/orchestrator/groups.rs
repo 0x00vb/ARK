@@ -204,7 +204,14 @@ impl Inner {
                     let spec = *spec;
                     let name = spec.name.clone();
                     if let Err(e) = self
-                        .spawn_record(spec, Some((task, &root)), Some(&creation), None, None)
+                        .spawn_record(
+                            spec,
+                            Some((task, &root)),
+                            Some(&creation),
+                            None,
+                            None,
+                            crate::record::AgentKind::Colleague,
+                        )
                         .await
                     {
                         for made in &outcome.created {

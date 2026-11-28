@@ -602,6 +602,13 @@ async fn the_chat_schedules_without_naming_an_agent_and_manages_it_in_words() {
     let sched = all[0].clone();
     assert_eq!(sched.when.tz.as_deref(), Some("Asia/Tokyo"));
     assert_eq!(sched.agent, "recount-the-stock", "its own agent");
+    // The agent says what it is for, and no list of the person's agents has it.
+    let own = o.agent("recount-the-stock").unwrap();
+    assert_eq!(own.kind, ark_orchestrate::AgentKind::ForSchedule);
+    assert!(o.colleagues().iter().all(|a| a.name != "recount-the-stock"));
+    assert!(o.agents().iter().any(|a| a.name == "recount-the-stock"));
+    let contacts = ark_orchestrate::agent_contacts(&ark.engine().store, project_of(&o)).unwrap();
+    assert!(contacts.iter().all(|c| c.name != "recount-the-stock"));
     assert_eq!(sched.task.report_to.as_deref(), Some(s.id().as_str()));
     // Making or changing standing work is asked every time.
     let tools = o.chat_tools_for(s.id().as_str());
@@ -810,4 +817,8 @@ async fn a_one_time_schedule_whose_run_a_stopped_process_left_open_ends_with_tha
     let done = o.wait("t-left0001").await.unwrap();
     assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
     assert!(o.schedules().is_empty(), "gone when its run ended");
+}
+
+fn project_of(o: &Orchestrator) -> &str {
+    o.project().id.as_str()
 }

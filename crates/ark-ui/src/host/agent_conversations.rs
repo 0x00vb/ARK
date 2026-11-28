@@ -505,7 +505,6 @@ impl Host {
         // The agents that ask the person something, per project: (project, agent).
         let mut asking_in: HashMap<String, HashSet<String>> = HashMap::new();
         let mut tasks_in: HashMap<String, Vec<TaskRecord>> = HashMap::new();
-        let mut made_for_schedules: HashMap<String, HashSet<String>> = HashMap::new();
         for entry in self.client_agents()? {
             let agent = &entry.agent;
             if agent.state == AgentState::Terminated {
@@ -513,18 +512,7 @@ impl Host {
             }
             let project = entry.project.id.as_str();
             // The agent a schedule made for itself is the schedule's, not a colleague.
-            if !made_for_schedules.contains_key(project) {
-                let own = self
-                    .engine
-                    .store
-                    .list_records("orch_schedule", Some(project))?
-                    .into_iter()
-                    .filter(|s| s["own_agent"] == true)
-                    .filter_map(|s| s["agent"].as_str().map(str::to_string))
-                    .collect();
-                made_for_schedules.insert(project.to_string(), own);
-            }
-            if made_for_schedules[project].contains(&agent.name) {
+            if !agent.is_colleague() {
                 continue;
             }
             if !asking_in.contains_key(project) {

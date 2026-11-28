@@ -75,7 +75,8 @@ const CANCEL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 mod copying;
 mod groups;
 mod held;
-mod placed;
+mod hub;
+pub(crate) mod placed;
 
 const DICTATION_CHUNK: usize = 256 * 1024;
 const DICTATION_MAX: usize = 8 * 60 * 16_000 * 2;
@@ -824,6 +825,8 @@ pub struct Host {
     computers: std::sync::OnceLock<Arc<crate::computers::Computers>>,
     /// How this runtime's dial to the one it joined is (ADR 0138).
     pub(crate) dial_state: Arc<Mutex<crate::dial::DialState>>,
+    /// Conversations of mirrored agents a client was shown: id -> (project here, agent).
+    mirror_threads: Mutex<HashMap<String, (String, String)>>,
     /// What this runtime knows of held chats while they run.
     held_live: Mutex<HashMap<String, held::HeldLive>>,
     /// One follower of events per place that holds chats here, and whether it is following.
@@ -1328,6 +1331,7 @@ impl Host {
             copy_locks: Mutex::new(Default::default()),
             computers: Default::default(),
             dial_state: Arc::new(Mutex::new(crate::dial::DialState::None)),
+            mirror_threads: Mutex::new(HashMap::new()),
             feed: Feed::new(),
             approvals: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
@@ -1982,6 +1986,22 @@ impl Host {
             .await?
         {
             return Ok(result);
+        }
+        // An agent of a computer that joined this runtime (ADR 0139): a person's turn there,
+        // once per mutation (a retry finds the same task).
+        if let Some((placed, chat)) = self.client_mirror_chat(&request.target) {
+            let body = request.input["body"].as_str().unwrap_or_default();
+            let thread = (!request.target.starts_with("agent:")).then_some(request.target.as_str());
+            return match self
+                .client_mirror_send(&placed, &chat, thread, body, record_id)
+                .await
+            {
+                Ok(_) => Ok(("completed", "Sent")),
+                Err(error) => {
+                    tracing::info!(%error, place = %chat.place, "a client's message did not reach its computer");
+                    Ok(("no_longer_applicable", "Its computer is not answering"))
+                }
+            };
         }
         match self.client_agent(&request.target) {
             Ok(Some(agent)) => {
@@ -4795,6 +4815,8 @@ impl Host {
                 crate::dial::removed(self.engine.store.root())?;
                 Ok(json!({}))
             }
+            // The runtime this one joined asks for its agents (ADR 0139).
+            "hub_agents" => self.hub_agents(&s("origin")).await,
             "computer_hosts" => match self.computers.get() {
                 Some(c) => Ok(json!(c.hosts().await)),
                 None => Ok(json!([])),
@@ -4845,6 +4867,7 @@ impl Host {
                 )
                 .await?;
                 self.forget_place(&name, &sessions).await;
+                self.forget_mirrors(&name);
                 self.emit(json!({ "kind": "attention", "linked": true }));
                 Ok(json!({}))
             }

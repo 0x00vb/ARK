@@ -1572,7 +1572,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             }
-            let body = json!({ "agents": host.all_agents()? });
+            // With the agents of computers that joined this runtime (ADR 0139).
+            let body = json!({ "agents": host.all_agents_placed().await? });
             respond(
                 &mut sock,
                 "200 OK",
@@ -1594,6 +1595,29 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             let Some((project, name)) = client_agent_conversations_path(path) else {
                 return respond(&mut sock, "404 Not Found", "text/plain", b"not found").await;
             };
+            if let Some((placed, chat)) = host.client_mirror(&project, &name) {
+                return match host.client_mirror_conversations(&placed, &chat).await {
+                    Ok(conversations) => {
+                        let body = json!({ "conversations": conversations });
+                        respond(
+                            &mut sock,
+                            "200 OK",
+                            "application/json",
+                            body.to_string().as_bytes(),
+                        )
+                        .await
+                    }
+                    Err(error) => {
+                        client_error(
+                            &mut sock,
+                            "computer_unavailable",
+                            &error.to_string(),
+                            "503 Service Unavailable",
+                        )
+                        .await
+                    }
+                };
+            }
             match host.client_agent_conversations(&project, &name)? {
                 Some(conversations) => {
                     let body = json!({ "conversations": conversations });
@@ -2070,6 +2094,28 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 .await;
             }
             let id = path.trim_start_matches("/client/v1/chats/");
+            if let Some((placed, chat)) = host.client_mirror_chat(id) {
+                return match host.client_mirror_conversation(&placed, &chat, id).await {
+                    Ok(body) => {
+                        respond(
+                            &mut sock,
+                            "200 OK",
+                            "application/json",
+                            body.to_string().as_bytes(),
+                        )
+                        .await
+                    }
+                    Err(error) => {
+                        client_error(
+                            &mut sock,
+                            "computer_unavailable",
+                            &error.to_string(),
+                            "503 Service Unavailable",
+                        )
+                        .await
+                    }
+                };
+            }
             let body = crate::client::conversation(&host, id).await?;
             respond(
                 &mut sock,

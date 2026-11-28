@@ -85,6 +85,10 @@ pub struct HeldChat {
     pub updated_at: Option<time::OffsetDateTime>,
     #[serde(default)]
     pub turns: u32,
+    /// A chat of the computer's own project that anchors its agents here (ADR 0139): its
+    /// files live there only, so nothing is copied either way.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mirror: bool,
 }
 
 const HELD: &str = "held_chat";
@@ -204,6 +208,65 @@ pub fn origin_project(
         &key,
         origin,
         &serde_json::json!({ "project": p.id.as_str(), "origin": origin, "origin_project": project }),
+    )?;
+    Ok(p)
+}
+
+/// The projects here that are copies of `origin`'s own (made by [`origin_project`]).
+pub fn copies_of(engine: &Engine, origin: &str) -> std::collections::HashSet<String> {
+    engine
+        .store
+        .list_records(ORIGIN, Some(origin))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|v| v["origin"].as_str() == Some(origin))
+        .filter_map(|v| v["project"].as_str().map(str::to_string))
+        .collect()
+}
+
+const MIRROR: &str = "mirror_project";
+
+/// Whether `project` here is a computer's own project kept for its agents (ADR 0139).
+pub fn is_mirror(engine: &Engine, project: &str) -> bool {
+    engine
+        .store
+        .list_records(MIRROR, None)
+        .unwrap_or_default()
+        .iter()
+        .any(|v| v["project"].as_str() == Some(project))
+}
+
+/// The project kept here for project `remote` of the computer whose store id is `runtime`
+/// (ADR 0139): one per project there, named as it is there (another number when taken).
+pub fn mirror_project(
+    engine: &Engine,
+    runtime: &str,
+    remote: &str,
+    name: &str,
+) -> anyhow::Result<Project> {
+    anyhow::ensure!(
+        !runtime.is_empty() && !remote.is_empty(),
+        "a computer's project names its computer"
+    );
+    let key = format!("{runtime}:{remote}");
+    if let Some(v) = engine.store.get_record(MIRROR, &key)? {
+        if let Some(id) = v["project"].as_str() {
+            if let Some(p) = engine.store.get_project(&ProjectId(id.to_string()))? {
+                return Ok(p);
+            }
+        }
+    }
+    let top = crate::interaction::top_projects(engine)?;
+    let base = match name.trim() {
+        "" => "project",
+        n => n,
+    };
+    let p = engine.create_project(&crate::interaction::unique_name(base, &top), "")?;
+    engine.store.put_record(
+        MIRROR,
+        &key,
+        runtime,
+        &serde_json::json!({ "project": p.id.as_str(), "runtime": runtime, "remote": remote }),
     )?;
     Ok(p)
 }

@@ -224,6 +224,15 @@ impl Computers {
         Ok(self.private("dial")?.join(format!("{id}.sock")))
     }
 
+    /// The names of the computers that dial in.
+    pub(crate) fn dial_names(&self) -> Vec<String> {
+        self.records()
+            .into_iter()
+            .filter(|r| r.dial.is_some())
+            .map(|r| r.name)
+            .collect()
+    }
+
     /// Whether the computer `id` is one kept here (it may dial).
     pub(crate) fn dials(&self, id: &str) -> bool {
         self.records().iter().any(|r| r.dial.as_deref() == Some(id))

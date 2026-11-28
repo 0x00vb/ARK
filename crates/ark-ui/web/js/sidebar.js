@@ -357,7 +357,10 @@ export class Sidebar {
         h("span.agent-text", h("span.agent-name", entry.label), sub ? h("span.agent-sub", sub) : null),
         end ? h("span.agent-end", { "data-mark": mark || null }, end) : "");
     }
-    const words = [entry.label, entry.twin ? entry.project_name : null, mark === "asking" ? "needs you" : mark === "working" ? "working" : null];
+    // An agent whose computer is not answering (ADR 0139) is dimmed; its label says so.
+    const away = Boolean(entry.place) && entry.online === false;
+    item.toggleAttribute("data-away", away);
+    const words = [entry.label, entry.twin ? entry.project_name : null, mark === "asking" ? "needs you" : mark === "working" ? "working" : null, away ? `${entry.place} is not answering` : null];
     button.setAttribute("aria-label", words.filter(Boolean).join(", "));
     button.title = entry.twin ? `${entry.label}\n${entry.project_name}` : entry.label;
     button.setAttribute("aria-disabled", String(!this.online));

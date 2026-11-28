@@ -267,6 +267,7 @@ impl Host {
             created_at: Some(now),
             updated_at: Some(now),
             turns: 0,
+            mirror: false,
         };
         held::keep(&self.engine, &chat)?;
         self.held_live.lock().unwrap().insert(
@@ -894,6 +895,7 @@ impl Host {
             | "computer_hosts"
             | "computer_invite"
             | "hub_leave"
+            | "hub_agents"
             | "computer_add"
             | "computer_remove"
             | "computer_terminal"

@@ -21,7 +21,7 @@ const READ: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// An agent of this runtime's project that runs on another computer.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(super) struct Placed {
+pub(crate) struct Placed {
     pub project: String,
     pub place: String,
     /// The chat held on that computer that names its replica of the project.
@@ -33,6 +33,13 @@ pub(super) struct Placed {
     pub folder: Option<String>,
     #[serde(default)]
     pub own_folder: bool,
+    /// An agent whose home is a computer that joined this runtime (ADR 0139): kept from what
+    /// that computer says, never spawned or ended here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mirror: bool,
+    /// Its last answer, as its computer said.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub preview: String,
 }
 
 impl Placed {
@@ -55,7 +62,7 @@ impl Host {
         placed_delete(&self.engine.store, project, agent)
     }
 
-    fn placed_all(&self) -> Vec<Placed> {
+    pub(super) fn placed_all(&self) -> Vec<Placed> {
         self.engine
             .store
             .list_records(PLACED, None)
@@ -193,13 +200,21 @@ impl Host {
 
     /// `agents {all}`: this runtime's agents, then those it placed on other computers. A
     /// computer that does not answer shows its agents as last remembered.
-    pub(super) async fn all_agents_placed(&self) -> anyhow::Result<Value> {
+    pub(crate) async fn all_agents_placed(self: &Arc<Self>) -> anyhow::Result<Value> {
+        // The agents of computers that joined this runtime first (ADR 0139).
+        self.adopt_computers().await;
         let mut rows = self.all_agents()?;
         let list = rows.as_array_mut().expect("a list");
         // Each computer is asked at once: a slow one costs its bound once, not once per agent.
-        let fresh =
-            futures::future::join_all(self.placed_all().into_iter().map(|p| self.placed_fresh(p)))
-                .await;
+        // A mirror was just read from its computer.
+        let fresh = futures::future::join_all(self.placed_all().into_iter().map(|p| async {
+            if p.mirror {
+                Some(p)
+            } else {
+                self.placed_fresh(p).await
+            }
+        }))
+        .await;
         for placed in fresh.into_iter().flatten() {
             let Some(project) = self
                 .engine
@@ -227,13 +242,16 @@ impl Host {
                 "asking": false,
                 "running": agent.running,
                 "updated_ms": agent.updated_ms,
-                "preview": "",
+                "preview": placed.preview,
                 "program": agent.on_program(),
                 "model": agent.spec.model,
                 "description": agent.spec.description,
                 "folder": placed.folder,
                 "own_folder": placed.own_folder,
                 "place": placed.place,
+                // Its computer answers: an agent of one that does not is shown dimmed.
+                "online": self.links.state(&placed.place) == Some(State::Ok),
+                "mirror": placed.mirror,
                 "session": placed.session,
                 "location": chat.map(|c| ResourceLocation {
                     runtime: if c.runtime.is_empty() { runtime } else { c.runtime },
@@ -306,6 +324,14 @@ impl Host {
         let project = self.top_project(params["project"].as_str().unwrap_or(""))?;
         let to = params["place"].as_str().filter(|p| !p.is_empty());
         let from = self.placed_get(project.id.as_str(), &agent);
+        if let Some(at) = from.as_ref().filter(|p| p.mirror) {
+            anyhow::ensure!(
+                to == Some(at.place.as_str()),
+                "`{agent}` lives on {}: move it there",
+                at.place
+            );
+            return Ok(json!({ "agent": agent, "place": to, "session": at.session }));
+        }
         let mut session = None;
         match (from, to) {
             (Some(at), Some(to)) if at.place == to => {
@@ -396,6 +422,8 @@ impl Host {
             record,
             own_folder: folder.as_ref().is_some_and(|f| f.1),
             folder: folder.map(|f| f.0),
+            mirror: false,
+            preview: String::new(),
         })?;
         self.settle_away(project, agent).await?;
         Ok(chat.session)
@@ -455,13 +483,13 @@ impl Host {
 static PLACED_WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// The lock guards no data, so a panic while it was held leaves nothing half written to recover.
-fn placed_lock() -> std::sync::MutexGuard<'static, ()> {
+pub(super) fn placed_lock() -> std::sync::MutexGuard<'static, ()> {
     PLACED_WRITES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn placed_read(store: &ark_store::Store, project: &str, agent: &str) -> Option<Placed> {
+pub(super) fn placed_read(store: &ark_store::Store, project: &str, agent: &str) -> Option<Placed> {
     store
         .get_record(PLACED, &Placed::key(project, agent))
         .ok()
@@ -470,7 +498,7 @@ fn placed_read(store: &ark_store::Store, project: &str, agent: &str) -> Option<P
 }
 
 /// Callers hold [`placed_lock`].
-fn placed_write(store: &ark_store::Store, placed: &Placed) -> anyhow::Result<()> {
+pub(super) fn placed_write(store: &ark_store::Store, placed: &Placed) -> anyhow::Result<()> {
     store.put_record(
         PLACED,
         &Placed::key(&placed.project, &placed.record.name),
@@ -480,7 +508,11 @@ fn placed_write(store: &ark_store::Store, placed: &Placed) -> anyhow::Result<()>
     Ok(())
 }
 
-fn placed_delete(store: &ark_store::Store, project: &str, agent: &str) -> anyhow::Result<()> {
+pub(super) fn placed_delete(
+    store: &ark_store::Store,
+    project: &str,
+    agent: &str,
+) -> anyhow::Result<()> {
     let _held = placed_lock();
     store.delete_record(PLACED, &Placed::key(project, agent))?;
     Ok(())
@@ -580,6 +612,8 @@ mod tests {
             record,
             folder: None,
             own_folder: false,
+            mirror: false,
+            preview: String::new(),
         }
     }
 

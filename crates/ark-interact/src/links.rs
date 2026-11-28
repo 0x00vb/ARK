@@ -119,7 +119,27 @@ impl Drop for Links {
 
 /// The calls a runtime makes on a computer that joined it about that joining (ADR 0138):
 /// signing itself out there when the person removes the computer.
-pub const HUB_CALLS: &[&str] = &["hub_leave"];
+pub const HUB_CALLS: &[&str] = &["hub_leave", "hub_agents"];
+
+/// Whether `path` is one of the reads a runtime makes on a joined computer's `client/v1` for
+/// a client of its own (ADR 0139): an agent's conversations, or one chat. Nothing else.
+pub fn client_read_allowed(path: &str) -> bool {
+    let seg = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 200
+            && !s.starts_with('.')
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+    };
+    if let Some(rest) = path.strip_prefix("/client/v1/chats/") {
+        return seg(rest);
+    }
+    if let Some(rest) = path.strip_prefix("/client/v1/agents/") {
+        let parts: Vec<&str> = rest.split('/').collect();
+        return parts.len() == 3 && seg(parts[0]) && seg(parts[1]) && parts[2] == "conversations";
+    }
+    false
+}
 
 /// How long a link's stream may be silent (it pings every 15 s) before it counts as gone.
 const IDLE: Duration = Duration::from_secs(40);
@@ -320,6 +340,22 @@ impl Links {
         call(&f, method, params).await
     }
 
+    /// One read of a joined computer's `client/v1` for a client of this runtime: only the
+    /// paths [`client_read_allowed`] lets through. Errors in words, without its address or
+    /// token.
+    pub async fn client_read(&self, runtime: &str, path: &str) -> anyhow::Result<Value> {
+        anyhow::ensure!(
+            client_read_allowed(path),
+            "`{path}` is not read from another computer"
+        );
+        let f = self.get(runtime)?;
+        match tokio::time::timeout(CALL, f.client.client_read(path)).await {
+            Ok(Ok(v)) => Ok(v),
+            Ok(Err(e)) => Err(anyhow::anyhow!(plain(&e, &f.link))),
+            Err(_) => anyhow::bail!("{runtime} is not answering"),
+        }
+    }
+
     /// Every event `runtime` sends from now on (with `{"kind": "alive"}` for its pings), for
     /// the chats it holds for this one. Errors are in words, without its address or token.
     pub async fn chat_events(
@@ -508,6 +544,40 @@ async fn follow(f: Arc<Followed>, changed: broadcast::Sender<()>) {
             backoff = Duration::from_secs(1);
         } else {
             wait(&mut backoff).await;
+        }
+    }
+}
+
+#[cfg(test)]
+mod hub_reads {
+    use super::client_read_allowed;
+
+    #[test]
+    fn a_runtime_reads_only_an_agents_conversations_and_one_chat_of_a_computer() {
+        for ok in [
+            "/client/v1/chats/agent:p1:scout",
+            "/client/v1/chats/0b6c-11ee",
+            "/client/v1/agents/p1/scout/conversations",
+        ] {
+            assert!(client_read_allowed(ok), "{ok}");
+        }
+        for refused in [
+            "/rpc",
+            "/events",
+            "/session",
+            "/client/v1/session",
+            "/client/v1/agents",
+            "/client/v1/events",
+            "/client/v1/mutations",
+            "/client/v1/terminals/open",
+            "/client/v1/chats/../session",
+            "/client/v1/chats/a/b",
+            "/client/v1/chats/",
+            "/client/v1/agents/p1/scout/conversations/x",
+            "/client/v1/agents/p1/../conversations",
+            "/client/v1/chats/a?x=1",
+        ] {
+            assert!(!client_read_allowed(refused), "{refused}");
         }
     }
 }

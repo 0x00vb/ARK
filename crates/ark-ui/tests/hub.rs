@@ -20,7 +20,13 @@ use serde_json::{json, Value};
 fn app(dir: &Path) -> App {
     let ark = Ark::builder()
         .store_root(dir)
-        .provider(Arc::new(MockProvider::new("m", vec![])))
+        .provider(Arc::new(MockProvider::new("m", vec![]).with_fallback(
+            |_| ark_sdk::prelude::ark_model::Completion {
+                content: "Answered on the laptop.".into(),
+                tool_calls: vec![],
+                usage: ark_sdk::prelude::ark_model::Usage::default(),
+            },
+        )))
         .planner(false)
         .critic(false)
         .build()
@@ -321,4 +327,141 @@ async fn removing_a_computer_revokes_the_hubs_token_there() {
         .unwrap()
         .iter()
         .any(|t| t.name == m.token_name));
+}
+
+/// A call on the window's project of `host`.
+async fn project_call(host: &Arc<Host>, operation: &str, input: Value) -> Value {
+    let location = host.call("summary", json!({})).await.unwrap()["location"].clone();
+    host.call(
+        "resource",
+        json!({
+            "ref": { "location": location, "kind": "project", "id": "" },
+            "operation": { "kind": operation, "input": input },
+        }),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
+    use sha2::{Digest, Sha256};
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let hub = hub(a.path()).await;
+    let laptop = computer(b.path()).await;
+    project_call(
+        &laptop,
+        "spawn_agent",
+        json!({ "spec": { "name": "scout", "title": "Scout" } }),
+    )
+    .await;
+    let code = invite(&hub).await;
+    ark_ui::dial::join(b.path(), &hub.url, &code, "macbook")
+        .await
+        .unwrap();
+    let links = hub.host.links();
+    assert!(
+        until(30, async || links.state("macbook")
+            == Some(ark_interact::links::State::Ok))
+        .await
+    );
+
+    // The page's sidebar: the computer's agent, where it lives, answering.
+    let rows = hub
+        .owner
+        .call("agents", json!({ "all": true }))
+        .await
+        .unwrap();
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "scout")
+        .cloned()
+        .unwrap_or_else(|| panic!("the computer's agent is listed: {rows}"));
+    assert_eq!(row["place"], "macbook");
+    assert_eq!(row["online"], true);
+    assert!(
+        row["location"]["session"].is_string(),
+        "it has an anchor: {row}"
+    );
+
+    // The phone: the same agent, its conversations, a message that runs on the computer.
+    let phone = Tokens::in_store(a.path())
+        .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
+        .unwrap()
+        .token;
+    let http = reqwest::Client::new();
+    let get = |path: String| {
+        let (http, phone, url) = (http.clone(), phone.clone(), hub.url.clone());
+        async move {
+            let res = http
+                .get(format!("{url}{path}"))
+                .bearer_auth(&phone)
+                .send()
+                .await
+                .unwrap();
+            assert!(res.status().is_success(), "{path}: {}", res.status());
+            res.json::<Value>().await.unwrap()
+        }
+    };
+    let agents = get("/client/v1/agents".into()).await;
+    let row = agents["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "scout")
+        .cloned()
+        .expect("the phone lists the computer's agent");
+    assert_eq!(row["place"], "macbook");
+    let project = row["project"].as_str().unwrap().to_string();
+    let conversations = get(format!("/client/v1/agents/{project}/scout/conversations")).await;
+    assert!(conversations["conversations"].is_array(), "{conversations}");
+    // A new agent's own chat is named by the agent, as the phone names it.
+    let id = format!("agent:{project}:scout");
+
+    let hello = get("/client/v1/hello".into()).await;
+    let input = json!({ "body": "Look at the logs.", "attachmentIds": [] });
+    let mutation = json!({
+        "epoch": hello["mutationEpoch"], "counter": "1", "operation": "chat.send", "target": id,
+        "inputDigest": format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap())),
+        "input": input,
+    });
+    let send = || {
+        http.post(format!("{}/client/v1/mutations", hub.url))
+            .bearer_auth(&phone)
+            .json(&mutation)
+            .send()
+    };
+    let first: Value = send().await.unwrap().json().await.unwrap();
+    let retry: Value = send().await.unwrap().json().await.unwrap();
+    assert_eq!(first["status"], "completed", "{first}");
+    assert_eq!(first, retry, "a retry gets the same receipt");
+
+    // The turn ran on the computer, once, and its answer reads through the hub.
+    let mut read = Value::Null;
+    let answered = until(30, async || {
+        read = get(format!("/client/v1/chats/{id}")).await;
+        read["messages"]
+            .as_array()
+            .is_some_and(|m| m.iter().any(|m| m["body"] == "Answered on the laptop."))
+    })
+    .await;
+    assert!(answered, "the answer comes back: {read}");
+    let people = read["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["body"] == "Look at the logs.")
+        .count();
+    assert_eq!(people, 1, "the message ran once: {read}");
+    let there = laptop.call("agents", json!({ "all": true })).await.unwrap();
+    assert!(
+        there
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["name"] == "scout" && r["place"].is_null()),
+        "the agent's home is still the computer"
+    );
 }

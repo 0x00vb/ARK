@@ -441,6 +441,11 @@ impl Host {
         project: &Project,
         big: bool,
     ) -> anyhow::Result<Value> {
+        anyhow::ensure!(
+            !ark_interact::held::is_mirror(&self.engine, project.id.as_str()),
+            "the files of `{}` live on another computer: they are not copied",
+            project.name
+        );
         let key = self.copy_key(place, &project.id)?;
         let lock = self.copy_lock("origin", &key);
         let _guard = lock.lock().await;
@@ -517,6 +522,12 @@ impl Host {
     /// What changed on a held chat's computer since the last send or bring back, and which of
     /// those files changed here too (each needs a choice).
     pub(super) async fn place_changes(&self, chat: &HeldChat) -> anyhow::Result<Value> {
+        // A computer's own project (ADR 0139): its files live there only.
+        if chat.mirror {
+            return Ok(
+                json!({ "count": 0, "changes": Changes::default(), "both": [], "too_big": false }),
+            );
+        }
         let project = self.held_project(chat)?;
         let state = self
             .links
@@ -561,6 +572,11 @@ impl Host {
         choices: &HashMap<String, String>,
         big: bool,
     ) -> anyhow::Result<Value> {
+        anyhow::ensure!(
+            !chat.mirror,
+            "the files of this project live on {}: they are not copied",
+            chat.place
+        );
         let project = self.held_project(chat)?;
         let place = chat.place.as_str();
         let dir = self.engine.workspace_dir(&project.id)?;

@@ -1,0 +1,266 @@
+//! Work the person's agent hands to colleagues is traced on the board (ADR 0133), ends once
+//! (ADR 0134); the agent keeps what the person said across its chats (ADR 0135); a message
+//! for work to an idle agent on the person's turn points to `agents.start` (ADR 0136).
+//! Scripted models only.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use ark_model::{Completion, Message, Provider, ToolCall, ToolDef, Usage};
+use ark_orchestrate::*;
+use ark_sdk::prelude::*;
+use serde_json::json;
+
+const CONTINUED: &str = "colleagues you started from this chat have finished";
+
+/// "zzsplit" starts h1 and h2; "zzmsg" messages h1; a helper answers from its brief; a
+/// continuation answers "Combined."; anything else answers "ok". Every request is kept.
+struct Model {
+    requests: Mutex<Vec<String>>,
+    results: Mutex<Vec<(String, String)>>,
+}
+
+fn reply(text: &str, calls: Vec<(&str, serde_json::Value)>) -> Completion {
+    Completion {
+        content: text.into(),
+        tool_calls: calls
+            .into_iter()
+            .enumerate()
+            .map(|(n, (name, arguments))| ToolCall {
+                id: format!("c{n}"),
+                name: name.into(),
+                arguments,
+            })
+            .collect(),
+        usage: Usage::measured(10, 5),
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for Model {
+    async fn complete(
+        &self,
+        system: &str,
+        messages: &[Message],
+        _: &[ToolDef],
+    ) -> ark_model::Result<Completion> {
+        let text = format!(
+            "{system}\n{}",
+            messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        self.requests.lock().unwrap().push(text.clone());
+        let called = |name: &str| {
+            messages
+                .iter()
+                .any(|m| m.tool_name.as_deref() == Some(name))
+        };
+        for m in messages.iter().filter(|m| m.tool_name.is_some()) {
+            self.results
+                .lock()
+                .unwrap()
+                .push((m.tool_name.clone().unwrap_or_default(), m.content.clone()));
+        }
+        if text.contains("delegated by lead") || text.contains("started by lead") {
+            return Ok(reply("helper result", vec![]));
+        }
+        if text.contains(CONTINUED) {
+            return Ok(reply("Combined.", vec![]));
+        }
+        if text.contains("zzsplit") && !called("agents.start") {
+            return Ok(reply(
+                "",
+                vec![
+                    (
+                        "agents.start",
+                        json!({ "to": "h1", "objective": "Part one of the garden plan" }),
+                    ),
+                    (
+                        "agents.start",
+                        json!({ "to": "h2", "objective": "Part two of the garden plan" }),
+                    ),
+                ],
+            ));
+        }
+        if text.contains("zzmsg") && !called("agents.message") {
+            return Ok(reply(
+                "",
+                vec![(
+                    "agents.message",
+                    json!({ "to": "h1", "text": "Please do part one" }),
+                )],
+            ));
+        }
+        if called("agents.start") {
+            return Ok(reply("When they report back, I will combine them.", vec![]));
+        }
+        Ok(reply("ok", vec![]))
+    }
+
+    fn describe(&self) -> String {
+        "m".into()
+    }
+}
+
+struct World {
+    _dir: tempfile::TempDir,
+    ark: Ark,
+    o: Orchestrator,
+    m: Arc<Model>,
+}
+
+async fn world() -> World {
+    let m = Arc::new(Model {
+        requests: Mutex::new(Vec::new()),
+        results: Mutex::new(Vec::new()),
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .provider(Arc::new(ark_model::MockProvider::new("unused", vec![])))
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let project = ark.create_project("team", "a test").unwrap();
+    let mm = m.clone();
+    let o = Orchestrator::builder(&ark, &project)
+        .configure_models(move |b| b.provider("m", mm as Arc<dyn Provider>))
+        .build()
+        .unwrap();
+    for name in ["lead", "h1", "h2"] {
+        o.spawn(AgentSpec::new(name).model("m")).await.unwrap();
+    }
+    World {
+        _dir: dir,
+        ark,
+        o,
+        m,
+    }
+}
+
+fn said(text: &str) -> TaskSpec {
+    let mut t = TaskSpec::new(text);
+    t.person = true;
+    t
+}
+
+async fn settled(o: &Orchestrator) {
+    for _ in 0..500 {
+        if o.tasks().iter().all(|t| t.state.is_final()) {
+            tokio::time::sleep(Duration::from_millis(60)).await;
+            if o.tasks().iter().all(|t| t.state.is_final()) {
+                return;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never settled: {:?}", o.tasks());
+}
+
+#[tokio::test]
+async fn work_handed_to_colleagues_is_on_the_board_owned_by_each_and_done_with_it() {
+    let w = world().await;
+    w.o.run("lead", said("zzsplit Plan the garden.\nMore detail here."))
+        .await
+        .unwrap();
+    settled(&w.o).await;
+    let started: Vec<TaskRecord> =
+        w.o.tasks()
+            .into_iter()
+            .filter(|t| matches!(&t.origin, Origin::Agent { agent, .. } if agent == "lead"))
+            .collect();
+    assert_eq!(started.len(), 2);
+    let board = w.o.board();
+    assert_eq!(board.len(), 2, "one card per part: {board:?}");
+    for t in &started {
+        let card = board
+            .iter()
+            .find(|c| Some(&c.id) == t.item.as_ref())
+            .expect("the task names its card");
+        assert_eq!(card.owner.as_deref(), Some(t.owner.as_str()));
+        assert_eq!(card.state, WorkState::Done);
+        assert!(card.title.starts_with("Part "), "{}", card.title);
+        assert_eq!(card.tasks, vec![t.id.clone()]);
+    }
+    assert_eq!(board[0].board, board[1].board, "one board for the request");
+    let boards = w.o.boards();
+    assert_eq!(boards.len(), 1);
+    assert_eq!(boards[0].goal, "zzsplit Plan the garden");
+}
+
+#[tokio::test]
+async fn a_request_that_went_to_colleagues_ends_once_on_its_last_answer() {
+    let w = world().await;
+    let turn = w.o.run("lead", said("zzsplit the plan")).await.unwrap();
+    settled(&w.o).await;
+    let tasks = w.o.tasks();
+    let ends: Vec<&TaskRecord> = tasks.iter().filter(|t| t.ends_request(&tasks)).collect();
+    assert_eq!(ends.len(), 1, "{tasks:?}");
+    assert_eq!(ends[0].continues.as_deref(), Some(turn.id.as_str()));
+    assert_eq!(ends[0].result.as_deref(), Some("Combined."));
+    // A plain turn with no colleagues ends nothing to be told about.
+    w.o.run("lead", said("hello")).await.unwrap();
+    let tasks = w.o.tasks();
+    assert_eq!(tasks.iter().filter(|t| t.ends_request(&tasks)).count(), 1);
+}
+
+#[tokio::test]
+async fn the_agent_keeps_what_the_person_said_for_its_other_chats_and_only_that() {
+    let w = world().await;
+    let one = w.o.start_thread("lead").unwrap();
+    w.o.run(
+        "lead",
+        said("By the way, my manager is Rosa Vidal. What time is it?").thread(&one),
+    )
+    .await
+    .unwrap();
+    let two = w.o.start_thread("lead").unwrap();
+    w.o.run("lead", said("Write the weekly note.").thread(&two))
+        .await
+        .unwrap();
+    let last = w.m.requests.lock().unwrap().last().cloned().unwrap();
+    assert!(last.contains("my manager is Rosa Vidal"), "{last}");
+    assert!(!last.contains("What time is it"), "a question is not kept");
+    // Kept with the agent, not with its colleagues, and not from a brief it sends.
+    let lead = w.o.agent("lead").unwrap();
+    let memories = w
+        .ark
+        .engine()
+        .store
+        .project_memories(&ProjectId(lead.scope))
+        .unwrap();
+    assert_eq!(memories.len(), 1, "{memories:?}");
+    w.o.run("lead", said("zzsplit remember the plan"))
+        .await
+        .unwrap();
+    settled(&w.o).await;
+    let h1 = w.o.agent("h1").unwrap();
+    assert!(w
+        .ark
+        .engine()
+        .store
+        .project_memories(&ProjectId(h1.scope))
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn a_message_to_an_idle_agent_on_the_persons_turn_says_how_to_start_it() {
+    let w = world().await;
+    w.o.run("lead", said("zzmsg do part one")).await.unwrap();
+    let results = w.m.results.lock().unwrap().clone();
+    let (_, text) = results
+        .iter()
+        .find(|(a, _)| a == "agents.message")
+        .expect("the message's result");
+    assert!(text.contains("call agents.start"), "{text}");
+    assert_eq!(
+        w.o.agent("h1").unwrap().inbox.len(),
+        1,
+        "kept for its next task"
+    );
+}

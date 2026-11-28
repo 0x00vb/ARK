@@ -1,0 +1,44 @@
+# 0135. An agent keeps what its person said
+
+Status: Accepted. Date: 2026-11-28. Amends 0079 (project memory is reviewed and project scoped)
+and 0116 (`role.set` reads `text` too).
+
+## Context
+
+The owner (2026-11-28): "agents with memory"; "no need for details showing what it remembers,
+we should notice by the agents not forgetting". A fact told in one chat reached a later chat
+only if the model looked it up (`conversations.search`, 0110) or rewrote its role
+(`role.set`). `ark-bench` `agent-memory`: simulated 0 of 1; live Haiku 2 of 3, each through
+`role.set`, 2 calls each, the first with `text` instead of `instructions`.
+
+## Decision
+
+| Part | Decision |
+|---|---|
+| What | Sentences of the person's own message that state something lasting: "remember", "from now on", "I prefer", "call me", "my X is/wants/uses", "always"/"never" at the start or after a person as subject, and the Spanish forms. Not questions; not sentences with secret words (password, token, key, login, credentials, clave...), a link, code or a quote (pasted material); scrubbed; 15 to 300 characters, at most 3 a message, none from a message over 4000 characters. Code decides; no model call |
+| Whose words | Only the person's own chat turn with the agent (`own_chat_turn`), as it ends, whether it succeeded, failed or was stopped (the person said it either way). Never a brief, a colleague's result, a group turn, a tool result |
+| Where | Project memory (0079) in the agent's own project (`AgentRecord.scope`), topic `person-said-<hash>`, source the person's chat, so active as a `remember` command's is. This amends 0079's "no raw-chat classifier": the person's own words are their review. Each agent has its own project, so colleagues do not see it; the agent's scheduled runs do |
+| Loaded | Every task of that agent, newest 8 first, before word-matched corrections, inside 0079's cap (1000 tokens or 1/8 of the budget), under its own line: their words, the current message wins. Counted in `ContextReport.memory` |
+| Bounds | 32 kept per agent, the oldest forgotten. They do not offer `memory.suggest`. `/memory` lists them and `forget id` removes one: no new UI |
+| `role.set` | Accepts `text` as its instructions (the live model's first try in 3 of 3) |
+
+## Rejected
+
+| Option | Why not |
+|---|---|
+| A distill model call per turn | A call per message; code catches the measured cases |
+| Keep them pending for review | The owner asked for no memory UI; nothing would ever load |
+| Word-match them like corrections | "Draft the report for my manager" shares no word with "Rosa Vidal wants three bullets" |
+
+## Consequences
+
+- About 60 to 120 tokens on every request of an agent that was told something.
+- A sentence like "I prefer we stop here" is kept; the person can forget it.
+- Copies stay in traces and stored turns, as for any message (0079).
+
+## Check
+
+`crates/ark-runtime/tests/project_memory.rs` (sentences, secrets, questions, pasted text, caps,
+order, `offered`); `crates/ark-orchestrate/tests/teamwork.rs`
+`the_agent_keeps_what_the_person_said_for_its_other_chats_and_only_that`. `ark-bench`
+`agent-memory`.

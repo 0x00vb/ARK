@@ -241,9 +241,11 @@ fn list_at(engine: &Engine, labels: &Labels, now: u64) -> Vec<Item> {
 fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec<Item>> {
     // Only tasks that can make an item are read in full: an open question, a finish in the
     // window, or a schedule's runs (its latest run decides).
+    // Open tasks too: whether a request has ended depends on colleagues still working.
     let tasks = ark_orchestrate::try_tasks_where(&engine.store, |v| {
         !v["question"].is_null()
             || !v["schedule"].is_null()
+            || v["finished_ms"].is_null()
             || v["finished_ms"]
                 .as_u64()
                 .is_some_and(|f| now.saturating_sub(f) <= KEPT_MS)
@@ -284,9 +286,11 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
         let Some(finished) = t.finished_ms.filter(|f| now.saturating_sub(*f) <= KEPT_MS) else {
             continue;
         };
+        // The end of a request the person typed that went to colleagues (ADR 0134).
+        let ended = t.report_to.is_none() && t.ends_request(&tasks);
         let kind = match t.state {
             TaskState::Failed if person_started(t) => Kind::Failed,
-            TaskState::Done if t.report_to.is_some() => Kind::Finished,
+            TaskState::Done if t.report_to.is_some() || ended => Kind::Finished,
             _ => continue,
         };
         if let Some(s) = &t.schedule {
@@ -312,17 +316,30 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
         if cleared.contains(&id) {
             continue;
         }
-        let Some(place) = names.place(&t.project, t.report_to.as_deref(), Some(&t.owner)) else {
+        let chat = if ended {
+            ark_orchestrate::stored_turn_chat(&engine.store, t)
+        } else {
+            t.report_to.clone()
+        };
+        let Some(place) = names.place(&t.project, chat.as_deref(), Some(&t.owner)) else {
             continue;
         };
-        let title = clip(&t.objective, 80);
+        // A continuation's own objective is the runtime's brief: the title is the person's.
+        let title = match &t.continues {
+            Some(turn) => tasks
+                .iter()
+                .find(|x| &x.id == turn)
+                .map(|x| clip(&x.objective, 80))
+                .unwrap_or_else(|| "Your request".into()),
+            None => clip(&t.objective, 80),
+        };
         let line = match kind {
             Kind::Failed if t.reply => {
                 clip(&scrub(t.error.as_deref().unwrap_or("did not finish")), 500)
             }
             Kind::Failed => format!("Did not finish: {title}"),
             // The agent's own message: the notice says what it said, as the chat shows it.
-            _ if t.reply => match t.result.as_deref().map(str::trim) {
+            _ if t.reply || ended => match t.result.as_deref().map(str::trim) {
                 Some(r) if !r.is_empty() => clip(&scrub(r), 500),
                 _ => ark_orchestrate::EMPTY_ANSWER.to_string(),
             },
@@ -333,7 +350,7 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
             id,
             kind,
             project: t.project.clone(),
-            chat: t.report_to.clone(),
+            chat,
             task: Some(t.id.clone()),
             agent: Some(t.owner.clone()),
             title,

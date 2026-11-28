@@ -728,6 +728,20 @@ pub fn try_tasks_where(
         .collect()
 }
 
+/// The chat of an agent's own task as stored: its thread, else the agent's default chat.
+pub fn stored_turn_chat(store: &ark_store::Store, task: &crate::TaskRecord) -> Option<String> {
+    task.thread.clone().or_else(|| {
+        store
+            .get_record(
+                crate::orchestrator::AGENT,
+                &format!("{}/{}", task.project, task.owner),
+            )
+            .ok()??["session"]
+            .as_str()
+            .map(str::to_string)
+    })
+}
+
 /// Projects whose orchestrators should open when an app starts, so their work goes on with no
 /// window: schedules that still run, and tasks a stopped process left open (ADR 0036).
 pub fn projects_with_work(store: &ark_store::Store) -> Vec<String> {

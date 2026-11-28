@@ -248,6 +248,7 @@ name = "ark-bench"
 version = "0.56.1"
 dependencies = [
  "anyhow",
+ "ark-interact",
  "ark-orchestrate",
  "ark-sdk",
  "async-trait",

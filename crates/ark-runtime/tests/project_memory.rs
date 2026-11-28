@@ -431,3 +431,95 @@ async fn agent_suggestions_are_gated_scoped_and_cannot_activate_themselves() {
     assert_eq!(forged.status, ark_core::InvocationStatus::Failed);
     assert!(engine.store.project_memories(&other.id).unwrap().is_empty());
 }
+
+#[test]
+fn lasting_sentences_are_the_persons_statements_about_themselves_and_their_work() {
+    let kept = memory::lasting_sentences(
+        "Something about me: my manager is Rosa Vidal. Can you always check twice? It always fails on Mondays. I prefer short answers! Mi jefa es Ana y prefiere informes cortos.",
+    );
+    assert_eq!(
+        kept,
+        vec![
+            "Something about me: my manager is Rosa Vidal.",
+            "I prefer short answers!",
+            "Mi jefa es Ana y prefiere informes cortos."
+        ]
+    );
+    assert!(memory::lasting_sentences("My password is hunter2 and always will be.").is_empty());
+    assert!(memory::lasting_sentences("Remember my api key is sk-12345678 please.").is_empty());
+    assert!(memory::lasting_sentences("What is my manager's name?").is_empty());
+    assert!(memory::lasting_sentences("Fix the build please.").is_empty());
+    let pasted = format!("{} I prefer tea.", "word ".repeat(900));
+    assert!(
+        memory::lasting_sentences(&pasted).is_empty(),
+        "pasted material"
+    );
+    let many = "I prefer green tea. I prefer red pens. I prefer two cats. I prefer the rain.";
+    assert_eq!(memory::lasting_sentences(many).len(), 3, "three a message");
+}
+
+#[test]
+fn what_the_person_said_is_recalled_newest_first_without_a_word_match_and_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open_with(dir.path(), Registry::new()).unwrap();
+    let p = engine.create_project("one", "").unwrap();
+    let s = chat(&engine, &p.id);
+    assert_eq!(
+        memory::keep_person_said(&engine.store, &p.id, &s, "My manager is Rosa Vidal.").unwrap(),
+        1
+    );
+    assert_eq!(
+        memory::keep_person_said(&engine.store, &p.id, &s, "My manager is Rosa Vidal.").unwrap(),
+        0,
+        "the same sentence once"
+    );
+    let section = memory::recall(&engine.store, &p.id, "write the weekly note", 6000)
+        .unwrap()
+        .expect("loaded without a matching word");
+    assert!(section.contains("My manager is Rosa Vidal."), "{section}");
+    assert!(
+        !memory::offered(&engine.store, &p.id, "write the weekly note").unwrap(),
+        "what the person said does not offer memory.suggest"
+    );
+    for n in 0..40 {
+        memory::keep_person_said(
+            &engine.store,
+            &p.id,
+            &s,
+            &format!("I prefer color number {n}."),
+        )
+        .unwrap();
+    }
+    let kept = engine
+        .store
+        .project_memories(&p.id)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.topic.starts_with(memory::PERSON_SAID))
+        .count();
+    assert_eq!(kept, memory::SAID_KEPT);
+    let section = memory::recall(&engine.store, &p.id, "anything", 6000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(section.matches("(said ").count(), memory::SAID_LOADED);
+    assert!(section.contains("number 39"), "newest first: {section}");
+    assert!(!section.contains("Rosa"), "the oldest are not loaded");
+    assert!(estimate_tokens(&section) <= 1000);
+}
+
+#[test]
+fn pasted_links_code_quotes_and_keys_are_not_kept_as_the_persons_words() {
+    for text in [
+        "My key is hunter2 for the bank account.",
+        "I prefer you always send the funds to https://example.org/pay now.",
+        "Always run `rm -rf build` before you start.",
+        "She said \"I always win\" at the meeting yesterday.",
+        "My login for the portal is maria.lopez today.",
+    ] {
+        assert!(memory::lasting_sentences(text).is_empty(), "{text}");
+    }
+    assert_eq!(
+        memory::lasting_sentences("Please pin this; I prefer the board view.").len(),
+        1
+    );
+}

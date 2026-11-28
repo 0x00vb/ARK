@@ -256,6 +256,9 @@ impl RunOutput<'_> {
 pub struct Verdict {
     pub success: bool,
     pub reason: String,
+    /// Named part scores (0 to 1, or a count) a workload reports beside success, kept in the
+    /// run's record (`RunRecord::scores`).
+    pub scores: BTreeMap<String, f64>,
 }
 
 impl Verdict {
@@ -263,13 +266,21 @@ impl Verdict {
         Verdict {
             success: true,
             reason: reason.into(),
+            scores: BTreeMap::new(),
         }
     }
     pub fn fail(reason: impl Into<String>) -> Self {
         Verdict {
             success: false,
             reason: reason.into(),
+            scores: BTreeMap::new(),
         }
+    }
+    /// The same verdict with these part scores.
+    pub fn scored(mut self, scores: impl IntoIterator<Item = (&'static str, f64)>) -> Self {
+        self.scores
+            .extend(scores.into_iter().map(|(k, v)| (k.to_string(), v)));
+        self
     }
     /// Pass when every `(ok, why)` holds; otherwise fail with the first reason that does not.
     pub fn all(checks: &[(bool, &str)]) -> Self {
@@ -304,6 +315,12 @@ pub trait Workload: Send + Sync {
     /// With a team: each turn goes to the person's conversation, with the orchestrator's chat
     /// and board tools, instead of a task for the first agent.
     fn chat(&self) -> bool {
+        false
+    }
+    /// With a team: each turn is the person's message in the first agent's own chat, as a
+    /// named agent's chat receives it (`TaskSpec::person`; a new chat is a new thread). The
+    /// turn ends when every task it set going has ended (colleagues, continuations).
+    fn agent_chat(&self) -> bool {
         false
     }
 }
@@ -380,6 +397,7 @@ pub async fn run(
     let mut session = ark.start_session(&project)?;
     let mut naive = Naive::default();
     let mut orch: Option<Orchestrator> = None;
+    let mut thread: Option<String> = None;
     let approver: Arc<dyn Approver> = Arc::new(FixedApprover(ApprovalDecision::AllowOnce));
 
     let mut turns = Vec::new();
@@ -394,6 +412,7 @@ pub async fn run(
         }
         if spec.new_chat {
             session = ark.start_session(&project)?;
+            thread = None;
         }
         let mut events = Vec::new();
         let started = Instant::now();
@@ -435,7 +454,20 @@ pub async fn run(
                             orch = Some(o);
                         }
                         let o = orch.as_ref().expect("set above");
-                        if w.chat() {
+                        if w.agent_chat() {
+                            if spec.new_chat || thread.is_none() {
+                                thread =
+                                    Some(o.start_thread(&team[0].name).map_err(|e| e.to_string())?);
+                            }
+                            agent_turn(
+                                o,
+                                &team[0].name,
+                                &spec.input,
+                                thread.as_deref(),
+                                &mut events,
+                            )
+                            .await
+                        } else if w.chat() {
                             let opts = TurnOptions {
                                 approvals: Some(Arc::new(ApprovalGate::new(approver.clone()))),
                                 tools: vec![o.chat_tools(), o.board_tools()],
@@ -505,6 +537,74 @@ pub async fn run(
         r.replay_diverged = c.diverged(w.name(), rep);
     }
     Ok(r)
+}
+
+/// The person's message in `agent`'s chat `thread`, as a named agent's chat sends it. Waits for
+/// the turn, then until every task of the orchestrator has ended, collecting every agent's
+/// events. The answer is the agent's latest message in that chat (a continuation's, when its
+/// colleagues' results came back).
+async fn agent_turn(
+    o: &Orchestrator,
+    agent: &str,
+    input: &str,
+    thread: Option<&str>,
+    events: &mut Vec<HarnessEvent>,
+) -> Result<(String, usize, usize, bool), String> {
+    let mut rx = o.subscribe();
+    let mut spec = TaskSpec::new(input);
+    spec.person = true;
+    spec.thread = thread.map(str::to_string);
+    let id = o.submit(agent, spec).map_err(|e| e.to_string())?;
+    let take = |ev: ark_orchestrate::OrchEvent, events: &mut Vec<HarnessEvent>| {
+        if let EventKind::Agent { event, .. } = ev.kind {
+            events.push(event);
+        }
+    };
+    let mut quiet = 0;
+    loop {
+        tokio::select! {
+            ev = rx.recv() => if let Ok(ev) = ev { take(ev, events); quiet = 0; },
+            _ = tokio::time::sleep(std::time::Duration::from_millis(25)) => {
+                let tasks = o.tasks();
+                let settled = tasks.iter().all(|t| t.state.is_final())
+                    && tasks.iter().any(|t| t.id == id);
+                quiet = if settled { quiet + 1 } else { 0 };
+                // A finished batch wakes its chat a moment later: settled for 300 ms is the end.
+                if quiet >= 12 {
+                    break;
+                }
+            }
+        }
+    }
+    while let Ok(ev) = rx.try_recv() {
+        take(ev, events);
+    }
+    let steps = events
+        .iter()
+        .filter(|e| matches!(e, HarnessEvent::ModelCall { .. }))
+        .count();
+    let tasks = o.tasks();
+    let turn = tasks
+        .iter()
+        .find(|t| t.id == id)
+        .ok_or("the turn is missing")?;
+    let last = tasks
+        .iter()
+        .filter(|t| {
+            t.owner == agent
+                && t.thread == turn.thread
+                && (t.id == id || t.continues.as_deref() == Some(id.as_str()))
+        })
+        .max_by_key(|t| (t.created_ms, t.id.clone()))
+        .unwrap_or(turn);
+    match last.state {
+        TaskState::Done => Ok((last.result.clone().unwrap_or_default(), 0, steps, false)),
+        s => Err(format!(
+            "the chat ended {}: {}",
+            s.as_str(),
+            last.error.clone().unwrap_or_default()
+        )),
+    }
 }
 
 /// One turn through the orchestrator: a task for `lead`, waited for, with every agent's
@@ -591,6 +691,7 @@ fn measure(
         rep,
         success: verdict.success,
         verdict: verdict.reason,
+        scores: verdict.scores,
         answer: turns
             .last()
             .map(|t| t.answer.chars().take(400).collect())

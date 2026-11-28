@@ -178,3 +178,7 @@ Local integration decisions:
 - [0130-an-agent-reaches-the-persons-agents-by-the-name-they-write](0130-an-agent-reaches-the-persons-agents-by-the-name-they-write.md)
 - [0131-a-finished-turn-shows-its-answer-not-its-steps](0131-a-finished-turn-shows-its-answer-not-its-steps.md)
 - [0132-the-computer-works-behind-the-persons-window](0132-the-computer-works-behind-the-persons-window.md)
+- [0133-work-handed-to-an-agent-is-a-card-it-owns](0133-work-handed-to-an-agent-is-a-card-it-owns.md)
+- [0134-the-person-is-told-once-when-a-request-ends](0134-the-person-is-told-once-when-a-request-ends.md)
+- [0135-an-agent-keeps-what-its-person-said](0135-an-agent-keeps-what-its-person-said.md)
+- [0136-a-message-to-an-idle-agent-says-how-to-start-it](0136-a-message-to-an-idle-agent-says-how-to-start-it.md)

@@ -69,9 +69,9 @@ pub use record::{
     TaskState, ToolCallRecord, Usage,
 };
 pub use schedule::{
-    all_tasks, projects_with_work, scheduled_projects, tasks_where, try_projects_with_work,
-    try_scheduled_projects, try_tasks_where, IfMissed, ScheduleChange, ScheduleRecord,
-    ScheduleState, When,
+    all_tasks, projects_with_work, scheduled_projects, stored_turn_chat, tasks_where,
+    try_projects_with_work, try_scheduled_projects, try_tasks_where, IfMissed, ScheduleChange,
+    ScheduleRecord, ScheduleState, When,
 };
 pub use spec::{AgentSpec, Budget, TaskSpec};
 pub use tools::{

@@ -1,3 +1,12 @@
+# Teamwork and agent memory on branch `teamwork`, not released (2026-11-28)
+
+| Item | State |
+|---|---|
+| Change | ADR 0133 (work handed on is a card the agent owns), 0134 (one notice when a request that went to colleagues ends), 0135 (an agent keeps the person's lasting sentences, amends 0079), 0136 (`agents.message` to an idle agent on the person's turn says to start it). `ark-bench`: `teamwork`, `agent-memory`, `agent-memory-aside` through a named agent's chat |
+| Measured | Live n=3, before to after: Haiku teamwork 0/3 to 3/3, Sonnet 0/3 to 2/3 (board 0 to 1.0, notices 0 to 1); fact said in passing (`agent-memory-aside`) 0/6 to 6/6; `agent-memory` Sonnet 3/3 both, Haiku 2/3 to 1/6 (three bullets kept 6/6, the manager's name in 1/6). Sim: 23 earlier workloads no delta. Spend $1.86. `../board/evidence/teamwork-20261128/README.md` |
+| Gates | qa plan and implementation (haiku): blockers fixed or answered in the README. Touched crates: tests, clippy, fmt pass |
+| Not done | `scripts/ci.sh` (disk 10 to 17 GB free, under the 30 GB floor); a live run through Desktop; `agents.create` making a duplicate agent with only its creator's tools (1 of 21 live after-runs) |
+
 # Core 0.56.1 patch: a step an app shows for review stays in sight (2026-11-28)
 
 | Item | State |

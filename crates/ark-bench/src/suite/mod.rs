@@ -10,6 +10,7 @@ mod analysis;
 mod board;
 mod claims;
 mod files;
+mod teamwork;
 pub mod tools;
 mod web;
 mod workbooks;
@@ -18,6 +19,7 @@ pub use analysis::{analysis, AnalysisSpec};
 pub use board::{board, BoardSpec};
 pub use claims::{claimed_files, claimed_schedule, ClaimsSpec};
 pub use files::{files_edit, FilesSpec};
+pub use teamwork::{agent_memory, agent_memory_aside, teamwork, AgentChatSpec};
 pub use web::{web, WebSpec};
 pub use workbooks::{workbooks, WorkbooksSpec};
 
@@ -38,10 +40,10 @@ pub struct Spec {
     pub name: &'static str,
     pub class: &'static str,
     pub description: &'static str,
-    turns: Turns,
-    policy: Policy,
-    prepare: Option<Prepare>,
-    check: Check,
+    pub(super) turns: Turns,
+    pub(super) policy: Policy,
+    pub(super) prepare: Option<Prepare>,
+    pub(super) check: Check,
 }
 
 impl Workload for Spec {
@@ -75,7 +77,7 @@ impl Workload for Spec {
 }
 
 /// The suite's agent: every simulated tool, `calc.eval` preloaded.
-fn builder(env: &Env) -> ArkBuilder {
+pub(super) fn builder(env: &Env) -> ArkBuilder {
     let mut registry = Registry::new();
     for a in tools::all() {
         registry.register(a);
@@ -89,7 +91,9 @@ fn one(input: &'static str) -> Turns {
     Arc::new(move |_| vec![TurnSpec::new(input)])
 }
 
-fn answer(f: impl Fn(&SimRequest) -> String + Send + Sync + 'static) -> crate::sim::Answer {
+pub(super) fn answer(
+    f: impl Fn(&SimRequest) -> String + Send + Sync + 'static,
+) -> crate::sim::Answer {
     Arc::new(f)
 }
 
@@ -110,7 +114,7 @@ fn housekeeping(r: &SimRequest) -> Option<Reply> {
     None
 }
 
-fn has(s: &str, needle: &str) -> bool {
+pub(super) fn has(s: &str, needle: &str) -> bool {
     s.to_lowercase().contains(&needle.to_lowercase())
 }
 
@@ -140,6 +144,9 @@ pub fn all(long_turns: usize) -> Vec<Box<dyn Workload>> {
         Box::new(analysis()),
         Box::new(files_edit()),
         Box::new(workbooks()),
+        Box::new(teamwork()),
+        Box::new(agent_memory()),
+        Box::new(agent_memory_aside()),
     ]
 }
 
@@ -307,7 +314,7 @@ pub fn multi_step() -> Spec {
 }
 
 /// Find Ada Lovelace, list her orders, and add the amounts: each step needs the last result.
-fn order_total_goals(r: &SimRequest) -> Vec<Goal> {
+pub(super) fn order_total_goals(r: &SimRequest) -> Vec<Goal> {
     let mut g = vec![Goal::call(
         "crm.find_customer",
         json!({ "name": "Ada Lovelace" }),

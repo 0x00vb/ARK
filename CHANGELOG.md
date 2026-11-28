@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+Agents work together on the board, tell the person once, and keep what the person said.
+
+### Changed
+
+- Work an agent hands on without naming a board item (`agents.start`, `agents.delegate`, `work.later`) gets a card on the board of the request it serves, owned by the agent doing it (`WorkItem.handed`); it moves to done with the task (ADR 0133). A card made from the brief alone is not repeated in the worker's brief.
+- A person's request that went to colleagues ends with one finished item in the attention list (and so one notice on their devices): its last answer in the chat (ADR 0134). The attention list now also reads open tasks.
+- An agent keeps the lasting sentences of the person's own messages ("my manager is...", "I prefer...", "from now on...") as active project memory in its own project, and every task of that agent loads the newest 8 within the memory cap (ADR 0135, amends 0079). They do not offer `memory.suggest`; `/memory` lists and forgets them.
+- On the person's own turn, `agents.message` to an agent with nothing open says it waits unread and to call `agents.start` (ADR 0136). `role.set` reads `text` as its instructions.
+- `ark-bench`: `teamwork` and `agent-memory` workloads run the person's messages through a named agent's chat (`Workload::agent_chat`); `Verdict::scored` and `RunRecord.scores` keep part scores.
+
+### Breaking
+
+- `ark_bench::Verdict` has a new field `scores` (struct literals add it; `Verdict::pass`/`fail` set it).
+
 ## [0.56.1] - 2026-11-28
 
 ### Fixed

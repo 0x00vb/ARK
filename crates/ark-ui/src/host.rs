@@ -5405,7 +5405,7 @@ impl Host {
                 ark_interact::interaction::list_projects(&self.engine, &self.project()?.id)?,
             )?),
             "models" => {
-                let backends = ark_interact::ark_sdk::prelude::ark_model::catalog().await;
+                let backends = Box::pin(ark_interact::ark_sdk::prelude::ark_model::catalog()).await;
                 // A provider connected since the start: with no model yet, it gives one.
                 if self.pick_default.load(Ordering::Relaxed) {
                     let conv = self.cur();

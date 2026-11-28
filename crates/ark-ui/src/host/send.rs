@@ -104,8 +104,18 @@ impl Sent {
 }
 
 impl Host {
-    /// Send `m` to the chat `conv` (module docs). The caller holds `self.switching`.
-    pub(super) async fn send_message(
+    /// Send `m` to the chat `conv` (module docs). The caller holds `self.switching`. Boxed: it
+    /// is awaited inside the host's large call future.
+    pub(super) fn send_message(
+        self: &Arc<Self>,
+        conv: Arc<Conv>,
+        m: Message,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<Sent>> + Send + '_>>
+    {
+        Box::pin(self.send_message_inner(conv, m))
+    }
+
+    async fn send_message_inner(
         self: &Arc<Self>,
         conv: Arc<Conv>,
         m: Message,

@@ -51,6 +51,9 @@ pub struct ComputerSetup {
 
 const KIND: &str = "computer";
 
+/// How long a code for a computer to join stays good.
+const INVITE: Duration = Duration::from_secs(10 * 60);
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Record {
     #[serde(default)]
@@ -71,6 +74,10 @@ struct Record {
     /// install. Its token is a session it gave for a code.
     #[serde(default)]
     url: Option<String>,
+    /// A computer that dials out to this runtime (ADR 0138): its id in `access.json`. Its
+    /// link is a socket here that the dial carries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dial: Option<String>,
 }
 
 pub(crate) struct Computers {
@@ -85,6 +92,20 @@ pub(crate) struct Computers {
     /// The last command a step left for the person to run in a terminal, by target: never
     /// one a client sends.
     terminals: Mutex<HashMap<String, Vec<String>>>,
+    /// This runtime's saved tokens, once it serves with them: computers can dial in then.
+    tokens: std::sync::OnceLock<crate::access::Tokens>,
+    /// One join at a time: a name is checked and kept together.
+    joining: Mutex<()>,
+    /// The line a person runs on a computer to join, from the app.
+    join_command: std::sync::OnceLock<String>,
+    /// The dial carried for each computer id: a new dial ends the one before.
+    dials: Mutex<HashMap<String, Dialed>>,
+}
+
+/// One carried dial: dropping `stop` ends it; `done` is free once it has ended.
+struct Dialed {
+    stop: tokio::sync::oneshot::Sender<()>,
+    done: Arc<tokio::sync::Mutex<()>>,
 }
 
 fn secret_name(name: &str) -> String {
@@ -121,7 +142,156 @@ impl Computers {
             tunnels: Mutex::new(HashMap::new()),
             busy: Mutex::new(Default::default()),
             terminals: Mutex::new(HashMap::new()),
+            tokens: std::sync::OnceLock::new(),
+            join_command: std::sync::OnceLock::new(),
+            joining: Mutex::new(()),
+            dials: Mutex::new(HashMap::new()),
         })
+    }
+
+    /// Computers may dial in from now on, checked against `tokens` (ADR 0138).
+    pub(crate) fn use_tokens(&self, tokens: crate::access::Tokens) {
+        let _ = self.tokens.set(tokens);
+    }
+
+    pub(crate) fn use_join_command(&self, line: String) {
+        let _ = self.join_command.set(line);
+    }
+
+    /// The line to run on a computer to join, with `{url}` and `{code}`.
+    pub(crate) fn join_command(&self) -> Option<&str> {
+        self.join_command.get().map(String::as_str)
+    }
+
+    /// Whether a computer can join this runtime by dialing out to it.
+    pub(crate) fn can_invite(&self) -> bool {
+        cfg!(unix) && self.tokens.get().is_some()
+    }
+
+    /// A code a computer trades to join, good for ten minutes, and when it ends.
+    pub(crate) fn invite(&self) -> anyhow::Result<(String, u64)> {
+        let tokens = self
+            .tokens
+            .get()
+            .filter(|_| cfg!(unix))
+            .ok_or_else(|| anyhow::anyhow!("computers cannot join this runtime"))?;
+        let code = tokens.computer_code(INVITE)?;
+        let ends = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+            + INVITE.as_millis() as u64;
+        Ok((code, ends))
+    }
+
+    /// A computer traded its code: keep it as `name` (another number when taken), with the
+    /// token it gave for this runtime, and link it. Its name here.
+    pub(crate) fn joined(&self, id: &str, name: &str, token: &str) -> anyhow::Result<String> {
+        anyhow::ensure!(!token.is_empty(), "the computer sent no token");
+        let _one = self.joining.lock().unwrap();
+        let base: String = name
+            .chars()
+            .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '))
+            .take(40)
+            .collect::<String>()
+            .trim()
+            .to_string();
+        let base = if base.is_empty() {
+            "computer".to_string()
+        } else {
+            base
+        };
+        let taken: Vec<String> = self.records().into_iter().map(|r| r.name).collect();
+        let mut name = base.clone();
+        let mut k = 2;
+        while taken.contains(&name) {
+            name = format!("{base} {k}");
+            k += 1;
+        }
+        self.setup.secrets.set(&secret_name(&name), token)?;
+        let r = Record {
+            name: name.clone(),
+            target: name.clone(),
+            linger: true,
+            dial: Some(id.to_string()),
+            ..Default::default()
+        };
+        self.engine
+            .store
+            .put_record(KIND, &name, "", &serde_json::to_value(&r)?)?;
+        let _ = self.engine.store.delete_record(REMOVED, &name);
+        if let Err(e) = self.connect(&r) {
+            let _ = self.engine.store.delete_record(KIND, &name);
+            let _ = self.setup.secrets.delete(&secret_name(&name));
+            return Err(e);
+        }
+        Ok(name)
+    }
+
+    fn dial_socket(&self, id: &str) -> std::io::Result<PathBuf> {
+        Ok(self.private("dial")?.join(format!("{id}.sock")))
+    }
+
+    /// The names of the computers that dial in.
+    pub(crate) fn dial_names(&self) -> Vec<String> {
+        self.records()
+            .into_iter()
+            .filter(|r| r.dial.is_some())
+            .map(|r| r.name)
+            .collect()
+    }
+
+    /// The name here of the computer `id` that dials in.
+    pub(crate) fn dial_name(&self, id: &str) -> Option<String> {
+        self.records()
+            .into_iter()
+            .find(|r| r.dial.as_deref() == Some(id))
+            .map(|r| r.name)
+    }
+
+    /// Whether the computer `id` is one kept here (it may dial).
+    pub(crate) fn dials(&self, id: &str) -> bool {
+        self.records().iter().any(|r| r.dial.as_deref() == Some(id))
+    }
+
+    /// Carry the dial of computer `id` until it ends, or until a newer dial of it.
+    pub(crate) async fn carry<S>(
+        &self,
+        id: &str,
+        ws: tokio_tungstenite::WebSocketStream<S>,
+    ) -> anyhow::Result<()>
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    {
+        #[cfg(unix)]
+        {
+            let path = self.dial_socket(id)?;
+            let (stop, stopped) = tokio::sync::oneshot::channel();
+            let done = Arc::new(tokio::sync::Mutex::new(()));
+            let before = self.dials.lock().unwrap().insert(
+                id.to_string(),
+                Dialed {
+                    stop,
+                    done: done.clone(),
+                },
+            );
+            // The dial before goes first, and its socket with it.
+            if let Some(before) = before {
+                drop(before.stop);
+                let _ = before.done.lock().await;
+            }
+            let _held = done.lock().await;
+            let ended = tokio::select! {
+                ended = crate::dial::carry(ws, &path) => ended,
+                _ = stopped => Ok(()),
+            };
+            ended
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (id, ws);
+            anyhow::bail!("this system has no Unix sockets")
+        }
     }
 
     /// A folder of `dir`, checked first: this user's own, 0700, not a link, so another user
@@ -159,6 +329,8 @@ impl Computers {
                     "state": self.links.state(&r.name),
                     "linger": r.linger,
                     "busy": busy.contains(&r.target),
+                    // It dials out to this runtime: nothing to install or keep running here.
+                    "dial": r.dial.is_some(),
                     // Reached at its address: its sign-in there stays until signed out there.
                     "address": r.url.is_some(),
                 })
@@ -188,6 +360,20 @@ impl Computers {
 
     /// Keep a tunnel to `r` and link it with its token.
     fn connect(&self, r: &Record) -> anyhow::Result<()> {
+        if let Some(id) = &r.dial {
+            let token = self
+                .setup
+                .secrets
+                .get(&secret_name(&r.name))?
+                .ok_or_else(|| anyhow::anyhow!("no token kept for {}", r.name))?;
+            let socket = self.dial_socket(id)?;
+            self.links.add(Link::new(
+                r.name.clone(),
+                format!("unix:{}", socket.display()),
+                token,
+            ));
+            return Ok(());
+        }
         if let Some(url) = &r.url {
             let token = self
                 .setup
@@ -322,6 +508,7 @@ impl Computers {
             linger: done.started.linger,
             token: token_name.to_string(),
             url: None,
+            dial: None,
         };
         if let Some(t) = done.started.linger_terminal {
             self.terminals.lock().unwrap().insert(r.target.clone(), t);
@@ -414,7 +601,15 @@ impl Computers {
                     .chat(name, "chat_key", json!({ "forget": sent }))
                     .await?;
             }
-            if r.url.is_none() {
+            if r.dial.is_some() {
+                // It signs this runtime out there first, while it still answers; one that does
+                // not answer signs itself out at its next dial (the credential is revoked).
+                if self.links.state(name) == Some(ark_interact::links::State::Ok) {
+                    if let Err(e) = self.links.hub(name, "hub_leave", json!({})).await {
+                        tracing::info!("{name}: could not sign out there now: {e:#}");
+                    }
+                }
+            } else if r.url.is_none() {
                 let ssh = Ssh::system(self.setup.ssh_config.clone())
                     .ok_or_else(|| anyhow::anyhow!("this computer has no ssh"))?;
                 let target = Target::parse(&r.target).map_err(anyhow::Error::msg)?;
@@ -428,6 +623,12 @@ impl Computers {
                 .await;
                 session.close().await;
                 done.map_err(|f| anyhow::anyhow!(f.words))?;
+            }
+        }
+        if let (Some(id), Some(tokens)) = (&r.dial, self.tokens.get()) {
+            tokens.revoke_computer(id)?;
+            if let Some(d) = self.dials.lock().unwrap().remove(id) {
+                drop(d.stop);
             }
         }
         ark_interact::held::forget_keys_sent(&self.engine, name);

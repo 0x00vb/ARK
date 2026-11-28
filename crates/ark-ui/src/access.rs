@@ -48,6 +48,17 @@ impl TokenInfo {
     }
 }
 
+/// What a runtime says of a computer's credential (ADR 0138).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ComputerCheck {
+    /// The computer with this id.
+    Live(String),
+    /// The person removed it: the computer should sign itself out.
+    Removed,
+    /// Not known here: perhaps a runtime restored from an older copy. Keep trying.
+    Unknown,
+}
+
 /// A session a link was traded for.
 #[derive(Clone, Debug)]
 pub struct Session {
@@ -126,6 +137,14 @@ struct File {
     pair_misses: Vec<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pairing_assertions: Vec<ConsumedPairingAssertion>,
+    /// Computers that dial out to this runtime (ADR 0138), named by their id. Kept apart from
+    /// every other array: no check but [`Tokens::check_computer`] reads them, so a computer's
+    /// credential opens no other route, and an older binary ignores them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    computer_tokens: Vec<Entry>,
+    /// Codes a computer trades for its credential ([`Tokens::computer_code`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    computer_codes: Vec<Link>,
 }
 
 /// Wrong typed codes allowed in [`PAIR_WINDOW_MS`] before every open code ends.
@@ -175,6 +194,18 @@ impl File {
         self.links = owner_links;
     }
 
+    /// A typed code was wrong: past [`PAIR_TRIES`] in the window, every open code ends.
+    fn missed_code(&mut self) {
+        self.pair_misses.push(now_ms());
+        let extra = self.pair_misses.len().saturating_sub(PAIR_TRIES);
+        self.pair_misses.drain(..extra);
+        if self.pair_misses.len() >= PAIR_TRIES {
+            self.links.retain(|l| !l.short);
+            self.client_links.retain(|l| !l.short);
+            self.computer_codes.clear();
+        }
+    }
+
     /// Drop sessions and links whose time is up.
     fn prune(&mut self, now: u64) {
         self.separate_scopes();
@@ -182,6 +213,7 @@ impl File {
         self.client_tokens.retain(|t| t.info.live(now));
         self.links.retain(|l| l.expires_ms > now);
         self.client_links.retain(|l| l.expires_ms > now);
+        self.computer_codes.retain(|l| l.expires_ms > now);
         self.pair_misses
             .retain(|t| now.saturating_sub(*t) < PAIR_WINDOW_MS);
         self.pairing_assertions
@@ -378,6 +410,7 @@ impl Tokens {
             let known_other_scope = file
                 .links(other_scope)
                 .iter()
+                .chain(&file.computer_codes)
                 .any(|link| same(&link.sha256, &h) && link.short == short);
             let matching_secret = file
                 .links(scope)
@@ -385,13 +418,7 @@ impl Tokens {
                 .position(|link| same(&link.sha256, &h) && link.short == short);
             let Some(i) = matching_secret else {
                 if short && !known_other_scope {
-                    file.pair_misses.push(now_ms());
-                    let extra = file.pair_misses.len().saturating_sub(PAIR_TRIES);
-                    file.pair_misses.drain(..extra);
-                    if file.pair_misses.len() >= PAIR_TRIES {
-                        file.links.retain(|l| !l.short);
-                        file.client_links.retain(|l| !l.short);
-                    }
+                    file.missed_code();
                 }
                 return Ok(None);
             };
@@ -661,6 +688,113 @@ impl Tokens {
             .chain(file.client_tokens)
             .find(|token| same(&token.sha256, &h) && token.info.live(now))
             .map(|token| token.info.name)
+    }
+
+    /// A code a computer trades once for its credential (ADR 0138): `K7Q4-ZP2M`, good for
+    /// `valid_for`. Wrong codes count with every other typed code ([`PAIR_TRIES`]).
+    pub fn computer_code(&self, valid_for: Duration) -> anyhow::Result<String> {
+        self.update(|file| {
+            let raw: String = uuid::Uuid::new_v4()
+                .as_bytes()
+                .iter()
+                .take(8)
+                .map(|b| PAIR_ALPHABET[(*b % 32) as usize] as char)
+                .collect();
+            file.computer_codes.push(Link {
+                name: String::new(),
+                sha256: hash(&raw),
+                expires_ms: now_ms() + valid_for.as_millis() as u64,
+                session_ms: 0,
+                short: true,
+                until_ms: None,
+                scope: CredentialScope::Owner,
+            });
+            Ok(format!("{}-{}", &raw[..4], &raw[4..]))
+        })
+    }
+
+    /// Trade a computer code for `(computer id, credential)`, once. None when the code is
+    /// unknown, used or late. A code made for another use is left unused.
+    pub fn redeem_computer(&self, code: &str) -> anyhow::Result<Option<(String, String)>> {
+        let typed: String = code
+            .trim()
+            .chars()
+            .filter(|c| !matches!(c, '-' | ' '))
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        if typed.len() != 8 || !typed.bytes().all(|b| PAIR_ALPHABET.contains(&b)) {
+            return Ok(None);
+        }
+        let h = hash(&typed);
+        self.update(|file| {
+            let Some(i) = file
+                .computer_codes
+                .iter()
+                .position(|link| same(&link.sha256, &h))
+            else {
+                let other = file
+                    .links
+                    .iter()
+                    .chain(&file.client_links)
+                    .any(|link| link.short && same(&link.sha256, &h));
+                if !other {
+                    file.missed_code();
+                }
+                return Ok(None);
+            };
+            file.computer_codes.remove(i);
+            let id = format!("c{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+            let credential = secret("arkc_");
+            file.computer_tokens.push(Entry {
+                info: TokenInfo {
+                    name: id.clone(),
+                    created_ms: now_ms(),
+                    expires_ms: None,
+                    scope: CredentialScope::Owner,
+                    installation_id: None,
+                },
+                sha256: hash(&credential),
+            });
+            Ok(Some((id, credential)))
+        })
+    }
+
+    /// What this runtime says of a computer credential. The only reader of computer
+    /// credentials.
+    pub fn check_computer(&self, credential: &str) -> ComputerCheck {
+        if credential.is_empty() {
+            return ComputerCheck::Unknown;
+        }
+        let h = hash(credential);
+        let Ok(file) = self.read() else {
+            return ComputerCheck::Unknown;
+        };
+        match file
+            .computer_tokens
+            .into_iter()
+            .find(|t| same(&t.sha256, &h))
+        {
+            Some(t) if t.info.expires_ms.is_none() => ComputerCheck::Live(t.info.name),
+            Some(_) => ComputerCheck::Removed,
+            None => ComputerCheck::Unknown,
+        }
+    }
+
+    /// End the computer `id`'s credential. It is kept as ended, so the computer learns it was
+    /// removed (and not that this runtime lost its file). Whether it was live.
+    pub fn revoke_computer(&self, id: &str) -> anyhow::Result<bool> {
+        self.update(|file| {
+            let mut was = false;
+            for t in file
+                .computer_tokens
+                .iter_mut()
+                .filter(|t| t.info.name == id)
+            {
+                was |= t.info.expires_ms.is_none();
+                t.info.expires_ms.get_or_insert(now_ms());
+            }
+            Ok(was)
+        })
     }
 
     /// The credential when it is live and carries exactly `scope`.

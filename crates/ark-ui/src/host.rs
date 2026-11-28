@@ -75,7 +75,8 @@ const CANCEL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 mod copying;
 mod groups;
 mod held;
-mod placed;
+mod hub;
+pub(crate) mod placed;
 
 const DICTATION_CHUNK: usize = 256 * 1024;
 const DICTATION_MAX: usize = 8 * 60 * 16_000 * 2;
@@ -822,6 +823,12 @@ pub struct Host {
     held: Mutex<Option<String>>,
     /// The person's computers over SSH, when the app offers them (ADR 0052).
     computers: std::sync::OnceLock<Arc<crate::computers::Computers>>,
+    /// How this runtime's dial to the one it joined is (ADR 0138).
+    pub(crate) dial_state: Arc<Mutex<crate::dial::DialState>>,
+    /// Conversations of mirrored agents a client was shown: id -> (project here, agent).
+    mirror_threads: Mutex<HashMap<String, (String, String)>>,
+    /// When the agents of joined computers were last read (ADR 0139).
+    adopted: tokio::sync::Mutex<Option<std::time::Instant>>,
     /// What this runtime knows of held chats while they run.
     held_live: Mutex<HashMap<String, held::HeldLive>>,
     /// One follower of events per place that holds chats here, and whether it is following.
@@ -1325,6 +1332,9 @@ impl Host {
             worker_setup_owners: Mutex::new(Default::default()),
             copy_locks: Mutex::new(Default::default()),
             computers: Default::default(),
+            dial_state: Arc::new(Mutex::new(crate::dial::DialState::None)),
+            mirror_threads: Mutex::new(HashMap::new()),
+            adopted: tokio::sync::Mutex::new(None),
             feed: Feed::new(),
             approvals: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
@@ -1980,6 +1990,22 @@ impl Host {
         {
             return Ok(result);
         }
+        // An agent of a computer that joined this runtime (ADR 0139): a person's turn there,
+        // once per mutation (a retry finds the same task).
+        if let Some((placed, chat)) = self.client_mirror_chat(&request.target) {
+            let body = request.input["body"].as_str().unwrap_or_default();
+            let thread = (!request.target.starts_with("agent:")).then_some(request.target.as_str());
+            return match self
+                .client_mirror_send(&placed, &chat, thread, body, record_id)
+                .await
+            {
+                Ok(_) => Ok(("completed", "Sent")),
+                Err(error) => {
+                    tracing::info!(%error, place = %chat.place, "a client's message did not reach its computer");
+                    Ok(("no_longer_applicable", "Its computer is not answering"))
+                }
+            };
+        }
         match self.client_agent(&request.target) {
             Ok(Some(agent)) => {
                 return self
@@ -2086,7 +2112,7 @@ impl Host {
         }
     }
 
-    fn emit(&self, v: Value) {
+    pub(crate) fn emit(&self, v: Value) {
         self.feed.send(v);
     }
 
@@ -2173,6 +2199,25 @@ impl Host {
         let _ = self.computers.set(c);
     }
 
+    /// This runtime's agents reach the person's agents on other computers through the runtime
+    /// it joined, when it joined one (ADR 0140).
+    pub(crate) fn use_others(&self, store: &std::path::Path) {
+        self.orchs.set_others(Arc::new(crate::dial::HubOthers {
+            store: store.to_path_buf(),
+        }));
+    }
+
+    /// Where this runtime keeps its store.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn store_root(&self) -> std::path::PathBuf {
+        self.engine.store.root().to_path_buf()
+    }
+
+    /// The person's computers, when the app offers them.
+    pub(crate) fn computers_handle(&self) -> Option<Arc<crate::computers::Computers>> {
+        self.computers.get().cloned()
+    }
+
     /// The other runtimes whose items this one shows too (ADR 0043 step 4). The app sets them
     /// (`Links::set`, `ArkUi::link`): the people who reach this runtime act on those as its owner.
     pub fn links(&self) -> Arc<ark_interact::links::Links> {
@@ -2193,6 +2238,20 @@ impl Host {
             .values()
             .map(|(shown, _)| shown.clone())
             .collect();
+        // What waits on the computers that joined this runtime (ADR 0140): a request that
+        // ended there, a question an agent there asks. A phone paired here is told, as for
+        // this runtime's own. Computers linked over SSH or by address keep their own devices.
+        let joined = self
+            .computers_handle()
+            .map(|c| c.dial_names())
+            .unwrap_or_default();
+        out.extend(
+            self.links
+                .items()
+                .iter()
+                .filter(|i| i.runtime.as_ref().is_some_and(|r| joined.contains(r)))
+                .map(ark_interact::attention::notice),
+        );
         for shown in local.iter().chain(self.held_questions().iter()) {
             // An agent's question is the list's (its task keeps it).
             if !shown["request"]["agent"].is_null() {
@@ -4767,9 +4826,30 @@ impl Host {
                 let c = self.computers.get();
                 Ok(json!({
                     "can_add": c.is_some(),
+                    // A computer can join by dialing out here (ADR 0138).
+                    "can_invite": c.is_some_and(|c| c.can_invite()),
+                    "join_command": c.and_then(|c| c.join_command()),
                     "computers": c.map(|c| c.list()).unwrap_or_default(),
                 }))
             }
+            // A code a computer trades to join this runtime, and when it ends (ADR 0138).
+            "computer_invite" => {
+                let c = self
+                    .computers
+                    .get()
+                    .ok_or_else(|| anyhow::anyhow!("this app does not add computers"))?;
+                let (code, ends_ms) = c.invite()?;
+                Ok(json!({ "code": code, "ends_ms": ends_ms }))
+            }
+            // The runtime this one joined removed it: sign that runtime out here (ADR 0138).
+            "hub_leave" => {
+                crate::dial::removed(self.engine.store.root())?;
+                Ok(json!({}))
+            }
+            // The runtime this one joined asks for its agents (ADR 0139).
+            "hub_agents" => self.hub_agents(&s("origin")).await,
+            // Work this computer's agent handed to another computer ended there (ADR 0140).
+            "hub_reached_done" => self.hub_reached_done(&params).await,
             "computer_hosts" => match self.computers.get() {
                 Some(c) => Ok(json!(c.hosts().await)),
                 None => Ok(json!([])),
@@ -4820,6 +4900,7 @@ impl Host {
                 )
                 .await?;
                 self.forget_place(&name, &sessions).await;
+                self.forget_mirrors(&name);
                 self.emit(json!({ "kind": "attention", "linked": true }));
                 Ok(json!({}))
             }
@@ -4949,7 +5030,8 @@ impl Host {
             }
             // This runtime's items and the linked runtimes' (ADR 0043 step 4), with what is wrong
             // with a link, if anything. `attention` stays this runtime's own: a runtime that
-            // links this one reads it, and its devices hear only of its own items.
+            // links this one reads it, and its devices hear only of its own items and those of
+            // the computers that joined it (ADR 0140).
             "attention_all" => {
                 let links = self.links();
                 Ok(json!({

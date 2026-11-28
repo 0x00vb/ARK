@@ -183,5 +183,8 @@ Local integration decisions:
 - [0135-the-person-is-told-once-when-a-request-ends](0135-the-person-is-told-once-when-a-request-ends.md)
 - [0136-an-agent-keeps-what-its-person-said](0136-an-agent-keeps-what-its-person-said.md)
 - [0137-a-message-to-an-idle-agent-says-how-to-start-it](0137-a-message-to-an-idle-agent-says-how-to-start-it.md)
+- [0138-a-computer-joins-a-runtime-by-dialing-out](0138-a-computer-joins-a-runtime-by-dialing-out.md)
+- [0139-a-runtime-shows-the-agents-of-the-computers-that-joined-it](0139-a-runtime-shows-the-agents-of-the-computers-that-joined-it.md)
+- [0140-an-agent-hands-work-to-an-agent-on-another-computer](0140-an-agent-hands-work-to-an-agent-on-another-computer.md)
 - [0142-the-runtime-owns-the-model-it-starts-on](0142-the-runtime-owns-the-model-it-starts-on.md)
 - [0145-a-face-has-eyes-that-move](0145-a-face-has-eyes-that-move.md)

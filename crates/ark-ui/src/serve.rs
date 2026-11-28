@@ -250,6 +250,9 @@ struct RequestContext {
     route_id: Arc<Option<String>>,
     provider_authorization: Option<Arc<ark_model::authorization::ClaudeAuthorization>>,
     provider_listener_id: Option<String>,
+    /// The connections this listener serves at once. A computer's dial lasts for hours, so it
+    /// gives its place back while it is carried (ADR 0138).
+    connection_limit: Arc<tokio::sync::Semaphore>,
 }
 
 struct ProviderAuthorizationGuard {
@@ -327,6 +330,17 @@ async fn serve_with(
             };
             // A device that asked for notifications lasts as long as what added it.
             host.notifier.use_tokens(tokens.clone());
+            if surface == ListenerSurface::Full {
+                // Computers may dial in, and this runtime dials the one it joined (ADR 0138).
+                if let Some(c) = host.computers_handle() {
+                    c.use_tokens(tokens.clone());
+                    host.resume_handoffs();
+                }
+                // Its agents reach the person's agents on other computers (ADR 0140).
+                if let Some(store) = tokens.path().parent() {
+                    host.use_others(store);
+                }
+            }
             (served, Check::Tokens(tokens))
         }
     };
@@ -341,7 +355,15 @@ async fn serve_with(
     let provider_listener_id = provider_authorization
         .as_ref()
         .map(|_| uuid::Uuid::new_v4().to_string());
+    let connection_limit = Arc::new(tokio::sync::Semaphore::new(
+        if surface == ListenerSurface::ClientOnly {
+            CLIENT_CONNECTIONS
+        } else {
+            FULL_CONNECTIONS
+        },
+    ));
     let request_context = RequestContext {
+        connection_limit: connection_limit.clone(),
         host: host.clone(),
         assets,
         check: check.clone(),
@@ -354,7 +376,28 @@ async fn serve_with(
         provider_listener_id: provider_listener_id.clone(),
     };
     let webhook_listener = host.register_webhook_listener(port, webhook_origin.as_deref())?;
+    // Streams of the runtime this one joined arrive as connections (ADR 0138).
+    let (dialed_tx, mut dialed) = tokio::sync::mpsc::channel::<tokio::io::DuplexStream>(16);
+    let member = match (check.as_ref(), surface) {
+        (Check::Tokens(tokens), ListenerSurface::Full) => tokens.path().parent().map(|store| {
+            tokio::spawn(crate::dial::member(
+                store.to_path_buf(),
+                dialed_tx,
+                host.dial_state.clone(),
+            ))
+        }),
+        _ => None,
+    };
     let task = tokio::spawn(async move {
+        struct Member(Option<tokio::task::JoinHandle<()>>);
+        impl Drop for Member {
+            fn drop(&mut self) {
+                if let Some(t) = self.0.take() {
+                    t.abort();
+                }
+            }
+        }
+        let _member = Member(member);
         let _webhook_listener = webhook_listener;
         let _provider_authorization_guard = provider_authorization
             .as_ref()
@@ -365,13 +408,6 @@ async fn serve_with(
             });
         let mut mutations = tokio::time::interval(std::time::Duration::from_millis(250));
         let mut connections = tokio::task::JoinSet::new();
-        let connection_limit = Arc::new(tokio::sync::Semaphore::new(
-            if surface == ListenerSurface::ClientOnly {
-                CLIENT_CONNECTIONS
-            } else {
-                FULL_CONNECTIONS
-            },
-        ));
         loop {
             tokio::select! {
                 accepted = listener.accept() => {
@@ -389,6 +425,16 @@ async fn serve_with(
                             }
                             continue;
                         }
+                    };
+                    let request_context = request_context.clone();
+                    connections.spawn(async move {
+                        let _permit = permit;
+                        let _ = handle(sock, request_context).await;
+                    });
+                }
+                Some(sock) = dialed.recv() => {
+                    let Ok(permit) = Arc::clone(&connection_limit).try_acquire_owned() else {
+                        continue;
                     };
                     let request_context = request_context.clone();
                     connections.spawn(async move {
@@ -759,6 +805,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
         route_id,
         provider_authorization,
         provider_listener_id,
+        connection_limit,
     } = context;
     let check = check.as_ref();
     let entry = entry.as_ref();
@@ -890,6 +937,147 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
         return respond(&mut sock, "403 Forbidden", "text/plain", b"origin").await;
     }
     match (req.method.as_str(), req.path.as_str()) {
+        // A computer joins with a code and dials out here (ADR 0138). Its credential opens
+        // these two routes and nothing else: no other check reads computer credentials.
+        ("POST", crate::dial::JOIN_PATH) if surface == ListenerSurface::Full => {
+            let (Check::Tokens(tokens), Some(computers)) = (check, host.computers_handle()) else {
+                return respond(&mut sock, "404 Not Found", "text/plain", b"not found").await;
+            };
+            if !computers.can_invite() {
+                return respond(&mut sock, "404 Not Found", "text/plain", b"not found").await;
+            }
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            let token = body["token"].as_str().unwrap_or("");
+            if token.is_empty() || token.len() > 200 {
+                return respond(
+                    &mut sock,
+                    "400 Bad Request",
+                    "application/json",
+                    br#"{"error":"Update ARK on this computer"}"#,
+                )
+                .await;
+            }
+            let Some((id, credential)) =
+                tokens.redeem_computer(body["code"].as_str().unwrap_or(""))?
+            else {
+                let words = json!({ "error": "That code did not work. Make a new one there: Settings › Computers." });
+                return respond(
+                    &mut sock,
+                    "401 Unauthorized",
+                    "application/json",
+                    words.to_string().as_bytes(),
+                )
+                .await;
+            };
+            let name = match computers.joined(&id, body["name"].as_str().unwrap_or(""), token) {
+                Ok(name) => name,
+                Err(e) => {
+                    let _ = tokens.revoke_computer(&id);
+                    return Err(e);
+                }
+            };
+            host.emit(json!({ "kind": "computer_joined", "name": name }));
+            let answer = json!({ "computer": id, "credential": credential, "name": name });
+            respond(
+                &mut sock,
+                "200 OK",
+                "application/json",
+                answer.to_string().as_bytes(),
+            )
+            .await
+        }
+        ("POST", crate::dial::REACH_PATH) if surface == ListenerSurface::Full => {
+            let (Check::Tokens(tokens), Some(computers)) = (check, host.computers_handle()) else {
+                return respond(&mut sock, "404 Not Found", "text/plain", b"not found").await;
+            };
+            let place = match tokens.check_computer(req.bearer_token()) {
+                crate::access::ComputerCheck::Live(id) => computers.dial_name(&id),
+                _ => None,
+            };
+            let Some(place) = place else {
+                return respond(
+                    &mut sock,
+                    "401 Unauthorized",
+                    "application/json",
+                    br#"{"error":"unknown"}"#,
+                )
+                .await;
+            };
+            let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            match host.hub_reach(&place, &body).await {
+                Ok(v) => {
+                    respond(
+                        &mut sock,
+                        "200 OK",
+                        "application/json",
+                        v.to_string().as_bytes(),
+                    )
+                    .await
+                }
+                Err(words) => {
+                    let v = json!({ "error": words });
+                    respond(
+                        &mut sock,
+                        "403 Forbidden",
+                        "application/json",
+                        v.to_string().as_bytes(),
+                    )
+                    .await
+                }
+            }
+        }
+        ("GET", crate::dial::PATH) if surface == ListenerSurface::Full => {
+            let (Check::Tokens(tokens), Some(computers)) = (check, host.computers_handle()) else {
+                return respond(&mut sock, "404 Not Found", "text/plain", b"not found").await;
+            };
+            if req.header("ark-dial") != Some(crate::dial::VERSION) {
+                return respond(
+                    &mut sock,
+                    "426 Upgrade Required",
+                    "application/json",
+                    br#"{"error":"version"}"#,
+                )
+                .await;
+            }
+            let id = match tokens.check_computer(req.bearer_token()) {
+                crate::access::ComputerCheck::Live(id) if computers.dials(&id) => id,
+                crate::access::ComputerCheck::Removed => {
+                    return respond(
+                        &mut sock,
+                        "401 Unauthorized",
+                        "application/json",
+                        br#"{"error":"removed"}"#,
+                    )
+                    .await;
+                }
+                _ => {
+                    return respond(
+                        &mut sock,
+                        "401 Unauthorized",
+                        "application/json",
+                        br#"{"error":"unknown"}"#,
+                    )
+                    .await;
+                }
+            };
+            let Some(key) = req.header("sec-websocket-key").filter(|_| {
+                req.header("upgrade")
+                    .is_some_and(|u| u.eq_ignore_ascii_case("websocket"))
+            }) else {
+                return respond(&mut sock, "400 Bad Request", "text/plain", b"websocket").await;
+            };
+            sock.write_all(crate::dial::upgrade_answer(key).as_bytes())
+                .await?;
+            let ws = crate::dial::server(sock).await;
+            // Carried for hours: its place goes back to the other requests meanwhile.
+            connection_limit.add_permits(1);
+            let carried = computers.carry(&id, ws).await;
+            connection_limit.forget_permits(1);
+            if let Err(e) = carried {
+                tracing::info!("dial of {id}: {e:#}");
+            }
+            Ok(())
+        }
         ("GET", "/client/bootstrap") => {
             let body =
                 serde_json::to_vec(&ark_protocol::Bootstrap::current(env!("CARGO_PKG_VERSION")))?;
@@ -1438,7 +1626,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             }
-            let body = json!({ "agents": host.all_agents()? });
+            // With the agents of computers that joined this runtime (ADR 0139).
+            let body = json!({ "agents": host.all_agents_placed().await? });
             respond(
                 &mut sock,
                 "200 OK",
@@ -1460,6 +1649,29 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             let Some((project, name)) = client_agent_conversations_path(path) else {
                 return respond(&mut sock, "404 Not Found", "text/plain", b"not found").await;
             };
+            if let Some((placed, chat)) = host.client_mirror(&project, &name) {
+                return match host.client_mirror_conversations(&placed, &chat).await {
+                    Ok(conversations) => {
+                        let body = json!({ "conversations": conversations });
+                        respond(
+                            &mut sock,
+                            "200 OK",
+                            "application/json",
+                            body.to_string().as_bytes(),
+                        )
+                        .await
+                    }
+                    Err(error) => {
+                        client_error(
+                            &mut sock,
+                            "computer_unavailable",
+                            &error.to_string(),
+                            "503 Service Unavailable",
+                        )
+                        .await
+                    }
+                };
+            }
             match host.client_agent_conversations(&project, &name)? {
                 Some(conversations) => {
                     let body = json!({ "conversations": conversations });
@@ -1936,6 +2148,28 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 .await;
             }
             let id = path.trim_start_matches("/client/v1/chats/");
+            if let Some((placed, chat)) = host.client_mirror_chat(id) {
+                return match host.client_mirror_conversation(&placed, &chat, id).await {
+                    Ok(body) => {
+                        respond(
+                            &mut sock,
+                            "200 OK",
+                            "application/json",
+                            body.to_string().as_bytes(),
+                        )
+                        .await
+                    }
+                    Err(error) => {
+                        client_error(
+                            &mut sock,
+                            "computer_unavailable",
+                            &error.to_string(),
+                            "503 Service Unavailable",
+                        )
+                        .await
+                    }
+                };
+            }
             let body = crate::client::conversation(&host, id).await?;
             respond(
                 &mut sock,

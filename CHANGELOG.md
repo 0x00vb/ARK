@@ -6,6 +6,9 @@ Agents work together on the board, tell the person once, and keep what the perso
 
 ### Added
 
+- A computer joins the person's always-on runtime by dialing out to it (ADR 0138): Settings › Computers, "Add with a command", gives one line with a one-time code (`ArkUi::join_command`); `dial::join` trades it at `/hub/v1/join`, and the serving process keeps one WebSocket to `/hub/v1/dial` whose streams carry the runtime's link to the computer. Computer credentials are hashed in their own array and open only the dial and reach routes. Remove signs the runtime out there.
+- A runtime shows the agents of the computers that joined it (ADR 0139), in the page's sidebar and in `GET /client/v1/agents` with `place` and `online`; the phone reads their chats and sends to them through the runtime. An agent whose computer does not answer is dimmed.
+- On the person's own turn an agent hands work to an agent on another computer (ADR 0140): `ark_orchestrate::others::OtherAgents`, a stand-in task with its card, `Orchestrator::finish_elsewhere`; the chat continues with the answer and the person is told once. A phone paired with the runtime hears of what waits on the computers that joined it.
 - An agent's face has two eyes that blink, glance around and follow a mouse that is within about 200 px. `agentFace` adds two empty `span.face-eye` children (hidden until an app's CSS shows them) and `ark.faceEyes(el)` does the same for an app's own avatar. Still under reduced motion; blink only under 24 px and on touch; alive only in view and while the tab is visible (ADR 0145).
 
 ### Changed

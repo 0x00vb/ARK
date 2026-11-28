@@ -178,6 +178,7 @@ impl<'a> OrchestratorBuilder<'a> {
         let ticks = ownership::schedule_lock(&engine, project.id.as_str())?;
         let inner = Arc::new_cyclic(|me| Inner {
             me: me.clone(),
+            others: std::sync::RwLock::new(None),
             stream: format!("orch:{}", project.id),
             engine,
             base: self.ark.profile().clone(),
@@ -792,6 +793,32 @@ impl Orchestrator {
     }
 
     /// Live events, including streamed text (which is not stored).
+    /// Reach the person's agents on other computers from now on (ADR 0140).
+    pub fn set_others(&self, others: Arc<dyn crate::others::OtherAgents>) {
+        *self.inner.others.write().unwrap() = Some(others);
+    }
+
+    /// The work a task here stands for ended on its computer (ADR 0140): the task ends with
+    /// its answer, or fails with `error`. A task that is not such work, or already ended, is
+    /// left as it is. Whether it ended now.
+    pub async fn finish_elsewhere(&self, task: &str, answer: Result<String, String>) -> bool {
+        let open = {
+            let st = self.inner.state.lock().unwrap();
+            st.tasks
+                .get(task)
+                .is_some_and(|t| t.record.elsewhere.is_some() && !t.record.state.is_final())
+        };
+        if !open {
+            return false;
+        }
+        let f = match answer {
+            Ok(text) => Final::done(text),
+            Err(error) => Final::failed(error),
+        };
+        self.inner.finish(task, f).await;
+        true
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<OrchEvent> {
         self.inner.events.subscribe()
     }
@@ -1342,6 +1369,8 @@ struct CreationRoom {
 pub(crate) struct Inner {
     me: Weak<Inner>,
     pub engine: Arc<Engine>,
+    /// The person's agents on other computers, when the app links any (ADR 0140).
+    others: std::sync::RwLock<Option<Arc<dyn crate::others::OtherAgents>>>,
     base: AgentProfile,
     profiles: Vec<NamedProfile>,
     context_budget: Option<u32>,
@@ -2287,7 +2316,8 @@ impl Inner {
                 } else {
                     // Its result has not been anywhere yet.
                     r.reported = false;
-                    let alive = if r.run.is_some() {
+                    // Work on another computer is still going there.
+                    let alive = if r.run.is_some() || r.elsewhere.is_some() {
                         true
                     } else if r.submission.is_some() {
                         execution_lease.is_none()
@@ -5260,6 +5290,225 @@ impl Inner {
             }
         }
         Ok(())
+    }
+
+    /// The agent on another computer that `query` names (ADR 0140): only on `from`'s own
+    /// chat turn, and only when the name matches no live agent here (a tie here stays here).
+    pub(crate) async fn other_named(
+        &self,
+        from: &str,
+        task: &str,
+        query: &str,
+    ) -> Option<crate::others::OtherAgent> {
+        let others = self.others.read().unwrap().clone()?;
+        {
+            let st = self.state.lock().unwrap();
+            let own = st
+                .tasks
+                .get(task)
+                .is_some_and(|t| t.record.owner == from && t.record.own_chat_turn());
+            if !own {
+                return None;
+            }
+            let live: Vec<(&str, &str)> = st
+                .agents
+                .values()
+                .filter(|a| a.record.state != AgentState::Terminated && a.record.name != from)
+                .map(|a| (a.record.name.as_str(), a.record.spec.title.as_str()))
+                .collect();
+            match crate::names::pick(query, &live) {
+                Err(tied) if tied.is_empty() => {}
+                _ => return None,
+            }
+        }
+        let listed = others.listed(self.project.id.as_str(), from, task).await;
+        let all: Vec<(&str, &str)> = listed
+            .iter()
+            .map(|a| (a.name.as_str(), a.title.as_str()))
+            .collect();
+        let name = crate::names::pick(query, &all).ok()?.to_string();
+        listed.into_iter().find(|a| a.name == name)
+    }
+
+    /// `agents.start` to an agent on another computer (ADR 0140): a task here stands for the
+    /// work there (owner `name on place`, never run here), with a board card as for any
+    /// hand-off (ADR 0134); then the app starts the work there. Started twice with the same
+    /// request, the same task.
+    pub(crate) async fn start_elsewhere(
+        &self,
+        from: &str,
+        task: &str,
+        to: &crate::others::OtherAgent,
+        spec: TaskSpec,
+    ) -> Result<String, OrchError> {
+        let others = self
+            .others
+            .read()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| OrchError::NotAllowed("no other computers here".into()))?;
+        let owner = to.label();
+        let key = blake3::hash(&serde_json::to_vec(&(
+            task,
+            &owner,
+            &spec.objective,
+            &spec.context,
+        ))?)
+        .to_hex()
+        .to_string();
+        let id = {
+            let _guard = self.conversations.lock().await;
+            let mut st = self.state.lock().unwrap();
+            // The same request again: the work still open there; one that ended (it could not
+            // start, the computer was away) is started again under a new key.
+            let tried = st
+                .tasks
+                .values()
+                .filter(|t| {
+                    t.record
+                        .handoff_key
+                        .as_deref()
+                        .is_some_and(|k| k.starts_with(&key))
+                })
+                .collect::<Vec<_>>();
+            if let Some(open) = tried.iter().find(|t| !t.record.state.is_final()) {
+                return Ok(open.record.id.clone());
+            }
+            let key = match tried.len() {
+                0 => key.clone(),
+                n => format!("{key}:{n}"),
+            };
+            let active = st.tasks.get(task).is_some_and(|t| {
+                t.record.owner == from
+                    && t.record.own_chat_turn()
+                    && !t.record.state.is_final()
+                    && !t.cancel.is_cancelled()
+                    && t.stop.is_none()
+            });
+            if !active {
+                return Err(OrchError::NotAllowed(
+                    "the sending turn is no longer active".into(),
+                ));
+            }
+            let id = format!("t-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+            let origin = Origin::Agent {
+                agent: from.to_string(),
+                task: task.to_string(),
+            };
+            let mut record = TaskRecord::queued(
+                id.clone(),
+                self.project.id.to_string(),
+                owner.clone(),
+                &spec,
+                origin.clone(),
+                Default::default(),
+                Vec::new(),
+            );
+            record.handoff_key = Some(key.clone());
+            record.elsewhere = Some(to.place.clone());
+            record.state = TaskState::Running;
+            record.started_ms = Some(now_ms());
+            record.waiting_on = Some(format!("working on {}", to.place));
+            let card = card_goal(&st, &spec, &origin, &owner);
+            let mut made_board = None;
+            let linked = self.engine.store.transact_records::<_, OrchError>(
+                self.project.id.as_str(),
+                |tx| {
+                    let linked = if let Some((goal, by)) = &card {
+                        let mut data = work::WorkData::load(tx)?;
+                        let (board, made, w) = data.card(
+                            tx,
+                            self.project.id.as_str(),
+                            (goal, by),
+                            &owner,
+                            &id,
+                            &card_title(&spec.objective),
+                        )?;
+                        record.item = Some(w.id.clone());
+                        made_board = made.then_some((board, by.clone()));
+                        Some(w)
+                    } else {
+                        None
+                    };
+                    tx.insert_record(TASK, &record.id, &serde_json::to_value(&record)?)?;
+                    Ok(linked)
+                },
+            )?;
+            if let Some(w) = &linked {
+                st.work.insert(w.id.clone(), w.clone());
+            }
+            if let Some((board, by)) = made_board {
+                self.emit(EventKind::Board { board, by });
+            }
+            let (done, _) = watch::channel(false);
+            st.tasks.insert(
+                id.clone(),
+                TaskRt {
+                    execution_lease: None,
+                    execution_model: None,
+                    record: record.clone(),
+                    cancel: CancelToken::new(),
+                    stop: None,
+                    done,
+                    slots: Default::default(),
+                    waiting_for: Vec::new(),
+                    delegations: 0,
+                    answer: None,
+                    answered: Default::default(),
+                    recovering: false,
+                    steering: None,
+                },
+            );
+            if let Some(w) = linked {
+                self.emit(EventKind::Work {
+                    item: w,
+                    by: owner.clone(),
+                });
+            }
+            self.emit(EventKind::TaskCreated {
+                task: id.clone(),
+                owner: owner.clone(),
+                origin,
+                parent: None,
+                objective: clip(&spec.objective, 300),
+                after: Vec::new(),
+            });
+            id
+        };
+        let handoff = crate::others::Handoff {
+            project: self.project.id.to_string(),
+            stand_in: id.clone(),
+            from: from.to_string(),
+            task: task.to_string(),
+            to: to.clone(),
+            objective: spec.objective.clone(),
+            context: spec.context.clone(),
+        };
+        if let Err(error) = others.start(handoff).await {
+            self.finish(&id, Final::failed(error.clone())).await;
+            return Err(OrchError::NotAllowed(error));
+        }
+        Ok(id)
+    }
+
+    /// `agents.message` to an agent on another computer (ADR 0140).
+    pub(crate) async fn message_elsewhere(
+        &self,
+        from: &str,
+        task: &str,
+        to: &crate::others::OtherAgent,
+        text: &str,
+    ) -> Result<(), OrchError> {
+        let others = self
+            .others
+            .read()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| OrchError::NotAllowed("no other computers here".into()))?;
+        others
+            .message(self.project.id.as_str(), from, task, to, text)
+            .await
+            .map_err(OrchError::NotAllowed)
     }
 
     pub(crate) async fn start_conversation(

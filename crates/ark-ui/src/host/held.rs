@@ -83,7 +83,7 @@ impl Host {
     }
 
     /// Words for a held chat that cannot take a call now; `None` when it can.
-    fn unreachable(&self, chat: &HeldChat) -> Option<String> {
+    pub(super) fn unreachable(&self, chat: &HeldChat) -> Option<String> {
         match self.links.state(&chat.place) {
             Some(State::Ok) => None,
             Some(State::Refused) => Some(format!(
@@ -115,7 +115,19 @@ impl Host {
         if !chat.spec.is_empty() && params.get("model").is_none() {
             params["model"] = json!(chat.spec);
         }
-        self.links.chat(&chat.place, method, params).await
+        // A person's message to a computer's own agent (ADR 0140): kept, so that turn may
+        // reach the person's agents on other computers.
+        let sends = chat.mirror
+            && method == "chat_resource"
+            && params["operation"]["kind"] == "submit_task"
+            && params["operation"]["input"]["request_id"].is_string();
+        let v = self.links.chat(&chat.place, method, params).await?;
+        if sends {
+            if let Some(task) = v["task"].as_str() {
+                self.remember_turn(&chat.place, task);
+            }
+        }
+        Ok(v)
     }
 
     /// What `summary` answers for a held chat: this runtime's summary of its project, with the
@@ -267,6 +279,7 @@ impl Host {
             created_at: Some(now),
             updated_at: Some(now),
             turns: 0,
+            mirror: false,
         };
         held::keep(&self.engine, &chat)?;
         self.held_live.lock().unwrap().insert(
@@ -892,6 +905,10 @@ impl Host {
             | "places"
             | "computers"
             | "computer_hosts"
+            | "computer_invite"
+            | "hub_leave"
+            | "hub_agents"
+            | "hub_reached_done"
             | "computer_add"
             | "computer_remove"
             | "computer_terminal"

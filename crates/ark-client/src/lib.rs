@@ -94,6 +94,12 @@ impl Client {
         self.client_get("/client/bootstrap", false).await
     }
 
+    /// A read of the runtime's `client/v1` surface as its owner (`/client/v1/...` only).
+    pub async fn client_read(&self, path: &str) -> anyhow::Result<Value> {
+        anyhow::ensure!(path.starts_with("/client/v1/"), "not a client read");
+        self.client_get(path, true).await
+    }
+
     pub async fn client_hello(&self) -> anyhow::Result<ark_protocol::Hello> {
         self.client_get("/client/v1/hello", true).await
     }

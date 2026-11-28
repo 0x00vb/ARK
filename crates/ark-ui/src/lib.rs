@@ -35,6 +35,7 @@ pub mod copy;
 mod desktop;
 #[cfg(feature = "desktop")]
 mod desktop_notification;
+pub mod dial;
 mod file_snapshots;
 mod files;
 mod frame;
@@ -94,6 +95,7 @@ pub struct ArkUi {
     links: Vec<ark_interact::links::Link>,
     computers: Option<computers::ComputerSetup>,
     keep_computers: Vec<(String, String, String)>,
+    join_command: Option<String>,
     asset_version: Option<String>,
     transcription: Option<Arc<dyn transcription::TranscriptionProvider>>,
     #[cfg(feature = "desktop-updater")]
@@ -128,6 +130,14 @@ impl ArkUi {
         self
     }
 
+    /// The line a person runs on a computer to join this runtime (ADR 0138), with `{url}`
+    /// and `{code}` where the page puts this runtime's address and a fresh code: the app's
+    /// program, for example `my-app join {url} {code}`. Without it the page offers no command.
+    pub fn join_command(mut self, template: impl Into<String>) -> Self {
+        self.join_command = Some(template.into());
+        self
+    }
+
     pub fn new(app: App) -> Self {
         ArkUi {
             app,
@@ -148,6 +158,7 @@ impl ArkUi {
             links: Vec::new(),
             computers: None,
             keep_computers: Vec::new(),
+            join_command: None,
             asset_version: None,
             transcription: None,
             #[cfg(feature = "desktop-updater")]
@@ -388,6 +399,9 @@ impl ArkUi {
         }
         if let Some(setup) = self.computers {
             host.use_computers(setup, self.keep_computers);
+            if let (Some(c), Some(line)) = (host.computers_handle(), self.join_command) {
+                c.use_join_command(line);
+            }
         }
         if self.pick_default_model {
             tokio::spawn(host.clone().settle_default_model());
@@ -492,6 +506,22 @@ impl ArkUi {
         let opened = tauri::async_runtime::block_on(async move {
             let (host, assets) = self.open().await?;
             opened(host.clone())?;
+            // A window whose runtime joined another dials it (ADR 0138). The dial runs with a
+            // server's accept loop, which hands each of its streams to this runtime checked
+            // against its saved tokens; the loopback address that loop also listens on takes
+            // only those tokens too.
+            let store = host.store_root();
+            if dial::membership(&store).is_some_and(|m| !m.removed) {
+                serve::serve(
+                    host.clone(),
+                    assets.clone(),
+                    "127.0.0.1:0",
+                    Access::Tokens(access::Tokens::in_store(&store)),
+                    None,
+                    None,
+                )
+                .await?;
+            }
             Ok::<_, anyhow::Error>((host, assets))
         });
         match opened {

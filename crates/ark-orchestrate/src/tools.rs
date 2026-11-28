@@ -575,9 +575,6 @@ impl Adapter for AgentTools {
                 ))
             }
             START => {
-                let to = orch
-                    .agent_named(&self.agent, &self.task, s("to"))
-                    .map_err(|e| AdapterError::bad_input(action, e))?;
                 if s("objective").is_empty()
                     || s("objective").chars().count() > 8000
                     || s("context").chars().count() > 16000
@@ -587,6 +584,28 @@ impl Adapter for AgentTools {
                         "objective: 1 to 8000 characters; context: at most 16000 characters",
                     ));
                 }
+                let to = match orch.agent_named(&self.agent, &self.task, s("to")) {
+                    Ok(to) => to,
+                    // A name that matches no agent here may be one on another computer.
+                    Err(words) => match orch.other_named(&self.agent, &self.task, s("to")).await {
+                        Some(other) => {
+                            let id = orch
+                                .start_elsewhere(
+                                    &self.agent,
+                                    &self.task,
+                                    &other,
+                                    TaskSpec::new(s("objective")).context(s("context")),
+                                )
+                                .await
+                                .map_err(|e| AdapterError::Tool(e.to_string()))?;
+                            return Ok(ActionOutput::json(json!({
+                                "task": id, "agent": other.label(), "independent": true,
+                                "comes_back": self.comes_back,
+                            })));
+                        }
+                        None => return Err(AdapterError::bad_input(action, words)),
+                    },
+                };
                 let id = orch
                     .start_conversation(
                         &self.agent,
@@ -666,9 +685,21 @@ impl Adapter for AgentTools {
                 })))
             }
             MESSAGE => {
-                let to = orch
-                    .agent_named(&self.agent, &self.task, s("to"))
-                    .map_err(|e| AdapterError::bad_input(action, e))?;
+                let to = match orch.agent_named(&self.agent, &self.task, s("to")) {
+                    Ok(to) => to,
+                    Err(words) => match orch.other_named(&self.agent, &self.task, s("to")).await {
+                        Some(other) => {
+                            orch.message_elsewhere(&self.agent, &self.task, &other, s("text"))
+                                .await
+                                .map_err(|e| AdapterError::Tool(e.to_string()))?;
+                            return Ok(ActionOutput::json(json!({
+                                "to": other.label(),
+                                "delivered": format!("sent to {}", other.place),
+                            })));
+                        }
+                        None => return Err(AdapterError::bad_input(action, words)),
+                    },
+                };
                 let to = to.as_str();
                 // Text from a group member would steer a task that does not ask: work for such
                 // an agent goes through `agents.start`, which asks.

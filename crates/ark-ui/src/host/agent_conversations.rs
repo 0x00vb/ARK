@@ -256,6 +256,22 @@ impl Host {
         }
         let project = request.input["project"].as_str().unwrap_or_default();
         let name = request.input["agent"].as_str().unwrap_or_default();
+        if let Some((placed, chat)) = self.client_mirror(project, name) {
+            return match self.client_mirror_start(&placed, &chat).await {
+                Ok(id) => {
+                    record["effect"] = json!({ "conversation": id });
+                    Ok(("completed", "Started", Some(id)))
+                }
+                Err(error) => {
+                    tracing::info!(%error, place = %chat.place, "a conversation did not start on its computer");
+                    Ok((
+                        "no_longer_applicable",
+                        "Its computer is not answering",
+                        None,
+                    ))
+                }
+            };
+        }
         let Some(entry) = self
             .client_agents()
             .map_err(ClientMutationError::Store)?

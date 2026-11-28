@@ -408,6 +408,9 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 @media (prefers-reduced-motion: reduce) { .face-eye { transition: none; } }
 .agent-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
 .agent-item[data-kind="tile"] .agent-text { width: 100%; flex: none; align-items: center; }
+.agent-item .agent-face-box, .agent-item .agent-name { transition: opacity 200ms var(--ease), color 200ms var(--ease); }
+.agent-item[data-away] .agent-face-box { opacity: 0.5; }
+.agent-item[data-away] .agent-name, .agent-item[data-away] .agent-sub { color: var(--text-3); }
 .agent-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 16px; color: inherit; }
 .agent-item[data-kind="row"] .agent-name { font-size: 14px; line-height: 19px; }
 .agent-item[data-kind="tile"] .agent-name { font-size: 13.5px; line-height: 18px; }
@@ -2350,6 +2353,15 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .computer-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 @media (max-width: 520px) { .computer-target { width: 100%; } }
 .computer-code { width: 110px; }
+/* A computer joins by one pasted line (ADR 0138). */
+.computer-invite { display: grid; gap: 8px; padding: 0 16px 14px; }
+.computer-invite[hidden] { display: none; }
+.computer-command { display: block; font: 13px/1.5 var(--mono); padding: 10px 12px; background: var(--code-bg); border: 1px solid var(--hair); border-radius: 8px; user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; transition: color 200ms var(--ease); }
+.computer-command.ended { color: var(--text-3); user-select: none; -webkit-user-select: none; }
+@media (max-width: 520px) {
+  .computer-add .setting-row, .computer-add .settings-row { flex-wrap: wrap; }
+  .computer-invite .computer-actions .btn { flex: 1 1 100%; min-height: 44px; }
+}
 
 .sidebar-top .icon-btn, .topbar .icon-btn, .pane-head .icon-btn { width: var(--header-control); height: var(--header-control); flex: none; margin-block: 0; }
 .composer-bar .attach, .composer-bar .dictate, .composer-bar .send {

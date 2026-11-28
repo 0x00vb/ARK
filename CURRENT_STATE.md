@@ -1,3 +1,14 @@
+# One hub per person: computers dial out, their agents everywhere, hand-offs across computers (2026-11-28, branch `hub`, not released)
+
+| Item | State |
+|---|---|
+| Branch | `hub` (worktree `ark-hub`), on top of `teamwork` (58a2497). Commits 07eb4fc, 3273b44, f857b37, 0a397e9. Not merged, not released |
+| Change | ADR 0138 (a computer joins a runtime by dialing out), 0139 (a runtime shows the agents of the computers that joined it, page and `client/v1`), 0140 (an agent hands work to an agent on another computer; one notice) |
+| Tests | `ark-ui --test hub` 7 of 7, `dial` unit 5 of 5, `ark-orchestrate --test elsewhere_agents` 2 of 2, `links::hub_reads` 2 of 2; full CI in `../board/evidence/hub-20261128/ark-ci.log` |
+| Live | Local hub on this Mac through a Cloudflare quick tunnel; the MacBook and two runtimes on this Mac joined; phone protocol listed and sent; live Claude Haiku hand-off between two joined runtimes ended with one finished item. `../board/evidence/hub-20261128/README.md` |
+| Not done | The browser page opens a placed or mirrored agent on the hub's own project (tab path for held chats); a model on the MacBook (owner); Desktop's one-step switch to the hub; moving SSH-placed agents; phone events for mirrored chats; owner.aiark.dev on this build |
+| Next | Owner: merge order (teamwork, then hub), release, Desktop pin, owner runtime image |
+
 # Pets come alive: ADR 0145 on branch pet-eyes, not released (2026-11-28)
 
 | Item | State |

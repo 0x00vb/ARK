@@ -277,6 +277,7 @@ impl App {
                 build,
                 approver: approver.clone(),
                 built: std::sync::Mutex::new(HashMap::new()),
+                others: std::sync::RwLock::new(None),
                 events: tokio::sync::broadcast::channel(1024).0,
             })
         });
@@ -555,6 +556,8 @@ pub(crate) struct Orchestrators {
     build: OrchestrateFn,
     approver: Arc<dyn Approver>,
     built: std::sync::Mutex<HashMap<String, ark_orchestrate::Orchestrator>>,
+    /// The person's agents on other computers, given to every orchestrator (ADR 0140).
+    others: std::sync::RwLock<Option<Arc<dyn ark_orchestrate::others::OtherAgents>>>,
     /// Every orchestrator's events, also of ones built later.
     events: tokio::sync::broadcast::Sender<ark_orchestrate::OrchEvent>,
 }
@@ -568,6 +571,9 @@ impl Orchestrators {
         let gate = Arc::new(ApprovalGate::new(self.approver.clone()));
         gate.keep_in(ark.engine().store.clone(), project.id.as_str());
         let o = (self.build)(ark, project, gate)?;
+        if let Some(others) = self.others.read().unwrap().clone() {
+            o.set_others(others);
+        }
         built.insert(project.id.as_str().to_string(), o.clone());
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             rt.spawn(forward(o.subscribe(), self.events.clone()));
@@ -601,6 +607,20 @@ pub struct OrchestratorSet {
 }
 
 impl OrchestratorSet {
+    /// Every orchestrator, also ones opened later, reaches the person's agents on other
+    /// computers through `others` (ADR 0140).
+    pub fn set_others(&self, others: Arc<dyn ark_orchestrate::others::OtherAgents>) {
+        if let Some(all) = &self.all {
+            *all.others.write().unwrap() = Some(others.clone());
+            for o in all.built.lock().unwrap().values() {
+                o.set_others(others.clone());
+            }
+        }
+        if let Some(one) = &self.one {
+            one.set_others(others);
+        }
+    }
+
     pub fn supports_agents(&self) -> bool {
         self.all.is_some() || self.one.is_some()
     }

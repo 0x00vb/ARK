@@ -13,6 +13,9 @@
 
 - Sidebar tiles in one row share one height: a tile whose name takes two lines no longer stands taller than its neighbour.
 - A message the agent never answered (its turn failed or was stopped) is carried to the next turn whole, up to 4000 characters. It was cut to 300, so an agent told "take the role from my message above" saw a fragment.
+- A turn that failed because its model could not be reached reads "That model is not available here. Pick another." with a Choose model button that opens the model menu, instead of the runtime's "provider: http: error sending request for url (...)".
+- The tray of questions and failures no longer covers the composer of an app's chat view: it sits above the composer and follows a resize.
+- A failure notice goes away once a later task of the same agent finishes in the same chat.
 
 ## [0.56.1] - 2026-11-28
 

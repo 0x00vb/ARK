@@ -26,5 +26,5 @@ export function createChatSurface({ kind = "secondary", session, capabilities = 
   const plans = primary ? h("div.plans", { id: "plans" }) : null;
   const dock = h("div.dock", placeLine, plans, uploads, queue, slash, form);
   const surface = h(`section.chat-surface.${kind}`, { "data-session": session, "data-active": String(primary) }, scroller, asks, dock);
-  return { surface, scroller, threadEl, asks, uploads, queue, slash, input, attach, mic, dictationStatus, model, send, form, actions };
+  return { surface, scroller, threadEl, asks, uploads, queue, slash, input, attach, mic, dictationStatus, model, send, form, actions, dock };
 }

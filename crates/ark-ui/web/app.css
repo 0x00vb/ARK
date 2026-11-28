@@ -950,7 +950,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   font: inherit; font-size: 12px; color: var(--text-3); cursor: pointer; text-align: left;
 }
 .approval-chat:hover { color: var(--accent); }
-.app[data-view] .asks { bottom: 20px; }
+.app[data-view] .asks { bottom: max(20px, var(--view-dock, 0px)); }
 
 /* Work that waits for the person (waiting.js): a failure, a result posted while nobody was
    in its chat. One row each, above the questions. */

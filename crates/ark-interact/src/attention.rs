@@ -279,6 +279,19 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
             *e = (*e).max(f);
         }
     }
+    // A failure in one of an agent's chats is settled once a later task of the same agent
+    // finishes in that chat: the person tried again and it worked.
+    let mut settled: HashMap<(&str, &str, &str), u64> = HashMap::new();
+    for t in &tasks {
+        if let (TaskState::Done, Some(thread), Some(f)) =
+            (t.state, t.thread.as_deref(), t.finished_ms)
+        {
+            let e = settled
+                .entry((t.project.as_str(), t.owner.as_str(), thread))
+                .or_insert(0);
+            *e = (*e).max(f);
+        }
+    }
     let mut posted = Posted::new(engine);
     for t in tasks.iter().filter(|task| task.run.is_none()) {
         let Some(finished) = t.finished_ms.filter(|f| now.saturating_sub(*f) <= KEPT_MS) else {
@@ -291,6 +304,12 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
         };
         if let Some(s) = &t.schedule {
             if latest.get(s.as_str()) != Some(&finished) {
+                continue;
+            }
+        }
+        if let (Kind::Failed, Some(thread)) = (kind, t.thread.as_deref()) {
+            let later = settled.get(&(t.project.as_str(), t.owner.as_str(), thread));
+            if later.is_some_and(|done| *done > finished) {
                 continue;
             }
         }

@@ -11,6 +11,7 @@ import { renderReport } from "./report.js";
 import { registry } from "./ext.js";
 import { kindOf, kindNoun, KIND_ICON } from "./file.js";
 import { greetingFor } from "./greeting.js";
+import { plainFailure } from "./failure.js";
 import { thumb, baseName } from "./thumbs.js";
 
 const GREETING_DELAY = 1000;
@@ -619,7 +620,9 @@ class TurnView {
   }
 
   notice(text, tone) {
-    this.agent.append(h(`div.notice.tone-${tone || "muted"}`, text));
+    const plain = tone === "error" ? plainFailure(text) : null;
+    const pick = plain && h("button.link.notice-action", { type: "button", onclick: () => (this.api.openModels ? this.api.openModels() : document.querySelector("#model-chip")?.click()) }, "Choose model");
+    this.agent.append(h(`div.notice.tone-${tone || "muted"}`, plain ? plain.text : text, pick ? [" ", pick] : null));
     this.keepWorkingLast();
   }
 

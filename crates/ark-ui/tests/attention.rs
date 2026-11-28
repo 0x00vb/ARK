@@ -314,6 +314,45 @@ async fn one_list_across_projects_in_both_front_ends() {
     assert_eq!(saves.load(Ordering::SeqCst), 0);
 }
 
+/// A failure in an agent's chat goes away once a later task of that agent finishes in the same
+/// chat. A failure in another chat of the agent, or with no chat, stays.
+#[tokio::test]
+async fn a_failure_clears_when_the_same_chat_works_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
+    let (b, _) = chat_in(&host, "books").await;
+    let now = now_ms();
+    for t in [
+        task(
+            "bad-a",
+            &b,
+            "failed",
+            now - 5_000,
+            json!({ "thread": "chat-a" }),
+        ),
+        task(
+            "bad-b",
+            &b,
+            "failed",
+            now - 4_000,
+            json!({ "thread": "chat-b" }),
+        ),
+        task(
+            "ok-a",
+            &b,
+            "done",
+            now - 1_000,
+            json!({ "thread": "chat-a" }),
+        ),
+    ] {
+        put(dir.path(), &t);
+    }
+    assert_eq!(
+        ids(&list(&host).await),
+        vec![format!("failed/bad-b/{}", now - 4_000)]
+    );
+}
+
 /// A question in a project that is not current, answered from the terminal by its number. The
 /// window hears about it without reading anything: the card goes, the list changes.
 #[tokio::test]

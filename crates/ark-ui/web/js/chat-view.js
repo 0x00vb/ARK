@@ -22,6 +22,20 @@ import { exchangeLine, exchangeView } from "./exchange.js";
 
 const NEAR_END = 80;
 
+/// Chat views that are on screen, each with its composer's box. The page's tray of questions
+/// and failures is drawn over the view; it sits above the tallest composer, never over it.
+const docks = new Set();
+function reserveDocks() {
+  let top = 0;
+  for (const dock of docks) {
+    if (!dock.isConnected) { docks.delete(dock); continue; }
+    const box = dock.getBoundingClientRect();
+    if (box.height > 0) top = Math.max(top, innerHeight - box.top + 8);
+  }
+  document.documentElement.style.setProperty("--view-dock", `${Math.round(top)}px`);
+}
+addEventListener("resize", reserveDocks);
+
 export function chatView(el, base, { submit, stop, call, placeholder = "", model = null, files = null, location = null, fileLocation = null, exchanges = null } = {}) {
   if (typeof submit !== "function") throw new Error("ark.chatView needs `submit`");
   const api = Object.create(base);
@@ -64,6 +78,10 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
 
   const elements = createChatSurface({ kind: "chat-view", capabilities: { model: !!model, files: !!files } });
   const { surface, scroller, threadEl: root, input, send, form, queue, actions } = elements;
+  api.openModels = () => elements.model?.click();
+  docks.add(elements.dock);
+  const dockWatch = new ResizeObserver(reserveDocks);
+  dockWatch.observe(elements.dock);
   input.placeholder = placeholder;
   el.append(surface);
 
@@ -359,7 +377,9 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
       views = new Map();
       thread.dispose();
       composer.dispose();
+      dockWatch.disconnect();
       surface.remove();
+      reserveDocks();
     },
   };
 }

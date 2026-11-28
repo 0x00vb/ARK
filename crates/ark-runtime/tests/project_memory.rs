@@ -536,6 +536,10 @@ fn pasted_links_code_quotes_and_keys_are_not_kept_as_the_persons_words() {
         "My OTP always arrives by text message.",
         "My passwd never changes on that machine.",
         "My phone number is 612-345-678 for calls.",
+        "Remember the door code is 4821 for the shed.",
+        "Mi contrasena es siempre la misma, recordá.",
+        "My passwort is always the same one.",
+        "Remember my cuenta bancaria for the transfers.",
     ] {
         assert!(memory::lasting_sentences(text).is_empty(), "{text}");
     }
@@ -594,5 +598,61 @@ fn a_newer_sentence_on_the_same_subject_replaces_the_older_and_forget_removes_on
         memory::keep_person_said(&engine.store, &p.id, &s, "My boss is Ana.", false).unwrap(),
         (0, 0),
         "kept another way this turn"
+    );
+}
+
+#[test]
+fn a_subject_is_the_whole_phrase_so_different_facts_both_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open_with(dir.path(), Registry::new()).unwrap();
+    let p = engine.create_project("one", "").unwrap();
+    let s = chat(&engine, &p.id);
+    let keep = |text: &str| memory::keep_person_said(&engine.store, &p.id, &s, text, true).unwrap();
+    for text in [
+        "My favorite color is blue.",
+        "My favorite food is pizza.",
+        "My dog is called Max.",
+        "My dog likes long walks.",
+        "My name is Sam Ortiz.",
+        "Call me tomorrow, I prefer mornings for calls.",
+    ] {
+        assert_eq!(keep(text), (1, 0), "{text}");
+    }
+    let active = engine
+        .store
+        .project_memories(&p.id)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.state == MemoryState::Active)
+        .count();
+    assert_eq!(active, 6, "none replaced another");
+    assert_eq!(keep("My favorite color is green."), (1, 0));
+    let bodies: Vec<String> = engine
+        .store
+        .project_memories(&p.id)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.state == MemoryState::Active)
+        .map(|m| m.body)
+        .collect();
+    assert_eq!(bodies.len(), 6, "the color replaced the color");
+    assert!(
+        bodies.iter().any(|b| b.contains("green")) && !bodies.iter().any(|b| b.contains("blue"))
+    );
+    assert!(
+        bodies.iter().any(|b| b.contains("Sam Ortiz")),
+        "\"call me tomorrow\" is not a name"
+    );
+    assert_eq!(
+        memory::keep_person_said(
+            &engine.store,
+            &p.id,
+            &s,
+            &format!("{}\nForget my dog.", "x\n".repeat(13)),
+            true
+        )
+        .unwrap(),
+        (0, 0),
+        "pasted text forgets nothing"
     );
 }

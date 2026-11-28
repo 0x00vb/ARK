@@ -38,11 +38,7 @@ fn said(m: &ark_core::ProjectMemory) -> bool {
 /// (ADR 0136): "my manager is", "I prefer", "always", "from now on", "remember", and the same
 /// in Spanish. Not questions, not secrets, at most three. Deterministic: no model call.
 pub fn lasting_sentences(input: &str) -> Vec<String> {
-    // Pasted material is not the person speaking: long text, code, many lines.
-    if input.chars().count() > SAID_INPUT_MAX
-        || input.contains("```")
-        || input.lines().filter(|l| !l.trim().is_empty()).count() > SAID_LINES_MAX
-    {
+    if pasted(input) {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -60,6 +56,13 @@ pub fn lasting_sentences(input: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Pasted material is not the person speaking: long text, code, many lines.
+fn pasted(input: &str) -> bool {
+    input.chars().count() > SAID_INPUT_MAX
+        || input.contains("```")
+        || input.lines().filter(|l| !l.trim().is_empty()).count() > SAID_LINES_MAX
 }
 
 fn lasting(sentence: &str) -> bool {
@@ -152,14 +155,16 @@ fn lasting(sentence: &str) -> bool {
 
 /// Words and phrases of a secret: such a sentence is never kept (ADR 0136).
 fn secret(lower: &str, words: &[&str]) -> bool {
-    const WORDS: [&str; 26] = [
+    const WORDS: [&str; 30] = [
         "password",
         "passwd",
+        "passwort",
         "passcode",
         "passphrase",
         "token",
         "secret",
         "contraseña",
+        "contrasena",
         "clave",
         "key",
         "keys",
@@ -179,22 +184,33 @@ fn secret(lower: &str, words: &[&str]) -> bool {
         "2fa",
         "mfa",
         "seed",
+        "nip",
+        "puk",
     ];
-    const PHRASES: [&str; 12] = [
+    const PHRASES: [&str; 11] = [
         "api key",
         "card number",
         "credit card",
         "debit card",
         "recovery phrase",
         "recovery code",
-        "security code",
         "verification code",
         "one-time",
         "account number",
-        "social security",
-        "tarjeta",
+        "mot de passe",
+        "cuenta bancaria",
     ];
     if words.iter().any(|w| WORDS.contains(w)) || PHRASES.iter().any(|p| lower.contains(p)) {
+        return true;
+    }
+    // A code with a number: "the code is 4821", "código 9031".
+    if words
+        .iter()
+        .any(|w| matches!(*w, "code" | "codes" | "código" | "codigo"))
+        && words
+            .iter()
+            .any(|w| w.chars().filter(char::is_ascii_digit).count() >= 4)
+    {
         return true;
     }
     // A run of six or more digits, spaces and dashes between them included (a card, an
@@ -226,29 +242,57 @@ fn subject(sentence: &str) -> Option<String> {
         .split(|c: char| !c.is_alphanumeric() && c != '\'')
         .filter(|w| !w.is_empty())
         .collect();
-    if lower.contains("my name is") || lower.contains("call me") || lower.contains("me llamo") {
+    // "call me Sam" names the person; "call me tomorrow" does not.
+    let named = sentence
+        .split("call me ")
+        .nth(1)
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(char::is_uppercase);
+    if lower.contains("my name is") || lower.contains("me llamo") || named {
         return Some("name".into());
     }
-    let next = |from: usize| {
-        words[from..]
-            .iter()
-            .find(|w| !STOP.contains(w) && w.chars().count() > 2)
-            .map(|w| w.to_string())
-    };
+    const STATES: [&str; 16] = [
+        "is", "are", "was", "wants", "likes", "prefers", "needs", "lives", "works", "uses", "es",
+        "son", "quiere", "prefiere", "usa", "vive",
+    ];
+    // Adjectives that do not name what a preference is about.
+    const PLAIN: [&str; 10] = [
+        "short", "long", "more", "less", "quick", "simple", "big", "small", "fewer", "clear",
+    ];
     for (i, w) in words.iter().enumerate() {
-        let verb = match *w {
-            "prefer" | "prefiero" | "rather" => "prefer",
-            "like" | "love" | "hate" | "gusta" => "like",
+        match *w {
+            // "my favorite color is": the whole phrase up to its verb, and the verb.
             "my" | "mi" | "mis" => {
-                if let Some(n) = next(i + 1) {
-                    return Some(format!("my {n}"));
+                let Some(v) = words[i + 1..]
+                    .iter()
+                    .take(4)
+                    .position(|v| STATES.contains(v))
+                else {
+                    continue;
+                };
+                if v == 0 {
+                    continue;
                 }
-                continue;
+                return Some(words[i..=i + 1 + v].join(" "));
             }
-            _ => continue,
-        };
-        if let Some(n) = next(i + 1) {
-            return Some(format!("{verb} {n}"));
+            "prefer" | "prefiero" | "rather" | "like" | "love" | "hate" | "gusta" => {
+                let verb = if matches!(*w, "prefer" | "prefiero" | "rather") {
+                    "prefer"
+                } else {
+                    "like"
+                };
+                let about: Vec<&str> = words[i + 1..]
+                    .iter()
+                    .filter(|w| !STOP.contains(w) && w.chars().count() > 2)
+                    .take(2)
+                    .copied()
+                    .collect();
+                let Some(first) = about.iter().find(|w| !PLAIN.contains(w)) else {
+                    continue;
+                };
+                return Some(format!("{verb} {first}"));
+            }
+            _ => {}
         }
     }
     None
@@ -312,7 +356,8 @@ pub fn keep_person_said(
         Ok(v)
     };
     let mut forgotten = 0;
-    for sentence in input.split(['.', '!', '\n', ';']) {
+    let pasted = pasted(input);
+    for sentence in input.split(['.', '!', '\n', ';']).filter(|_| !pasted) {
         let Some(named) = forget_request(sentence) else {
             continue;
         };
@@ -346,15 +391,32 @@ pub fn keep_person_said(
         if previous.is_some_and(|m| m.body == body) {
             continue;
         }
-        store.record_memory(
+        // The store checks and writes in one transaction: a turn of another chat that kept
+        // the same subject in between makes this fail, and it is read again once.
+        let source = MemorySource::Person {
+            session: session.clone(),
+        };
+        let first = store.record_memory(
             project,
             &topic,
             &body,
-            MemorySource::Person {
-                session: session.clone(),
-            },
+            source.clone(),
             previous.map(|m| m.id.clone()),
-        )?;
+        );
+        if first.is_err() {
+            let now = active(store)?;
+            let previous = now.iter().find(|m| m.topic == topic);
+            if previous.is_some_and(|m| m.body == body) {
+                continue;
+            }
+            store.record_memory(
+                project,
+                &topic,
+                &body,
+                source,
+                previous.map(|m| m.id.clone()),
+            )?;
+        }
         added += 1;
     }
     if added > 0 {

@@ -23,8 +23,10 @@ it. `ark-bench` `teamwork`: 0 notices, simulated and live Haiku (3 of 3).
 
 - The attention list also reads open tasks an agent started and open continuations (not
   every open task), to know whether work is still going.
-- A turn that a continuation carries on is never the end, so a turn that delegated and also
-  started colleagues is told once, on the continuation.
+- A turn that a continuation carries on is never the end. A continuation comes only from
+  colleagues started with `agents.start`, which already keep their turn from ending; this rule
+  guards that order. A turn that delegated and waited makes no continuation: one item
+  (`request_end.rs`).
 - A request with no colleagues sends no notice; a failed one still does (`Failed`, as before).
 
 ## Check

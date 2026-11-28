@@ -1,3 +1,12 @@
+# Core 0.56.1 patch: a step an app shows for review stays in sight (2026-11-28)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.56.1 (2026-11-28), over v0.56.0 (9be717a) |
+| Why | Desktop 0.22.0's release check: `editor_client_commands_save_through_http_host` could not open a design proposal's review; 0.56.0 hid every successful step after the turn |
+| Change | A tool row an app renders (`toolRenderer.render`) is marked for review: its block keeps a line naming it and stays open. ADR 0131 amended |
+| Tests | `work-lines.test.mjs` new case; Desktop's design review test passes against this page. fmt; WebKit 197 of 198 and node 22 of 22; page suite 64 of 69 under load, of which the 3 new failures and the 1 WebKit failure passed alone (`a_narrow_window_keeps_the_sidebar_reachable`, `a_window_that_reloads_mid_turn_rebuilds_it_once`, `files_dropped_on_the_chat_go_into_the_project`, `a property menu stays within the window at the bottom edge`), leaving the 2 known |
+
 # Core 0.56.0 release: chat without step lines, Grok-like sidebar, the Computer behind the person's window, a Mac over SSH in its login session (2026-11-28)
 
 | Item | State |
@@ -9,7 +18,8 @@
 | Reviews | qa (haiku): UI lane 1 blocker + 3 majors fixed, recheck pass; Computer lane 3 blockers + 3 majors fixed, recheck pass after the 12 s budget fix. SSH lane not reviewed yet |
 | Not done | The MacBook over SSH live (offline); a background send to a messaging app; simulated benchmark (the Computer `open` description changed); release |
 | Prompt size | Owner asked to cut the ~50k tokens per call on long turns. Measured: Claude Code and Codex routes, 85 to 99% cached; the growth is the turn's own tool results, which Claude Code keeps too; ARK's native path already compresses old rounds (about 15k at step 16). No change: cutting vendor history risks quality, and agent turns keep no per-step trace to prove a cut safe (card `agent-turn-step-traces`) |
-| Next | Desktop 0.22.0 on this tag |
+| Fresh clone | `verify-release.sh v0.56.0`: every step passed, release verified from a fresh clone of the canonical remote |
+| Next | Desktop 0.22.0 on v0.56.1 |
 
 # Core 0.55.0 release: an agent reaches the person's agents by the name they write (2026-11-20)
 

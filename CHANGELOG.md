@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.56.1] - 2026-11-28
+
+### Fixed
+
+- A step an app shows for the person to review (a `toolRenderer` with `render`, such as a design proposal to keep or discard) stays in sight after the turn: its block keeps a line naming it and stays open. 0.56.0 hid it with the other steps, so the review could not be opened (ADR 0131 amendment).
+
 ## [0.56.0] - 2026-11-28
 
 The chat and the sidebar read like the owner's reference (answers without step lines, big faces for pinned agents, each agent's last message under its name); the Computer works behind the person's window (ADR 0132); a Mac set up over SSH serves in its login session.

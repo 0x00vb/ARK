@@ -4,6 +4,10 @@
 
 Agents work together on the board, tell the person once, and keep what the person said.
 
+### Added
+
+- An agent's face has two eyes that blink, glance around and follow a mouse that is within about 200 px. `agentFace` adds two empty `span.face-eye` children (hidden until an app's CSS shows them) and `ark.faceEyes(el)` does the same for an app's own avatar. Still under reduced motion; blink only under 24 px and on touch; alive only in view and while the tab is visible (ADR 0145).
+
 ### Changed
 
 - One header row of 52 px across the sidebar, the title bar and the side pane, sized with the sidebar's tiles. The agent's face is 28 px and its name 15 px semibold; Search, New agent and the title bar's buttons are 36 px and sit on one line. `--header-h`, `--header-control`, `--header-icon` and `--header-face` hold the sizes.

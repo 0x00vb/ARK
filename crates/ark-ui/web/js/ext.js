@@ -1,4 +1,4 @@
-import { setAgentIdentity } from "./dom.js";
+import { faceEyes, setAgentIdentity } from "./dom.js";
 // The extension points an app's scripts use, available as `window.ark`:
 //
 //   ark.panel({ id, title, icon, nav, presents, wide, fill, expandable, render(el, params, api) })
@@ -114,6 +114,10 @@ import { setAgentIdentity } from "./dom.js";
 //   ark.agentIdentity((name, look) => styleKey)
 //                      one stable style key per assigned participant, shared by single and group
 //                      chats. `look` is the agent's `spec.look` when the caller knows it.
+//   ark.faceEyes(face)
+//                      gives an element of the app's own (an avatar) the two `span.face-eye`
+//                      children an agent's face has, and returns it. They stay hidden until the
+//                      app's CSS shows them; the face is marked `data-eyes`.
 //   ark.searchSource({ id, load(project, api), open(entry, scopedApi) })
 //                      project search rows: { id, title, description?, updated_at? }.
 //                      Loading never navigates. Opening uses the selected project's API.
@@ -235,6 +239,7 @@ export function installApi(api) {
       setAgentIdentity(resolve);
       api._changed(true);
     },
+    faceEyes,
     panel(p) {
       need(p, ["id", "title", "render"], "panel");
       registry.panels.set(p.id, p);

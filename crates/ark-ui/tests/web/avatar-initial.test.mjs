@@ -67,3 +67,15 @@ test("chat avatar fallback preserves an astral code point", async () => {
   const face = fallback.chatAvatar(["🪐pilot"]).querySelector(".chat-face");
   assert.equal(face.textContent, "🪐");
 });
+
+test("an agent's face carries two empty eyes and keeps its initial", async () => {
+  const { agentFace, faceEyes } = await import("../../web/js/dom.js");
+  const face = agentFace("writer", 40);
+  assert.equal(face.textContent, "W", "the eyes add no text");
+  assert.equal(face.getAttribute("data-eyes"), "");
+  const eyes = face.children.filter(child => child.className === "face-eye");
+  assert.deepEqual(eyes.map(eye => eye.getAttribute("data-side")), ["l", "r"]);
+  assert.ok(eyes.every(eye => eye.getAttribute("aria-hidden") === "true" && eye.children.length === 0));
+  faceEyes(face);
+  assert.equal(face.children.filter(child => child.className === "face-eye").length, 2, "twice is still two");
+});

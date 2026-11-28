@@ -16,6 +16,9 @@ const GLANCE_EVERY = [4000, 9000];
 const GLANCE_HOLD = [450, 900];
 const BLINK_HOLD = 110;
 const RECT_MAX_AGE = 1000;
+// Each blink and glance repaints. Past this many live faces their timers stretch, so a screen of
+// thirty faces does about as much work a second as six.
+const BUSY_FACES = 6;
 
 const between = (random, [lo, hi]) => lo + (hi - lo) * random();
 const tenth = (n) => Math.round(n * 10) / 10;
@@ -33,10 +36,12 @@ export function browserEnv() {
     setTimeout: g.setTimeout.bind(g),
     clearTimeout: g.clearTimeout.bind(g),
     random: Math.random,
+    shown: (eye) => g.getComputedStyle(eye).display !== "none",
   };
 }
 
-/// `env` is the browser, or a stand-in in tests. Returns `watch(face, left, right)`.
+/// `env` is the browser, or a stand-in in tests. Returns `watch(face, left, right)`. A face whose
+/// eyes the app keeps hidden (no eye art for that face) is never brought to life.
 export function createFaceEyes(env) {
   const { doc, win } = env;
   const reducedQuery = env.matchMedia("(prefers-reduced-motion: reduce)");
@@ -73,7 +78,9 @@ export function createFaceEyes(env) {
     }, ms);
   }
 
-  function armBlink(state, ms = between(env.random, BLINK_EVERY)) {
+  const calm = () => Math.max(1, running / BUSY_FACES);
+
+  function armBlink(state, ms = between(env.random, BLINK_EVERY) * calm()) {
     later(state, "blink", ms, () => {
       setClosed(state, true);
       later(state, "open", BLINK_HOLD, () => {
@@ -84,7 +91,7 @@ export function createFaceEyes(env) {
   }
 
   function armGlance(state) {
-    later(state, "glance", between(env.random, GLANCE_EVERY), () => {
+    later(state, "glance", between(env.random, GLANCE_EVERY) * calm(), () => {
       if (state.near || state.size < MIN_FOLLOW) return armGlance(state);
       const sign = () => (env.random() < 0.5 ? -1 : 1);
       setGaze(state, sign() * state.size * GLANCE.x * (0.5 + env.random() / 2), (env.random() - 0.5) * 2 * state.size * GLANCE.y);
@@ -96,11 +103,11 @@ export function createFaceEyes(env) {
   }
 
   function start(state) {
-    if (state.live) return;
+    if (state.live || !env.shown(state.eyes[0])) return;
     state.live = true;
     running++;
     if (running === 1) listen(true);
-    armBlink(state, between(env.random, [800, BLINK_EVERY[1]]));
+    armBlink(state, between(env.random, [800, BLINK_EVERY[1] * calm()]));
     armGlance(state);
   }
 

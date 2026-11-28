@@ -1,3 +1,12 @@
+# Pets come alive: ADR 0145 on branch pet-eyes, not released (2026-11-28)
+
+| Item | State |
+|---|---|
+| Change | `agentFace` and `ark.faceEyes(el)` add two empty `span.face-eye` (hidden until an app's CSS shows them); `face-eyes.js` blinks, glances and follows a near mouse with `translate` and `scale` only, in view only, off when the tab is hidden or under reduced motion |
+| Tests | `face-eyes.test.mjs` (11, stand-in browser), `avatar-initial.test.mjs`, a WebKit case in `agent-sidebar.test.mjs` (hidden without app CSS, no layout shift, follows, still under reduced motion); `ci.sh` runs the first |
+| Next | Release a Core tag with it, then Desktop (`ark-desktop` branch `pet-eyes`) bumps its pin; until then Desktop's pets stay still |
+| Evidence | `../board/evidence/pet-eyes-20261128/` |
+
 # Core 0.56.1 patch: a step an app shows for review stays in sight (2026-11-28)
 
 | Item | State |

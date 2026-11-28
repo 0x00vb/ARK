@@ -14,8 +14,9 @@ of a face, so the page cannot move what is painted into it.
 |---|---|
 | Markup | `agentFace` (and `ark.faceEyes(el)` for an app's own avatar) adds two empty `span.face-eye` children, `aria-hidden`, `data-side="l"` and `"r"`, and marks the face `data-eyes` |
 | Default look | `.face-eye { display: none }`. A page whose app styles nothing is unchanged. The app's CSS shows and places them, and may swap the face to an image without painted eyes under `[data-eyes]` |
-| Motion | `face-eyes.js` writes only `translate` and `scale` on the eyes; the CSS transition eases. No frame loop |
+| Motion | `face-eyes.js` writes only `translate` and `scale` on the eyes; the CSS transition on `translate` eases looks and glances. A blink is two instant changes (every eased frame costs a repaint). No frame loop |
 | Blink | Every 3 to 7 s, closed for 110 ms, sometimes twice |
+| Many faces | Past 6 live faces the blink and glance timers stretch in proportion, so thirty faces do about the work of six |
 | Glance | Every 4 to 9 s a small offset held under a second |
 | Follow | A fine pointer within 200 px of a face: the eyes ease toward it, at most 5 % of the face wide and 4 % high; they ease back when it leaves, on blur or when it leaves the window |
 | Small and touch | A face under 24 px only blinks. A touch pointer or a device without hover never follows |

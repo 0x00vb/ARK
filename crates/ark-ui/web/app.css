@@ -399,7 +399,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .chat-face.agent-face { width: var(--face, 22px); height: var(--face, 22px); font-size: calc(var(--face, 22px) * 0.45); }
 .agent-face-box > .identity-logo { border-radius: 50%; }
 /* The eyes of a face stay hidden until an app's CSS shows and places them (ADR 0145). */
-.face-eye { display: none; pointer-events: none; transition: translate 160ms var(--ease), scale 90ms var(--ease); }
+.face-eye { display: none; pointer-events: none; transition: translate 160ms var(--ease); }
 @media (prefers-reduced-motion: reduce) { .face-eye { transition: none; } }
 .agent-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
 .agent-item[data-kind="tile"] .agent-text { width: 100%; flex: none; align-items: center; }

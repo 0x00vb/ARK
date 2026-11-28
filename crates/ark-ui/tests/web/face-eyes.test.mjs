@@ -43,6 +43,7 @@ function browser({ reduced = false, fine = true, random = () => 0.5 } = {}) {
     setTimeout: (fn, ms) => { timers.set(next, { at: clock + ms, fn }); return next++; },
     clearTimeout: (id) => timers.delete(id),
     random,
+    shown: (eye) => eye.shown !== false,
   };
   return {
     env, doc, win, media,
@@ -176,6 +177,14 @@ test("a face out of view has no timers and the listeners go with the last one", 
   assert.equal(page.doc.count("scroll"), 0);
   page.see(f, true);
   assert.equal(page.doc.count("pointermove"), 1);
+});
+
+test("a face whose eyes the app keeps hidden is never brought to life", () => {
+  const plain = face();
+  plain.eyes.forEach((eye) => { eye.shown = false; });
+  const { page } = watched({}, plain);
+  assert.equal(page.pending(), 0);
+  assert.equal(page.doc.count("pointermove"), 0);
 });
 
 test("a face under 24 px only blinks", () => {

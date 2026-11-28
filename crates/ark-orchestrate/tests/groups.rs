@@ -1039,6 +1039,10 @@ async fn through_the_group(gate: bool) -> Vec<String> {
         .into_iter()
         .find(|t| t.owner == "ops")
         .expect("cmo started work on ops");
+    assert!(
+        started.item.is_some(),
+        "the hand-off has its card (ADR 0134) and still asks (ADR 0117, 0128)"
+    );
     assert_ne!(last_call(&o, &started.id, "doc.save").ok, Some(true));
     assert_eq!(saves.load(std::sync::atomic::Ordering::SeqCst), 0);
     o.run("ops", said("save b")).await.unwrap();

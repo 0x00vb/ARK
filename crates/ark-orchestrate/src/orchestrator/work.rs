@@ -81,6 +81,31 @@ impl WorkData {
         Ok(board)
     }
 
+    /// A card for work an agent handed on without naming an item (ADR 0134): on the board of
+    /// the request it serves, owned by the agent that does it, already in progress.
+    pub(super) fn card(
+        &mut self,
+        tx: &RecordTransaction<'_>,
+        project: &str,
+        (goal, by): (&str, &str),
+        owner: &str,
+        task: &str,
+        title: &str,
+    ) -> Result<(Board, bool, WorkItem), OrchError> {
+        let made = !self.boards.values().any(|board| board.is_goal(goal));
+        let board = self.ensure_board(tx, project, by, goal, None)?;
+        let mut item = WorkItem::new(project, &board.id, by, title);
+        item.state = WorkState::Doing;
+        item.handed = true;
+        item.owner = Some(owner.to_string());
+        item.tasks.push(task.to_string());
+        item.step(owner, format!("started {task}"));
+        item.rank = self.rank(&item, None);
+        tx.insert_record(WORK, &item.id, &serde_json::to_value(&item)?)?;
+        self.items.insert(item.id.clone(), item.clone());
+        Ok((board, made, item))
+    }
+
     fn rank(&self, item: &WorkItem, before: Option<&str>) -> f64 {
         let mut column: Vec<_> = self
             .items
@@ -336,8 +361,15 @@ impl Inner {
                 }
                 TaskState::Cancelled => {
                     item.step(&task.owner, format!("{} was cancelled", task.id));
+                    // A card made for that hand-off ends with it (ADR 0134); a planned item
+                    // goes back to do.
                     if !others_open && item.state == WorkState::Doing {
-                        item.state = WorkState::Todo;
+                        if item.handed {
+                            item.state = WorkState::Done;
+                            item.done_ms = Some(now_ms());
+                        } else {
+                            item.state = WorkState::Todo;
+                        }
                     }
                 }
                 _ => return Ok(((), vec![])),

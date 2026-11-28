@@ -111,19 +111,27 @@ impl Brief<'_> {
             let paths: Vec<&str> = t.images.iter().map(|i| i.path.as_str()).collect();
             let _ = write!(s, "\n== ATTACHED IMAGES ==\n{}\n", paths.join("\n"));
         }
-        if let Some(w) = self.item {
+        // What was done on its board item before this task: another agent's or an earlier
+        // session's. A card made from this brief alone (ADR 0134) adds nothing to it.
+        let earlier: Vec<_> = self
+            .item
+            .map(|w| {
+                w.log
+                    .iter()
+                    .filter(|st| {
+                        st.text != "added it" && !st.text.starts_with(&format!("started {}", t.id))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let from_brief = self
+            .item
+            .is_some_and(|w| w.handed && w.note.trim().is_empty() && earlier.is_empty());
+        if let Some(w) = self.item.filter(|_| !from_brief) {
             let _ = write!(s, "\n== BOARD ITEM ==\n{} {}\n", w.id, w.title);
             if !w.note.trim().is_empty() {
                 let _ = writeln!(s, "Note: {}", clip(&w.note, 600));
             }
-            // What was done on it before this task: another agent's or an earlier session's.
-            let earlier: Vec<_> = w
-                .log
-                .iter()
-                .filter(|st| {
-                    st.text != "added it" && !st.text.starts_with(&format!("started {}", t.id))
-                })
-                .collect();
             let skip = earlier.len().saturating_sub(ITEM_STEPS);
             for st in &earlier[skip..] {
                 let _ = writeln!(s, "- {}: {}", st.by, clip(&st.text, 200));

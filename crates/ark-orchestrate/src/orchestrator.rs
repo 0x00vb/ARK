@@ -2853,6 +2853,7 @@ impl Inner {
         record.images = images;
         {
             let mut st = self.state.lock().unwrap();
+            let card = card_goal(&st, &spec, &origin, owner);
             if let (Some(_), Origin::Agent { agent, task }) = (handoff_key, &origin) {
                 let active = st.tasks.get(task).is_some_and(|t| {
                     t.record.owner == *agent
@@ -2866,6 +2867,7 @@ impl Inner {
                     ));
                 }
             }
+            let mut made_board = None;
             let linked = self.engine.store.transact_records::<_, OrchError>(
                 self.project.id.as_str(),
                 |tx| {
@@ -2888,6 +2890,19 @@ impl Inner {
                         );
                         tx.put_record(WORK, &w.id, &serde_json::to_value(&w)?)?;
                         Some(w.clone())
+                    } else if let Some((goal, by)) = &card {
+                        let mut data = work::WorkData::load(tx)?;
+                        let (board, made, w) = data.card(
+                            tx,
+                            self.project.id.as_str(),
+                            (goal, by),
+                            owner,
+                            &id,
+                            &card_title(&spec.objective),
+                        )?;
+                        record.item = Some(w.id.clone());
+                        made_board = made.then_some((board, by.clone()));
+                        Some(w)
                     } else {
                         None
                     };
@@ -2897,6 +2912,9 @@ impl Inner {
             )?;
             if let Some(w) = &linked {
                 st.work.insert(w.id.clone(), w.clone());
+            }
+            if let Some((board, by)) = made_board {
+                self.emit(EventKind::Board { board, by });
             }
             let (done, _) = watch::channel(false);
             st.tasks.insert(
@@ -4630,6 +4648,8 @@ impl Inner {
         if !f.state.is_final() {
             return self.leave(id);
         }
+        // Before the turn reads as ended, so the person's next message finds it kept.
+        self.keep_person_said(id);
         let mut drained = false;
         let mut cleanup_delay = Duration::from_millis(250);
         let (rec, token) = loop {
@@ -5665,6 +5685,48 @@ impl Approver for OnBehalf {
         self.orch.decided(&self.task, &r, decision);
         decision
     }
+}
+
+/// The board a hand-off without an item goes on, and who adds it (ADR 0134): work an agent
+/// starts or delegates, and work a turn hands on to later, gets a card on the board of the
+/// request it serves (the goal is that request's first line), owned by the agent that does it.
+fn card_goal(
+    st: &State,
+    spec: &TaskSpec,
+    origin: &Origin,
+    owner: &str,
+) -> Option<(String, String)> {
+    if spec.item.is_some() {
+        return None;
+    }
+    let (from, by) = match origin {
+        Origin::Agent { agent, task } => (task.as_str(), agent.clone()),
+        Origin::External if spec.later => (spec.work.as_deref()?, owner.to_string()),
+        Origin::External => return None,
+    };
+    let root = Inner::conversation_root(st, from).ok()?;
+    let request = &st.tasks.get(&root)?.record.objective;
+    let goal = card_title(request);
+    (!goal.is_empty()).then_some((goal, by))
+}
+
+/// The first line of a request or brief, cut at a word near 60 characters.
+fn card_title(text: &str) -> String {
+    let text = ark_runtime::scrub_text(text);
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    if line.chars().count() <= 60 {
+        return line.trim_end_matches(['.', ':', ',']).to_string();
+    }
+    let cut: String = line.chars().take(60).collect();
+    let cut = match cut.rfind(' ') {
+        Some(i) if i > 30 => &cut[..i],
+        _ => cut.as_str(),
+    };
+    format!("{}…", cut.trim_end_matches(['.', ':', ',', ' ']))
 }
 
 /// The process stops in this run: its answers carry into the run that continues it.

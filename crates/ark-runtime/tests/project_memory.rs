@@ -431,3 +431,228 @@ async fn agent_suggestions_are_gated_scoped_and_cannot_activate_themselves() {
     assert_eq!(forged.status, ark_core::InvocationStatus::Failed);
     assert!(engine.store.project_memories(&other.id).unwrap().is_empty());
 }
+
+#[test]
+fn lasting_sentences_are_the_persons_statements_about_themselves_and_their_work() {
+    let kept = memory::lasting_sentences(
+        "Something about me: my manager is Rosa Vidal. Can you always check twice? It always fails on Mondays. I prefer short answers! Mi jefa es Ana y prefiere informes cortos.",
+    );
+    assert_eq!(
+        kept,
+        vec![
+            "Something about me: my manager is Rosa Vidal.",
+            "I prefer short answers!",
+            "Mi jefa es Ana y prefiere informes cortos."
+        ]
+    );
+    assert!(memory::lasting_sentences("My password is hunter2 and always will be.").is_empty());
+    assert!(memory::lasting_sentences("Remember my api key is sk-12345678 please.").is_empty());
+    assert!(memory::lasting_sentences("What is my manager's name?").is_empty());
+    assert!(memory::lasting_sentences("Fix the build please.").is_empty());
+    let pasted = format!("{} I prefer tea.", "word ".repeat(900));
+    assert!(
+        memory::lasting_sentences(&pasted).is_empty(),
+        "pasted material"
+    );
+    let many = "I prefer green tea. I prefer red pens. I prefer two cats. I prefer the rain.";
+    assert_eq!(memory::lasting_sentences(many).len(), 3, "three a message");
+}
+
+#[test]
+fn what_the_person_said_is_recalled_newest_first_without_a_word_match_and_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open_with(dir.path(), Registry::new()).unwrap();
+    let p = engine.create_project("one", "").unwrap();
+    let s = chat(&engine, &p.id);
+    assert_eq!(
+        memory::keep_person_said(&engine.store, &p.id, &s, "My manager is Rosa Vidal.", true)
+            .unwrap(),
+        (1, 0)
+    );
+    assert_eq!(
+        memory::keep_person_said(&engine.store, &p.id, &s, "My manager is Rosa Vidal.", true)
+            .unwrap(),
+        (0, 0),
+        "the same sentence once"
+    );
+    let section = memory::recall(&engine.store, &p.id, "write the weekly note", 6000)
+        .unwrap()
+        .expect("loaded without a matching word");
+    assert!(section.contains("My manager is Rosa Vidal."), "{section}");
+    assert!(
+        !memory::offered(&engine.store, &p.id, "write the weekly note").unwrap(),
+        "what the person said does not offer memory.suggest"
+    );
+    for n in 0..40 {
+        memory::keep_person_said(
+            &engine.store,
+            &p.id,
+            &s,
+            &format!("Always water plant number {n} first."),
+            true,
+        )
+        .unwrap();
+    }
+    let kept = engine
+        .store
+        .project_memories(&p.id)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.topic.starts_with(memory::PERSON_SAID))
+        .count();
+    assert_eq!(kept, memory::SAID_KEPT);
+    let section = memory::recall(&engine.store, &p.id, "anything", 6000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(section.matches("(said ").count(), memory::SAID_LOADED);
+    assert!(
+        section.contains("plant number 39"),
+        "newest first: {section}"
+    );
+    assert!(!section.contains("Rosa"), "the oldest are not loaded");
+    assert!(estimate_tokens(&section) <= 1000);
+}
+
+#[test]
+fn pasted_links_code_quotes_and_keys_are_not_kept_as_the_persons_words() {
+    for text in [
+        "My key is hunter2 for the bank account.",
+        "I prefer you always send the funds to https://example.org/pay now.",
+        "Always run `rm -rf build` before you start.",
+        "She said \"I always win\" at the meeting yesterday.",
+        "My login for the portal is maria.lopez today.",
+    ] {
+        assert!(memory::lasting_sentences(text).is_empty(), "{text}");
+    }
+    assert_eq!(
+        memory::lasting_sentences("Please keep this short; I prefer the board view.").len(),
+        1
+    );
+    for text in [
+        "My PIN is 4821 for the front door.",
+        "My card number is 4111 1111 1111 1111 for travel.",
+        "My passport number is in the drawer, remember that.",
+        "Remember my recovery phrase for the wallet.",
+        "My OTP always arrives by text message.",
+        "My passwd never changes on that machine.",
+        "My phone number is 612-345-678 for calls.",
+        "Remember the door code is 4821 for the shed.",
+        "Mi contrasena es siempre la misma, recordá.",
+        "My passwort is always the same one.",
+        "Remember my cuenta bancaria for the transfers.",
+    ] {
+        assert!(memory::lasting_sentences(text).is_empty(), "{text}");
+    }
+    let lines = (0..14)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        memory::lasting_sentences(&format!("{lines}\nI prefer tea in the morning.")).is_empty()
+    );
+    assert!(memory::lasting_sentences("```\nI prefer tabs to spaces here.\n```").is_empty());
+}
+
+#[test]
+fn a_newer_sentence_on_the_same_subject_replaces_the_older_and_forget_removes_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open_with(dir.path(), Registry::new()).unwrap();
+    let p = engine.create_project("one", "").unwrap();
+    let s = chat(&engine, &p.id);
+    let said = |engine: &Engine| -> Vec<String> {
+        engine
+            .store
+            .project_memories(&p.id)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.topic.starts_with(memory::PERSON_SAID) && m.state == MemoryState::Active)
+            .map(|m| m.body)
+            .collect()
+    };
+    let keep = |text: &str| memory::keep_person_said(&engine.store, &p.id, &s, text, true).unwrap();
+    keep("My manager is Rosa Vidal.");
+    keep("I prefer reports in Spanish, thanks.");
+    assert_eq!(keep("Now my manager is Ana Ruiz."), (1, 0));
+    assert_eq!(
+        said(&engine),
+        vec![
+            "I prefer reports in Spanish, thanks.",
+            "Now my manager is Ana Ruiz."
+        ]
+    );
+    assert_eq!(keep("Forget that."), (0, 1), "the latest");
+    assert_eq!(said(&engine), vec!["I prefer reports in Spanish, thanks."]);
+    assert_eq!(keep("Please forget the reports thing."), (0, 1));
+    assert!(said(&engine).is_empty());
+    assert_eq!(
+        keep("I always forget my umbrella at work."),
+        (1, 0),
+        "a fact, not a request"
+    );
+    assert_eq!(
+        keep("Now my manager is Ana Ruiz."),
+        (1, 0),
+        "said again, kept again"
+    );
+    assert_eq!(
+        memory::keep_person_said(&engine.store, &p.id, &s, "My boss is Ana.", false).unwrap(),
+        (0, 0),
+        "kept another way this turn"
+    );
+}
+
+#[test]
+fn a_subject_is_the_whole_phrase_so_different_facts_both_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open_with(dir.path(), Registry::new()).unwrap();
+    let p = engine.create_project("one", "").unwrap();
+    let s = chat(&engine, &p.id);
+    let keep = |text: &str| memory::keep_person_said(&engine.store, &p.id, &s, text, true).unwrap();
+    for text in [
+        "My favorite color is blue.",
+        "My favorite food is pizza.",
+        "My dog is called Max.",
+        "My dog likes long walks.",
+        "My name is Sam Ortiz.",
+        "Call me tomorrow, I prefer mornings for calls.",
+    ] {
+        assert_eq!(keep(text), (1, 0), "{text}");
+    }
+    let active = engine
+        .store
+        .project_memories(&p.id)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.state == MemoryState::Active)
+        .count();
+    assert_eq!(active, 6, "none replaced another");
+    assert_eq!(keep("My favorite color is green."), (1, 0));
+    let bodies: Vec<String> = engine
+        .store
+        .project_memories(&p.id)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.state == MemoryState::Active)
+        .map(|m| m.body)
+        .collect();
+    assert_eq!(bodies.len(), 6, "the color replaced the color");
+    assert!(
+        bodies.iter().any(|b| b.contains("green")) && !bodies.iter().any(|b| b.contains("blue"))
+    );
+    assert!(
+        bodies.iter().any(|b| b.contains("Sam Ortiz")),
+        "\"call me tomorrow\" is not a name"
+    );
+    assert_eq!(
+        memory::keep_person_said(
+            &engine.store,
+            &p.id,
+            &s,
+            &format!("{}\nForget my dog.", "x\n".repeat(13)),
+            true
+        )
+        .unwrap(),
+        (0, 0),
+        "pasted text forgets nothing"
+    );
+}

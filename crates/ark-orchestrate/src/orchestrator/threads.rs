@@ -615,6 +615,50 @@ impl Inner {
         }
     }
 
+    /// Whether `task` is the person's own chat turn and `to` has no task open (ADR 0137).
+    pub(crate) fn idle_on_persons_turn(&self, task: &str, to: &str) -> bool {
+        let st = self.state.lock().unwrap();
+        st.tasks.get(task).is_some_and(|t| t.record.own_chat_turn())
+            && !st
+                .tasks
+                .values()
+                .any(|t| t.record.owner == to && !t.record.state.is_final())
+    }
+
+    /// Keep the lasting sentences of the person's own message in the memory of the agent they
+    /// typed it to (its own project), for its later chats (ADR 0136). Only the person's own
+    /// chat turn: never a brief, a colleague's result, a group turn or a tool's output.
+    pub(super) fn keep_person_said(&self, id: &str) {
+        let (task, agent) = {
+            let st = self.state.lock().unwrap();
+            let Some(t) = st.tasks.get(id) else { return };
+            let Some(a) = st.agents.get(&t.record.owner) else {
+                return;
+            };
+            (t.record.clone(), a.record.clone())
+        };
+        if !task.own_chat_turn() || task.execution_scope.is_some() || agent.on_program() {
+            return;
+        }
+        let Some(chat) = turn_chat(&task, &agent) else {
+            return;
+        };
+        // What `role.set` kept this turn is in the agent's instructions already: not twice.
+        let role_set = task
+            .tool_calls
+            .iter()
+            .any(|c| c.action == crate::tools::ROLE_SET && c.ok == Some(true));
+        if let Err(error) = ark_runtime::memory::keep_person_said(
+            &self.engine.store,
+            &ProjectId(agent.scope.clone()),
+            &ark_core::SessionId(chat),
+            &task.objective,
+            !role_set,
+        ) {
+            tracing::warn!(agent = %agent.name, %error, "could not keep what the person said");
+        }
+    }
+
     /// The chat of the chat turn `task`, once it has one.
     pub(crate) fn chat_of_turn(&self, task: &str) -> Option<String> {
         let st = self.state.lock().unwrap();

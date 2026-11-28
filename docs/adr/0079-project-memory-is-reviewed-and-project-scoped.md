@@ -1,6 +1,6 @@
 # 0079. Project memory is reviewed and project scoped
 
-Status: Accepted by the owner for release, 2026-10-23.
+Status: Accepted by the owner for release, 2026-10-23. Amended by 0136 (2026-11-28).
 Date: 2026-10-20
 
 ## Context
@@ -19,7 +19,9 @@ pending memory through a project-bound tool. Tool inputs cannot choose another p
 The SDK offers that tool when active or pending records already exist, or the current task
 explicitly requests remembering or learning a correction. Retired-only and ordinary empty
 projects have no memory capability-index cost. Both requests and previews use this policy.
-First use can also be the shared remember command. No raw-chat correction classifier runs.
+First use can also be the shared remember command. No raw-chat correction classifier runs
+(0136 adds one exception: lasting sentences of the person's own chat message are kept as
+the person's memory, active, and loaded without word matching).
 
 All writes and state checks use one immediate SQLite transaction. Exact repeated proposals
 are idempotent. Replacement activates the successor and retires the predecessor atomically.

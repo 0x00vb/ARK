@@ -478,6 +478,45 @@ impl TaskRecord {
         self.is_chat_turn() && self.person && !self.group_turn
     }
 
+    /// Whether this finished task ends a request the person typed in an agent's chat that
+    /// went to colleagues (ADR 0135): the last continuation of that turn, once it started no
+    /// more colleagues, or the turn itself when it waited for the work it delegated and
+    /// started none. `tasks` must hold the open tasks and every task that ended since the turn.
+    pub fn ends_request(&self, tasks: &[TaskRecord]) -> bool {
+        let turn = self.own_chat_turn() && !self.children.is_empty();
+        if self.state != TaskState::Done || !(turn || self.continues.is_some()) {
+            return false;
+        }
+        let started = |id: &str| {
+            tasks.iter().any(|t| {
+                t.parent.is_none() && matches!(&t.origin, Origin::Agent { task, .. } if task == id)
+            })
+        };
+        if started(&self.id) {
+            return false;
+        }
+        if let (Origin::External, Some(turn)) = (&self.origin, &self.continues) {
+            return !tasks.iter().any(|t| {
+                t.continues.as_deref() == Some(turn.as_str())
+                    && (t.created_ms, t.id.as_str()) > (self.created_ms, self.id.as_str())
+            });
+        }
+        // A turn that a continuation carries on is not the end: the continuation is.
+        if tasks
+            .iter()
+            .any(|t| t.continues.as_deref() == Some(self.id.as_str()))
+        {
+            return false;
+        }
+        let finished = self.finished_ms.unwrap_or(0);
+        turn && self.children.iter().all(|c| {
+            tasks
+                .iter()
+                .find(|t| &t.id == c)
+                .is_some_and(|t| t.finished_ms.is_some_and(|f| f <= finished))
+        })
+    }
+
     pub(crate) fn queued(
         id: String,
         project: String,

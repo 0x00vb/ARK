@@ -2,12 +2,19 @@
 
 ## [Unreleased]
 
+Agents work together on the board, tell the person once, and keep what the person said.
+
 ### Changed
 
 - One header row of 52 px across the sidebar, the title bar and the side pane, sized with the sidebar's tiles. The agent's face is 28 px and its name 15 px semibold; Search, New agent and the title bar's buttons are 36 px and sit on one line. `--header-h`, `--header-control`, `--header-icon` and `--header-face` hold the sizes.
 - A working agent shows a small spinner on its face instead of a pulsing dot, and a row no longer says "Needs you" beside the face: the badge says it. The spinner holds still for `prefers-reduced-motion`.
 - Fewer words and lines: the lead lines under Permissions, Skills and Tool servers, the rule above More appearance options, and the "queues it" hint in the composer's placeholder (a message sent while an agent works is queued as before) are gone.
 - On a phone the page draws edge to edge (`viewport-fit=cover`) and pads the header and the dock for the notch and the home bar. The browser bar takes the page's colour. Fields are 16 px on touch screens, so focus never zooms the page. The message field gets its own row below 520 px. ARK alone stays plain; an app's stylesheet draws the header band for browser and window alike (ADR 0133).
+- Work an agent hands on without naming a board item (`agents.start`, `agents.delegate`, `work.later`) gets a card on the board of the request it serves, owned by the agent doing it (`WorkItem.handed`); it moves to done with the task, and a stopped hand-off's card goes to done too (ADR 0134). Titles are scrubbed. A card made from the brief alone is not repeated in the worker's brief.
+- A person's request that went to colleagues ends with one finished item in the attention list (and so one notice on their devices): its last answer in the chat (ADR 0135). A turn a continuation carries on is never the end. The attention list also reads open tasks an agent started and open continuations.
+- An agent keeps the lasting sentences of the person's own messages ("my manager is...", "I prefer...", "from now on...") as active project memory in its own project, and every task of that agent loads the newest 8 within the memory cap (ADR 0136, amends 0079). A newer sentence on the same subject replaces the older; "forget that" or "forget X" in chat forgets; a turn whose `role.set` kept it keeps no second copy; secrets (PIN, card or account numbers, recovery phrases, long digit runs) and pasted text are never kept. They do not offer `memory.suggest`; `/memory` lists them by their words.
+- On the person's own turn, `agents.message` to an agent with nothing open says it waits unread and to call `agents.start` (ADR 0137). `role.set` reads `text` as its instructions.
+- `ark-bench`: `teamwork` and `agent-memory` workloads run the person's messages through a named agent's chat (`Workload::agent_chat`); `Verdict::scored` and `RunRecord.scores` keep part scores.
 
 ### Fixed
 
@@ -17,6 +24,10 @@
 - The tray of questions and failures no longer covers the composer of an app's chat view: it sits above the composer and follows a resize.
 - A failure notice goes away once a later task of the same agent finishes in the same chat.
 - The agent a schedule made for itself (`agents.schedule` without `to`) is no longer listed in `agents {all}`, so the sidebar shows no agent row for it.
+
+### Breaking
+
+- `ark_bench::Verdict` has a new field `scores` (struct literals add it; `Verdict::pass`/`fail` set it).
 
 ## [0.56.1] - 2026-11-28
 

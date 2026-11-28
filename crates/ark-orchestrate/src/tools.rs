@@ -96,8 +96,10 @@ impl Adapter for RoleTools {
         input: Value,
         _ctx: &RunCtx<'_>,
     ) -> ark_tools::Result<ActionOutput> {
+        // `text` is read as the instructions too: a live model's first try (ADR 0136).
         let text = input
             .get("instructions")
+            .or_else(|| input.get("text"))
             .and_then(Value::as_str)
             .ok_or_else(|| AdapterError::bad_input(action, "instructions is text"))?;
         if text.trim().chars().count() > crate::spec::STANDING_MAX_CHARS {
@@ -676,13 +678,20 @@ impl Adapter for AgentTools {
                         format!("`{to}` acts without asking; use agents.start to ask it for work"),
                     ));
                 }
+                // On the person's own turn, a message to an agent with nothing open waits unread
+                // while the person waits for the work: the result says how to start it (ADR 0137).
+                let idle = orch.idle_on_persons_turn(&self.task, to);
                 let delivered = orch
                     .send(&self.agent, to, s("text"), Some(&self.task))
                     .map_err(|e| AdapterError::Tool(e.to_string()))?;
-                Ok(ActionOutput::json(json!({
-                    "to": to,
-                    "delivered": if delivered { "into its running task" } else { "kept for its next task" }
-                })))
+                let kept = if delivered {
+                    "into its running task".to_string()
+                } else if idle {
+                    format!("kept unread: {to} is not working now and reads it only when given work; for it to do this now, call agents.start (it reads this message there)")
+                } else {
+                    "kept for its next task".to_string()
+                };
+                Ok(ActionOutput::json(json!({ "to": to, "delivered": kept })))
             }
             other => Err(AdapterError::UnknownAction(other.to_string())),
         }

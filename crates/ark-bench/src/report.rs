@@ -78,6 +78,9 @@ pub struct RunRecord {
     pub rep: u32,
     pub success: bool,
     pub verdict: String,
+    /// The workload's part scores (`Verdict::scores`): what a multi-part check measured.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scores: BTreeMap<String, f64>,
     /// The last turn's answer, clipped, for reading failures.
     #[serde(default)]
     pub answer: String,

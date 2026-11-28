@@ -92,7 +92,14 @@ impl Provider for Model {
         if text.contains(CONTINUED) {
             return Ok(reply("Combined.", vec![]));
         }
-        if text.contains("zzsplit") && !called("agents.start") {
+        // The newest message only: a later turn's history still carries an earlier "zzsplit".
+        let newest = messages
+            .iter()
+            .rev()
+            .find(|m| matches!(m.role, ark_model::Role::User) && m.tool_name.is_none())
+            .map(|m| m.content.as_str())
+            .unwrap_or_default();
+        if newest.contains("zzsplit") && !called("agents.start") {
             return Ok(reply(
                 "",
                 vec![
@@ -219,6 +226,17 @@ async fn work_handed_to_colleagues_is_on_the_board_owned_by_each_and_done_with_i
 async fn a_request_that_went_to_colleagues_ends_once_on_its_last_answer() {
     let w = world().await;
     let turn = w.o.run("lead", said("zzsplit the plan")).await.unwrap();
+    // `run` returns when the turn is done; what continues it is made after. Wait for that.
+    for _ in 0..500 {
+        let tasks = w.o.tasks();
+        let ended = tasks
+            .iter()
+            .any(|t| t.continues.as_deref() == Some(turn.id.as_str()) && t.state.is_final());
+        if ended {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     settled(&w.o).await;
     let tasks = w.o.tasks();
     let ends: Vec<&TaskRecord> = tasks.iter().filter(|t| t.ends_request(&tasks)).collect();
@@ -227,8 +245,13 @@ async fn a_request_that_went_to_colleagues_ends_once_on_its_last_answer() {
     assert_eq!(ends[0].result.as_deref(), Some("Combined."));
     // A plain turn with no colleagues ends nothing to be told about.
     w.o.run("lead", said("hello")).await.unwrap();
+    settled(&w.o).await;
     let tasks = w.o.tasks();
-    assert_eq!(tasks.iter().filter(|t| t.ends_request(&tasks)).count(), 1);
+    assert_eq!(
+        tasks.iter().filter(|t| t.ends_request(&tasks)).count(),
+        1,
+        "{tasks:?}"
+    );
 }
 
 #[tokio::test]

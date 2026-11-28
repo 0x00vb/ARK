@@ -398,10 +398,11 @@ async fn only_the_persons_own_turn_follows_the_chat_the_rest_asks() {
         w.reset();
         let chat = w.chat("ceo", ExecutionMode::Auto);
         w.o.run("ceo", said(marker).thread(&chat)).await.unwrap();
+        // Every task the helper got has ended, not only the first.
         until("helper ran", || {
-            w.o.tasks()
-                .iter()
-                .any(|t| t.owner == "helper" && t.state.is_final())
+            let tasks = w.o.tasks();
+            let helper: Vec<_> = tasks.iter().filter(|t| t.owner == "helper").collect();
+            !helper.is_empty() && helper.iter().all(|t| t.state.is_final())
         })
         .await;
         assert_eq!(w.ran(), Vec::<String>::new(), "{marker}");

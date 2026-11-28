@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- An agent's face has two eyes that blink, glance around and follow a mouse that is within about 200 px. `agentFace` adds two empty `span.face-eye` children (hidden until an app's CSS shows them) and `ark.faceEyes(el)` does the same for an app's own avatar. Still under reduced motion; blink only under 24 px and on touch; alive only in view and while the tab is visible (ADR 0145).
+
 ## [0.56.1] - 2026-11-28
 
 ### Fixed

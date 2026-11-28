@@ -33,8 +33,8 @@ export function agentRows(count, { projects = ["a", "b", "c", "d", "e", "f"], tw
   return rows;
 }
 
-async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null } = {}) {
-  const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: coarse });
+async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = false } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: coarse, reducedMotion: reducedMotion ? "reduce" : "no-preference" });
   if (pins || hidden) await context.addInitScript(([pins, hidden]) => {
     if (pins) localStorage.setItem("ark-pins:fixture", JSON.stringify(pins));
     if (hidden) localStorage.setItem("ark-hidden-projects", JSON.stringify(hidden));
@@ -199,6 +199,37 @@ test("tiles: ARK and pins in pin order, two at least; rows after by latest activ
     const order = await keys(page);
     assert.equal(order.filter(([kind]) => kind === "tile").length, 8, "ARK and seven pins; the eighth pin is a row");
   }, { agents: many, pins: many.slice(0, 8).map((row) => [row.project, row.name]) });
+});
+
+test("a face has two eyes in its markup, hidden until an app shows them; shown, they follow a near mouse and stay still under reduced motion (ADR 0145)", async () => {
+  const faces = (page) => page.evaluate(() => [...document.querySelectorAll(".agent-face")].map((face) => {
+    const eyes = [...face.querySelectorAll(".face-eye")];
+    const box = face.getBoundingClientRect();
+    return { eyes: eyes.length, shown: eyes.some((eye) => getComputedStyle(eye).display !== "none"), width: box.width, height: box.height, marked: face.hasAttribute("data-eyes") };
+  }));
+  const eyeShift = (page) => page.evaluate(() => parseFloat(getComputedStyle(document.querySelector(".agent-face .face-eye")).translate) || 0);
+  await fixture(async (page) => {
+    const before = await faces(page);
+    assert.ok(before.length >= 2);
+    assert.ok(before.every((face) => face.eyes === 2 && !face.shown && face.marked), "two eyes, hidden, no app CSS");
+    await page.addStyleTag({ content: ".agent-face { position: relative } .agent-face .face-eye { display: block; position: absolute; top: 40%; width: 10%; height: 20%; background: #000 } .face-eye[data-side=l] { left: 30% } .face-eye[data-side=r] { left: 60% }" });
+    const shown = await faces(page);
+    assert.deepEqual(shown.map(({ width, height }) => [width, height]), before.map(({ width, height }) => [width, height]), "no layout shift");
+    const box = await page.locator(".agent-face").first().boundingBox();
+    await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2);
+    await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector(".agent-face .face-eye")).translate) > 1, null, { timeout: 2000 });
+    await page.mouse.move(box.x + box.width / 2 - 120, box.y + box.height / 2);
+    await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector(".agent-face .face-eye")).translate) < 0, null, { timeout: 2000 });
+    await page.mouse.move(1100, 780);
+    await page.waitForFunction(() => !(parseFloat(getComputedStyle(document.querySelector(".agent-face .face-eye")).translate) || 0), null, { timeout: 2000 });
+  });
+  await fixture(async (page) => {
+    await page.addStyleTag({ content: ".agent-face { position: relative } .agent-face .face-eye { display: block; position: absolute; width: 10%; height: 20% }" });
+    const box = await page.locator(".agent-face").first().boundingBox();
+    await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2);
+    await page.waitForTimeout(400);
+    assert.equal(await eyeShift(page), 0, "still under reduced motion");
+  }, { reducedMotion: true });
 });
 
 test("same name in two folders shows the folder; rows show the latest chat; hidden folders and offline", () => fixture(async (page, { emit }) => {

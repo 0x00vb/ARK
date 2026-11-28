@@ -117,6 +117,10 @@ impl Drop for Links {
     }
 }
 
+/// The calls a runtime makes on a computer that joined it about that joining (ADR 0138):
+/// signing itself out there when the person removes the computer.
+pub const HUB_CALLS: &[&str] = &["hub_leave"];
+
 /// How long a link's stream may be silent (it pings every 15 s) before it counts as gone.
 const IDLE: Duration = Duration::from_secs(40);
 /// How long one call to a link may take.
@@ -303,6 +307,17 @@ impl Links {
             let _ = self.changed.send(());
         }
         Ok(v)
+    }
+
+    /// One call on a computer that joined this runtime (ADR 0138), about that joining
+    /// itself: only the calls of [`HUB_CALLS`].
+    pub async fn hub(&self, runtime: &str, method: &str, params: Value) -> anyhow::Result<Value> {
+        anyhow::ensure!(
+            HUB_CALLS.contains(&method),
+            "`{method}` does not cross to another computer"
+        );
+        let f = self.get(runtime)?;
+        call(&f, method, params).await
     }
 
     /// Every event `runtime` sends from now on (with `{"kind": "alive"}` for its pings), for

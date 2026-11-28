@@ -822,6 +822,8 @@ pub struct Host {
     held: Mutex<Option<String>>,
     /// The person's computers over SSH, when the app offers them (ADR 0052).
     computers: std::sync::OnceLock<Arc<crate::computers::Computers>>,
+    /// How this runtime's dial to the one it joined is (ADR 0138).
+    pub(crate) dial_state: Arc<Mutex<crate::dial::DialState>>,
     /// What this runtime knows of held chats while they run.
     held_live: Mutex<HashMap<String, held::HeldLive>>,
     /// One follower of events per place that holds chats here, and whether it is following.
@@ -1325,6 +1327,7 @@ impl Host {
             worker_setup_owners: Mutex::new(Default::default()),
             copy_locks: Mutex::new(Default::default()),
             computers: Default::default(),
+            dial_state: Arc::new(Mutex::new(crate::dial::DialState::None)),
             feed: Feed::new(),
             approvals: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
@@ -2086,7 +2089,7 @@ impl Host {
         }
     }
 
-    fn emit(&self, v: Value) {
+    pub(crate) fn emit(&self, v: Value) {
         self.feed.send(v);
     }
 
@@ -2171,6 +2174,11 @@ impl Host {
         }
         c.start();
         let _ = self.computers.set(c);
+    }
+
+    /// The person's computers, when the app offers them.
+    pub(crate) fn computers_handle(&self) -> Option<Arc<crate::computers::Computers>> {
+        self.computers.get().cloned()
     }
 
     /// The other runtimes whose items this one shows too (ADR 0043 step 4). The app sets them
@@ -4767,8 +4775,25 @@ impl Host {
                 let c = self.computers.get();
                 Ok(json!({
                     "can_add": c.is_some(),
+                    // A computer can join by dialing out here (ADR 0138).
+                    "can_invite": c.is_some_and(|c| c.can_invite()),
+                    "join_command": c.and_then(|c| c.join_command()),
                     "computers": c.map(|c| c.list()).unwrap_or_default(),
                 }))
+            }
+            // A code a computer trades to join this runtime, and when it ends (ADR 0138).
+            "computer_invite" => {
+                let c = self
+                    .computers
+                    .get()
+                    .ok_or_else(|| anyhow::anyhow!("this app does not add computers"))?;
+                let (code, ends_ms) = c.invite()?;
+                Ok(json!({ "code": code, "ends_ms": ends_ms }))
+            }
+            // The runtime this one joined removed it: sign that runtime out here (ADR 0138).
+            "hub_leave" => {
+                crate::dial::removed(self.engine.store.root())?;
+                Ok(json!({}))
             }
             "computer_hosts" => match self.computers.get() {
                 Some(c) => Ok(json!(c.hosts().await)),

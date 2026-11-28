@@ -2341,6 +2341,15 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .computer-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 @media (max-width: 520px) { .computer-target { width: 100%; } }
 .computer-code { width: 110px; }
+/* A computer joins by one pasted line (ADR 0138). */
+.computer-invite { display: grid; gap: 8px; padding: 0 16px 14px; }
+.computer-invite[hidden] { display: none; }
+.computer-command { display: block; font: 13px/1.5 var(--mono); padding: 10px 12px; background: var(--code-bg); border: 1px solid var(--hair); border-radius: 8px; user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; transition: color 200ms var(--ease); }
+.computer-command.ended { color: var(--text-3); user-select: none; -webkit-user-select: none; }
+@media (max-width: 520px) {
+  .computer-add .setting-row, .computer-add .settings-row { flex-wrap: wrap; }
+  .computer-invite .computer-actions .btn { flex: 1 1 100%; min-height: 44px; }
+}
 
 .sidebar-top .icon-btn, .topbar .icon-btn,
 .composer-bar .attach, .composer-bar .dictate, .composer-bar .send {

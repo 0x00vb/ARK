@@ -892,6 +892,8 @@ impl Host {
             | "places"
             | "computers"
             | "computer_hosts"
+            | "computer_invite"
+            | "hub_leave"
             | "computer_add"
             | "computer_remove"
             | "computer_terminal"

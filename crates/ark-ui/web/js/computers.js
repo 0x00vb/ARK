@@ -28,12 +28,26 @@ function section(el, ark) {
   el.classList.add("plugins");
   const list = h("div.plugin-list");
   const add = h("div.plugin-list.computer-add");
+  const invite = h("div.computer-invite", { hidden: true });
   const why = h("p.plugin-why", { role: "status" });
   // The setup running, if any: `{target, step, failure}`.
   let setup = null;
+  // A computer behind a router joins by running one command there (ADR 0138): what the app
+  // says that command is, when this runtime takes computers that dial out to it.
+  let joinCommand = null;
+  let inviteEnds = null;
 
   const drawList = async () => {
-    const v = await ark.call("computers").catch(() => ({ computers: [] }));
+    let v;
+    try {
+      v = await ark.call("computers");
+    } catch {
+      clear(list);
+      list.append(settingRow("Could not read the computers", null,
+        h("button.btn.small", { type: "button", onclick: () => drawList() }, "Try again")));
+      return;
+    }
+    joinCommand = v.can_invite && v.join_command ? v.join_command : null;
     clear(list);
     if (!v.computers.length) list.append(h("p.settings-none", "None yet."));
     for (const c of v.computers) {
@@ -76,6 +90,50 @@ function section(el, ark) {
       h("button.btn.small", { type: "button", onclick: () => go(true) }, "Remove and delete its data there"),
       h("button.btn.ghost.small", { type: "button", onclick: () => drawList() }, "Cancel"));
     row.replaceWith(shown);
+  };
+
+  // One line to paste on the computer, with a code that ends in ten minutes.
+  const closeInvite = (opener) => {
+    clearTimeout(inviteEnds);
+    invite.hidden = true;
+    clear(invite);
+    opener?.focus();
+  };
+  const openInvite = async (opener) => {
+    let made;
+    try {
+      made = await ark.call("computer_invite");
+    } catch (e) {
+      why.textContent = e.message || String(e);
+      return;
+    }
+    clearTimeout(inviteEnds);
+    const line = joinCommand.replaceAll("{url}", location.origin).replaceAll("{code}", made.code);
+    const command = h("code.computer-command", { title: line }, line);
+    const copy = h("button.btn.small.primary", { type: "button" }, "Copy");
+    const done = h("button.btn.ghost.small", { type: "button", onclick: () => closeInvite(opener) }, "Done");
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(line);
+      } catch {
+        getSelection()?.selectAllChildren(command);
+        return;
+      }
+      copy.textContent = "Copied";
+      why.textContent = "Copied";
+      setTimeout(() => { copy.textContent = "Copy"; }, 1500);
+    };
+    clear(invite);
+    invite.hidden = false;
+    invite.onkeydown = (e) => { if (e.key === "Escape") closeInvite(opener); };
+    invite.append(command, h("div.computer-actions", copy, done));
+    copy.focus();
+    inviteEnds = setTimeout(() => {
+      command.classList.add("ended");
+      copy.disabled = true;
+      done.replaceWith(h("button.btn.small", { type: "button", onclick: () => openInvite(opener) }, "New command"));
+      why.textContent = "The command ended";
+    }, Math.max(0, made.ends_ms - Date.now()));
   };
 
   // A step that needs the person: its command in a terminal here, then the setup again.
@@ -144,9 +202,18 @@ function section(el, ark) {
       ? h("div.computer-hosts", ...hosts.map((k) =>
         h("button.btn.small.computer-host", { type: "button", title: `${k.user ? `${k.user}@` : ""}${k.hostname}`, onclick: () => start(k.name) }, icon("server"), h("span", k.name))))
       : null;
-    add.append(settingRow("Add a computer", null, field, code, go), known);
+    const byCommand = joinCommand
+      ? h("button.btn.small", { type: "button", onclick: (e) => openInvite(e.currentTarget) }, "Add with a command")
+      : null;
+    add.append(settingRow("Add a computer", null, field, code, go, byCommand), invite, known);
   };
 
+  const offJoined = ark.on("ark:computer_joined", (m) => {
+    if (!invite.hidden) closeInvite(null);
+    ark.toast(`${m.name} is ready`);
+    why.textContent = `${m.name} is ready`;
+    drawList();
+  });
   const off = ark.on("ark:computer_setup", (m) => {
     if (!setup || m.target !== setup.target) return;
     if (m.done) {
@@ -160,9 +227,9 @@ function section(el, ark) {
   });
 
   el.append(list, add, why);
-  drawList();
-  drawAdd();
-  return { refresh: () => drawList(), dispose: () => off() };
+  // The add row knows whether a command can be offered once the list was read.
+  drawList().then(() => drawAdd());
+  return { refresh: () => drawList(), dispose: () => { off(); offJoined(); clearTimeout(inviteEnds); } };
 }
 
 /// Offer the section when the app lets the person add computers.

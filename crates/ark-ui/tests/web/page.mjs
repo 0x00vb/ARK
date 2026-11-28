@@ -746,7 +746,7 @@ const scenarios = {
     await claude.locator(".model-item", { hasText: "Opus" }).click();
     await page.waitForFunction(() => document.getElementById("model-chip").textContent === "claude opus");
     await openModelMenu(page);
-    await page.locator(".models-pop .model-group", { hasText: "Claude subscription" }).getByRole("button", { name: "Opus reasoning level" }).click();
+    await page.locator(".models-pop .model-group", { hasText: "Claude subscription" }).getByRole("button", { name: "Opus reasoning level" }).first().click();
     await page.locator(".models-pop .model-item", { hasText: "Medium" }).click();
     await page.waitForFunction(() => document.getElementById("model-chip").textContent === "claude opus@medium");
   },
@@ -2988,7 +2988,7 @@ async function chatWorkspacePolish(page) {
     return { chat: pick('.chat-tab-item[data-selected="true"]'), artifact: pick('.pane-tab-item[data-selected="true"]') };
   });
   assert.deepEqual(grammar.chat, grammar.artifact, "chat and artifact tabs share one visual grammar");
-  assert.equal(grammar.chat.height, "30px", "workspace tabs keep the compact Terminal-tab scale");
+  assert.equal(grammar.chat.height, "34px", "workspace tabs keep one tab scale (34 px with the 52 px header row, ADR 0133)");
 
   const artifactItem = page.locator('.pane-tab-item[data-selected="true"]');
   const artifactTab = artifactItem.getByRole("tab");
@@ -3146,7 +3146,7 @@ async function chatWorkspacePolish(page) {
       paneTarget: effectiveTarget("#toggle-pane"),
     };
   });
-  assert.deepEqual(overflow, { overflow: true, selectedVisible: true, splitTarget: [32, 32, "none"], paneTarget: [32, 32, "none"] });
+  assert.deepEqual(overflow, { overflow: true, selectedVisible: true, splitTarget: [36, 36, "none"], paneTarget: [36, 36, "none"] });
 
   await proofDestination.click();
   const projectName = await page.evaluate(() => window.ark.summary().project.name);

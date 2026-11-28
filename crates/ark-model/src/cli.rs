@@ -3257,6 +3257,7 @@ done
             label: "GPT-5.6-Terra".into(),
             efforts: vec!["low".into(), "medium".into()],
             default_effort: Some("medium".into()),
+            chat: true,
         }]);
         let m = CliModel::try_new(Cli::Codex, "gpt-5.6-terra@medium").unwrap();
         assert_eq!(m.model, "gpt-5.6-terra");

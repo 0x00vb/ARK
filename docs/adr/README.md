@@ -188,4 +188,5 @@ Local integration decisions:
 - [0140-an-agent-hands-work-to-an-agent-on-another-computer](0140-an-agent-hands-work-to-an-agent-on-another-computer.md)
 - [0142-the-runtime-owns-the-model-it-starts-on](0142-the-runtime-owns-the-model-it-starts-on.md)
 - [0143-one-send-names-the-chat-and-never-drops-a-message](0143-one-send-names-the-chat-and-never-drops-a-message.md)
+- [0144-one-model-picker-rule-and-a-chat-mark](0144-one-model-picker-rule-and-a-chat-mark.md)
 - [0145-a-face-has-eyes-that-move](0145-a-face-has-eyes-that-move.md)

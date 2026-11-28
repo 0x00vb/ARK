@@ -452,6 +452,7 @@ mod selection_tests {
                 label: "GPT".into(),
                 efforts: vec!["low".into(), "high".into()],
                 default_effort: Some("low".into()),
+                chat: true,
             }],
             step: None,
         }];

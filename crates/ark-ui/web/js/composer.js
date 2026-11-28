@@ -19,6 +19,13 @@ const MAX_IMAGES = 8;
 
 const REMOTE_COMMANDS = new Set(["new", "resume", "project", "sessions", "help", "waiting"]);
 
+/// The models of a backend a person can chat with. The runtime marks them (`chat`, ADR 0144);
+/// a runtime from before the mark lists plain ids, and embedding models are left out by name.
+export function chatOptions(b) {
+  const rich = (b.model_options || []).filter((m) => m.chat ?? !/embed/i.test(m.id));
+  return rich.length ? rich : (b.models || []).filter((m) => !/embed/i.test(m)).map((id) => ({ id, label: id, efforts: [] }));
+}
+
 export class Composer {
   constructor(api, elements = {}) {
     this.api = api;
@@ -546,17 +553,18 @@ export class Composer {
             h("span.model-name", b.label),
             h("span.menu-sub", b.detail)));
         if (b.ready) {
-          const rich = (b.model_options || []).filter((m) => !/embed/i.test(m.id));
-          const options = rich.length ? rich : (b.models || []).filter((m) => !/embed/i.test(m)).map((id) => ({ id, label: id, efforts: [] }));
-          for (const m of options) {
+          for (const m of chatOptions(b)) {
             const here = current === `${b.provider} ${m.id}` || current.startsWith(`${b.provider} ${m.id}@`);
-            group.append(h("button.menu-item.model-item", { "aria-current": here ? "true" : null, onclick: () => {
-              if (m.efforts?.length) {
+            // A click applies the model with its default level; the level is a second step.
+            const choose = h("button.menu-item.model-item", { "aria-current": here ? "true" : null, onclick: () => { if (!here) pick(`${b.provider}:${m.id}`); } },
+              h("span", m.label || m.id));
+            group.append(m.efforts?.length
+              ? h("div.model-split", choose, h("button.icon-btn.small.model-effort", { type: "button", "aria-label": `${m.label || m.id} reasoning level`, onclick: () => {
                 effortPage = { backend: b, model: m };
                 inlineError = null;
                 paint(backends);
-              } else if (!here) pick(`${b.provider}:${m.id}`);
-            } }, h("span", m.label || m.id), m.efforts?.length ? icon("chevron-right") : null));
+              } }, icon("chevron-right")))
+              : choose);
           }
         } else if (b.kind === "api") {
           // A key pasted here is checked with the provider and kept in the system's keychain.

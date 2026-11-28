@@ -35,7 +35,7 @@ async function fixture(run, { detached = false, empty = false, coarse = false, r
   if (remote) summary.place = { id: "remote", name: "Remote computer", state: "ok" };
   if (empty) summary.session = { ...summary.session, turns: 0 };
   const request = { id: 7, session: "chat-b", chat: "Supplier comparison", project: null, line: "Send the supplier summary?", request: {}, choices: [] };
-  const modeCalls = [], sendCalls = [];
+  const modeCalls = [], sendCalls = [], modelCalls = [];
   let approvals = [], stream, holdRead = false, releaseRead, readStarted;
   const reading = new Promise(resolve => { readStarted = resolve; });
   const errors = [];
@@ -47,6 +47,9 @@ async function fixture(run, { detached = false, empty = false, coarse = false, r
     if (method === "agents") return [];
     if (method === "rename_session") return null;
     if (method === "summary") return summary;
+    if (method === "models") return [{ provider: "claude", label: "Claude", kind: "subscription", ready: true, detail: "signed in", fix: null, models: ["sonnet"], model_options: [{ id: "sonnet", label: "Sonnet", efforts: ["low", "high"], default_effort: "high", chat: true }, { id: "vector-small", label: "Vector small", efforts: [], chat: false }] }];
+    if (method === "model") { modelCalls.push(params); return summary; }
+    if (method === "api_keys") return [];
     if (method === "send") { sendCalls.push({ params, modeCalls: modeCalls.length, mode: summary.execution_mode }); return { started: true }; }
     if (method === "execution_mode" || method === "chat_execution_mode") {
       modeCalls.push({ method, ...params });
@@ -100,7 +103,7 @@ async function fixture(run, { detached = false, empty = false, coarse = false, r
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html${detached ? "?detached=chat-b" : ""}`);
     await page.locator(ARK_WORKING).waitFor();
-    await run(page, { modeCalls, sendCalls, emit, request, snapshot: items => { approvals = items; }, assign: (id, names) => { sessions.find(session => session.id === id).participants = names; }, hold: () => { holdRead = true; }, reading, release: () => releaseRead() });
+    await run(page, { modeCalls, sendCalls, modelCalls, emit, request, snapshot: items => { approvals = items; }, assign: (id, names) => { sessions.find(session => session.id === id).participants = names; }, hold: () => { holdRead = true; }, reading, release: () => releaseRead() });
     assert.deepEqual(errors, []);
   } finally {
     await context.close(); stream?.end(); server.closeAllConnections();
@@ -502,4 +505,22 @@ test("the title bar names who the chat is with and opens the details in the side
   await chip.click();
   await panel.waitFor({ state: "detached" });
   assert.equal(await chip.getAttribute("aria-expanded"), "false");
+}));
+
+// One picker rule (ADR 0144): a model click applies it with its default level; the level is an
+// optional second step behind the row's chevron. Only the catalog's chat models are offered.
+test("clicking a model with levels applies it, and only chat models are offered", () => fixture(async (page, { modelCalls }) => {
+  if (!(await page.locator('.identity-row[data-row="model"]').isVisible())) await page.locator("#chat-identity").click();
+  await page.locator('.identity-row[data-row="model"]').click();
+  const menu = page.locator(".models-pop.open");
+  await menu.getByRole("button", { name: "Sonnet", exact: true }).waitFor();
+  assert.equal(await menu.getByText("Vector small").count(), 0, "not a chat model");
+  await menu.getByRole("button", { name: "Sonnet", exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector(".models-pop.open"));
+  assert.deepEqual(modelCalls, [{ spec: "claude:sonnet" }]);
+  await page.locator('.identity-row[data-row="model"]').click();
+  await menu.getByRole("button", { name: "Sonnet reasoning level" }).click();
+  await menu.getByRole("button", { name: "High", exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector(".models-pop.open"));
+  assert.deepEqual(modelCalls.at(-1), { spec: "claude:sonnet@high" });
 }));

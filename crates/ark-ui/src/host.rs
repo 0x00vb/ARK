@@ -929,6 +929,7 @@ fn client_model_providers(backends: Vec<ark_model::Backend>) -> Vec<ark_protocol
                 backend
                     .model_options
                     .into_iter()
+                    .filter(|model| model.chat)
                     .map(|model| ark_protocol::ModelSummary {
                         spec: format!("{}:{}", backend.provider, model.id),
                         title: model.label,

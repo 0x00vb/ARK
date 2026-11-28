@@ -13,6 +13,7 @@ Agents work together on the board, tell the person once, and keep what the perso
 
 ### Changed
 
+- The catalog marks each model a person can chat with (`ModelOption.chat`) and lists every backend's models as `model_options`, Ollama's and named endpoints' too (named without `:latest`). The page's picker and the phone's model list offer only chat models (ADR 0144).
 - One header row of 52 px across the sidebar, the title bar and the side pane, sized with the sidebar's tiles. The agent's face is 28 px and its name 15 px semibold; Search, New agent and the title bar's buttons are 36 px and sit on one line. `--header-h`, `--header-control`, `--header-icon` and `--header-face` hold the sizes.
 - A working agent shows a small spinner on its face instead of a pulsing dot, and a row no longer says "Needs you" beside the face: the badge says it. The spinner holds still for `prefers-reduced-motion`.
 - Fewer words and lines: the lead lines under Permissions, Skills and Tool servers, the rule above More appearance options, and the "queues it" hint in the composer's placeholder (a message sent while an agent works is queued as before) are gone.
@@ -25,6 +26,7 @@ Agents work together on the board, tell the person once, and keep what the perso
 
 ### Fixed
 
+- A click on a model in the page's model menu applies it with its default level; the level is an optional second step behind the row's chevron. Before, a model with levels applied only after a level was picked (ADR 0144).
 - A message sent to a chat while its turn runs is no longer lost or refused. `send`, `chat_send` and the phone's `chat.send` are one operation (`Host::send_message`): the message waits in the chat's queue, kept in the store, and runs as the next turn, in order, also after a restart. `send` and `chat_send` answer `{queued: true}`; the phone's receipt is `completed` "Queued" instead of `accepted` with nothing kept (ADR 0143).
 - A runtime with no model chosen no longer starts on Ollama's `qwen3:4b-instruct`, which may not be there. It starts on the model the person picked last (kept in the store, so every client and a restart see it), else, with `ArkUi::pick_default_model(true)`, on the first model a connected provider can run (subscription, local, API key; never an app's endpoint or a second account), else on no model: clients ask for one and a turn says "Choose a model." (ADR 0142).
 - Sidebar tiles in one row share one height: a tile whose name takes two lines no longer stands taller than its neighbour.
@@ -36,6 +38,7 @@ Agents work together on the board, tell the person once, and keep what the perso
 
 ### Breaking
 
+- `ark_model::ModelOption` has a new field `chat`; struct literals add it (the catalog sets it).
 - `send` and `chat_send` are one method. `send` takes an optional `session`; `chat_send` is an alias that requires it. While a turn runs, both answer `{queued: true}` instead of failing with "the agent is already working"; a client that queued on its own may send as soon as the person does. Pictures are still refused while a turn runs.
 - With no `ARK_PROVIDER`, `ark_model::from_env()`, `from_env_arc()` and `ModelRouter::from_env()` return `ark_model::NoModel` instead of Ollama with `qwen3:4b-instruct`. Set `ARK_PROVIDER=ollama` (and `ARK_MODEL`) to keep Ollama. A tier's `ARK_MODEL_FAST` or `ARK_MODEL_STRONG` alone, or a bare model in `model_spec`, no longer means Ollama: name the provider. `ProviderError` has a new variant `NoModel`; `Provider::chosen()` and `ModelRouter::chosen()` are new.
 - `ark_bench::Verdict` has a new field `scores` (struct literals add it; `Verdict::pass`/`fail` set it).

@@ -189,6 +189,7 @@ impl CodexApp {
                         .filter_map(|e| e["reasoningEffort"].as_str().map(str::to_string))
                         .collect(),
                     default_effort: m["defaultReasoningEffort"].as_str().map(str::to_string),
+                    chat: true,
                 })
             }));
             let next = r["nextCursor"].as_str().map(str::to_string);

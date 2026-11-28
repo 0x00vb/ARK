@@ -40,6 +40,9 @@ pub struct ModelOption {
     /// The effort used when a spec does not name one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<String>,
+    /// A model to chat with, not an embedding model ([`is_chat_model`]). Pickers offer only
+    /// these (ADR 0144). The catalog sets it.
+    pub chat: bool,
 }
 
 /// One way to reach models.
@@ -277,7 +280,31 @@ pub async fn catalog() -> Vec<Backend> {
         Err(error) => tracing::warn!(error = %error, "model accounts could not be listed"),
     }
     without_retired(&mut out);
+    for b in &mut out {
+        with_options(b);
+    }
     out
+}
+
+/// Every ready backend lists its models as options with the chat mark: those that only listed
+/// ids get one option each, named without Ollama's `:latest`.
+fn with_options(b: &mut Backend) {
+    if b.model_options.is_empty() {
+        b.model_options = b
+            .models
+            .iter()
+            .map(|id| ModelOption {
+                id: id.clone(),
+                label: bare(id).to_string(),
+                efforts: Vec::new(),
+                default_effort: None,
+                chat: true,
+            })
+            .collect();
+    }
+    for o in &mut b.model_options {
+        o.chat = is_chat_model(&o.id);
+    }
 }
 
 fn subscription(st: cli::CliStatus, advertised: Option<Vec<ModelOption>>) -> Backend {
@@ -296,6 +323,7 @@ fn subscription(st: cli::CliStatus, advertised: Option<Vec<ModelOption>>) -> Bac
                     cli.efforts().iter().map(|e| (*e).into()).collect()
                 },
                 default_effort: None,
+                chat: true,
             })
             .collect()
     });
@@ -395,5 +423,39 @@ mod default_tests {
         assert_eq!(default_model(&signed_in).as_deref(), Some("claude:sonnet"));
         let only_endpoint = vec![backend("router", BackendKind::Endpoint, true, &["gpt-5"])];
         assert_eq!(default_model(&only_endpoint), None);
+    }
+}
+
+#[cfg(test)]
+mod option_tests {
+    use super::*;
+
+    #[test]
+    fn every_model_is_an_option_with_its_chat_mark() {
+        let mut b = Backend {
+            provider: "ollama".into(),
+            label: "Ollama".into(),
+            identity: None,
+            kind: BackendKind::Local,
+            ready: true,
+            detail: String::new(),
+            fix: None,
+            models: vec!["qwen3:4b:latest".into(), "nomic-embed-text".into()],
+            model_options: Vec::new(),
+            step: None,
+        };
+        with_options(&mut b);
+        let marks: Vec<(&str, &str, bool)> = b
+            .model_options
+            .iter()
+            .map(|o| (o.id.as_str(), o.label.as_str(), o.chat))
+            .collect();
+        assert_eq!(
+            marks,
+            vec![
+                ("qwen3:4b:latest", "qwen3:4b", true),
+                ("nomic-embed-text", "nomic-embed-text", false)
+            ]
+        );
     }
 }

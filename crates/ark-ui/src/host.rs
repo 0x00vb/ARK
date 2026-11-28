@@ -5571,6 +5571,20 @@ impl Host {
         Ok(summary)
     }
 
+    /// With no model at all, take the first one a connected provider can run (ADR 0142).
+    pub(crate) async fn settle_default_model(self: Arc<Self>) {
+        if self.cur().ix.lock().await.ark().router().chosen() {
+            return;
+        }
+        let backends = ark_model::catalog().await;
+        if let Err(error) = self
+            .change(move |ix| ix.settle_default_model(&backends).map(|_| ()))
+            .await
+        {
+            tracing::warn!(%error, "could not choose a default model");
+        }
+    }
+
     /// The chat now shown has been seen: what was posted into it no longer waits. A chat that
     /// was live in the background is brought forward without `Interaction::resume`, and a
     /// project opens on its latest chat, so this runs after every move to another chat.
@@ -5821,7 +5835,7 @@ impl Host {
             let router = ix.ark().router();
             let fast = router.model_id(ark_sdk::prelude::ark_runtime::Role::Select);
             let strong = router.model_id(ark_sdk::prelude::ark_runtime::Role::Reason);
-            let default = (fast == strong).then(|| {
+            let default = (fast == strong && router.chosen()).then(|| {
                 let (provider, model) = ark_interact::interaction::model_spec(&strong, ix.ark());
                 format!("{provider}:{model}")
             });

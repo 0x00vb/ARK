@@ -34,7 +34,9 @@ pub mod usage;
 
 pub use anthropic::Anthropic;
 pub use capacity::{Capacity, CapacitySnapshot, Limited, Limiter};
-pub use catalog::{catalog, Backend, BackendKind, ModelOption, PROVIDERS};
+pub use catalog::{
+    catalog, default_model, is_chat_model, Backend, BackendKind, ModelOption, PROVIDERS,
+};
 pub use cli::{Cli, CliModel, CliStatus};
 pub use endpoints::{is_provider, Endpoint};
 pub use mock::MockProvider;
@@ -88,6 +90,9 @@ pub enum ProviderError {
     Refused { provider: String, detail: String },
     #[error("missing credential: {0}")]
     MissingCredential(String),
+    /// Nothing was chosen and nothing connected was found ([`NoModel`]).
+    #[error("Choose a model.")]
+    NoModel,
     #[error("serde: {0}")]
     Serde(#[from] serde_json::Error),
 }
@@ -112,6 +117,7 @@ impl ProviderError {
             | ProviderError::OutOfCredit { .. }
             | ProviderError::Retired { .. }
             | ProviderError::MissingCredential(_)
+            | ProviderError::NoModel
             | ProviderError::Serde(_) => false,
         }
     }
@@ -472,6 +478,11 @@ pub trait Provider: Send + Sync {
     fn caches_system_prompt_whole(&self) -> bool {
         false
     }
+    /// Whether this is a model at all. [`NoModel`] is not: nothing was chosen and nothing is
+    /// connected. Wrappers forward to what they wrap.
+    fn chosen(&self) -> bool {
+        true
+    }
     /// Human description, e.g. "ollama qwen3:4b-instruct".
     fn describe(&self) -> String;
     /// The model identifier this provider targets (e.g. "qwen3:4b-instruct"). Used by
@@ -486,14 +497,38 @@ pub trait Provider: Send + Sync {
 }
 
 /// Build a provider from the environment:
-/// - `ARK_PROVIDER` = ollama (default) | openai | anthropic | claude | codex, or a named
-///   endpoint ([`endpoints`])
+/// - `ARK_PROVIDER` = ollama | openai | anthropic | claude | codex, or a named endpoint
+///   ([`endpoints`]). Unset: [`NoModel`]; the runtime then starts on the person's saved choice
+///   or on [`default_model`] (ADR 0142), never on a guessed local model.
 /// - `ARK_MODEL` overrides the model
 /// - API keys from `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`, else a saved key ([`keys`])
 pub fn from_env() -> Result<Box<dyn Provider>> {
-    let which = std::env::var("ARK_PROVIDER").unwrap_or_else(|_| "ollama".into());
-    let model = std::env::var("ARK_MODEL").ok();
-    build_box(&which, model)
+    match std::env::var("ARK_PROVIDER") {
+        Ok(which) => build_box(&which, std::env::var("ARK_MODEL").ok()),
+        Err(_) => Ok(Box::new(NoModel)),
+    }
+}
+
+/// No model: nothing was chosen and nothing connected was found. It describes itself as
+/// nothing, so a front-end asks for a model, and a turn on it fails with "Choose a model."
+pub struct NoModel;
+
+#[async_trait]
+impl Provider for NoModel {
+    fn chosen(&self) -> bool {
+        false
+    }
+    fn describe(&self) -> String {
+        String::new()
+    }
+    async fn complete(
+        &self,
+        _system: &str,
+        _messages: &[Message],
+        _tools: &[ToolDef],
+    ) -> Result<Completion> {
+        Err(ProviderError::NoModel)
+    }
 }
 
 fn build_box(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
@@ -504,6 +539,13 @@ fn build_box(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
         return accounts::build(account, model.unwrap_or_default());
     }
     match which {
+        "" => Err(ProviderError::Api {
+            provider: "model".into(),
+            detail: format!(
+                "say which provider: <provider>:{}",
+                model.as_deref().unwrap_or("<model>")
+            ),
+        }),
         "ollama" => Ok(Box::new(Ollama::new(
             model.unwrap_or_else(|| "qwen3:4b-instruct".into()),
         ))),
@@ -566,8 +608,7 @@ pub fn build(which: &str, model: Option<String>) -> Result<std::sync::Arc<dyn Pr
 
 /// The environment default provider as a shared [`std::sync::Arc`].
 pub fn from_env_arc() -> Result<std::sync::Arc<dyn Provider>> {
-    let which = std::env::var("ARK_PROVIDER").unwrap_or_else(|_| "ollama".into());
-    build(&which, std::env::var("ARK_MODEL").ok())
+    Ok(std::sync::Arc::from(from_env()?))
 }
 
 /// Sanitize an action name (`fs.read`) into a tool name providers accept (`fs__read`);

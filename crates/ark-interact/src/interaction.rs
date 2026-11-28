@@ -198,15 +198,27 @@ impl App {
             (None, Some(b)) => b.build()?,
             (None, None) => Ark::builder().build()?,
         };
-        if let Some(spec) = &start.model {
-            let (provider, model) = model_spec(spec, &ark);
+        // A model named at start is the person's choice; with none, the runtime's saved
+        // choice fills in when nothing else (the app, `ARK_PROVIDER`) gave one (ADR 0142).
+        let named = match &start.model {
+            Some(spec) => Some((spec.clone(), true)),
+            None if !ark.router().chosen() => {
+                crate::default_model::saved(ark.engine()).map(|spec| (spec, false))
+            }
+            None => None,
+        };
+        if let Some((spec, explicit)) = named {
+            let (provider, model) = model_spec(&spec, &ark);
             let selected = match ark_model::build(&provider, Some(model.clone())) {
                 Ok(selected) => selected,
-                Err(error) if provider.contains('~') => {
+                Err(error) if provider.contains('~') || !explicit => {
                     ark_model::accounts::unavailable_selection(&provider, &model, error.to_string())
                 }
                 Err(error) => return Err(error.into()),
             };
+            if explicit {
+                crate::default_model::save(ark.engine(), &format!("{provider}:{model}"))?;
+            }
             ark.set_router(ModelRouter::single(selected));
         }
         let project = match &start.project {
@@ -870,7 +882,8 @@ pub struct Opened {
 }
 
 /// Parse `<model>`, `<provider>:<model>` or `<provider> <model>`. The provider is a built-in
-/// one or a named endpoint (`router:gpt-5`). A bare model keeps the current reasoning provider.
+/// one or a named endpoint (`router:gpt-5`). A bare model keeps the current reasoning provider;
+/// with none, the provider is empty and building it says to name one (ADR 0142).
 pub fn model_spec(spec: &str, ark: &Ark) -> (String, String) {
     use ark_model::is_provider;
     let spec = spec.trim();
@@ -890,7 +903,7 @@ pub fn model_spec(spec: &str, ark: &Ark) -> (String, String) {
                 .filter(|p| is_provider(p))
                 .map(str::to_string)
                 .or_else(|| std::env::var("ARK_PROVIDER").ok())
-                .unwrap_or_else(|| "ollama".into());
+                .unwrap_or_default();
             (provider, spec.to_string())
         }
     }
@@ -1493,8 +1506,9 @@ impl Interaction {
         let (provider, model) = model_spec(spec, &self.ark);
         let p = ark_model::build(&provider, Some(model.clone()))?;
         let d = p.describe();
-        self.session
-            .set_model(self.ark.engine(), format!("{provider}:{model}"))?;
+        let spec = format!("{provider}:{model}");
+        self.session.set_model(self.ark.engine(), spec.clone())?;
+        crate::default_model::save(self.ark.engine(), &spec)?;
         self.ark.set_router(ModelRouter::single(p));
         self.selected_model_ready = true;
         Ok(d)
@@ -1503,15 +1517,32 @@ impl Interaction {
     /// Install an already-built model choice after persisting its exact spec on this chat.
     pub fn select_model(&mut self, spec: String, router: ModelRouter) -> anyhow::Result<String> {
         let display = router.label();
+        crate::default_model::save(self.ark.engine(), &spec)?;
         self.session.set_model(self.ark.engine(), spec)?;
         self.ark.set_router(router);
         self.selected_model_ready = true;
         Ok(display)
     }
 
-    /// Whether this chat's stored model can still be built on this runtime.
+    /// Whether this chat's stored model can still be built on this runtime, and there is one.
     pub fn selected_model_ready(&self) -> bool {
-        self.selected_model_ready
+        self.selected_model_ready && self.ark.router().chosen()
+    }
+
+    /// With no model at all, start on the first one a connected provider in `backends` can run,
+    /// and keep it as the runtime's choice (ADR 0142). Returns the spec it took.
+    pub fn settle_default_model(
+        &mut self,
+        backends: &[ark_model::Backend],
+    ) -> anyhow::Result<Option<String>> {
+        if self.ark.router().chosen() {
+            return Ok(None);
+        }
+        let Some(spec) = ark_model::default_model(backends) else {
+            return Ok(None);
+        };
+        self.switch_model(&spec)?;
+        Ok(Some(spec))
     }
 
     /// Run an action directly, recorded as an invocation like any agent call. The person asked

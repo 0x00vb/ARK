@@ -1,0 +1,37 @@
+# 0142. The runtime owns the model it starts on
+
+Status: Accepted. Date: 2026-11-28.
+
+## Context
+
+Nobody owned the default model. With no `ARK_PROVIDER`, ARK fell back to Ollama and
+`qwen3:4b-instruct` in five places (`from_env`, `from_env_arc`, a model tier's provider, a bare
+model in `model_spec`, and Ollama's own model). ARK Desktop then picked "the first ready
+provider" in its page and saved it in its own `desktop.json`. A runtime with no page open (the
+owner's runtime on a server) started on a local model that was not there, and every agent
+followed it (dogfood 2026-11-28, finding 1; architecture audit step 1).
+
+## Decision
+
+| Part | Rule |
+|---|---|
+| No guess | `ark_model::from_env()` with no `ARK_PROVIDER` is `NoModel`. It describes itself as nothing, `Provider::chosen()` is false, and a turn on it fails with "Choose a model." A tier or a bare model names no provider by itself any more |
+| The person's pick | `Interaction::switch_model` and `select_model` keep the spec in the store (record `model_default`). `App::open` starts on it when nothing else named a model: a model given at start (`Start::model`) or by the app (a provider, `ARK_PROVIDER`) wins and a start model is saved |
+| No pick | `ark_model::default_model(catalog)`: the first ready backend the person connected, in the order subscription, local, API key, and its first chat model. Never a named endpoint an app registered (it may spend credit) and never a second account. `ArkUi::pick_default_model(true)` makes the runtime do this once at start; Desktop and the writing agent turn it on. None connected: it stays on `NoModel` and clients ask for a model |
+| Kept | `ARK_PROVIDER=ollama` alone still means Ollama with its own default model, as `openai` and `anthropic` have theirs. That is a provider's default, chosen by naming the provider |
+
+Clients only read the model: Desktop drops `settleDefault`, `adopt`, `desktop.use_model` and the
+model in `desktop.json` (handed to the runtime once on the first launch of the new version).
+
+## Rejected
+
+| Option | Why not |
+|---|---|
+| Keep the choice in each app and give ARK a hook to read it | Two owners again; a headless runtime has no app page to settle it |
+| Pick the default on every open from the catalog | The catalog runs the CLIs and probes Ollama: seconds, and tests would depend on the machine |
+| Make it on by default in `ArkUi` | Library users and tests that give no provider would probe the machine at start |
+
+## Check
+
+`crates/ark-interact/tests/default_model.rs` (all three fail with the old Ollama fallback),
+`ark-model` `default_tests`. Desktop `ui/tests/model-default.webkit.test.mjs`.

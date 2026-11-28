@@ -816,7 +816,7 @@ async fn main() -> std::process::ExitCode {
         } else {
             ark_ui::Access::OneTime
         };
-        let mut ui = ark_ui::ArkUi::new(app);
+        let mut ui = ark_ui::ArkUi::new(app).pick_default_model(true);
         // On the person's own computer, they can add their others: a chat runs there.
         if !cli.tokens {
             if let Some(setup) = computers() {

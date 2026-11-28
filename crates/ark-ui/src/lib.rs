@@ -90,6 +90,7 @@ pub struct ArkUi {
     keep_running: bool,
     start_hidden: bool,
     ambient_window: bool,
+    pick_default_model: bool,
     links: Vec<ark_interact::links::Link>,
     computers: Option<computers::ComputerSetup>,
     keep_computers: Vec<(String, String, String)>,
@@ -143,6 +144,7 @@ impl ArkUi {
             keep_running: false,
             start_hidden: false,
             ambient_window: false,
+            pick_default_model: false,
             links: Vec::new(),
             computers: None,
             keep_computers: Vec::new(),
@@ -338,6 +340,14 @@ impl ArkUi {
     /// Let a kept native window offer a compact presentation of its current page from the
     /// menu-bar item. This changes only the window frame and a `data-ambient` page attribute;
     /// the consumer remains responsible for the compact page presentation. Default: off.
+    /// With no model named and none saved, start on the first one a connected provider can run
+    /// (ADR 0142). An app that runs the person's own runtime turns it on; it reads which
+    /// programs are signed in on this computer. Default: off, so the model stays the app's.
+    pub fn pick_default_model(mut self, on: bool) -> Self {
+        self.pick_default_model = on;
+        self
+    }
+
     pub fn ambient_window(mut self, on: bool) -> Self {
         self.ambient_window = on;
         self
@@ -378,6 +388,9 @@ impl ArkUi {
         }
         if let Some(setup) = self.computers {
             host.use_computers(setup, self.keep_computers);
+        }
+        if self.pick_default_model {
+            tokio::spawn(host.clone().settle_default_model());
         }
         Ok((host, assets))
     }

@@ -90,7 +90,8 @@ impl ModelRouter {
     }
 
     /// Build from the environment. Falls back to the default provider for whichever
-    /// tier is not explicitly configured, so `ARK_PROVIDER=ollama` alone still works.
+    /// tier is not explicitly configured, so `ARK_PROVIDER=ollama` alone still works. With no
+    /// `ARK_PROVIDER` it is [`ark_model::NoModel`] (ADR 0142).
     pub fn from_env() -> Result<Self, ProviderError> {
         let default = ark_model::from_env_arc()?;
         let fast = match tier_from_env("FAST") {
@@ -123,6 +124,11 @@ impl ModelRouter {
                 self.strong.describe()
             )
         }
+    }
+
+    /// Whether both tiers are models, not [`ark_model::NoModel`].
+    pub fn chosen(&self) -> bool {
+        self.fast.chosen() && self.strong.chosen()
     }
 
     /// A short name for a status line or model chip: the model, or both tiers.
@@ -178,10 +184,15 @@ fn tier_from_env(suffix: &str) -> Option<Result<Arc<dyn Provider>, ProviderError
     match (provider, model) {
         (None, None) => None,
         (p, m) => {
-            let which = p.unwrap_or_else(|| {
-                std::env::var("ARK_PROVIDER").unwrap_or_else(|_| "ollama".into())
-            });
-            Some(ark_model::build(&which, m))
+            // A tier's model alone names no provider: the one the default uses, which must be
+            // said too (ADR 0142).
+            let which = p.or_else(|| std::env::var("ARK_PROVIDER").ok());
+            Some(match which {
+                Some(which) => ark_model::build(&which, m),
+                None => Err(ProviderError::MissingCredential(format!(
+                    "ARK_PROVIDER_{suffix} or ARK_PROVIDER"
+                ))),
+            })
         }
     }
 }

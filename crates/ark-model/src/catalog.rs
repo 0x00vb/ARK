@@ -107,6 +107,39 @@ fn without_retired(backends: &mut [Backend]) {
     }
 }
 
+/// Whether a model is one to chat with, not an embedding model. Pickers offer only these, and
+/// a runtime picks its default only among them.
+pub fn is_chat_model(id: &str) -> bool {
+    !id.to_ascii_lowercase().contains("embed")
+}
+
+/// The model a runtime with no choice starts on (ADR 0142): the first ready backend the person
+/// connected, in the order subscription, local, API key, and its first chat model. Never a named
+/// endpoint an app registered, nor a second account: those are chosen, not defaulted to.
+/// `None`: nothing is connected, and the person is asked.
+pub fn default_model(backends: &[Backend]) -> Option<String> {
+    [
+        BackendKind::Subscription,
+        BackendKind::Local,
+        BackendKind::Api,
+    ]
+    .iter()
+    .find_map(|kind| {
+        backends
+            .iter()
+            .filter(|b| b.kind == *kind && b.ready && !b.provider.contains('~'))
+            .find_map(|b| {
+                let first = b
+                    .model_options
+                    .iter()
+                    .map(|o| o.id.as_str())
+                    .chain(b.models.iter().map(String::as_str))
+                    .find(|m| is_chat_model(m))?;
+                Some(format!("{}:{first}", b.provider))
+            })
+    })
+}
+
 /// Check every backend. Runs the checks at once; a slow or missing one costs at most a few
 /// seconds and never fails the listing.
 pub async fn catalog() -> Vec<Backend> {
@@ -310,4 +343,57 @@ async fn ollama_models() -> std::result::Result<Vec<String>, String> {
         .collect();
     names.sort();
     Ok(names)
+}
+
+#[cfg(test)]
+mod default_tests {
+    use super::*;
+
+    fn backend(provider: &str, kind: BackendKind, ready: bool, models: &[&str]) -> Backend {
+        Backend {
+            provider: provider.into(),
+            label: provider.into(),
+            identity: None,
+            kind,
+            ready,
+            detail: String::new(),
+            fix: None,
+            models: models.iter().map(|m| m.to_string()).collect(),
+            model_options: Vec::new(),
+            step: None,
+        }
+    }
+
+    #[test]
+    fn the_default_is_the_first_connected_provider_a_person_set_up() {
+        let none: Vec<Backend> = Vec::new();
+        assert_eq!(default_model(&none), None, "nothing connected: ask");
+        let list = vec![
+            backend("claude", BackendKind::Subscription, false, &["sonnet"]),
+            backend("router", BackendKind::Endpoint, true, &["gpt-5"]),
+            backend("anthropic", BackendKind::Api, true, &["claude-sonnet-5-5"]),
+            backend(
+                "ollama",
+                BackendKind::Local,
+                true,
+                &["nomic-embed-text", "tiny:1b"],
+            ),
+        ];
+        assert_eq!(
+            default_model(&list).as_deref(),
+            Some("ollama:tiny:1b"),
+            "local before a paid key; never an app's endpoint; never an embedding model"
+        );
+        let mut signed_in = list.clone();
+        signed_in[0].ready = true;
+        signed_in.push(backend(
+            "claude~work",
+            BackendKind::Subscription,
+            true,
+            &["opus"],
+        ));
+        assert_eq!(default_model(&signed_in).as_deref(), Some("claude:sonnet"));
+        let only_endpoint = vec![backend("router", BackendKind::Endpoint, true, &["gpt-5"])];
+        assert_eq!(default_model(&only_endpoint), None);
+    }
 }

@@ -15,6 +15,7 @@ and a running turn showed every row as it came.
 | Running | The steps stay folded. The working line names the step that runs ("Writing notes.md"), then "Writing" while the answer streams |
 | A step failed, was denied or was refused | At once, while the turn runs and after: one line naming the first such step. It opens the block's steps |
 | Finished, nothing went wrong | No line. The block is hidden |
+| A step an app shows for review (a `toolRenderer` with `render`) | Its line, and the block stays open: the review is there to act on (amended 2026-11-28, v0.56.1, after Desktop's design proposal could not be opened) |
 | A picture the Computer took | Under the folded steps, outside the block, so it stays in sight |
 | Stopped | The "Stopped." notice, as before; a step the stop cut short gets no line |
 

@@ -20,11 +20,13 @@ const greeted = new Set();
 
 const TOOLISH = new Set(["tool", "retrieval", "reuse", "capability", "present", "plan", "state", "note", "steered", "warning"]);
 
-/// A block's one line: the first step that failed, was denied or was refused, at once while the
-/// turn runs and after it. Work that went right has no line.
+/// A block's one line: the first step that failed, was denied or was refused, else a step an app
+/// shows for the person to review (its `toolRenderer`), at once while the turn runs and after
+/// it. Work that went right has no line.
 function problemLine(block) {
   if (!block) return;
-  const problem = block.querySelector('.act[data-status="failed"], .act[data-status="denied"], .act[data-status="refused"]');
+  const problem = block.querySelector('.act[data-status="failed"], .act[data-status="denied"], .act[data-status="refused"]')
+    || block.querySelector(".act[data-review]");
   block.querySelector(".work-summary").textContent = problem ? clip(problem.dataset.label || "", 60) : "";
   if (problem) block.dataset.summary = "";
   else delete block.dataset.summary;
@@ -409,7 +411,8 @@ class TurnView {
   closeBlocks() {
     for (const b of this.agent.querySelectorAll(".work")) {
       problemLine(b);
-      b.dataset.open = "false";
+      // A step the person reviews stays open: its review is there to act on.
+      b.dataset.open = b.querySelector(".act[data-review]") ? "true" : "false";
     }
     this.block = null;
   }
@@ -453,9 +456,14 @@ class TurnView {
         row.classList.add("inspectable");
         row.querySelector(".act-line").addEventListener("click", () => this.toggleCall(row));
       }
+      if (registry.toolRenderers.some((t) => { try { return typeof t.render === "function" && t.match(a.action, a); } catch { return false; } })) {
+        row.dataset.review = "";
+        blk.el.dataset.open = "true";
+      }
       this.working(clip(a.label, 80));
     }
     blk.rows.append(row);
+    if (row.dataset.review != null) problemLine(blk.el);
   }
 
   /// Put an outcome (approval, reuse, refusal) on the most recent running row for that action.

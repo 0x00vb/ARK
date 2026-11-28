@@ -21,6 +21,7 @@ const page_html = `<!doctype html><link rel="stylesheet" href="/app.css">
 <script type="module">
 import { chatView } from "/js/chat-view.js";
 import { Thread } from "/js/conversation.js";
+import { registry } from "/js/ext.js";
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 const api = {
   call: async (method) => method === "picture" ? { data: PNG, media_type: "image/png" } : ({}), toast() {}, on() { return () => {}; }, openFile() {}, popover() {}, ready() {},
@@ -28,7 +29,7 @@ const api = {
   summary: () => ({ session: { id: "s" }, location: { runtime: "fixture", project: "p", session: "s" } }),
   pendingPlace: () => null, hereName: () => "This computer",
 };
-const tool = (call, label) => ({ kind: "tool", label, call, action: "files.write" });
+const tool = (call, label) => ({ kind: "tool", label, call, action: label.startsWith("Proposed") ? "design.propose" : "files.write" });
 const result = (call, error) => ({ kind: "result", call, label: error ? "No such folder" : "done", tone: error ? "error" : "normal" });
 window.view = chatView(document.getElementById("host"), api, { submit: async () => {} });
 window.view.render([
@@ -36,6 +37,15 @@ window.view.render([
   { key: "bad", input: "Move it", answer: "The folder is missing.", activity: [tool("c", "Reading notes.md"), result("c"), tool("d", "Moving out/demo.mp4"), result("d", true)] },
   { key: "live", input: "Again", activity: [tool("e", "Rendering the video")], working: { label: "Rendering the video", since: Date.now() } },
 ]);
+window.review = () => {
+  registry.toolRenderers.unshift({ match: (action) => action === "design.propose", render: (host) => { host.textContent = "Keep or discard"; } });
+  const box = document.createElement("div");
+  box.id = "review-box";
+  document.body.append(box);
+  const thread = new Thread(box, box, api);
+  const turn = thread.storedTurnView({ input: "Update this design", index: 0, activity: [tool("p1", "Proposed design change"), result("p1")] });
+  box.append(turn.el);
+};
 window.live = () => {
   const box = document.createElement("div");
   document.body.append(box);
@@ -117,6 +127,21 @@ test("while a turn runs, a failed step shows its line at once and a picture the 
   await page.evaluate(() => window.liveTurn.closeBlocks());
   assert.equal(await shot.isVisible(), true, "and stays after the turn");
   assert.equal(await head.innerText(), "Writing notes.md");
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a step an app shows for review stays in sight after the turn, with its line", async () => {
+  const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  await page.evaluate(() => window.review());
+  const box = page.locator("#review-box");
+  assert.equal(await box.locator(".work-head").innerText(), "Proposed design change");
+  assert.equal(await box.locator(".act-line").isVisible(), true, "the row to open the review is visible");
   assert.deepEqual(errors, []);
   await context.close();
 });

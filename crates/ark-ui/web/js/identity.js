@@ -47,7 +47,7 @@ export class Identity {
       return null;
     }
     const label = identity.title || identity.name;
-    clear(this.face).append(identity.avatar(22));
+    clear(this.face).append(identity.avatar(28));
     this.face.setAttribute("aria-label", `${identity.name}: details`);
     this.face.setAttribute("aria-expanded", String(!!this.api.panelOpen?.(DETAILS)));
     this.face.title = identity.name;

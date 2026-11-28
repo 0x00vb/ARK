@@ -178,3 +178,4 @@ Local integration decisions:
 - [0130-an-agent-reaches-the-persons-agents-by-the-name-they-write](0130-an-agent-reaches-the-persons-agents-by-the-name-they-write.md)
 - [0131-a-finished-turn-shows-its-answer-not-its-steps](0131-a-finished-turn-shows-its-answer-not-its-steps.md)
 - [0132-the-computer-works-behind-the-persons-window](0132-the-computer-works-behind-the-persons-window.md)
+- [0133-header-row-and-page-look-tokens](0133-header-row-and-page-look-tokens.md)

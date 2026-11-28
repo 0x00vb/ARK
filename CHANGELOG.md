@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Changed
+
+- One header row of 52 px across the sidebar, the title bar and the side pane, sized with the sidebar's tiles. The agent's face is 28 px and its name 15 px semibold; Search, New agent and the title bar's buttons are 36 px and sit on one line. `--header-h`, `--header-control`, `--header-icon` and `--header-face` hold the sizes.
+- A working agent shows a small spinner on its face instead of a pulsing dot, and a row no longer says "Needs you" beside the face: the badge says it. The spinner holds still for `prefers-reduced-motion`.
+- Fewer words and lines: the lead lines under Permissions, Skills and Tool servers, the rule above More appearance options, and the "queues it" hint in the composer's placeholder (a message sent while an agent works is queued as before) are gone.
+- On a phone the page draws edge to edge (`viewport-fit=cover`) and pads the header and the dock for the notch and the home bar. The browser bar takes the page's colour. Fields are 16 px on touch screens, so focus never zooms the page. The message field gets its own row below 520 px. ARK alone stays plain; an app's stylesheet draws the header band for browser and window alike (ADR 0133).
+
+### Fixed
+
+- Sidebar tiles in one row share one height: a tile whose name takes two lines no longer stands taller than its neighbour.
+
 ## [0.56.1] - 2026-11-28
 
 ### Fixed

@@ -38,10 +38,15 @@
   --control-padding-x: var(--ark-control-padding-x, 8px);
   --control-padding-y: var(--ark-control-padding-y, 4px);
   --control-gap: var(--ark-control-gap, 8px);
-  --rail-tab-height: 30px;
-  --rail-tab-radius: 8px;
+  /* One header row across the sidebar, the title bar and the side pane, sized with the sidebar's tiles. */
+  --header-h: 52px;
+  --header-control: 36px;
+  --header-icon: 18px;
+  --header-face: 28px;
+  --rail-tab-height: 34px;
+  --rail-tab-radius: 9px;
   --rail-tab-gap: 2px;
-  --rail-tab-font-size: 12.5px;
+  --rail-tab-font-size: 13px;
   --rail-tab-font-weight: 500;
 
   /* Files: a tint per kind, and the grid's headers. */
@@ -235,7 +240,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 }
 .app:not([data-compact="true"])[data-sidebar="closed"] .sidebar { padding-inline: 0; }
 .sidebar > * { min-width: calc(var(--project-width) - 20px); }
-.sidebar-top { height: 44px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: none; padding-right: 2px; }
+.sidebar-top { height: var(--header-h); display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: none; padding-right: 2px; }
 .icon-btn.round { border-radius: 50%; background: var(--hover); color: var(--text-2); }
 .icon-btn.round:active { scale: 0.94; }
 @media (hover: hover) and (pointer: fine) {
@@ -374,7 +379,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .agents-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -4px; padding: 10px 4px 8px; scrollbar-width: none; }
 .agents-scroll::-webkit-scrollbar { display: none; }
 .agents { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; }
-.agent-item { min-width: 0; flex: 0 0 calc((100% - 2px) / 2); }
+.agent-item { min-width: 0; flex: 0 0 calc((100% - 2px) / 2); display: flex; }
 .agent-item[data-kind="row"] { flex-basis: 100%; }
 .agent-item[data-kind="row"]:first-of-type, .agent-item[data-kind="tile"] + .agent-item[data-kind="row"] { margin-top: 14px; }
 .agent-btn {
@@ -406,10 +411,8 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 /* A tile has two lines for its name, so names that share a start stay apart. */
 .agent-item[data-kind="tile"] .agent-name { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .agent-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; color: var(--text-3); }
-.agent-end { flex: none; align-self: flex-start; padding-top: 1px; font-size: 11.5px; line-height: 16px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.agent-end[data-mark="asking"] { color: var(--text); font-weight: 500; }
-/* Working: an accent dot on the face's lower right. Needs you: an alert badge in its place.
-   Both wear a ring of the sidebar's colour so they read on any face, light or dark. */
+/* Working: a small spinner on the face's lower right, no words. Needs you: an alert badge in
+   its place. Both wear a ring of the sidebar's colour so they read on any face, light or dark. */
 .agent-mark {
   position: absolute; right: -2px; bottom: -2px;
   width: 10px; height: 10px; border-radius: 50%; box-sizing: content-box;
@@ -417,7 +420,14 @@ kbd { font: 11px var(--font); color: var(--text-3); }
   display: grid; place-items: center; color: var(--accent-fg);
 }
 .agent-item[data-kind="tile"] .agent-mark { width: 12px; height: 12px; right: 1px; bottom: 1px; }
-.agent-mark[data-mark="working"] { animation: pulse 1.2s var(--ease) infinite; }
+.agent-mark[data-mark="working"] { width: 16px; height: 16px; background: var(--sidebar); }
+.agent-item[data-kind="tile"] .agent-mark[data-mark="working"] { width: 20px; height: 20px; right: 0; bottom: 0; }
+.agent-mark[data-mark="working"]::before {
+  content: ""; width: 78%; height: 78%; box-sizing: border-box; border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent) 22%, transparent); border-top-color: var(--accent);
+  animation: agent-spin 800ms linear infinite;
+}
+@keyframes agent-spin { to { rotate: 360deg; } }
 .agent-mark[data-mark="asking"] { width: 14px; height: 14px; background: var(--text); color: var(--bg); animation: agent-nudge 900ms var(--ease) 3; }
 .agent-item[data-kind="tile"] .agent-mark[data-mark="asking"] { width: 18px; height: 18px; }
 .agent-mark .ico { width: 70%; height: 70%; }
@@ -437,7 +447,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 @media (prefers-reduced-motion: reduce) {
   .agent-btn { transition-property: background-color, color; }
   .agent-btn:active { scale: 1; }
-  .agent-mark[data-mark] { animation: none; }
+  .agent-mark[data-mark], .agent-mark[data-mark="working"]::before { animation: none; }
 }
 /* Other background work indicators use a quiet dot. */
 .working-dot {
@@ -492,12 +502,11 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 /* ---- top bar ------------------------------------------------------------------------------ */
 
 .topbar {
-  height: 44px; flex: none;
+  height: var(--header-h); flex: none;
   display: flex; align-items: center; gap: 8px;
   padding: 0 12px 0 20px;
   -webkit-user-select: none; user-select: none;
 }
-.app[data-shell="browser"] .topbar { height: 44px; }
 .reveal-sidebar { display: none; }
 .app[data-sidebar="closed"] .reveal-sidebar { display: inline-grid; }
 /* Compact (a narrow window, or a medium one with the pane open; see fit() in app.js): the
@@ -514,7 +523,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .app[data-compact="true"] .sidebar {
   position: fixed; inset: 0 auto 0 0; width: var(--project-width); z-index: 30;
   padding-bottom: env(safe-area-inset-bottom, 0px);
-  padding-top: env(safe-area-inset-top, 0px); padding-left: max(10px, env(safe-area-inset-left, 0px));
+  padding-left: max(10px, env(safe-area-inset-left, 0px));
   translate: -100% 0; visibility: hidden;
 }
 /* Animate only once the drawer has been used, not when a narrow window first loads. */
@@ -529,7 +538,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .app[data-compact="true"][data-shell="desktop"][data-os="macos"] .topbar { padding-left: 84px; }
 .title {
   flex: 1; min-width: 0;
-  font-size: 13px; font-weight: 500; color: var(--text-2);
+  font-size: 15px; font-weight: 600; letter-spacing: -0.01em; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 /* With chat tabs the tabs carry the titles; the chip keeps its face and Recent chats chevron. */
@@ -537,7 +546,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .app:is(:not([data-view]), [data-conversation-view]) .topbar:has(.chat-tabs:not([hidden])) .title:has(.identity-chip) { flex: 0 0 auto; }
 .app:is(:not([data-view]), [data-conversation-view]) .topbar:has(.chat-tabs:not([hidden])) .identity-name { display: none; }
 /* Renaming: the field fills the title's place. */
-.title:has(input) { display: flex; }
+.title:has(input), .title:has(.identity-chip) { display: flex; align-items: center; }
 .top-actions { display: flex; align-items: center; gap: 4px; }
 .panel-launchers { display: contents; }
 /* The current project's views. */
@@ -550,7 +559,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
   min-width: 0; height: 100%; flex: 1 1 140px; display: flex; align-items: center; gap: 4px;
 }
 .chat-tabs[hidden] { display: none; }
-.chat-tab-list { box-sizing: border-box; padding-block: 7px; min-width: 0; flex: 1; display: flex; align-items: center; gap: var(--rail-tab-gap); overflow-x: auto; scrollbar-width: none; }
+.chat-tab-list { box-sizing: border-box; padding-block: calc((var(--header-h) - var(--rail-tab-height)) / 2); min-width: 0; flex: 1; display: flex; align-items: center; gap: var(--rail-tab-gap); overflow-x: auto; scrollbar-width: none; }
 .chat-tab-list::-webkit-scrollbar { display: none; }
 .chat-tab-item {
   min-width: 120px; max-width: 200px; height: var(--rail-tab-height); flex: 0 0 auto;
@@ -675,11 +684,11 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 /* The chip is two controls: the face opens the details, the title opens the recent chats. */
 .identity-chip { max-width: 100%; min-width: 0; display: inline-flex; align-items: center; gap: 2px; }
 .identity-face-btn, .identity-title-btn {
-  display: inline-flex; align-items: center; height: 30px; border: 0; border-radius: 999px;
-  background: transparent; color: var(--text); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer;
+  display: inline-flex; align-items: center; height: var(--header-control); border: 0; border-radius: 999px;
+  background: transparent; color: var(--text); font: inherit; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; cursor: pointer;
   transition-property: background-color, scale; transition-duration: var(--ark-dur-1, 120ms); transition-timing-function: var(--ease);
 }
-.identity-face-btn { flex: none; width: 30px; justify-content: center; padding: 0; }
+.identity-face-btn { flex: none; width: var(--header-control); justify-content: center; padding: 0; }
 .identity-title-btn { min-width: 0; gap: 4px; padding: 0 8px 0 6px; }
 .identity-title-btn > .ico { width: 12px; height: 12px; flex: none; color: var(--text-3); }
 .identity-face-btn:active, .identity-title-btn:active { scale: 0.97; }
@@ -999,7 +1008,6 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .settings-body { flex: 1; min-width: 0; }
 .settings-title { margin: 0 0 18px; font-size: 20px; font-weight: 600; letter-spacing: -0.015em; }
 .settings-none { color: var(--text-3); }
-.settings-lead { margin: -8px 0 18px; color: var(--text-2); font-size: 13.5px; line-height: 1.5; max-width: 560px; text-wrap: pretty; }
 
 /* Settings › Tool servers. */
 .plugin-list { display: flex; flex-direction: column; border-radius: 12px; background: var(--card); box-shadow: 0 0 0 1px var(--hair); }
@@ -1040,7 +1048,6 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .marketplace { max-width: 860px; margin: 0 auto; padding: 24px 32px 48px; box-sizing: border-box; }
 .market-body { display: flex; flex-direction: column; gap: 24px; }
 .market-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
-.market-top .settings-lead { margin: 0; }
 .market-search { width: 230px; height: 36px; box-sizing: border-box; padding: 0 11px; border: 0; border-radius: 10px; background: var(--card); color: var(--text); outline: none; font: 13px var(--font); box-shadow: 0 0 0 1px var(--hair); }
 .market-search:focus { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); }
 @media (pointer: coarse) { .market-search { font-size: 16px; } }
@@ -1408,9 +1415,8 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 
 /* ---- side pane ------------------------------------------------------------------------------ */
 
-.pane-head { height: 44px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 14px; }
-.app[data-shell="browser"] .pane-head { height: 44px; }
-.pane-tabs { box-sizing: border-box; padding-block: 7px; flex: 1; display: flex; align-items: center; gap: var(--rail-tab-gap); overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.pane-head { height: var(--header-h); flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 14px; }
+.pane-tabs { box-sizing: border-box; padding-block: calc((var(--header-h) - var(--rail-tab-height)) / 2); flex: 1; display: flex; align-items: center; gap: var(--rail-tab-gap); overflow-x: auto; scrollbar-width: none; min-width: 0; }
 .pane-tabs::-webkit-scrollbar { display: none; }
 .pane-tab-item {
   min-width: 120px; max-width: 200px; height: var(--rail-tab-height); flex: 0 0 auto;
@@ -2342,17 +2348,17 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 @media (max-width: 520px) { .computer-target { width: 100%; } }
 .computer-code { width: 110px; }
 
-.sidebar-top .icon-btn, .topbar .icon-btn,
+.sidebar-top .icon-btn, .topbar .icon-btn, .pane-head .icon-btn { width: var(--header-control); height: var(--header-control); flex: none; margin-block: 0; }
 .composer-bar .attach, .composer-bar .dictate, .composer-bar .send {
   width: 40px; height: 40px; flex: none; margin-block: 0;
 }
 .sidebar-top .icon-btn::before, .topbar .icon-btn::before,
 .composer-bar .attach::before, .composer-bar .dictate::before, .composer-bar .send::before { content: none; }
-.sidebar-top .icon-btn .ico, .topbar .icon-btn .ico,
+.sidebar-top .icon-btn .ico, .topbar .icon-btn .ico, .pane-head .icon-btn .ico { width: var(--header-icon); height: var(--header-icon); }
 .composer-bar .attach .ico, .composer-bar .dictate .ico, .composer-bar .send .ico { width: 20px; height: 20px; }
 /* The sidebar's round buttons share one size and one icon size, top and foot. */
 .sidebar-foot .sidebar-view, .sidebar-foot .account-avatar { width: var(--control-touch); height: var(--control-touch); }
-.sidebar-foot .sidebar-view .ico, .sidebar-foot .account-avatar .ico { width: 17px; height: 17px; }
+.sidebar-foot .sidebar-view .ico, .sidebar-foot .account-avatar .ico { width: var(--header-icon); height: var(--header-icon); }
 .composer-bar { min-height: 40px; }
 .composer-bar .model-chip { order: 3; flex: 0 1 auto; max-width: 30%; margin-left: 0; text-align: left; }
 .composer-bar .place-chip { order: 4; max-width: 22%; color: var(--text-3); }
@@ -2365,8 +2371,6 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   .icon-btn:active, .send:active { scale: 1; }
 }
 
-.sidebar-top .icon-btn .ico, .topbar .icon-btn .ico, .pane-head .icon-btn .ico { width: 17px; height: 17px; }
-
 .chat-avatar { width: 32px; height: 24px; flex: none; display: inline-flex; align-items: center; position: relative; color: var(--text-3); }
 .chat-avatar .ico { width: 15px; height: 15px; margin: auto; }
 .chat-face { width: 22px; height: 22px; flex: none; display: grid; place-items: center; overflow: hidden; border-radius: 50%; font-size: 11px; background: var(--active); color: var(--text-2); }
@@ -2375,12 +2379,10 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .chat-overflow { position: absolute; right: -3px; bottom: -3px; padding: 0 2px; background: var(--sidebar); border-radius: 4px; font-size: 8px; }
 @media (hover: hover) and (pointer: fine) {
   .app { --project-width: 272px; }
-  .topbar, .pane-head, .app[data-shell="browser"] .topbar, .app[data-shell="browser"] .pane-head { height: 44px; }
   .ico { width: 14px; height: 14px; }
-  .sidebar-top .icon-btn, .topbar .icon-btn, .pane-head .icon-btn, .composer-bar .attach, .composer-bar .dictate, .composer-bar .send { width: var(--control-size); height: var(--control-size); }
-  .sidebar-top .icon-btn .ico, .topbar .icon-btn .ico, .pane-head .icon-btn .ico, .composer-bar .attach .ico, .composer-bar .dictate .ico, .composer-bar .send .ico { width: 15px; height: 15px; }
-  .sidebar-foot .sidebar-view, .sidebar-foot .account-avatar { width: var(--control-size); height: var(--control-size); }
-  .sidebar-foot .sidebar-view .ico, .sidebar-foot .account-avatar .ico { width: 15px; height: 15px; }
+  .composer-bar .attach, .composer-bar .dictate, .composer-bar .send { width: var(--control-size); height: var(--control-size); }
+  .composer-bar .attach .ico, .composer-bar .dictate .ico, .composer-bar .send .ico { width: 15px; height: 15px; }
+  .sidebar-foot .sidebar-view, .sidebar-foot .account-avatar { width: var(--header-control); height: var(--header-control); }
   .composer-bar { min-height: 32px; }
   .composer-bar .chip, .composer-bar .ctx-meter { min-height: 32px; height: 32px; }
   .composer-bar { gap: 3px; }
@@ -2392,7 +2394,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .settings-advanced { margin-top: 14px; color: var(--text-2); }
 .settings-advanced::after { content: "+"; margin-left: auto; }
 .settings-advanced[aria-expanded="true"]::after { content: "−"; }
-.settings-options { margin-top: 28px; border-top: 1px solid var(--hair); padding-top: 16px; }
+.settings-options { margin-top: 28px; }
 .settings-options > summary { color: var(--text-2); font-size: 13px; cursor: pointer; }
 .settings-options[open] > summary { margin-bottom: 20px; }
 .settings-add { padding-top: 16px; }
@@ -2687,4 +2689,27 @@ button.ticket-property:hover { background: var(--hover); }
   .xview { animation-name: xfade; }
   .xmsg.xnew { animation-name: xfade; }
   .xline:active, .xretry:active { scale: 1; }
+}
+
+/* Phones and installed pages draw edge to edge (viewport-fit=cover in index.html). The header
+   rows and the dock pad their own edges, so nothing sits under the notch or the home bar. */
+.sidebar-top, .topbar, .pane-head {
+  box-sizing: border-box;
+  height: calc(var(--header-h) + env(safe-area-inset-top, 0px));
+  padding-top: env(safe-area-inset-top, 0px);
+}
+.topbar { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(12px, env(safe-area-inset-right, 0px)); }
+.dock { padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px)); }
+.app[data-compact="true"] .dock { padding-inline: max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px)); }
+
+/* A touch screen zooms the page into any field under 16px and does not zoom back out. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), textarea, select { font-size: 16px !important; }
+}
+
+/* A phone gives the message its own row: the field is wide, the actions sit beneath it. */
+@media (max-width: 520px) {
+  .composer-bar { flex-wrap: wrap; }
+  .composer-bar textarea { order: -1; flex: 1 0 100%; }
+  .composer-bar .attach { margin-right: auto; }
 }

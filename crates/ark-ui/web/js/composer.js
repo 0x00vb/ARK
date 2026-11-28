@@ -5,11 +5,10 @@
 // the text and go with the message; one sent while the agent works is queued (steering carries
 // text only).
 
-import { h, icon, clear, clip, touch, $ } from "./dom.js";
+import { h, icon, clear, clip, $ } from "./dom.js";
 import { registry, viewForCommand } from "./ext.js";
 import { addFiles, chooseFiles } from "./drop.js";
 import { thumb, baseName } from "./thumbs.js";
-import { label } from "./keys.js";
 import { programSheet } from "./places.js";
 import { DictationController } from "./dictation.js";
 
@@ -251,7 +250,7 @@ export class Composer {
     this.running = on;
     this.form.dataset.running = String(on);
     this.send.setAttribute("aria-label", on ? "Stop" : "Send");
-    this.input.placeholder = on ? (touch() ? "Message the agent" : label("Message the agent · ⌘↩ queues it")) : this.placeholder || "Ask anything";
+    this.input.placeholder = on ? "Message the agent" : this.placeholder || "Ask anything";
   }
 
   /// Name the model on its button: the app's words when it draws the picker. With nothing

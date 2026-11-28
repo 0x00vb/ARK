@@ -141,5 +141,17 @@
       apply(true);
     },
   };
+  // The browser's own bar takes the page's colour, so a phone shows no stripe above the header.
+  const chrome = () => {
+    let tag = document.querySelector('meta[name="theme-color"]');
+    if (!tag) {
+      tag = document.createElement("meta");
+      tag.name = "theme-color";
+      document.head.append(tag);
+    }
+    tag.content = getComputedStyle(root).getPropertyValue("--bg").trim();
+  };
+  addEventListener("ark:theme", chrome);
+  addEventListener("load", chrome);
   apply();
 })();

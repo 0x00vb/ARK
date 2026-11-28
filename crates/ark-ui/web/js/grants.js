@@ -37,7 +37,6 @@ function section(el, ark) {
 
   const load = async () => draw((await ark.call("grants").catch(() => [])) || []);
   el.append(
-    h("p.settings-lead", "What agents may do in this project without asking."),
     list,
     why);
   load();

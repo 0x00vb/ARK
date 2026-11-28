@@ -252,7 +252,7 @@ test("the composer shows attachment and dictation, no mode control, and no model
   assert.equal(await page.locator("#mode-chip").count(), 0);
   await page.waitForTimeout(500);
   assert.deepEqual(modeCalls, [], "a new chat is Auto already (ADR 0107)");
-  assert.equal(await page.locator(".topbar").evaluate(el => el.getBoundingClientRect().height), 44);
+  assert.equal(await page.locator(".topbar").evaluate(el => el.getBoundingClientRect().height), 52);
 }, { empty: true }));
 
 test("a chat with history keeps the mode it has and shows no control for it", () => fixture(async (page, { modeCalls }) => {

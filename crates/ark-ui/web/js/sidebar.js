@@ -345,8 +345,7 @@ export class Sidebar {
     const button = item.firstElementChild;
     const mark = this.mark(entry);
     const sub = entry.twin ? entry.project_name : kind === "row" ? entry.preview : null;
-    const end = kind === "row" && mark === "asking" ? "Needs you" : "";
-    const signature = JSON.stringify([kind, entry.label, sub, end, mark, entry.ark ? this.nav.arkFaceKey?.() ?? "" : entry.group ? entry.members.map((m) => m.look) : entry.look]);
+    const signature = JSON.stringify([kind, entry.label, sub, mark, entry.ark ? this.nav.arkFaceKey?.() ?? "" : entry.group ? entry.members.map((m) => m.look) : entry.look]);
     item.dataset.kind = kind;
     button.dataset.name = entry.label.toLocaleLowerCase();
     if (button.dataset.signature !== signature) {
@@ -354,8 +353,7 @@ export class Sidebar {
       button.replaceChildren(
         h("span.agent-face-box", this.face(entry, FACE[kind]),
           mark ? h("span.agent-mark", { "data-mark": mark }, mark === "asking" ? icon("alert") : null) : null),
-        h("span.agent-text", h("span.agent-name", entry.label), sub ? h("span.agent-sub", sub) : null),
-        end ? h("span.agent-end", { "data-mark": mark || null }, end) : "");
+        h("span.agent-text", h("span.agent-name", entry.label), sub ? h("span.agent-sub", sub) : null));
     }
     const words = [entry.label, entry.twin ? entry.project_name : null, mark === "asking" ? "needs you" : mark === "working" ? "working" : null];
     button.setAttribute("aria-label", words.filter(Boolean).join(", "));

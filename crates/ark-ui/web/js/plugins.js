@@ -91,7 +91,6 @@ function servers(el, ark) {
   });
 
   el.append(
-    h("p.settings-lead", "MCP servers whose tools agents can use."),
     list,
     h("div.plugin-add",
       h("label.plugin-label", icon("plus"), "Add a server"),

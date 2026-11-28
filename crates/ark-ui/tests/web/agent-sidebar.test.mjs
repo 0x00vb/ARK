@@ -33,8 +33,8 @@ export function agentRows(count, { projects = ["a", "b", "c", "d", "e", "f"], tw
   return rows;
 }
 
-async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null } = {}) {
-  const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: coarse });
+async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference" } = {}) {
+  const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: coarse, reducedMotion });
   if (pins || hidden) await context.addInitScript(([pins, hidden]) => {
     if (pins) localStorage.setItem("ark-pins:fixture", JSON.stringify(pins));
     if (hidden) localStorage.setItem("ark-hidden-projects", JSON.stringify(hidden));
@@ -502,6 +502,85 @@ test("tiles sit centered: one alone, two side by side, a third alone on the next
   }, { agents: agentRows(3), pins: agentRows(3).slice(0, 2).map((row) => [row.project, row.name]) });
 });
 
+test("tiles in a row share one height when a name takes two lines", () => fixture(async (page) => {
+  const heights = await page.evaluate(() => [...document.querySelectorAll('#agents .agent-item[data-kind="tile"] > .agent-btn')]
+    .map((button) => [Math.round(button.getBoundingClientRect().top), Math.round(button.getBoundingClientRect().height)]));
+  assert.equal(heights.length, 2);
+  assert.equal(heights[0][0], heights[1][0], "one row");
+  assert.equal(heights[0][1], heights[1][1], "ARK's tile is as tall as the two-line name's");
+  await shot(page, "sidebar-two-line-name");
+}, { agents: agentRows(1).map((row) => ({ ...row, name: "Online Ecommerce CEO" })), width: 1180 }));
+
+test("the header row is one size across the sidebar and the title bar, as the tiles are big", () => fixture(async (page) => {
+  await agent(page, "a", "Mia").click();
+  await page.getByText("Chat with Mia first", { exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelector("#chat-identity"));
+  const row = await page.evaluate(() => {
+    const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+    const name = getComputedStyle(document.querySelector(".identity-name"));
+    return {
+      topbar: rect(".topbar").height, sidebarTop: rect(".sidebar-top").height,
+      face: rect("#chat-identity > *").width, name: parseFloat(name.fontSize), weight: Number(name.fontWeight),
+      searchMid: rect("#search-chats").top + rect("#search-chats").height / 2, faceMid: rect("#chat-identity").top + rect("#chat-identity").height / 2,
+      searchBox: rect("#search-chats").width,
+    };
+  });
+  assert.equal(row.topbar, 52);
+  assert.equal(row.sidebarTop, row.topbar, "the sidebar's top row is as tall as the title bar");
+  assert.equal(row.face, 28);
+  assert.equal(row.name, 15);
+  assert.ok(row.weight >= 600, "the name is semibold");
+  assert.equal(row.searchMid, row.faceMid, "Search and the face sit on one line");
+  assert.equal(row.searchBox, 36);
+  await shot(page, "header-scale");
+}));
+
+test("a working agent shows a spinner and no words; one that needs you keeps its badge", () => fixture(async (page) => {
+  const spinner = (name) => agent(page, "d", name).locator(".agent-mark").evaluate((mark) => {
+    const ring = getComputedStyle(mark, "::before");
+    return { text: mark.textContent, animation: ring.animationName, state: mark.dataset.mark, ring: ring.borderTopColor !== ring.borderBottomColor };
+  });
+  assert.deepEqual(await spinner("Scout"), { text: "", animation: "agent-spin", state: "working", ring: true });
+  const turn = () => agent(page, "d", "Scout").locator(".agent-mark").evaluate((mark) => getComputedStyle(mark, "::before").rotate);
+  const first = await turn();
+  await page.waitForTimeout(200);
+  assert.notEqual(await turn(), first, "the ring turns");
+  assert.equal(await agent(page, "b", "Writer").locator(".agent-mark").getAttribute("data-mark"), "asking");
+  assert.equal(await agent(page, "b", "Writer").locator(".agent-mark svg").count(), 1, "the badge stays");
+  assert.equal(await page.locator("#agents .agent-end").count(), 0, "no status line beside a row");
+  assert.equal(await page.locator("#agents").getByText("Needs you").count(), 0);
+  assert.equal(await page.locator("#agents").getByText("Working").count(), 0);
+  await shot(page, "sidebar-spinner");
+}, { agents: agentRows(5, { asking: ["Writer"], working: ["Scout"] }), pins: [["d", "Scout"], ["b", "Writer"]] }));
+
+test("the spinner holds still when the person asks for less motion", () => fixture(async (page) => {
+  const animation = await agent(page, "d", "Scout").locator(".agent-mark").evaluate((mark) => getComputedStyle(mark, "::before").animationName);
+  assert.equal(animation, "none");
+  assert.equal(await agent(page, "d", "Scout").locator(".agent-mark").getAttribute("data-mark"), "working", "still marked working");
+}, { agents: agentRows(5, { working: ["Scout"] }), pins: [["d", "Scout"]], reducedMotion: "reduce" }));
+
+test("on a phone the page draws edge to edge, fields do not zoom, and nothing scrolls sideways", () => fixture(async (page) => {
+  assert.match(await page.locator('meta[name="viewport"]').getAttribute("content"), /viewport-fit=cover/);
+  assert.doesNotMatch(await page.locator('meta[name="viewport"]').getAttribute("content"), /user-scalable|maximum-scale/);
+  const state = await page.evaluate(() => ({
+    scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    field: parseFloat(getComputedStyle(document.querySelector(".composer textarea")).fontSize),
+    chrome: document.querySelector('meta[name="theme-color"]')?.content,
+    header: document.querySelector(".topbar").getBoundingClientRect().height,
+    composerRows: document.querySelector(".composer textarea").getBoundingClientRect().width,
+    bar: document.querySelector(".composer-bar").getBoundingClientRect().width,
+  }));
+  assert.equal(state.scroll, 0, "no horizontal scroll at 390");
+  assert.ok(state.field >= 16, "a field under 16px zooms the page on focus");
+  assert.match(state.chrome, /^#|^rgb/, "the browser bar takes the page colour");
+  assert.equal(state.header, 52);
+  assert.ok(state.composerRows >= state.bar - 2, "the message field has the full row");
+  await page.locator("#reveal-sidebar").click();
+  await page.waitForTimeout(400);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+  await shot(page, "phone-drawer");
+}, { width: 390, coarse: true }));
+
 test("+ makes an agent through the app; with no app it starts a chat", () => fixture(async (page, { calls }) => {
   const plus = page.locator("#new-agent");
   assert.equal(await plus.getAttribute("aria-label"), "New chat");
@@ -555,7 +634,7 @@ for (const coarse of [false, true]) test(`the sidebar's round buttons share one 
     return { selector, box: `${box.width}x${box.height}`, icon: `${glyph.width}x${glyph.height}` };
   }));
   for (const size of sizes) assert.deepEqual({ box: size.box, icon: size.icon }, { box: sizes[0].box, icon: sizes[0].icon }, size.selector);
-  assert.equal(sizes[0].box, coarse ? "44x44" : "32x32");
+  assert.equal(sizes[0].box, coarse ? "44x44" : "36x36");
 }, { coarse }));
 
 test("the sidebar edge resizes, remembers, hides past the minimum, and keys move it", () => fixture(async (page) => {
@@ -659,6 +738,12 @@ test("screenshots of each sidebar state", { skip: !shots }, async () => {
     await page.getByText(/Chat with Writer/).waitFor();
     await both(page, "sidebar-3-agents");
   }, { agents: agentRows(3, { twin: false, working: ["Writer"] }) });
+  const looks = ["blob-purple", "pebble-pink", "arch-blue", "block-green", "pebble-white"];
+  const pets = agentRows(5, { twin: false }).map((row, i) => ({ ...row, name: ["Censu CEO", "Online Ecommerce CEO", "Writer", "Editor", "Scout"][i], look: looks[i] }));
+  await fixture(async (page) => {
+    await page.evaluate(() => window.ark.agentIdentity((name, look) => look || "white"));
+    await both(page, "sidebar-pets");
+  }, { agents: pets, pins: pets.map((row) => [row.project, row.name]) });
   const thirty = agentRows(29, { asking: ["Scout", "Legal"], working: ["Mia", "Docs", "Sales"] });
   await fixture(async (page) => {
     await both(page, "sidebar-30-agents");

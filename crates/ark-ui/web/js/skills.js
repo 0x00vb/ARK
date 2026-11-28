@@ -37,7 +37,6 @@ function section(el, ark) {
   again.onclick = load;
 
   el.append(
-    h("p.settings-lead", "Instructions for kinds of work, read when a task needs one."),
     list,
     h("div.plugin-add",
       h("label.plugin-label", "Add skills"),

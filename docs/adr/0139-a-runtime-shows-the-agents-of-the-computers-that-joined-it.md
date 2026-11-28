@@ -13,7 +13,7 @@ runtime that moved them, and the phone never listed them.
 
 | Part | Decision |
 |---|---|
-| Ask | A runtime asks each joined computer that answers `hub_agents {origin}` (in `links::HUB_CALLS`) when it lists agents, one read at a time and at most every 2 s. The computer answers its live agents per top project, each project's last answers, and one chat of its own per project (`hub_anchor`, made once) that anchors operations. Projects that are copies of the asking runtime's own (it placed those agents itself) are left out |
+| Ask | A runtime asks each joined computer that answers `hub_agents {origin}` (in `links::HUB_CALLS`) when it lists agents, at most every 2 s; a listing meanwhile shows what is remembered. The computer answers its live agents per top project, each project's last answers, and one chat of its own per project (`hub_anchor`, made once) that anchors operations. Projects that are copies of the asking runtime's own (it placed those agents itself) are left out |
 | Mirror | The runtime keeps a project per (computer store id, project there) (`held::mirror_project`; two computers with the same project name are two projects), a held chat on the anchor marked `mirror`, and a placed-agent record marked `mirror` per agent. Agents gone there are forgotten here; Remove forgets every mirror of that computer |
 | One home (amends 0114) | A mirror's home is its computer. Nothing is spawned or ended here; `agent_move` of a mirror is refused unless it names its own computer. Ending it ends it there (as for any placed agent) |
 | No copies | A mirror's files live on its computer only: `place_changes` reports none, `place_bring` and `copy_send` refuse a mirror project |

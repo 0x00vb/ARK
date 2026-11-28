@@ -104,13 +104,15 @@ impl Host {
         let Some(computers) = self.computers_handle() else {
             return;
         };
-        // One read at a time, and not again within two seconds: the page and phones list
-        // agents often, and each read makes projects and records here.
-        let mut last = self.adopted.lock().await;
-        if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(2)) {
-            return;
+        // Not again within two seconds: the page and phones list agents often. A listing that
+        // comes meanwhile shows what is remembered; it never waits on a slow computer.
+        {
+            let mut last = self.adopted.lock().await;
+            if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(2)) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
         }
-        *last = Some(std::time::Instant::now());
         let me = ark_interact::held::runtime_id(&self.engine);
         let places: Vec<String> = computers
             .dial_names()

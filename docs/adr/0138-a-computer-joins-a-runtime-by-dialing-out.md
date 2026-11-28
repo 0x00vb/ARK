@@ -26,6 +26,7 @@ a public address. Neither reaches a laptop behind NAT.
 | Leave | `ark_ui::dial::leave` (Desktop: `ark-desktop join --leave`) revokes the token and deletes `hub.json`. The runtime shows the computer as not answering until the person removes it there |
 | Flow | Each side may have at most 256 KiB queued per stream; a peer that sends past its credit breaks the protocol and the connection ends |
 | Where | `ark-ui` `dial.rs` (frames, tunnel, join, the computer's loop), `access.rs`, `computers.rs`, `serve.rs`. No product, address or vendor named |
+| A window that joined | It dials too: at start it runs the same accept loop as a server, on a loopback port that takes only its saved tokens, so the dial's streams reach its runtime |
 | Not offered | A runtime on Windows taking dials (no Unix sockets there); a Windows computer can join one |
 
 ## Rejected

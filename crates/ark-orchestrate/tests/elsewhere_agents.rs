@@ -55,6 +55,19 @@ impl Provider for Model {
         if text.contains(CONTINUED) {
             return Ok(reply("The build is green.", vec![]));
         }
+        let starts = messages
+            .iter()
+            .filter(|m| m.tool_name.as_deref() == Some("agents.start"))
+            .count();
+        if text.contains("zztwice") && starts == 1 {
+            return Ok(reply(
+                "",
+                vec![(
+                    "agents.start",
+                    json!({ "to": "Builder", "objective": "Run the build" }),
+                )],
+            ));
+        }
         if text.contains("zzremote") && !called("agents.start") {
             return Ok(reply(
                 "",
@@ -87,6 +100,8 @@ impl Provider for Model {
 #[derive(Default)]
 struct Laptop {
     started: Mutex<Vec<Handoff>>,
+    /// The next starts that fail, as an away computer would.
+    away: Mutex<usize>,
 }
 
 #[async_trait::async_trait]
@@ -100,6 +115,11 @@ impl OtherAgents for Laptop {
     }
     async fn start(&self, handoff: Handoff) -> Result<(), String> {
         self.started.lock().unwrap().push(handoff);
+        let mut away = self.away.lock().unwrap();
+        if *away > 0 {
+            *away -= 1;
+            return Err("laptop is not answering".into());
+        }
         Ok(())
     }
     async fn message(
@@ -221,4 +241,22 @@ async fn only_the_persons_own_turn_reaches_another_computer() {
         laptop.started.lock().unwrap().is_empty(),
         "the local builder is meant"
     );
+}
+
+#[tokio::test]
+async fn a_hand_off_that_could_not_start_is_started_again() {
+    let (_dir, o, laptop) = world().await;
+    *laptop.away.lock().unwrap() = 1;
+    // "zzremote" asks twice in one turn: the second call starts it after the first failed.
+    o.run("lead", said("zzremote zztwice check the build"))
+        .await
+        .unwrap();
+    let started = laptop.started.lock().unwrap().clone();
+    assert_eq!(started.len(), 2, "asked again after it could not start");
+    assert_ne!(started[0].stand_in, started[1].stand_in, "a new task");
+    let tasks = o.tasks();
+    let first = tasks.iter().find(|t| t.id == started[0].stand_in).unwrap();
+    let second = tasks.iter().find(|t| t.id == started[1].stand_in).unwrap();
+    assert_eq!(first.state, TaskState::Failed);
+    assert!(!second.state.is_final(), "the second waits for the laptop");
 }

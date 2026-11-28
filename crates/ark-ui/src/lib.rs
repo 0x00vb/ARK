@@ -348,9 +348,6 @@ impl ArkUi {
         self
     }
 
-    /// Let a kept native window offer a compact presentation of its current page from the
-    /// menu-bar item. This changes only the window frame and a `data-ambient` page attribute;
-    /// the consumer remains responsible for the compact page presentation. Default: off.
     /// With no model named and none saved, start on the first one a connected provider can run
     /// (ADR 0142). An app that runs the person's own runtime turns it on; it reads which
     /// programs are signed in on this computer. Default: off, so the model stays the app's.
@@ -359,6 +356,9 @@ impl ArkUi {
         self
     }
 
+    /// Let a kept native window offer a compact presentation of its current page from the
+    /// menu-bar item. This changes only the window frame and a `data-ambient` page attribute;
+    /// the consumer remains responsible for the compact page presentation. Default: off.
     pub fn ambient_window(mut self, on: bool) -> Self {
         self.ambient_window = on;
         self

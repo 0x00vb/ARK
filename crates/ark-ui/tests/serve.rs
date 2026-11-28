@@ -1091,7 +1091,7 @@ async fn native_client_bootstraps_pairs_and_reads_typed_snapshots() {
     assert!(accepted.starts_with("HTTP/1.1 200"), "{accepted}");
     // A send while a turn runs waits in the chat's queue and runs next (ADR 0143). It was
     // answered "accepted" and dropped.
-    assert!(accepted.contains(r#""status":"completed""#), "{accepted}");
+    assert!(accepted.contains(r#""status":"accepted""#), "{accepted}");
     assert!(accepted.contains("Queued"), "{accepted}");
 
     let retried_while_running = raw(
@@ -1121,7 +1121,7 @@ async fn native_client_bootstraps_pairs_and_reads_typed_snapshots() {
         "{:x}",
         Sha256::digest(serde_json::to_vec(&gap_input).unwrap())
     );
-    // Counter 3 completed (queued), so 4 is next: 5 skips one.
+    // Counter 3 is answered (queued), so 4 is next: 5 skips one.
     let gap = json!({
         "epoch": mutation_epoch,
         "counter": "5",

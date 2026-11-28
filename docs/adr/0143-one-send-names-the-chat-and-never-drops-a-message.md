@@ -16,9 +16,15 @@ nothing; only a client that retried later got it in (architecture audit, top fin
 |---|---|
 | One operation | `Host::send_message(chat, Message)` (`ark-ui/src/host/send.rs`). `send` and `chat_send` are one method: `session` names the chat; without it `send` means the window's chat. `chat_send` is the same method with `session` required, kept as an alias until clients move. The phone's `chat.send` calls the same function |
 | Idle chat | The model given is applied, the mode the client showed is checked, pictures are read, the turn starts. Answer `{started: true}` |
-| Running turn | The message waits in the chat's queue (record `chat_queue`, one per chat, in the store) and starts the next turn when the running one ends, one message a turn, in order. Answer `{queued: true}`; the phone's receipt is `completed`, "Queued", and a retry does not queue it again. A restart starts what waited |
+| Running turn | The message waits in the chat's queue (record `chat_queue`, one per chat, in the store) and starts a later turn, one message a turn, in order, with the model and mode it was sent with. A message to a chat that already has messages waiting waits behind them. Answer `{queued: true}`. A restart starts what waited |
+| One step | The queue is read and written only under the host's `switching` lock, the lock under which a turn clears its running mark. So a sender sees a running turn and queues, or sees none and starts, with nothing in between; the turn's end takes the oldest message and starts it |
+| Leaving the queue | A message leaves the queue once its turn started (a crash in between runs it again rather than lose it). One that cannot start (its mode changed, its chat refuses it) is kept in the chat as a failed turn with the reason, and the next one starts. One whose chat is gone is dropped with a log line: there is nowhere to show it |
+| Phone | The receipt is marked queued before the message is queued, and the phone's request id rides with the message: a retry or a restart queues it once. The receipt reads `accepted` "Queued" while the message waits and `completed` "Sent" once it started its turn |
+| Stop | Stop ends the running turn; messages that waited still run after it, as the page's own queue does |
 | Pictures | Refused while a turn runs ("send the pictures when it is done"): they are read when the turn starts |
-| Steering | Unchanged: `steer` puts text into the running turn; the page's own queue and its steer key still work |
+| Steering | Unchanged: `steer` puts text into the running turn |
+| The page's queue | The page keeps its own queue of messages typed while a turn runs and sends them when it ends; it lives in the window and is not durable. What reaches the runtime while a turn runs is the runtime's queue |
+| Scope | Only `send` takes `session` as one operation now. `steer`, `cancel`, `approve`, `model`, `execution_mode` and `rename` keep their `chat_*` twins (audit step 3 names them; later work) |
 
 ## Rejected
 
@@ -32,5 +38,7 @@ nothing; only a client that retried later got it in (architecture audit, top fin
 
 `ark-ui/tests/host.rs` `a_message_sent_while_a_turn_runs_is_the_next_turn` (`send` and
 `chat_send` both refused before). `ark-ui/tests/serve.rs` phone `chat.send` during a running
-turn: receipt `completed` "Queued", the message runs once as the next turn, a retry and a
-restart do not repeat it (it asserted `accepted` before).
+turn: receipt `accepted` "Queued", the message runs once as the next turn, then `completed`; a
+retry and a restart do not repeat it (it was dropped before). `ark-ui/tests/host.rs`
+`overlapping_stops_and_new_turn_wait_for_a_held_commit`: a message sent while a turn stops runs
+after its commit.

@@ -53,7 +53,7 @@ mod tools;
 
 pub use board::{WorkChange, WorkItem, WorkState, WorkStep};
 pub use brief::Brief;
-pub use contacts::{agent_contacts, AgentContact};
+pub use contacts::{agent_contacts, mark_schedule_agents, AgentContact};
 pub use event::{EventKind, OrchEvent};
 pub use graph::{AgentNode, ContextUse, Edge, EdgeKind, Graph, MessageEdge, TaskNode};
 pub use models::{AgentModels, ModelResolver, Models, ModelsBuilder, StoreLedger};

@@ -219,13 +219,13 @@ impl Links {
         self.set(all);
     }
 
-    /// Something changed on a link (its list, its state).
     /// A linked runtime's chat changed (its own `sessions` events, not ones it relays): the
     /// link's name and `{kind: "sessions", session}` with the chat's id there.
     pub fn subscribe_news(&self) -> broadcast::Receiver<(String, Value)> {
         self.news.subscribe()
     }
 
+    /// Something changed on a link (its list, its state).
     pub fn subscribe(&self) -> broadcast::Receiver<()> {
         self.changed.subscribe()
     }

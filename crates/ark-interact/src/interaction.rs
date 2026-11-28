@@ -1526,18 +1526,34 @@ impl Interaction {
         let (provider, model) = model_spec(spec, &self.ark);
         let p = ark_model::build(&provider, Some(model.clone()))?;
         let d = p.describe();
-        let spec = format!("{provider}:{model}");
-        self.session.set_model(self.ark.engine(), spec.clone())?;
-        crate::default_model::save(self.ark.engine(), &spec)?;
+        self.session
+            .set_model(self.ark.engine(), format!("{provider}:{model}"))?;
         self.ark.set_router(ModelRouter::single(p));
         self.selected_model_ready = true;
+        Ok(d)
+    }
+
+    /// A message that waited for a turn and then could not start one: kept in the chat as a
+    /// turn that failed, so the person sees it and why (ADR 0143).
+    pub fn record_unsent(&mut self, text: &str, why: &str) -> anyhow::Result<()> {
+        self.session.begin_turn(self.ark.engine(), text)?;
+        self.session.fail_turn(self.ark.engine(), text, why)?;
+        Ok(())
+    }
+
+    /// The person chose `spec`: this chat runs on it, and the runtime starts on it from now on
+    /// (ADR 0142). Opening, reading or sending to a chat with its own model is not a choice and
+    /// uses [`switch_model`](Self::switch_model), which changes only the chat.
+    pub fn choose_model(&mut self, spec: &str) -> anyhow::Result<String> {
+        let d = self.switch_model(spec)?;
+        let (provider, model) = model_spec(spec, &self.ark);
+        crate::default_model::save(self.ark.engine(), &format!("{provider}:{model}"))?;
         Ok(d)
     }
 
     /// Install an already-built model choice after persisting its exact spec on this chat.
     pub fn select_model(&mut self, spec: String, router: ModelRouter) -> anyhow::Result<String> {
         let display = router.label();
-        crate::default_model::save(self.ark.engine(), &spec)?;
         self.session.set_model(self.ark.engine(), spec)?;
         self.ark.set_router(router);
         self.selected_model_ready = true;
@@ -1561,7 +1577,7 @@ impl Interaction {
         let Some(spec) = ark_model::default_model(backends) else {
             return Ok(None);
         };
-        self.switch_model(&spec)?;
+        self.choose_model(&spec)?;
         Ok(Some(spec))
     }
 

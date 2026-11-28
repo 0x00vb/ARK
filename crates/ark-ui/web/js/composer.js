@@ -556,7 +556,7 @@ export class Composer {
           for (const m of chatOptions(b)) {
             const here = current === `${b.provider} ${m.id}` || current.startsWith(`${b.provider} ${m.id}@`);
             // A click applies the model with its default level; the level is a second step.
-            const choose = h("button.menu-item.model-item", { "aria-current": here ? "true" : null, onclick: () => { if (!here) pick(`${b.provider}:${m.id}`); } },
+            const choose = h("button.menu-item.model-item", { "aria-current": here ? "true" : null, onclick: () => { if (here) { menu.close(); this.focus(); } else pick(`${b.provider}:${m.id}`); } },
               h("span", m.label || m.id));
             group.append(m.efforts?.length
               ? h("div.model-split", choose, h("button.icon-btn.small.model-effort", { type: "button", "aria-label": `${m.label || m.id} reasoning level`, onclick: () => {

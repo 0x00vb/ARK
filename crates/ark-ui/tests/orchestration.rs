@@ -518,6 +518,13 @@ async fn an_agent_made_for_a_schedule_is_not_listed_as_an_agent() {
     };
     let all = host.call("agents", json!({ "all": true })).await.unwrap();
     assert_eq!(names(&all), vec!["cfo"], "{all}");
+    // Marked in the store, so readers that load no project (the phone's chats) see it too.
+    let marked = ark_store::Store::open(dir.path())
+        .unwrap()
+        .get_record("orch_agent", &format!("{project}/weekly-cfo-check"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(marked["kind"], "for_schedule", "{marked}");
     let here = host.call("agents", json!({})).await.unwrap();
     assert_eq!(names(&here), vec!["cfo"], "{here}");
     let contacts = host

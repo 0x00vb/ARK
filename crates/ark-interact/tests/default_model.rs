@@ -58,7 +58,13 @@ fn the_persons_pick_is_kept_by_the_runtime_across_a_restart() {
     }
     let root = tempfile::tempdir().unwrap();
     let mut ix = open(root.path(), None);
-    ix.switch_model("ollama:tiny:1b").unwrap();
+    ix.choose_model("ollama:tiny:1b").unwrap();
+    // Opening or sending to a chat with its own model is not a choice: the pick stays.
+    ix.switch_model("ollama:other:2b").unwrap();
+    assert_eq!(
+        ark_interact::default_model::saved(ix.ark().engine()).as_deref(),
+        Some("ollama:tiny:1b")
+    );
     drop(ix);
     let again = open(root.path(), None);
     assert_eq!(again.summary().model, "ollama tiny:1b");

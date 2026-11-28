@@ -360,7 +360,11 @@ async fn forward_computer_news(
                 };
                 host.emit(json!({ "kind": "sessions", "session": session, "linked": true }));
             }
-            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            // Some were missed: every chat may have changed.
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                let Some(host) = host.upgrade() else { return };
+                host.emit(json!({ "kind": "sessions", "linked": true }));
+            }
             Err(broadcast::error::RecvError::Closed) => return,
         }
     }
@@ -859,6 +863,8 @@ pub struct Host {
     held: Mutex<Option<String>>,
     /// The person's computers over SSH, when the app offers them (ADR 0052).
     computers: std::sync::OnceLock<Arc<crate::computers::Computers>>,
+    /// The app asked the runtime to pick a model when none is chosen (ADR 0142).
+    pick_default: AtomicBool,
     /// How this runtime's dial to the one it joined is (ADR 0138).
     pub(crate) dial_state: Arc<Mutex<crate::dial::DialState>>,
     /// Conversations of mirrored agents a client was shown: id -> (project here, agent).
@@ -953,6 +959,7 @@ fn client_model_providers(backends: Vec<ark_model::Backend>) -> Vec<ark_protocol
                 backend
                     .models
                     .into_iter()
+                    .filter(|id| ark_model::is_chat_model(id))
                     .map(|id| ark_protocol::ModelSummary {
                         spec: format!("{}:{id}", backend.provider),
                         title: id,
@@ -1311,6 +1318,13 @@ impl Host {
         handlers: HashMap<String, Handler>,
         transcription: Option<Arc<dyn crate::transcription::TranscriptionProvider>>,
     ) -> Arc<Host> {
+        // Agents schedules made for themselves, in stores from before the kind was kept: every
+        // list reads the kind from the agent (ADR 0120 amendment).
+        if let Err(error) =
+            ark_interact::ark_orchestrate::mark_schedule_agents(&ix.ark().engine().store)
+        {
+            tracing::warn!(%error, "could not mark the agents schedules made");
+        }
         // The workspace shows things beside the conversation; offer the model `present`.
         ix.set_presentation(true);
         ix.set_keys(
@@ -1369,6 +1383,7 @@ impl Host {
             worker_setup_owners: Mutex::new(Default::default()),
             copy_locks: Mutex::new(Default::default()),
             computers: Default::default(),
+            pick_default: AtomicBool::new(false),
             dial_state: Arc::new(Mutex::new(crate::dial::DialState::None)),
             mirror_threads: Mutex::new(HashMap::new()),
             adopted: tokio::sync::Mutex::new(None),
@@ -2074,15 +2089,20 @@ impl Host {
             }
         }
 
+        // Queued before: waiting still, or it has started its turn (ADR 0143).
         if record["effect"]["queued"].as_bool() == Some(true) {
-            return Ok(("completed", "Queued"));
+            return match self.is_queued(&request.target, record_id) {
+                Ok(true) => Ok(("accepted", "Queued")),
+                Ok(false) => Ok(("completed", "Sent")),
+                Err(error) => Err(ClientMutationError::Store(error)),
+            };
         }
         let _quiet = self.switching.lock().await;
         let Ok(conv) = self.chat_conv(&request.target, "", true).await else {
             return Ok(("no_longer_applicable", "Nothing changed"));
         };
         // A running turn takes it next (ADR 0143); it was answered "accepted" and dropped.
-        if conv.is_running() {
+        if conv.is_running() || !self.queue_empty(&request.target) {
             return self
                 .client_queue_send(record_id, device, conv, body, record)
                 .await;
@@ -2114,6 +2134,7 @@ impl Host {
             model: String::new(),
             mode: None,
             images: Value::Null,
+            request: Some(record_id.to_string()),
         };
         match self.send_message(conv.clone(), message).await {
             Ok(send::Sent::Started) => {}
@@ -2140,8 +2161,9 @@ impl Host {
         Ok(("accepted", "Accepted"))
     }
 
-    /// The phone's message waits for the chat's running turn: kept in the chat's queue once,
-    /// and the receipt says so, so a retry does not queue it again.
+    /// The phone's message waits for the chat's running turn. The receipt is marked queued
+    /// before the message is, so a retry or a restart finds the mark and the queue skips a
+    /// message it already holds; it reads "accepted" until the message has started its turn.
     async fn client_queue_send(
         self: &Arc<Self>,
         record_id: &str,
@@ -2150,26 +2172,32 @@ impl Host {
         body: &str,
         record: &mut Value,
     ) -> Result<(&'static str, &'static str), ClientMutationError> {
-        if record["effect"]["queued"].as_bool() != Some(true) {
-            let message = send::Message {
-                text: body.to_string(),
-                ask: true,
-                model: String::new(),
-                mode: None,
-                images: Value::Null,
-            };
-            match self.send_message(conv, message).await {
-                Ok(send::Sent::Queued) => {}
-                Ok(send::Sent::Started) => return Ok(("completed", "Sent")),
-                Err(_) => return Ok(("no_longer_applicable", "Nothing changed")),
-            }
-            record["effect"] = json!({ "queued": true });
-            self.engine
-                .store
-                .put_record("client_mutation", record_id, device, record)
-                .map_err(|error| ClientMutationError::Store(error.into()))?;
+        record["effect"] = json!({ "queued": true });
+        self.engine
+            .store
+            .put_record("client_mutation", record_id, device, record)
+            .map_err(|error| ClientMutationError::Store(error.into()))?;
+        let message = send::Message {
+            text: body.to_string(),
+            ask: true,
+            model: String::new(),
+            mode: None,
+            images: Value::Null,
+            request: Some(record_id.to_string()),
+        };
+        let session = conv.session();
+        match self.send_message(conv, message).await {
+            Ok(_) => match self.is_queued(&session, record_id) {
+                Ok(true) => Ok(("accepted", "Queued")),
+                Ok(false) => Ok(("completed", "Sent")),
+                Err(error) => Err(ClientMutationError::Store(error)),
+            },
+            Err(_) => Ok(("no_longer_applicable", "Nothing changed")),
         }
-        Ok(("completed", "Queued"))
+    }
+
+    fn queue_empty(&self, session: &str) -> bool {
+        !matches!(self.is_any_queued(session), Ok(true))
     }
 
     pub(crate) async fn resume_client_mutations(self: &Arc<Self>) -> anyhow::Result<()> {
@@ -5373,9 +5401,21 @@ impl Host {
             "projects" => Ok(serde_json::to_value(
                 ark_interact::interaction::list_projects(&self.engine, &self.project()?.id)?,
             )?),
-            "models" => Ok(serde_json::to_value(
-                ark_interact::ark_sdk::prelude::ark_model::catalog().await,
-            )?),
+            "models" => {
+                let backends = ark_interact::ark_sdk::prelude::ark_model::catalog().await;
+                // A provider connected since the start: with no model yet, it gives one.
+                if self.pick_default.load(Ordering::Relaxed) {
+                    let conv = self.cur();
+                    let mut ix = conv.ix.lock().await;
+                    if !ix.ark().router().chosen() && ix.settle_default_model(&backends)?.is_some()
+                    {
+                        conv.note(&ix);
+                        drop(ix);
+                        self.emit(json!({ "kind": "summary", "summary": self.summary() }));
+                    }
+                }
+                Ok(serde_json::to_value(backends)?)
+            }
             "worker_offers" => Ok(serde_json::to_value(self.worker_offers())?),
             "worker_setup" => self.open_worker_setup(&self.session_id(), &params),
             // Saved API keys (ark-connect): which providers have one, save one (checked with
@@ -5566,7 +5606,7 @@ impl Host {
             }
             "model" => {
                 let spec = s("spec");
-                self.change(move |ix| ix.switch_model(&spec).map(|_| ()))
+                self.change(move |ix| ix.choose_model(&spec).map(|_| ()))
                     .await
             }
             // The current chat's stored turns (`session`: another chat's), while turns run too.
@@ -5738,8 +5778,10 @@ impl Host {
         Ok(summary)
     }
 
-    /// With no model at all, take the first one a connected provider can run (ADR 0142).
+    /// With no model at all, take the first one a connected provider can run (ADR 0142), now and
+    /// whenever the models are listed again.
     pub(crate) async fn settle_default_model(self: Arc<Self>) {
+        self.pick_default.store(true, Ordering::Relaxed);
         if self.cur().ix.lock().await.ark().router().chosen() {
             return;
         }
@@ -6544,7 +6586,7 @@ impl Host {
                     "the agent is working; wait for the turn to finish or stop it"
                 );
                 let mut ix = conv.ix.lock().await;
-                ix.switch_model(&s("spec"))?;
+                ix.choose_model(&s("spec"))?;
                 conv.note(&ix);
                 drop(ix);
                 Ok(self.summary_of(&conv))
@@ -7191,6 +7233,46 @@ async fn forward_approvals(
                 h.emit(json!({ "kind": "approval_closed", "id": id }));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod model_list_tests {
+    use super::*;
+
+    /// The phone offers only models to chat with (ADR 0144), whichever form the backend lists.
+    #[test]
+    fn the_phone_is_offered_only_chat_models() {
+        let backend = |options: bool| ark_model::Backend {
+            provider: "ollama".into(),
+            label: "Ollama".into(),
+            identity: None,
+            kind: ark_model::BackendKind::Local,
+            ready: true,
+            detail: String::new(),
+            fix: None,
+            models: vec!["tiny:1b".into(), "nomic-embed-text".into()],
+            model_options: if options {
+                ["tiny:1b", "nomic-embed-text"]
+                    .iter()
+                    .map(|id| ark_model::ModelOption {
+                        id: id.to_string(),
+                        label: id.to_string(),
+                        efforts: Vec::new(),
+                        default_effort: None,
+                        chat: ark_model::is_chat_model(id),
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            step: None,
+        };
+        for options in [true, false] {
+            let listed = client_model_providers(vec![backend(options)]);
+            let specs: Vec<&str> = listed[0].models.iter().map(|m| m.spec.as_str()).collect();
+            assert_eq!(specs, vec!["ollama:tiny:1b"], "options: {options}");
+        }
     }
 }
 

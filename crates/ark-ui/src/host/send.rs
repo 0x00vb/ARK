@@ -1,7 +1,12 @@
 //! One send to a chat, for every client (ADR 0143): the window's `send`, its `chat_send` alias,
 //! and the phone's `chat.send`. A message to an idle chat starts a turn. A message to a chat
-//! whose turn is running waits in that chat's queue, kept in the store, and starts the next
-//! turn when this one ends, also after a restart. It is never dropped.
+//! whose turn is running, or that has messages waiting, waits in that chat's queue, kept in the
+//! store, and starts a later turn in order, also after a restart. A message that then cannot
+//! start is kept in the chat as a failed turn: never dropped without a word.
+//!
+//! The queue is read and written only while `Host::switching` is held. A turn clears its
+//! running mark under that lock too, so "is it running?" and "put it in the queue" are one step
+//! for a sender, and "take the oldest and start it" is one step for the turn's end.
 
 use std::sync::Arc;
 
@@ -19,10 +24,12 @@ pub(crate) struct Message {
     pub ask: bool,
     /// The chat's model, applied before the turn when not empty.
     pub model: String,
-    /// The mode and its revision the client showed; the send is refused when they changed.
+    /// The mode and its revision the client showed; the turn does not start when they changed.
     pub mode: Option<(ExecutionMode, u64)>,
     /// Pictures: project files read when the turn starts.
     pub images: Value,
+    /// A client's own id for this message: a retry of it is queued once.
+    pub request: Option<String>,
 }
 
 impl Message {
@@ -40,11 +47,37 @@ impl Message {
             model: params["model"].as_str().unwrap_or_default().to_string(),
             mode,
             images: params["images"].clone(),
+            request: None,
         })
     }
 
     fn has_images(&self) -> bool {
         self.images.as_array().is_some_and(|a| !a.is_empty())
+    }
+
+    fn item(&self) -> Value {
+        json!({
+            "text": self.text,
+            "ask": self.ask,
+            "model": self.model,
+            "mode": self.mode.map(|(mode, _)| mode),
+            "revision": self.mode.map(|(_, revision)| revision),
+            "request": self.request,
+        })
+    }
+
+    fn of_item(item: &Value) -> Message {
+        let mode = serde_json::from_value::<ExecutionMode>(item["mode"].clone())
+            .ok()
+            .map(|mode| (mode, item["revision"].as_u64().unwrap_or(0)));
+        Message {
+            text: item["text"].as_str().unwrap_or_default().to_string(),
+            ask: item["ask"].as_bool().unwrap_or(true),
+            model: item["model"].as_str().unwrap_or_default().to_string(),
+            mode,
+            images: Value::Null,
+            request: item["request"].as_str().map(str::to_string),
+        }
     }
 }
 
@@ -52,7 +85,7 @@ impl Message {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Sent {
     Started,
-    /// A turn was running: it starts the next one.
+    /// A turn was running or others waited: it starts a later turn, in order.
     Queued,
 }
 
@@ -66,16 +99,28 @@ impl Sent {
 }
 
 impl Host {
-    /// Send `m` to the chat `conv` (module docs).
-    pub(crate) async fn send_message(
+    /// Send `m` to the chat `conv` (module docs). The caller holds `self.switching`.
+    pub(super) async fn send_message(
         self: &Arc<Self>,
         conv: Arc<Conv>,
         m: Message,
     ) -> anyhow::Result<Sent> {
         anyhow::ensure!(!m.text.trim().is_empty(), "nothing to send");
-        if conv.is_running() {
-            return self.queue_message(&conv, &m);
+        let session = conv.session();
+        if conv.is_running() || !self.queue_items(&session)?.is_empty() {
+            self.queue_message(&session, &m)?;
+            // Messages waited for a turn that has ended: the oldest starts now.
+            if !conv.is_running() {
+                self.drain_locked(&session).await;
+            }
+            return Ok(Sent::Queued);
         }
+        self.start_message(conv, m).await?;
+        Ok(Sent::Started)
+    }
+
+    /// Start a turn with `m` on the idle chat `conv`.
+    async fn start_message(self: &Arc<Self>, conv: Arc<Conv>, m: Message) -> anyhow::Result<()> {
         if !m.model.is_empty() {
             let mut ix = conv.ix.lock().await;
             ix.switch_model(&m.model)?;
@@ -91,55 +136,73 @@ impl Host {
         let attachments = self
             .attachments(&conv, &json!({ "images": m.images }))
             .await?;
-        match self.start_turn_with(conv.clone(), m.text.clone(), m.ask, attachments) {
-            Ok(()) => Ok(Sent::Started),
-            // Another client started a turn in between.
-            Err(_) if conv.is_running() => self.queue_message(&conv, &m),
-            Err(e) => Err(e),
-        }
+        self.start_turn_with(conv, m.text, m.ask, attachments)
     }
 
-    fn queue_message(&self, conv: &Conv, m: &Message) -> anyhow::Result<Sent> {
+    fn queue_items(&self, session: &str) -> anyhow::Result<Vec<Value>> {
+        Ok(self
+            .engine
+            .store
+            .transact_records::<_, anyhow::Error>("", |tx| Ok(tx.get_record(QUEUE, session)?))?
+            .and_then(|v| v["items"].as_array().cloned())
+            .unwrap_or_default())
+    }
+
+    /// Whether any message waits in `session`'s queue.
+    pub(super) fn is_any_queued(&self, session: &str) -> anyhow::Result<bool> {
+        Ok(!self.queue_items(session)?.is_empty())
+    }
+
+    /// Whether the message a client sent as `request` still waits in `session`'s queue.
+    pub(super) fn is_queued(&self, session: &str, request: &str) -> anyhow::Result<bool> {
+        Ok(self
+            .queue_items(session)?
+            .iter()
+            .any(|item| item["request"] == request))
+    }
+
+    fn queue_message(&self, session: &str, m: &Message) -> anyhow::Result<()> {
         anyhow::ensure!(
             !m.has_images(),
             "the agent is already working; send the pictures when it is done"
         );
-        let session = conv.session();
         self.engine
             .store
             .transact_records::<_, anyhow::Error>("", |tx| {
                 let mut items = tx
-                    .get_record(QUEUE, &session)?
+                    .get_record(QUEUE, session)?
                     .and_then(|v| v["items"].as_array().cloned())
                     .unwrap_or_default();
-                items.push(json!({ "text": m.text, "ask": m.ask }));
+                // A client's retry of a message already waiting.
+                if m.request.is_some()
+                    && items.iter().any(|item| item["request"] == json!(m.request))
+                {
+                    return Ok(());
+                }
+                items.push(m.item());
                 tx.put_record(
                     QUEUE,
-                    &session,
+                    session,
                     &json!({ "session": session, "items": items }),
                 )?;
                 Ok(())
             })?;
         self.emit(json!({ "kind": "sessions", "session": session }));
-        Ok(Sent::Queued)
+        Ok(())
     }
 
-    /// The oldest message waiting for `session`, taken out of its queue.
-    fn take_queued(&self, session: &str) -> anyhow::Result<Option<(String, bool)>> {
+    /// The oldest waiting message of `session` has started or failed: it leaves the queue.
+    fn drop_oldest(&self, session: &str) -> anyhow::Result<()> {
         self.engine
             .store
             .transact_records::<_, anyhow::Error>("", |tx| {
-                let Some(mut items) = tx
+                let mut items = tx
                     .get_record(QUEUE, session)?
                     .and_then(|v| v["items"].as_array().cloned())
-                else {
-                    return Ok(None);
-                };
-                if items.is_empty() {
-                    tx.delete_record(QUEUE, session)?;
-                    return Ok(None);
+                    .unwrap_or_default();
+                if !items.is_empty() {
+                    items.remove(0);
                 }
-                let first = items.remove(0);
                 if items.is_empty() {
                     tx.delete_record(QUEUE, session)?;
                 } else {
@@ -149,57 +212,60 @@ impl Host {
                         &json!({ "session": session, "items": items }),
                     )?;
                 }
-                Ok(Some((
-                    first["text"].as_str().unwrap_or_default().to_string(),
-                    first["ask"].as_bool().unwrap_or(true),
-                )))
-            })
-    }
-
-    fn put_back(&self, session: &str, text: &str, ask: bool) -> anyhow::Result<()> {
-        self.engine
-            .store
-            .transact_records::<_, anyhow::Error>("", |tx| {
-                let mut items = tx
-                    .get_record(QUEUE, session)?
-                    .and_then(|v| v["items"].as_array().cloned())
-                    .unwrap_or_default();
-                items.insert(0, json!({ "text": text, "ask": ask }));
-                tx.put_record(
-                    QUEUE,
-                    session,
-                    &json!({ "session": session, "items": items }),
-                )?;
                 Ok(())
             })
     }
 
-    /// A turn of `session` ended: the next message waiting for it starts the next turn.
-    pub(crate) async fn start_queued(self: &Arc<Self>, session: &str) {
-        let next = match self.take_queued(session) {
-            Ok(Some(next)) => next,
-            Ok(None) => return,
+    /// A turn of `session` ended: the oldest message waiting starts the next turn.
+    pub(super) async fn start_queued(self: &Arc<Self>, session: &str) {
+        let _quiet = self.switching.lock().await;
+        self.drain_locked(session).await;
+    }
+
+    /// The oldest message of `session` starts a turn, with `switching` held. It leaves the
+    /// queue only once its turn started (a crash in between runs it again rather than lose
+    /// it), or once it failed, kept in the chat as a failed turn.
+    async fn drain_locked(self: &Arc<Self>, session: &str) {
+        let oldest = match self.queue_items(session) {
+            Ok(items) => items.into_iter().next(),
             Err(error) => {
                 tracing::warn!(%session, %error, "could not read the chat's queue");
                 return;
             }
         };
+        let Some(item) = oldest else { return };
         let conv = match self.chat_conv(session, "", true).await {
             Ok(conv) => conv,
             Err(error) => {
-                tracing::warn!(%session, %error, "a queued message's chat is gone");
+                // The chat is gone: there is nowhere to send it or to show it.
+                tracing::warn!(%session, %error, "a waiting message's chat is gone");
+                if let Err(error) = self.drop_oldest(session) {
+                    tracing::warn!(%session, %error, "could not update the chat's queue");
+                }
                 return;
             }
         };
-        let (text, ask) = next;
-        if self
-            .start_turn_with(conv, text.clone(), ask, Default::default())
-            .is_err()
-        {
-            // Someone started a turn first: this one waits for that one to end.
-            if let Err(error) = self.put_back(session, &text, ask) {
-                tracing::warn!(%session, %error, "could not keep a queued message");
+        // Its end takes the next one.
+        if conv.is_running() {
+            return;
+        }
+        let m = Message::of_item(&item);
+        let text = m.text.clone();
+        let started = self.start_message(conv.clone(), m).await;
+        if let Err(error) = &started {
+            let mut ix = conv.ix.lock().await;
+            if let Err(error) = ix.record_unsent(&text, &error.to_string()) {
+                tracing::warn!(%session, %error, "could not keep a message that did not start");
             }
+            conv.note(&ix);
+        }
+        if let Err(error) = self.drop_oldest(session) {
+            tracing::warn!(%session, %error, "could not update the chat's queue");
+        }
+        if started.is_err() {
+            self.emit(json!({ "kind": "sessions", "session": session }));
+            // The next one may start.
+            Box::pin(self.drain_locked(session)).await;
         }
     }
 

@@ -43,3 +43,40 @@ pub fn agent_contacts(
     contacts.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(contacts)
 }
+
+/// Mark the agent each schedule made for itself (`own_agent`) as [`AgentKind::ForSchedule`] in
+/// every project of `store`, for records from before the kind was kept. A host runs it once at
+/// start, so lists that read agent records without loading a project see the kind (ADR 0120).
+/// Returns how many it marked.
+pub fn mark_schedule_agents(store: &ark_store::Store) -> Result<usize, OrchError> {
+    let mut marked = 0;
+    for project in store.list_projects()? {
+        let scope = project.id.as_str();
+        let own: Vec<String> = store
+            .list_records(crate::schedule::SCHEDULE, Some(scope))?
+            .into_iter()
+            .filter(|s| s["own_agent"] == true)
+            .filter_map(|s| s["agent"].as_str().map(str::to_string))
+            .collect();
+        if own.is_empty() {
+            continue;
+        }
+        for value in store.list_records(crate::orchestrator::AGENT, Some(scope))? {
+            let Ok(mut record) = serde_json::from_value::<AgentRecord>(value) else {
+                continue;
+            };
+            if record.is_colleague() && own.contains(&record.name) {
+                record.kind = crate::record::AgentKind::ForSchedule;
+                let id = format!("{scope}/{}", record.name);
+                store.put_record(
+                    crate::orchestrator::AGENT,
+                    &id,
+                    scope,
+                    &serde_json::to_value(&record)?,
+                )?;
+                marked += 1;
+            }
+        }
+    }
+    Ok(marked)
+}

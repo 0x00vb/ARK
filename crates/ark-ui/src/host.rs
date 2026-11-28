@@ -2161,9 +2161,10 @@ impl Host {
         Ok(("accepted", "Accepted"))
     }
 
-    /// The phone's message waits for the chat's running turn. The receipt is marked queued
-    /// before the message is, so a retry or a restart finds the mark and the queue skips a
-    /// message it already holds; it reads "accepted" until the message has started its turn.
+    /// The phone's message waits for the chat's running turn. It is queued first, with the
+    /// record id as its request id, then the receipt is marked queued: a crash in between
+    /// finds no mark, and the retry or the restart queues it again, which the request id makes
+    /// a no-op while it waits. The receipt reads "accepted" until the message started its turn.
     async fn client_queue_send(
         self: &Arc<Self>,
         record_id: &str,
@@ -2172,11 +2173,6 @@ impl Host {
         body: &str,
         record: &mut Value,
     ) -> Result<(&'static str, &'static str), ClientMutationError> {
-        record["effect"] = json!({ "queued": true });
-        self.engine
-            .store
-            .put_record("client_mutation", record_id, device, record)
-            .map_err(|error| ClientMutationError::Store(error.into()))?;
         let message = send::Message {
             text: body.to_string(),
             ask: true,
@@ -2186,13 +2182,18 @@ impl Host {
             request: Some(record_id.to_string()),
         };
         let session = conv.session();
-        match self.send_message(conv, message).await {
-            Ok(_) => match self.is_queued(&session, record_id) {
-                Ok(true) => Ok(("accepted", "Queued")),
-                Ok(false) => Ok(("completed", "Sent")),
-                Err(error) => Err(ClientMutationError::Store(error)),
-            },
-            Err(_) => Ok(("no_longer_applicable", "Nothing changed")),
+        if self.send_message(conv, message).await.is_err() {
+            return Ok(("no_longer_applicable", "Nothing changed"));
+        }
+        record["effect"] = json!({ "queued": true });
+        self.engine
+            .store
+            .put_record("client_mutation", record_id, device, record)
+            .map_err(|error| ClientMutationError::Store(error.into()))?;
+        match self.is_queued(&session, record_id) {
+            Ok(true) => Ok(("accepted", "Queued")),
+            Ok(false) => Ok(("completed", "Sent")),
+            Err(error) => Err(ClientMutationError::Store(error)),
         }
     }
 

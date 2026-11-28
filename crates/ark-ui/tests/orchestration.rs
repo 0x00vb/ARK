@@ -474,6 +474,48 @@ async fn each_project_has_its_own_agents() {
     assert_eq!(names, vec!["a"]);
 }
 
+/// The agent a schedule made for itself runs the schedule; it is not one of the person's
+/// agents, so the sidebar's list leaves it out.
+#[tokio::test]
+async fn an_agent_made_for_a_schedule_is_not_listed_as_an_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
+    for name in ["cfo", "weekly-cfo-check"] {
+        host.call("spawn_agent", json!({ "spec": { "name": name } }))
+            .await
+            .unwrap();
+    }
+    let project = host.call("graph", json!({})).await.unwrap()["project"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    {
+        let ark = Ark::builder().store_root(dir.path()).build().unwrap();
+        ark.engine()
+            .store
+            .put_record(
+                "orch_schedule",
+                "s-1",
+                &project,
+                &json!({
+                    "id": "s-1", "project": project, "agent": "weekly-cfo-check",
+                    "task": { "objective": "check prices" }, "when": { "every_minutes": 10080 },
+                    "says": "every week", "next_ms": 4_000_000_000_000u64, "created_ms": 1,
+                    "own_agent": true
+                }),
+            )
+            .unwrap();
+    }
+    let all = host.call("agents", json!({ "all": true })).await.unwrap();
+    let names: Vec<&str> = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["cfo"], "{all}");
+}
+
 #[tokio::test]
 async fn what_an_agent_produced_opens_in_the_window() {
     let dir = tempfile::tempdir().unwrap();

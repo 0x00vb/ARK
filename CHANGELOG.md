@@ -16,6 +16,7 @@
 - A turn that failed because its model could not be reached reads "That model is not available here. Pick another." with a Choose model button that opens the model menu, instead of the runtime's "provider: http: error sending request for url (...)".
 - The tray of questions and failures no longer covers the composer of an app's chat view: it sits above the composer and follows a resize.
 - A failure notice goes away once a later task of the same agent finishes in the same chat.
+- The agent a schedule made for itself (`agents.schedule` without `to`) is no longer listed in `agents {all}`, so the sidebar shows no agent row for it.
 
 ## [0.56.1] - 2026-11-28
 

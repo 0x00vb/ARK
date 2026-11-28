@@ -34,4 +34,7 @@ model in `desktop.json` (handed to the runtime once on the first launch of the n
 ## Check
 
 `crates/ark-interact/tests/default_model.rs` (all three fail with the old Ollama fallback),
+`crates/ark-ui/tests/orchestration.rs` `a_model_picked_in_one_client_is_the_one_an_agent_runs_on_after_a_restart`
+(a pick in the window, a restart with no window, work sent to an agent runs on the pick; fails
+when the saved pick is ignored),
 `ark-model` `default_tests`. Desktop `ui/tests/model-default.webkit.test.mjs`.

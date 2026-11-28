@@ -65,7 +65,7 @@ public struct AccountPairRequest: Codable, Equatable, Sendable {
 
 public struct AgentConversation: Codable, Equatable, Sendable {
     public let asking: Bool
-    public let default: Bool
+    public let `default`: Bool
     public let id: String
     public let running: String?
     public let title: String
@@ -74,7 +74,7 @@ public struct AgentConversation: Codable, Equatable, Sendable {
 
     public init(
         asking: Bool,
-        default: Bool,
+        `default`: Bool,
         id: String,
         running: String? = nil,
         title: String,
@@ -82,7 +82,7 @@ public struct AgentConversation: Codable, Equatable, Sendable {
         updated_at: String
     ) {
         self.asking = asking
-        self.default = default
+        self.default = `default`
         self.id = id
         self.running = running
         self.title = title
@@ -141,6 +141,7 @@ public struct AgentRow: Codable, Equatable, Sendable {
     public let look: String?
     public let model: String?
     public let name: String
+    public let online: Bool?
     public let own_folder: Bool?
     public let place: String?
     public let preview: String?
@@ -162,6 +163,7 @@ public struct AgentRow: Codable, Equatable, Sendable {
         look: String? = nil,
         model: String? = nil,
         name: String,
+        online: Bool? = nil,
         own_folder: Bool? = nil,
         place: String? = nil,
         preview: String? = nil,
@@ -182,6 +184,7 @@ public struct AgentRow: Codable, Equatable, Sendable {
         self.look = look
         self.model = model
         self.name = name
+        self.online = online
         self.own_folder = own_folder
         self.place = place
         self.preview = preview

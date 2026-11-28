@@ -355,6 +355,9 @@ pub struct AgentRow {
     /// The computer it runs on when that is not this runtime (a link name).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
+    /// With a `place`: whether that computer answers now (ADR 0139). Older runtimes leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub online: Option<bool>,
     /// The chat there that reaches it, and that chat's location.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,

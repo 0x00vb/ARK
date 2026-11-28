@@ -541,6 +541,72 @@ async fn an_agent_made_for_a_schedule_is_not_listed_as_an_agent() {
     assert!(own, "the graph still shows the work that runs: {graph}");
 }
 
+/// A runtime like Desktop's server: no model from the app, so the person's pick decides.
+async fn open_plain(dir: &std::path::Path) -> Client {
+    let ark = Ark::builder()
+        .store_root(dir)
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let app = App::new("Test").ark(ark).orchestrate(|ark, project, gate| {
+        Ok(Orchestrator::builder(ark, project)
+            .approvals(gate)
+            .build()?)
+    });
+    Client(ArkUi::new(app).open().await.unwrap().0)
+}
+
+/// The model the person picks in one client is the runtime's: after a restart with no window
+/// open, work another client gives an agent runs on it (ADR 0142). On 0.56 the runtime went back
+/// to Ollama's `qwen3:4b-instruct` until a window loaded and picked again.
+#[tokio::test]
+async fn a_model_picked_in_one_client_is_the_one_an_agent_runs_on_after_a_restart() {
+    if std::env::var_os("ARK_PROVIDER").is_some() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let host = open_plain(dir.path()).await;
+    host.call("spawn_agent", json!({ "spec": { "name": "cfo" } }))
+        .await
+        .unwrap();
+    host.call("model", json!({ "spec": "ollama:picked:1b" }))
+        .await
+        .unwrap();
+    drop(host);
+    let host = open_plain(dir.path()).await;
+    let r = host
+        .call(
+            "submit_task",
+            json!({ "agent": "cfo", "task": { "objective": "check the prices" } }),
+        )
+        .await
+        .unwrap();
+    let task = r["task"].as_str().unwrap().to_string();
+    let mut ran = Value::Null;
+    for _ in 0..200 {
+        ran = host.call("task", json!({ "task": task })).await.unwrap()["task"].clone();
+        if ran["state"] != "queued" && ran["state"] != "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let agents = host.call("agents", json!({})).await.unwrap();
+    let cfo = agents
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["name"] == "cfo")
+        .unwrap();
+    assert!(
+        cfo["model"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("picked:1b"),
+        "the agent runs on the person's pick: {cfo} {ran}"
+    );
+}
+
 #[tokio::test]
 async fn what_an_agent_produced_opens_in_the_window() {
     let dir = tempfile::tempdir().unwrap();

@@ -77,7 +77,7 @@ fn swift(schema: &Value) -> anyhow::Result<String> {
             if !required.contains(field.as_str()) {
                 ty.push('?');
             }
-            out.push_str(&format!("    public let {field}: {ty}\n"));
+            out.push_str(&format!("    public let {}: {ty}\n", swift_name(field)));
         }
         out.push_str("\n    public init(\n");
         for (index, (field, value)) in fields.iter().enumerate() {
@@ -89,11 +89,14 @@ fn swift(schema: &Value) -> anyhow::Result<String> {
                 " = nil"
             };
             let comma = if index + 1 == fields.len() { "" } else { "," };
-            out.push_str(&format!("        {field}: {ty}{default}{comma}\n"));
+            out.push_str(&format!(
+                "        {}: {ty}{default}{comma}\n",
+                swift_name(field)
+            ));
         }
         out.push_str("    ) {\n");
         for (field, _) in &fields {
-            out.push_str(&format!("        self.{field} = {field}\n"));
+            out.push_str(&format!("        self.{field} = {}\n", swift_name(field)));
         }
         out.push_str("    }\n}\n\n");
     }
@@ -102,6 +105,70 @@ fn swift(schema: &Value) -> anyhow::Result<String> {
     }
     out.push('\n');
     Ok(out)
+}
+
+/// A field name as Swift writes it: a keyword (`default`) in backticks. After `self.` it needs
+/// none.
+fn swift_name(field: &str) -> String {
+    const KEYWORDS: &[&str] = &[
+        "associatedtype",
+        "class",
+        "deinit",
+        "enum",
+        "extension",
+        "fileprivate",
+        "func",
+        "import",
+        "init",
+        "inout",
+        "internal",
+        "let",
+        "open",
+        "operator",
+        "private",
+        "protocol",
+        "public",
+        "rethrows",
+        "static",
+        "struct",
+        "subscript",
+        "typealias",
+        "var",
+        "break",
+        "case",
+        "continue",
+        "default",
+        "defer",
+        "do",
+        "else",
+        "fallthrough",
+        "for",
+        "guard",
+        "if",
+        "in",
+        "repeat",
+        "return",
+        "switch",
+        "where",
+        "while",
+        "as",
+        "catch",
+        "false",
+        "is",
+        "nil",
+        "super",
+        "self",
+        "Self",
+        "throw",
+        "throws",
+        "true",
+        "try",
+    ];
+    if KEYWORDS.contains(&field) {
+        format!("`{field}`")
+    } else {
+        field.to_string()
+    }
 }
 
 fn swift_type(schema: &Value) -> anyhow::Result<String> {
@@ -147,8 +214,22 @@ fn swift_type(schema: &Value) -> anyhow::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::swift_type;
+    use super::{swift, swift_type};
     use serde_json::json;
+
+    #[test]
+    fn a_swift_keyword_field_is_escaped() {
+        let schema = json!({"$defs": {"Row": {
+            "type": "object",
+            "required": ["default"],
+            "properties": {"default": {"type": "boolean"}, "name": {"type": "string"}}
+        }}});
+        let out = swift(&schema).unwrap();
+        assert!(out.contains("    public let `default`: Bool\n"), "{out}");
+        assert!(out.contains("        `default`: Bool,\n"), "{out}");
+        assert!(out.contains("        self.default = `default`\n"), "{out}");
+        assert!(out.contains("    public let name: String?\n"), "{out}");
+    }
 
     #[test]
     fn nullable_collections_keep_their_element_types() {

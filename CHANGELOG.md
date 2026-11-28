@@ -6,6 +6,7 @@ Agents work together on the board, tell the person once, and keep what the perso
 
 ### Added
 
+- Client protocol: `AgentRow.online` (optional), whether the computer an agent runs on answers now (ADR 0139). The phone no longer adds it by hand.
 - A computer joins the person's always-on runtime by dialing out to it (ADR 0138): Settings › Computers, "Add with a command", gives one line with a one-time code (`ArkUi::join_command`); `dial::join` trades it at `/hub/v1/join`, and the serving process keeps one WebSocket to `/hub/v1/dial` whose streams carry the runtime's link to the computer. Computer credentials are hashed in their own array and open only the dial and reach routes. Remove signs the runtime out there.
 - A runtime shows the agents of the computers that joined it (ADR 0139), in the page's sidebar and in `GET /client/v1/agents` with `place` and `online`; the phone reads their chats and sends to them through the runtime. An agent whose computer does not answer is dimmed.
 - On the person's own turn an agent hands work to an agent on another computer (ADR 0140): `ark_orchestrate::others::OtherAgents`, a stand-in task with its card, `Orchestrator::finish_elsewhere`; the chat continues with the answer and the person is told once. A phone paired with the runtime hears of what waits on the computers that joined it.
@@ -26,6 +27,7 @@ Agents work together on the board, tell the person once, and keep what the perso
 
 ### Fixed
 
+- The generated Swift protocol (`crates/ark-protocol/generated/ARKProtocol.swift`) compiles: a field named after a Swift keyword (`AgentConversation.default`) is written in backticks.
 - The page opens an agent whose chat is on another computer (placed, ADR 0114, or on a computer that joined, ADR 0139) on that computer's chat. It opened on this runtime's own project and said there was no such agent: the view drew before the window had moved to the chat.
 - A phone following an agent on a computer that joined this runtime hears when that agent's chat changes, as for an agent here: the runtime passes on the computer's chat changes as numbered events under the phone's id for the chat (ADR 0139).
 - A click on a model in the page's model menu applies it with its default level; the level is an optional second step behind the row's chevron. Before, a model with levels applied only after a level was picked (ADR 0144).

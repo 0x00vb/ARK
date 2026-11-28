@@ -158,6 +158,13 @@
         "name": {
           "type": "string"
         },
+        "online": {
+          "description": "With a `place`: whether that computer answers now (ADR 0139). Older runtimes leave it out.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "own_folder": {
           "default": false,
           "type": "boolean"

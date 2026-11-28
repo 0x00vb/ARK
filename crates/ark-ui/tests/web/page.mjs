@@ -742,7 +742,11 @@ const scenarios = {
     const codex = page.locator(".model-group", { hasText: "ChatGPT subscription" });
     assert.equal(await codex.locator(".model-dot").getAttribute("data-ok"), "false");
     assert.ok((await codex.locator(".model-fix code").textContent()).includes("npm install"));
+    // A click applies the model with its default level (ADR 0144); the level is a second step.
     await claude.locator(".model-item", { hasText: "Opus" }).click();
+    await page.waitForFunction(() => document.getElementById("model-chip").textContent === "claude opus");
+    await openModelMenu(page);
+    await page.locator(".models-pop .model-group", { hasText: "Claude subscription" }).getByRole("button", { name: "Opus reasoning level" }).click();
     await page.locator(".models-pop .model-item", { hasText: "Medium" }).click();
     await page.waitForFunction(() => document.getElementById("model-chip").textContent === "claude opus@medium");
   },
@@ -2964,8 +2968,8 @@ async function chatWorkspacePolish(page) {
     };
   });
   assert.deepEqual(shell, {
-    chatsParent: "topbar", chatLabel: "Open chats", browserHeight: 44, nativeHeight: 44,
-    titleDisplay: "block", titleName: "none", titleRecent: true, titleBarViewsHidden: true, proofParent: "sidebar-views",
+    chatsParent: "topbar", chatLabel: "Open chats", browserHeight: 52, nativeHeight: 52,
+    titleDisplay: "flex", titleName: "none", titleRecent: true, titleBarViewsHidden: true, proofParent: "sidebar-views",
     proofLabel: "Proof", accountParent: "sidebar-foot-row", accountLabel: "Settings",
     sidebarMaterial: "rgb(247, 247, 246)",
   });

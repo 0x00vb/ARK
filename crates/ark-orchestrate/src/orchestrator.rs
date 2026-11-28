@@ -5687,7 +5687,7 @@ impl Approver for OnBehalf {
     }
 }
 
-/// The board a hand-off without an item goes on, and who adds it (ADR 0133): work an agent
+/// The board a hand-off without an item goes on, and who adds it (ADR 0134): work an agent
 /// starts or delegates, and work a turn hands on to later, gets a card on the board of the
 /// request it serves (the goal is that request's first line), owned by the agent that does it.
 fn card_goal(
@@ -5712,6 +5712,7 @@ fn card_goal(
 
 /// The first line of a request or brief, cut at a word near 60 characters.
 fn card_title(text: &str) -> String {
+    let text = ark_runtime::scrub_text(text);
     let line = text
         .lines()
         .map(str::trim)

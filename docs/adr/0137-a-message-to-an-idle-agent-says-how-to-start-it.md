@@ -1,4 +1,4 @@
-# 0136. A message to an idle agent says how to start it
+# 0137. A message to an idle agent says how to start it
 
 Status: Accepted. Date: 2026-11-28. Amends 0130 (`agents.message` on the person's turn).
 

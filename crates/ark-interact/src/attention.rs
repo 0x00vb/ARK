@@ -241,11 +241,13 @@ fn list_at(engine: &Engine, labels: &Labels, now: u64) -> Vec<Item> {
 fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec<Item>> {
     // Only tasks that can make an item are read in full: an open question, a finish in the
     // window, or a schedule's runs (its latest run decides).
-    // Open tasks too: whether a request has ended depends on colleagues still working.
+    // Open colleagues and continuations too (only those): whether a request has ended
+    // depends on work still going.
     let tasks = ark_orchestrate::try_tasks_where(&engine.store, |v| {
         !v["question"].is_null()
             || !v["schedule"].is_null()
-            || v["finished_ms"].is_null()
+            || (v["finished_ms"].is_null()
+                && (v["origin"]["by"] == "agent" || !v["continues"].is_null()))
             || v["finished_ms"]
                 .as_u64()
                 .is_some_and(|f| now.saturating_sub(f) <= KEPT_MS)
@@ -286,7 +288,7 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
         let Some(finished) = t.finished_ms.filter(|f| now.saturating_sub(*f) <= KEPT_MS) else {
             continue;
         };
-        // The end of a request the person typed that went to colleagues (ADR 0134).
+        // The end of a request the person typed that went to colleagues (ADR 0135).
         let ended = t.report_to.is_none() && t.ends_request(&tasks);
         let kind = match t.state {
             TaskState::Failed if person_started(t) => Kind::Failed,

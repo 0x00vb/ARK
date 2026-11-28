@@ -96,7 +96,7 @@ impl Adapter for RoleTools {
         input: Value,
         _ctx: &RunCtx<'_>,
     ) -> ark_tools::Result<ActionOutput> {
-        // `text` is read as the instructions too: a live model's first try (ADR 0135).
+        // `text` is read as the instructions too: a live model's first try (ADR 0136).
         let text = input
             .get("instructions")
             .or_else(|| input.get("text"))
@@ -679,7 +679,7 @@ impl Adapter for AgentTools {
                     ));
                 }
                 // On the person's own turn, a message to an agent with nothing open waits unread
-                // while the person waits for the work: the result says how to start it (ADR 0136).
+                // while the person waits for the work: the result says how to start it (ADR 0137).
                 let idle = orch.idle_on_persons_turn(&self.task, to);
                 let delivered = orch
                     .send(&self.agent, to, s("text"), Some(&self.task))

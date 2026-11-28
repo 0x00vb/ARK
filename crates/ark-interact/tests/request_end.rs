@@ -1,5 +1,5 @@
 //! A person's request that went to colleagues is one item in the attention list, on its last
-//! answer, in its chat; colleagues' own results are not listed (ADR 0134). Scripted models.
+//! answer, in its chat; colleagues' own results are not listed (ADR 0135). Scripted models.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,6 +7,7 @@ use std::time::Duration;
 use ark_interact::{attention, Labels};
 use ark_orchestrate::*;
 use ark_sdk::prelude::ark_model::{self, Completion, Message, Provider, ToolCall, ToolDef, Usage};
+use ark_sdk::prelude::ProjectId;
 use ark_sdk::Ark;
 use serde_json::json;
 
@@ -48,6 +49,26 @@ impl Provider for Model {
         {
             return Ok(reply("When they report back, I will combine them.", vec![]));
         }
+        if text.contains("zzdel")
+            && !messages
+                .iter()
+                .any(|m| m.tool_name.as_deref() == Some("agents.delegate"))
+        {
+            return Ok(reply(
+                "",
+                vec![ToolCall {
+                    id: "d1".into(),
+                    name: "agents.delegate".into(),
+                    arguments: json!({ "to": "h1", "objective": "Part one of the plan" }),
+                }],
+            ));
+        }
+        if text.contains("zzdel") {
+            return Ok(reply("Delegated part is in.", vec![]));
+        }
+        if text.contains("delegated by lead") {
+            return Ok(reply("part done", vec![]));
+        }
         if text.contains("zzsplit") {
             let call = |n: usize, to: &str| ToolCall {
                 id: format!("c{n}"),
@@ -64,8 +85,13 @@ impl Provider for Model {
     }
 }
 
-#[tokio::test]
-async fn a_request_that_went_to_colleagues_is_one_item_on_its_last_answer_and_seen_clears_it() {
+struct World {
+    _dir: tempfile::TempDir,
+    ark: Ark,
+    o: Orchestrator,
+}
+
+async fn world() -> World {
     let dir = tempfile::tempdir().unwrap();
     let ark = Ark::builder()
         .store_root(dir.path())
@@ -79,32 +105,47 @@ async fn a_request_that_went_to_colleagues_is_one_item_on_its_last_answer_and_se
         .configure_models(|b| b.provider("m", Arc::new(Model) as Arc<dyn Provider>))
         .build()
         .unwrap();
-    for name in ["lead", "h1", "h2"] {
+    o.spawn(AgentSpec::new("lead").model("m").delegates_to(["h1"]))
+        .await
+        .unwrap();
+    for name in ["h1", "h2"] {
         o.spawn(AgentSpec::new(name).model("m")).await.unwrap();
     }
-    let mut hello = TaskSpec::new("hello there");
-    hello.person = true;
-    o.run("lead", hello).await.unwrap();
-    let engine = ark.engine();
+    World { _dir: dir, ark, o }
+}
+
+async fn settled(o: &Orchestrator) {
+    for _ in 0..500 {
+        if o.tasks().iter().all(|t| t.state.is_final()) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if o.tasks().iter().all(|t| t.state.is_final()) {
+                return;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never settled");
+}
+
+fn said(text: &str) -> TaskSpec {
+    let mut t = TaskSpec::new(text);
+    t.person = true;
+    t
+}
+
+#[tokio::test]
+async fn a_request_that_went_to_colleagues_is_one_item_on_its_last_answer_and_seen_clears_it() {
+    let w = world().await;
+    w.o.run("lead", said("hello there")).await.unwrap();
+    let engine = w.ark.engine();
     assert!(
         attention::list(engine, &Labels::default()).is_empty(),
         "no colleagues, no item"
     );
-
-    let mut ask = TaskSpec::new("zzsplit Plan the garden");
-    ask.person = true;
-    o.run("lead", ask).await.unwrap();
-    for _ in 0..500 {
-        let tasks = o.tasks();
-        if tasks
-            .iter()
-            .any(|t| t.continues.is_some() && t.state.is_final())
-        {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    w.o.run("lead", said("zzsplit Plan the garden"))
+        .await
+        .unwrap();
+    settled(&w.o).await;
     let items = attention::list(engine, &Labels::default());
     assert_eq!(items.len(), 1, "{items:?}");
     let item = &items[0];
@@ -112,7 +153,48 @@ async fn a_request_that_went_to_colleagues_is_one_item_on_its_last_answer_and_se
     assert_eq!(item.line, "All parts are combined.");
     assert_eq!(item.title, "zzsplit Plan the garden");
     let chat = item.chat.clone().expect("the chat it ended in");
-    assert_eq!(Some(chat.clone()), o.agent("lead").unwrap().session);
+    assert_eq!(Some(chat.clone()), w.o.agent("lead").unwrap().session);
     assert_eq!(attention::seen_chat(engine, &chat), 1);
     assert!(attention::list(engine, &Labels::default()).is_empty());
+}
+
+#[tokio::test]
+async fn a_turn_that_delegated_and_waited_is_one_item() {
+    let w = world().await;
+    w.o.run("lead", said("zzdel Plan the garden"))
+        .await
+        .unwrap();
+    settled(&w.o).await;
+    let items = attention::list(w.ark.engine(), &Labels::default());
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0].line, "Delegated part is in.");
+}
+
+#[tokio::test]
+async fn the_end_of_a_request_is_the_same_item_after_a_restart_so_it_is_told_once() {
+    let w = world().await;
+    w.o.run("lead", said("zzsplit Plan the garden"))
+        .await
+        .unwrap();
+    settled(&w.o).await;
+    let engine = w.ark.engine();
+    let before = attention::list(engine, &Labels::default());
+    assert_eq!(before.len(), 1);
+    // A notice went out for it (the host marks it, with no window open: ADR 0047).
+    attention::mark_notified(engine, &before[0].id).unwrap();
+    drop(w.o);
+    let project = engine
+        .store
+        .get_project(&ProjectId(before[0].project.clone()))
+        .unwrap()
+        .unwrap();
+    let again = Orchestrator::builder(&w.ark, &project)
+        .configure_models(|b| b.provider("m", Arc::new(Model) as Arc<dyn Provider>))
+        .build()
+        .unwrap();
+    settled(&again).await;
+    let after = attention::list(engine, &Labels::default());
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].id, before[0].id);
+    assert!(attention::notified(engine).contains(&after[0].id));
 }

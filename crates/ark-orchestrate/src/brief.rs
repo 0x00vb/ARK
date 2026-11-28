@@ -112,7 +112,7 @@ impl Brief<'_> {
             let _ = write!(s, "\n== ATTACHED IMAGES ==\n{}\n", paths.join("\n"));
         }
         // What was done on its board item before this task: another agent's or an earlier
-        // session's. A card made from this brief alone (ADR 0133) adds nothing to it.
+        // session's. A card made from this brief alone (ADR 0134) adds nothing to it.
         let earlier: Vec<_> = self
             .item
             .map(|w| {

@@ -1,6 +1,6 @@
-//! Work the person's agent hands to colleagues is traced on the board (ADR 0133), ends once
-//! (ADR 0134); the agent keeps what the person said across its chats (ADR 0135); a message
-//! for work to an idle agent on the person's turn points to `agents.start` (ADR 0136).
+//! Work the person's agent hands to colleagues is traced on the board (ADR 0134), ends once
+//! (ADR 0135); the agent keeps what the person said across its chats (ADR 0136); a message
+//! for work to an idle agent on the person's turn points to `agents.start` (ADR 0137).
 //! Scripted models only.
 
 use std::sync::{Arc, Mutex};
@@ -18,6 +18,7 @@ const CONTINUED: &str = "colleagues you started from this chat have finished";
 struct Model {
     requests: Mutex<Vec<String>>,
     results: Mutex<Vec<(String, String)>>,
+    gate: tokio::sync::Notify,
 }
 
 fn reply(text: &str, calls: Vec<(&str, serde_json::Value)>) -> Completion {
@@ -64,8 +65,29 @@ impl Provider for Model {
                 .unwrap()
                 .push((m.tool_name.clone().unwrap_or_default(), m.content.clone()));
         }
+        if text.contains("part slow") {
+            self.gate.notified().await;
+        }
         if text.contains("delegated by lead") || text.contains("started by lead") {
             return Ok(reply("helper result", vec![]));
+        }
+        if text.contains("zzrole") && !called("role.set") {
+            return Ok(reply(
+                "",
+                vec![(
+                    "role.set",
+                    json!({ "text": "My manager is Rosa Vidal; reports go to her." }),
+                )],
+            ));
+        }
+        if text.contains("zzslow") && !called("agents.start") {
+            return Ok(reply(
+                "",
+                vec![(
+                    "agents.start",
+                    json!({ "to": "h1", "objective": "Do part slow" }),
+                )],
+            ));
         }
         if text.contains(CONTINUED) {
             return Ok(reply("Combined.", vec![]));
@@ -116,6 +138,7 @@ async fn world() -> World {
     let m = Arc::new(Model {
         requests: Mutex::new(Vec::new()),
         results: Mutex::new(Vec::new()),
+        gate: tokio::sync::Notify::new(),
     });
     let dir = tempfile::tempdir().unwrap();
     let ark = Ark::builder()
@@ -263,4 +286,46 @@ async fn a_message_to_an_idle_agent_on_the_persons_turn_says_how_to_start_it() {
         1,
         "kept for its next task"
     );
+}
+
+#[tokio::test]
+async fn a_cancelled_hand_off_ends_its_card() {
+    let w = world().await;
+    w.o.run("lead", said("zzslow the plan")).await.unwrap();
+    let helper =
+        w.o.tasks()
+            .into_iter()
+            .find(|t| t.owner == "h1")
+            .expect("started");
+    w.o.cancel_and_wait(&helper.id).await.unwrap();
+    settled(&w.o).await;
+    let card =
+        w.o.board()
+            .into_iter()
+            .find(|c| Some(&c.id) == helper.item.as_ref());
+    assert_eq!(
+        card.expect("its card").state,
+        WorkState::Done,
+        "not back to do"
+    );
+}
+
+#[tokio::test]
+async fn what_role_set_kept_in_a_turn_is_not_kept_again_as_memory() {
+    let w = world().await;
+    w.o.run("lead", said("zzrole My manager is Rosa Vidal."))
+        .await
+        .unwrap();
+    let lead = w.o.agent("lead").unwrap();
+    assert!(
+        lead.spec.standing.contains("Rosa Vidal"),
+        "role.set read `text`"
+    );
+    assert!(w
+        .ark
+        .engine()
+        .store
+        .project_memories(&ProjectId(lead.scope))
+        .unwrap()
+        .is_empty());
 }

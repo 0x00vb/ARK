@@ -81,7 +81,7 @@ impl WorkData {
         Ok(board)
     }
 
-    /// A card for work an agent handed on without naming an item (ADR 0133): on the board of
+    /// A card for work an agent handed on without naming an item (ADR 0134): on the board of
     /// the request it serves, owned by the agent that does it, already in progress.
     pub(super) fn card(
         &mut self,
@@ -361,8 +361,15 @@ impl Inner {
                 }
                 TaskState::Cancelled => {
                     item.step(&task.owner, format!("{} was cancelled", task.id));
+                    // A card made for that hand-off ends with it (ADR 0134); a planned item
+                    // goes back to do.
                     if !others_open && item.state == WorkState::Doing {
-                        item.state = WorkState::Todo;
+                        if item.handed {
+                            item.state = WorkState::Done;
+                            item.done_ms = Some(now_ms());
+                        } else {
+                            item.state = WorkState::Todo;
+                        }
                     }
                 }
                 _ => return Ok(((), vec![])),

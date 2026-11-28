@@ -70,7 +70,7 @@ impl Command for Memory {
                 let memories = store.project_memories(project)?;
                 let mut table = Table::with_header(&["Topic", "State"]);
                 for m in memories.iter().filter(|m| matches!(m.state, MemoryState::Active | MemoryState::Pending)) {
-                    table.push(Row { cells: vec![m.topic.clone().into(), state(m).into()], tone: Tone::Normal, command: Some(format!("/memory show {}",m.id)) });
+                    table.push(Row { cells: vec![if m.topic.starts_with(ark_sdk::prelude::ark_runtime::memory::PERSON_SAID) { crate::fmt::clip(&m.body, 80) } else { m.topic.clone() }.into(), state(m).into()], tone: Tone::Normal, command: Some(format!("/memory show {}",m.id)) });
                 }
                 let mut report = Report::titled("Project memory");
                 if table.rows.is_empty() { report = report.text("No project memories yet."); }

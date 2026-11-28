@@ -1,4 +1,4 @@
-# 0135. An agent keeps what its person said
+# 0136. An agent keeps what its person said
 
 Status: Accepted. Date: 2026-11-28. Amends 0079 (project memory is reviewed and project scoped)
 and 0116 (`role.set` reads `text` too).
@@ -15,12 +15,20 @@ only if the model looked it up (`conversations.search`, 0110) or rewrote its rol
 
 | Part | Decision |
 |---|---|
-| What | Sentences of the person's own message that state something lasting: "remember", "from now on", "I prefer", "call me", "my X is/wants/uses", "always"/"never" at the start or after a person as subject, and the Spanish forms. Not questions; not sentences with secret words (password, token, key, login, credentials, clave...), a link, code or a quote (pasted material); scrubbed; 15 to 300 characters, at most 3 a message, none from a message over 4000 characters. Code decides; no model call |
+| What | Sentences of the person's own message that state something lasting: "remember", "from now on", "I prefer", "call me", "my X is/wants/uses", "always"/"never" at the start or after a person as subject, and the Spanish forms. Not questions; not sentences with secret words (password, passwd, PIN, token, key, login, credentials, passport, OTP, 2FA, seed or recovery phrase, card or account number, clave...), a run of 6 or more digits, a link, code or a quote; scrubbed; 15 to 300 characters, at most 3 a message, none from a message over 4000 characters, with a code fence or over 12 lines (pasted material). Code decides; no model call |
 | Whose words | Only the person's own chat turn with the agent (`own_chat_turn`), as it ends, whether it succeeded, failed or was stopped (the person said it either way). Never a brief, a colleague's result, a group turn, a tool result |
 | Where | Project memory (0079) in the agent's own project (`AgentRecord.scope`), topic `person-said-<hash>`, source the person's chat, so active as a `remember` command's is. This amends 0079's "no raw-chat classifier": the person's own words are their review. Each agent has its own project, so colleagues do not see it; the agent's scheduled runs do |
 | Loaded | Every task of that agent, newest 8 first, before word-matched corrections, inside 0079's cap (1000 tokens or 1/8 of the budget), under its own line: their words, the current message wins. Counted in `ContextReport.memory` |
-| Bounds | 32 kept per agent, the oldest forgotten. They do not offer `memory.suggest`. `/memory` lists them and `forget id` removes one: no new UI |
+| Same subject | A sentence's subject ("my manager", "prefer reports", "name") is its topic: a newer sentence on it replaces the older (0079's replacement). A sentence with no subject stands alone |
+| Forget | "Forget that" (or "please forget ...", "olvidá eso") at the start of a sentence forgets the latest kept sentence, or every one that shares a word with what follows. A forgotten sentence said again is kept again. `/memory` lists them by their words, `forget id` removes one. No new UI |
+| Bounds | 32 kept per agent, the oldest forgotten. They do not offer `memory.suggest` |
+| Not twice | A turn whose `role.set` succeeded keeps nothing as memory: the role holds it. Measured: with both, Haiku named the manager in 1 of 6 runs (see Measured) |
 | `role.set` | Accepts `text` as its instructions (the live model's first try in 3 of 3) |
+
+## Measured
+
+Live Haiku, `agent-memory` (n=6 each, `../../../board/evidence/teamwork-20261128/README.md`): see
+the evidence README, section "Ablation".
 
 ## Rejected
 
@@ -33,7 +41,8 @@ only if the model looked it up (`conversations.search`, 0110) or rewrote its rol
 ## Consequences
 
 - About 60 to 120 tokens on every request of an agent that was told something.
-- A sentence like "I prefer we stop here" is kept; the person can forget it.
+- A sentence like "I prefer we stop here" is kept; the person can forget it. A subject is one
+  word after the verb, so "I prefer short answers" replaces "I prefer short meetings".
 - Copies stay in traces and stored turns, as for any message (0079).
 
 ## Check

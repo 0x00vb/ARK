@@ -465,12 +465,14 @@ fn what_the_person_said_is_recalled_newest_first_without_a_word_match_and_bounde
     let p = engine.create_project("one", "").unwrap();
     let s = chat(&engine, &p.id);
     assert_eq!(
-        memory::keep_person_said(&engine.store, &p.id, &s, "My manager is Rosa Vidal.").unwrap(),
-        1
+        memory::keep_person_said(&engine.store, &p.id, &s, "My manager is Rosa Vidal.", true)
+            .unwrap(),
+        (1, 0)
     );
     assert_eq!(
-        memory::keep_person_said(&engine.store, &p.id, &s, "My manager is Rosa Vidal.").unwrap(),
-        0,
+        memory::keep_person_said(&engine.store, &p.id, &s, "My manager is Rosa Vidal.", true)
+            .unwrap(),
+        (0, 0),
         "the same sentence once"
     );
     let section = memory::recall(&engine.store, &p.id, "write the weekly note", 6000)
@@ -486,7 +488,8 @@ fn what_the_person_said_is_recalled_newest_first_without_a_word_match_and_bounde
             &engine.store,
             &p.id,
             &s,
-            &format!("I prefer color number {n}."),
+            &format!("Always water plant number {n} first."),
+            true,
         )
         .unwrap();
     }
@@ -502,7 +505,10 @@ fn what_the_person_said_is_recalled_newest_first_without_a_word_match_and_bounde
         .unwrap()
         .unwrap();
     assert_eq!(section.matches("(said ").count(), memory::SAID_LOADED);
-    assert!(section.contains("number 39"), "newest first: {section}");
+    assert!(
+        section.contains("plant number 39"),
+        "newest first: {section}"
+    );
     assert!(!section.contains("Rosa"), "the oldest are not loaded");
     assert!(estimate_tokens(&section) <= 1000);
 }
@@ -519,7 +525,74 @@ fn pasted_links_code_quotes_and_keys_are_not_kept_as_the_persons_words() {
         assert!(memory::lasting_sentences(text).is_empty(), "{text}");
     }
     assert_eq!(
-        memory::lasting_sentences("Please pin this; I prefer the board view.").len(),
+        memory::lasting_sentences("Please keep this short; I prefer the board view.").len(),
         1
+    );
+    for text in [
+        "My PIN is 4821 for the front door.",
+        "My card number is 4111 1111 1111 1111 for travel.",
+        "My passport number is in the drawer, remember that.",
+        "Remember my recovery phrase for the wallet.",
+        "My OTP always arrives by text message.",
+        "My passwd never changes on that machine.",
+        "My phone number is 612-345-678 for calls.",
+    ] {
+        assert!(memory::lasting_sentences(text).is_empty(), "{text}");
+    }
+    let lines = (0..14)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        memory::lasting_sentences(&format!("{lines}\nI prefer tea in the morning.")).is_empty()
+    );
+    assert!(memory::lasting_sentences("```\nI prefer tabs to spaces here.\n```").is_empty());
+}
+
+#[test]
+fn a_newer_sentence_on_the_same_subject_replaces_the_older_and_forget_removes_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open_with(dir.path(), Registry::new()).unwrap();
+    let p = engine.create_project("one", "").unwrap();
+    let s = chat(&engine, &p.id);
+    let said = |engine: &Engine| -> Vec<String> {
+        engine
+            .store
+            .project_memories(&p.id)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.topic.starts_with(memory::PERSON_SAID) && m.state == MemoryState::Active)
+            .map(|m| m.body)
+            .collect()
+    };
+    let keep = |text: &str| memory::keep_person_said(&engine.store, &p.id, &s, text, true).unwrap();
+    keep("My manager is Rosa Vidal.");
+    keep("I prefer reports in Spanish, thanks.");
+    assert_eq!(keep("Now my manager is Ana Ruiz."), (1, 0));
+    assert_eq!(
+        said(&engine),
+        vec![
+            "I prefer reports in Spanish, thanks.",
+            "Now my manager is Ana Ruiz."
+        ]
+    );
+    assert_eq!(keep("Forget that."), (0, 1), "the latest");
+    assert_eq!(said(&engine), vec!["I prefer reports in Spanish, thanks."]);
+    assert_eq!(keep("Please forget the reports thing."), (0, 1));
+    assert!(said(&engine).is_empty());
+    assert_eq!(
+        keep("I always forget my umbrella at work."),
+        (1, 0),
+        "a fact, not a request"
+    );
+    assert_eq!(
+        keep("Now my manager is Ana Ruiz."),
+        (1, 0),
+        "said again, kept again"
+    );
+    assert_eq!(
+        memory::keep_person_said(&engine.store, &p.id, &s, "My boss is Ana.", false).unwrap(),
+        (0, 0),
+        "kept another way this turn"
     );
 }

@@ -275,7 +275,7 @@ pub fn teamwork() -> AgentChatSpec {
                 .role("the person's assistant; colleagues do the lookups")
                 .tools(["agents.*", "board.*"]),
             AgentSpec::new("researcher")
-                .role("looks up customers and their orders")
+                .role("looks up records and their totals")
                 .tools(["crm.*", "calc.*"]),
             AgentSpec::new("forecaster")
                 .role("looks up the weather")

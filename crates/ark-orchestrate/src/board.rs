@@ -163,7 +163,7 @@ pub struct WorkItem {
     pub updated_ms: u64,
     #[serde(default)]
     pub done_ms: Option<u64>,
-    /// Made from a hand-off's brief alone (ADR 0133), not by the person or a planner.
+    /// Made from a hand-off's brief alone (ADR 0134), not by the person or a planner.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub handed: bool,
 }

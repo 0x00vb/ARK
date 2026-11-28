@@ -1,4 +1,4 @@
-# 0134. The person is told once when a request ends
+# 0135. The person is told once when a request ends
 
 Status: Accepted. Date: 2026-11-28. Builds on 0047 (notifications), 0118, 0126.
 
@@ -21,12 +21,17 @@ it. `ark-bench` `teamwork`: 0 notices, simulated and live Haiku (3 of 3).
 
 ## Consequences
 
-- The attention list reads open tasks as well as recent finished ones, to know whether a
-  colleague is still working.
+- The attention list also reads open tasks an agent started and open continuations (not
+  every open task), to know whether work is still going.
+- A turn that a continuation carries on is never the end, so a turn that delegated and also
+  started colleagues is told once, on the continuation.
 - A request with no colleagues sends no notice; a failed one still does (`Failed`, as before).
 
 ## Check
 
 `crates/ark-orchestrate/tests/teamwork.rs`
-`a_request_that_went_to_colleagues_ends_once_on_its_last_answer`. `ark-bench` `teamwork`,
+`a_request_that_went_to_colleagues_ends_once_on_its_last_answer`;
+`crates/ark-interact/tests/request_end.rs`: one item for a started batch, one for a turn that
+delegated and waited, the same item id after a restart with no window (marked notified once).
+`ark-bench` `teamwork`,
 score `notices` (counts the real `attention::list`).

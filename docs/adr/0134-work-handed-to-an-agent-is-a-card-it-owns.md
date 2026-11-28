@@ -1,4 +1,4 @@
-# 0133. Work handed to an agent is a card it owns
+# 0134. Work handed to an agent is a card it owns
 
 Status: Accepted. Date: 2026-11-28. Amends 0083 (a board per goal opens beside the chat).
 
@@ -15,7 +15,8 @@ model passed an `item`. `ark-bench` `teamwork`: 0 of 2 parts carded, simulated a
 |---|---|
 | When | A task created from `agents.start`, `agents.delegate` (origin an agent) or `work.later`, with no `item` |
 | Board | The board whose goal is the first line of the request the work serves (its conversation root), cut near 60 characters. The same goal is the same board (0083). It keeps no chat, so no pane opens beside a chat (the page is another lane's decision) |
-| Card | Title: the first line of the brief. Owner: the agent doing it. State: doing. The task is linked (`TaskRecord.item`), so 0023's rules move it: done when the task is done, blocked when it fails, back to todo when stopped |
+| Card | Title: the first line of the brief, scrubbed. Owner: the agent doing it. State: doing. The task is linked (`TaskRecord.item`), so 0023's rules move it: done when the task is done, blocked when it fails. A stopped hand-off's card goes to done (nothing will pick it up again); a planned item still goes back to todo |
+| Approvals | Unchanged: the card does not change the task's origin, so work through a group or to an agent that acts alone asks as 0117 and 0128 say (`groups.rs` asserts the card on such a hand-off) |
 | Brief | A card made here (`WorkItem.handed`) with no note and no earlier steps is not repeated in the worker's brief |
 | Unchanged | A hand-off that names an `item` links it as before. Scheduled, automation and person turns make no card |
 

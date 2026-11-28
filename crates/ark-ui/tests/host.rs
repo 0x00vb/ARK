@@ -423,6 +423,64 @@ async fn denial_cancel_and_late_steering() {
     assert!(!host.is_running());
 }
 
+/// One send for every client (ADR 0143): a message sent while a turn runs waits in the chat's
+/// queue and runs as the next turn, in order. Before, `send` and `chat_send` refused it.
+#[tokio::test]
+async fn a_message_sent_while_a_turn_runs_is_the_next_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(dir.path(), "notes.save", Arc::new(AtomicUsize::new(0))).await;
+    manual(&host).await;
+    let mut rx = host.subscribe();
+    host.call("send", json!({ "text": "save it" }))
+        .await
+        .unwrap();
+    let ask = next(&mut rx, "approval").await;
+    let session = host.call("summary", json!({})).await.unwrap()["session"]["id"].clone();
+    assert_eq!(
+        host.call("send", json!({ "text": "then this" }))
+            .await
+            .unwrap(),
+        json!({ "queued": true })
+    );
+    assert_eq!(
+        host.call(
+            "chat_send",
+            json!({ "session": session, "text": "and this" })
+        )
+        .await
+        .unwrap(),
+        json!({ "queued": true })
+    );
+    assert!(
+        host.call("chat_send", json!({ "text": "no chat named" }))
+            .await
+            .is_err(),
+        "chat_send names its chat"
+    );
+    host.call("approve", json!({ "id": ask["id"], "decision": "deny" }))
+        .await
+        .unwrap();
+    let mut started = Vec::new();
+    let mut finished = 0;
+    while finished < 3 {
+        let v = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("the queued turns run")
+            .unwrap();
+        match v["kind"].as_str() {
+            Some("turn_started") => started.push(v["input"].as_str().unwrap().to_string()),
+            Some("turn_finished") => finished += 1,
+            Some("approval") => {
+                host.call("approve", json!({ "id": v["id"], "decision": "deny" }))
+                    .await
+                    .unwrap();
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(started, vec!["then this", "and this"]);
+}
+
 #[tokio::test]
 async fn a_tool_that_panics_fails_its_call_and_the_turn_goes_on() {
     let dir = tempfile::tempdir().unwrap();
@@ -2636,7 +2694,11 @@ async fn overlapping_stops_and_new_turn_wait_for_a_held_commit() {
         ))
         .await
     );
-    assert!(host.call("send", json!({"text":"new turn"})).await.is_err());
+    // A message sent while the turn stops waits for it (ADR 0143), and so for its commit.
+    assert_eq!(
+        host.call("send", json!({"text":"new turn"})).await.unwrap(),
+        json!({ "queued": true })
+    );
     release.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), first)
         .await
@@ -2647,6 +2709,7 @@ async fn overlapping_stops_and_new_turn_wait_for_a_held_commit() {
         .unwrap()
         .unwrap();
     assert_eq!(next(&mut events, "turn_finished").await["cancelled"], true);
+    assert_eq!(next(&mut events, "turn_started").await["input"], "new turn");
 }
 
 struct FallibleLifecycle {

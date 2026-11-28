@@ -187,4 +187,5 @@ Local integration decisions:
 - [0139-a-runtime-shows-the-agents-of-the-computers-that-joined-it](0139-a-runtime-shows-the-agents-of-the-computers-that-joined-it.md)
 - [0140-an-agent-hands-work-to-an-agent-on-another-computer](0140-an-agent-hands-work-to-an-agent-on-another-computer.md)
 - [0142-the-runtime-owns-the-model-it-starts-on](0142-the-runtime-owns-the-model-it-starts-on.md)
+- [0143-one-send-names-the-chat-and-never-drops-a-message](0143-one-send-names-the-chat-and-never-drops-a-message.md)
 - [0145-a-face-has-eyes-that-move](0145-a-face-has-eyes-that-move.md)

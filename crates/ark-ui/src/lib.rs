@@ -406,6 +406,13 @@ impl ArkUi {
         if self.pick_default_model {
             tokio::spawn(host.clone().settle_default_model());
         }
+        // Messages that waited for a turn when the last process stopped (ADR 0143).
+        let resumed = host.clone();
+        tokio::spawn(async move {
+            if let Err(error) = resumed.resume_chat_queues().await {
+                tracing::warn!(%error, "could not resume queued messages");
+            }
+        });
         Ok((host, assets))
     }
 

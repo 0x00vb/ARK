@@ -77,6 +77,7 @@ mod groups;
 mod held;
 mod hub;
 pub(crate) mod placed;
+mod send;
 
 const DICTATION_CHUNK: usize = 256 * 1024;
 const DICTATION_MAX: usize = 8 * 60 * 16_000 * 2;
@@ -2032,12 +2033,18 @@ impl Host {
             }
         }
 
+        if record["effect"]["queued"].as_bool() == Some(true) {
+            return Ok(("completed", "Queued"));
+        }
         let _quiet = self.switching.lock().await;
         let Ok(conv) = self.chat_conv(&request.target, "", true).await else {
             return Ok(("no_longer_applicable", "Nothing changed"));
         };
+        // A running turn takes it next (ADR 0143); it was answered "accepted" and dropped.
         if conv.is_running() {
-            return Ok(("accepted", "Accepted"));
+            return self
+                .client_queue_send(record_id, device, conv, body, record)
+                .await;
         }
         if !conv.ix.lock().await.selected_model_ready() {
             return Err(ClientMutationError::ModelUnavailable);
@@ -2060,8 +2067,21 @@ impl Host {
                 .put_record("client_mutation", record_id, device, record)
                 .map_err(|error| ClientMutationError::Store(error.into()))?;
         }
-        if self.start_turn_on(conv, body.to_string(), true).is_err() {
-            return Ok(("no_longer_applicable", "Nothing changed"));
+        let message = send::Message {
+            text: body.to_string(),
+            ask: true,
+            model: String::new(),
+            mode: None,
+            images: Value::Null,
+        };
+        match self.send_message(conv.clone(), message).await {
+            Ok(send::Sent::Started) => {}
+            Ok(send::Sent::Queued) => {
+                return self
+                    .client_queue_send(record_id, device, conv, body, record)
+                    .await
+            }
+            Err(_) => return Ok(("no_longer_applicable", "Nothing changed")),
         }
         for _ in 0..100 {
             let turns = self
@@ -2077,6 +2097,38 @@ impl Host {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         Ok(("accepted", "Accepted"))
+    }
+
+    /// The phone's message waits for the chat's running turn: kept in the chat's queue once,
+    /// and the receipt says so, so a retry does not queue it again.
+    async fn client_queue_send(
+        self: &Arc<Self>,
+        record_id: &str,
+        device: &str,
+        conv: Arc<Conv>,
+        body: &str,
+        record: &mut Value,
+    ) -> Result<(&'static str, &'static str), ClientMutationError> {
+        if record["effect"]["queued"].as_bool() != Some(true) {
+            let message = send::Message {
+                text: body.to_string(),
+                ask: true,
+                model: String::new(),
+                mode: None,
+                images: Value::Null,
+            };
+            match self.send_message(conv, message).await {
+                Ok(send::Sent::Queued) => {}
+                Ok(send::Sent::Started) => return Ok(("completed", "Sent")),
+                Err(_) => return Ok(("no_longer_applicable", "Nothing changed")),
+            }
+            record["effect"] = json!({ "queued": true });
+            self.engine
+                .store
+                .put_record("client_mutation", record_id, device, record)
+                .map_err(|error| ClientMutationError::Store(error.into()))?;
+        }
+        Ok(("completed", "Queued"))
     }
 
     pub(crate) async fn resume_client_mutations(self: &Arc<Self>) -> anyhow::Result<()> {
@@ -4947,30 +4999,22 @@ impl Host {
             "summary" => Ok(self.summary()),
             // `ask: false`: nobody can answer this turn's questions (a one-shot client), so its
             // state-changing actions are refused, not asked.
-            "send" => {
-                let text = s("text");
-                if text.trim().is_empty() {
-                    anyhow::bail!("nothing to send");
-                }
-                let ask = params.get("ask").and_then(|v| v.as_bool()).unwrap_or(true);
+            // One send for every client (ADR 0143). `session` names the chat (`chat_send` is the
+            // same with `session` required); without it, the window's chat. A turn running there
+            // takes the message next, never drops it.
+            "send" | "chat_send" => {
+                let session = s("session");
                 let _quiet = self.switching.lock().await;
-                if params.get("execution_mode").is_some() {
-                    let expected: ark_interact::ark_sdk::prelude::ark_core::ExecutionMode =
-                        serde_json::from_value(params["execution_mode"].clone())?;
-                    let revision = params["execution_mode_revision"].as_u64().unwrap_or(0);
-                    let conv = self.cur();
-                    let ix = conv.ix.lock().await;
-                    let summary = ix.summary();
-                    anyhow::ensure!(
-                        summary.execution_mode == expected
-                            && summary.execution_mode_revision == revision,
-                        "the execution mode changed; review it and send again"
-                    );
-                }
-                let conv = self.cur();
-                let attachments = self.attachments(&conv, &params).await?;
-                self.start_turn_with(conv, text, ask, attachments)?;
-                Ok(json!({ "started": true }))
+                let conv = if session.is_empty() {
+                    anyhow::ensure!(method == "send", "which chat?");
+                    self.cur()
+                } else {
+                    self.chat_conv(&session, &s("model"), true).await?
+                };
+                let sent = self
+                    .send_message(conv, send::Message::from_params(&params)?)
+                    .await?;
+                Ok(sent.answer())
             }
             // `session` names a chat working in the background; default the current one.
             "steer" => {
@@ -6380,36 +6424,6 @@ impl Host {
                     "summary": self.summary_of(&conv),
                 }))
             }
-            "chat_send" => {
-                let text = s("text");
-                anyhow::ensure!(!text.trim().is_empty(), "nothing to send");
-                let ask = params["ask"].as_bool().unwrap_or(true);
-                let _quiet = self.switching.lock().await;
-                let conv = self.chat_conv(&session, &s("model"), true).await?;
-                // The chat's model, also on a conversation that was open already (the person may have
-                // changed it in this computer's own window).
-                let model = s("model");
-                if !model.is_empty() && !conv.is_running() {
-                    let mut ix = conv.ix.lock().await;
-                    ix.switch_model(&model)?;
-                    conv.note(&ix);
-                }
-                if params.get("execution_mode").is_some() {
-                    let expected: ark_interact::ark_sdk::prelude::ark_core::ExecutionMode =
-                        serde_json::from_value(params["execution_mode"].clone())?;
-                    let revision = params["execution_mode_revision"].as_u64().unwrap_or(0);
-                    let ix = conv.ix.lock().await;
-                    let summary = ix.summary();
-                    anyhow::ensure!(
-                        summary.execution_mode == expected
-                            && summary.execution_mode_revision == revision,
-                        "the execution mode changed; review it and send again"
-                    );
-                }
-                let attachments = self.attachments(&conv, params).await?;
-                self.start_turn_with(conv, text, ask, attachments)?;
-                Ok(json!({ "started": true }))
-            }
             "chat_steer" | "chat_cancel" => {
                 let conv = self
                     .conv_of(&session)
@@ -6803,6 +6817,7 @@ impl Host {
                 host.turn_crashed(&conv, &ctl, &finished, &e.to_string())
                     .await;
             }
+            host.start_queued(&conv.session()).await;
         });
         Ok(())
     }

@@ -1089,7 +1089,10 @@ async fn native_client_bootstraps_pairs_and_reads_typed_snapshots() {
     )
     .await;
     assert!(accepted.starts_with("HTTP/1.1 200"), "{accepted}");
-    assert!(accepted.contains(r#""status":"accepted""#), "{accepted}");
+    // A send while a turn runs waits in the chat's queue and runs next (ADR 0143). It was
+    // answered "accepted" and dropped.
+    assert!(accepted.contains(r#""status":"completed""#), "{accepted}");
+    assert!(accepted.contains("Queued"), "{accepted}");
 
     let retried_while_running = raw(
         served.port,
@@ -1118,9 +1121,10 @@ async fn native_client_bootstraps_pairs_and_reads_typed_snapshots() {
         "{:x}",
         Sha256::digest(serde_json::to_vec(&gap_input).unwrap())
     );
+    // Counter 3 completed (queued), so 4 is next: 5 skips one.
     let gap = json!({
         "epoch": mutation_epoch,
-        "counter": "4",
+        "counter": "5",
         "operation": "chat.send",
         "target": created["id"],
         "inputDigest": gap_digest,
@@ -1136,39 +1140,39 @@ async fn native_client_bootstraps_pairs_and_reads_typed_snapshots() {
     assert!(gap.contains("counter_gap"), "{gap}");
     release_followup.send(true).unwrap();
 
-    let mut pending_receipt = Value::Null;
-    for _ in 0..40 {
-        let response = raw(
-            served.port,
-            post("/client/v1/mutations", address, None, &auth, &pending),
-        )
-        .await;
-        pending_receipt = serde_json::from_str(response.split("\r\n\r\n").nth(1).unwrap()).unwrap();
-        if pending_receipt["status"] == "completed" {
+    let store = ark_store::Store::open(dir.path()).unwrap();
+    let followed = || {
+        store
+            .list_session_turns(created["id"].as_str().unwrap(), None)
+            .unwrap()
+            .iter()
+            .filter(|turn| turn["input"] == "Follow up once.")
+            .count()
+    };
+    for _ in 0..100 {
+        if followed() == 1 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
+    assert_eq!(followed(), 1, "the queued message ran as the next turn");
+    let response = raw(
+        served.port,
+        post("/client/v1/mutations", address, None, &auth, &pending),
+    )
+    .await;
+    let pending_receipt: Value =
+        serde_json::from_str(response.split("\r\n\r\n").nth(1).unwrap()).unwrap();
     assert_eq!(pending_receipt["status"], "completed");
+    assert_eq!(followed(), 1, "a retry does not queue it again");
 
     let device = format!("{:x}", Sha256::digest(credential.as_bytes()));
     let record_id = format!("{device}:{mutation_epoch}:3");
-    let store = ark_store::Store::open(dir.path()).unwrap();
-    let turns = store
-        .list_session_turns(created["id"].as_str().unwrap(), None)
-        .unwrap();
-    assert_eq!(
-        turns
-            .iter()
-            .filter(|turn| turn["input"] == "Follow up once.")
-            .count(),
-        1
-    );
     let mut interrupted = store
         .get_record("client_mutation", &record_id)
         .unwrap()
         .unwrap();
-    assert!(interrupted["effect"]["turnIndex"].is_number());
+    assert_eq!(interrupted["effect"]["queued"], true);
     interrupted["receipt"]["status"] = json!("accepted");
     interrupted["receipt"]["display"] = json!("Accepted");
     store

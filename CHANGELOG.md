@@ -25,6 +25,7 @@ Agents work together on the board, tell the person once, and keep what the perso
 
 ### Fixed
 
+- A message sent to a chat while its turn runs is no longer lost or refused. `send`, `chat_send` and the phone's `chat.send` are one operation (`Host::send_message`): the message waits in the chat's queue, kept in the store, and runs as the next turn, in order, also after a restart. `send` and `chat_send` answer `{queued: true}`; the phone's receipt is `completed` "Queued" instead of `accepted` with nothing kept (ADR 0143).
 - A runtime with no model chosen no longer starts on Ollama's `qwen3:4b-instruct`, which may not be there. It starts on the model the person picked last (kept in the store, so every client and a restart see it), else, with `ArkUi::pick_default_model(true)`, on the first model a connected provider can run (subscription, local, API key; never an app's endpoint or a second account), else on no model: clients ask for one and a turn says "Choose a model." (ADR 0142).
 - Sidebar tiles in one row share one height: a tile whose name takes two lines no longer stands taller than its neighbour.
 - A message the agent never answered (its turn failed or was stopped) is carried to the next turn whole, up to 4000 characters. It was cut to 300, so an agent told "take the role from my message above" saw a fragment.
@@ -35,6 +36,7 @@ Agents work together on the board, tell the person once, and keep what the perso
 
 ### Breaking
 
+- `send` and `chat_send` are one method. `send` takes an optional `session`; `chat_send` is an alias that requires it. While a turn runs, both answer `{queued: true}` instead of failing with "the agent is already working"; a client that queued on its own may send as soon as the person does. Pictures are still refused while a turn runs.
 - With no `ARK_PROVIDER`, `ark_model::from_env()`, `from_env_arc()` and `ModelRouter::from_env()` return `ark_model::NoModel` instead of Ollama with `qwen3:4b-instruct`. Set `ARK_PROVIDER=ollama` (and `ARK_MODEL`) to keep Ollama. A tier's `ARK_MODEL_FAST` or `ARK_MODEL_STRONG` alone, or a bare model in `model_spec`, no longer means Ollama: name the provider. `ProviderError` has a new variant `NoModel`; `Provider::chosen()` and `ModelRouter::chosen()` are new.
 - `ark_bench::Verdict` has a new field `scores` (struct literals add it; `Verdict::pass`/`fail` set it).
 

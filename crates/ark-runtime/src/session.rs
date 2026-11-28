@@ -1169,7 +1169,14 @@ impl Session {
             let _ = writeln!(s, "Most recent exchanges:");
             let newest = self.recent.len().saturating_sub(1);
             for (i, t) in self.recent.iter().enumerate() {
-                let _ = writeln!(s, "  [user] {}", clip(&t.user_text(), p.input_chars));
+                // What got no answer is what the person's next message is about: it is
+                // carried whole, not as the one-line summary an answered message gets.
+                if t.cancelled || t.incomplete {
+                    let whole = clip_block(&t.user_text(), p.newest_answer_chars);
+                    write_block(&mut s, "[user]", &whole);
+                } else {
+                    let _ = writeln!(s, "  [user] {}", clip(&t.user_text(), p.input_chars));
+                }
                 let reply = if t.cancelled {
                     "(cancelled before answering)".to_string()
                 } else if t.incomplete {
@@ -2340,6 +2347,28 @@ mod tests {
         // Its answer stays an answer for the person.
         let t = Session::read_turns(&engine, s.id(), None).unwrap();
         assert!(!t[0].incomplete && t[0].ran_out);
+    }
+
+    #[test]
+    fn a_message_that_got_no_answer_is_carried_whole() {
+        let (_d, engine, mut s) = chat();
+        let long = format!(
+            "You are the CFO. {} Set up the Monday check.",
+            "Rule. ".repeat(180)
+        );
+        assert!(long.chars().count() > 1_000);
+        s.begin_turn(&engine, &long).unwrap();
+        s.fail_turn(&engine, &long, "provider: http: error sending request")
+            .unwrap();
+        let digest = s.conversation_digest().expect("a failed turn is carried");
+        assert!(digest.contains("Set up the Monday check."), "{digest}");
+        assert!(digest.contains("(did not finish"), "{digest}");
+        // An answered message stays a one-line summary.
+        let (_d, engine, mut s) = chat();
+        s.begin_turn(&engine, &long).unwrap();
+        s.record_turn(&engine, &long, &outcome("Done.")).unwrap();
+        let digest = s.conversation_digest().unwrap();
+        assert!(!digest.contains("Set up the Monday check."), "{digest}");
     }
 
     #[test]

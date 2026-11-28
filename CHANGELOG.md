@@ -12,6 +12,7 @@
 ### Fixed
 
 - Sidebar tiles in one row share one height: a tile whose name takes two lines no longer stands taller than its neighbour.
+- A message the agent never answered (its turn failed or was stopped) is carried to the next turn whole, up to 4000 characters. It was cut to 300, so an agent told "take the role from my message above" saw a fragment.
 
 ## [0.56.1] - 2026-11-28
 

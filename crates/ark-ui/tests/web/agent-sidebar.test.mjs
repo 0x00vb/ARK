@@ -33,7 +33,7 @@ export function agentRows(count, { projects = ["a", "b", "c", "d", "e", "f"], tw
   return rows;
 }
 
-async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference" } = {}) {
+async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {} } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: coarse, reducedMotion });
   if (pins || hidden) await context.addInitScript(([pins, hidden]) => {
     if (pins) localStorage.setItem("ark-pins:fixture", JSON.stringify(pins));
@@ -103,7 +103,16 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     dictation_status: () => ({ status: "unavailable" }),
     resource,
     open_project: (params) => { switchTo(params.id, generalChats.find((chat) => chat.project === params.id)?.id || `empty-${params.id}`); return null; },
-    open_session: (params) => { switchTo(generalChats.find((chat) => chat.id === params.id)?.project || summary.project.id, params.id); return null; },
+    open_session: (params) => {
+      // A chat held for another computer (ADR 0114, 0139): its summary names that runtime.
+      if (held[params.id]) {
+        summary.session = { id: params.id, title: "", turns: 1 };
+        summary.location = { runtime: held[params.id].runtime, project: held[params.id].project, session: params.id };
+        setTimeout(() => void emit({ kind: "summary", summary: structuredClone(summary) }), 30);
+        return null;
+      }
+      switchTo(generalChats.find((chat) => chat.id === params.id)?.project || summary.project.id, params.id); return null;
+    },
     new_session: (params) => { switchTo(params?.project || summary.project.id, `new-${calls.filter((c) => c.method === "new_session").length}`); return null; },
     rename_session: () => null,
   };
@@ -137,8 +146,9 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     if (agentView) await page.evaluate(() => {
       window.opened = [];
       window.ark.agentIdentity((name) => ["white", "blue", "pearl", "ink"][name.length % 4]);
-      window.ark.view({ id: "agent-chat", title: "Chat", agentConversation: true, resourceScoped: true, render(el, params) {
+      window.ark.view({ id: "agent-chat", title: "Chat", agentConversation: true, resourceScoped: true, render(el, params, scoped) {
         let current = params;
+        window.openedAt = scoped?.location;
         const draw = () => { el.textContent = `Chat with ${current.name} ${current.conversation || "first"}`; window.opened.push({ ...current }); };
         draw();
         return {
@@ -862,3 +872,16 @@ test("when the last agent goes, its chat gives way to the New agent start", () =
   await page.locator("#no-agents button").waitFor({ state: "visible" });
   await page.locator("#stage").waitFor({ state: "hidden" });
 }, { agents: lastAgent }));
+
+// A placed or mirrored agent (ADR 0114, 0139) has its chat on another computer: its view opens
+// there, once the window has moved to that chat. It opened on this runtime's project before
+// ("No such agent").
+test("an agent whose chat is on another computer opens there", () => fixture(async (page) => {
+  await page.locator('#agents .agent-btn[data-name="scout"]').first().click();
+  await page.waitForFunction(() => window.openedAt);
+  assert.deepEqual(await page.evaluate(() => window.openedAt), { runtime: "laptop", project: "remote-p", session: "held-1" });
+  assert.equal(await page.evaluate(() => window.opened.at(-1).name), "Scout");
+}, {
+  agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: true, session: "held-1" }],
+  held: { "held-1": { runtime: "laptop", project: "remote-p" } },
+}));

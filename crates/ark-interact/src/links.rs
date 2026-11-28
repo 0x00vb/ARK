@@ -95,6 +95,8 @@ struct Followed {
 pub struct Links {
     followed: Mutex<HashMap<String, Arc<Followed>>>,
     changed: broadcast::Sender<()>,
+    /// A linked runtime's chats changed: `(link name, {kind: "sessions", session})`.
+    news: broadcast::Sender<(String, Value)>,
 }
 
 impl Default for Links {
@@ -102,6 +104,7 @@ impl Default for Links {
         Links {
             followed: Mutex::new(HashMap::new()),
             changed: broadcast::channel(16).0,
+            news: broadcast::channel(256).0,
         }
     }
 }
@@ -182,7 +185,7 @@ impl Links {
                 items: Mutex::new(Vec::new()),
                 task: Mutex::new(None),
             });
-            let task = tokio::spawn(follow(f.clone(), self.changed.clone()));
+            let task = tokio::spawn(follow(f.clone(), self.changed.clone(), self.news.clone()));
             *f.task.lock().unwrap() = Some(task);
             followed.insert(l.name.clone(), f);
         }
@@ -217,6 +220,12 @@ impl Links {
     }
 
     /// Something changed on a link (its list, its state).
+    /// A linked runtime's chat changed (its own `sessions` events, not ones it relays): the
+    /// link's name and `{kind: "sessions", session}` with the chat's id there.
+    pub fn subscribe_news(&self) -> broadcast::Receiver<(String, Value)> {
+        self.news.subscribe()
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<()> {
         self.changed.subscribe()
     }
@@ -458,7 +467,11 @@ fn classify(e: &anyhow::Error) -> State {
 
 /// Keep `f`'s list: read it, then read it again on each of its `attention` events; when the
 /// stream goes, back off and start over.
-async fn follow(f: Arc<Followed>, changed: broadcast::Sender<()>) {
+async fn follow(
+    f: Arc<Followed>,
+    changed: broadcast::Sender<()>,
+    news: broadcast::Sender<(String, Value)>,
+) {
     let set = |state: State| {
         let before = std::mem::replace(&mut *f.state.lock().unwrap(), state);
         if before != state {
@@ -532,6 +545,13 @@ async fn follow(f: Arc<Followed>, changed: broadcast::Sender<()>) {
                     if let Err(e) = read().await {
                         break Some(e);
                     }
+                }
+                Ok(Some(ev)) if ev["kind"] == "sessions" && ev["linked"] != true => {
+                    heard = true;
+                    let _ = news.send((
+                        f.link.name.clone(),
+                        json!({ "kind": "sessions", "session": ev["session"] }),
+                    ));
                 }
                 Ok(Some(_)) => heard = true,
                 // The stream ended, or went silent: start over.

@@ -20,7 +20,8 @@ runtime that moved them, and the phone never listed them.
 | Page | `agents {all}` rows of placed agents carry `online` (the link answers) and `mirror`. The sidebar dims an agent whose computer does not answer (face 0.5, name in `--text-3`, 200 ms), with "`<computer>` is not answering" in its label. A question from such a computer keeps its mark; answering fails in words, as for any link that went down |
 | Phone (amends 0111) | `GET /client/v1/agents` lists placed and mirrored agents with `place` and `online` (extra fields). For a mirror, its conversations and one chat are the computer's own `client/v1` answers, read with the link's token through `Links::client_read`, which lets through only `/client/v1/agents/{p}/{n}/conversations` and `/client/v1/chats/{id}`. `agent:<project>:<name>` names its own chat by either project. A computer that does not answer: 503 `computer_unavailable` |
 | Phone writes | `chat.send` and `agent.conversation.start` for a mirror run as resource operations on the anchor (`SubmitTask` with a request id made from the mutation's id, `AgentConversationStart`), so the receipt stays here and a retried send runs nothing twice. A conversation start has no request id there: a runtime that stops between the start and its receipt may leave one empty conversation. A computer that does not answer: `no_longer_applicable`, "Its computer is not answering" |
-| Not done | Phone events for a mirror's chats (the phone reads again when it opens a chat); a mirror's non-default conversations in `/client/v1/chats`; iOS dimming |
+| Phone events | Done 2026-11-28: `Links` passes on each joined computer's `sessions` events; the runtime emits them numbered, with an agent's own chat named by its mirror's project, so `client/v1/events` names the phone's chat id. Questions and results already reached the phone through the linked attention list |
+| Not done | A mirror's non-default conversations in `/client/v1/chats`; iOS dimming |
 
 ## Rejected
 

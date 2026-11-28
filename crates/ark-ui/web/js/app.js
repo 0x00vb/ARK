@@ -164,8 +164,12 @@ const api = {
     if (!view) return fallback ? this.openSession(fallback) : false;
     const params = { name, ...(project ? { project } : {}), ...(conversation ? { conversation } : {}) };
     if (session) {
-      // An agent on another computer: its chat there puts the window at its project.
+      // An agent on another computer: its chat there puts the window at its project. The view
+      // opens once the window is on that chat; its summary comes over the event stream, after
+      // the call returns.
       try { await openChatTab(session); } catch (error) { toast(error.message); return false; }
+      await this.shown(session);
+      if (state.sessionId !== session) { toast("That chat did not open. Try again."); return false; }
       await showView(view.id, params);
       return true;
     }

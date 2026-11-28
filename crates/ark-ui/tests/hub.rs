@@ -466,6 +466,80 @@ async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
     );
 }
 
+/// A phone following an agent on a joined computer hears when its chat changes, as for a local
+/// agent (ADR 0139): a numbered event that names the phone's id for that chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_hears_when_a_joined_computers_agent_works() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let hub = hub(a.path()).await;
+    let laptop = computer(b.path()).await;
+    project_call(
+        &laptop,
+        "spawn_agent",
+        json!({ "spec": { "name": "scout", "title": "Scout" } }),
+    )
+    .await;
+    let code = invite(&hub).await;
+    ark_ui::dial::join(b.path(), &hub.url, &code, "macbook")
+        .await
+        .unwrap();
+    let links = hub.host.links();
+    assert!(
+        until(30, async || links.state("macbook")
+            == Some(ark_interact::links::State::Ok))
+        .await
+    );
+    let phone = Tokens::in_store(a.path())
+        .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
+        .unwrap()
+        .token;
+    let http = reqwest::Client::new();
+    let agents: Value = http
+        .get(format!("{}/client/v1/agents", hub.url))
+        .bearer_auth(&phone)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let row = agents["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "scout")
+        .cloned()
+        .expect("the phone lists the computer's agent");
+    let id = format!("agent:{}:scout", row["project"].as_str().unwrap());
+    let mut events = http
+        .get(format!("{}/client/v1/events", hub.url))
+        .bearer_auth(&phone)
+        .send()
+        .await
+        .unwrap();
+    // The agent works on its own computer, not through the hub.
+    project_call(
+        &laptop,
+        "submit_task",
+        json!({ "agent": "scout", "task": { "objective": "Look at the logs." } }),
+    )
+    .await;
+    let want = format!("\"chat:{id}\"");
+    let mut seen = String::new();
+    let heard = tokio::time::timeout(Duration::from_secs(30), async {
+        while let Ok(Some(chunk)) = events.chunk().await {
+            seen.push_str(&String::from_utf8_lossy(&chunk));
+            if seen.contains(&want) {
+                return true;
+            }
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+    assert!(heard, "no event for {id}: {seen}");
+}
+
 /// "zzhand" starts `builder` (on another computer); a brief from another computer answers
 /// "Built."; the continuation answers "All done."; else "ok".
 fn team_app(dir: &Path) -> App {

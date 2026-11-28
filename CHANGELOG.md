@@ -26,6 +26,8 @@ Agents work together on the board, tell the person once, and keep what the perso
 
 ### Fixed
 
+- The page opens an agent whose chat is on another computer (placed, ADR 0114, or on a computer that joined, ADR 0139) on that computer's chat. It opened on this runtime's own project and said there was no such agent: the view drew before the window had moved to the chat.
+- A phone following an agent on a computer that joined this runtime hears when that agent's chat changes, as for an agent here: the runtime passes on the computer's chat changes as numbered events under the phone's id for the chat (ADR 0139).
 - A click on a model in the page's model menu applies it with its default level; the level is an optional second step behind the row's chevron. Before, a model with levels applied only after a level was picked (ADR 0144).
 - A message sent to a chat while its turn runs is no longer lost or refused. `send`, `chat_send` and the phone's `chat.send` are one operation (`Host::send_message`): the message waits in the chat's queue, kept in the store, and runs as the next turn, in order, also after a restart. `send` and `chat_send` answer `{queued: true}`; the phone's receipt is `completed` "Queued" instead of `accepted` with nothing kept (ADR 0143).
 - A runtime with no model chosen no longer starts on Ollama's `qwen3:4b-instruct`, which may not be there. It starts on the model the person picked last (kept in the store, so every client and a restart see it), else, with `ArkUi::pick_default_model(true)`, on the first model a connected provider can run (subscription, local, API key; never an app's endpoint or a second account), else on no model: clients ask for one and a turn says "Choose a model." (ADR 0142).

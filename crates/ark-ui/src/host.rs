@@ -331,6 +331,41 @@ async fn forward_attention(
     }
 }
 
+/// A chat of a computer that joined this runtime changed (ADR 0139): a numbered `sessions`
+/// event for that chat's id, which is the phone's id for the mirrored chat, so a phone
+/// following it reads it again as it does a local one. `linked`: a runtime that follows this
+/// one does not pass it on again.
+async fn forward_computer_news(
+    host: std::sync::Weak<Host>,
+    mut rx: broadcast::Receiver<(String, Value)>,
+) {
+    loop {
+        match rx.recv().await {
+            Ok((place, ev)) => {
+                let Some(host) = host.upgrade() else { return };
+                if !host
+                    .computers_handle()
+                    .is_some_and(|c| c.dial_names().contains(&place))
+                {
+                    continue;
+                }
+                // An agent's own chat there (`agent:<project there>:<name>`) is known here by
+                // its mirror's project, as the phone lists it; other chat ids are the same.
+                let there = ev["session"].as_str().unwrap_or_default();
+                let session = match host.client_mirror_chat(there) {
+                    Some((p, _)) if there.starts_with("agent:") && p.place == place => {
+                        format!("agent:{}:{}", p.project, p.record.name)
+                    }
+                    _ => there.to_string(),
+                };
+                host.emit(json!({ "kind": "sessions", "session": session, "linked": true }));
+            }
+            Err(broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
+    }
+}
+
 /// Tell every window when a linked runtime's list or state changed (`{kind: "attention",
 /// linked: true}`).
 async fn forward_links(host: std::sync::Weak<Host>, mut rx: broadcast::Receiver<()>) {
@@ -1357,6 +1392,11 @@ impl Host {
         host.notify_soon();
         // A linked runtime's list changed: windows read it again.
         tokio::spawn(forward_links(Arc::downgrade(&host), host.links.subscribe()));
+        // A joined computer's chat changed: phones following its agents read it again.
+        tokio::spawn(forward_computer_news(
+            Arc::downgrade(&host),
+            host.links.subscribe_news(),
+        ));
         tokio::spawn(forward_project_terminal_exits(
             Arc::downgrade(&host),
             host.feed.subscribe(),

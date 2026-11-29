@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+## [0.57.2] - 2026-11-29
+
+The window follows Grok's apps as BRAND.md section 13 (ark-site ADR 0011) describes.
+
+### Added
+
+- `ark.action({ danger: true })`: a menu puts a destructive action last, under a line, in the error colour.
+- `ark.searchSource({ face(entry, size) })`: a search row shows who it is with. ARK's own chats show ARK's face.
+
+### Changed
+
+- The title bar is one capsule with the face and the name of who the chat is with; it opens the details. A round chats button beside it opens the recent chats (it was the title with a chevron). The details are one grouped card; a lone details tab is not drawn.
+- The options button shows only when the view has entries. The button that opens Terminal, Browser and Files in the side pane is a layers glyph, not a +.
+- A file card shows the name without its extension and the kind under it (the extension, as `JSON`, for a kind ARK does not know), on a quiet fill, without a chevron. An image shows as itself, 260 px wide at most, without a caption.
+- Send appears when there is something to send, in `--send-tint` when the app sets it.
+- Plugins: a grid glyph, capsule Connect and Open buttons, a capsule search field, and the signed-out line in secondary text, not red.
+- Search rows show a face, and their date is never cut. The agent list fades under the sidebar's foot. Settings' Advanced row has a chevron instead of +.
+
 ## [0.57.1] - 2026-11-28
 
 ### Fixed

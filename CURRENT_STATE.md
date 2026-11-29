@@ -1,3 +1,13 @@
+# Core 0.57.2 patch: the window follows Grok's patterns (2026-11-29)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.57.2 (2026-11-29), over v0.57.1 (b0336e0). Released from worktree `ark-ui-audit` (branch `ui-audit`) |
+| Why | The owner's UI audit (`../board/evidence/ui-audit-20261129/README.md`, findings 1 to 12) against ark-site BRAND.md section 13 (ark-site ADR 0011) |
+| Change | Title bar: one name capsule (face and name, opens the details) and a round chats button; options only with entries; layers glyph for the side pane menu. Details one grouped card, no lone tab. File cards by kind, images as themselves. Send appears with text in `--send-tint`. Plugins capsules. Search faces. `ark.action` `danger`, `ark.searchSource` `face` |
+| Tests | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh`: fmt, protocol, version, macOS 11, clippy, workspace tests, node 36 of 36, WebKit 208 of 209 (1 skipped), page suite 67 of 69 (the 2 known: `an_apps_conversation_draws_exactly_as_the_chat`, `primary_buttons_read_in_light_and_dark_with_any_accent`), `desktop_notification`, release build, simulated bench. New: danger ordering and file names in `context-menu.test.mjs`. qa (haiku): pass after 8 should-fix, all fixed. Screenshots in `../board/evidence/ui-audit-20261129/compare/` |
+| Consumers | Desktop moves its pin to this tag |
+
 # Core 0.57.1 patch: a page through a proxy loads on the first try (2026-11-28)
 
 | Item | State |

@@ -1419,7 +1419,7 @@ async function imageFailure(page) {
   await card.waitFor();
   assert.equal(await card.locator(".file-card-image").isHidden(), true);
   assert.equal(await card.evaluate((el) => el.classList.contains("image-preview")), false);
-  assert.match(await card.innerText(), /generated-image\.png\s+Image/);
+  assert.match(await card.innerText(), /generated-image\s+Image/);
 }
 scenarios["image-failure"] = imageFailure;
 
@@ -1442,8 +1442,8 @@ async function restore(page) {
 
   await run("Rewrite the notes and drop the old file.");
   const turn = page.locator(".turn").last();
-  const notes = turn.locator(".file-item", { hasText: "notes.md" });
-  const old = turn.locator(".file-item", { hasText: "old.md" });
+  const notes = turn.locator(".file-item", { has: page.locator(".file-card[title$=\"notes.md\"]") });
+  const old = turn.locator(".file-item", { has: page.locator(".file-card[title$=\"old.md\"]") });
   assert.equal(await old.locator(".file-card-sub").innerText(), "Removed");
   assert.equal(await old.locator(".file-card").isDisabled(), true);
   assert.equal(await read("notes.md"), "two\n");

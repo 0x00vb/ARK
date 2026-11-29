@@ -63,3 +63,17 @@ a credential or mutation.
 - App tests cover APNs token rotation, tap routing, resolved items, revoke and relay outage.
 - Production APNs is proved on a signed physical iPhone before any availability claim.
 - Privacy review confirms relay records contain no work content or device credential.
+
+## Amendment 2026-11-29: one relay path, set by the app
+
+The relay in `ark-cloud/push` is one service now (ark-cloud ADR 0018 amendment). The owner-only
+pilot path is gone, and the pilot's environment variables and 31-day limit went with it.
+
+| Part | Rule |
+|---|---|
+| Path | The runtime posts to `{origin}/v1/self-hosted-push/deliveries/{push registration id}` with `Authorization: Bearer <send capability>`. The id is the one the phone got from the relay, a 36-character UUID; ARK refuses any other form at registration. No fallback path |
+| Config | Set by the embedding app: `Host::set_native_push_relay(origin, route_id)`, cleared by `Host::clear_native_push_relay()`. ARK reads no `ARK_NATIVE_PUSH_*` variable. It names no product and no relay host. The origin must be `https` with a public host, port 443, no path |
+| Route | `route_id` is the account route id the phone registered for. Push is on only for the client listener whose route id equals it (`push.native` in `hello`, and `PUT /client/v1/push` accepts it). Another listener on the same host keeps push off. Registrations of another route are dropped on the next look |
+| Expiry | The 31-day limit is gone. A registration carries the expiry the phone and relay agreed, refused when past or more than 90 days away (the relay's own maximum). A delivery's expiry is the registration's or one hour away, whichever is sooner, as the relay requires |
+| Ids and body | Unchanged: `{requestId, attentionId, collapseId, expiry, kind}`, `kind` `completed` or `needs_attention`; the reply is `{receiptId, state}` |
+| Consequence | A runtime that never calls the setter sends nothing. A consumer that set the variables sets the config in code instead (Breaking in the changelog) |

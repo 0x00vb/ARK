@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+
+- `Host::set_native_push_relay(origin, route_id)` and `Host::clear_native_push_relay()`: the embedding app turns phone notifications on and off in code (ADR 0059 amendment). Push is on only for the client listener whose route id is `route_id`.
+
+### Changed
+
+- Phone notifications post to the relay's generic path, `/v1/self-hosted-push/deliveries/{push registration id}`. The old `/v1/mobile-push/deliveries/{id}` path is removed, with no fallback. A registration id must be a 36-character UUID.
+- A native push registration lasts as long as the phone and relay agreed, up to the relay's 90 days. The 31-day pilot limit is gone.
+
+### Breaking
+
+- ARK no longer reads `ARK_NATIVE_PUSH_RELAY_ORIGIN`, `ARK_NATIVE_PUSH_ROUTE_ID` or `ARK_NATIVE_PUSH_UNTIL`. An app that set them calls `Host::set_native_push_relay` with the origin and the account route id instead; `ARK_NATIVE_PUSH_UNTIL` has no replacement.
+
 ## [0.57.2] - 2026-11-29
 
 The window follows Grok's apps as BRAND.md section 13 (ark-site ADR 0011) describes.

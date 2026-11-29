@@ -1,3 +1,11 @@
+# Push P2: phone notifications on the relay's generic path, set by the app (2026-11-29)
+
+| Item | State |
+|---|---|
+| Branch | `push-p2` off origin/main (v0.57.1), unreleased. Plan: `../board/evidence/one-team-sync-20261129/PLAN.md`, P2; relay: P1 (ark-cloud `push-p1`) |
+| Change | `native_push.rs` posts to `/v1/self-hosted-push/deliveries/{id}`; `Host::set_native_push_relay(origin, route_id)` and `clear_native_push_relay()` replace the `ARK_NATIVE_PUSH_*` variables; the 31-day limit is gone (cap 90 days, the relay's). ADR 0059 amended |
+| Next | Release as the next ARK tag, then Desktop calls the setter on its signed-in listener (P3). The stale branches `origin/codex/native-push` and `origin/wip/ark-native-push` are deleted on the remote by the owner after the tag |
+
 # Core 0.57.2 patch: the window follows Grok's patterns (2026-11-29)
 
 | Item | State |

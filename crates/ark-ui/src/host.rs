@@ -2411,6 +2411,23 @@ impl Host {
         }));
     }
 
+    /// Turns phone notifications on: this runtime posts content-free events to the relay at
+    /// `origin` (an `https` host with no path) for phones registered under the account route
+    /// `route_id`. Push is on only for the [`ClientListener`](crate::ClientListener) whose
+    /// route id is `route_id` (`ClientListener::route_id` or `AccountPairing`); any other
+    /// listener keeps it off. Calling it again replaces the relay and route, and registrations
+    /// made for another route are dropped on the next look. Each registration lasts as long as
+    /// the relay and the phone agreed (at most 90 days); there is no other setting.
+    pub fn set_native_push_relay(&self, origin: &str, route_id: &str) -> anyhow::Result<()> {
+        self.notifier.native.configure(origin, route_id)
+    }
+
+    /// Turns phone notifications off again, for example when the person signs out. Nothing is
+    /// sent and no listener advertises `push.native` until the relay is set again.
+    pub fn clear_native_push_relay(&self) {
+        self.notifier.native.clear();
+    }
+
     pub(crate) fn native_push_resolution(
         &self,
         owner: &str,

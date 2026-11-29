@@ -1,7 +1,7 @@
 //! Optional, content-free notification relay for authenticated external clients.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use ark_interact::attention::Notice;
 use ark_sdk::prelude::{ark_connect::Secrets, Engine};
@@ -15,25 +15,17 @@ const REGISTRATIONS: &str = "native_push_registration";
 const DELIVERIES: &str = "native_push_delivery";
 const COMPLETIONS: &str = "native_push_completion";
 const MAX_AGE_MS: u64 = 3_600_000;
+/// The longest a relay keeps a registration (ark-cloud ADR 0018). A phone asks for less.
+const MAX_REGISTRATION_SECONDS: u64 = 90 * 86_400;
 
 #[derive(Clone)]
 struct Config {
     origin: String,
     route: String,
-    until: u64,
 }
 
 impl Config {
-    fn environment() -> Option<Self> {
-        Self::parse(
-            &std::env::var("ARK_NATIVE_PUSH_RELAY_ORIGIN").ok()?,
-            &std::env::var("ARK_NATIVE_PUSH_ROUTE_ID").ok()?,
-            &std::env::var("ARK_NATIVE_PUSH_UNTIL").ok()?,
-        )
-        .ok()
-    }
-
-    fn parse(origin: &str, route: &str, until: &str) -> anyhow::Result<Self> {
+    fn parse(origin: &str, route: &str) -> anyhow::Result<Self> {
         let url = reqwest::Url::parse(origin)?;
         let host = url.host_str().unwrap_or("");
         anyhow::ensure!(
@@ -51,15 +43,9 @@ impl Config {
             "invalid notification relay configuration"
         );
         anyhow::ensure!(opaque(route, 1, 200), "invalid notification route");
-        let until = timestamp(until)?;
-        anyhow::ensure!(
-            until > now_seconds() && until <= now_seconds() + 31 * 86_400,
-            "notification pilot expiry is out of range"
-        );
         Ok(Self {
             origin: url.origin().ascii_serialization(),
             route: route.into(),
-            until,
         })
     }
 }
@@ -112,11 +98,11 @@ struct Completion {
 }
 
 #[cfg(test)]
-type TestOut = Arc<dyn Fn(&DeliveryBody) -> Receipt + Send + Sync>;
+type TestOut = Arc<dyn Fn(&str, &DeliveryBody) -> Receipt + Send + Sync>;
 
 pub(crate) struct NativePush {
     engine: Arc<Engine>,
-    config: OnceLock<Config>,
+    config: RwLock<Option<Config>>,
     client: reqwest::Client,
     presence: Mutex<HashMap<String, u64>>,
     changes: Mutex<()>,
@@ -129,9 +115,7 @@ impl NativePush {
     pub(crate) fn new(engine: Arc<Engine>, secrets: Option<Arc<dyn Secrets>>) -> Self {
         Self {
             engine,
-            config: Config::environment()
-                .map(OnceLock::from)
-                .unwrap_or_default(),
+            config: RwLock::new(None),
             client: ark_sdk::prelude::ark_tools::web::public_client_no_redirect(),
             presence: Mutex::new(HashMap::new()),
             changes: Mutex::new(()),
@@ -141,12 +125,27 @@ impl NativePush {
         }
     }
 
+    /// The relay this runtime posts to, and the account route its phones registered for. Every
+    /// call replaces the last; registrations for another route are dropped on the next look.
+    pub(crate) fn configure(&self, origin: &str, route: &str) -> anyhow::Result<()> {
+        let config = Config::parse(origin, route)?;
+        *self.config.write().unwrap() = Some(config);
+        Ok(())
+    }
+
+    pub(crate) fn clear(&self) {
+        *self.config.write().unwrap() = None;
+    }
+
+    fn config(&self) -> Option<Config> {
+        self.config.read().unwrap().clone()
+    }
+
     pub(crate) fn enabled(&self, route: Option<&str>) -> bool {
         self.secrets.is_some()
             && self
-                .config
-                .get()
-                .is_some_and(|c| c.until > now_seconds() && Some(c.route.as_str()) == route)
+                .config()
+                .is_some_and(|c| Some(c.route.as_str()) == route)
     }
 
     fn secrets(&self) -> anyhow::Result<&dyn Secrets> {
@@ -163,8 +162,7 @@ impl NativePush {
     ) -> anyhow::Result<ark_protocol::NativePushRegistrationResponse> {
         let _guard = self.changes.lock().unwrap();
         let c = self
-            .config
-            .get()
+            .config()
             .filter(|_| self.enabled(Some(route)))
             .ok_or_else(|| anyhow::anyhow!("notifications are not enabled here"))?;
         anyhow::ensure!(
@@ -172,7 +170,8 @@ impl NativePush {
             "notification route does not match"
         );
         anyhow::ensure!(
-            uuid::Uuid::parse_str(&request.registration_id).is_ok(),
+            request.registration_id.len() == 36
+                && uuid::Uuid::parse_str(&request.registration_id).is_ok(),
             "invalid notification registration"
         );
         anyhow::ensure!(
@@ -181,7 +180,7 @@ impl NativePush {
         );
         let expires = timestamp(&request.expires_at)?;
         anyhow::ensure!(
-            expires > now_seconds() && expires <= c.until,
+            expires > now_seconds() && expires <= now_seconds() + MAX_REGISTRATION_SECONDS,
             "invalid notification expiry"
         );
         let old = self.registration(&request.registration_id)?;
@@ -319,7 +318,7 @@ impl NativePush {
     }
 
     pub(crate) fn has_devices(&self) -> bool {
-        self.config.get().is_some()
+        self.config().is_some()
             && self
                 .engine
                 .store
@@ -333,7 +332,7 @@ impl NativePush {
         tokens: Option<&Tokens>,
         wait_ms: u64,
     ) -> anyhow::Result<bool> {
-        let Some(c) = self.config.get().filter(|c| c.until > now_seconds()) else {
+        let Some(c) = self.config() else {
             return Ok(false);
         };
         let Some(tokens) = tokens else {
@@ -413,7 +412,7 @@ impl NativePush {
                                 &r.id,
                                 chat.as_deref().unwrap_or(notice),
                             ]),
-                            expiry: r.expires.min(c.until).min(now_seconds() + 3600),
+                            expiry: r.expires.min(now_seconds() + 3600),
                             kind: kind.clone(),
                         },
                         state: "retry".into(),
@@ -447,7 +446,7 @@ impl NativePush {
                 let Some(capability) = capability else {
                     continue;
                 };
-                let url = format!("{}/v1/mobile-push/deliveries/{}", c.origin, r.id);
+                let url = format!("{}/v1/self-hosted-push/deliveries/{}", c.origin, r.id);
                 if let Some(receipt) = self.send(&url, &capability, &delivery.body).await {
                     if uuid::Uuid::parse_str(&receipt.receipt_id).is_ok() {
                         match receipt.state.as_str() {
@@ -479,7 +478,7 @@ impl NativePush {
     async fn send(&self, url: &str, capability: &str, body: &DeliveryBody) -> Option<Receipt> {
         #[cfg(test)]
         if let Some(out) = self.out.get() {
-            return Some(out(body));
+            return Some(out(url, body));
         }
         let mut response = self
             .client
@@ -554,14 +553,8 @@ mod tests {
         let secrets =
             Arc::new(ark_sdk::prelude::ark_connect::FileSecrets::in_store(dir.path()).unwrap());
         let push = NativePush::new(ark.shared_engine(), Some(secrets));
-        assert!(push
-            .config
-            .set(Config {
-                origin: "https://relay.example.com".into(),
-                route: "route-a".into(),
-                until: now_seconds() + 3600,
-            })
-            .is_ok());
+        push.configure("https://relay.example.com", "route-a")
+            .unwrap();
         (dir, push, tokens, owner)
     }
 
@@ -593,7 +586,7 @@ mod tests {
         let saved = sent.clone();
         assert!(push
             .out
-            .set(Arc::new(move |body| {
+            .set(Arc::new(move |_, body| {
                 saved.lock().unwrap().push(body.clone());
                 Receipt {
                     receipt_id: uuid::Uuid::new_v4().to_string(),
@@ -605,11 +598,7 @@ mod tests {
     }
 
     #[test]
-    fn fixed_https_origin_and_finite_expiry_are_required() {
-        let until = OffsetDateTime::from_unix_timestamp((now_seconds() + 3600) as i64)
-            .unwrap()
-            .format(&Rfc3339)
-            .unwrap();
+    fn fixed_https_origin_and_an_opaque_route_are_required() {
         for origin in [
             "http://relay.example.com",
             "https://127.0.0.1",
@@ -621,18 +610,36 @@ mod tests {
             "https://relay.example.com?secret=x",
             "https://relay.example.com:444",
         ] {
+            assert!(Config::parse(origin, "route-a").is_err(), "{origin}");
+        }
+        for route in ["", "has space", "a/b", &"r".repeat(201)] {
             assert!(
-                Config::parse(origin, "route-a", &until).is_err(),
-                "{origin}"
+                Config::parse("https://relay.example.com", route).is_err(),
+                "{route}"
             );
         }
-        assert!(Config::parse("https://relay.example.com", "route-a", &until).is_ok());
-        assert!(Config::parse(
-            "https://relay.example.com",
-            "route-a",
-            "2000-01-01T00:00:00Z"
-        )
-        .is_err());
+        assert!(Config::parse("https://relay.example.com", "route-a").is_ok());
+        assert!(Config::parse("https://relay.example.com", &"r".repeat(200)).is_ok());
+    }
+
+    #[test]
+    fn nothing_is_configured_until_the_app_sets_it() {
+        let (_dir, push, _tokens, _owner) = setup();
+        push.clear();
+        assert!(!push.enabled(Some("route-a")));
+        assert!(push
+            .configure("http://relay.example.com", "route-a")
+            .is_err());
+        assert!(!push.enabled(Some("route-a")));
+        push.configure("https://relay.example.com", "route-a")
+            .unwrap();
+        assert!(push.enabled(Some("route-a")));
+        assert!(!push.enabled(Some("route-b")));
+        assert!(!push.enabled(None));
+        push.configure("https://relay.example.com", "route-b")
+            .unwrap();
+        assert!(!push.enabled(Some("route-a")));
+        assert!(push.enabled(Some("route-b")));
     }
 
     #[test]
@@ -775,6 +782,107 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn deliveries_go_to_the_relays_generic_path_by_registration_id() {
+        let (_dir, push, tokens, owner) = setup();
+        let input = request();
+        let id = input.registration_id.clone();
+        push.register(&owner, "route-a", input).unwrap();
+        let urls = Arc::new(Mutex::new(Vec::new()));
+        let saved = urls.clone();
+        assert!(push
+            .out
+            .set(Arc::new(move |url, _| {
+                saved.lock().unwrap().push(url.to_string());
+                Receipt {
+                    receipt_id: uuid::Uuid::new_v4().to_string(),
+                    state: "accepted".into(),
+                }
+            }))
+            .is_ok());
+        push.look(&[notice(crate::notify::now_ms())], Some(&tokens), 0)
+            .await
+            .unwrap();
+        assert_eq!(
+            *urls.lock().unwrap(),
+            [format!(
+                "https://relay.example.com/v1/self-hosted-push/deliveries/{id}"
+            )]
+        );
+    }
+
+    #[test]
+    fn a_registration_lasts_as_long_as_the_relay_keeps_it() {
+        let (_dir, push, _tokens, owner) = setup();
+        let at = |seconds: u64| {
+            OffsetDateTime::from_unix_timestamp((now_seconds() + seconds) as i64)
+                .unwrap()
+                .format(&Rfc3339)
+                .unwrap()
+        };
+        for (days, ok) in [(30, true), (60, true), (89, true), (91, false)] {
+            let mut input = request();
+            input.expires_at = at(days * 86_400);
+            assert_eq!(
+                push.register(&owner, "route-a", input).is_ok(),
+                ok,
+                "{days} days"
+            );
+        }
+        let mut gone = request();
+        gone.expires_at = at(0);
+        assert!(push.register(&owner, "route-a", gone).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_long_registration_still_sends_for_an_hour_at_most() {
+        let (_dir, push, tokens, owner) = setup();
+        let mut input = request();
+        input.expires_at =
+            OffsetDateTime::from_unix_timestamp((now_seconds() + 80 * 86_400) as i64)
+                .unwrap()
+                .format(&Rfc3339)
+                .unwrap();
+        push.register(&owner, "route-a", input).unwrap();
+        let sent = record_sends(&push, "accepted");
+        push.look(&[notice(crate::notify::now_ms())], Some(&tokens), 0)
+            .await
+            .unwrap();
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].expiry > now_seconds() + 3000 && sent[0].expiry <= now_seconds() + 3600);
+    }
+
+    #[tokio::test]
+    async fn clearing_the_relay_stops_sends_and_another_route_drops_registrations() {
+        let (_dir, push, tokens, owner) = setup();
+        let input = request();
+        let id = input.registration_id.clone();
+        push.register(&owner, "route-a", input).unwrap();
+        let sent = record_sends(&push, "accepted");
+        push.clear();
+        assert!(!push.has_devices());
+        push.look(&[notice(crate::notify::now_ms())], Some(&tokens), 0)
+            .await
+            .unwrap();
+        assert!(sent.lock().unwrap().is_empty());
+        push.configure("https://relay.example.com", "route-b")
+            .unwrap();
+        push.look(&[notice(crate::notify::now_ms())], Some(&tokens), 0)
+            .await
+            .unwrap();
+        assert!(sent.lock().unwrap().is_empty());
+        assert!(push.registration(&id).unwrap().is_none());
+    }
+
+    #[test]
+    fn only_a_hyphenated_registration_id_matches_the_relays_path() {
+        let (_dir, push, _tokens, owner) = setup();
+        let mut input = request();
+        input.registration_id = input.registration_id.replace('-', "");
+        assert!(push.register(&owner, "route-a", input).is_err());
+    }
+
+    #[tokio::test]
     async fn explicit_retry_reuses_every_field_and_is_bounded() {
         let (_dir, push, tokens, owner) = setup();
         push.register(&owner, "route-a", request()).unwrap();
@@ -799,11 +907,12 @@ mod tests {
         push.register(&owner, "route-a", request()).unwrap();
         push.completed("chat-a", Some(7), true).unwrap();
         let engine = push.engine.clone();
-        let config = push.config.clone();
         let secrets = push.secrets.clone();
         drop(push);
-        let mut restarted = NativePush::new(engine, secrets);
-        restarted.config = config;
+        let restarted = NativePush::new(engine, secrets);
+        restarted
+            .configure("https://relay.example.com", "route-a")
+            .unwrap();
         let sent = record_sends(&restarted, "accepted");
         restarted.look(&[], Some(&tokens), 0).await.unwrap();
         restarted.look(&[], Some(&tokens), 0).await.unwrap();
@@ -919,16 +1028,8 @@ mod tests {
                 .unwrap();
             (host, server.port, Some(server))
         };
-        assert!(host
-            .notifier
-            .native
-            .config
-            .set(Config {
-                origin: "https://relay.example.com".into(),
-                route: "route-a".into(),
-                until: now_seconds() + 3600,
-            })
-            .is_ok());
+        host.set_native_push_relay("https://relay.example.com", "route-a")
+            .unwrap();
         let owner = tokens.create("owner").unwrap();
         let first = tokens
             .issue_external_client(
@@ -1000,6 +1101,36 @@ mod tests {
             .as_array()
             .unwrap()
             .contains(&serde_json::json!("push.native")));
+        host.clear_native_push_relay();
+        let hello: serde_json::Value = client
+            .get(format!("{base}/client/v1/hello"))
+            .bearer_auth(&first.token)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert!(!hello["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("push.native")));
+        host.set_native_push_relay("https://relay.example.com", "route-b")
+            .unwrap();
+        assert_eq!(
+            client
+                .put(&url)
+                .bearer_auth(&second.token)
+                .json(&request())
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            400,
+            "a relay set for another route does not turn push on for this listener"
+        );
+        host.set_native_push_relay("https://relay.example.com", "route-a")
+            .unwrap();
         let presence = ark_protocol::NativePushPresenceRequest {
             registration_id: input.registration_id.clone(),
             in_foreground: true,

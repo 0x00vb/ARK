@@ -15,7 +15,7 @@ const REGISTRATIONS: &str = "native_push_registration";
 const DELIVERIES: &str = "native_push_delivery";
 const COMPLETIONS: &str = "native_push_completion";
 const MAX_AGE_MS: u64 = 3_600_000;
-/// The longest a relay keeps a registration (ark-cloud ADR 0018). A phone asks for less.
+/// The longest a relay keeps a registration (ADR 0059). A phone asks for less.
 const MAX_REGISTRATION_SECONDS: u64 = 90 * 86_400;
 
 #[derive(Clone)]
@@ -55,6 +55,9 @@ struct Registration {
     id: String,
     owner: String,
     route: String,
+    /// The relay the phone registered with. Its send capability goes to no other.
+    #[serde(default)]
+    origin: String,
     expires_at: String,
     expires: u64,
     added_ms: u64,
@@ -102,7 +105,7 @@ type TestOut = Arc<dyn Fn(&str, &DeliveryBody) -> Receipt + Send + Sync>;
 
 pub(crate) struct NativePush {
     engine: Arc<Engine>,
-    config: RwLock<Option<Config>>,
+    config: Arc<RwLock<Option<Config>>>,
     client: reqwest::Client,
     presence: Mutex<HashMap<String, u64>>,
     changes: Mutex<()>,
@@ -115,7 +118,7 @@ impl NativePush {
     pub(crate) fn new(engine: Arc<Engine>, secrets: Option<Arc<dyn Secrets>>) -> Self {
         Self {
             engine,
-            config: RwLock::new(None),
+            config: Arc::new(RwLock::new(None)),
             client: ark_sdk::prelude::ark_tools::web::public_client_no_redirect(),
             presence: Mutex::new(HashMap::new()),
             changes: Mutex::new(()),
@@ -126,7 +129,8 @@ impl NativePush {
     }
 
     /// The relay this runtime posts to, and the account route its phones registered for. Every
-    /// call replaces the last; registrations for another route are dropped on the next look.
+    /// call replaces the last; registrations for another relay or route are dropped on the next
+    /// look.
     pub(crate) fn configure(&self, origin: &str, route: &str) -> anyhow::Result<()> {
         let config = Config::parse(origin, route)?;
         *self.config.write().unwrap() = Some(config);
@@ -163,7 +167,7 @@ impl NativePush {
         let _guard = self.changes.lock().unwrap();
         let c = self
             .config()
-            .filter(|_| self.enabled(Some(route)))
+            .filter(|c| self.secrets.is_some() && c.route == route)
             .ok_or_else(|| anyhow::anyhow!("notifications are not enabled here"))?;
         anyhow::ensure!(
             request.runtime_route_id == c.route,
@@ -198,6 +202,7 @@ impl NativePush {
             id: request.registration_id,
             owner: owner.into(),
             route: route.into(),
+            origin: c.origin,
             expires_at: request.expires_at,
             expires,
             added_ms: old
@@ -375,6 +380,7 @@ impl NativePush {
         for value in self.engine.store.list_records(REGISTRATIONS, None)? {
             let r: Registration = serde_json::from_value(value)?;
             if r.route != c.route
+                || r.origin != c.origin
                 || r.expires <= now_seconds()
                 || !tokens.external_client_hash_live(&r.owner)
             {
@@ -429,6 +435,13 @@ impl NativePush {
                 if delivery.next_attempt > now_seconds() {
                     pending = true;
                     continue;
+                }
+                // The app may clear or change the relay while an earlier send waits.
+                if self
+                    .config()
+                    .is_none_or(|now| now.origin != c.origin || now.route != c.route)
+                {
+                    return Ok(false);
                 }
                 // A crash or ambiguous transport result cannot prove the relay did not accept it.
                 delivery.state = "unknown".into();
@@ -872,6 +885,72 @@ mod tests {
             .unwrap();
         assert!(sent.lock().unwrap().is_empty());
         assert!(push.registration(&id).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn another_relay_never_gets_a_capability_made_for_the_first() {
+        let (_dir, push, tokens, owner) = setup();
+        let input = request();
+        let id = input.registration_id.clone();
+        push.register(&owner, "route-a", input).unwrap();
+        let sent = record_sends(&push, "accepted");
+        push.configure("https://other-relay.example.com", "route-a")
+            .unwrap();
+        push.look(&[notice(crate::notify::now_ms())], Some(&tokens), 0)
+            .await
+            .unwrap();
+        assert!(sent.lock().unwrap().is_empty());
+        assert!(push.registration(&id).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_registration_from_before_the_relay_was_recorded_is_dropped() {
+        let (_dir, push, tokens, owner) = setup();
+        let input = request();
+        let id = input.registration_id.clone();
+        push.register(&owner, "route-a", input).unwrap();
+        let mut old = push
+            .engine
+            .store
+            .get_record(REGISTRATIONS, &id)
+            .unwrap()
+            .unwrap();
+        old.as_object_mut().unwrap().remove("origin");
+        push.engine
+            .store
+            .put_record(REGISTRATIONS, &id, "", &old)
+            .unwrap();
+        let sent = record_sends(&push, "accepted");
+        push.look(&[notice(crate::notify::now_ms())], Some(&tokens), 0)
+            .await
+            .unwrap();
+        assert!(sent.lock().unwrap().is_empty());
+        assert!(push.registration(&id).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn clearing_during_a_look_stops_the_sends_still_waiting() {
+        let (_dir, push, tokens, owner) = setup();
+        push.register(&owner, "route-a", request()).unwrap();
+        push.register(&owner, "route-a", request()).unwrap();
+        let config = push.config.clone();
+        let sent = Arc::new(Mutex::new(0));
+        let saved = sent.clone();
+        assert!(push
+            .out
+            .set(Arc::new(move |_, _| {
+                *saved.lock().unwrap() += 1;
+                *config.write().unwrap() = None;
+                Receipt {
+                    receipt_id: uuid::Uuid::new_v4().to_string(),
+                    state: "accepted".into(),
+                }
+            }))
+            .is_ok());
+        push.look(&[notice(crate::notify::now_ms())], Some(&tokens), 0)
+            .await
+            .unwrap();
+        assert_eq!(*sent.lock().unwrap(), 1);
     }
 
     #[test]

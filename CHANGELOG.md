@@ -4,16 +4,18 @@
 
 ### Added
 
-- `Host::set_native_push_relay(origin, route_id)` and `Host::clear_native_push_relay()`: the embedding app turns phone notifications on and off in code (ADR 0059 amendment). Push is on only for the client listener whose route id is `route_id`.
+- `Host::set_native_push_relay(origin: &str, route_id: &str) -> anyhow::Result<()>` and `Host::clear_native_push_relay()`: the embedding app turns phone notifications on and off in code (ADR 0059 amendment). Push is on only for the client listener whose route id is `route_id`. The setter refuses an origin that is not `https`, not port 443, has a path, query, user info, an IP address or a `.local` host, and a route id outside 1 to 200 characters of `[A-Za-z0-9_-]`.
 
 ### Changed
 
-- Phone notifications post to the relay's generic path, `/v1/self-hosted-push/deliveries/{push registration id}`. The old `/v1/mobile-push/deliveries/{id}` path is removed, with no fallback. A registration id must be a 36-character UUID.
 - A native push registration lasts as long as the phone and relay agreed, up to the relay's 90 days. The 31-day pilot limit is gone.
+- A registration is bound to the relay origin it was made under. Changing the origin drops the registrations of the old one with their capabilities. Clearing or changing the relay stops the sends still waiting in a pass.
 
 ### Breaking
 
-- ARK no longer reads `ARK_NATIVE_PUSH_RELAY_ORIGIN`, `ARK_NATIVE_PUSH_ROUTE_ID` or `ARK_NATIVE_PUSH_UNTIL`. An app that set them calls `Host::set_native_push_relay` with the origin and the account route id instead; `ARK_NATIVE_PUSH_UNTIL` has no replacement.
+- ARK no longer reads `ARK_NATIVE_PUSH_RELAY_ORIGIN`, `ARK_NATIVE_PUSH_ROUTE_ID` or `ARK_NATIVE_PUSH_UNTIL`. An app that set them calls `Host::set_native_push_relay(origin, route_id)` with the relay origin and the account route id instead, at every start (the config is not saved), and `Host::clear_native_push_relay()` on sign-out. `ARK_NATIVE_PUSH_UNTIL` has no replacement.
+- Phone notifications post to the relay's generic path, `/v1/self-hosted-push/deliveries/{push registration id}`. The old `/v1/mobile-push/deliveries/{id}` path is removed, with no fallback.
+- A registration id must be a 36-character hyphenated UUID. Registrations stored by v0.57 or earlier are dropped on the first pass; the phone registers again.
 
 ## [0.57.2] - 2026-11-29
 

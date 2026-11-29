@@ -4980,7 +4980,7 @@ async fn a_flood_beyond_the_wait_gets_503_with_retry_after() {
 
     // Connections that send nothing fill the room: the next one is answered at once.
     let mut idle = Vec::new();
-    for _ in 0..200 {
+    for _ in 0..120 {
         idle.push(
             tokio::net::TcpStream::connect(("127.0.0.1", port))
                 .await

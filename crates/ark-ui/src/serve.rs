@@ -220,6 +220,8 @@ const OPEN_CONNECTIONS: usize = 128;
 const CLIENT_WORKING: usize = 32;
 const FULL_WORKING: usize = 16;
 const STREAMS: usize = 32;
+/// Connections turned away at once that are still being answered; past this they are dropped.
+const REFUSALS: usize = 64;
 const CLIENT_BODY_BYTES: usize = 1024 * 1024;
 const CLIENT_PAIR_BODY_BYTES: usize = 16 * 1024;
 const CLIENT_RESULT_BYTES: u64 = 50 * 1024 * 1024;
@@ -238,6 +240,7 @@ struct Limits {
     open: Arc<tokio::sync::Semaphore>,
     working: Arc<tokio::sync::Semaphore>,
     streams: Arc<tokio::sync::Semaphore>,
+    refusals: Arc<tokio::sync::Semaphore>,
 }
 
 /// The places one connection holds; they go back when it ends. `kept`: its open place, or
@@ -267,8 +270,8 @@ impl Places {
         self.working.take();
     }
 
-    /// A computer's dial is carried for hours: it holds no place meanwhile (ADR 0138).
-    fn carried(&mut self) {
+    /// It holds no place: a computer's dial carried for hours (ADR 0138), or a refusal.
+    fn release(&mut self) {
         self.working.take();
         self.kept.clear();
     }
@@ -412,6 +415,7 @@ async fn serve_with(
             ListenerSurface::Full => FULL_WORKING,
         })),
         streams: Arc::new(tokio::sync::Semaphore::new(STREAMS)),
+        refusals: Arc::new(tokio::sync::Semaphore::new(REFUSALS)),
     });
     let request_context = RequestContext {
         limits: limits.clone(),
@@ -470,9 +474,11 @@ async fn serve_with(
                     let permit = match Arc::clone(&limits.open).try_acquire_owned() {
                         Ok(permit) => permit,
                         Err(_) => {
-                            if surface == ListenerSurface::Full {
+                            let refusal = Arc::clone(&limits.refusals).try_acquire_owned();
+                            if let (ListenerSurface::Full, Ok(refusal)) = (surface, refusal) {
                                 let mut sock = sock;
-                                tokio::spawn(async move {
+                                connections.spawn(async move {
+                                    let _refusal = refusal;
                                     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), busy(&mut sock)).await;
                                 });
                             }
@@ -782,18 +788,27 @@ async fn read_request<S: AsyncRead + Unpin>(
     ))
 }
 
-/// The answer when this listener has no place for a request now. What the client still sends
-/// is read and dropped for a moment: closing on unread bytes resets the connection, and a
-/// reset can reach the client before the answer.
+/// The answer when this listener has no place for a request now.
 async fn busy<S: AsyncRead + AsyncWrite + Unpin>(sock: &mut S) -> anyhow::Result<()> {
-    respond_with(
+    refuse(
         sock,
         "503 Service Unavailable",
-        "text/plain",
         "Retry-After: 1\r\n",
         b"connection limit reached",
     )
-    .await?;
+    .await
+}
+
+/// Answer a request that is not read, then read and drop what the client still sends for a
+/// moment: closing on unread bytes resets the connection, and a reset can reach the client
+/// before the answer.
+async fn refuse<S: AsyncRead + AsyncWrite + Unpin>(
+    sock: &mut S,
+    status: &str,
+    extra: &str,
+    body: &[u8],
+) -> anyhow::Result<()> {
+    respond_with(sock, status, "text/plain", extra, body).await?;
     sock.shutdown().await?;
     let mut unread = vec![0u8; 8192];
     let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
@@ -938,10 +953,15 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             }
+            if matches!(
+                error.downcast_ref::<RequestReadError>(),
+                Some(RequestReadError::HeadTimeout)
+            ) {
+                return refuse(&mut sock, "408 Request Timeout", "", b"request timeout").await;
+            }
             let status = match error.downcast_ref::<RequestReadError>() {
                 Some(RequestReadError::BodyTooLarge) => "413 Payload Too Large",
                 Some(RequestReadError::HeaderTooLarge) => "431 Request Header Fields Too Large",
-                Some(RequestReadError::HeadTimeout) => "408 Request Timeout",
                 _ => "400 Bad Request",
             };
             return respond(&mut sock, status, "text/plain", status.as_bytes()).await;
@@ -1186,7 +1206,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             sock.write_all(crate::dial::upgrade_answer(key).as_bytes())
                 .await?;
             let ws = crate::dial::server(sock).await;
-            places.carried();
+            places.release();
             let carried = computers.carry(&id, ws).await;
             if let Err(e) = carried {
                 tracing::info!("dial of {id}: {e:#}");
@@ -2626,6 +2646,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             };
             let owner = client_device_id(client_credential);
             if !places.stream() {
+                places.waiting();
                 return busy(&mut sock).await;
             }
             let mut receiver = host.subscribe();
@@ -2870,6 +2891,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             };
             let mut checked = std::time::Instant::now();
             if !places.stream() {
+                places.waiting();
                 return busy(&mut sock).await;
             }
             let mut rx = host.subscribe();
@@ -3340,6 +3362,51 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A stream, a reach waiting on another computer and a carried dial each give back the
+    /// places a short request needs.
+    #[test]
+    fn places_go_back_when_a_request_stops_being_short_work() {
+        let (open, working, streams) = (
+            Arc::new(tokio::sync::Semaphore::new(2)),
+            Arc::new(tokio::sync::Semaphore::new(2)),
+            Arc::new(tokio::sync::Semaphore::new(1)),
+        );
+        let place = || Places {
+            kept: vec![Arc::clone(&open).try_acquire_owned().unwrap()],
+            working: Some(Arc::clone(&working).try_acquire_owned().unwrap()),
+            streams: Arc::clone(&streams),
+        };
+        let free = || {
+            (
+                open.available_permits(),
+                working.available_permits(),
+                streams.available_permits(),
+            )
+        };
+
+        let mut reach = place();
+        reach.waiting();
+        assert_eq!(free(), (1, 2, 1), "a reach keeps only its open place");
+
+        let mut stream = place();
+        assert!(stream.stream());
+        assert_eq!(free(), (1, 2, 0), "a stream holds only a stream place");
+        let mut second = place();
+        assert!(!second.stream(), "one stream too many");
+        assert_eq!(
+            free(),
+            (0, 1, 0),
+            "a refused stream still holds its places until it answers"
+        );
+
+        let mut dial = second;
+        dial.release();
+        drop(reach);
+        assert_eq!(free(), (2, 2, 0), "a carried dial holds nothing");
+        drop(stream);
+        assert_eq!(free(), (2, 2, 1));
+    }
 
     /// A native client reads changes by number: a live-only event (an agent's streamed text)
     /// is not one, and a numbered event still is.

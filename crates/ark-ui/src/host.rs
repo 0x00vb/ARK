@@ -5588,7 +5588,8 @@ impl Host {
                 let reference: ResourceRef = serde_json::from_value(params["ref"].clone())?;
                 let operation: ResourceOperation =
                     serde_json::from_value(params["operation"].clone())?;
-                self.resource_call(reference, operation, false).await
+                // Boxed: inline it overflowed a 2 MiB test thread (`places.rs`).
+                Box::pin(self.resource_call(reference, operation, false)).await
             }
             // A folder from another computer becomes a project here (see `upload`, ADR 0030):
             // its files in parts, then the project. Neither waits for a running turn.

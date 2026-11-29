@@ -240,9 +240,11 @@ struct Limits {
     streams: Arc<tokio::sync::Semaphore>,
 }
 
-/// The places one connection holds; they go back when it ends.
+/// The places one connection holds; they go back when it ends. `kept`: its open place, or
+/// its stream place once it became a stream.
 struct Places {
-    held: Vec<tokio::sync::OwnedSemaphorePermit>,
+    kept: Vec<tokio::sync::OwnedSemaphorePermit>,
+    working: Option<tokio::sync::OwnedSemaphorePermit>,
     streams: Arc<tokio::sync::Semaphore>,
 }
 
@@ -252,16 +254,23 @@ impl Places {
     fn stream(&mut self) -> bool {
         match Arc::clone(&self.streams).try_acquire_owned() {
             Ok(stream) => {
-                self.held = vec![stream];
+                self.working.take();
+                self.kept = vec![stream];
                 true
             }
             Err(_) => false,
         }
     }
 
+    /// The request waits on another computer: its working place goes to the next request.
+    fn waiting(&mut self) {
+        self.working.take();
+    }
+
     /// A computer's dial is carried for hours: it holds no place meanwhile (ADR 0138).
     fn carried(&mut self) {
-        self.held.clear();
+        self.working.take();
+        self.kept.clear();
     }
 }
 
@@ -463,7 +472,9 @@ async fn serve_with(
                         Err(_) => {
                             if surface == ListenerSurface::Full {
                                 let mut sock = sock;
-                                let _ = tokio::time::timeout(std::time::Duration::from_millis(100), busy(&mut sock)).await;
+                                tokio::spawn(async move {
+                                    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), busy(&mut sock)).await;
+                                });
                             }
                             continue;
                         }
@@ -771,8 +782,10 @@ async fn read_request<S: AsyncRead + Unpin>(
     ))
 }
 
-/// The answer when this listener has no place for a request now.
-async fn busy<S: AsyncWrite + Unpin>(sock: &mut S) -> anyhow::Result<()> {
+/// The answer when this listener has no place for a request now. What the client still sends
+/// is read and dropped for a moment: closing on unread bytes resets the connection, and a
+/// reset can reach the client before the answer.
+async fn busy<S: AsyncRead + AsyncWrite + Unpin>(sock: &mut S) -> anyhow::Result<()> {
     respond_with(
         sock,
         "503 Service Unavailable",
@@ -780,7 +793,20 @@ async fn busy<S: AsyncWrite + Unpin>(sock: &mut S) -> anyhow::Result<()> {
         "Retry-After: 1\r\n",
         b"connection limit reached",
     )
-    .await
+    .await?;
+    sock.shutdown().await?;
+    let mut unread = vec![0u8; 8192];
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        let mut total = 0;
+        while total < 1024 * 1024 {
+            match sock.read(&mut unread).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => total += n,
+            }
+        }
+    })
+    .await;
+    Ok(())
 }
 
 async fn respond<S: AsyncWrite + Unpin>(
@@ -931,7 +957,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
         }
     };
     let mut places = Places {
-        held: vec![open, working],
+        kept: vec![open],
+        working: Some(working),
         streams: Arc::clone(&limits.streams),
     };
     let token_authed = match check {
@@ -1093,6 +1120,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 .await;
             };
             let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            places.waiting();
             match host.hub_reach(&place, &body).await {
                 Ok(v) => {
                     respond(

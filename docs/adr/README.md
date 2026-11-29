@@ -190,3 +190,4 @@ Local integration decisions:
 - [0143-one-send-names-the-chat-and-never-drops-a-message](0143-one-send-names-the-chat-and-never-drops-a-message.md)
 - [0144-one-model-picker-rule-and-a-chat-mark](0144-one-model-picker-rule-and-a-chat-mark.md)
 - [0145-a-face-has-eyes-that-move](0145-a-face-has-eyes-that-move.md)
+- [0146-a-request-waits-for-a-place](0146-a-request-waits-for-a-place.md)

@@ -4962,42 +4962,109 @@ async fn a_flood_beyond_the_wait_gets_503_with_retry_after() {
         .write_all(b"GET /js/app.js HTTP/1.1\r\nHost: ark.example.com\r\n\r\n")
         .await;
     let mut out = Vec::new();
-    let _ = late.read_to_end(&mut out).await;
+    late.read_to_end(&mut out)
+        .await
+        .expect("the answer, not a reset");
     let late = String::from_utf8_lossy(&out).into_owned();
     assert!(
         late.starts_with("HTTP/1.1 503"),
         "{}",
         &late[..late.len().min(200)]
     );
+    assert!(late.contains("Retry-After: "), "{late}");
+    let waited = started.elapsed();
     assert!(
-        late.contains("Retry-After: "),
-        "{}",
-        &late[..late.len().min(200)]
+        waited >= Duration::from_secs(4) && waited < Duration::from_secs(10),
+        "{waited:?}"
     );
+
+    // Connections that send nothing fill the room: the next one is answered at once.
+    let mut idle = Vec::new();
+    for _ in 0..200 {
+        idle.push(
+            tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap(),
+        );
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let started = std::time::Instant::now();
+    let mut next = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let _ = next
+        .write_all(b"GET /js/app.js HTTP/1.1\r\nHost: ark.example.com\r\n\r\n")
+        .await;
+    let mut out = Vec::new();
+    next.read_to_end(&mut out)
+        .await
+        .expect("the answer, not a reset");
+    let turned_away = String::from_utf8_lossy(&out).into_owned();
+    assert!(turned_away.starts_with("HTTP/1.1 503"), "{turned_away}");
+    assert!(turned_away.contains("Retry-After: "), "{turned_away}");
     assert!(
-        started.elapsed() < Duration::from_secs(15),
+        started.elapsed() < Duration::from_secs(3),
         "{:?}",
         started.elapsed()
     );
+    drop(slow);
+}
 
-    // Connections that send nothing fill the room: the next one is turned away at once.
-    let mut idle = Vec::new();
-    let turned_away = loop {
-        assert!(idle.len() < 1000, "no bound on waiting connections");
+/// Event streams have their own places, so many open pages never stop a request; one stream
+/// too many is answered 503. A connection that sends no request is let go.
+#[tokio::test(flavor = "multi_thread")]
+async fn event_streams_have_their_own_places_and_a_silent_connection_is_let_go() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = tempfile::tempdir().unwrap();
+    let (port, auth, first) = proxied_runtime(dir.path()).await;
+    let silent_since = std::time::Instant::now();
+    let mut silent = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    silent.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+    let mut streams = vec![first];
+    for _ in 1..32 {
         let mut sock = tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
             .unwrap();
-        let mut first = [0u8; 1];
-        match tokio::time::timeout(Duration::from_millis(50), sock.peek(&mut first)).await {
-            Ok(Ok(n)) if n > 0 => {
-                let mut out = Vec::new();
-                let _ = sock.read_to_end(&mut out).await;
-                break String::from_utf8_lossy(&out).into_owned();
-            }
-            _ => idle.push(sock),
-        }
-    };
-    assert!(turned_away.starts_with("HTTP/1.1 503"), "{turned_away}");
-    assert!(turned_away.contains("Retry-After: "), "{turned_away}");
-    drop(slow);
+        sock.write_all(
+            format!("GET /events HTTP/1.1\r\nHost: ark.example.com\r\n{auth}\r\n").as_bytes(),
+        )
+        .await
+        .unwrap();
+        let mut buf = vec![0u8; 1024];
+        let n = sock.read(&mut buf).await.unwrap();
+        assert!(String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 200"));
+        streams.push(sock);
+    }
+    let one_more = raw(
+        port,
+        format!("GET /events HTTP/1.1\r\nHost: ark.example.com\r\n{auth}\r\n"),
+    )
+    .await;
+    assert!(one_more.starts_with("HTTP/1.1 503"), "{one_more}");
+    assert!(one_more.contains("Retry-After: "), "{one_more}");
+    let mut answers = tokio::task::JoinSet::new();
+    for _ in 0..40 {
+        answers.spawn(raw(
+            port,
+            "GET /js/app.js HTTP/1.1\r\nHost: ark.example.com\r\n\r\n".to_string(),
+        ));
+    }
+    while let Some(answer) = answers.join_next().await {
+        let answer = answer.unwrap();
+        assert!(
+            answer.starts_with("HTTP/1.1 200"),
+            "{}",
+            &answer[..answer.len().min(200)]
+        );
+    }
+
+    let mut out = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(20), silent.read_to_end(&mut out)).await;
+    let out = String::from_utf8_lossy(&out);
+    assert!(out.starts_with("HTTP/1.1 408"), "{out}");
+    let after = silent_since.elapsed();
+    assert!(after < Duration::from_secs(15), "{after:?}");
+    drop(streams);
 }

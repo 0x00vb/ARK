@@ -439,7 +439,7 @@ export class Sidebar {
     if (entry.group) {
       const ctx = { group: { id: entry.id, name: entry.label } };
       return registry.actions.filter((action) => action.where === "group" && (!action.when || action.when(ctx)))
-        .map((action) => ({ label: action.label, run: () => action.run(ctx, window.ark) }));
+        .map((action) => ({ label: action.label, danger: !!action.danger, run: () => action.run(ctx, window.ark) }));
     }
     const pinned = !entry.ark && this.pins().some(([project, name]) => project === entry.project && name === entry.name);
     return [
@@ -455,7 +455,7 @@ export class Sidebar {
     const ctx = { agent: { name: entry.name, project: entry.project, title: entry.label } };
     return registry.actions
       .filter((action) => action.where === "agent" && (!action.when || action.when(ctx)))
-      .map((action) => ({ label: action.label, run: () => action.run(ctx, window.ark) }));
+      .map((action) => ({ label: action.label, danger: !!action.danger, run: () => action.run(ctx, window.ark) }));
   }
 
   pin(entry, on) {

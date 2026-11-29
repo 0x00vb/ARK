@@ -378,6 +378,8 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .sidebar-ext[hidden] { display: none; }
 .agents-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -4px; padding: 10px 4px 8px; scrollbar-width: none; }
 .agents-scroll::-webkit-scrollbar { display: none; }
+/* The list fades under the foot instead of cutting a row in half. */
+.agents-scroll { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
 .agents { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; }
 .agent-item { min-width: 0; flex: 0 0 calc((100% - 2px) / 2); display: flex; }
 .agent-item[data-kind="row"] { flex-basis: 100%; }
@@ -686,21 +688,22 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 @keyframes typing { 0%, 70%, 100% { opacity: 0.35; translate: 0 0; } 35% { opacity: 1; translate: 0 -2px; } }
 @media (prefers-reduced-motion: reduce) { .greeting-typing span { animation: none; opacity: 0.6; } }
 
-/* Who the chat is with: a chip in the title bar, and the details it opens in the side pane. */
-/* The chip is two controls: the face opens the details, the title opens the recent chats. */
-.identity-chip { max-width: 100%; min-width: 0; display: inline-flex; align-items: center; gap: 2px; }
-.identity-face-btn, .identity-title-btn {
-  display: inline-flex; align-items: center; height: var(--header-control); border: 0; border-radius: 999px;
-  background: transparent; color: var(--text); font: inherit; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; cursor: pointer;
+/* Who the chat is with: in the title bar one capsule (face and name) opens the details in the
+   side pane; a round button beside it opens the chats with the same agent (BRAND.md section 13). */
+.identity-chip { max-width: 100%; min-width: 0; display: inline-flex; align-items: center; gap: 6px; }
+.identity-title-btn {
+  display: inline-flex; align-items: center; min-width: 0; gap: 8px; height: 32px; padding: 0 14px 0 4px;
+  border: 0; border-radius: 999px; background: var(--hover);
+  color: var(--text); font: inherit; font-size: 14px; font-weight: 600; letter-spacing: -0.01em; cursor: pointer;
   transition-property: background-color, scale; transition-duration: var(--ark-dur-1, 120ms); transition-timing-function: var(--ease);
 }
-.identity-face-btn { flex: none; width: var(--header-control); justify-content: center; padding: 0; }
-.identity-title-btn { min-width: 0; gap: 4px; padding: 0 8px 0 6px; }
-.identity-title-btn > .ico { width: 12px; height: 12px; flex: none; color: var(--text-3); }
-.identity-face-btn:active, .identity-title-btn:active { scale: 0.97; }
-.identity-face-btn:focus-visible, .identity-title-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
-.identity-face-btn[aria-expanded="true"], .identity-title-btn[aria-expanded="true"] { background: var(--active); }
-@media (hover: hover) and (pointer: fine) { .identity-face-btn:hover, .identity-title-btn:hover { background: var(--hover); } }
+.identity-face-mark { display: grid; place-items: center; width: 24px; height: 24px; flex: none; }
+.identity-title-btn:active { scale: 0.97; }
+.identity-title-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+.identity-title-btn[aria-expanded="true"] { background: var(--active); }
+@media (hover: hover) and (pointer: fine) { .identity-title-btn:hover { background: var(--active); } }
+.identity-chats-btn { width: 32px; height: 32px; flex: none; }
+.identity-chats-btn[aria-expanded="true"] { background: var(--active); color: var(--text); }
 .identity-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .identity-logo { display: block; object-fit: contain; border-radius: 50%; }
 .identity-logo.fallback { display: grid; place-items: center; background: var(--hover); color: var(--text-2); }
@@ -709,15 +712,16 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .identity-face { display: grid; place-items: center; margin-bottom: 10px; }
 .identity-title { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.015em; overflow-wrap: anywhere; }
 .identity-description { margin: 0; max-width: 32ch; color: var(--text-2); font-size: 13.5px; line-height: 1.5; text-wrap: pretty; overflow-wrap: anywhere; }
+.identity-card { width: 100%; margin-top: 22px; display: flex; flex-direction: column; border-radius: var(--ark-radius-card, 20px); background: var(--hover); overflow: hidden; }
 .identity-row {
-  width: 100%; margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  min-height: 44px; padding: 0 14px; border: 0; border-radius: 12px;
-  background: var(--hover); color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer;
+  position: relative; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 48px; padding: 0 16px; border: 0; border-radius: 0;
+  background: transparent; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer;
   transition-property: background-color, scale; transition-duration: 150ms; transition-timing-function: var(--ease);
 }
 .identity-row:active:not(:disabled) { scale: 0.99; }
 .identity-row:disabled { cursor: default; opacity: 0.6; }
-:is(.identity-title, .identity-description) + .identity-row { margin-top: 22px; }
+.identity-row + .identity-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: 1px; background: var(--hair); }
 .identity-row.editing { cursor: text; background: var(--active); }
 .identity-input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: transparent; color: var(--text); font: inherit; text-align: right; }
 @media (pointer: coarse) { .identity-input { font-size: 16px; } }
@@ -727,7 +731,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .identity-row-value > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .identity-row-value .ico { width: 14px; height: 14px; flex: none; }
 .identity-row-value img { width: 18px; height: 18px; object-fit: contain; flex: none; }
-@media (pointer: coarse) { .identity-face-btn, .identity-title-btn { height: 44px; } .identity-face-btn { width: 44px; } }
+@media (pointer: coarse) { .identity-title-btn { height: 44px; } .identity-chats-btn { width: 44px; height: 44px; } }
 
 .load-earlier { display: block; margin: 8px auto 12px; border: 0; background: none; color: var(--text-3); font-size: 12.5px; cursor: pointer; }
 .load-earlier:hover { color: var(--text); }
@@ -1054,7 +1058,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .marketplace { max-width: 860px; margin: 0 auto; padding: 24px 32px 48px; box-sizing: border-box; }
 .market-body { display: flex; flex-direction: column; gap: 24px; }
 .market-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; }
-.market-search { width: 230px; height: 36px; box-sizing: border-box; padding: 0 11px; border: 0; border-radius: 10px; background: var(--card); color: var(--text); outline: none; font: 13px var(--font); box-shadow: 0 0 0 1px var(--hair); }
+.market-search { width: 260px; height: 36px; box-sizing: border-box; padding: 0 16px; border: 0; border-radius: 999px; background: var(--hover); color: var(--text); outline: none; font: 13px var(--font); }
 .market-search:focus { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); }
 @media (pointer: coarse) { .market-search { font-size: 16px; } }
 
@@ -1127,6 +1131,15 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .market-remove-detail { align-self: flex-start; color: var(--err); }
 .market-notice { margin: 0; color: var(--err); font-size: 12.5px; }
 .market-notice:empty { display: none; }
+/* Not an error: a way to more plugins. */
+.market-notice.quiet { color: var(--text-2); display: flex; align-items: center; gap: 8px; }
+/* Row actions are capsules: Connect in ink, Open on a quiet fill, Connected dimmed (BRAND.md
+   section 13). */
+.market-row .btn { border-radius: 999px; padding-inline: 14px; }
+.market-row .btn.primary { background: var(--text); color: var(--bg); }
+.market-row .btn.ghost { background: var(--hover); color: var(--text); }
+.market-row .btn.ghost:hover { background: var(--active); }
+.market-row .btn:disabled { opacity: 0.5; }
 @media (max-width: 680px) { .marketplace { padding: 16px; } .market-top { flex-direction: column; gap: 12px; } .market-search { width: 100%; } .market-grid { grid-template-columns: 1fr; gap: 2px; } .market-facts { grid-template-columns: 1fr; gap: 12px; } .market-detail-actions { flex-direction: column; } }
 .skill-scope { margin-left: 8px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 500; color: var(--text-2); background: var(--hover); }
 .skill-desc { font-size: 12.5px; line-height: 1.45; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -1251,7 +1264,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   position: relative;
   order: 5; width: 30px; height: 30px; flex: none;
   border: 0; border-radius: 50%;
-  background: var(--text); color: var(--bg);
+  background: var(--send-tint, var(--text)); color: var(--send-ink, var(--bg));
   display: grid; place-items: center;
   cursor: pointer;
   transition-property: background-color, color, scale, opacity;
@@ -1260,7 +1273,8 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 }
 .send::before { content: ""; position: absolute; inset: -5px; }
 .send:active { scale: 0.96; }
-.composer[data-empty="true"]:not([data-running="true"]) .send { background: var(--active); color: var(--text-3); cursor: default; }
+/* Send appears with text, in the agent's colour when the chat has one (BRAND.md section 13). */
+.composer[data-empty="true"]:not([data-running="true"]) .send { opacity: 0; pointer-events: none; }
 .send-icon { position: absolute; display: grid; place-items: center; transition: opacity 200ms var(--ease), scale 200ms var(--ease), filter 200ms var(--ease); }
 .send-icon.stop { opacity: 0; scale: 0.25; filter: blur(4px); }
 .composer-bar .dictate { order: 2; width: 30px; height: 30px; flex: none; }
@@ -1424,6 +1438,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .pane-head { height: var(--header-h); flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 14px; }
 .pane-tabs { box-sizing: border-box; padding-block: calc((var(--header-h) - var(--rail-tab-height)) / 2); flex: 1; display: flex; align-items: center; gap: var(--rail-tab-gap); overflow-x: auto; scrollbar-width: none; min-width: 0; }
 .pane-tabs::-webkit-scrollbar { display: none; }
+.app[data-pane-single="chat-details"] .pane-tab-item { visibility: hidden; }
 .pane-tab-item {
   min-width: 120px; max-width: 200px; height: var(--rail-tab-height); flex: 0 0 auto;
   display: inline-flex; align-items: center; border-radius: var(--rail-tab-radius);
@@ -1619,6 +1634,11 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .palette-item-main { min-width: 0; display: flex; flex-direction: column; }
 .palette-item-main > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .palette-item-main .palette-hint { max-width: none; }
+/* A result shows who it is with, and its date in full (BRAND.md section 13). */
+.palette-face { display: grid; place-items: center; width: 28px; height: 28px; flex: none; align-self: center; }
+.palette-item:has(.palette-face) { justify-content: flex-start; align-items: center; gap: 12px; }
+.palette-item:has(.palette-face) .palette-item-main { flex: 1; }
+.palette-item > .palette-hint { flex: none; max-width: none; }
 .palette-empty { padding: 20px 12px; color: var(--text-3); text-align: center; }
 .palette-empty .dk-btn { display: block; margin: 10px auto 0; }
 .palette-note { min-height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 6px; color: var(--text-3); font-size: 12px; }
@@ -1760,58 +1780,55 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 
 .turn-files { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 12px 0 4px; }
 .file-card {
-  display: inline-flex; align-items: center; gap: 10px;
-  max-width: 280px; min-width: 0; min-height: 44px; box-sizing: border-box;
-  padding: 6px 14px 6px 6px; border: 0; border-radius: 12px;
-  background: var(--card); text-align: left; cursor: pointer;
-  box-shadow: 0 0 0 1px var(--hair), 0 1px 2px rgba(0, 0, 0, 0.04);
+  display: inline-flex; align-items: center; gap: 12px;
+  max-width: 300px; min-width: 0; min-height: 52px; box-sizing: border-box;
+  padding: 8px 18px 8px 8px; border: 0; border-radius: 16px;
+  background: var(--hover); text-align: left; cursor: pointer;
   animation: rise 220ms var(--ease) both;
-  transition-property: background-color, box-shadow, scale;
+  transition-property: background-color, scale;
   transition-duration: 150ms;
   transition-timing-function: var(--ease);
 }
 .file-card + .file-card { animation-delay: 40ms; }
 @media (hover: hover) and (pointer: fine) {
-  .file-card:hover { background: var(--hover); box-shadow: 0 0 0 1px var(--hair), 0 2px 6px rgba(0, 0, 0, 0.06); }
+  .file-card:hover { background: var(--active); }
 }
-.file-card:active { scale: 0.96; }
+.file-card:active { scale: 0.97; }
 .file-card:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 1px; }
+/* The kind's glyph in the kind's colour, as on the phone (BRAND.md section 13). */
 .file-card-ico {
-  width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 6px;
-  color: var(--text-2); background: var(--sunken);
+  width: 36px; height: 36px; flex: none; display: grid; place-items: center; border-radius: 10px;
+  color: var(--text-2); background: var(--card);
 }
-.file-card[data-kind="sheet"] .file-card-ico { color: var(--sheet); background: color-mix(in srgb, var(--sheet) 12%, transparent); }
-.file-card[data-kind="document"] .file-card-ico { color: var(--doc); background: color-mix(in srgb, var(--doc) 12%, transparent); }
-.file-card-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
-.file-card-open { display: grid; place-items: center; flex: none; color: var(--text-3); margin-left: auto; }
-.file-card-open .ico { width: 14px; height: 14px; }
-.file-card.image-preview .file-card-open { display: none; }
-.file-card-name { font-size: 13px; font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-card-sub { font-size: 12px; color: var(--text-3); }
-.file-card.image-preview { display: grid; grid-template-columns: minmax(0, 180px); gap: 0; padding: 0; overflow: hidden; text-align: left; }
-.file-card-image { display: block; width: 100%; max-height: 180px; object-fit: cover; background: var(--well); }
-.file-card.image-preview .file-card-text { padding: 10px 12px 11px; }
-@media (max-width: 560px) {
-  .file-card.image-preview { grid-template-columns: minmax(0, 1fr); width: min(100%, 280px); }
-  .file-card-image { max-height: 220px; }
-}
+.file-card-ico .ico { width: 20px; height: 20px; }
+.file-card[data-kind="sheet"] .file-card-ico { color: var(--sheet); background: color-mix(in srgb, var(--sheet) 14%, var(--card)); }
+.file-card:is([data-kind="document"], [data-kind="markdown"]) .file-card-ico { color: var(--doc); background: color-mix(in srgb, var(--doc) 14%, var(--card)); }
+.file-card[data-kind="pdf"] .file-card-ico { color: var(--err); background: color-mix(in srgb, var(--err) 12%, var(--card)); }
+.file-card[data-kind="model"] .file-card-ico { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+.file-card-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; line-height: 1.3; }
+.file-card-open { display: none; }
+.file-card-name { font-size: 14px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-card-sub { font-size: 12.5px; color: var(--text-3); }
+/* An image shows as itself: its own proportions, no frame, no caption (BRAND.md section 13). */
+.file-card.image-preview { display: block; width: min(100%, 260px); max-width: 260px; padding: 0; border-radius: 22px; overflow: hidden; background: var(--well); }
+.file-card.image-preview .file-card-text { display: none; }
+.file-card-image { display: block; width: 100%; height: auto; max-height: 360px; object-fit: cover; background: var(--well); }
 /* A file the turn changed or removed, with Restore beside it (ADR 0034). */
 .file-item { display: inline-flex; align-items: stretch; min-width: 0; animation: rise 220ms var(--ease) both; }
-.file-item .file-card { border-radius: 12px 0 0 12px; animation: none; }
-.file-card:disabled { cursor: default; scale: 1; background: var(--card); }
+.file-item .file-card { border-radius: 16px 0 0 16px; animation: none; }
+.file-card:disabled { cursor: default; scale: 1; background: var(--hover); }
 .file-card:disabled .file-card-name { color: var(--text-2); text-decoration: line-through; text-decoration-color: var(--text-3); }
 .file-restore {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
-  margin-left: 1px; padding: 0 12px 0 10px; border: 0; border-radius: 0 12px 12px 0;
-  background: var(--card); color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer;
-  box-shadow: 0 0 0 1px var(--hair), 0 1px 2px rgba(0, 0, 0, 0.04);
+  margin-left: 1px; padding: 0 14px 0 12px; border: 0; border-radius: 0 16px 16px 0;
+  background: var(--hover); color: var(--text-2); font: inherit; font-size: 12px; cursor: pointer;
   transition-property: background-color, color, scale;
   transition-duration: 150ms;
   transition-timing-function: var(--ease);
 }
 .file-restore .ico { width: 14px; height: 14px; }
 @media (hover: hover) and (pointer: fine) {
-  .file-restore:hover { background: var(--hover); color: var(--text); }
+  .file-restore:hover { background: var(--active); color: var(--text); }
 }
 .file-restore:active { scale: 0.96; }
 .file-restore:disabled { cursor: progress; color: var(--text-3); }
@@ -2410,8 +2427,9 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 
 .settings-list .nav-row[hidden] { display: none; }
 .settings-advanced { margin-top: 14px; color: var(--text-2); }
-.settings-advanced::after { content: "+"; margin-left: auto; }
-.settings-advanced[aria-expanded="true"]::after { content: "−"; }
+/* A chevron, as every row that opens something: a + reads as "create". */
+.settings-advanced::after { content: ""; margin-left: auto; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; rotate: -45deg; opacity: 0.6; transition: rotate 160ms var(--ease); }
+.settings-advanced[aria-expanded="true"]::after { rotate: 45deg; }
 .settings-options { margin-top: 28px; }
 .settings-options > summary { color: var(--text-2); font-size: 13px; cursor: pointer; }
 .settings-options[open] > summary { margin-bottom: 20px; }
@@ -2559,6 +2577,7 @@ button.ticket-property:hover { background: var(--hover); }
 
 .context-menu { position: fixed; min-width: 200px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; transform: none; }
 .context-menu .menu-item { width: 100%; text-align: left; }
+.menu-item.danger { color: var(--err); }
 .context-menu .menu-item:focus-visible { outline: none; background: var(--hover); }
 .context-menu .menu-item:disabled { opacity: .45; cursor: default; }
 

@@ -195,7 +195,7 @@ function marketplace(el, ark) {
 
   const catalogStatus = () => {
     const statuses = [];
-    if (catalogError && account?.state === "signed_out") statuses.push(h("div.market-notice", { role: "status" },
+    if (catalogError && account?.state === "signed_out") statuses.push(h("div.market-notice.quiet", { role: "status" },
       "Sign in to your ARK Account to see managed plugins. ",
       h("button.btn.ghost.small", { type: "button", onclick: () => ark.openSettings("account") }, "Open Account")));
     else if (catalogError) statuses.push(h("div.market-notice", { role: "status" }, "Managed plugins could not be loaded. ",
@@ -301,5 +301,5 @@ function marketplace(el, ark) {
 }
 
 export function registerMarketplace(ark) {
-  ark.view({ id: "marketplace", title: "Plugins", icon: "plug", nav: "Plugins", render: (el) => marketplace(el, ark) });
+  ark.view({ id: "marketplace", title: "Plugins", icon: "workspace", nav: "Plugins", render: (el) => marketplace(el, ark) });
 }

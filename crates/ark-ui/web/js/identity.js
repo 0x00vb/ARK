@@ -1,6 +1,6 @@
-// Who the person is talking to. In the title bar, the chat's face opens the side pane with the
-// face, the name, a short description, the model, the chat's title and its folder; the title
-// beside it, with a chevron, opens the recent chats with the same agent.
+// Who the person is talking to. In the title bar, one capsule holds the face and the name and
+// opens the side pane with the face, the name, a short description, the model, the computer and
+// the folder (BRAND.md section 13). A round button beside it opens the chats with the same agent.
 //
 // An identity is plain data an app or the chat itself supplies:
 //   { name, title?, description?, avatar(size) -> Node,
@@ -8,31 +8,35 @@
 //     rename?(name) -> Promise, pet?: { open(anchor) },
 //     computer?: { name, open?(anchor) }, folder?: { name, path?, open?(anchor) },
 //     agent?: { name, project, conversation, program }, chats?: false }
-// `chats: false` (a group's one chat): no recent chats under the title; it opens the details.
-// `title` is what the chip says (the chat's title; `name` when it has none). The pane's Name row
-// renames what `rename` names: the agent, or the chat when there is no agent.
+// `chats: false` (a group's one chat): no chats button. The capsule says `name`; `title` (the
+// chat's title) is the pane's Name row when there is no agent. The pane's Name row renames what
+// `rename` names: the agent, or the chat when there is no agent.
 
 import { h, icon, clear } from "./dom.js";
 
 export const DETAILS = "chat-details";
 
 export class Identity {
-  /// `recent(anchor, { keyboard })` opens the recent chats menu under the title.
+  /// `recent(anchor, { keyboard })` opens the recent chats menu under the chats button.
   constructor(api, current, recent) {
     this.api = api;
     this.current = current;
-    this.face = h("button.identity-face-btn", { type: "button", id: "chat-identity", "aria-expanded": "false", onclick: () => this.toggle() });
+    this.face = h("span.identity-face-mark", { "aria-hidden": "true" });
+    this.name = h("span.identity-name");
     this.titleButton = h("button.identity-title-btn", {
-      type: "button", "aria-haspopup": "menu", "aria-expanded": "false",
+      type: "button", id: "chat-identity", "aria-expanded": "false", onclick: () => this.toggle(),
+    }, this.face, this.name);
+    this.chatsButton = h("button.icon-btn.round.identity-chats-btn", {
+      type: "button", "aria-haspopup": "menu", "aria-expanded": "false", "aria-label": "Chats", title: "Chats",
       onclick: (event) => this.openRecent(event.detail === 0),
       onkeydown: (event) => {
         if (event.key !== "ArrowDown") return;
         event.preventDefault();
         this.openRecent(true);
       },
-    });
+    }, icon("clock"));
     this.recent = recent;
-    this.chip = h("div.identity-chip", this.face, this.titleButton);
+    this.chip = h("div.identity-chip", this.titleButton, this.chatsButton);
     // The chip's own double-click is not a rename: the title it replaces renames on double-click.
     this.chip.addEventListener("dblclick", (event) => event.stopPropagation());
     this.redraws = new Set();
@@ -46,32 +50,30 @@ export class Identity {
       for (const redraw of this.redraws) redraw(null);
       return null;
     }
-    const label = identity.title || identity.name;
-    clear(this.face).append(identity.avatar(28));
-    this.face.setAttribute("aria-label", `${identity.name}: details`);
-    this.face.setAttribute("aria-expanded", String(!!this.api.panelOpen?.(DETAILS)));
-    this.face.title = identity.name;
-    // A conversation with one chat (a group) has no recent chats: the title opens its details.
+    clear(this.face).append(identity.avatar(24));
+    this.name.textContent = identity.name;
+    this.titleButton.setAttribute("aria-label", `${identity.name}: details`);
+    this.titleButton.setAttribute("aria-expanded", String(!!this.api.panelOpen?.(DETAILS)));
+    this.titleButton.title = identity.title && identity.title !== identity.name ? identity.title : identity.name;
+    // A conversation with one chat (a group) has no other chats to open.
     this.single = identity.chats === false;
-    clear(this.titleButton).append(...[h("span.identity-name", label), this.single ? null : icon("chevron-down")].filter(Boolean));
-    this.titleButton.setAttribute("aria-label", this.single ? `${label}: details` : `${label}: recent chats`);
-    this.titleButton.setAttribute("aria-haspopup", this.single ? "false" : "menu");
+    this.chatsButton.hidden = this.single;
     for (const redraw of this.redraws) redraw(identity);
     return this.chip;
   }
 
   openRecent(keyboard) {
     if (this.single) return this.toggle();
-    this.titleButton.setAttribute("aria-expanded", "true");
-    const closed = () => this.titleButton.setAttribute("aria-expanded", "false");
-    if (!this.recent?.(this.titleButton, { keyboard, onClose: closed })) closed();
+    this.chatsButton.setAttribute("aria-expanded", "true");
+    const closed = () => this.chatsButton.setAttribute("aria-expanded", "false");
+    if (!this.recent?.(this.chatsButton, { keyboard, onClose: closed })) closed();
   }
 
   toggle() {
     const open = this.api.panelOpen?.(DETAILS);
     if (open) this.api.closePanel(DETAILS);
     else this.api.openPanel(DETAILS);
-    queueMicrotask(() => this.face.setAttribute("aria-expanded", String(!!this.api.panelOpen?.(DETAILS))));
+    queueMicrotask(() => this.titleButton.setAttribute("aria-expanded", String(!!this.api.panelOpen?.(DETAILS))));
   }
 
   /// The pane's content: face, name, description, then the model, the title and the folder as rows.
@@ -100,7 +102,7 @@ export class Identity {
           : h("div.identity-face", identity.avatar(72)),
         h("h2.identity-title", identity.name),
         identity.description ? h("p.identity-description", identity.description) : null,
-        h("button.identity-row", {
+        h("div.identity-card", ...[h("button.identity-row", {
           type: "button", disabled: !identity.rename, "data-row": "name", "aria-label": `Name: ${named}${identity.rename ? ", rename" : ""}`,
           onclick: (event) => this.rename(event.currentTarget, latest),
         }, h("span.identity-row-label", "Name"), h("span.identity-row-value", h("span", named))),
@@ -122,6 +124,7 @@ export class Identity {
         },
           h("span.identity-row-label", "Folder"),
           h("span.identity-row-value", h("span", folder.name), folder.open ? icon("chevron-down") : null)) : null,
+        ].filter(Boolean)),
       ].filter(Boolean));
       if (focused) el.querySelector(`[data-row="${focused}"]`)?.focus({ preventScroll: true });
     };

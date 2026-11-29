@@ -9,7 +9,7 @@ import { h, icon, clear, clip, secs, tokens, esc, touch } from "./dom.js";
 import { markdown } from "./md.js";
 import { renderReport } from "./report.js";
 import { registry } from "./ext.js";
-import { kindOf, kindNoun, KIND_ICON } from "./file.js";
+import { kindOf, kindNoun, KIND_ICON, shownName } from "./file.js";
 import { greetingFor } from "./greeting.js";
 import { plainFailure } from "./failure.js";
 import { thumb, baseName } from "./thumbs.js";
@@ -688,7 +688,7 @@ function fileCard(api, path, here, before) {
   const preview = kind === "image" && here ? h("img.file-card-image", { alt: "", hidden: true }) : null;
   const card = h("button.file-card", { type: "button", "data-kind": kind, title: path, "aria-label": here ? `Open ${name}` : `${name}, removed`, disabled: !here, onclick: () => api.openFile(path) },
     preview || h("span.file-card-ico", icon(KIND_ICON[kind])),
-    h("span.file-card-text", h("span.file-card-name", name), sub),
+    h("span.file-card-text", h("span.file-card-name", shownName(path)), sub),
     open);
   if (preview) {
     api.call("file_media", { path }).then((m) => {

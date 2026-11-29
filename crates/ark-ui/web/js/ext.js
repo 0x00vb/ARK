@@ -42,7 +42,8 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      `api.confirm(label)`: one local opening choice beside Cancel,
 //                      abort-safe, no saved grant.
 //   ark.toolRenderer({ match(action), render(el, call, api) })
-//   ark.action({ id, label, icon, where: "artifact" | "palette" | "project" | "agent", when(ctx), run(ctx, api) })
+//   ark.action({ id, label, icon, danger?, where: "artifact" | "palette" | "project" | "agent", when(ctx), run(ctx, api) })
+//                      `danger`: it destroys something; menus put it last, in the error colour.
 //                      `agent`: an item in an agent tile's menu (not ARK's); `ctx` is
 //                      `{ agent: { name, project, title } }`
 //                      `group`: an item in a group tile's menu; `ctx` is `{ group: { id, name } }`
@@ -118,8 +119,9 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      gives an element of the app's own (an avatar) the two `span.face-eye`
 //                      children an agent's face has, and returns it. They stay hidden until the
 //                      app's CSS shows them; the face is marked `data-eyes`.
-//   ark.searchSource({ id, load(project, api), open(entry, scopedApi) })
-//                      project search rows: { id, title, description?, updated_at? }.
+//   ark.searchSource({ id, load(project, api), open(entry, scopedApi), face?(entry, size) })
+//                      project search rows: { id, title, description?, updated_at? }; `face`
+//                      draws who a row is with (an agent's face) beside it.
 //                      Loading never navigates. Opening uses the selected project's API.
 //   ark.askFolder(anchor, title) the picker, or a typed path under `anchor` in a browser; null if dismissed
 //   ark.hiddenFolders()  ids of the folders the person removed from the sidebar; leave their agents out

@@ -33,11 +33,21 @@ export function setFileKinds(map, nouns) {
   for (const [kind, noun] of Object.entries(nouns || {})) NOUNS.set(kind, noun);
 }
 
-/// What a kind is called, capitalized for a card ("Spreadsheet", "PDF").
+/// What a kind is called, capitalized for a card ("Spreadsheet", "PDF"). A file of no known kind
+/// says its extension ("JSON") when it has a short one, else "File".
 export function kindNoun(kind, path) {
-  const known = path === undefined || KINDS.has(extensionOf(path));
+  const ext = path === undefined ? undefined : extensionOf(path);
+  const known = path === undefined || KINDS.has(ext);
+  if (!known && ext && /^[a-z0-9]{1,5}$/.test(ext)) return ext.toUpperCase();
   const n = (known && NOUNS.get(kind)) || "file";
   return n[0].toUpperCase() + n.slice(1);
+}
+
+/// A file's name as a card shows it: without its extension, which the kind line says instead.
+export function shownName(path) {
+  const name = String(path).split("/").pop();
+  const dot = name.lastIndexOf(".");
+  return dot > 0 ? name.slice(0, dot) : name;
 }
 
 /// The kind of a file from its name, before it is read.

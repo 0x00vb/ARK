@@ -1,5 +1,6 @@
 // The title bar names the current work. The sidebar's foot holds the app's views. On the right, a
-// + menu opens panels marked `nav` (Terminal, Browser, Files, then the app's) in the side pane.
+// layers button opens panels marked `nav` (Terminal, Browser, Files, then the app's) in the side
+// pane. Not a +: it opens what exists, it creates nothing; not the pane glyph, which hides the pane.
 
 import { h, icon, clear, $ } from "./dom.js";
 import { label as keyLabel } from "./keys.js";
@@ -25,12 +26,12 @@ export class Topbar {
       this.launchers.append(h("button.icon-btn", {
         type: "button", id: "open-menu", title: "Open", "aria-label": "Open a panel", "aria-haspopup": "menu",
         onclick: (e) => this.menu(e.currentTarget),
-      }, icon("plus")));
+      }, icon("layers")));
     }
     this.mark(this.view);
   }
 
-  /// The + menu: every `nav` panel, with its key when it has one.
+  /// The side pane menu: every `nav` panel, with its key when it has one.
   menu(anchor) {
     const project = this.api.project();
     const panels = [...registry.panels.values()].filter((p) => p.nav && (!p.when || p.when({ project })));

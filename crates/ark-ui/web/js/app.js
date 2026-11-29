@@ -2324,7 +2324,10 @@ function showTitle() {
     } }, icon("more"));
     $(".top-actions").prepend(options);
   }
-  options.hidden = !controller?.menu;
+  // Only when the view has something there: New chat and Details have their own controls.
+  let entries = [];
+  try { entries = controller?.menu?.() || []; } catch {}
+  options.hidden = !entries.length;
   // The face and name of who the chat is with replace the plain title and open its details.
   const chip = identity?.draw(chatIdentity());
   if (chip) el.replaceChildren(chip);
@@ -2512,7 +2515,10 @@ async function searchChats({ scope = null, words = "" } = {}) {
       list.append(h("div.palette-empty", message));
     }
     shown.forEach((item, index) => {
+      let face = null;
+      try { face = item.source ? item.source.face?.(item.entry, 28) || null : arkFace(28); } catch {}
       const row = h("div.palette-item", { id: `chat-search-${index}`, role: "option", "aria-selected": String(index === selected) },
+        face ? h("span.palette-face", { "aria-hidden": "true" }, face) : null,
         h("span.palette-item-main", h("span", item.title || "Untitled"), h("span.palette-hint", [item.project?.name, item.description].filter(Boolean).join(" · "))),
         item.mark === "asking" ? h("span.palette-hint.palette-mark", "Needs you")
           : item.mark === "working" ? h("span.palette-hint.palette-mark", h("span.working-dot", { "aria-hidden": "true" }), "Working")

@@ -337,11 +337,11 @@ const scenarios = {
         return original(method, params);
       };
     });
-    await page.locator("#session-title .identity-face-btn").click();
+    await page.locator("#session-title .identity-title-btn").click();
     await page.locator('#pane .identity-row[data-row="folder"]').click();
     assert.equal(await page.getByRole("menuitem", { name: "Open Terminal" }).count(), 0);
     await page.keyboard.press("Escape");
-    await page.locator("#session-title .identity-face-btn").click();
+    await page.locator("#session-title .identity-title-btn").click();
     assert.equal(await page.locator('[data-view="project-terminal"]').count(), 0);
     await page.evaluate(() => window.ark.openPanel("terminal"));
     const view = page.locator(".wb-terminal");
@@ -1216,7 +1216,7 @@ async function files(page) {
   await page.evaluate(() => document.querySelector(".layout-race").remove());
 
   await finished(page, () => ask("Make the sales workbook."));
-  await page.locator(".file-card", { hasText: "sales.xlsx" }).click();
+  await page.locator(".file-card[aria-label=\"Open sales.xlsx\"]").click();
   // Drive the production sheet renderer with the same chart shape ark-files extracts from
   // native XLSX parts. Parser and byte-preservation behavior are covered in ark-files.
   await page.evaluate(async () => {
@@ -1277,7 +1277,7 @@ async function files(page) {
   await until("sales.xlsx", (f) => total(f) === "150");
 
   await finished(page, () => ask("Write the report."));
-  await page.locator(".file-card", { hasText: "report.docx" }).click();
+  await page.locator(".file-card[aria-label=\"Open report.docx\"]").click();
   await page.locator(".dv-page").waitFor();
   assert.deepEqual(await page.locator(".dv-b").allInnerTexts(), ["Sales", "North led.", "Check the south"]);
   assert.equal(await page.locator(".dv-b").nth(2).getAttribute("data-kind"), "bullet");
@@ -1351,12 +1351,12 @@ async function analysis(page) {
   await done;
   await page.waitForTimeout(150);
 
-  const cards = await page.locator(".file-card").evaluateAll((els) => els.map((e) => `${e.dataset.kind}:${e.innerText.replace(/\s+/g, " ").trim()}`));
-  assert.deepEqual(cards.sort(), ["image:chart.svg Image", "markdown:report.md Markdown document", "pdf:summary.pdf PDF", "sheet:table.csv Spreadsheet"]);
+  const cards = await page.locator(".file-card").evaluateAll((els) => els.map((e) => `${e.dataset.kind}:${e.querySelector(".file-card-name").textContent} ${e.querySelector(".file-card-sub").textContent}`));
+  assert.deepEqual(cards.sort(), ["image:chart Image", "markdown:report Markdown document", "pdf:summary PDF", "sheet:table Spreadsheet"]);
 
   // The image file card is its inline preview. The same keyboard control opens the existing
   // image view beside the conversation.
-  const chartCard = page.locator(".file-card", { hasText: "chart.svg" });
+  const chartCard = page.locator(".file-card[aria-label=\"Open chart.svg\"]");
   await page.waitForFunction(() => document.querySelector(".file-card-image")?.naturalWidth > 0);
   assert.match(await chartCard.getAttribute("title"), /chart\.svg$/);
   await chartCard.focus();
@@ -1364,7 +1364,7 @@ async function analysis(page) {
   await page.waitForFunction(() => document.querySelector("img.media-image")?.naturalWidth > 0);
 
   // The report renders as a page and shows the chart it links to.
-  await page.locator(".file-card", { hasText: "report.md" }).click();
+  await page.locator(".file-card[aria-label=\"Open report.md\"]").click();
   await page.locator(".md-page h2").waitFor();
   assert.equal(await page.locator(".md-page h2").innerText(), "Sales");
   await page.waitForFunction(() => document.querySelector(".md-page img.md-img")?.naturalWidth > 0);
@@ -1388,14 +1388,14 @@ async function analysis(page) {
   assert.equal(await page.locator(".md-page img.md-img").evaluate((i) => i.naturalWidth > 0), true, "untouched blocks are not drawn again");
 
   // The table opens as a sheet.
-  await page.locator(".file-card", { hasText: "table.csv" }).click();
+  await page.locator(".file-card[aria-label=\"Open table.csv\"]").click();
   await page.waitForFunction(() => document.querySelector('td[data-r="1"][data-c="1"]')?.textContent === "120");
   // It is longer than the grid shows, and says so; no rows to type into past the part shown.
   assert.equal(await page.locator(".sh-part").innerText(), "Showing the first 5,000 of 6,003 rows. Ask ARK to work with all of them.");
 
   // The PDF opens in the browser's own viewer (headless WebKit does not paint it, so only the
   // frame and its document are checked).
-  await page.locator(".file-card", { hasText: "summary.pdf" }).click();
+  await page.locator(".file-card[aria-label=\"Open summary.pdf\"]").click();
   await page.waitForFunction(() => document.querySelector("iframe.media-pdf")?.src.startsWith("blob:"));
   // The window reads a PDF as itself; the agent reads its text (files.read).
   const read = await page.evaluate(() => window.ark.call("file_read", { path: "summary.pdf" }));
@@ -1415,7 +1415,7 @@ async function imageFailure(page) {
   await page.locator(".approval .btn.primary").click();
   await done;
   await page.waitForTimeout(150);
-  const card = page.locator(".file-card", { hasText: "generated-image.png" });
+  const card = page.locator(".file-card[aria-label=\"Open generated-image.png\"]");
   await card.waitFor();
   assert.equal(await card.locator(".file-card-image").isHidden(), true);
   assert.equal(await card.evaluate((el) => el.classList.contains("image-preview")), false);
@@ -2729,7 +2729,7 @@ async function background(page) {
   assert.deepEqual(await shape(page), ["answer: Second answer."], "the other chat's answer stays out");
 
   // A chat still running its first turn is a recent chat.
-  await page.locator(".identity-title-btn").click();
+  await page.locator(".identity-chats-btn").click();
   await page.locator(`.recent-menu .recent-row[data-id="${first}"]`).click();
   await page.waitForFunction((id) => window.ark.summary().session.id === id, first);
   await page.locator(".turn.stored .answer", { hasText: "Saved the notes." }).waitFor();
@@ -2826,7 +2826,7 @@ async function projectAction(page) {
       run: ({ project }) => { window.copied = project.name; },
     });
   });
-  await page.locator("#session-title .identity-face-btn").click();
+  await page.locator("#session-title .identity-title-btn").click();
   await page.locator('#pane .identity-row[data-row="folder"]').click();
   const item = page.locator(".popover .menu-item", { hasText: "Copy elsewhere" });
   await item.waitFor();
@@ -2955,10 +2955,10 @@ async function chatWorkspacePolish(page) {
       chatLabel: chats.getAttribute("aria-label"),
       browserHeight,
       nativeHeight,
-      // With tabs, the title keeps only the chip's face and Recent chats chevron (ADR 0110).
+      // With tabs, the title keeps only the capsule's face and the chats button (ADR 0110).
       titleDisplay: getComputedStyle(document.querySelector("#session-title")).display,
       titleName: getComputedStyle(document.querySelector("#session-title .identity-name") || document.body).display,
-      titleRecent: !!document.querySelector("#session-title .identity-title-btn")?.offsetWidth,
+      titleRecent: !!document.querySelector("#session-title .identity-chats-btn")?.offsetWidth,
       titleBarViewsHidden: views.hidden,
       proofParent: proof.parentElement.id,
       proofLabel: proof.getAttribute("aria-label"),

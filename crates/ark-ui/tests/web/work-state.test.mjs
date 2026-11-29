@@ -197,7 +197,7 @@ test("files expose an open action and preserve removed state across light, dark 
   await page.getByRole("button", { name: "Restore", exact: true }).click();
   const restored = page.getByRole("button", { name: "Open Removed.txt", exact: true });
   assert.equal(await restored.isEnabled(), true);
-  assert.equal(await restored.locator(".file-card-open").isVisible(), true);
+  assert.equal(await restored.locator(".file-card-name").textContent(), "Removed", "the name without its extension");
   for (const [theme, width] of [["light", 1180], ["dark", 1180], ["light", 390]]) {
     await page.setViewportSize({ width, height: 800 });
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
@@ -354,7 +354,7 @@ test("mixed scene files keep accurate labels and compact cards", () => fixture(a
       await mkdir(process.env.ARK_UI_SHOTS, { recursive: true });
       await page.screenshot({ path: resolve(process.env.ARK_UI_SHOTS, `scene-files-${theme}-${width}.png`), animations: "disabled" });
     }
-    for (const [name, label] of [["editable.blend", "File"], ["archive.unknown", "File"], ["notes.txt", "Text file"], ["scene.glb", "3D model"]]) {
+    for (const [name, label] of [["editable.blend", "BLEND"], ["archive.unknown", "File"], ["notes.txt", "Text file"], ["scene.glb", "3D model"]]) {
       const card = page.getByRole("button", { name: `Open ${name}`, exact: true });
       assert.equal(await card.locator(".file-card-sub").innerText(), label);
       const box = await card.boundingBox();
@@ -476,10 +476,11 @@ test("the greeting uses the first word of the profile name and none of the model
 }));
 
 test("the title bar names who the chat is with and opens the details in the side pane", () => fixture(async page => {
-  const chip = page.locator("#session-title .identity-face-btn");
+  const chip = page.locator("#session-title .identity-title-btn");
   await chip.waitFor();
   assert.equal(await chip.getAttribute("aria-label"), "ARK: details");
-  assert.match(await page.locator("#session-title .identity-title-btn").getAttribute("aria-label"), /Quarterly review: recent chats/);
+  assert.equal(await chip.textContent(), "ARK", "the capsule says who, not the chat's title");
+  assert.equal(await page.locator("#session-title .identity-chats-btn").getAttribute("aria-label"), "Chats");
   await chip.click();
   const panel = page.locator("#pane .identity-panel");
   await panel.waitFor();

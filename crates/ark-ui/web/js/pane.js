@@ -101,7 +101,10 @@ export class Pane {
     this.expandButton.setAttribute("aria-label", label);
     this.expandButton.setAttribute("title", label);
     this.expandButton.setAttribute("aria-pressed", String(this.expanded));
-    this.app.dataset.tabs = String([...this.tabs.values()].filter(tab => !tab.suspended).length);
+    const shown = [...this.tabs.values()].filter(tab => !tab.suspended);
+    this.app.dataset.tabs = String(shown.length);
+    // One tab alone needs no tab: its own content says what it is (the details say who).
+    this.app.dataset.paneSingle = shown.length === 1 ? shown[0].key.split(":").pop() : "";
     clear(this.tabsEl);
     for (const t of this.tabs.values()) {
       if (t.suspended) continue;

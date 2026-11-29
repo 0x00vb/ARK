@@ -353,10 +353,11 @@ test("⌘N, the tile menu and /new start a chat with the agent in view", () => f
   assert.equal(calls.filter((call) => call.method === "new_session").length, 2);
 }, { agents: agentRows(4, { program: ["Scout"] }) }));
 
-test("the title opens Recent chats: placeholders, list, current checked, All chats, error, empty", () => fixture(async (page, { control }) => {
-  const title = page.locator(".identity-title-btn");
+test("the chats button opens Recent chats: placeholders, list, current checked, All chats, error, empty", () => fixture(async (page, { control }) => {
+  const title = page.locator(".identity-chats-btn");
   await title.waitFor();
-  assert.match(await title.getAttribute("aria-label"), /First draft: recent chats/);
+  assert.equal(await title.getAttribute("aria-label"), "Chats");
+  assert.match(await page.locator(".identity-title-btn").getAttribute("aria-label"), /: details$/);
   await title.click();
   const menu = page.locator(".recent-menu");
   await menu.locator(".recent-row").first().waitFor();
@@ -367,13 +368,13 @@ test("the title opens Recent chats: placeholders, list, current checked, All cha
   await shot(page, "recent-chats-light");
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "detached" });
-  assert.equal(await title.evaluate((node) => document.activeElement === node), true, "Escape returns focus to the title");
+  assert.equal(await title.evaluate((node) => document.activeElement === node), true, "Escape returns focus to the chats button");
   // An agent's chats: first time placeholders, then the rows; a failure says so and retries.
   await agent(page, "b", "Writer").click();
   await page.getByText(/Chat with Writer/).waitFor();
   let release;
   control.holdConversations = new Promise((resolve) => { release = resolve; });
-  await page.locator(".identity-title-btn").press("Enter");
+  await page.locator(".identity-chats-btn").press("Enter");
   await page.locator(".recent-menu .recent-ghost").first().waitFor();
   assert.equal(await page.locator(".recent-menu .recent-ghost").count(), 3);
   release();
@@ -382,7 +383,7 @@ test("the title opens Recent chats: placeholders, list, current checked, All cha
   assert.equal(await page.locator('.recent-menu [aria-checked="true"]').evaluate((node) => document.activeElement === node), true, "opens on the current chat");
   await page.keyboard.press("Escape");
   control.failConversations = true;
-  await page.locator(".identity-title-btn").click();
+  await page.locator(".identity-chats-btn").click();
   await page.getByText("Could not load", { exact: true }).waitFor();
   assert.equal(await page.locator(".recent-menu .recent-row").count(), 2, "the last list stays");
   control.failConversations = false;
@@ -401,7 +402,7 @@ test("the title opens Recent chats: placeholders, list, current checked, All cha
 test("an agent with no other chat has only New chat in its menu", () => fixture(async (page) => {
   await agent(page, "a", "Mia").click();
   await page.getByText(/Chat with Mia/).waitFor();
-  await page.locator(".identity-title-btn").click();
+  await page.locator(".identity-chats-btn").click();
   await page.locator(".recent-menu .recent-list[aria-busy=false]").waitFor({ state: "attached" });
   assert.deepEqual(await page.locator(".recent-menu .menu-item").allInnerTexts().then((texts) => texts.map((t) => t.split("\n")[0])), ["New chat"]);
 }, { conversations: { "a:Mia": [] } }));
@@ -570,8 +571,8 @@ test("the header row is one size across the sidebar and the title bar, as the ti
   });
   assert.equal(row.topbar, 52);
   assert.equal(row.sidebarTop, row.topbar, "the sidebar's top row is as tall as the title bar");
-  assert.equal(row.face, 28);
-  assert.equal(row.name, 15);
+  assert.equal(row.face, 24);
+  assert.equal(row.name, 14);
   assert.ok(row.weight >= 600, "the name is semibold");
   assert.equal(row.searchMid, row.faceMid, "Search and the face sit on one line");
   assert.equal(row.searchBox, 36);
@@ -794,7 +795,7 @@ test("screenshots of each sidebar state", { skip: !shots }, async () => {
     await both(page, "sidebar-30-agents-scrolled");
   }, { agents: thirty, pins: [["c", "Editor"]] });
   await fixture(async (page) => {
-    await page.locator(".identity-title-btn").click();
+    await page.locator(".identity-chats-btn").click();
     await page.locator(".recent-menu .recent-row").first().waitFor();
     await both(page, "recent-chats");
   }, { agents: agentRows(4), general: [...Array(10)].map((_, i) => ({ id: i === 0 ? "chat-a" : `chat-${i}`, title: ["First draft", "Garden plan", "Budget for March", "Trip to Lisbon", "Reply to Ana", "Quarterly review", "Fix the invoice", "Notes from Monday", "Hiring plan", "Book list"][i], turns: 1, updated_at: iso(i * 5 * HOUR), project: i % 2 ? "b" : "a", project_name: i % 2 ? "Writing" : "Notes" })) });

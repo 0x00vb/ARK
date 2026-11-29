@@ -142,7 +142,7 @@ test("a file link in an agent chat opens in the agent's chat location", () => fi
 
 test("a file card and a thumbnail read in the agent's chat location", () => fixture(async (page, { calls, settle }) => {
   await draw(page);
-  await page.locator(".chat-view .file-card", { hasText: "BRAND-GUIDE.md" }).click();
+  await page.locator(".chat-view .file-card[aria-label=\"Open BRAND-GUIDE.md\"]").click();
   await page.locator("textarea.wb-editor, .fv-body").first().waitFor();
   await page.locator(".chat-view .file-card-image").first().waitFor({ state: "attached" });
   await settle();

@@ -49,6 +49,23 @@ test('shared context menu stays in the window and closes on scroll, resize, Tab 
     await page.setViewportSize({width:900,height:700});await page.getByRole('menu').waitFor({state:'detached'});assert.equal(await page.getByRole('menu').count(),0);
     await page.getByRole('button',{name:'Edge',exact:true}).press('Shift+F10');await page.keyboard.press('Tab');assert.equal(await page.getByRole('menu').count(),0);
     await page.getByRole('button',{name:'Edge',exact:true}).click({button:'right'});await page.mouse.click(1,1);assert.equal(await page.getByRole('menu').count(),0);
+    // A destructive action goes last, under a line, in the error colour, wherever it was listed.
+    await page.evaluate(async()=>{
+      const {bindContextMenu}=await import('/js/context-menu.js');
+      const tile=document.createElement('button');tile.textContent='Tile';tile.style='position:fixed;top:200px;left:200px';document.body.append(tile);
+      bindContextMenu(tile,()=>[{label:'Delete',danger:true,run(){}},{label:'New chat',run(){}},{label:'Pin',run(){}}]);
+    });
+    await page.getByRole('button',{name:'Tile',exact:true}).click({button:'right'});
+    assert.deepEqual(await page.getByRole('menu').locator('.menu-item').allTextContents(),['New chat','Pin','Delete']);
+    assert.equal(await page.getByRole('menu').locator('[role=separator] + .menu-item.danger').textContent(),'Delete');
+    assert.equal(await page.getByRole('menuitem',{name:'Delete'}).evaluate(el=>getComputedStyle(el).color),await page.evaluate(()=>{const p=document.createElement('p');p.style.color='var(--err)';document.body.append(p);const c=getComputedStyle(p).color;p.remove();return c;}));
+    await page.keyboard.press('Escape');
+    // A file's name without its extension; an unknown kind says its short extension.
+    assert.deepEqual(await page.evaluate(async()=>{
+      const {shownName,kindNoun,setFileKinds}=await import('/js/file.js');
+      setFileKinds({ md: 'markdown' }, { markdown: 'markdown document', text: 'text file' });
+      return [shownName('a/package.json'),shownName('.env'),shownName('Report v2.final.md'),kindNoun('text','package.json'),kindNoun('text','notes.unknown'),kindNoun('text','Makefile'),kindNoun('markdown','r.md')];
+    }),['package','.env','Report v2.final','JSON','File','File','Markdown document']);
     await page.evaluate(()=>document.documentElement.dataset.theme='dark');
     if(process.env.ARK_UI_SHOTS){await mkdir(process.env.ARK_UI_SHOTS,{recursive:true});await page.screenshot({path:`${process.env.ARK_UI_SHOTS}/context-menu-dark.png`});}
     await page.setViewportSize({width:390,height:844});

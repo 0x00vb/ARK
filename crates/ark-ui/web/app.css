@@ -1274,7 +1274,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .send::before { content: ""; position: absolute; inset: -5px; }
 .send:active { scale: 0.96; }
 /* Send appears with text, in the agent's colour when the chat has one (BRAND.md section 13). */
-.composer[data-empty="true"]:not([data-running="true"]) .send { opacity: 0; pointer-events: none; }
+.composer[data-empty="true"]:not([data-running="true"]) .send { opacity: 0; visibility: hidden; pointer-events: none; }
 .send-icon { position: absolute; display: grid; place-items: center; transition: opacity 200ms var(--ease), scale 200ms var(--ease), filter 200ms var(--ease); }
 .send-icon.stop { opacity: 0; scale: 0.25; filter: blur(4px); }
 .composer-bar .dictate { order: 2; width: 30px; height: 30px; flex: none; }

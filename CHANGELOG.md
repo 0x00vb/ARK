@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.57.1] - 2026-11-28
+
+### Fixed
+
+- A page served through a proxy loads again on the first try (ADR 0146). A listener took one of 16 places per connection as it accepted it and answered `503 connection limit reached` at once when none was free, and the page's event stream kept one for as long as the page was open. A page loads about 55 modules at once, one connection each through a proxy, so about 1 fresh browser link in 2 lost a module and never showed the sidebar. Now a request waits up to 5 s for one of 16 working places (32 on the client listener), then gets 503 with `Retry-After: 1`. Event streams have 32 places of their own. A listener holds at most 128 other connections and turns the next away at once, with `Retry-After` (at most 64 such answers at a time; past that it closes the connection). A request's head must arrive within 10 s. A 503 is read to the end before the connection closes, so a client sees the answer and not a reset.
+
 ## [0.57.0] - 2026-11-28
 
 Agents work together on the board, tell the person once, and keep what the person said. Computers dial out to the person's runtime and their agents work from there. The runtime owns the model it starts on, a message sent while a turn runs is never dropped, and pets' eyes move.

@@ -1,3 +1,13 @@
+# Core 0.57.1 patch: a page through a proxy loads on the first try (2026-11-28)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.57.1 (2026-11-28), over v0.57.0 (93e66a3). Released from worktree `ark-release` (branch `patch-0.57.1`) |
+| Why | Card e4d8ca24: about 1 fresh browser link in 2 to the owner runtime (Cloudflare tunnel, kamal-proxy) never showed the sidebar. The page loads about 55 modules at once, one connection each through the proxy; the listener took one of 16 places at accept and answered 503 at once; `/events` kept one for the page's life |
+| Change | ADR 0146: 128 open connections (one more: 503 with Retry-After at once, at most 64 such answers at a time), 16 working places (32 on the client listener) waited for up to 5 s after the head, event streams in 32 places of their own, a head within 10 s, a reach waiting on another computer gives its working place back, every refusal half-closes and drains so the client reads it. `Host::call("resource")` boxed: `places.rs` overflowed a 2 MiB test thread on this Mac, also on v0.57.0's code |
+| Tests | `serve.rs`: `a_burst_of_page_requests_waits_for_a_turn_while_the_events_stream_is_open` (40 of 55 refused on v0.57.0), `a_flood_beyond_the_wait_gets_503_with_retry_after` (no Retry-After on v0.57.0), `event_streams_have_their_own_places_and_a_silent_connection_is_let_go`; unit `places_go_back_when_a_request_stops_being_short_work` |
+| Gates | qa (haiku): 6ad6daf FAIL (2 majors: a reach held a working place, a 503 closed on unread bytes), dbfaf55 FAIL (2 majors: uncapped refusal tasks, no reach test), then 76f2997. Release gate and the live check: `../board/evidence/release-20261128/RESULT.md`, "Patch 0.57.1" |
+
 # Core 0.57.0 release: teamwork, the hub, one default model, one send, pets' eyes (2026-11-28)
 
 | Item | State |

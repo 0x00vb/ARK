@@ -210,8 +210,16 @@ const PAIRED_SESSION_DAYS: u64 = 90;
 
 /// How long a client may take to send a request's head and body.
 const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-const CLIENT_CONNECTIONS: usize = 32;
-const FULL_CONNECTIONS: usize = 16;
+/// How long a client may take to send a request's head: a connection that says nothing gives
+/// its place back soon.
+const HEAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a request waits for a working place before it is answered 503 with Retry-After.
+/// A page loads about 55 modules at once through a proxy, one connection each.
+const WORK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+const OPEN_CONNECTIONS: usize = 128;
+const CLIENT_WORKING: usize = 32;
+const FULL_WORKING: usize = 16;
+const STREAMS: usize = 32;
 const CLIENT_BODY_BYTES: usize = 1024 * 1024;
 const CLIENT_PAIR_BODY_BYTES: usize = 16 * 1024;
 const CLIENT_RESULT_BYTES: u64 = 50 * 1024 * 1024;
@@ -220,6 +228,41 @@ static CLIENT_RESULT_DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore:
 enum Check {
     OneTime(String),
     Tokens(Tokens),
+}
+
+/// What a listener serves at once. `open`: connections it holds, waiting ones included (a
+/// stream or a carried dial gives its place back); one more is refused at once. `working`:
+/// requests whose body it reads or that it answers; one more waits up to [`WORK_WAIT`].
+/// `streams`: event streams, which last as long as their page and so never hold a working place.
+struct Limits {
+    open: Arc<tokio::sync::Semaphore>,
+    working: Arc<tokio::sync::Semaphore>,
+    streams: Arc<tokio::sync::Semaphore>,
+}
+
+/// The places one connection holds; they go back when it ends.
+struct Places {
+    held: Vec<tokio::sync::OwnedSemaphorePermit>,
+    streams: Arc<tokio::sync::Semaphore>,
+}
+
+impl Places {
+    /// The request became a stream: it gives its places back and takes a stream's. False when
+    /// every stream place is taken.
+    fn stream(&mut self) -> bool {
+        match Arc::clone(&self.streams).try_acquire_owned() {
+            Ok(stream) => {
+                self.held = vec![stream];
+                true
+            }
+            Err(_) => false,
+        }
+    }
+
+    /// A computer's dial is carried for hours: it holds no place meanwhile (ADR 0138).
+    fn carried(&mut self) {
+        self.held.clear();
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -250,9 +293,7 @@ struct RequestContext {
     route_id: Arc<Option<String>>,
     provider_authorization: Option<Arc<ark_model::authorization::ClaudeAuthorization>>,
     provider_listener_id: Option<String>,
-    /// The connections this listener serves at once. A computer's dial lasts for hours, so it
-    /// gives its place back while it is carried (ADR 0138).
-    connection_limit: Arc<tokio::sync::Semaphore>,
+    limits: Arc<Limits>,
 }
 
 struct ProviderAuthorizationGuard {
@@ -355,15 +396,16 @@ async fn serve_with(
     let provider_listener_id = provider_authorization
         .as_ref()
         .map(|_| uuid::Uuid::new_v4().to_string());
-    let connection_limit = Arc::new(tokio::sync::Semaphore::new(
-        if surface == ListenerSurface::ClientOnly {
-            CLIENT_CONNECTIONS
-        } else {
-            FULL_CONNECTIONS
-        },
-    ));
+    let limits = Arc::new(Limits {
+        open: Arc::new(tokio::sync::Semaphore::new(OPEN_CONNECTIONS)),
+        working: Arc::new(tokio::sync::Semaphore::new(match surface {
+            ListenerSurface::ClientOnly => CLIENT_WORKING,
+            ListenerSurface::Full => FULL_WORKING,
+        })),
+        streams: Arc::new(tokio::sync::Semaphore::new(STREAMS)),
+    });
     let request_context = RequestContext {
-        connection_limit: connection_limit.clone(),
+        limits: limits.clone(),
         host: host.clone(),
         assets,
         check: check.clone(),
@@ -416,30 +458,28 @@ async fn serve_with(
                         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                         continue;
                     };
-                    let permit = match Arc::clone(&connection_limit).try_acquire_owned() {
+                    let permit = match Arc::clone(&limits.open).try_acquire_owned() {
                         Ok(permit) => permit,
                         Err(_) => {
                             if surface == ListenerSurface::Full {
                                 let mut sock = sock;
-                                let _ = tokio::time::timeout(std::time::Duration::from_millis(100), respond(&mut sock, "503 Service Unavailable", "text/plain", b"connection limit reached")).await;
+                                let _ = tokio::time::timeout(std::time::Duration::from_millis(100), busy(&mut sock)).await;
                             }
                             continue;
                         }
                     };
                     let request_context = request_context.clone();
                     connections.spawn(async move {
-                        let _permit = permit;
-                        let _ = handle(sock, request_context).await;
+                        let _ = handle(sock, request_context, permit).await;
                     });
                 }
                 Some(sock) = dialed.recv() => {
-                    let Ok(permit) = Arc::clone(&connection_limit).try_acquire_owned() else {
+                    let Ok(permit) = Arc::clone(&limits.open).try_acquire_owned() else {
                         continue;
                     };
                     let request_context = request_context.clone();
                     connections.spawn(async move {
-                        let _permit = permit;
-                        let _ = handle(sock, request_context).await;
+                        let _ = handle(sock, request_context, permit).await;
                     });
                 }
                 Some(_) = connections.join_next(), if !connections.is_empty() => {}
@@ -620,6 +660,8 @@ impl Request {
 enum RequestReadError {
     BodyTooLarge,
     HeaderTooLarge,
+    HeadTimeout,
+    Busy,
     WebhookLimited,
 }
 impl std::fmt::Display for RequestReadError {
@@ -627,32 +669,50 @@ impl std::fmt::Display for RequestReadError {
         f.write_str(match self {
             Self::BodyTooLarge => "body too large",
             Self::HeaderTooLarge => "header too large",
+            Self::HeadTimeout => "request head timeout",
+            Self::Busy => "connection limit reached",
             Self::WebhookLimited => "webhook traffic limit reached",
         })
     }
 }
 impl std::error::Error for RequestReadError {}
 
+/// A request and the places reading it took: a working place, and a webhook's own.
+type ReadRequest = (
+    Request,
+    tokio::sync::OwnedSemaphorePermit,
+    Option<tokio::sync::OwnedSemaphorePermit>,
+);
+
 async fn read_request<S: AsyncRead + Unpin>(
     sock: &mut S,
     surface: ListenerSurface,
     host: &Host,
-) -> anyhow::Result<(Request, Option<tokio::sync::OwnedSemaphorePermit>)> {
+    working: &Arc<tokio::sync::Semaphore>,
+) -> anyhow::Result<ReadRequest> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 8192];
-    let head_end = loop {
-        let n = sock.read(&mut chunk).await?;
-        if n == 0 {
-            anyhow::bail!("closed");
+    let head = tokio::time::timeout(HEAD_TIMEOUT, async {
+        loop {
+            let n = sock.read(&mut chunk).await?;
+            if n == 0 {
+                anyhow::bail!("closed");
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                return Ok(i);
+            }
+            if buf.len() > 64 * 1024 {
+                return Err(RequestReadError::HeaderTooLarge.into());
+            }
         }
-        buf.extend_from_slice(&chunk[..n]);
-        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break i;
-        }
-        if buf.len() > 64 * 1024 {
-            return Err(RequestReadError::HeaderTooLarge.into());
-        }
-    };
+    })
+    .await;
+    let head_end = head.map_err(|_| RequestReadError::HeadTimeout)??;
+    // The body is read with a working place: it may be large, and it is work.
+    let working = tokio::time::timeout(WORK_WAIT, Arc::clone(working).acquire_owned())
+        .await
+        .map_err(|_| RequestReadError::Busy)??;
     let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
     let mut lines = head.split("\r\n");
     let mut first = lines.next().unwrap_or("").split_whitespace();
@@ -706,8 +766,21 @@ async fn read_request<S: AsyncRead + Unpin>(
             headers,
             body,
         },
+        working,
         webhook_permit,
     ))
+}
+
+/// The answer when this listener has no place for a request now.
+async fn busy<S: AsyncWrite + Unpin>(sock: &mut S) -> anyhow::Result<()> {
+    respond_with(
+        sock,
+        "503 Service Unavailable",
+        "text/plain",
+        "Retry-After: 1\r\n",
+        b"connection limit reached",
+    )
+    .await
 }
 
 async fn respond<S: AsyncWrite + Unpin>(
@@ -793,6 +866,7 @@ impl Cookie {
 async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
     mut sock: S,
     context: RequestContext,
+    open: tokio::sync::OwnedSemaphorePermit,
 ) -> anyhow::Result<()> {
     let RequestContext {
         host,
@@ -805,46 +879,61 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
         route_id,
         provider_authorization,
         provider_listener_id,
-        connection_limit,
+        limits,
     } = context;
     let check = check.as_ref();
     let entry = entry.as_ref();
     let account_pairing = account_pairing.as_ref();
     let route_id = route_id.as_ref();
-    let (req, _webhook_permit) =
-        match tokio::time::timeout(READ_TIMEOUT, read_request(&mut sock, surface, &host)).await {
-            Ok(Ok(request)) => request,
-            Ok(Err(error)) => {
-                if matches!(
-                    error.downcast_ref::<RequestReadError>(),
-                    Some(RequestReadError::WebhookLimited)
-                ) {
-                    return respond_with(
-                        &mut sock,
-                        "429 Too Many Requests",
-                        "application/json",
-                        "Retry-After: 1\r\n",
-                        br#"{"error":"webhook traffic limit reached","retry_after_secs":1}"#,
-                    )
-                    .await;
-                }
-                let status = match error.downcast_ref::<RequestReadError>() {
-                    Some(RequestReadError::BodyTooLarge) => "413 Payload Too Large",
-                    Some(RequestReadError::HeaderTooLarge) => "431 Request Header Fields Too Large",
-                    _ => "400 Bad Request",
-                };
-                return respond(&mut sock, status, "text/plain", status.as_bytes()).await;
+    let (req, working, _webhook_permit) = match tokio::time::timeout(
+        READ_TIMEOUT,
+        read_request(&mut sock, surface, &host, &limits.working),
+    )
+    .await
+    {
+        Ok(Ok(request)) => request,
+        Ok(Err(error)) => {
+            if matches!(
+                error.downcast_ref::<RequestReadError>(),
+                Some(RequestReadError::Busy)
+            ) {
+                return busy(&mut sock).await;
             }
-            Err(_) => {
-                return respond(
+            if matches!(
+                error.downcast_ref::<RequestReadError>(),
+                Some(RequestReadError::WebhookLimited)
+            ) {
+                return respond_with(
                     &mut sock,
-                    "408 Request Timeout",
-                    "text/plain",
-                    b"request timeout",
+                    "429 Too Many Requests",
+                    "application/json",
+                    "Retry-After: 1\r\n",
+                    br#"{"error":"webhook traffic limit reached","retry_after_secs":1}"#,
                 )
-                .await
+                .await;
             }
-        };
+            let status = match error.downcast_ref::<RequestReadError>() {
+                Some(RequestReadError::BodyTooLarge) => "413 Payload Too Large",
+                Some(RequestReadError::HeaderTooLarge) => "431 Request Header Fields Too Large",
+                Some(RequestReadError::HeadTimeout) => "408 Request Timeout",
+                _ => "400 Bad Request",
+            };
+            return respond(&mut sock, status, "text/plain", status.as_bytes()).await;
+        }
+        Err(_) => {
+            return respond(
+                &mut sock,
+                "408 Request Timeout",
+                "text/plain",
+                b"request timeout",
+            )
+            .await
+        }
+    };
+    let mut places = Places {
+        held: vec![open, working],
+        streams: Arc::clone(&limits.streams),
+    };
     let token_authed = match check {
         Check::OneTime(token) => {
             let host_ok = matches!(
@@ -1069,10 +1158,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             sock.write_all(crate::dial::upgrade_answer(key).as_bytes())
                 .await?;
             let ws = crate::dial::server(sock).await;
-            // Carried for hours: its place goes back to the other requests meanwhile.
-            connection_limit.add_permits(1);
+            places.carried();
             let carried = computers.carry(&id, ws).await;
-            connection_limit.forget_permits(1);
             if let Err(e) = carried {
                 tracing::info!("dial of {id}: {e:#}");
             }
@@ -2510,6 +2597,9 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 Check::OneTime(_) => unreachable!("native clients require saved tokens"),
             };
             let owner = client_device_id(client_credential);
+            if !places.stream() {
+                return busy(&mut sock).await;
+            }
             let mut receiver = host.subscribe();
             sock.write_all(
                 format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n{PAGE_HEADERS}Connection: keep-alive\r\n\r\n: ready\n\n")
@@ -2751,6 +2841,9 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                     .is_none_or(|(t, c)| t.check(c).is_some())
             };
             let mut checked = std::time::Instant::now();
+            if !places.stream() {
+                return busy(&mut sock).await;
+            }
             let mut rx = host.subscribe();
             sock.write_all(
                 format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n{PAGE_HEADERS}Connection: keep-alive\r\n\r\n: ready\n\n")

@@ -4852,3 +4852,152 @@ async fn the_phone_names_a_new_agent_and_gives_it_a_pet() {
     .await;
     assert!(!response.contains("\"completed\""), "{response}");
 }
+
+/// A runtime behind a proxy whose events stream is open and whose saved-token check passes.
+async fn proxied_runtime(dir: &std::path::Path) -> (u16, String, tokio::net::TcpStream) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let tokens = Tokens::in_store(dir);
+    let script = tokens.create("script").unwrap();
+    let (_host, served) = ArkUi::new(app(dir))
+        .access(Access::Tokens(tokens))
+        .serve_background("127.0.0.1:0")
+        .await
+        .unwrap();
+    let auth = format!("Authorization: Bearer {script}\r\n");
+    let mut events = tokio::net::TcpStream::connect(("127.0.0.1", served.port))
+        .await
+        .unwrap();
+    events
+        .write_all(
+            format!("GET /events HTTP/1.1\r\nHost: ark.example.com\r\n{auth}\r\n").as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut buf = vec![0u8; 1024];
+    let n = events.read(&mut buf).await.unwrap();
+    assert!(String::from_utf8_lossy(&buf[..n]).starts_with("HTTP/1.1 200"));
+    (served.port, auth, events)
+}
+
+/// A page through a proxy loads about 55 modules at once, one connection each, while its
+/// events stream stays open. More requests than the listener works on at once wait for a turn;
+/// none is refused (card e4d8ca24: a refused module stopped the page).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_burst_of_page_requests_waits_for_a_turn_while_the_events_stream_is_open() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = tempfile::tempdir().unwrap();
+    let (port, auth, _events) = proxied_runtime(dir.path()).await;
+    let modules: Vec<String> = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/web/js"))
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".js"))
+        .take(54)
+        .collect();
+    assert!(modules.len() >= 40, "{modules:?}");
+    let mut socks = Vec::new();
+    for _ in 0..=modules.len() {
+        socks.push(
+            tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap(),
+        );
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let mut requests = modules
+        .iter()
+        .map(|m| format!("GET /js/{m} HTTP/1.1\r\nHost: ark.example.com\r\n\r\n"))
+        .collect::<Vec<_>>();
+    requests.push(rpc("ark.example.com", &auth, "hello"));
+    let mut answers = tokio::task::JoinSet::new();
+    for (mut sock, request) in socks.into_iter().zip(requests) {
+        answers.spawn(async move {
+            sock.write_all(request.as_bytes()).await.unwrap();
+            let mut out = Vec::new();
+            let _ = sock.read_to_end(&mut out).await;
+            let head = String::from_utf8_lossy(&out[..out.len().min(60)]).into_owned();
+            (request.lines().next().unwrap_or("").to_string(), head)
+        });
+    }
+    let mut refused = Vec::new();
+    while let Some(answer) = answers.join_next().await {
+        let (request, head) = answer.unwrap();
+        if !head.starts_with("HTTP/1.1 200") {
+            refused.push(format!("{request}: {head}"));
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "{} refused: {refused:#?}",
+        refused.len()
+    );
+}
+
+/// The wait is short and the line is not endless: requests that cannot get a turn in time,
+/// and connections beyond the listener's room, get 503 with Retry-After.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flood_beyond_the_wait_gets_503_with_retry_after() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = tempfile::tempdir().unwrap();
+    let (port, auth, _events) = proxied_runtime(dir.path()).await;
+    // Uploads that never finish their body hold every working place.
+    let mut slow = Vec::new();
+    for _ in 0..64 {
+        let mut sock = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        sock.write_all(
+            format!("POST /rpc HTTP/1.1\r\nHost: ark.example.com\r\n{auth}Content-Length: 100\r\n\r\n{{")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+        slow.push(sock);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let started = std::time::Instant::now();
+    let mut late = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let _ = late
+        .write_all(b"GET /js/app.js HTTP/1.1\r\nHost: ark.example.com\r\n\r\n")
+        .await;
+    let mut out = Vec::new();
+    let _ = late.read_to_end(&mut out).await;
+    let late = String::from_utf8_lossy(&out).into_owned();
+    assert!(
+        late.starts_with("HTTP/1.1 503"),
+        "{}",
+        &late[..late.len().min(200)]
+    );
+    assert!(
+        late.contains("Retry-After: "),
+        "{}",
+        &late[..late.len().min(200)]
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        started.elapsed()
+    );
+
+    // Connections that send nothing fill the room: the next one is turned away at once.
+    let mut idle = Vec::new();
+    let turned_away = loop {
+        assert!(idle.len() < 1000, "no bound on waiting connections");
+        let mut sock = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let mut first = [0u8; 1];
+        match tokio::time::timeout(Duration::from_millis(50), sock.peek(&mut first)).await {
+            Ok(Ok(n)) if n > 0 => {
+                let mut out = Vec::new();
+                let _ = sock.read_to_end(&mut out).await;
+                break String::from_utf8_lossy(&out).into_owned();
+            }
+            _ => idle.push(sock),
+        }
+    };
+    assert!(turned_away.starts_with("HTTP/1.1 503"), "{turned_away}");
+    assert!(turned_away.contains("Retry-After: "), "{turned_away}");
+    drop(slow);
+}

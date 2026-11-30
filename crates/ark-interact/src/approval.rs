@@ -79,53 +79,25 @@ pub fn approval_choices(req: &ApprovalRequest) -> Vec<Choice> {
             choice("Do it again", ApprovalDecision::AllowOnce, None),
         ];
     }
-    // The computer is asked once a turn, when an agent first takes it: the yes covers the rest
-    // of the turn and is never remembered. Stop in the window takes it back.
-    if req.class == COMPUTER {
-        return vec![
-            choice("Allow", ApprovalDecision::AllowOnce, None),
-            choice("Deny", ApprovalDecision::Deny, None),
-        ];
-    }
-    // Nothing covers it ahead: each call is its own question.
-    if req.ask_each_time {
-        return vec![
-            choice("Allow once", ApprovalDecision::AllowOnce, None),
-            choice("Deny", ApprovalDecision::Deny, None),
-        ];
-    }
-    // A grant narrower than the action names what it covers on its button: one command. The
-    // question above already shows which.
-    if let Some(what) = grant_scope(req) {
-        return vec![
-            choice("Allow once", ApprovalDecision::AllowOnce, None),
-            choice(
-                &format!("Allow {what} for this session"),
-                ApprovalDecision::AllowSession,
-                None,
-            ),
-            choice(
-                &format!("Always allow {what}"),
-                ApprovalDecision::AllowAlways,
-                None,
-            ),
-            choice("Deny", ApprovalDecision::Deny, None),
-        ];
-    }
-    vec![
-        choice("Allow once", ApprovalDecision::AllowOnce, None),
-        choice(
-            "Allow for this session",
-            ApprovalDecision::AllowSession,
-            Some(format!("don't ask again for `{}`", req.class)),
-        ),
-        choice(
-            "Always in this project",
+    // Two answers: Allow and Not now. A lasting yes is the small third choice, "Always allow
+    // this", never a default. The computer is asked once a turn, when an agent first takes it:
+    // its yes covers the rest of the turn and is never remembered. Stop in the window takes it
+    // back. A call that asks each time has nothing to remember either.
+    let mut choices = vec![
+        choice("Allow", ApprovalDecision::AllowOnce, None),
+        choice("Not now", ApprovalDecision::Deny, None),
+    ];
+    if req.class != COMPUTER && !req.ask_each_time {
+        // A grant narrower than the action names what it covers: one command. The question
+        // above already shows which.
+        let what = grant_scope(req).unwrap_or_else(|| "this".into());
+        choices.push(choice(
+            &format!("Always allow {what}"),
             ApprovalDecision::AllowAlways,
             Some("until you remove it in /grants".into()),
-        ),
-        choice("Deny", ApprovalDecision::Deny, None),
-    ]
+        ));
+    }
+    choices
 }
 
 /// What a lasting answer covers when a grant is narrower than the action, as a button names
@@ -282,19 +254,35 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 ("Allow".to_string(), ApprovalDecision::AllowOnce),
-                ("Deny".to_string(), ApprovalDecision::Deny)
+                ("Not now".to_string(), ApprovalDecision::Deny)
             ]
         );
         let mut cmd = req();
         cmd.class = "process.start:npm run dev@".into();
-        assert_eq!(labels(&cmd)[1], "Allow this command for this session");
         assert_eq!(
-            labels(&req()),
+            labels(&cmd),
+            ["Allow", "Not now", "Always allow this command"]
+        );
+        let mut each = req();
+        each.ask_each_time = true;
+        assert_eq!(labels(&each), ["Allow", "Not now"]);
+    }
+
+    /// Two answers and a small lasting one, in plain words: no "session" (live audit L7).
+    #[test]
+    fn an_approval_offers_allow_and_not_now_with_always_as_the_small_third() {
+        assert_eq!(
+            approval_choices(&req())
+                .into_iter()
+                .map(|c| (c.label, c.decision))
+                .collect::<Vec<_>>(),
             [
-                "Allow once",
-                "Allow for this session",
-                "Always in this project",
-                "Deny"
+                ("Allow".to_string(), ApprovalDecision::AllowOnce),
+                ("Not now".to_string(), ApprovalDecision::Deny),
+                (
+                    "Always allow this".to_string(),
+                    ApprovalDecision::AllowAlways
+                )
             ]
         );
     }

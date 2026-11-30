@@ -421,7 +421,9 @@ impl Command for Grants {
         let (session, lasting) = ix.grants_view();
         if session.is_empty() && lasting.is_empty() {
             return Ok(r
-                .note("Nothing runs without asking. Approvals offer \"for this session\" and \"always in this project\".")
+                .note(
+                    "Nothing is always allowed. \"Always allow this\" on a question adds it here.",
+                )
                 .into());
         }
         if !lasting.is_empty() {
@@ -440,7 +442,7 @@ impl Command for Grants {
                     command: Some(format!("/grants remove {}", g.class)),
                 });
             }
-            r = r.heading("Always in this project").table(t);
+            r = r.heading("Always allowed in this project").table(t);
         }
         let only_session: Vec<&String> = session
             .iter()
@@ -892,9 +894,7 @@ impl Command for Processes {
         }
         let all = procs.list();
         if all.is_empty() {
-            return Ok(r
-                .note("Nothing runs. Agents ask before they start a process.")
-                .into());
+            return Ok(r.note("Nothing runs.").into());
         }
         let mut t = Table::plain(4);
         for p in &all {

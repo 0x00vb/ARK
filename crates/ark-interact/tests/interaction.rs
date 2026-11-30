@@ -996,7 +996,7 @@ impl Adapter for Drafts {
     }
 }
 
-/// "Always in this project" lasts across sessions of the project and shows in `/grants`; removed
+/// "Always allow this" lasts across sessions of the project and shows in `/grants`; removed
 /// there, the next save asks again.
 #[tokio::test]
 async fn an_always_grant_lasts_until_removed_with_grants() {
@@ -1053,7 +1053,7 @@ async fn an_always_grant_lasts_until_removed_with_grants() {
     assert_eq!(n(), 1, "a new session of the project did not ask");
     let list = ix.execute("/grants").await.report.plain_text();
     assert!(
-        list.contains("Always in this project") && list.contains("drafts.save"),
+        list.contains("Always allowed in this project") && list.contains("drafts.save"),
         "{list}"
     );
 

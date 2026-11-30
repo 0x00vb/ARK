@@ -187,9 +187,9 @@ mod tests {
         let MenuKey::Decide(d) = m.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)) else {
             panic!()
         };
-        assert_eq!(d, ApprovalDecision::AllowSession);
+        assert_eq!(d, ApprovalDecision::Deny);
         m.answer(d);
-        assert_eq!(task.await.unwrap(), ApprovalDecision::AllowSession);
+        assert_eq!(task.await.unwrap(), ApprovalDecision::Deny);
     }
 
     #[tokio::test]
@@ -211,7 +211,7 @@ mod tests {
             m.key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)),
             MenuKey::Redraw
         );
-        assert_eq!(m.selected, 3, "up from the top wraps to Deny");
+        assert_eq!(m.selected, 2, "up from the top wraps to Always allow this");
     }
 
     #[tokio::test]
@@ -253,9 +253,9 @@ mod tests {
         let text = m.render(&theme).join("\n");
         assert!(text.contains("ARK wants to:"));
         assert!(text.contains("manuscript.save(file=\"ch4.md\")"));
-        assert!(text.contains("› 1. Allow once"));
-        assert!(text.contains("Allow for this session"));
-        assert!(text.contains("3. Always in this project"));
-        assert!(text.contains("4. Deny"));
+        assert!(text.contains("› 1. Allow"));
+        assert!(text.contains("2. Not now"));
+        assert!(text.contains("3. Always allow this"));
+        assert!(!text.contains("session"));
     }
 }

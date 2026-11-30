@@ -143,8 +143,10 @@ pub fn describe(
                     .tone(Tone::Muted)
             } else {
                 let msg = error.clone().unwrap_or_else(|| summary.clone());
-                Activity::new(K::Result, msg.lines().next().unwrap_or("").to_string())
-                    .tone(Tone::Error)
+                // The person reads what went wrong, not which layer said so ("tool error: ").
+                let line = msg.lines().next().unwrap_or("");
+                let line = line.strip_prefix("tool error: ").unwrap_or(line);
+                Activity::new(K::Result, line.to_string()).tone(Tone::Error)
             };
             a.call = Some(id.clone());
             a.action = Some(action.clone());
@@ -437,6 +439,26 @@ mod tests {
         .unwrap();
         assert_eq!(failed.label, "no such file");
         assert_eq!(failed.tone, Tone::Error);
+        // A tool's own error reads without the runtime's prefix (live audit L8).
+        let tool_error = describe(
+            &labels,
+            &names,
+            &HarnessEvent::ToolResult {
+                id: "c2".into(),
+                action: "files.read".into(),
+                ok: false,
+                summary: "failed".into(),
+                invocation: "i".into(),
+                duration_ms: None,
+                error: Some("tool error: there is no file a.xlsx".into()),
+                context_tokens: 0,
+                raw_tokens: 0,
+                files: Vec::new(),
+                before: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_eq!(tool_error.label, "there is no file a.xlsx");
         assert!(describe(&labels, &names, &HarnessEvent::Step { index: 1 }).is_none());
     }
 }

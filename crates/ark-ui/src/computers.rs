@@ -32,6 +32,35 @@ pub fn kept(store_root: &std::path::Path, name: &str) -> ark_store::Result<bool>
     Ok(store.get_record(KIND, name)?.is_some() || store.get_record(REMOVED, name)?.is_some())
 }
 
+/// A code for a computer to join the runtime that serves the store at `store_root`, named
+/// `name` there (ADR 0138): `K7Q4-ZP2M`, good for ten minutes. For an app's command on the
+/// same store as that runtime, which reads `access.json` at each join.
+pub fn invite(store_root: &std::path::Path, name: &str) -> anyhow::Result<String> {
+    let name = name.trim();
+    anyhow::ensure!(
+        !name.is_empty() && name.chars().count() <= 64,
+        "a computer needs a name of 1 to 64 characters"
+    );
+    crate::access::Tokens::in_store(store_root).computer_code_named(INVITE, name)
+}
+
+/// Remove the computer `id` (`c` and 12 hex characters) that joined the runtime serving the
+/// store at `store_root`, from an app's command: its credential ends at once, so its next dial
+/// hears `removed` and it signs that runtime out; the runtime forgets it within seconds, as
+/// if the person removed it there. Whether it was a live member; removing one twice is not
+/// an error.
+pub fn remove_joined(store_root: &std::path::Path, id: &str) -> anyhow::Result<bool> {
+    anyhow::ensure!(
+        id.len() == 13
+            && id.starts_with('c')
+            && id[1..]
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "a computer's id is c and 12 hex characters"
+    );
+    crate::access::Tokens::in_store(store_root).revoke_computer(id)
+}
+
 /// Computers the person removed, by name.
 const REMOVED: &str = "computer_removed";
 
@@ -247,6 +276,23 @@ impl Computers {
             .into_iter()
             .find(|r| r.dial.as_deref() == Some(id))
             .map(|r| r.name)
+    }
+
+    /// The computers kept here whose credential ended outside this process
+    /// ([`remove_joined`]).
+    pub(crate) fn removed_elsewhere(&self) -> Vec<String> {
+        let Some(tokens) = self.tokens.get() else {
+            return Vec::new();
+        };
+        self.records()
+            .into_iter()
+            .filter(|r| {
+                r.dial
+                    .as_deref()
+                    .is_some_and(|id| tokens.computer_removed(id))
+            })
+            .map(|r| r.name)
+            .collect()
     }
 
     /// Whether the computer `id` is one kept here (it may dial).

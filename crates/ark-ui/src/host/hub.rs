@@ -25,6 +25,27 @@ const HUB_ANCHOR: &str = "hub_anchor";
 const READ: std::time::Duration = std::time::Duration::from_secs(3);
 
 impl Host {
+    /// Whether the runtime this computer joined may make `method` with `params` here, with the
+    /// hub token this computer gave it (ADR 0138, amended): the calls of `hub_scope`, and an
+    /// answer only to a question this computer asked. Errors are the words the hub shows.
+    pub(crate) fn hub_allows(&self, method: &str, params: &Value) -> Result<(), String> {
+        crate::hub_scope::allowed(method, params)?;
+        // A question that a chat this computer holds on another computer asks is answered
+        // there, by whoever holds that chat: never on through here.
+        if method == "approve" {
+            if let Some(id) = params["id"].as_str() {
+                if self
+                    .held_questions()
+                    .iter()
+                    .any(|q| q["id"].as_str() == Some(id))
+                {
+                    return Err("That question is another computer's to answer".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// `hub_agents {origin}` on a computer: its live agents per top project, with a chat of
     /// that project that anchors them. Projects that are copies of `origin`'s own are left
     /// out: `origin` placed those agents itself.
@@ -602,6 +623,56 @@ impl Host {
     }
 
     /// Follow again the hand-offs a stopped process left open.
+    /// Remove the computer `name` (`computer_remove`): there, then here with its chats and
+    /// mirrors.
+    pub(crate) async fn remove_computer(
+        &self,
+        name: &str,
+        delete_store: bool,
+        here_only: bool,
+    ) -> anyhow::Result<()> {
+        let c = self
+            .computers
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("this app does not add computers"))?;
+        let sessions: Vec<String> = ark_interact::held::list(&self.engine, None)
+            .into_iter()
+            .filter(|c| c.place == name)
+            .map(|c| c.session)
+            .collect();
+        c.remove(name, delete_store, here_only).await?;
+        self.forget_place(name, &sessions).await;
+        self.forget_mirrors(name);
+        self.emit(json!({ "kind": "attention", "linked": true }));
+        Ok(())
+    }
+
+    /// Forget, every few seconds, a computer whose credential an app's command ended on this
+    /// store (`computers::remove_joined`), as if the person removed it here: it is signed out
+    /// there when it answers, else at its next dial. Ends with the host.
+    pub(crate) fn watch_removed_computers(self: &Arc<Self>) {
+        let host = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                let Some(host) = host.upgrade() else { return };
+                let Some(c) = host.computers.get().cloned() else {
+                    return;
+                };
+                for name in c.removed_elsewhere() {
+                    // Keys it was sent stay there when it does not answer to forget them.
+                    let gone = match host.remove_computer(&name, false, false).await {
+                        Ok(()) => Ok(()),
+                        Err(_) => host.remove_computer(&name, false, true).await,
+                    };
+                    if let Err(e) = gone {
+                        tracing::warn!("computer {name}: {e:#}");
+                    }
+                }
+            }
+        });
+    }
+
     pub(crate) fn resume_handoffs(self: &Arc<Self>) {
         let open: Vec<(String, Handed)> = self
             .engine

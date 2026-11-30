@@ -414,7 +414,7 @@ pub struct Membership {
     pub computer: String,
     /// This computer's credential there: it opens only the dial.
     pub credential: String,
-    /// The name of the token this computer gave that runtime, in its own `access.json`.
+    /// The name of the hub token this computer gave that runtime, in its own `access.json`.
     pub token_name: String,
     /// That runtime removed this computer: its token here is revoked, nothing dials.
     #[serde(default)]
@@ -473,8 +473,9 @@ pub fn checked_url(url: &str) -> anyhow::Result<reqwest::Url> {
     Ok(parsed)
 }
 
-/// Join the runtime at `url` with a `code` made there, as `name`: make a token for it here,
-/// trade the code for this computer's credential, and keep both. A computer that joined
+/// Join the runtime at `url` with a `code` made there, as `name`: make a hub token for it here
+/// ([`Tokens::create_hub`]: only the calls a hub makes, never an owner's), trade the code for
+/// this computer's credential, and keep both. A computer that joined
 /// another runtime leaves it first. The serving process starts dialing within 10 s.
 pub async fn join(store: &Path, url: &str, code: &str, name: &str) -> anyhow::Result<Membership> {
     let parsed = checked_url(url)?;
@@ -486,7 +487,7 @@ pub async fn join(store: &Path, url: &str, code: &str, name: &str) -> anyhow::Re
     }
     let token_name = format!("hub {host}");
     let _ = tokens.revoke(&token_name);
-    let token = tokens.create(&token_name)?;
+    let token = tokens.create_hub(&token_name)?;
     let answer = async {
         let res = reqwest::Client::new()
             .post(format!("{url}{JOIN_PATH}"))

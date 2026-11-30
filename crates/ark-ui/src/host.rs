@@ -5024,25 +5024,12 @@ impl Host {
                 Ok(json!({ "started": true }))
             }
             "computer_remove" => {
-                let c = self
-                    .computers
-                    .get()
-                    .ok_or_else(|| anyhow::anyhow!("this app does not add computers"))?;
-                let name = s("name");
-                let sessions: Vec<String> = ark_interact::held::list(&self.engine, None)
-                    .into_iter()
-                    .filter(|c| c.place == name)
-                    .map(|c| c.session)
-                    .collect();
-                c.remove(
-                    &name,
+                self.remove_computer(
+                    &s("name"),
                     params["delete_store"].as_bool().unwrap_or(false),
                     params["here_only"].as_bool().unwrap_or(false),
                 )
                 .await?;
-                self.forget_place(&name, &sessions).await;
-                self.forget_mirrors(&name);
-                self.emit(json!({ "kind": "attention", "linked": true }));
                 Ok(json!({}))
             }
             // The command a setup step left for the person, in a terminal on this computer:

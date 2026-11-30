@@ -11,7 +11,7 @@ use ark_interact::App;
 use ark_sdk::prelude::ark_connect::MemorySecrets;
 use ark_sdk::prelude::ark_model::MockProvider;
 use ark_sdk::prelude::*;
-use ark_ui::access::Tokens;
+use ark_ui::access::{CredentialScope, Tokens};
 use ark_ui::computers::ComputerSetup;
 use ark_ui::remote::Client;
 use ark_ui::{Access, ArkUi, Host};
@@ -95,12 +95,22 @@ async fn hub(dir: &Path) -> Hub {
 }
 
 async fn computer(dir: &Path) -> Arc<Host> {
-    let (host, _) = ArkUi::new(app(dir))
+    computer_at(dir).await.0
+}
+
+/// A computer and the address it serves at.
+async fn computer_at(dir: &Path) -> (Arc<Host>, String) {
+    let (host, served) = ArkUi::new(app(dir))
         .access(Access::Tokens(Tokens::in_store(dir)))
         .serve_background("127.0.0.1:0")
         .await
         .unwrap();
-    host
+    (host, format!("http://127.0.0.1:{}", served.port))
+}
+
+/// The token the hub keeps for the computer it calls `name`.
+fn hub_token(hub: &Hub, name: &str) -> String {
+    hub.host.links().page(name).unwrap().1
 }
 
 async fn invite(hub: &Hub) -> String {
@@ -775,4 +785,253 @@ async fn reach_needs_a_running_turn_the_hub_started_there() {
         .await
         .unwrap();
     assert_eq!(res.status().as_u16(), 401);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hub_refuses_a_join_that_offers_anything_but_a_hub_token() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let hub = hub(a.path()).await;
+    let code = invite(&hub).await;
+    let http = reqwest::Client::new();
+    // An owner token, as a computer older than hub tokens sends, and shapes that only look
+    // like a hub token.
+    let owner = Tokens::in_store(b.path()).create("hub old").unwrap();
+    let upper = format!("arkh_{}", "A".repeat(64));
+    for token in [owner.as_str(), "", "arkh_0123", upper.as_str()] {
+        let res = http
+            .post(format!("{}{}", hub.url, ark_ui::dial::JOIN_PATH))
+            .json(&json!({ "code": code, "name": "old", "token": token }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 400, "{token}");
+        let v: Value = res.json().await.unwrap();
+        assert_eq!(v["error"], "Update ARK on this computer");
+    }
+    assert!(computers(&hub).await.is_empty());
+
+    // The code is still unused: a computer that offers a hub token joins with it.
+    let m = ark_ui::dial::join(b.path(), &hub.url, &code, "macbook")
+        .await
+        .unwrap();
+    let there = Tokens::in_store(b.path());
+    let given = there.list().unwrap();
+    let given = given.iter().find(|t| t.name == m.token_name).unwrap();
+    assert_eq!(given.scope, CredentialScope::Hub);
+    let kept = hub_token(&hub, "macbook");
+    assert!(ark_ui::access::is_hub_token(&kept));
+    assert!(there.check_hub(&kept).is_some());
+    assert!(
+        there.check(&kept).is_none(),
+        "not an owner token or a session"
+    );
+    assert!(there.check_scope(&kept, CredentialScope::Owner).is_none());
+    assert!(there
+        .check_scope(&kept, CredentialScope::ExternalClient)
+        .is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hub_token_opens_the_hubs_calls_and_nothing_an_owner_has() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let hub = hub(a.path()).await;
+    let (_laptop, url) = computer_at(b.path()).await;
+    let code = invite(&hub).await;
+    ark_ui::dial::join(b.path(), &hub.url, &code, "laptop")
+        .await
+        .unwrap();
+    let links = hub.host.links();
+    assert!(
+        until(30, async || links.state("laptop")
+            == Some(ark_interact::links::State::Ok))
+        .await,
+        "the hub follows the computer with its hub token: {:?}",
+        links.shown()
+    );
+    let token = hub_token(&hub, "laptop");
+    let as_hub = Client::new(&url, &token);
+
+    // The hub's own calls.
+    assert!(as_hub.hello().await.unwrap()["runtime"].is_string());
+    as_hub.call("attention", json!({})).await.unwrap();
+    as_hub
+        .call("hub_agents", json!({ "origin": "elsewhere" }))
+        .await
+        .unwrap();
+    let chat = as_hub
+        .call(
+            "chat_new",
+            json!({ "origin": "elsewhere", "origin_project": "p1", "name": "Site" }),
+        )
+        .await
+        .unwrap();
+    let session = chat["session"].as_str().unwrap().to_string();
+    as_hub
+        .call("chat_read", json!({ "session": session }))
+        .await
+        .unwrap();
+    assert!(as_hub.events().await.is_ok(), "the hub hears the events");
+
+    // Answers cross by this computer's own ids: each call reaches its questions.
+    for (method, params) in [
+        ("approve", json!({ "id": 99, "decision": "allow_once" })),
+        (
+            "chat_approve",
+            json!({ "session": session, "id": 99, "decision": "allow_once" }),
+        ),
+    ] {
+        let e = as_hub.call(method, params).await.unwrap_err().to_string();
+        assert!(e.contains("no longer pending"), "{method}: {e}");
+    }
+
+    // What an owner token opens is refused before it runs.
+    let terminal = json!({
+        "session": session,
+        "ref": {
+            "location": { "runtime": chat["summary"]["location"]["runtime"], "project": chat["project"]["id"], "session": session },
+            "kind": "terminal",
+            "id": "",
+        },
+        "operation": { "kind": "terminal_open", "input": {} },
+    });
+    for (method, params) in [
+        (
+            "chat_execution_mode",
+            json!({ "session": session, "mode": "auto" }),
+        ),
+        (
+            "chat_send",
+            json!({ "session": session, "text": "hi", "execution_mode": "auto" }),
+        ),
+        (
+            "attention_answer",
+            json!({ "runtime": "desk", "id": "q", "decision": "allow_once" }),
+        ),
+        ("attention_go", json!({ "runtime": "desk", "id": "q" })),
+        ("chat_key", json!({ "session": session })),
+        ("chat_setup", json!({ "session": session })),
+        ("copy_put", json!({})),
+        ("computer_invite", json!({})),
+        ("command", json!({ "line": "/grants" })),
+        ("send", json!({ "text": "hi" })),
+        ("chat_resource", terminal.clone()),
+        ("resource", terminal),
+    ] {
+        let e = as_hub.call(method, params).await.unwrap_err().to_string();
+        assert!(
+            e.contains("not open to the runtime this computer joined")
+                || e.contains("cannot change its permissions"),
+            "{method}: {e}"
+        );
+    }
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    for (method, path) in [
+        ("GET", "/client/v1/hello"),
+        ("GET", "/client/v1/chats"),
+        ("GET", "/client/v1/agents"),
+        ("GET", "/waiting"),
+        ("POST", "/client/v1/mutations"),
+        ("POST", "/client/v1/push"),
+    ] {
+        let req = match method {
+            "GET" => http.get(format!("{url}{path}")),
+            _ => http.post(format!("{url}{path}")).json(&json!({})),
+        };
+        let status = req.bearer_auth(&token).send().await.unwrap().status();
+        assert!(
+            matches!(status.as_u16(), 401 | 403 | 404 | 405),
+            "{method} {path} answered {status} to a hub token"
+        );
+    }
+    // The reads a hub makes for its own clients.
+    let status = http
+        .get(format!("{url}/client/v1/chats/{session}"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_ne!(status.as_u16(), 401, "a chat read");
+    let v: Value = http
+        .get(format!("{url}/session"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(v["signed_in"], false, "a hub token signs no page in");
+    // The contract at this address answers whatever bearer comes with it (a proxy in front
+    // routes by the bearer).
+    for bearer in [token.as_str(), "arks_unknown"] {
+        let res = http
+            .get(format!("{url}/client/bootstrap"))
+            .bearer_auth(bearer)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status().as_u16(), 200);
+    }
+
+    // Leaving ends the hub token.
+    assert!(ark_ui::dial::leave(b.path()).unwrap());
+    assert!(as_hub.hello().await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_apps_command_invites_and_removes_a_computer_on_the_hubs_store() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let hub = hub(a.path()).await;
+    let _laptop = computer(b.path()).await;
+    let code = ark_ui::computers::invite(a.path(), "Ana MacBook").unwrap();
+    assert!(
+        code.len() == 9
+            && code.as_bytes()[4] == b'-'
+            && code
+                .bytes()
+                .enumerate()
+                .all(|(i, c)| i == 4 || c.is_ascii_uppercase() || c.is_ascii_digit()),
+        "{code}"
+    );
+    // The name the code was made for, whatever the computer calls itself.
+    let m = ark_ui::dial::join(b.path(), &hub.url, &code, "whatever")
+        .await
+        .unwrap();
+    let listed = computers(&hub).await;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0]["name"], "Ana MacBook");
+    let links = hub.host.links();
+    assert!(
+        until(30, async || links.state("Ana MacBook")
+            == Some(ark_interact::links::State::Ok))
+        .await
+    );
+
+    assert!(ark_ui::computers::remove_joined(a.path(), &m.computer).unwrap());
+    assert!(
+        until(30, async || computers(&hub).await.is_empty()).await,
+        "the serving runtime forgets it"
+    );
+    let store = b.path().to_path_buf();
+    assert!(
+        until(30, async || ark_ui::dial::membership(&store)
+            .is_some_and(|m| m.removed))
+        .await,
+        "the computer signs the hub out"
+    );
+    assert!(!Tokens::in_store(b.path())
+        .list()
+        .unwrap()
+        .iter()
+        .any(|t| t.name == m.token_name));
+    assert!(
+        !ark_ui::computers::remove_joined(a.path(), &m.computer).unwrap(),
+        "twice is not an error"
+    );
+    assert!(ark_ui::computers::remove_joined(a.path(), "nope").is_err());
+    assert!(ark_ui::computers::invite(a.path(), " ").is_err());
 }

@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+A computer gives the runtime it joins a hub token, which opens only what a hub does (ADR 0138 amendment).
+
+### Added
+
+- `Tokens::create_hub(name)` and `Tokens::check_hub(token)`: a hub token (`arkh_` and 64 hex), kept hashed apart from every other token. `access::is_hub_token(token)` checks the shape; `CredentialScope::Hub` names the scope (`check_scope(token, Hub)` reads it).
+- `ark_ui::computers::invite(store, name) -> anyhow::Result<String>`: a ten-minute join code (`XXXX-XXXX`) for a computer named `name`, made by an app's command on the runtime's store. The computer gets that name whatever it sends. `Tokens::computer_code_named` and `Tokens::redeem_computer_named` are the same at the token level.
+- `ark_ui::computers::remove_joined(store, id) -> anyhow::Result<bool>`: ends the credential of the computer `id` (`c` and 12 hex) from an app's command. The serving runtime forgets that computer within about 3 s, as when the person removes it there. Whether it was a live member; a second call returns `false`.
+
+### Changed
+
+- `dial::join` makes a hub token, not an owner token. With it, the runtime that joined reaches only: `hello`, `attention`, `approve`, `attention_open`, `attention_clear`, `hub_leave`, `hub_agents`, `hub_reached_done`, the chat calls of a held chat without sign-ins, keys, installs, project Terminals and copies, and in `chat_resource` only the project operations it needs (a person's chat turn with a request id, conversations, task reads, cancel, agents, graph, board, an agent's folder read); also `/events` and the two `client/v1` reads of ADR 0139. A message from it cannot carry an execution mode: its turns run under this computer's own rules. It answers only questions this computer raised.
+- `/hub/v1/join` refuses a token that is not a hub token: 400 `{"error":"Update ARK on this computer"}`, before the code is used.
+- `Tokens::list` and `Tokens::revoke` include hub tokens.
+
+### Breaking
+
+- `CredentialScope` has a `Hub` variant: an exhaustive `match` adds an arm.
+- A runtime of this version refuses to be joined by a computer on ARK v0.58.1 or older (it offers an owner token). Update the computer, then join again. Computers that joined before keep working with the owner token they gave until they join again.
+
 ## [0.58.1] - 2026-11-29
 
 Fixes from the live product audit of Desktop 0.24.0 (`board/evidence/product-audit-20261129/LIVE.md`, L1 to L8).

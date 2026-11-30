@@ -40,6 +40,7 @@ mod file_snapshots;
 mod files;
 mod frame;
 pub mod host;
+mod hub_scope;
 mod native_push;
 mod notify;
 #[cfg(feature = "desktop-updater")]

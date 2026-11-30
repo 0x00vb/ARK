@@ -1,6 +1,6 @@
 # 0138. A computer joins a runtime by dialing out to it
 
-Status: Accepted. Date: 2026-11-28. Builds on 0016, 0052.
+Status: Accepted. Date: 2026-11-28. Builds on 0016, 0052. Amended 2026-11-30 (the hub token).
 
 ## Context
 
@@ -40,7 +40,8 @@ a public address. Neither reaches a laptop behind NAT.
 ## Security
 
 A joined runtime has owner power on the computer: the same as a runtime that linked it over
-SSH (0016: a token is the runtime's owner). The person grants it on that computer, after a
+SSH (0016: a token is the runtime's owner). Amended 2026-11-30: it gets a hub token, which opens
+only what a hub does (below). The person grants it on that computer, after a
 question naming the runtime. A computer gets no power on the runtime: its credential opens only
 the dial, and the runtime only ever opens streams toward it.
 
@@ -52,3 +53,32 @@ route refuses it); `a_code_works_once_and_wrong_codes_end_open_ones`;
 `removing_a_computer_revokes_the_hubs_token_there` (online and offline). `dial.rs` unit tests:
 frames, a slow stream does not stall another, a closed stream ends at both sides, silence ends
 the connection.
+
+## Amendment (2026-11-30): the hub token
+
+A runtime that holds an owner token of every computer that joined it is one copy, backup or
+bug away from owner power over all of them. An account's hub runs in a cloud slot. So a
+computer gives the runtime it joins a token that opens only what a hub does.
+
+| Part | Decision |
+|---|---|
+| Token | `ark_ui::dial::join` makes a hub token (`Tokens::create_hub`: `arkh_` and 64 hex), not an owner token, and sends it as `token` in `POST /hub/v1/join`. It is kept hashed in its own array (`hub_tokens`) that only `Tokens::check_hub` reads: `check`, `info` and the owner and external-client checks never see it. An older binary ignores the array and refuses the hub; it never reads the token as an owner's |
+| Join | The runtime refuses a `token` without the hub token's shape: 400 `{"error":"Update ARK on this computer"}`, before the code is traded, so the code stays usable. The shape is the check: the computer makes its own token, and a computer that lied would only give the hub more power over itself |
+| What it opens | On `/rpc`, the calls of `hub_scope::CALLS`: `hello`, `attention`, `approve`, `attention_open`, `attention_clear`, `links::HUB_CALLS`, the chat calls a runtime makes on a chat it holds (`held::CHAT_CALLS`) without `chat_setup`, `chat_key`, `chat_worker_setup`, the project Terminal calls and `copy_*`. `chat_resource` takes chat authority, the project kind and the operations of `hub_scope::RESOURCE_OPS` (state, agents, conversations, a person's chat turn with a request id, task reads, cancel, graph, board, an agent's folder read). Also `GET /events` and the two `client/v1` reads of ADR 0139 (`links::client_read_allowed`). Nothing else: no page, session, upload, file, Terminal, settings, permission mode, tools, sign-ins, keys, tokens, schedules, automations, grants, skills, agent create or end |
+| A computer's own calls of a hub | The same token serves the hub's calls into a window that joined (its loopback listener) |
+| Approval rules | A turn the hub sends runs under this computer's own rules, as a turn typed here. `chat_send` with `execution_mode` is refused; `chat_execution_mode` and every setting are not open |
+| Approvals across the hub | Yes, by id: `approve` and `chat_approve` answer questions this computer raised, in its own lists. `attention_answer`, `attention_open` or `attention_clear` naming another runtime, an `approve` of a question a chat held elsewhere asks, and a dictation for another computer are refused: only what this computer raised crosses |
+| Named codes | `Tokens::computer_code_named` makes a code for a name; the computer gets that name whatever it sends. `ark_ui::computers::invite(store, name)` is that code for an app's command on the runtime's store (it prints the `XXXX-XXXX` line). `ark_ui::computers::remove_joined(store, id)` ends a computer's credential from such a command; the serving runtime forgets that computer within about 3 s as if the person removed it (it signs itself out there when it answers, else at its next dial). Removing an unknown or removed id is not an error |
+| Computers joined before | Keep the owner token they gave until they join again. A runtime of this version refuses only new joins with one |
+
+Remaining risk: a compromised hub can start turns on a joined computer's agents, read its chats
+and events, and answer the questions those turns raise. It is bounded by those agents' tools and
+that computer's own rules, which it cannot change or widen. The join body carries the hub token
+through whatever ends TLS in front of the hub (a tunnel); the token is hub scoped and a new one
+replaces it at every join. A person who wants none of this leaves the hub (`dial::leave`), which
+revokes the token.
+
+Check: `crates/ark-ui/tests/hub.rs` `a_hub_refuses_a_join_that_offers_anything_but_a_hub_token`,
+`a_hub_token_opens_the_hubs_calls_and_nothing_an_owner_has`,
+`an_apps_command_invites_and_removes_a_computer_on_the_hubs_store`; `hub_scope.rs` unit tests;
+`access.rs` `a_hub_token_is_read_only_by_check_hub`.

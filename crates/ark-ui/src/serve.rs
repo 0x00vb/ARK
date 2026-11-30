@@ -388,6 +388,7 @@ async fn serve_with(
                 if let Some(c) = host.computers_handle() {
                     c.use_tokens(tokens.clone());
                     host.resume_handoffs();
+                    host.watch_removed_computers();
                 }
                 // Its agents reach the person's agents on other computers (ADR 0140).
                 if let Some(store) = tokens.path().parent() {
@@ -1012,12 +1013,20 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
         _ => None,
     };
     let client_credential = req.bearer_token();
-    let client_authed = matches!(check, Check::Tokens(tokens) if match surface {
-        ListenerSurface::Full => tokens.check(client_credential).is_some(),
-        ListenerSurface::ClientOnly => tokens
-            .check_scope(client_credential, CredentialScope::ExternalClient)
-            .is_some(),
-    });
+    // The runtime this computer joined, with the hub token it was given (ADR 0138, amended):
+    // the calls `Host::hub_allows` lets through, the events, and the reads of `client/v1` a
+    // hub makes for its own clients. Nothing else: `authed` stays false for it.
+    let hub_authed = surface == ListenerSurface::Full
+        && matches!(check, Check::Tokens(tokens) if tokens.check_hub(client_credential).is_some());
+    let hub_read =
+        hub_authed && req.method == "GET" && ark_interact::links::client_read_allowed(&req.path);
+    let client_authed = hub_read
+        || matches!(check, Check::Tokens(tokens) if match surface {
+            ListenerSurface::Full => tokens.check(client_credential).is_some(),
+            ListenerSurface::ClientOnly => tokens
+                .check_scope(client_credential, CredentialScope::ExternalClient)
+                .is_some(),
+        });
     let external_client_authed = matches!(check, Check::Tokens(tokens) if tokens
         .check_scope(client_credential, CredentialScope::ExternalClient)
         .is_some());
@@ -1084,7 +1093,9 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             }
             let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
             let token = body["token"].as_str().unwrap_or("");
-            if token.is_empty() || token.len() > 200 {
+            // Only a hub token: never an owner's power here. A computer older than hub tokens
+            // sends an owner token; its code stays unused.
+            if !crate::access::is_hub_token(token) {
                 return respond(
                     &mut sock,
                     "400 Bad Request",
@@ -1093,8 +1104,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             }
-            let Some((id, credential)) =
-                tokens.redeem_computer(body["code"].as_str().unwrap_or(""))?
+            let Some(redeemed) =
+                tokens.redeem_computer_named(body["code"].as_str().unwrap_or(""))?
             else {
                 let words = json!({ "error": "That code did not work. Make a new one there: Settings › Computers." });
                 return respond(
@@ -1105,7 +1116,18 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .await;
             };
-            let name = match computers.joined(&id, body["name"].as_str().unwrap_or(""), token) {
+            let crate::access::RedeemedComputer {
+                id,
+                credential,
+                name,
+            } = redeemed;
+            // The name the code was made for wins over the name the computer gives itself.
+            let asked = if name.is_empty() {
+                body["name"].as_str().unwrap_or("")
+            } else {
+                name.as_str()
+            };
+            let name = match computers.joined(&id, asked, token) {
                 Ok(name) => name,
                 Err(e) => {
                     let _ = tokens.revoke_computer(&id);
@@ -2825,12 +2847,24 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             .await
         }
         ("POST", "/rpc") => {
-            if !authed {
+            if !authed && !hub_authed {
                 return respond(&mut sock, "401 Unauthorized", "text/plain", b"token").await;
             }
             let v: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
             let method = v["method"].as_str().unwrap_or("").to_string();
             let mut params = v.get("params").cloned().unwrap_or(json!({}));
+            if !authed {
+                if let Err(words) = host.hub_allows(&method, &params) {
+                    let out = json!({ "ok": false, "error": words });
+                    return respond(
+                        &mut sock,
+                        "200 OK",
+                        "application/json",
+                        out.to_string().as_bytes(),
+                    )
+                    .await;
+                }
+            }
             // A device for notifications is tied to the token or session that added it, and
             // names the address its page has (ADR 0047). Never taken from the page.
             if method == "push_add" && params.is_object() {
@@ -2870,7 +2904,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             .await
         }
         ("GET", "/events") => {
-            if !authed {
+            if !authed && !hub_authed {
                 return respond(&mut sock, "401 Unauthorized", "text/plain", b"token").await;
             }
             // A stream outlives the check that opened it: with saved tokens it checks again at
@@ -2887,7 +2921,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 *last = std::time::Instant::now();
                 credential
                     .as_ref()
-                    .is_none_or(|(t, c)| t.check(c).is_some())
+                    .is_none_or(|(t, c)| t.check(c).is_some() || t.check_hub(c).is_some())
             };
             let mut checked = std::time::Instant::now();
             if !places.stream() {

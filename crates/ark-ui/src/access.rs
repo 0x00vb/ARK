@@ -5,7 +5,8 @@
 //! `<store>/access.json` (mode 0600 on Unix). Each has a name ("laptop", "phone") so it can be
 //! revoked alone. The file is read on every check, so a revoke takes effect without a restart.
 //! Owner tokens can do everything the window can. External-client credentials are limited by
-//! the HTTP surface that accepts them.
+//! the HTTP surface that accepts them. A hub token ([`Tokens::create_hub`]) is what a computer
+//! gives the runtime it joined (ADR 0138, amended): it opens only the calls that runtime needs.
 //!
 //! A link is a one-time code for a browser: whoever runs the runtime (a control plane, a
 //! person) makes one with [`Tokens::link`], and the browser trades it once, within a minute or
@@ -59,6 +60,17 @@ pub enum ComputerCheck {
     Unknown,
 }
 
+/// A computer code traded ([`Tokens::redeem_computer_named`]).
+#[derive(Clone, Debug)]
+pub struct RedeemedComputer {
+    /// The computer's id here: `c` and 12 hex characters.
+    pub id: String,
+    /// What it dials with. Shown once.
+    pub credential: String,
+    /// The name the code was made for; empty when the code named none.
+    pub name: String,
+}
+
 /// A session a link was traded for.
 #[derive(Clone, Debug)]
 pub struct Session {
@@ -76,6 +88,20 @@ pub enum CredentialScope {
     #[default]
     Owner,
     ExternalClient,
+    /// The runtime this computer joined (ADR 0138, amended): kept apart from every other token,
+    /// read only by [`Tokens::check_hub`].
+    Hub,
+}
+
+/// What a hub token starts with: a runtime refuses a join whose token does not (ADR 0138).
+pub const HUB_TOKEN_PREFIX: &str = "arkh_";
+
+/// Whether `token` has a hub token's shape: [`HUB_TOKEN_PREFIX`] and 64 lower-case hex
+/// characters. A computer older than hub tokens sends an owner token (`ark_`).
+pub fn is_hub_token(token: &str) -> bool {
+    token.strip_prefix(HUB_TOKEN_PREFIX).is_some_and(|rest| {
+        rest.len() == 64 && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
 }
 
 impl CredentialScope {
@@ -145,6 +171,11 @@ struct File {
     /// Codes a computer trades for its credential ([`Tokens::computer_code`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     computer_codes: Vec<Link>,
+    /// Tokens this computer gave the runtime it joined ([`Tokens::create_hub`]). Kept apart:
+    /// only [`Tokens::check_hub`] reads them, and an older binary ignores them (it refuses the
+    /// hub rather than give it an owner's power).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    hub_tokens: Vec<Entry>,
 }
 
 /// Wrong typed codes allowed in [`PAIR_WINDOW_MS`] before every open code ends.
@@ -158,20 +189,24 @@ impl File {
         match scope {
             CredentialScope::Owner => &mut self.tokens,
             CredentialScope::ExternalClient => &mut self.client_tokens,
+            CredentialScope::Hub => &mut self.hub_tokens,
         }
     }
 
-    fn links(&self, scope: CredentialScope) -> &Vec<Link> {
+    /// The codes of `scope`. A hub token is never made from a code.
+    fn links(&self, scope: CredentialScope) -> &[Link] {
         match scope {
             CredentialScope::Owner => &self.links,
             CredentialScope::ExternalClient => &self.client_links,
+            CredentialScope::Hub => &[],
         }
     }
 
-    fn links_mut(&mut self, scope: CredentialScope) -> &mut Vec<Link> {
+    fn links_mut(&mut self, scope: CredentialScope) -> Option<&mut Vec<Link>> {
         match scope {
-            CredentialScope::Owner => &mut self.links,
-            CredentialScope::ExternalClient => &mut self.client_links,
+            CredentialScope::Owner => Some(&mut self.links),
+            CredentialScope::ExternalClient => Some(&mut self.client_links),
+            CredentialScope::Hub => None,
         }
     }
 
@@ -181,6 +216,7 @@ impl File {
             match token.info.scope {
                 CredentialScope::Owner => owner_tokens.push(token),
                 CredentialScope::ExternalClient => self.client_tokens.push(token),
+                CredentialScope::Hub => self.hub_tokens.push(token),
             }
         }
         self.tokens = owner_tokens;
@@ -189,9 +225,28 @@ impl File {
             match link.scope {
                 CredentialScope::Owner => owner_links.push(link),
                 CredentialScope::ExternalClient => self.client_links.push(link),
+                CredentialScope::Hub => {}
             }
         }
         self.links = owner_links;
+        // A hub token lives only in its own array, and that array holds nothing else.
+        let (hub, client): (Vec<Entry>, Vec<Entry>) = self
+            .client_tokens
+            .drain(..)
+            .partition(|token| token.info.scope == CredentialScope::Hub);
+        self.client_tokens = client;
+        self.hub_tokens.extend(hub);
+        self.hub_tokens
+            .retain(|token| token.info.scope == CredentialScope::Hub);
+    }
+
+    /// Whether a saved token, session or hub token is named `name`.
+    fn named(&self, name: &str) -> bool {
+        self.tokens
+            .iter()
+            .chain(&self.client_tokens)
+            .chain(&self.hub_tokens)
+            .any(|t| t.info.name == name)
     }
 
     /// A typed code was wrong: past [`PAIR_TRIES`] in the window, every open code ends.
@@ -243,12 +298,7 @@ impl Tokens {
             anyhow::bail!("a token needs a name");
         }
         self.update(|file| {
-            if file
-                .tokens
-                .iter()
-                .chain(&file.client_tokens)
-                .any(|t| t.info.name == name)
-            {
+            if file.named(name) {
                 anyhow::bail!("a token named `{name}` exists; revoke it first");
             }
             let token = secret("ark_");
@@ -264,6 +314,46 @@ impl Tokens {
             });
             Ok(token)
         })
+    }
+
+    /// Create a hub token named `name`: what this computer gives the runtime it joins (ADR
+    /// 0138, amended). It opens only that runtime's calls ([`Tokens::check_hub`]), never what an
+    /// owner token opens. Not stored and cannot be shown again.
+    pub fn create_hub(&self, name: &str) -> anyhow::Result<String> {
+        let name = name.trim();
+        if name.is_empty() {
+            anyhow::bail!("a token needs a name");
+        }
+        self.update(|file| {
+            if file.named(name) {
+                anyhow::bail!("a token named `{name}` exists; revoke it first");
+            }
+            let token = secret(HUB_TOKEN_PREFIX);
+            file.hub_tokens.push(Entry {
+                info: TokenInfo {
+                    name: name.to_string(),
+                    created_ms: now_ms(),
+                    expires_ms: None,
+                    scope: CredentialScope::Hub,
+                    installation_id: None,
+                },
+                sha256: hash(&token),
+            });
+            Ok(token)
+        })
+    }
+
+    /// The hub token `token` is, without its secret. The only reader of hub tokens.
+    pub fn check_hub(&self, token: &str) -> Option<TokenInfo> {
+        if !token.starts_with(HUB_TOKEN_PREFIX) {
+            return None;
+        }
+        let h = hash(token);
+        let file = self.read().ok()?;
+        file.hub_tokens
+            .into_iter()
+            .find(|t| same(&t.sha256, &h) && t.info.scope == CredentialScope::Hub)
+            .map(|t| t.info)
     }
 
     /// A one-time link code named `name`, good for `valid_for`, that a browser trades for a
@@ -358,15 +448,17 @@ impl Tokens {
                 .take(8)
                 .map(|b| PAIR_ALPHABET[(*b % 32) as usize] as char)
                 .collect();
-            file.links_mut(scope).push(Link {
-                name: name.to_string(),
-                sha256: hash(&raw),
-                expires_ms: now_ms() + valid_for.as_millis() as u64,
-                session_ms: session.as_millis() as u64,
-                short: true,
-                until_ms,
-                scope,
-            });
+            file.links_mut(scope)
+                .ok_or_else(|| anyhow::anyhow!("a hub token is never made from a code"))?
+                .push(Link {
+                    name: name.to_string(),
+                    sha256: hash(&raw),
+                    expires_ms: now_ms() + valid_for.as_millis() as u64,
+                    session_ms: session.as_millis() as u64,
+                    short: true,
+                    until_ms,
+                    scope,
+                });
             Ok(format!("{}-{}", &raw[..4], &raw[4..]))
         })
     }
@@ -391,7 +483,7 @@ impl Tokens {
         scope: CredentialScope,
     ) -> anyhow::Result<Option<Session>> {
         let code = code.trim();
-        if code.is_empty() {
+        if code.is_empty() || scope == CredentialScope::Hub {
             return Ok(None);
         }
         // A typed code: any case, with or without its dash and spaces.
@@ -405,7 +497,7 @@ impl Tokens {
         self.update(|file| {
             let other_scope = match scope {
                 CredentialScope::Owner => CredentialScope::ExternalClient,
-                CredentialScope::ExternalClient => CredentialScope::Owner,
+                CredentialScope::ExternalClient | CredentialScope::Hub => CredentialScope::Owner,
             };
             let known_other_scope = file
                 .links(other_scope)
@@ -422,7 +514,10 @@ impl Tokens {
                 }
                 return Ok(None);
             };
-            let link = file.links_mut(scope).remove(i);
+            let Some(links) = file.links_mut(scope) else {
+                return Ok(None);
+            };
+            let link = links.remove(i);
             let now = now_ms();
             let token = secret("arks_");
             let expires_ms = (now + link.session_ms).min(link.until_ms.unwrap_or(u64::MAX));
@@ -610,7 +705,7 @@ impl Tokens {
         })
     }
 
-    /// Every saved token and live session, oldest first.
+    /// Every saved token, hub token and live session, oldest first.
     pub fn list(&self) -> anyhow::Result<Vec<TokenInfo>> {
         let now = now_ms();
         let file = self.read()?;
@@ -618,6 +713,7 @@ impl Tokens {
             .tokens
             .into_iter()
             .chain(file.client_tokens)
+            .chain(file.hub_tokens)
             .map(|token| token.info)
             .filter(|token| token.live(now))
             .collect();
@@ -632,19 +728,20 @@ impl Tokens {
         let under = format!("{name}{UNDER}");
         let gone = |n: &str| n == name || n.starts_with(&under);
         self.update(|file| {
-            let before = file.tokens.len()
-                + file.client_tokens.len()
-                + file.links.len()
-                + file.client_links.len();
+            let count = |file: &File| {
+                file.tokens.len()
+                    + file.client_tokens.len()
+                    + file.hub_tokens.len()
+                    + file.links.len()
+                    + file.client_links.len()
+            };
+            let before = count(file);
             file.tokens.retain(|t| !gone(&t.info.name));
             file.client_tokens.retain(|t| !gone(&t.info.name));
+            file.hub_tokens.retain(|t| t.info.name != name);
             file.links.retain(|l| !gone(&l.name));
             file.client_links.retain(|l| !gone(&l.name));
-            Ok(file.tokens.len()
-                + file.client_tokens.len()
-                + file.links.len()
-                + file.client_links.len()
-                != before)
+            Ok(count(file) != before)
         })
     }
 
@@ -655,9 +752,11 @@ impl Tokens {
             let tokens = file.tokens_mut(scope);
             let token_count = tokens.len();
             tokens.clear();
-            let links = file.links_mut(scope);
-            let link_count = links.len();
-            links.clear();
+            let link_count = file.links_mut(scope).map_or(0, |links| {
+                let n = links.len();
+                links.clear();
+                n
+            });
             Ok(token_count + link_count)
         })
     }
@@ -693,6 +792,13 @@ impl Tokens {
     /// A code a computer trades once for its credential (ADR 0138): `K7Q4-ZP2M`, good for
     /// `valid_for`. Wrong codes count with every other typed code ([`PAIR_TRIES`]).
     pub fn computer_code(&self, valid_for: Duration) -> anyhow::Result<String> {
+        self.computer_code_named(valid_for, "")
+    }
+
+    /// [`computer_code`](Self::computer_code) for a computer this runtime names `name` (not
+    /// empty: the name it gets here, whatever it calls itself when it joins).
+    pub fn computer_code_named(&self, valid_for: Duration, name: &str) -> anyhow::Result<String> {
+        let name = name.trim().to_string();
         self.update(|file| {
             let raw: String = uuid::Uuid::new_v4()
                 .as_bytes()
@@ -701,7 +807,7 @@ impl Tokens {
                 .map(|b| PAIR_ALPHABET[(*b % 32) as usize] as char)
                 .collect();
             file.computer_codes.push(Link {
-                name: String::new(),
+                name,
                 sha256: hash(&raw),
                 expires_ms: now_ms() + valid_for.as_millis() as u64,
                 session_ms: 0,
@@ -716,6 +822,13 @@ impl Tokens {
     /// Trade a computer code for `(computer id, credential)`, once. None when the code is
     /// unknown, used or late. A code made for another use is left unused.
     pub fn redeem_computer(&self, code: &str) -> anyhow::Result<Option<(String, String)>> {
+        Ok(self
+            .redeem_computer_named(code)?
+            .map(|joined| (joined.id, joined.credential)))
+    }
+
+    /// [`redeem_computer`](Self::redeem_computer), with the name the code was made for.
+    pub fn redeem_computer_named(&self, code: &str) -> anyhow::Result<Option<RedeemedComputer>> {
         let typed: String = code
             .trim()
             .chars()
@@ -742,7 +855,7 @@ impl Tokens {
                 }
                 return Ok(None);
             };
-            file.computer_codes.remove(i);
+            let code = file.computer_codes.remove(i);
             let id = format!("c{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
             let credential = secret("arkc_");
             file.computer_tokens.push(Entry {
@@ -755,7 +868,11 @@ impl Tokens {
                 },
                 sha256: hash(&credential),
             });
-            Ok(Some((id, credential)))
+            Ok(Some(RedeemedComputer {
+                id,
+                credential,
+                name: code.name,
+            }))
         })
     }
 
@@ -780,6 +897,19 @@ impl Tokens {
         }
     }
 
+    /// Whether the computer `id`'s credential is kept as ended.
+    pub(crate) fn computer_removed(&self, id: &str) -> bool {
+        self.read().is_ok_and(|file| {
+            file.computer_tokens
+                .iter()
+                .any(|t| t.info.name == id && t.info.expires_ms.is_some())
+                && !file
+                    .computer_tokens
+                    .iter()
+                    .any(|t| t.info.name == id && t.info.expires_ms.is_none())
+        })
+    }
+
     /// End the computer `id`'s credential. It is kept as ended, so the computer learns it was
     /// removed (and not that this runtime lost its file). Whether it was live.
     pub fn revoke_computer(&self, id: &str) -> anyhow::Result<bool> {
@@ -799,7 +929,10 @@ impl Tokens {
 
     /// The credential when it is live and carries exactly `scope`.
     pub fn check_scope(&self, token: &str, scope: CredentialScope) -> Option<TokenInfo> {
-        self.info(token).filter(|info| info.scope == scope)
+        match scope {
+            CredentialScope::Hub => self.check_hub(token),
+            _ => self.info(token).filter(|info| info.scope == scope),
+        }
     }
 
     pub(crate) fn external_client_hash_live(&self, digest: &str) -> bool {
@@ -938,6 +1071,50 @@ mod tests {
         let s = t.redeem_as(&code, "").unwrap().unwrap();
         assert_eq!(s.expires_ms, soon, "not past the session that made it");
         assert_eq!(s.name, "web › device");
+    }
+
+    #[test]
+    fn a_hub_token_is_read_only_by_check_hub() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = Tokens::in_store(dir.path());
+        let hub = t.create_hub("hub example.com").unwrap();
+        assert!(is_hub_token(&hub), "{hub}");
+        assert!(!is_hub_token(&t.create("laptop").unwrap()));
+        let info = t.check_hub(&hub).unwrap();
+        assert_eq!(info.scope, CredentialScope::Hub);
+        assert_eq!(info.name, "hub example.com");
+        assert!(t.check(&hub).is_none(), "not a token or a session");
+        assert!(t.info(&hub).is_none());
+        assert!(t.check_scope(&hub, CredentialScope::Owner).is_none());
+        assert!(t.check_scope(&hub, CredentialScope::Hub).is_some());
+        assert!(t.create("hub example.com").is_err(), "names stay unique");
+        assert!(t
+            .list()
+            .unwrap()
+            .iter()
+            .any(|i| i.name == "hub example.com"));
+        let raw = std::fs::read_to_string(t.path()).unwrap();
+        assert!(!raw.contains(&hub), "only the hash is stored");
+        assert!(t.revoke("hub example.com").unwrap());
+        assert!(t.check_hub(&hub).is_none());
+
+        // A hub entry written into the owner array still opens only what a hub token opens.
+        let hub = t.create_hub("hub other").unwrap();
+        let mut v: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(t.path()).unwrap()).unwrap();
+        let entry = v["hub_tokens"][0].clone();
+        v["tokens"].as_array_mut().unwrap().push(entry);
+        v.as_object_mut().unwrap().remove("hub_tokens");
+        std::fs::write(t.path(), serde_json::to_vec(&v).unwrap()).unwrap();
+        assert!(t.check(&hub).is_none());
+        assert!(t.check_hub(&hub).is_some());
+        // Codes never become hub tokens, and clearing the scope ends them.
+        assert!(t
+            .redeem_as_scope("2222-2222", "x", CredentialScope::Hub)
+            .unwrap()
+            .is_none());
+        assert_eq!(t.revoke_scope(CredentialScope::Hub).unwrap(), 1);
+        assert!(t.check_hub(&hub).is_none());
     }
 
     #[test]

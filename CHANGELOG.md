@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.58.0] - 2026-11-29
+
+Phone notifications go to the relay's generic path, and the embedding app sets the relay in code.
+
 ### Added
 
 - `Host::set_native_push_relay(origin: &str, route_id: &str) -> anyhow::Result<()>` and `Host::clear_native_push_relay()`: the embedding app turns phone notifications on and off in code (ADR 0059 amendment). Push is on only for the client listener whose route id is `route_id`. The setter refuses an origin that is not `https`, not port 443, has a path, query, user info, an IP address or a `.local` host, and a route id outside 1 to 200 characters of `[A-Za-z0-9_-]`.

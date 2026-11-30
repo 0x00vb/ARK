@@ -1,10 +1,11 @@
-# Push P2: phone notifications on the relay's generic path, set by the app (2026-11-29)
+# Core 0.58.0: phone notifications on the relay's generic path, set by the app (2026-11-29)
 
 | Item | State |
 |---|---|
-| Branch | `push-p2` off origin/main (v0.57.1), unreleased. Plan: `../board/evidence/one-team-sync-20261129/PLAN.md`, P2; relay: P1 (ark-cloud `push-p1`) |
-| Change | `native_push.rs` posts to `/v1/self-hosted-push/deliveries/{id}`; `Host::set_native_push_relay(origin, route_id)` and `clear_native_push_relay()` replace the `ARK_NATIVE_PUSH_*` variables; the 31-day limit is gone (cap 90 days, the relay's). ADR 0059 amended |
-| Next | Release as the next ARK tag, then Desktop calls the setter on its signed-in listener (P3). The stale branches `origin/codex/native-push` and `origin/wip/ark-native-push` are deleted on the remote by the owner after the tag |
+| Latest tag | v0.58.0 (2026-11-29), over v0.57.2 (caa3d38). Branch `push-p2` rebased onto v0.57.2, released from a clone of origin/main. Plan: `../board/evidence/one-team-sync-20261129/PLAN.md`, P2; relay: P1 (ark-cloud `push-p1`) |
+| Change | `native_push.rs` posts to `/v1/self-hosted-push/deliveries/{id}`; `Host::set_native_push_relay(origin, route_id) -> anyhow::Result<()>` and `clear_native_push_relay()` replace the `ARK_NATIVE_PUSH_*` variables; the 31-day limit is gone (cap 90 days, the relay's). A registration is bound to its relay origin; clearing stops waiting sends. ADR 0059 amended |
+| Tests | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` steps on the release tree: fmt, protocol, version, macOS 11, clippy, workspace tests 1831 passed 0 failed (17 ignored), node 36 of 36, WebKit 208 of 209 (1 skipped; one earlier run timed out once in agent-sidebar `⌘N, the tile menu and /new`, it passed 3 of 3 alone and on the next full run), page suite 67 of 69 (the same 2 known as v0.57.2), `desktop_notification` 3 of 3, release build, simulated bench (no regression). The disk filled during the full run's page build, so the page, notification, release and bench steps ran separately with ci.sh's commands. native_push 20 of 20; 3 new tests (origin switch, pre-amendment registration, clear during a pass) fail without the fix. qa: pass with should-fix (origin binding, clear during a pass, a consumer named in a comment, changelog); all fixed |
+| Consumers | Desktop pins v0.58.0 and calls `set_native_push_relay` on its signed-in listener at every start, `clear_native_push_relay` on sign-out (P3). The stale branches `origin/codex/native-push` and `origin/wip/ark-native-push` are deleted on the remote by the owner |
 
 # Core 0.57.2 patch: the window follows Grok's patterns (2026-11-29)
 

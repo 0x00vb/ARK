@@ -79,12 +79,14 @@ export function markdown(src, { files = false, lines = false } = {}) {
   }
 }
 
+const itemType = (line) => (/^[-*•]\s+/.test(line) ? "ul" : /^\d+[.)]\s+/.test(line) ? "ol" : null);
+
 function render(src) {
   const lines = String(src || "").replace(/\r\n/g, "\n").split("\n");
   let html = "";
   let para = [];
   let paraFrom = 0;
-  let list = null; // { type, items: [], from }
+  let list = null; // { type, items: [], from, start }
   // A paragraph or list ends at the line being read.
   let now = 0;
   const flushPara = () => {
@@ -92,7 +94,7 @@ function render(src) {
     para = [];
   };
   const flushList = () => {
-    if (list) html += `<${list.type}${at(list.from, now)}>${list.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${list.type}>`;
+    if (list) html += `<${list.type}${list.start > 1 ? ` start="${list.start}"` : ""}${at(list.from, now)}>${list.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${list.type}>`;
     list = null;
   };
   for (let i = 0; i < lines.length; i++) {
@@ -113,6 +115,9 @@ function render(src) {
     }
     if (!line) {
       flushPara();
+      // Models often put a blank line between list items: the next item continues the list.
+      const next = lines.slice(i + 1).find((l) => l.trim());
+      if (list && next && itemType(next.trim()) === list.type) continue;
       flushList();
       continue;
     }
@@ -152,7 +157,7 @@ function render(src) {
       flushPara();
       const type = ul ? "ul" : "ol";
       if (list && list.type !== type) flushList();
-      if (!list) list = { type, items: [], from: i };
+      if (!list) list = { type, items: [], from: i, start: ol ? parseInt(line, 10) : 1 };
       list.items.push((ul || ol)[1]);
       continue;
     }

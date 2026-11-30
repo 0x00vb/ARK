@@ -6,6 +6,7 @@
 import { h, icon, clear, $, agentFace } from "./dom.js";
 import { bindContextMenu, contextMenu } from "./context-menu.js";
 import { registry } from "./ext.js";
+import { personName } from "./greeting.js";
 import { SETTINGS } from "./settings.js";
 import { label as keyLabel } from "./keys.js";
 
@@ -165,9 +166,7 @@ export class Sidebar {
 
   /// The person, from the app's `ark.profile`: their initial and name; else Settings.
   paintProfile() {
-    let person = null;
-    try { person = registry.profile?.() || null; } catch (e) { console.error(e); }
-    const name = typeof person?.name === "string" && person.name.trim() ? person.name.trim() : "";
+    const name = personName();
     const avatar = this.settings.querySelector(".account-avatar");
     avatar.dataset.empty = String(!name);
     avatar.replaceChildren(name ? [...name][0].toLocaleUpperCase() : icon("person"));

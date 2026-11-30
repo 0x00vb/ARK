@@ -1,5 +1,21 @@
 import { h, icon } from "./dom.js";
 
+const NEAR_END = 80;
+
+/// The tray of questions floats over the chats. Every thread keeps room for it at its end, so a
+/// question never covers the agent's last lines; a chat read at its end stays at its end.
+export function watchAsks(tray) {
+  if (typeof ResizeObserver === "undefined") return;
+  new ResizeObserver(() => {
+    const room = tray.childElementCount ? Math.ceil(tray.getBoundingClientRect().height) + 16 : 0;
+    const root = document.documentElement;
+    if (root.style.getPropertyValue("--asks-room") === `${room}px`) return;
+    const atEnd = [...document.querySelectorAll(".scroller")].filter((s) => s.scrollHeight - s.scrollTop - s.clientHeight < NEAR_END);
+    root.style.setProperty("--asks-room", `${room}px`);
+    for (const s of atEnd) s.scrollTop = s.scrollHeight;
+  }).observe(tray);
+}
+
 export function createChatSurface({ kind = "secondary", session, capabilities = { files: true, model: true } } = {}) {
   const primary = kind === "primary";
   const id = (name) => primary ? { id: name } : {};
@@ -7,6 +23,7 @@ export function createChatSurface({ kind = "secondary", session, capabilities = 
   const threadEl = h("div.thread", id("thread"));
   scroller.append(threadEl);
   const asks = h("div.asks", { ...id("asks"), "aria-live": "polite", ...(primary ? { role: "region", "aria-label": "Questions from all conversations" } : {}) });
+  if (primary) watchAsks(asks);
   const uploads = h("div.uploads");
   const queue = h("div.queue", id("queue"));
   const slash = h("div.palette", { ...id("slash"), hidden: true });

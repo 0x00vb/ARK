@@ -4,6 +4,9 @@
 
 import { h, clear } from "./dom.js";
 
+/// What a chat does with no "Always" answers yet: a chat is Auto by default (ADR 0104, 0107).
+export const NO_GRANTS = "In a chat, agents do what you ask without stopping to check. Tell a chat \"ask me before changes\" and it will.";
+
 function section(el, ark) {
   el.classList.add("plugins");
   const list = h("div.plugin-list");
@@ -12,7 +15,7 @@ function section(el, ark) {
   const draw = (all) => {
     clear(list);
     if (!all.length) {
-      list.append(h("p.settings-none", "Agents ask before they change anything."));
+      list.append(h("p.settings-none", NO_GRANTS));
       return;
     }
     for (const g of all) {

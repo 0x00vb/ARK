@@ -852,7 +852,7 @@ async function agents(page) {
   await page.keyboard.press("Escape");
   await page.waitForTimeout(200);
   assert.equal(await card.isVisible(), true, "esc leaves an agent's question alone");
-  await card.locator("button", { hasText: "Allow once" }).click();
+  await card.locator('button[data-decision="allow_once"]').click();
   assert.equal(await done, "done");
   await card.waitFor({ state: "detached" });
 
@@ -941,7 +941,7 @@ async function agentChat(page) {
   assert.match(await card.innerText(), /scribe wants to:/);
   assert.equal(await page.locator(`#asks .approval[data-id="${id}"]`).count(), 1, "the tray keeps the question");
   await shot(page, "agent-chat-approval");
-  await card.locator("button", { hasText: "Allow once" }).click();
+  await card.locator('button[data-decision="allow_once"]').click();
   await page.locator(`.approval[data-id="${id}"]`).first().waitFor({ state: "detached" });
   assert.equal(await page.locator(`.approval[data-id="${id}"]`).count(), 0, "answered in the view, both cards go");
 
@@ -987,7 +987,7 @@ async function agentChat(page) {
   const again = pane.locator(".turn:last-child .agent > .approval");
   await again.waitFor();
   const second = await again.getAttribute("data-id");
-  await page.locator(`#asks .approval[data-id="${second}"] button`, { hasText: "Allow once" }).click();
+  await page.locator(`#asks .approval[data-id="${second}"] button[data-decision="allow_once"]`).click();
   await page.locator(`.approval[data-id="${second}"]`).first().waitFor({ state: "detached" });
   assert.equal(await page.locator(`.approval[data-id="${second}"]`).count(), 0, "answered in the tray, both cards go");
 
@@ -2365,7 +2365,7 @@ async function connectMidTask(page) {
 }
 scenarios["connect-mid-task"] = connectMidTask;
 
-// An approval offers "Always in this project". After it, the same action runs without a card,
+// An approval offers "Always allow this". After it, the same action runs without a card,
 // Settings › Permissions lists the grant, and removing it brings the card back.
 async function grants(page) {
   await manual(page);
@@ -2375,7 +2375,8 @@ async function grants(page) {
     const card = page.locator(".approval").first();
     await card.waitFor();
     const buttons = (await card.locator(".approval-actions button").allInnerTexts()).map((t) => t.split("\n")[0]);
-    assert.deepEqual(buttons, ["Allow once", "Allow for this session", "Always in this project", "Deny"]);
+    assert.deepEqual(buttons, ["Allow", "Not now"]);
+    assert.equal(await card.locator(".approval-always").innerText(), "Always allow this");
     await card.locator('button[data-decision="allow_always"]').click();
   });
   const cards = await page.locator(".approval").count();
@@ -2723,7 +2724,7 @@ async function background(page) {
   await finished(page, () => page.locator("#input").fill("And a second question?").then(() => page.keyboard.press("Enter")));
   assert.deepEqual(await shape(page), ["answer: Second answer."]);
 
-  await tray.locator("button", { hasText: "Allow once" }).click();
+  await tray.locator('button[data-decision="allow_once"]').click();
   await ark.locator('.agent-mark[data-mark="asking"]').waitFor({ state: "detached" });
   assert.equal(await page.locator("#asks .approval").count(), 0);
   assert.deepEqual(await shape(page), ["answer: Second answer."], "the other chat's answer stays out");
@@ -2749,7 +2750,7 @@ async function computer(page) {
   await look.waitFor();
   assert.match(await look.innerText(), /use your computer/);
   assert.match(await look.innerText(), /Looking at Notes/);
-  assert.deepEqual(await look.locator(".approval-actions button").allInnerTexts().then((t) => t.map((x) => x.split("\n")[0].trim())), ["Allow", "Deny"]);
+  assert.deepEqual(await look.locator(".approval-actions button").allInnerTexts().then((t) => t.map((x) => x.split("\n")[0].trim())), ["Allow", "Not now"]);
   await look.locator('button[data-decision="allow_once"]').click();
   const save = page.locator("#thread .approval:not(.decided)");
   await save.waitFor();
@@ -2759,7 +2760,7 @@ async function computer(page) {
   await pill.locator("button", { hasText: "Stop" }).click();
   await pill.waitFor({ state: "hidden" });
   const done = page.evaluate(() => new Promise((ok) => window.ark.on("ark:turn_finished", ok)));
-  await save.locator("button", { hasText: "Deny" }).click();
+  await save.locator('button[data-decision="deny"]').click();
   await done;
   await page.locator(".answer", { hasText: "took the computer back" }).waitFor();
   assert.equal(await pill.isVisible(), false);
@@ -3286,7 +3287,8 @@ async function processes(page) {
   const words = await ask.innerText();
   assert.match(words, /Keep this running in the project folder, then open \/home in the browser\. Not contained: it runs as you\.\n\s*python3 -u -m http\.server 0 --bind 127\.0\.0\.1/);
   const buttons = (await ask.locator(".approval-actions button").allInnerTexts()).map((t) => t.split("\n")[0]);
-  assert.deepEqual(buttons, ["Allow once", "Allow this command for this session", "Always allow this command", "Deny"]);
+  assert.deepEqual(buttons, ["Allow", "Not now"]);
+  assert.equal(await ask.locator(".approval-always").innerText(), "Always allow this command");
   await ask.locator('button[data-decision="allow_once"]').click();
 
   // The panel opens with the process and its output; the row turns ready (by then the Browser
@@ -3371,7 +3373,7 @@ async function linked(page) {
   assert.match(await card.innerText(), /In My machine · novel/);
   // At phone width the card still fits and its choices show.
   await page.setViewportSize({ width: 390, height: 800 });
-  const allow = card.getByRole("button", { name: "Allow once" });
+  const allow = card.getByRole("button", { name: "Allow", exact: true });
   await allow.waitFor();
   const box = await card.boundingBox();
   assert.ok(box.x >= 0 && box.x + box.width <= 390, `the card fits: ${JSON.stringify(box)}`);

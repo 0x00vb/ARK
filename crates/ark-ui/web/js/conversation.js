@@ -151,11 +151,10 @@ export class Thread {
   /// chat already greeted in this window shows its line at once.
   greet(key) {
     this.clear();
-    const text = greetingFor(key);
     const typing = h("div.greeting-typing", { role: "status", "aria-label": "Typing" }, h("span"), h("span"), h("span"));
     const el = h("div.welcome.greeting", { "data-key": String(key) }, h("div.agent", typing));
     this.root.append(el);
-    const say = () => el.firstChild.replaceChildren(h("div.prose.answer", text));
+    const say = () => el.firstChild.replaceChildren(h("div.prose.answer", greetingFor()));
     if (greeted.has(key)) return say();
     greeted.add(key);
     setTimeout(() => { if (el.isConnected) say(); }, GREETING_DELAY);
@@ -190,9 +189,10 @@ export class Thread {
     return this.storedTurnView(t).el;
   }
 
-  /// A stored turn. An app's turn (`ark.chatView`) may add `note`, `working`, `status`, `after`.
+  /// A stored turn. An app's turn (`ark.chatView`) may add `note`, `working`, `status`, `after`,
+  /// and `from` (`{ name, avatar(size) }`) when another agent wrote its message, not the person.
   storedTurnView(t) {
-    const turn = new TurnView(this, t.input, t.index, t.note, (t.images || []).map((path) => ({ path })));
+    const turn = new TurnView(this, t.input, t.index, t.note, (t.images || []).map((path) => ({ path })), t.from);
     turn.el.classList.add("stored");
     // Activity replays in order: narration where it was written, steering where it was read.
     // Turns stored before traces were kept only have the steered list.
@@ -323,7 +323,8 @@ function messageView(p) {
 
 class TurnView {
   /// `images`: what the person attached, `{ path, url? }`, drawn above the message.
-  constructor(thread, input, index, note, images = []) {
+  /// `from`: the agent that wrote the message, drawn on its side with its face, not as the person's.
+  constructor(thread, input, index, note, images = [], from = null) {
     this.thread = thread;
     this.api = thread.api;
     const location = this.api.location || this.api.summary?.()?.location;
@@ -344,7 +345,8 @@ class TurnView {
     // A turn nobody wrote (the agent going on, ADR 0126) has no person's line.
     const silent = !said && !note && !images.length;
     this.el = h("article.turn",
-      silent ? null : h(`div.user${note || images.length ? ".noted" : ""}`,
+      from && said ? h("div.peer", h("div.turn-author", from.avatar?.(20) || null, h("span", from.name)), h("div.bubble", said))
+      : silent ? null : h(`div.user${note || images.length ? ".noted" : ""}`,
         images.length ? h("div.user-images", images.map((image) => {
           const open = h("button.user-image", { type: "button", title: baseName(image.path), "aria-label": `Open ${baseName(image.path)}`, onclick: () => this.api.openFile?.(image.path) }, thumb(this.api, image));
           return open;
@@ -768,6 +770,10 @@ export function approvalCard(msg, onDecide, api = window.ark) {
   const [what, ...more] = String(msg.line || "").split("\n");
   const indent = Math.min(...more.filter((l) => l.trim()).map((l) => l.match(/^ */)[0].length));
   const preview = more.map((l) => l.slice(Number.isFinite(indent) ? indent : 0)).join("\n").trim();
+  const answers = msg.choices || [
+    { label: "Allow", decision: "allow_once" },
+    { label: "Not now", decision: "deny" },
+  ];
   const card = h("div.approval", { "data-id": msg.id, "data-action": req.action || null, tabindex: "-1" },
     // The headline comes from ark-interact, as the terminal's does.
     h("div.approval-title", msg.title || (own ? "ARK wants to:" : `${req.agent} wants to:`)),
@@ -778,16 +784,15 @@ export function approvalCard(msg, onDecide, api = window.ark) {
     req.action === "computer.point" ? spotPicture(req.input || {}, api) : null,
     // What the action does in general, unless the preview already shows what this call does.
     req.summary && !preview && req.action !== "computer.point" ? h("div.approval-summary", req.summary) : null,
-    // The answers come from ark-interact, as the terminal's do: the first is the default.
-    h("div.approval-actions", ...(msg.choices || [
-      { label: "Allow once", decision: "allow_once" },
-      { label: "Allow for session", decision: "allow_session" },
-      { label: "Deny", decision: "deny" },
-    ]).map((c, i) => h(i === 0 ? "button.btn.primary" : c.decision === "deny" ? "button.btn.ghost" : "button.btn",
+    // The answers come from ark-interact, as the terminal's do: the first is the default. A
+    // lasting yes ("Always allow this") is a small choice under them, not a third button.
+    h("div.approval-actions", ...answers.filter((c) => c.decision !== "allow_always").map((c, i) => h(i === 0 ? "button.btn.primary" : c.decision === "deny" ? "button.btn.ghost" : "button.btn",
       { onclick: () => decide(c.decision), "data-decision": c.decision },
       c.label,
       own && i === 0 ? h("kbd", "↩") : null,
       own && c.decision === "deny" ? h("kbd", "esc") : null))),
+    ...answers.filter((c) => c.decision === "allow_always").map((c) =>
+      h("button.approval-always", { type: "button", onclick: () => decide(c.decision), "data-decision": c.decision }, c.label)),
   );
   card.decide = decide;
   return card;

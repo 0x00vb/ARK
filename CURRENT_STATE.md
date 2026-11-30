@@ -5,7 +5,7 @@
 | Branch | `hub-h1` off v0.58.1, in a scratch clone; not pushed, not tagged. Plan: `../board/evidence/one-team-sync-20261129/PLAN.md` H1; ark-cloud H4 (`hub-h4`) waits on it |
 | Change | ADR 0138 amendment: `dial::join` gives a hub token (`Tokens::create_hub`), `/hub/v1/join` refuses any other token, a hub token opens only `hub_scope::CALLS` and `RESOURCE_OPS`, `/events` and the ADR 0139 reads. Approvals by this computer's own ids cross, once or no; execution modes, Terminal bytes and new chats do not. `computers::invite(store, name)` and `computers::remove_joined(store, id)` for the Desktop commands `computers invite --name N` and `computers remove <id>` (H3) |
 | Tests | Focused only (disk): `cargo test -p ark-ui --no-default-features`, `cargo test -p ark-interact`, fmt, clippy for ark-ui and ark-interact. The full gate (`scripts/ci.sh`) and the release are not run |
-| Not in H1 | H2 (the window on a remote hub with fallback, one Computers list): needs its design gate. A computer that joined before keeps its owner token until it joins again |
+| Not in H1 | H2 (the window on a remote hub with fallback, one Computers list): needs its design gate. A computer that joined before keeps its owner token until it joins again. Untested: the refusal of a hub `approve` for a question a chat held on a third computer asks (code in `Host::hub_allows`). Phones and the page may still offer Always for a joined computer's question; the hub refuses it in words. qa: pass after 2 blockers fixed (lasting answers, Terminal bytes on events) |
 | Next | Full gate and release as the next minor (Breaking: `CredentialScope::Hub`, old computers cannot join), then Desktop H3 pins it |
 
 # Core 0.58.1 patch: live audit fixes (2026-11-29)

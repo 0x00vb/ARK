@@ -183,8 +183,8 @@ agent's message, it sees only the schedules it made (10 at most, one run an hour
 asked, and the schedule with its runs in the side pane.
 
 A run that needs an approval waits for an answer like any agent's question (tray, phone), and
-holds the next runs until it is answered. "Always in this project", or "Allow for this session"
-until the runtime restarts, lets it run unattended.
+holds the next runs until it is answered. "Always allow this" lets it run
+unattended.
 
 Each run's result is posted in the chat that asked for the schedule (ADR 0025): the window
 shows it under that chat's last turn, live if the chat is open, and the chat's next turn

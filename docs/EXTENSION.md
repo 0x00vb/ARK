@@ -308,9 +308,9 @@ project folder, contained ([ADR 0020](adr/0020-running-code-contained-in-the-pro
 
 ### Approvals that last
 
-Most approvals offer Allow once, Allow for this session, Always in this project, and Deny
-(`ark_interact::approval_choices`); what asks each time or once a turn offers only a yes and
-Deny. "Always" is a record in the store for the open project
+Most approvals offer Allow, Not now and a small "Always allow this"
+(`ark_interact::approval_choices`); what asks each time or once a turn offers only Allow and
+Not now. "Always" is a record in the store for the open project
 (`ark_runtime::lasting_grants`, `remove_lasting_grant`); it covers every later call of that
 approval class in the project, in any session, until the person removes it with `/grants` or
 in Settings › Permissions. A connect question offers only Connect or Not now. Google's

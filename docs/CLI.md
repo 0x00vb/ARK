@@ -115,14 +115,14 @@ Actions marked `Mutate` never run on their own. When the agent wants one, the sh
     $ cargo test --workspace
     Run a shell command in the workspace (build/run/test)
 
-  › 1. Allow once
-    2. Allow for this session (don't ask again for `code.exec:cargo`)
-    3. Deny
+  › 1. Allow
+    2. Not now
+    3. Always allow this (until you remove it in /grants)
 ```
 
-Arrows and enter, or `1`/`y`, `2`/`a`, `3`/`n`. Esc denies. Ctrl+C denies and stops the turn.
+Arrows and enter, or `1`/`y`, `2`/`n`, `3`. Esc denies. Ctrl+C denies and stops the turn.
 
-"Allow for this session" is remembered by approval class. By default the class is the action
+"Always allow this" is remembered by approval class. By default the class is the action
 name. A profile can class calls more finely (`AgentProfile::approval_classifier`): classing shell
 commands by program means allowing `cargo` does not allow `rm`. Grants live in memory and reset on `/new` and `/resume`.
 
@@ -399,6 +399,5 @@ resume) in CI or through a pty.
 - A steer that arrives after the agent's last step is not lost: it becomes the next prompt.
 - The Markdown styling is light: headings, bold, inline code, fences, bullets.
 - Token numbers in `/context` are estimates. Measured provider numbers are in `/trace`.
-- "Always in this project" grants last until removed with `/grants remove <name>`; "for this
-  session" grants end with the process.
+- "Always allow this" grants last until removed with `/grants remove <name>`.
 - Shift+Enter inserts a newline only in terminals that report it; alt+enter and ctrl+j always work.

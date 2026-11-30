@@ -101,8 +101,9 @@ the agent read it. A steer that arrives after the agent's last step becomes the 
 ## Approvals, cancel, sessions
 
 - Approvals come from the runtime's `ApprovalGate` through `ChannelApprover`, the same path
-  the shell uses. The card offers Allow once, Allow for session (the approval class is shown)
-  and Deny. The window only shows the question.
+  the shell uses. The card offers Allow and Not now, with "Always allow this" as a small choice
+  under them. The window only shows the question. The tray of questions floats over the chats;
+  each thread keeps room at its end so a question never covers the agent's last lines.
 - With `App::orchestrate`, the orchestrator's agents ask through the same approver. Their
   request carries `agent` and `task`; it is answered from the tray and outlives the
   conversation's turn. esc denies only the conversation's own question.
@@ -340,8 +341,7 @@ messages byte for byte (invocation ids aside), and the tool list, which differs 
 - Windows on one `Host` show one chat, the same one: two browser tabs on one server, or a
   window and a browser on a remote runtime, move together. Other chats can be working in the
   background.
-- "Always in this project" grants last until removed in Settings › Permissions (or
-  `/grants`); "for this session" grants end with the process, as in the shell.
+- "Always allow this" grants last until removed in Settings › Permissions (or `/grants`).
 - There is no macOS WebDriver for the native window; its page is tested in WebKit instead,
   and an app's bundle can be checked through its browser transport.
 

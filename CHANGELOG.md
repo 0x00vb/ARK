@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+Fixes from the live product audit of Desktop 0.24.0 (`board/evidence/product-audit-20261129/LIVE.md`, L1 to L8).
+
+### Added
+
+- `ark.chatView` turns take `from: { name, avatar(size) }`: a message another agent wrote is drawn on the agents' side with its name and face, not as the person's bubble (L6).
+
+### Changed
+
+- An approval offers Allow and Not now, with "Always allow this" (or "Always allow this command") as a small choice under them. "Allow for this session" is no longer offered; `approval_choices` returns these three, or Allow and Not now where nothing is remembered (L7). The terminal menu follows: `1`/`y` allow, `2`/`n` not now, `3` always.
+- The tray of questions keeps room at the end of every thread, so it never covers the agent's last lines (L7).
+- Settings › Permissions with nothing allowed says what a chat does: "In a chat, agents do what you ask without stopping to check. Tell a chat "ask me before changes" and it will." The old line promised agents ask before any change, which Auto (ADR 0104) does not do (L1). `/grants` and `/processes` drop the same promise.
+- An agent another agent creates gets a display title from its name (`lucia` is "Lucia") (L6).
+- The empty chat's greeting is one line for every chat, and never uses an email address as a name; the sidebar shows no email as a name either (L5).
+- A failed step's row drops the "tool error: " prefix (L8).
+
+### Fixed
+
+- A task's stored turn holds the request (objective and context), never the rendered brief: chat titles, search and the waiting tray no longer show "Task t-… == OBJECTIVE ==" (L2). The model still gets the brief.
+- A reply that is only a tool call written as text (`<tools>{"name": …}`, `<tool_call>`, or a bare JSON call) is an unusable reply (ADR 0050): it is withdrawn, the model is told, and after the repairs the turn fails with "The model's reply could not be used." It is never the answer and never reaches the self-check (L3).
+- Text before tool calls ends its paragraph, so the next call's text no longer runs into it ("teammate.Creating") (L8).
+- A numbered list with blank lines between items stays one list, and keeps its first number (L4).
+
 ## [0.58.0] - 2026-11-29
 
 Phone notifications go to the relay's generic path, and the embedding app sets the relay in code.

@@ -1000,7 +1000,16 @@ impl Harness {
                     text: "\n\n".into(),
                 });
             }
-            let mut held = Some(completion.content.clone()).filter(|t| hold && !t.is_empty());
+            // Held narration before tool calls ends its paragraph the same way.
+            let mut held = Some(completion.content.clone())
+                .filter(|t| hold && !t.is_empty())
+                .map(|t| {
+                    if completion.tool_calls.is_empty() || t.ends_with(char::is_whitespace) {
+                        t
+                    } else {
+                        t + "\n\n"
+                    }
+                });
             macro_rules! show_held {
                 () => {
                     if let Some(text) = held.take() {
@@ -2213,7 +2222,7 @@ impl Harness {
             let result = result.and_then(|c| {
                 if matches!(role, Role::Reason | Role::Synthesize | Role::Critic)
                     && c.tool_calls.is_empty()
-                    && is_tool_call_text(&c.content)
+                    && is_tool_call_text(&c.content, tools)
                 {
                     Err(ark_model::ProviderError::Malformed {
                         provider: role_name(role).into(),
@@ -3365,9 +3374,10 @@ const TOOL_CALL_TEXT: &str =
     "the reply is a tool call written as text; call the tool itself, or answer in words";
 
 /// Whether a whole reply is a tool call written as text instead of made: tool-call markup
-/// (`<tools>`, `<tool_call>`, `<function=...>`) or a JSON object with a `name` and its
-/// `arguments` or `parameters`, with or without a code fence.
-fn is_tool_call_text(text: &str) -> bool {
+/// (`<tools>`, `<tool_call>`, `<function=...>`) or a JSON object naming one of `tools` with its
+/// `arguments` or `parameters`, with or without a code fence. JSON that names no offered tool
+/// (a schema the person asked for) is an answer.
+fn is_tool_call_text(text: &str, tools: &[ToolDef]) -> bool {
     const MARKUP: [&str; 9] = [
         "<tools>",
         "<tool_call",
@@ -3390,8 +3400,13 @@ fn is_tool_call_text(text: &str) -> bool {
         .unwrap_or(t)
         .trim();
     use serde_json::Value;
+    let offered = |name: &str| {
+        tools
+            .iter()
+            .any(|t| t.name == name || ark_model::mangle_tool_name(&t.name) == name)
+    };
     let call = |v: &Value| {
-        v.get("name").is_some_and(Value::is_string)
+        v.get("name").and_then(Value::as_str).is_some_and(offered)
             && (v.get("arguments").is_some() || v.get("parameters").is_some())
     };
     match serde_json::from_str::<Value>(t) {

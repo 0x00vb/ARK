@@ -449,7 +449,7 @@ impl Command for Grants {
             .filter(|c| !lasting.iter().any(|g| &g.class == *c))
             .collect();
         if !only_session.is_empty() {
-            r = r.heading("For this session").text(
+            r = r.heading("Until ARK restarts").text(
                 only_session
                     .iter()
                     .map(|c| c.as_str())

@@ -1,5 +1,5 @@
 // Settings › Permissions: what agents may do in this project without asking, because the
-// person answered "Always in this project" (`grants`, `grant_remove`; the same as `/grants` in
+// person answered "Always allow this" (`grants`, `grant_remove`; the same as `/grants` in
 // a terminal). Removing one makes agents ask again from their next call.
 
 import { h, clear } from "./dom.js";

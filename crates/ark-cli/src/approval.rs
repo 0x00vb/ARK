@@ -79,7 +79,7 @@ impl Menu {
                 .get(d as usize - '1' as usize)
                 .map_or(MenuKey::Ignore, |c| MenuKey::Decide(c.decision)),
             KeyCode::Char('y') => offered(ApprovalDecision::AllowOnce),
-            KeyCode::Char('a') => offered(ApprovalDecision::AllowSession),
+            KeyCode::Char('a') => offered(ApprovalDecision::AllowAlways),
             KeyCode::Char('n') | KeyCode::Esc => MenuKey::Decide(ApprovalDecision::Deny),
             _ => MenuKey::Ignore,
         }
@@ -237,7 +237,7 @@ mod tests {
         assert_eq!(
             m.key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE)),
             MenuKey::Ignore,
-            "there is no session grant to give"
+            "there is no lasting grant to give"
         );
         let MenuKey::Decide(d) = m.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)) else {
             panic!()

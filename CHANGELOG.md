@@ -10,7 +10,7 @@ Fixes from the live product audit of Desktop 0.24.0 (`board/evidence/product-aud
 
 ### Changed
 
-- An approval offers Allow and Not now, with "Always allow this" (or "Always allow this command") as a small choice under them. "Allow for this session" is no longer offered; `approval_choices` returns these three, or Allow and Not now where nothing is remembered (L7). The terminal menu follows: `1`/`y` allow, `2`/`n` not now, `3` always.
+- An approval offers Allow and Not now, with "Always allow this" (or "Always allow this command") as a small choice under them. "Allow for this session" is no longer offered; `approval_choices` returns these three; a computer step or a call that asks each time gets only Allow and Not now (L7). The terminal menu follows: `1`/`y` allow, `2`/`n` not now, `3`/`a` always.
 - The tray of questions keeps room at the end of every thread, so it never covers the agent's last lines (L7).
 - Settings › Permissions with nothing allowed says what a chat does: "In a chat, agents do what you ask without stopping to check. Tell a chat "ask me before changes" and it will." The old line promised agents ask before any change, which Auto (ADR 0104) does not do (L1). `/grants` and `/processes` drop the same promise.
 - An agent another agent creates gets a display title from its name (`lucia` is "Lucia") (L6).

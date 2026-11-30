@@ -369,4 +369,11 @@ async fn stored_turns_hold_the_request_never_the_brief() {
         assert_eq!(turns[0].input, request, "{agent}");
         assert_eq!(session.record().title, request, "{agent}");
     }
+    let requests = w.m.requests.lock().unwrap();
+    assert!(
+        requests
+            .iter()
+            .any(|r| r.contains("== OBJECTIVE ==\npart one")),
+        "the model still gets the brief"
+    );
 }

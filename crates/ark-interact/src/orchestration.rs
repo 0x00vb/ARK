@@ -1296,13 +1296,13 @@ pub fn parse_task(args: &str) -> Result<Control, String> {
     })
 }
 
-/// An answer typed in a terminal: once, session, always or deny.
+/// An answer typed in a terminal: allow, always or no ("once", "session" and "deny" still work).
 pub(crate) fn decision(word: &str) -> Result<ApprovalDecision, String> {
     Ok(match word {
         "once" | "yes" | "allow" => ApprovalDecision::AllowOnce,
         "session" => ApprovalDecision::AllowSession,
         "always" => ApprovalDecision::AllowAlways,
         "deny" | "no" => ApprovalDecision::Deny,
-        _ => return Err(format!("`{word}`: answer once, session, always or deny")),
+        _ => return Err(format!("`{word}`: answer allow, always or no")),
     })
 }

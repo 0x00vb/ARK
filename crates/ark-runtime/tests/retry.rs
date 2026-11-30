@@ -521,7 +521,7 @@ async fn a_refused_schema_is_retried_without_telling_the_model() {
 async fn a_tool_call_written_as_text_is_never_the_answer() {
     const MARKUP: &str =
         "<tools> {\"name\": \"files__write\", \"arguments\": {\"path\": \"a.md\"}} </tools>";
-    const FENCED: &str = "```json\n{\"name\": \"files__write\", \"parameters\": {}}\n```";
+    const FENCED: &str = "```json\n{\"name\": \"notes__save\", \"parameters\": {}}\n```";
     let m = Flaky::new(vec![
         Step::Ok(answer(MARKUP)),
         Step::Ok(answer(FENCED)),
@@ -563,6 +563,16 @@ async fn after_a_tool_call_written_as_text_a_real_answer_is_kept() {
         "Here is the plan:\n\n{\"name\": \"a\", \"arguments\": 1}",
         "words around JSON are an answer"
     );
+}
+
+/// JSON that names no tool it was offered is an answer: a schema the person asked for.
+#[tokio::test]
+async fn a_json_answer_that_names_no_offered_tool_is_kept() {
+    const SCHEMA: &str = "{\"name\": \"get_weather\", \"parameters\": {\"type\": \"object\"}}";
+    let m = Flaky::new(vec![Step::Ok(answer(SCHEMA))]);
+    let (out, _, _) = run(m.clone(), fast_policy(0), None).await;
+    assert_eq!(out.unwrap().answer, SCHEMA);
+    assert_eq!(m.calls.load(Ordering::SeqCst), 1);
 }
 
 /// Two model calls' text never runs together: "teammate.Creating" (live audit L8).

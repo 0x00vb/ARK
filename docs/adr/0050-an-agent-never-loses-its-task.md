@@ -123,3 +123,16 @@ Ruled out:
 - `crates/ark-ui/tests/host.rs`: both front-ends send the same head and ledger.
 - `ark-proc`: `process.start` finds `cargo` through the login shell and returns its exit code.
 - `scripts/ci.sh` with the bench gate; a live qwen3:4b run on the bench's long workloads.
+
+## Amendment (2026-11-29): a tool call written as text
+
+A small local model can write its tool call as the whole reply (`<tools>{"name": ...}`,
+`<tool_call>`, a bare JSON call) instead of making it. The live product audit (L3) saw that
+reply shown as the answer and passed by the self-check. Such a reply is now an unusable reply
+like a malformed call: the reason, synthesize and critic calls turn it into
+`ProviderError::Malformed`, its text is withdrawn, the model is told "the reply is a tool call
+written as text", and after the bounded repairs the turn fails with "The model's reply could not
+be used." JSON counts only when its `name` is a tool the call offered, so a schema the person
+asked for stays an answer. Tests: `crates/ark-runtime/tests/retry.rs`
+(`a_tool_call_written_as_text_is_never_the_answer`, `after_a_tool_call_written_as_text_a_real_answer_is_kept`,
+`a_json_answer_that_names_no_offered_tool_is_kept`).

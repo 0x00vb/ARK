@@ -120,7 +120,7 @@ Actions marked `Mutate` never run on their own. When the agent wants one, the sh
     3. Always allow this (until you remove it in /grants)
 ```
 
-Arrows and enter, or `1`/`y`, `2`/`n`, `3`. Esc denies. Ctrl+C denies and stops the turn.
+Arrows and enter, or `1`/`y`, `2`/`n`, `3`/`a`. Esc denies. Ctrl+C denies and stops the turn.
 
 "Always allow this" is remembered by approval class. By default the class is the action
 name. A profile can class calls more finely (`AgentProfile::approval_classifier`): classing shell

@@ -15,7 +15,8 @@ export function personName() {
   try {
     const name = String(registry.profile?.()?.name || "").trim();
     return name.includes("@") ? "" : name;
-  } catch {
+  } catch (e) {
+    console.error(e);
     return "";
   }
 }

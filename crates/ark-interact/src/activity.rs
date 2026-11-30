@@ -174,7 +174,7 @@ pub fn describe(
                 Activity::new(K::Approval, "allowed once").tone(Tone::Muted)
             }
             ApprovalDecision::AllowSession => {
-                Activity::new(K::Approval, format!("allowed for this session ({class})"))
+                Activity::new(K::Approval, format!("allowed until ARK restarts ({class})"))
                     .tone(Tone::Muted)
             }
             ApprovalDecision::AllowAlways => {

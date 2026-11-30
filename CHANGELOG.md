@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.58.1] - 2026-11-29
+
 Fixes from the live product audit of Desktop 0.24.0 (`board/evidence/product-audit-20261129/LIVE.md`, L1 to L8).
 
 ### Added

@@ -1,3 +1,12 @@
+# Core 0.58.1 patch: live audit fixes (2026-11-29)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.58.1 (2026-11-29), over v0.58.0 (a965baf). Branch `live-fixes`, released from a scratch clone of origin/main |
+| Change | LIVE.md L1 to L8 (`../board/evidence/product-audit-20261129/LIVE.md`): approval choices Allow, Not now, small "Always allow this"; the tray keeps room at each thread's end; stored turns hold the request, never the brief; a tool call written as text is an unusable reply (ADR 0050 amendment); paragraph break between calls' text; lists keep numbers; one greeting, no email as a name; `from` on chatView turns; helper display titles; Permissions, `/grants`, `/processes` words |
+| Tests | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release tree: fmt, protocol, version, macOS 11, clippy, workspace tests 1904 passed (17 ignored; the 2 failures are the page suite's), node 41 of 41, WebKit 211 of 212 (1 skipped), page suite 67 of 69 (the 2 known: `an_apps_conversation_draws_exactly_as_the_chat`, `primary_buttons_read_in_light_and_dark_with_any_accent`); then with ci.sh's commands `desktop_notification` 3 of 3, release build, simulated bench (no regression, cost/success -0.0%). The first gate stopped at 5 GB free disk. Each fix has a test that fails without it. qa (haiku): blocked on a JSON false positive in the tool-call-as-text rule, fixed (offered tools only) with most should-fix items |
+| Consumers | Desktop 0.24.1 pins v0.58.1 with the Desktop half (Choose an AI, New agent sheet, `from`, pets, chat seen) |
+
 # Core 0.58.0: phone notifications on the relay's generic path, set by the app (2026-11-29)
 
 | Item | State |

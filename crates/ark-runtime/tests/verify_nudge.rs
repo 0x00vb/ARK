@@ -317,7 +317,8 @@ async fn text_beside_a_call_after_an_unchecked_change_is_still_shown() {
     .await;
     assert_eq!(
         r.shown,
-        "Reading it back.Saved and read.\n\nNote a is saved."
+        // Held text before a call ends its paragraph (live audit L8).
+        "Reading it back.\n\nSaved and read.\n\nNote a is saved."
     );
     assert!(r.withdrawn.is_empty());
 }

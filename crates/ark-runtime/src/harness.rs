@@ -926,12 +926,18 @@ impl Harness {
             let mut unusable = String::new();
             // The text this reply showed the person, so only that is ever taken back.
             let mut shown = String::new();
+            // The text shown so far ends mid-paragraph.
+            let open = std::sync::atomic::AtomicBool::new(false);
             let mut tee = |e: HarnessEvent| {
                 match &e {
                     HarnessEvent::TextDelta { text } => shown.push_str(text),
                     HarnessEvent::TextWithdrawn { .. } => shown.clear(),
                     _ => {}
                 }
+                open.store(
+                    !shown.is_empty() && !shown.ends_with(char::is_whitespace),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
                 on_event(e)
             };
             let called = self
@@ -986,6 +992,14 @@ impl Harness {
                 break;
             };
             repairs_in_row = 0;
+            // Text before tool calls ends its paragraph: the next call's text starts a new
+            // one, not the end of this sentence ("teammate.Creating").
+            if !completion.tool_calls.is_empty() && open.load(std::sync::atomic::Ordering::Relaxed)
+            {
+                tee(HarnessEvent::TextDelta {
+                    text: "\n\n".into(),
+                });
+            }
             let mut held = Some(completion.content.clone()).filter(|t| hold && !t.is_empty());
             macro_rules! show_held {
                 () => {
@@ -2193,6 +2207,22 @@ impl Harness {
                     on_event(HarnessEvent::TextDelta { text });
                 }
             }
+            // A reply that is only a tool call written as text (a small local model's
+            // `<tools>{"name": ...}` or bare JSON) is not an answer: nothing ran, and the
+            // person must never read it as one. It is a reply that cannot be used.
+            let result = result.and_then(|c| {
+                if matches!(role, Role::Reason | Role::Synthesize | Role::Critic)
+                    && c.tool_calls.is_empty()
+                    && is_tool_call_text(&c.content)
+                {
+                    Err(ark_model::ProviderError::Malformed {
+                        provider: role_name(role).into(),
+                        detail: TOOL_CALL_TEXT.into(),
+                    })
+                } else {
+                    Ok(c)
+                }
+            });
             let completion = match result {
                 Ok(c) => c,
                 // The model's own reply cannot be used. Sending the same request again asks
@@ -3329,6 +3359,47 @@ const MAX_IDENTICAL_FAILURES: u32 = 2;
 const MAX_REPAIRS_IN_ROW: u32 = 2;
 const MAX_REPAIRS: u32 = 4;
 const VERIFY_NOTE: &str = "Check the change you made before you finish: read it back, run it, or look at it. If you cannot check it, say plainly that it is unchecked. The person has not seen your last reply, so then give your whole answer, with every result, name and value it needs.";
+
+/// Why a reply that is only a tool call written as text could not be used, as the model reads it.
+const TOOL_CALL_TEXT: &str =
+    "the reply is a tool call written as text; call the tool itself, or answer in words";
+
+/// Whether a whole reply is a tool call written as text instead of made: tool-call markup
+/// (`<tools>`, `<tool_call>`, `<function=...>`) or a JSON object with a `name` and its
+/// `arguments` or `parameters`, with or without a code fence.
+fn is_tool_call_text(text: &str) -> bool {
+    const MARKUP: [&str; 9] = [
+        "<tools>",
+        "<tool_call",
+        "<tool_calls",
+        "<function_call",
+        "<function_calls",
+        "<function=",
+        "<|tool_call",
+        "<|python_tag|>",
+        "[TOOL_CALLS]",
+    ];
+    let t = text.trim();
+    if MARKUP.iter().any(|m| t.starts_with(m)) {
+        return true;
+    }
+    let t = t
+        .strip_prefix("```json")
+        .or_else(|| t.strip_prefix("```"))
+        .and_then(|rest| rest.trim_end().strip_suffix("```"))
+        .unwrap_or(t)
+        .trim();
+    use serde_json::Value;
+    let call = |v: &Value| {
+        v.get("name").is_some_and(Value::is_string)
+            && (v.get("arguments").is_some() || v.get("parameters").is_some())
+    };
+    match serde_json::from_str::<Value>(t) {
+        Ok(Value::Array(items)) => !items.is_empty() && items.iter().all(call),
+        Ok(v) => call(&v),
+        Err(_) => false,
+    }
+}
 
 /// What a turn did to its work, for `self_check`.
 #[derive(Clone, Copy)]

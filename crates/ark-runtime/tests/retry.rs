@@ -514,3 +514,69 @@ async fn a_refused_schema_is_retried_without_telling_the_model() {
         "sent again as it was"
     );
 }
+
+/// A small local model wrote its tool call as text (live audit L3). The person never reads it
+/// as the answer: it is withdrawn, the model is told, and three in a row end the turn as failed.
+#[tokio::test]
+async fn a_tool_call_written_as_text_is_never_the_answer() {
+    const MARKUP: &str =
+        "<tools> {\"name\": \"files__write\", \"arguments\": {\"path\": \"a.md\"}} </tools>";
+    const FENCED: &str = "```json\n{\"name\": \"files__write\", \"parameters\": {}}\n```";
+    let m = Flaky::new(vec![
+        Step::Ok(answer(MARKUP)),
+        Step::Ok(answer(FENCED)),
+        Step::Ok(answer("[{\"name\": \"notes.save\", \"arguments\": {}}]")),
+        Step::Ok(answer("never")),
+    ]);
+    let (out, seen, saves) = run(m.clone(), fast_policy(0), None).await;
+    match out {
+        Err(e @ ark_runtime::AgentError::UnusableReply { .. }) => {
+            assert!(
+                e.to_string().starts_with(ark_runtime::UNUSABLE_REPLY),
+                "{e}"
+            )
+        }
+        Err(e) => panic!("expected an unusable reply, got {e:?}"),
+        Ok(o) => panic!("the markup became the answer {:?}", o.answer),
+    }
+    assert_eq!(seen.text, "", "nothing of it stays on screen");
+    assert!(
+        !seen.order.iter().any(|o| o.starts_with("answer")),
+        "{:?}",
+        seen.order
+    );
+    assert_eq!(saves.load(Ordering::SeqCst), 0);
+    assert!(request_text(&m, 1).contains("tool call written as text"));
+}
+
+#[tokio::test]
+async fn after_a_tool_call_written_as_text_a_real_answer_is_kept() {
+    let m = Flaky::new(vec![
+        Step::Ok(answer("<tool_call>{\"name\": \"notes.save\"}</tool_call>")),
+        Step::Ok(answer(
+            "Here is the plan:\n\n{\"name\": \"a\", \"arguments\": 1}",
+        )),
+    ]);
+    let (out, _, _) = run(m.clone(), fast_policy(0), None).await;
+    assert_eq!(
+        out.unwrap().answer,
+        "Here is the plan:\n\n{\"name\": \"a\", \"arguments\": 1}",
+        "words around JSON are an answer"
+    );
+}
+
+/// Two model calls' text never runs together: "teammate.Creating" (live audit L8).
+#[tokio::test]
+async fn the_next_calls_text_starts_a_new_paragraph() {
+    let mut first = call("notes.save");
+    first.content = "Saving the notes.".into();
+    let m = Flaky::new(vec![Step::Ok(first), Step::Ok(answer("Saved them."))]);
+    let (out, seen, _) = run(m, fast_policy(0), None).await;
+    out.unwrap();
+    assert!(
+        seen.text.starts_with("Saving the notes.\n\n"),
+        "{:?}",
+        seen.text
+    );
+    assert!(!seen.text.contains("notes.Saved"), "{:?}", seen.text);
+}

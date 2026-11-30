@@ -354,3 +354,19 @@ async fn the_stored_continuation_has_no_persons_message() {
     assert_eq!(turns[1].input, "", "nobody wrote the continuation");
     assert_eq!(turns[1].answer, "Combined.");
 }
+
+#[tokio::test]
+async fn stored_turns_hold_the_request_never_the_brief() {
+    let w = world("one").await;
+    w.o.run("ceo", said("zzfan translate")).await.unwrap();
+    settled(&w.o).await;
+    for (agent, request) in [("ceo", "zzfan translate"), ("h1", "part one")] {
+        let chat = w.o.agent(agent).unwrap().session.expect("a chat");
+        let session = ark_runtime::session::Session::open(w.ark.engine(), &chat)
+            .unwrap()
+            .expect("the chat");
+        let turns = session.transcript(w.ark.engine(), None).unwrap();
+        assert_eq!(turns[0].input, request, "{agent}");
+        assert_eq!(session.record().title, request, "{agent}");
+    }
+}

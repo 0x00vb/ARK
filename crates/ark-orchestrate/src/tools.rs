@@ -1431,6 +1431,7 @@ impl Adapter for ChatTools {
                     .instructions(s("instructions"))
                     .skills(skills)
                     .delegates_to(contacts);
+                spec.title = crate::spec::display_title(&name);
                 if !tools.is_empty() {
                     spec = spec.tools(tools);
                 }

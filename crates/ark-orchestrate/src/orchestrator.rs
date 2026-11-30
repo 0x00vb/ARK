@@ -4202,17 +4202,15 @@ impl Inner {
         }
         .render();
         let brief_tokens = estimate_tokens(&brief);
-        // Nobody wrote a continuation: its stored turn has no person's message (ADR 0126).
+        // Nobody wrote a continuation: its stored turn has no person's message (ADR 0126). The
+        // stored turn is what people read (the chat, its title, search), so it holds the request,
+        // never the brief: the model alone gets the brief.
         let conversation_input = if task.continues.is_some() {
             String::new()
-        } else if task.conversation.is_some() {
-            if task.context.trim().is_empty() {
-                task.objective.clone()
-            } else {
-                format!("{}\n\n{}", task.objective, task.context)
-            }
+        } else if task.context.trim().is_empty() {
+            task.objective.clone()
         } else {
-            brief.clone()
+            format!("{}\n\n{}", task.objective, task.context)
         };
 
         let mut session = if let Some(conversation) = &task.conversation {
@@ -5313,6 +5311,7 @@ impl Inner {
                 )));
             }
             let mut spec = source.record.spec.colleague(name, role, instructions, "");
+            spec.title = crate::spec::display_title(name);
             spec.model = selection.apply(Some(&room.inherited))?;
             (spec, room.root)
         };

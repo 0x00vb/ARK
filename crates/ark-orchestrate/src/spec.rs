@@ -8,6 +8,21 @@ use serde::{Deserialize, Serialize};
 /// The longest [`AgentSpec::standing`], in characters.
 pub const STANDING_MAX_CHARS: usize = 4000;
 
+/// How an agent another agent created is shown: its name as a person writes it (`lucia` is
+/// "Lucia", `spanish-writer` is "Spanish Writer").
+pub(crate) fn display_title(name: &str) -> String {
+    name.split(['-', '_', ' '])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// A logical agent: its identity, instructions, tools, permissions and model. Each agent
 /// gets its own context (a child project of the orchestrator's project) and its own model
 /// session.

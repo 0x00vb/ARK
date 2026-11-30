@@ -162,6 +162,15 @@ async fn conversation_creation_respects_allowlists_and_root_quota_after_reload()
         .create_colleague("source", &task, "first", "review", "", Default::default())
         .await
         .unwrap();
+    assert_eq!(
+        a.spec.title, "First",
+        "a helper is shown as a name, not an id"
+    );
+    assert_eq!(
+        crate::spec::display_title("spanish-writer"),
+        "Spanish Writer"
+    );
+    assert_eq!(crate::spec::display_title("lucía"), "Lucía");
     let descendant = o
         .inner
         .create_task(
@@ -659,7 +668,10 @@ async fn colleagues_snapshot_execution_and_retries_cannot_change_choices_or_late
         )
         .await
         .unwrap();
-    assert!(inherited.spec.title.is_empty());
+    assert_eq!(
+        inherited.spec.title, "Inherited",
+        "its own name, never the parent's title"
+    );
     assert!(inherited.spec.description.is_empty());
     assert_eq!(
         inherited.spec.model.as_deref(),

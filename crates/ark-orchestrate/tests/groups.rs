@@ -755,7 +755,11 @@ async fn agents_create_no_longer_copies_look_or_standing() {
     o.spawn(spec).await.unwrap();
     o.run("ceo", said("create a helper")).await.unwrap();
     let h = o.agent("helper").unwrap().spec;
-    assert!(h.look.is_empty() && h.title.is_empty() && h.standing.is_empty());
+    assert!(h.look.is_empty() && h.standing.is_empty());
+    assert_eq!(
+        h.title, "Helper",
+        "its own name as a title, never the creator's"
+    );
     assert!(h.delegates_to.is_empty() && h.groups.is_empty());
     assert_eq!(h.instructions, "Be brief.");
     assert_eq!(h.role, "Helps");

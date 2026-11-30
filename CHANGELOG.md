@@ -12,14 +12,14 @@ A computer gives the runtime it joins a hub token, which opens only what a hub d
 
 ### Changed
 
-- `dial::join` makes a hub token, not an owner token. With it, the runtime that joined reaches only: `hello`, `attention`, `approve`, `attention_open`, `attention_clear`, `hub_leave`, `hub_agents`, `hub_reached_done`, the chat calls of a held chat without sign-ins, keys, installs, project Terminals and copies, and in `chat_resource` only the project operations it needs (a person's chat turn with a request id, conversations, task reads, cancel, agents, graph, board, an agent's folder read); also `/events` and the two `client/v1` reads of ADR 0139. A message from it cannot carry an execution mode: its turns run under this computer's own rules. It answers only questions this computer raised.
+- `dial::join` makes a hub token, not an owner token. With it, the runtime that joined reaches only: `hello` (without setting the time zone), `attention`, `approve`, `attention_open`, `attention_clear`, `hub_leave`, `hub_agents`, `hub_reached_done`, the chat calls of a held chat without new chats, sign-ins, keys, installs, project Terminals and copies, and in `chat_resource` only the project operations it needs (a person's chat turn with a request id, conversations, task reads, cancel, agents, graph, board, an agent's folder read); also `/events` without Terminal bytes and app events, and the two `client/v1` reads of ADR 0139. A message from it cannot carry an execution mode: its turns run under this computer's own rules. It answers only questions this computer raised, and only `allow_once` or `deny`. A hub can no longer place agents, copy projects or start a chat outside an agent on a joined computer.
 - `/hub/v1/join` refuses a token that is not a hub token: 400 `{"error":"Update ARK on this computer"}`, before the code is used.
 - `Tokens::list` and `Tokens::revoke` include hub tokens.
 
 ### Breaking
 
 - `CredentialScope` has a `Hub` variant: an exhaustive `match` adds an arm.
-- A runtime of this version refuses to be joined by a computer on ARK v0.58.1 or older (it offers an owner token). Update the computer, then join again. Computers that joined before keep working with the owner token they gave until they join again.
+- A runtime of this version refuses to be joined by a computer on ARK v0.58.1 or older (it offers an owner token). Update the computer, then join again. Computers that joined before keep working with the owner token they gave until they join again. Running an older ARK on a computer that joined drops its hub token; after the upgrade it joins again.
 
 ## [0.58.1] - 2026-11-29
 

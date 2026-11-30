@@ -835,7 +835,7 @@ async fn a_hub_refuses_a_join_that_offers_anything_but_a_hub_token() {
 async fn a_hub_token_opens_the_hubs_calls_and_nothing_an_owner_has() {
     let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let hub = hub(a.path()).await;
-    let (_laptop, url) = computer_at(b.path()).await;
+    let (laptop, url) = computer_at(b.path()).await;
     let code = invite(&hub).await;
     ark_ui::dial::join(b.path(), &hub.url, &code, "laptop")
         .await
@@ -858,19 +858,13 @@ async fn a_hub_token_opens_the_hubs_calls_and_nothing_an_owner_has() {
         .call("hub_agents", json!({ "origin": "elsewhere" }))
         .await
         .unwrap();
-    let chat = as_hub
-        .call(
-            "chat_new",
-            json!({ "origin": "elsewhere", "origin_project": "p1", "name": "Site" }),
-        )
-        .await
-        .unwrap();
-    let session = chat["session"].as_str().unwrap().to_string();
+    let location = laptop.call("summary", json!({})).await.unwrap()["location"].clone();
+    let session = location["session"].as_str().unwrap().to_string();
     as_hub
         .call("chat_read", json!({ "session": session }))
         .await
         .unwrap();
-    assert!(as_hub.events().await.is_ok(), "the hub hears the events");
+    let mut heard = as_hub.events().await.unwrap();
 
     // Answers cross by this computer's own ids: each call reaches its questions.
     for (method, params) in [
@@ -883,12 +877,56 @@ async fn a_hub_token_opens_the_hubs_calls_and_nothing_an_owner_has() {
         let e = as_hub.call(method, params).await.unwrap_err().to_string();
         assert!(e.contains("no longer pending"), "{method}: {e}");
     }
+    // Once or no: a lasting answer would widen this computer's rules.
+    for decision in ["allow_always", "allow_session"] {
+        for (method, params) in [
+            ("approve", json!({ "id": 99, "decision": decision })),
+            (
+                "chat_approve",
+                json!({ "session": session, "id": 99, "decision": decision }),
+            ),
+        ] {
+            let e = as_hub.call(method, params).await.unwrap_err().to_string();
+            assert!(e.contains("once or not at all"), "{method} {decision}: {e}");
+        }
+    }
+
+    // A Terminal the person opens here: its bytes go to this computer's own window, never to
+    // the hub.
+    let owner = Client::new(&url, &Tokens::in_store(b.path()).create("owner").unwrap());
+    let mut mine = owner.events().await.unwrap();
+    laptop
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": location, "kind": "terminal", "id": "" },
+                "operation": { "kind": "terminal_open", "input": {} },
+            }),
+        )
+        .await
+        .unwrap();
+    let saw_term = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(ev) = mine.recv().await {
+            if ev["kind"] == "term" {
+                return true;
+            }
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+    assert!(saw_term, "the owner's stream carries the Terminal");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    while let Ok(ev) = heard.try_recv() {
+        assert_ne!(ev["kind"], "term", "the hub heard a Terminal: {ev}");
+        assert_ne!(ev["kind"], "ext");
+    }
 
     // What an owner token opens is refused before it runs.
     let terminal = json!({
         "session": session,
         "ref": {
-            "location": { "runtime": chat["summary"]["location"]["runtime"], "project": chat["project"]["id"], "session": session },
+            "location": location,
             "kind": "terminal",
             "id": "",
         },
@@ -910,6 +948,10 @@ async fn a_hub_token_opens_the_hubs_calls_and_nothing_an_owner_has() {
         ("attention_go", json!({ "runtime": "desk", "id": "q" })),
         ("chat_key", json!({ "session": session })),
         ("chat_setup", json!({ "session": session })),
+        (
+            "chat_new",
+            json!({ "origin": "elsewhere", "origin_project": "p1", "name": "Site" }),
+        ),
         ("copy_put", json!({})),
         ("computer_invite", json!({})),
         ("command", json!({ "line": "/grants" })),
@@ -947,14 +989,14 @@ async fn a_hub_token_opens_the_hubs_calls_and_nothing_an_owner_has() {
         );
     }
     // The reads a hub makes for its own clients.
-    let status = http
+    let res = http
         .get(format!("{url}/client/v1/chats/{session}"))
         .bearer_auth(&token)
         .send()
         .await
-        .unwrap()
-        .status();
-    assert_ne!(status.as_u16(), 401, "a chat read");
+        .unwrap();
+    assert_eq!(res.status().as_u16(), 200, "a chat read");
+    assert!(res.text().await.unwrap().contains(&session));
     let v: Value = http
         .get(format!("{url}/session"))
         .bearer_auth(&token)

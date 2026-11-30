@@ -622,7 +622,6 @@ impl Host {
         });
     }
 
-    /// Follow again the hand-offs a stopped process left open.
     /// Remove the computer `name` (`computer_remove`): there, then here with its chats and
     /// mirrors.
     pub(crate) async fn remove_computer(
@@ -650,9 +649,19 @@ impl Host {
     /// Forget, every few seconds, a computer whose credential an app's command ended on this
     /// store (`computers::remove_joined`), as if the person removed it here: it is signed out
     /// there when it answers, else at its next dial. Ends with the host.
+    /// Starts once per host, however many listeners it has.
     pub(crate) fn watch_removed_computers(self: &Arc<Self>) {
+        if !self
+            .computers
+            .get()
+            .is_some_and(|c| c.start_watching_removed())
+        {
+            return;
+        }
         let host = Arc::downgrade(self);
         tokio::spawn(async move {
+            // A computer that could not be removed is told of once, not every pass.
+            let mut told = std::collections::HashSet::new();
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 let Some(host) = host.upgrade() else { return };
@@ -666,13 +675,16 @@ impl Host {
                         Err(_) => host.remove_computer(&name, false, true).await,
                     };
                     if let Err(e) = gone {
-                        tracing::warn!("computer {name}: {e:#}");
+                        if told.insert(name.clone()) {
+                            tracing::warn!("computer {name}: {e:#}");
+                        }
                     }
                 }
             }
         });
     }
 
+    /// Follow again the hand-offs a stopped process left open.
     pub(crate) fn resume_handoffs(self: &Arc<Self>) {
         let open: Vec<(String, Handed)> = self
             .engine

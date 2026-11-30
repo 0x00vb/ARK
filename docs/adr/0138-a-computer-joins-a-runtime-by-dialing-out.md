@@ -57,22 +57,24 @@ the connection.
 ## Amendment (2026-11-30): the hub token
 
 A runtime that holds an owner token of every computer that joined it is one copy, backup or
-bug away from owner power over all of them. An account's hub runs in a cloud slot. So a
-computer gives the runtime it joins a token that opens only what a hub does.
+bug away from owner power over all of them, and that runtime may run on someone else's
+machine. So a computer gives the runtime it joins a token that opens only what a hub does.
 
 | Part | Decision |
 |---|---|
 | Token | `ark_ui::dial::join` makes a hub token (`Tokens::create_hub`: `arkh_` and 64 hex), not an owner token, and sends it as `token` in `POST /hub/v1/join`. It is kept hashed in its own array (`hub_tokens`) that only `Tokens::check_hub` reads: `check`, `info` and the owner and external-client checks never see it. An older binary ignores the array and refuses the hub; it never reads the token as an owner's |
 | Join | The runtime refuses a `token` without the hub token's shape: 400 `{"error":"Update ARK on this computer"}`, before the code is traded, so the code stays usable. The shape is the check: the computer makes its own token, and a computer that lied would only give the hub more power over itself |
-| What it opens | On `/rpc`, the calls of `hub_scope::CALLS`: `hello`, `attention`, `approve`, `attention_open`, `attention_clear`, `links::HUB_CALLS`, the chat calls a runtime makes on a chat it holds (`held::CHAT_CALLS`) without `chat_setup`, `chat_key`, `chat_worker_setup`, the project Terminal calls and `copy_*`. `chat_resource` takes chat authority, the project kind and the operations of `hub_scope::RESOURCE_OPS` (state, agents, conversations, a person's chat turn with a request id, task reads, cancel, graph, board, an agent's folder read). Also `GET /events` and the two `client/v1` reads of ADR 0139 (`links::client_read_allowed`). Nothing else: no page, session, upload, file, Terminal, settings, permission mode, tools, sign-ins, keys, tokens, schedules, automations, grants, skills, agent create or end |
-| A computer's own calls of a hub | The same token serves the hub's calls into a window that joined (its loopback listener) |
+| What it opens | On `/rpc`, the calls of `hub_scope::CALLS`: `hello` (its `tz` is dropped), `attention`, `approve`, `attention_open`, `attention_clear`, `links::HUB_CALLS`, the chat calls a runtime makes on a chat it holds (`held::CHAT_CALLS`) without `chat_new`, `chat_setup`, `chat_key`, `chat_worker_setup`, the project Terminal calls and `copy_*`. `chat_resource` takes chat authority, the project kind and the operations of `hub_scope::RESOURCE_OPS` (state, agents, conversations, a person's chat turn with a request id, task reads, cancel, graph, board, an agent's folder read). Also `GET /events` without Terminal bytes (`term`) and app events (`ext`), and the two `client/v1` reads of ADR 0139 (`links::client_read_allowed`). Nothing else: no page, session, upload, file, Terminal, settings, permission mode, tools, sign-ins, keys, tokens, schedules, automations, grants, skills, agent create or end |
+| A window that joined | The hub reaches it with the same token and the same limits |
+| Not open, so not done through a hub | Placing an agent on a joined computer, a project copy to it, a new chat there outside an agent (`chat_new`) |
 | Approval rules | A turn the hub sends runs under this computer's own rules, as a turn typed here. `chat_send` with `execution_mode` is refused; `chat_execution_mode` and every setting are not open |
-| Approvals across the hub | Yes, by id: `approve` and `chat_approve` answer questions this computer raised, in its own lists. `attention_answer`, `attention_open` or `attention_clear` naming another runtime, an `approve` of a question a chat held elsewhere asks, and a dictation for another computer are refused: only what this computer raised crosses |
+| Approvals across the hub | Yes, by id, once or no: `approve` and `chat_approve` answer questions this computer raised, in its own lists, with `allow_once` or `deny`. `allow_session` and `allow_always` are refused: they would widen this computer's rules. `attention_answer`, `attention_open` or `attention_clear` naming another runtime, an `approve` of a question a chat held elsewhere asks, and a dictation for another computer are refused: only what this computer raised crosses |
 | Named codes | `Tokens::computer_code_named` makes a code for a name; the computer gets that name whatever it sends. `ark_ui::computers::invite(store, name)` is that code for an app's command on the runtime's store (it prints the `XXXX-XXXX` line). `ark_ui::computers::remove_joined(store, id)` ends a computer's credential from such a command; the serving runtime forgets that computer within about 3 s as if the person removed it (it signs itself out there when it answers, else at its next dial). Removing an unknown or removed id is not an error |
 | Computers joined before | Keep the owner token they gave until they join again. A runtime of this version refuses only new joins with one |
+| Downgrade | An older binary drops `hub_tokens` the first time it writes `access.json`. After the upgrade the hub hears 401 until the computer joins again |
 
 Remaining risk: a compromised hub can start turns on a joined computer's agents, read its chats
-and events, and answer the questions those turns raise. It is bounded by those agents' tools and
+and their events, and answer once the questions those turns raise. It is bounded by those agents' tools and
 that computer's own rules, which it cannot change or widen. The join body carries the hub token
 through whatever ends TLS in front of the hub (a tunnel); the token is hub scoped and a new one
 replaces it at every join. A person who wants none of this leaves the hub (`dial::leave`), which

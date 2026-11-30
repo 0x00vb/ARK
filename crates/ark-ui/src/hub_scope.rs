@@ -23,7 +23,7 @@ pub(crate) const CALLS: &[&str] = &[
     // Following this computer: its hello, what waits here.
     "hello",
     "attention",
-    // Answers to what this computer asked, by its own ids.
+    // Answers to what this computer asked, by its own ids, once or no.
     "approve",
     "attention_open",
     "attention_clear",
@@ -33,7 +33,6 @@ pub(crate) const CALLS: &[&str] = &[
     "hub_reached_done",
     // Chats the hub holds here (`held::CHAT_CALLS` without sign-ins, keys, installs, project
     // Terminals and copies).
-    "chat_new",
     "chat_send",
     "chat_cancel",
     "chat_steer",
@@ -99,6 +98,12 @@ pub(crate) fn allowed(method: &str, params: &Value) -> Result<(), String> {
         }
         // A recording for another computer would go on from here.
         m if m.starts_with("dictation_") && params["place"].as_str() != Some("") => refused(),
+        // Once or no: a lasting answer would widen this computer's rules.
+        "approve" | "chat_approve"
+            if !matches!(params["decision"].as_str(), Some("allow_once" | "deny")) =>
+        {
+            Err("The runtime this computer joined can allow a step once or not at all".into())
+        }
         "chat_resource" => resource_allowed(params),
         _ => Ok(()),
     }
@@ -159,16 +164,11 @@ mod tests {
             assert!(CALLS.contains(call), "{call}");
             assert!(allowed(call, &json!({})).is_ok(), "{call}");
         }
-        for call in [
-            "hello",
-            "attention",
-            "chat_read",
-            "chat_new",
-            "chat_approve",
-        ] {
+        for call in ["hello", "attention", "chat_read"] {
             assert!(allowed(call, &json!({ "session": "s1" })).is_ok(), "{call}");
         }
-        assert!(allowed("approve", &json!({ "id": 3, "decision": "allow" })).is_ok());
+        assert!(allowed("approve", &json!({ "id": 3, "decision": "allow_once" })).is_ok());
+        assert!(allowed("chat_approve", &json!({ "id": 3, "decision": "deny" })).is_ok());
         assert!(allowed(
             "chat_send",
             &json!({ "session": "s1", "text": "hi", "ask": true, "model": "" })
@@ -290,6 +290,16 @@ mod tests {
             assert!(allowed(call, &json!({ "id": "q", "runtime": "desk" })).is_err());
             assert!(allowed(call, &json!({ "id": "q" })).is_ok());
         }
+        for call in ["approve", "chat_approve"] {
+            for decision in ["allow_always", "allow_session", "allow", ""] {
+                let p = json!({ "id": 3, "session": "s1", "decision": decision });
+                assert!(allowed(call, &p).is_err(), "{call} {decision}");
+            }
+        }
+        assert!(
+            allowed("chat_new", &json!({})).is_err(),
+            "no new projects here"
+        );
         assert!(allowed("dictation_begin", &json!({ "place": "desk" })).is_err());
         assert!(allowed("dictation_begin", &json!({})).is_err());
     }

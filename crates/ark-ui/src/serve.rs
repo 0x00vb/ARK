@@ -2854,6 +2854,10 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             let method = v["method"].as_str().unwrap_or("").to_string();
             let mut params = v.get("params").cloned().unwrap_or(json!({}));
             if !authed {
+                // Its hello does not set this computer's time zone.
+                if let Some(p) = params.as_object_mut() {
+                    p.remove("tz");
+                }
                 if let Err(words) = host.hub_allows(&method, &params) {
                     let out = json!({ "ok": false, "error": words });
                     return respond(
@@ -2945,6 +2949,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                             return Ok(());
                         }
                         match ev {
+                            // A hub hears no Terminal's bytes and no app's own events.
+                            Ok(v) if !authed && matches!(v["kind"].as_str(), Some("term" | "ext")) => {}
                             Ok(v) => output.write_all(format!("data: {v}\n\n").as_bytes()).await?,
                             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                                 output.write_all(b"data: {\"kind\":\"resync\"}\n\n").await?

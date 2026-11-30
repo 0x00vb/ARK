@@ -129,6 +129,8 @@ pub(crate) struct Computers {
     join_command: std::sync::OnceLock<String>,
     /// The dial carried for each computer id: a new dial ends the one before.
     dials: Mutex<HashMap<String, Dialed>>,
+    /// Whether the host watches for computers removed by an app's command.
+    watching_removed: std::sync::atomic::AtomicBool,
 }
 
 /// One carried dial: dropping `stop` ends it; `done` is free once it has ended.
@@ -175,6 +177,7 @@ impl Computers {
             join_command: std::sync::OnceLock::new(),
             joining: Mutex::new(()),
             dials: Mutex::new(HashMap::new()),
+            watching_removed: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -276,6 +279,13 @@ impl Computers {
             .into_iter()
             .find(|r| r.dial.as_deref() == Some(id))
             .map(|r| r.name)
+    }
+
+    /// True the first time only: the one watcher of removed computers starts then.
+    pub(crate) fn start_watching_removed(&self) -> bool {
+        !self
+            .watching_removed
+            .swap(true, std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The computers kept here whose credential ended outside this process

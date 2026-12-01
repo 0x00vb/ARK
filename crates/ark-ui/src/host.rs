@@ -2340,12 +2340,9 @@ impl Host {
     /// This runtime's agents reach the person's agents on other computers through the runtime
     /// it joined, when it joined one (ADR 0140).
     pub(crate) fn use_others(&self, store: &std::path::Path) {
-        let Ok(secrets) = self.dial_secrets() else {
-            return;
-        };
         self.orchs.set_others(Arc::new(crate::dial::HubOthers {
             store: store.to_path_buf(),
-            secrets,
+            secrets: self.dial_secrets(),
         }));
     }
 
@@ -5012,7 +5009,7 @@ impl Host {
             }
             // The runtime this one joined removed it: sign that runtime out here (ADR 0138).
             "hub_leave" => {
-                crate::dial::removed(self.engine.store.root(), self.dial_secrets()?.as_ref())?;
+                crate::dial::removed(self.engine.store.root(), self.dial_secrets().as_ref())?;
                 Ok(json!({}))
             }
             // The runtime this one joined asks for its agents (ADR 0139).

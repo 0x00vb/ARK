@@ -444,24 +444,15 @@ async fn serve_with(
     // Streams of the runtime this one joined arrive as connections (ADR 0138).
     let (dialed_tx, mut dialed) = tokio::sync::mpsc::channel::<tokio::io::DuplexStream>(16);
     let member = match (check.as_ref(), surface) {
-        (Check::Tokens(tokens), ListenerSurface::Full) => {
-            match (tokens.path().parent(), host.dial_secrets()) {
-                (Some(store), Ok(secrets)) => Some(tokio::spawn(crate::dial::member(
-                    store.to_path_buf(),
-                    secrets,
-                    dialed_tx,
-                    host.dial_state.clone(),
-                    host.clone(),
-                ))),
-                (_, Err(e)) => {
-                    tracing::error!(
-                        "this computer does not dial: its secrets cannot be read: {e:#}"
-                    );
-                    None
-                }
-                _ => None,
-            }
-        }
+        (Check::Tokens(tokens), ListenerSurface::Full) => tokens.path().parent().map(|store| {
+            tokio::spawn(crate::dial::member(
+                store.to_path_buf(),
+                host.dial_secrets(),
+                dialed_tx,
+                host.dial_state.clone(),
+                host.clone(),
+            ))
+        }),
         _ => None,
     };
     let task = tokio::spawn(async move {

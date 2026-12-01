@@ -786,22 +786,20 @@ impl crate::dial::Team for Host {
 }
 
 impl Host {
-    /// Where the app keeps secrets for the dial: the app's own store, else the store's file.
-    pub(crate) fn dial_secrets(
-        &self,
-    ) -> anyhow::Result<Arc<dyn ark_sdk::prelude::ark_connect::Secrets>> {
+    /// Where the app keeps secrets for the dial: the app's own store, else the store's file,
+    /// opened the first time it is read (a runtime that joined nothing never makes its key).
+    pub(crate) fn dial_secrets(&self) -> Arc<dyn ark_sdk::prelude::ark_connect::Secrets> {
         if let Some(connections) = &self.caps.connections {
-            return Ok(connections.secret_store());
+            return connections.secret_store();
         }
         let mut kept = self.dial_secrets.lock().unwrap();
-        if let Some(secrets) = kept.as_ref() {
-            return Ok(secrets.clone());
-        }
-        let secrets: Arc<dyn ark_sdk::prelude::ark_connect::Secrets> = Arc::new(
-            ark_sdk::prelude::ark_connect::FileSecrets::in_store(self.engine.store.root())?,
-        );
-        *kept = Some(secrets.clone());
-        Ok(secrets)
+        kept.get_or_insert_with(|| {
+            Arc::new(StoreSecrets {
+                root: self.engine.store.root().to_path_buf(),
+                file: std::sync::OnceLock::new(),
+            })
+        })
+        .clone()
     }
 
     /// A call from the joined computer `computer`, served under member scope (the host's part
@@ -1029,5 +1027,47 @@ impl Host {
             }
             None => Box::pin(self.call("approve", json!({ "id": id, "decision": decision }))).await,
         }
+    }
+}
+
+/// The store's secrets file, opened on first use.
+struct StoreSecrets {
+    root: std::path::PathBuf,
+    file: std::sync::OnceLock<Result<ark_sdk::prelude::ark_connect::FileSecrets, String>>,
+}
+
+impl StoreSecrets {
+    fn open(
+        &self,
+    ) -> Result<
+        &ark_sdk::prelude::ark_connect::FileSecrets,
+        ark_sdk::prelude::ark_connect::ConnectError,
+    > {
+        self.file
+            .get_or_init(|| {
+                ark_sdk::prelude::ark_connect::FileSecrets::in_store(&self.root)
+                    .map_err(|e| e.to_string())
+            })
+            .as_ref()
+            .map_err(|e| ark_sdk::prelude::ark_connect::ConnectError::Secrets(e.clone()))
+    }
+}
+
+impl ark_sdk::prelude::ark_connect::Secrets for StoreSecrets {
+    fn get(
+        &self,
+        key: &str,
+    ) -> Result<Option<String>, ark_sdk::prelude::ark_connect::ConnectError> {
+        self.open()?.get(key)
+    }
+    fn set(
+        &self,
+        key: &str,
+        value: &str,
+    ) -> Result<(), ark_sdk::prelude::ark_connect::ConnectError> {
+        self.open()?.set(key, value)
+    }
+    fn delete(&self, key: &str) -> Result<(), ark_sdk::prelude::ark_connect::ConnectError> {
+        self.open()?.delete(key)
     }
 }

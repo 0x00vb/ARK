@@ -1701,6 +1701,10 @@ async fn the_dial_credential_is_kept_in_secrets_and_leaves_hub_json() {
             .credential,
         "old-credential"
     );
+    assert!(
+        !a.path().join("secrets.key").exists() && !a.path().join("secrets.enc").exists(),
+        "a runtime that joined nothing makes no secrets file"
+    );
     assert!(ark_ui::dial::leave(b.path(), &kept).unwrap());
     assert!(
         ark_ui::dial::membership(b.path(), &kept).is_none(),

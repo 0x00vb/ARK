@@ -1610,29 +1610,41 @@ async fn a_computer_answers_the_teams_questions_but_not_those_of_its_own_turns()
         "the step ran once after the computer allowed it"
     );
 
-    // 4. The same for a question the other computer's own person caused: on to that computer.
-    let b_chat = asking(&t.b, "scout").await;
-    project_call(
-        &t.b,
-        "submit_task",
-        json!({ "agent": "scout", "task": { "objective": "file the notes", "thread": b_chat } }),
-    )
-    .await;
-    let mut others = Vec::new();
-    assert!(
-        until(30, async || {
-            others = questions(&t.a).await;
-            others
-                .iter()
-                .any(|q| ![&asked[0].id, &theirs.id, &q_done].contains(&&q.id))
+    // 4. A question of the agent this computer sent work to, though the other computer's own
+    // person caused it: it may come from a subtask the hub cannot follow, so it is refused.
+    let known = [asked[0].id.clone(), theirs.id.clone(), q_done.clone()];
+    let fresh_question = async |host: &Arc<Host>, agent: &str| {
+        let chat = asking(host, agent).await;
+        project_call(
+            host,
+            "submit_task",
+            json!({ "agent": agent, "task": { "objective": "file the notes", "thread": chat } }),
+        )
+        .await;
+        let mut found = None;
+        let shown = until(30, async || {
+            found = questions(&t.a)
+                .await
+                .into_iter()
+                .find(|q| !known.contains(&q.id) && q.agent.as_deref() == Some(agent));
+            found.is_some()
         })
-        .await,
-        "the other computer's own question shows"
-    );
-    let from_b = others
-        .iter()
-        .find(|q| ![&asked[0].id, &theirs.id, &q_done].contains(&&q.id))
-        .unwrap();
+        .await;
+        assert!(shown, "{agent}'s question shows");
+        found.unwrap()
+    };
+    let scout_again = fresh_question(&t.b, "scout").await;
+    let refused =
+        t.a.links()
+            .answer(&t.place, &scout_again.id, ApprovalDecision::AllowOnce)
+            .await
+            .unwrap_err();
+    assert!(format!("{refused:#}").contains("started"), "{refused:#}");
+
+    // 5. Another agent of that computer, never sent to from here: this computer answers, and
+    // the step runs there once.
+    spawn(&t.b, "other").await;
+    let from_b = fresh_question(&t.b, "other").await;
     t.a.links()
         .answer(&t.place, &from_b.id, ApprovalDecision::AllowOnce)
         .await
@@ -1752,4 +1764,64 @@ async fn the_page_hides_its_computers_only_when_the_account_lists_them() {
     let client = Client::new(&format!("http://127.0.0.1:{}", served.port), &owner);
     let v = client.call("computers", json!({})).await.unwrap();
     assert_eq!(v["account_hub"], true, "{v}");
+}
+
+/// One computer holds at most four event streams, apart from the places of the page and the
+/// phones, so it cannot starve them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_computer_holds_four_event_streams_and_the_owner_still_gets_one() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let t = team().await;
+    assert!(
+        until(40, async || !named(&rows(&t.a).await, "cloud").is_empty()).await,
+        "the stream works"
+    );
+    let m = membership(&t.a_dir).unwrap();
+    let uid = std::fs::metadata(std::env::var("HOME").unwrap())
+        .map(|m| std::os::unix::fs::MetadataExt::uid(&m))
+        .unwrap_or(0);
+    let path = format!("/tmp/ark-{uid}/hub/{}.sock", m.computer);
+    let events = "GET /events HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer x\r\n\r\n";
+    let mut open = Vec::new();
+    // The window's own follower may hold one already.
+    let mut refused = None;
+    for i in 0..8 {
+        let mut s = tokio::net::UnixStream::connect(&path).await.unwrap();
+        s.write_all(events.as_bytes()).await.unwrap();
+        let mut head = [0u8; 12];
+        s.read_exact(&mut head).await.unwrap();
+        if String::from_utf8_lossy(&head).contains("503") {
+            refused = Some(i);
+            break;
+        }
+        open.push(s);
+    }
+    let refused = refused.expect("a fifth stream is refused");
+    assert!(open.len() <= 4 && refused <= 4, "{} open", open.len());
+    // The owner's own stream on the hub still opens.
+    let owner = reqwest::Client::new()
+        .get(format!("{}/health", t.hub.url))
+        .send()
+        .await
+        .unwrap();
+    assert!(owner.status().is_success());
+    let mut s = tokio::net::TcpStream::connect(t.hub.url.trim_start_matches("http://"))
+        .await
+        .unwrap();
+    let token = hub_owner_token(&t);
+    s.write_all(
+        format!("GET /events HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer {token}\r\n\r\n")
+            .as_bytes(),
+    )
+    .await
+    .unwrap();
+    let mut head = [0u8; 12];
+    s.read_exact(&mut head).await.unwrap();
+    assert!(String::from_utf8_lossy(&head).contains("200"), "{head:?}");
+}
+
+fn hub_owner_token(t: &Team) -> String {
+    Tokens::in_store(t._dirs[0].path())
+        .create("second owner")
+        .unwrap()
 }

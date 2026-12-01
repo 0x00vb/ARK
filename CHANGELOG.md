@@ -7,7 +7,7 @@ A computer gives the runtime it joins a hub token, which opens only what a hub d
 ### Added
 
 - Dial version 2: a runtime answers `ark-dial: 2` in its 101 and lets the computer open streams (odd ids; the runtime's are even), at most 32 at once. A computer asks with `ark-dial: 1` as before and opens streams only after it sees `2`; either side at version 1 behaves as before. `dial::PROTOCOL` is "2", `dial::MEMBER_STREAMS` is 32.
-- Member scope (`member_scope.rs`): a stream a computer opens is served as that dial's computer and answers `/rpc` (`hello`, `attention`, `hub_agents`, `chat_resource`, `approve` once or no) and `/events` (`attention`, `sessions`, `orch`) only. Everything else is refused.
+- Member scope (`member_scope.rs`): a stream a computer opens is served as that dial's computer and answers `/rpc` (`hello`, `attention`, `hub_agents`, `chat_resource`, `approve` once or no) and `/events` (`attention`, `sessions`, `orch`, `resync`; at most 4 streams per computer) only. Everything else is refused.
 - The computer links the runtime it joined as a place (a Unix socket of its own, named "ARK Cloud" for an `aiark.dev` address) and mirrors the team with the same `hub_agents`, `adopt` and `mirror_op` a runtime uses for its computers. The runtime lists for a member its own agents and the other computers' mirrors, never the member's own. `hub_agents` skips projects that are mirrors on every runtime.
 - A send through the runtime keeps its request id and runs once on the other computer; a computer may answer a question of the team once or no, never one raised by work it started.
 - `computers` answers `account_hub` while a listener with an account pairing serves the host; the page then hides its own Computers list.

@@ -3093,10 +3093,11 @@ async fn member_request<S: AsyncRead + AsyncWrite + Unpin>(
             .await
         }
         ("GET", "/events") => {
-            if !places.stream() {
-                places.waiting();
+            // A member's event streams are few and apart from the owner's and the phones'.
+            places.waiting();
+            let Some(_slot) = host.member_event_slot(computer) else {
                 return busy(&mut sock).await;
-            }
+            };
             let mut rx = host.subscribe();
             sock.write_all(
                 b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n: ready\n\n",

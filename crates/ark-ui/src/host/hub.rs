@@ -26,7 +26,17 @@ const HUB_ANCHOR: &str = "hub_anchor";
 fn clean(text: &str, max: usize) -> String {
     let one_line: String = text
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| {
+            let bidi = matches!(
+                c,
+                '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+            );
+            if c.is_control() || bidi {
+                ' '
+            } else {
+                c
+            }
+        })
         .collect();
     let letters: Vec<char> = one_line.trim().chars().collect();
     match letters.len() > max {
@@ -186,7 +196,7 @@ impl Host {
 
     fn adopt(&self, place: &str, runtime: &str, v: &Value) -> anyhow::Result<()> {
         let mut seen = std::collections::HashSet::new();
-        for p in v.as_array().into_iter().flatten() {
+        for p in v.as_array().into_iter().flatten().take(LISTED) {
             let (Some(remote), Some(session)) = (p["project"].as_str(), p["session"].as_str())
             else {
                 continue;
@@ -211,7 +221,8 @@ impl Host {
                     },
                 )?;
             }
-            let agents: Vec<AgentRecord> = serde_json::from_value(p["agents"].clone())?;
+            let mut agents: Vec<AgentRecord> = serde_json::from_value(p["agents"].clone())?;
+            agents.truncate(LISTED);
             for mut record in agents {
                 record.spec.title = clean(&record.spec.title, 80);
                 record.spec.description = clean(&record.spec.description, 300);
@@ -553,12 +564,8 @@ impl Host {
                 // Work handed on from a turn a joined computer started stays that computer's:
                 // it cannot answer the questions it raises.
                 if let Some(member) = self.member_of_turn(&task) {
-                    let _ = self.engine.store.put_record(
-                        MEMBER_TURN,
-                        &remote,
-                        &member,
-                        &json!({ "computer": member }),
-                    );
+                    self.note_member_turn(&member, &remote, &target.place, &s("to"))
+                        .map_err(|e| e.to_string())?;
                 }
                 let handed = Handed {
                     from_place: place.to_string(),
@@ -761,6 +768,10 @@ impl Host {
 const MEMBER_TURN: &str = "member_turn";
 /// The most repeats of a send this runtime remembers answers to.
 const MEMBER_SENT: usize = 2048;
+/// How long a member's turn is remembered: a day.
+const MEMBER_TURN_KEPT_MS: u64 = 24 * 3600 * 1000;
+/// The most projects and agents per project kept from one listing.
+const LISTED: usize = 200;
 
 impl crate::dial::Team for Host {
     fn up(&self, name: &str, socket: &std::path::Path) {
@@ -844,6 +855,11 @@ impl Host {
                 .as_ref()
                 .is_some_and(|r| r != place && joined.contains(r))
         }));
+        for i in &mut items {
+            i.title = clean(&i.title, 200);
+            i.line = clean(&i.line, 300);
+            i.place = clean(&i.place, 200);
+        }
         Ok(items)
     }
 
@@ -859,11 +875,15 @@ impl Host {
             .cloned()
             .unwrap_or_default();
         let rows = self.all_agents()?;
+        let joined = self
+            .computers_handle()
+            .map(|c| c.dial_names())
+            .unwrap_or_default();
         let mut projects: Vec<(String, Vec<AgentRecord>, String)> = Vec::new();
         for p in self
             .placed_all()
             .into_iter()
-            .filter(|p| p.mirror && p.place != place)
+            .filter(|p| p.mirror && p.place != place && joined.contains(&p.place))
             .filter(|p| p.record.state != AgentState::Terminated)
         {
             match projects.iter_mut().find(|(id, _, _)| *id == p.project) {
@@ -962,12 +982,13 @@ impl Host {
         };
         if sends {
             if let Some(task) = v["task"].as_str() {
-                let _ = self.engine.store.put_record(
-                    MEMBER_TURN,
-                    task,
-                    computer,
-                    &json!({ "computer": computer }),
-                );
+                let there = self
+                    .held_chat(&session)
+                    .map(|c| c.place)
+                    .unwrap_or_default();
+                // Fails the call: without the record the self-answer check would be off.
+                let agent = operation.input["agent"].as_str().unwrap_or("");
+                self.note_member_turn(computer, task, &there, agent)?;
             }
         }
         if let Some(key) = repeat {
@@ -980,14 +1001,80 @@ impl Host {
         Ok(v)
     }
 
-    /// The computer whose person's turn `task` is: it started it through this runtime.
+    /// Keep that `computer` started `task` through this runtime, on `agent` of `place` (empty:
+    /// here). Records older than a day go.
+    fn note_member_turn(
+        &self,
+        computer: &str,
+        task: &str,
+        place: &str,
+        agent: &str,
+    ) -> anyhow::Result<()> {
+        let now = crate::notify::now_ms();
+        for v in self
+            .engine
+            .store
+            .list_records(MEMBER_TURN, None)
+            .unwrap_or_default()
+        {
+            let old = now.saturating_sub(v["at_ms"].as_u64().unwrap_or(0)) > MEMBER_TURN_KEPT_MS;
+            if let (true, Some(key)) = (old, v["task"].as_str()) {
+                let _ = self.engine.store.delete_record(MEMBER_TURN, key);
+            }
+        }
+        self.engine.store.put_record(
+            MEMBER_TURN,
+            task,
+            computer,
+            &json!({ "task": task, "computer": computer, "place": place, "agent": agent, "at_ms": now }),
+        )?;
+        Ok(())
+    }
+
+    /// The computer whose person's turn `task` is: it started it through this runtime, or the
+    /// task is a subtask or continuation of one it started.
     fn member_of_turn(&self, task: &str) -> Option<String> {
+        let mut at = task.to_string();
+        for _ in 0..16 {
+            if let Some(v) = self
+                .engine
+                .store
+                .get_record(MEMBER_TURN, &at)
+                .ok()
+                .flatten()
+            {
+                return v["computer"].as_str().map(str::to_string);
+            }
+            let record = self
+                .engine
+                .store
+                .get_record("orch_task", &at)
+                .ok()
+                .flatten()?;
+            at = record["parent"]
+                .as_str()
+                .or_else(|| record["continues"].as_str())?
+                .to_string();
+        }
+        None
+    }
+
+    /// Whether `computer` started a turn on `agent` of `place` within the last day: a
+    /// question of that agent on another computer may come from a subtask this runtime cannot
+    /// follow, so the computer does not answer it.
+    fn member_on_agent(&self, computer: &str, place: &str, agent: &str) -> bool {
+        let now = crate::notify::now_ms();
         self.engine
             .store
-            .get_record(MEMBER_TURN, task)
-            .ok()
-            .flatten()
-            .and_then(|v| v["computer"].as_str().map(str::to_string))
+            .list_records(MEMBER_TURN, None)
+            .unwrap_or_default()
+            .iter()
+            .any(|v| {
+                v["computer"] == json!(computer)
+                    && v["place"] == json!(place)
+                    && v["agent"] == json!(agent)
+                    && now.saturating_sub(v["at_ms"].as_u64().unwrap_or(0)) <= MEMBER_TURN_KEPT_MS
+            })
     }
 
     /// A joined computer answers a question waiting for the person: here, or on another joined
@@ -1006,12 +1093,19 @@ impl Host {
             .chain(self.links.items())
             .find(|i| i.id == id && i.is_question())
             .ok_or_else(|| anyhow::anyhow!("that is no longer waiting"))?;
-        if let Some(task) = item.task.as_deref() {
-            if self.member_of_turn(task).as_deref() == Some(computer) {
-                anyhow::bail!(
-                    "That question comes from work this computer started: answer it on another device"
-                );
-            }
+        let own_work = item
+            .task
+            .as_deref()
+            .is_some_and(|t| self.member_of_turn(t).as_deref() == Some(computer))
+            || item.runtime.as_deref().is_some_and(|r| {
+                item.agent
+                    .as_deref()
+                    .is_some_and(|a| self.member_on_agent(computer, r, a))
+            });
+        if own_work {
+            anyhow::bail!(
+                "That question comes from work this computer started: answer it on another device"
+            );
         }
         match item.runtime.as_deref() {
             Some(runtime) if runtime == place => {

@@ -873,6 +873,8 @@ pub struct Host {
     /// The runtime this computer joined, as a place, while its dial lets this computer open
     /// streams there (ADR 0147).
     pub(crate) team_place: Mutex<Option<String>>,
+    /// Event streams each joined computer holds open now.
+    member_events: Arc<Mutex<HashMap<String, usize>>>,
     /// Answers to sends a joined computer made, by request, so a repeat runs nothing twice.
     pub(crate) member_sent: Mutex<HashMap<String, Value>>,
     /// Secrets for the dial when the app keeps none of its own (the store's file).
@@ -1397,6 +1399,7 @@ impl Host {
             dial_state: Arc::new(Mutex::new(crate::dial::DialState::None)),
             account_hubs: std::sync::atomic::AtomicUsize::new(0),
             team_place: Mutex::new(None),
+            member_events: Arc::new(Mutex::new(HashMap::new())),
             member_sent: Mutex::new(HashMap::new()),
             dial_secrets: Mutex::new(None),
             mirror_threads: Mutex::new(HashMap::new()),
@@ -2344,6 +2347,21 @@ impl Host {
             store: store.to_path_buf(),
             secrets: self.dial_secrets(),
         }));
+    }
+
+    /// A place for one more event stream of the joined computer `computer`: at most
+    /// [`MEMBER_EVENTS`], so one computer cannot take the places of the page and the phones.
+    pub(crate) fn member_event_slot(&self, computer: &str) -> Option<MemberEventSlot> {
+        let mut held = self.member_events.lock().unwrap();
+        let n = held.entry(computer.to_string()).or_default();
+        if *n >= MEMBER_EVENTS {
+            return None;
+        }
+        *n += 1;
+        Some(MemberEventSlot {
+            held: self.member_events.clone(),
+            computer: computer.to_string(),
+        })
     }
 
     /// Note that a listener with an account pairing serves this host, until the guard drops.
@@ -7373,5 +7391,26 @@ impl Drop for AccountHubGuard {
         self.0
             .account_hubs
             .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// The most event streams one joined computer holds open.
+const MEMBER_EVENTS: usize = 4;
+
+/// One of a joined computer's event streams ([`Host::member_event_slot`]).
+pub(crate) struct MemberEventSlot {
+    held: Arc<Mutex<HashMap<String, usize>>>,
+    computer: String,
+}
+
+impl Drop for MemberEventSlot {
+    fn drop(&mut self) {
+        let mut held = self.held.lock().unwrap();
+        if let Some(n) = held.get_mut(&self.computer) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                held.remove(&self.computer);
+            }
+        }
     }
 }

@@ -663,7 +663,9 @@ pub fn leave(store: &Path, secrets: &dyn Secrets) -> anyhow::Result<bool> {
         return Ok(false);
     };
     Tokens::in_store(store).revoke(&m.token_name)?;
-    secrets.delete(&secret_name(&m.computer))?;
+    if let Err(e) = secrets.delete(&secret_name(&m.computer)) {
+        tracing::warn!("the credential for {m} could not be deleted: {e:#}");
+    }
     std::fs::remove_file(file_in(store))?;
     Ok(true)
 }
@@ -674,7 +676,9 @@ pub(crate) fn removed(store: &Path, secrets: &dyn Secrets) -> anyhow::Result<()>
         return Ok(());
     };
     Tokens::in_store(store).revoke(&m.token_name)?;
-    secrets.delete(&secret_name(&m.computer))?;
+    if let Err(e) = secrets.delete(&secret_name(&m.computer)) {
+        tracing::warn!("the credential for {m} could not be deleted: {e:#}");
+    }
     m.credential.clear();
     m.removed = true;
     keep(store, &m)

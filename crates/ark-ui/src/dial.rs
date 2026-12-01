@@ -877,6 +877,9 @@ pub(crate) async fn member(
     let set = |s: DialState| *state.lock().unwrap() = s;
     let mut backoff = Duration::from_secs(1);
     let mut in_team = false;
+    // Which membership the team place was made for, and whether stale mirrors were looked for.
+    let mut up_for: Option<(String, String)> = None;
+    let mut looked = false;
     loop {
         let Some(m) = membership(&store, secrets.as_ref()).filter(|m| !m.removed) else {
             set(if joined(&store).is_some() {
@@ -884,13 +887,24 @@ pub(crate) async fn member(
             } else {
                 DialState::None
             });
-            if std::mem::take(&mut in_team) {
+            // Left or removed: the team goes. Also on the first look, for mirrors an earlier run
+            // left when it was left while this one was closed.
+            if std::mem::take(&mut in_team) | !std::mem::replace(&mut looked, true) {
                 team.gone();
             }
+            up_for = None;
             backoff = Duration::from_secs(1);
             tokio::time::sleep(WATCH_MEMBERSHIP).await;
             continue;
         };
+        // A join to another runtime: the old one's team goes before the new one's comes.
+        let this = (m.url.clone(), m.computer.clone());
+        looked = true;
+        if in_team && up_for.as_ref() != Some(&this) {
+            team.gone();
+            in_team = false;
+            up_for = None;
+        }
         set(DialState::Connecting);
         match dial(&m).await {
             Ok((ws, opens)) => {
@@ -902,6 +916,7 @@ pub(crate) async fn member(
                         Ok((listener, path)) => {
                             team.up(&team_name(&m), &path);
                             in_team = true;
+                            up_for = Some(this.clone());
                             Some((listener, path))
                         }
                         Err(e) => {
@@ -1401,6 +1416,7 @@ mod tests {
     struct Seen {
         ups: Mutex<Vec<(String, PathBuf)>>,
         gone: std::sync::atomic::AtomicUsize,
+        log: Mutex<Vec<&'static str>>,
     }
 
     impl Team for Seen {
@@ -1409,8 +1425,10 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push((name.to_string(), socket.to_path_buf()));
+            self.log.lock().unwrap().push("up");
         }
         fn gone(&self) {
+            self.log.lock().unwrap().push("gone");
             self.gone.fetch_add(1, Ordering::SeqCst);
         }
     }
@@ -1486,6 +1504,7 @@ mod tests {
             let team = Arc::new(Seen {
                 ups: Mutex::new(Vec::new()),
                 gone: Default::default(),
+                log: Mutex::new(Vec::new()),
             });
             let state = Arc::new(Mutex::new(DialState::None));
             let (accept_tx, _accept_rx) = mpsc::channel(4);
@@ -1560,5 +1579,77 @@ mod tests {
             .expect("it starts once a membership appears")
             .unwrap();
         assert_eq!(started.load(Ordering::SeqCst), 1);
+    }
+
+    /// Leaving, being removed, or joining another runtime clears the old team before anything
+    /// new comes; leaving while this process was closed is found at the first look.
+    #[tokio::test]
+    async fn a_join_to_another_runtime_or_a_leave_clears_the_old_team() {
+        let (first, _frames1) = fake_runtime(true).await;
+        let (second, _frames2) = fake_runtime(true).await;
+        let (dir, secrets, _) = joined_to(&first);
+        let team = Arc::new(Seen {
+            ups: Mutex::new(Vec::new()),
+            gone: Default::default(),
+            log: Mutex::new(Vec::new()),
+        });
+        let state = Arc::new(Mutex::new(DialState::None));
+        let (accept_tx, _accept_rx) = mpsc::channel(4);
+        let task = tokio::spawn(member(
+            dir.path().to_path_buf(),
+            secrets.clone(),
+            accept_tx,
+            state,
+            team.clone(),
+        ));
+        let waits = async |log: &[&'static str]| {
+            for _ in 0..100 {
+                if team.log.lock().unwrap().as_slice() == log {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            panic!("{:?}, wanted {log:?}", team.log.lock().unwrap());
+        };
+        waits(&["up"]).await;
+        // A join to another runtime: its credential is kept, hub.json names it.
+        let other = Membership {
+            url: second,
+            computer: "c0000000000b0".into(),
+            credential: "other".into(),
+            token_name: "hub other".into(),
+            removed: false,
+        };
+        secrets.set(&secret_name(&other.computer), "other").unwrap();
+        keep(dir.path(), &other).unwrap();
+        waits(&["up", "gone", "up"]).await;
+        // Then a leave: the team goes again.
+        leave(dir.path(), secrets.as_ref()).unwrap();
+        waits(&["up", "gone", "up", "gone"]).await;
+        task.abort();
+
+        // A leave while the process was closed: the first look finds nothing joined.
+        let dir = tempfile::tempdir().unwrap();
+        let team = Arc::new(Seen {
+            ups: Mutex::new(Vec::new()),
+            gone: Default::default(),
+            log: Mutex::new(Vec::new()),
+        });
+        let (accept_tx, _accept_rx) = mpsc::channel(4);
+        let task = tokio::spawn(member(
+            dir.path().to_path_buf(),
+            secrets,
+            accept_tx,
+            Arc::new(Mutex::new(DialState::None)),
+            team.clone(),
+        ));
+        for _ in 0..50 {
+            if !team.log.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(team.log.lock().unwrap().as_slice(), ["gone"]);
+        task.abort();
     }
 }

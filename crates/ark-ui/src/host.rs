@@ -876,7 +876,7 @@ pub struct Host {
     /// Event streams each joined computer holds open now.
     member_events: Arc<Mutex<HashMap<String, usize>>>,
     /// Answers to sends a joined computer made, by request, so a repeat runs nothing twice.
-    pub(crate) member_sent: Mutex<HashMap<String, Value>>,
+    pub(crate) member_sent: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<Value>>>>>,
     /// Secrets for the dial when the app keeps none of its own (the store's file).
     dial_secrets: Mutex<Option<Arc<dyn ark_sdk::prelude::ark_connect::Secrets>>>,
     /// Conversations of mirrored agents a client was shown: id -> (project here, agent).

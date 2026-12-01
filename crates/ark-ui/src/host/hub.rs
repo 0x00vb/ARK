@@ -764,6 +764,9 @@ impl Host {
 // ---------------------------------------------------------------------------------------------
 // The team in a joined computer's window (ADR 0147).
 
+/// The place the runtime this computer joined was made as, kept so its mirrors go even when
+/// this computer left while it was closed.
+const TEAM_PLACE: &str = "team_place";
 /// A person's turn a joined computer started through this runtime: `<task>`, with the computer.
 const MEMBER_TURN: &str = "member_turn";
 /// The most repeats of a send this runtime remembers answers to.
@@ -783,13 +786,27 @@ impl crate::dial::Team for Host {
             "member",
         ));
         *self.team_place.lock().unwrap() = Some(name.to_string());
+        let _ = self
+            .engine
+            .store
+            .put_record(TEAM_PLACE, "current", "", &json!({ "name": name }));
         self.emit(json!({ "kind": "attention", "linked": true }));
     }
 
     fn gone(&self) {
-        let Some(name) = self.team_place.lock().unwrap().take() else {
+        // The place this run made, or one a run before it left in the store.
+        let kept = self
+            .engine
+            .store
+            .get_record(TEAM_PLACE, "current")
+            .ok()
+            .flatten()
+            .and_then(|v| v["name"].as_str().map(str::to_string));
+        let name = self.team_place.lock().unwrap().take().or(kept);
+        let Some(name) = name else {
             return;
         };
+        let _ = self.engine.store.delete_record(TEAM_PLACE, "current");
         self.links.remove(&name);
         self.forget_mirrors(&name);
         self.emit(json!({ "kind": "attention", "linked": true }));
@@ -945,17 +962,45 @@ impl Host {
         let operation: crate::resource::ResourceOperation =
             serde_json::from_value(params["operation"].clone())?;
         let sends = operation.kind == ResourceOperationKind::SubmitTask;
-        // A repeat of a send gets the answer the first one did: nothing runs twice.
+        // A repeat of a send gets the answer the first one did: nothing runs twice, also when
+        // two repeats arrive at once (the second waits for the first, on one lock per request).
         let repeat = operation.input["request_id"]
             .as_str()
             .filter(|_| sends)
             .map(|r| format!("{computer}:{session}:{r}"));
-        if let Some(key) = &repeat {
-            if let Some(v) = self.member_sent.lock().unwrap().get(key) {
-                return Ok(v.clone());
+        let Some(key) = repeat else {
+            return self
+                .member_resource_once(computer, place, params, &session, operation, sends)
+                .await;
+        };
+        let cell = {
+            let mut sent = self.member_sent.lock().unwrap();
+            if sent.len() >= MEMBER_SENT {
+                sent.clear();
             }
+            sent.entry(key).or_default().clone()
+        };
+        let mut answered = cell.lock().await;
+        if let Some(v) = answered.as_ref() {
+            return Ok(v.clone());
         }
-        let v = match self.held_chat(&session) {
+        let v = self
+            .member_resource_once(computer, place, params, &session, operation, sends)
+            .await?;
+        *answered = Some(v.clone());
+        Ok(v)
+    }
+
+    async fn member_resource_once(
+        self: &Arc<Self>,
+        computer: &str,
+        place: &str,
+        params: Value,
+        session: &str,
+        operation: crate::resource::ResourceOperation,
+        sends: bool,
+    ) -> anyhow::Result<Value> {
+        let v = match self.held_chat(session) {
             // Another computer's agents: on to that computer, as this runtime's own request
             // under its hub scope (the same request id, which it keeps).
             Some(chat) => {
@@ -973,30 +1018,17 @@ impl Host {
                 v
             }
             None => {
-                anyhow::ensure!(
-                    self.is_anchor(&session),
-                    "that chat is not part of the team"
-                );
+                anyhow::ensure!(self.is_anchor(session), "that chat is not part of the team");
                 Box::pin(self.call("chat_resource", params)).await?
             }
         };
         if sends {
             if let Some(task) = v["task"].as_str() {
-                let there = self
-                    .held_chat(&session)
-                    .map(|c| c.place)
-                    .unwrap_or_default();
+                let there = self.held_chat(session).map(|c| c.place).unwrap_or_default();
                 // Fails the call: without the record the self-answer check would be off.
                 let agent = operation.input["agent"].as_str().unwrap_or("");
                 self.note_member_turn(computer, task, &there, agent)?;
             }
-        }
-        if let Some(key) = repeat {
-            let mut sent = self.member_sent.lock().unwrap();
-            if sent.len() >= MEMBER_SENT {
-                sent.clear();
-            }
-            sent.insert(key, v.clone());
         }
         Ok(v)
     }

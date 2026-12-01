@@ -1825,3 +1825,60 @@ fn hub_owner_token(t: &Team) -> String {
         .create("second owner")
         .unwrap()
 }
+
+/// Leaving the hub takes its mirrors out of the computer's window and its place away.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn leaving_the_hub_clears_its_mirrors_from_the_computer() {
+    let t = team().await;
+    assert!(
+        until(40, async || {
+            let listed = rows(&t.a).await;
+            !named(&listed, "cloud").is_empty() && !named(&listed, "scout").is_empty()
+        })
+        .await,
+        "the team shows"
+    );
+    assert!(leave(&t.a_dir).unwrap());
+    assert!(
+        until(40, async || {
+            let listed = rows(&t.a).await;
+            named(&listed, "cloud").is_empty()
+                && named(&listed, "scout").is_empty()
+                && t.a.links().state(&t.place).is_none()
+        })
+        .await,
+        "the mirrors and the place go"
+    );
+    let listed = rows(&t.a).await;
+    assert_eq!(named(&listed, "mine").len(), 1, "its own agent stays");
+}
+
+/// Repeats of one send that arrive together run once and get one answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn repeats_of_a_send_that_arrive_together_get_one_answer() {
+    let t = team().await;
+    let mut listed = Vec::new();
+    assert!(
+        until(40, async || {
+            listed = rows(&t.a).await;
+            !named(&listed, "scout").is_empty()
+        })
+        .await
+    );
+    let payload = send_to(
+        named(&listed, "scout")[0],
+        "together",
+        json!({ "objective": "Look." }),
+    );
+    let links = t.a.links();
+    let calls = (0..6).map(|_| links.chat(&t.place, "chat_resource", payload.clone()));
+    let answers = futures::future::join_all(calls).await;
+    let first = answers[0].as_ref().unwrap().clone();
+    assert!(
+        answers.iter().all(|a| a.as_ref().unwrap() == &first),
+        "{answers:?}"
+    );
+    assert!(until(20, async || t.b_did.runs.load(Ordering::SeqCst) >= 1).await);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(t.b_did.runs.load(Ordering::SeqCst), 1);
+}

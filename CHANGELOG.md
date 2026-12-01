@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.59.0] - 2026-11-30
+
 A computer gives the runtime it joins a hub token, which opens only what a hub does (ADR 0138 amendment). A joined computer shows the team in its own window over its dial (ADR 0147).
 
 ### Added

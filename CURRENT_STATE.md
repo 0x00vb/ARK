@@ -1,29 +1,19 @@
-# In progress: the team in a joined computer's window, plan step H2 (2026-11-30, not released)
+# Core 0.59.0: one team when signed in, plan steps H1 and H2 (2026-11-30)
 
 | Item | State |
 |---|---|
-| Branch | `hub-h2` on `hub-h1` (v0.58.1 plus the hub token), in a scratch clone; not pushed, not tagged. Plan: `../board/evidence/one-team-sync-20261129/H2-H5-PLAN.md`, sections 2 and 6 |
+| Latest tag | v0.59.0 (2026-11-30), over v0.58.1 (9e2611c). Branches `hub-h1` and `hub-h2`, released from a scratch clone of origin/main. Plan: `../board/evidence/one-team-sync-20261129/H2-H5-PLAN.md`, sections 2 and 6 |
 | Change | ADR 0147: dial version 2 (the hub answers `ark-dial: 2`, the computer then opens odd streams, 32 at most), member scope, the hub as a place on the computer with `adopt` and `mirror_op`, sends keep their request id, answers once or no and never for work the same computer started, the dial credential in `Secrets`, redial 15 s, a window dials when a membership appears, `computers.account_hub`, hub text capped in the sidebar |
 | Protocol | The hub reports dial version 2 (`dial::PROTOCOL`). The slot's `ARK_HUB_PROTOCOL` follows it |
 | Tests | `dial.rs` units, `member_scope.rs` units, `tests/hub.rs` (team, sends, scope through a real stream, answers, leave and remove, credential, `account_hub`), page: `text.test.mjs`, `computers-account-hub.test.mjs`, a team row in `agent-sidebar.test.mjs` |
 | Not proven here | The WebSocket and `ark-dial: 2` through hub.aiark.dev (Cloudflare and ark-hub), two real Macs, a hub restart (dim then back within 15 s), the desktop window's lazy dial (`dial::once_joined` is unit tested; the Tauri wiring needs a real window) |
-| Next | Release with H1 as the next minor (Breaking: `Secrets` in `dial::join`, `leave`, `membership`; hub token), then Desktop 0.25.0 (H3, H5) adapts the calls |
-
-# In progress: hub token, plan step H1 (2026-11-30, not released)
-
-| Item | State |
-|---|---|
-| Branch | `hub-h1` off v0.58.1, in a scratch clone; not pushed, not tagged. Plan: `../board/evidence/one-team-sync-20261129/PLAN.md` H1; ark-cloud H4 (`hub-h4`) waits on it |
-| Change | ADR 0138 amendment: `dial::join` gives a hub token (`Tokens::create_hub`), `/hub/v1/join` refuses any other token, a hub token opens only `hub_scope::CALLS` and `RESOURCE_OPS`, `/events` and the ADR 0139 reads. Approvals by this computer's own ids cross, once or no; execution modes, Terminal bytes and new chats do not. `computers::invite(store, name)` and `computers::remove_joined(store, id)` for the Desktop commands `computers invite --name N` and `computers remove <id>` (H3) |
-| Tests | Focused only (disk): `cargo test -p ark-ui --no-default-features`, `cargo test -p ark-interact`, fmt, clippy for ark-ui and ark-interact. The full gate (`scripts/ci.sh`) and the release are not run |
-| Not in H1 | H2 (the window on a remote hub with fallback, one Computers list): needs its design gate. A computer that joined before keeps its owner token until it joins again. Untested: the refusal of a hub `approve` for a question a chat held on a third computer asks (code in `Host::hub_allows`). Phones and the page may still offer Always for a joined computer's question; the hub refuses it in words. qa: pass after 2 blockers fixed (lasting answers, Terminal bytes on events) |
-| Next | Full gate and release as the next minor (Breaking: `CredentialScope::Hub`, old computers cannot join), then Desktop H3 pins it |
+| Next | Desktop 0.25.0 (H3, H5) pins v0.59.0; slot image from it with `ARK_HUB_PROTOCOL=2`; ark-cloud H4 host steps; H7 on real devices |
 
 # Core 0.58.1 patch: live audit fixes (2026-11-29)
 
 | Item | State |
 |---|---|
-| Latest tag | v0.58.1 (2026-11-29), over v0.58.0 (a965baf). Branch `live-fixes`, released from a scratch clone of origin/main |
+| Previous tag | v0.58.1 (2026-11-29), over v0.58.0 (a965baf). Branch `live-fixes`, released from a scratch clone of origin/main |
 | Change | LIVE.md L1 to L8 (`../board/evidence/product-audit-20261129/LIVE.md`): approval choices Allow, Not now, small "Always allow this"; the tray keeps room at each thread's end; stored turns hold the request, never the brief; a tool call written as text is an unusable reply (ADR 0050 amendment); paragraph break between calls' text; lists keep numbers; one greeting, no email as a name; `from` on chatView turns; helper display titles; Permissions, `/grants`, `/processes` words |
 | Tests | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release tree: fmt, protocol, version, macOS 11, clippy, workspace tests 1904 passed (17 ignored; the 2 failures are the page suite's), node 41 of 41, WebKit 211 of 212 (1 skipped), page suite 67 of 69 (the 2 known: `an_apps_conversation_draws_exactly_as_the_chat`, `primary_buttons_read_in_light_and_dark_with_any_accent`); then with ci.sh's commands `desktop_notification` 3 of 3, release build, simulated bench (no regression, cost/success -0.0%). The first gate stopped at 5 GB free disk. Each fix has a test that fails without it. qa (haiku): blocked on a JSON false positive in the tool-call-as-text rule, fixed (offered tools only) with most should-fix items |
 | Consumers | Desktop 0.24.1 pins v0.58.1 with the Desktop half (Choose an AI, New agent sheet, `from`, pets, chat seen) |

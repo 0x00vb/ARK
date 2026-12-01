@@ -1,6 +1,6 @@
 # 0140. An agent hands work to an agent on another computer
 
-Status: Accepted. Date: 2026-11-28. Builds on 0130, 0134, 0135, 0138, 0139.
+Status: Accepted. Date: 2026-11-28. Builds on 0130, 0134, 0135, 0138, 0139. Amended 2026-11-30 (0147: a joined computer shows the team).
 
 ## Context
 

@@ -2,9 +2,16 @@
 
 ## [Unreleased]
 
-A computer gives the runtime it joins a hub token, which opens only what a hub does (ADR 0138 amendment).
+A computer gives the runtime it joins a hub token, which opens only what a hub does (ADR 0138 amendment). A joined computer shows the team in its own window over its dial (ADR 0147).
 
 ### Added
+
+- Dial version 2: a runtime answers `ark-dial: 2` in its 101 and lets the computer open streams (odd ids; the runtime's are even), at most 32 at once. A computer asks with `ark-dial: 1` as before and opens streams only after it sees `2`; either side at version 1 behaves as before. `dial::PROTOCOL` is "2", `dial::MEMBER_STREAMS` is 32.
+- Member scope (`member_scope.rs`): a stream a computer opens is served as that dial's computer and answers `/rpc` (`hello`, `attention`, `hub_agents`, `chat_resource`, `approve` once or no) and `/events` (`attention`, `sessions`, `orch`) only. Everything else is refused.
+- The computer links the runtime it joined as a place (a Unix socket of its own, named "ARK Cloud" for an `aiark.dev` address) and mirrors the team with the same `hub_agents`, `adopt` and `mirror_op` a runtime uses for its computers. The runtime lists for a member its own agents and the other computers' mirrors, never the member's own. `hub_agents` skips projects that are mirrors on every runtime.
+- A send through the runtime keeps its request id and runs once on the other computer; a computer may answer a question of the team once or no, never one raised by work it started.
+- `computers` answers `account_hub` while a listener with an account pairing serves the host; the page then hides its own Computers list.
+- `dial::joined(store)` reads `hub.json` without the credential; `dial::team_name` and `Host::dial_secrets` are crate-private.
 
 - `Tokens::create_hub(name)` and `Tokens::check_hub(token)`: a hub token (`arkh_` and 64 hex), kept hashed apart from every other token. `access::is_hub_token(token)` checks the shape; `CredentialScope::Hub` names the scope (`check_scope(token, Hub)` reads it).
 - `ark_ui::computers::invite(store, name) -> anyhow::Result<String>`: a ten-minute join code (`XXXX-XXXX`) for a computer named `name`, made by an app's command on the runtime's store. The computer gets that name whatever it sends. `Tokens::computer_code_named` and `Tokens::redeem_computer_named` are the same at the token level.
@@ -12,12 +19,16 @@ A computer gives the runtime it joins a hub token, which opens only what a hub d
 
 ### Changed
 
+- The dial credential lives in the app's `Secrets` (the Keychain on Desktop, `FileSecrets` on a server), not in `hub.json`. A `hub.json` that holds one moves it on the first read.
+- Redial backs off to 15 s at most (it was 60 s); links back off to 15 s too. The membership is read every 2 s, and a window starts dialing when a membership appears, without a restart.
+- Names, titles and previews a computer or the team sends are one line and capped when kept, and capped again (60 and 120 letters) in the sidebar.
 - `dial::join` makes a hub token, not an owner token. With it, the runtime that joined reaches only: `hello` (without setting the time zone), `attention`, `approve`, `attention_open`, `attention_clear`, `hub_leave`, `hub_agents`, `hub_reached_done`, the chat calls of a held chat without new chats, sign-ins, keys, installs, project Terminals and copies, and in `chat_resource` only the project operations it needs (a person's chat turn with a request id, conversations, task reads, cancel, agents, graph, board, an agent's folder read); also `/events` without Terminal bytes and app events, and the two `client/v1` reads of ADR 0139. A message from it cannot carry an execution mode: its turns run under this computer's own rules. It answers only questions this computer raised, and only `allow_once` or `deny`. A hub can no longer place agents, copy projects or start a chat outside an agent on a joined computer.
 - `/hub/v1/join` refuses a token that is not a hub token: 400 `{"error":"Update ARK on this computer"}`, before the code is used.
 - `Tokens::list` and `Tokens::revoke` include hub tokens.
 
 ### Breaking
 
+- `dial::join(store, secrets, url, code, name)`, `dial::leave(store, secrets)` and `dial::membership(store, secrets)` take the app's `Secrets`; `Membership::credential` is not written to `hub.json`. An app passes the store its other secrets use (Desktop: the Keychain).
 - `CredentialScope` has a `Hub` variant: an exhaustive `match` adds an arm.
 - A runtime of this version refuses to be joined by a computer on ARK v0.58.1 or older (it offers an owner token). Update the computer, then join again. Computers that joined before keep working with the owner token they gave until they join again. Running an older ARK on a computer that joined drops its hub token; after the upgrade it joins again.
 

@@ -1,3 +1,14 @@
+# In progress: the team in a joined computer's window, plan step H2 (2026-11-30, not released)
+
+| Item | State |
+|---|---|
+| Branch | `hub-h2` on `hub-h1` (v0.58.1 plus the hub token), in a scratch clone; not pushed, not tagged. Plan: `../board/evidence/one-team-sync-20261129/H2-H5-PLAN.md`, sections 2 and 6 |
+| Change | ADR 0147: dial version 2 (the hub answers `ark-dial: 2`, the computer then opens odd streams, 32 at most), member scope, the hub as a place on the computer with `adopt` and `mirror_op`, sends keep their request id, answers once or no and never for work the same computer started, the dial credential in `Secrets`, redial 15 s, a window dials when a membership appears, `computers.account_hub`, hub text capped in the sidebar |
+| Protocol | The hub reports dial version 2 (`dial::PROTOCOL`). The slot's `ARK_HUB_PROTOCOL` follows it |
+| Tests | `dial.rs` units, `member_scope.rs` units, `tests/hub.rs` (team, sends, scope through a real stream, answers, leave and remove, credential, `account_hub`), page: `text.test.mjs`, `computers-account-hub.test.mjs`, a team row in `agent-sidebar.test.mjs` |
+| Not proven here | The WebSocket and `ark-dial: 2` through hub.aiark.dev (Cloudflare and ark-hub), two real Macs, a hub restart (dim then back within 15 s), the desktop window's lazy dial (`dial::once_joined` is unit tested; the Tauri wiring needs a real window) |
+| Next | Release with H1 as the next minor (Breaking: `Secrets` in `dial::join`, `leave`, `membership`; hub token), then Desktop 0.25.0 (H3, H5) adapts the calls |
+
 # In progress: hub token, plan step H1 (2026-11-30, not released)
 
 | Item | State |

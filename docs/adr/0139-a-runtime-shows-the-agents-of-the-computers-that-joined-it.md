@@ -1,6 +1,6 @@
 # 0139. A runtime shows the agents of the computers that joined it
 
-Status: Accepted. Date: 2026-11-28. Builds on 0138. Amends 0114 (one home) and 0111 (the phone).
+Status: Accepted. Date: 2026-11-28. Builds on 0138. Amends 0114 (one home) and 0111 (the phone). Amended 2026-11-30 (0147: a joined computer shows the team).
 
 ## Context
 

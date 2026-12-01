@@ -145,7 +145,7 @@ fn secret_name(name: &str) -> String {
 
 /// A folder of this user's only, with a short path: socket paths are limited to about 100
 /// bytes, which a store under `~/Library/Application Support` can exceed.
-fn short_dir() -> PathBuf {
+pub(crate) fn short_dir() -> PathBuf {
     #[cfg(unix)]
     {
         // The person's own id, from their home folder. `Computers::dir` refuses the folder
@@ -310,11 +310,13 @@ impl Computers {
         self.records().iter().any(|r| r.dial.as_deref() == Some(id))
     }
 
-    /// Carry the dial of computer `id` until it ends, or until a newer dial of it.
+    /// Carry the dial of computer `id` until it ends, or until a newer dial of it. Streams the
+    /// computer opens go to `opened`.
     pub(crate) async fn carry<S>(
         &self,
         id: &str,
         ws: tokio_tungstenite::WebSocketStream<S>,
+        opened: tokio::sync::mpsc::Sender<tokio::io::DuplexStream>,
     ) -> anyhow::Result<()>
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -338,14 +340,14 @@ impl Computers {
             }
             let _held = done.lock().await;
             let ended = tokio::select! {
-                ended = crate::dial::carry(ws, &path) => ended,
+                ended = crate::dial::carry(ws, &path, opened) => ended,
                 _ = stopped => Ok(()),
             };
             ended
         }
         #[cfg(not(unix))]
         {
-            let _ = (id, ws);
+            let _ = (id, ws, opened);
             anyhow::bail!("this system has no Unix sockets")
         }
     }

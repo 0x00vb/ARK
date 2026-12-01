@@ -21,6 +21,23 @@ use ark_interact::links::State;
 
 /// The chat of a project here that anchors the runtime this one joined: by project id.
 const HUB_ANCHOR: &str = "hub_anchor";
+/// `text` as a computer or the team gave it, safe to keep and show: control characters and
+/// line breaks become spaces, and at most `max` letters stay.
+fn clean(text: &str, max: usize) -> String {
+    let one_line: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let letters: Vec<char> = one_line.trim().chars().collect();
+    match letters.len() > max {
+        true => format!(
+            "{}…",
+            letters[..max - 1].iter().collect::<String>().trim_end()
+        ),
+        false => letters.into_iter().collect(),
+    }
+}
+
 /// How long a listing waits for a computer before showing what it remembers.
 const READ: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -48,7 +65,8 @@ impl Host {
 
     /// `hub_agents {origin}` on a computer: its live agents per top project, with a chat of
     /// that project that anchors them. Projects that are copies of `origin`'s own are left
-    /// out: `origin` placed those agents itself.
+    /// out: `origin` placed those agents itself. So are projects that mirror another
+    /// computer's agents (a mirror is never listed on): it would loop back to its home.
     pub(super) async fn hub_agents(self: &Arc<Self>, origin: &str) -> anyhow::Result<Value> {
         let copies = ark_interact::held::copies_of(&self.engine, origin);
         let rows = self.all_agents()?;
@@ -57,6 +75,7 @@ impl Host {
             if entry.agent.state == AgentState::Terminated
                 || entry.project.parent.is_some()
                 || copies.contains(entry.project.id.as_str())
+                || ark_interact::held::is_mirror(&self.engine, entry.project.id.as_str())
             {
                 continue;
             }
@@ -122,9 +141,10 @@ impl Host {
     /// Read what every joined computer that answers has, and keep its mirrors. A computer
     /// that does not answer in time keeps what was remembered.
     pub(super) async fn adopt_computers(self: &Arc<Self>) {
-        let Some(computers) = self.computers_handle() else {
+        let team = self.team_place.lock().unwrap().clone();
+        if self.computers_handle().is_none() && team.is_none() {
             return;
-        };
+        }
         // Not again within two seconds: the page and phones list agents often. A listing that
         // comes meanwhile shows what is remembered; it never waits on a slow computer.
         {
@@ -135,9 +155,13 @@ impl Host {
             *last = Some(std::time::Instant::now());
         }
         let me = ark_interact::held::runtime_id(&self.engine);
-        let places: Vec<String> = computers
-            .dial_names()
+        // The computers that joined this runtime, and the runtime this one joined (its team).
+        let places: Vec<String> = self
+            .computers_handle()
+            .map(|c| c.dial_names())
+            .unwrap_or_default()
             .into_iter()
+            .chain(team)
             .filter(|p| self.links.state(p) == Some(State::Ok))
             .collect();
         let answers = futures::future::join_all(places.iter().map(|place| {
@@ -167,7 +191,9 @@ impl Host {
             else {
                 continue;
             };
-            let name = p["project_name"].as_str().unwrap_or("project");
+            // Words a computer or the team gives are shown, never trusted: short, one line.
+            let name = clean(p["project_name"].as_str().unwrap_or("project"), 80);
+            let name = name.as_str();
             let project = ark_interact::held::mirror_project(&self.engine, runtime, remote, name)?;
             let kept = ark_interact::held::get(&self.engine, session);
             if kept.as_ref().is_none_or(|c| !c.mirror || c.place != place) {
@@ -186,17 +212,16 @@ impl Host {
                 )?;
             }
             let agents: Vec<AgentRecord> = serde_json::from_value(p["agents"].clone())?;
-            for record in agents {
+            for mut record in agents {
+                record.spec.title = clean(&record.spec.title, 80);
+                record.spec.description = clean(&record.spec.description, 300);
                 let key = (project.id.as_str().to_string(), record.name.clone());
                 if let Some(existing) = placed_read(&self.engine.store, &key.0, &key.1) {
                     if !existing.mirror {
                         continue;
                     }
                 }
-                let preview = p["previews"][&record.name]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_string();
+                let preview = clean(p["previews"][&record.name].as_str().unwrap_or(""), 200);
                 seen.insert(key);
                 let _held = placed_lock();
                 placed_write(
@@ -525,6 +550,16 @@ impl Host {
                     .or_else(|| v["task"]["id"].as_str())
                     .ok_or("the other computer did not start it")?
                     .to_string();
+                // Work handed on from a turn a joined computer started stays that computer's:
+                // it cannot answer the questions it raises.
+                if let Some(member) = self.member_of_turn(&task) {
+                    let _ = self.engine.store.put_record(
+                        MEMBER_TURN,
+                        &remote,
+                        &member,
+                        &json!({ "computer": member }),
+                    );
+                }
                 let handed = Handed {
                     from_place: place.to_string(),
                     from_project: project,
@@ -716,5 +751,283 @@ impl Host {
         };
         let ended = o.finish_elsewhere(task, answer).await;
         Ok(json!({ "ended": ended }))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The team in a joined computer's window (ADR 0147).
+
+/// A person's turn a joined computer started through this runtime: `<task>`, with the computer.
+const MEMBER_TURN: &str = "member_turn";
+/// The most repeats of a send this runtime remembers answers to.
+const MEMBER_SENT: usize = 2048;
+
+impl crate::dial::Team for Host {
+    fn up(&self, name: &str, socket: &std::path::Path) {
+        // A new link follows from the start: a hub that came back is read at once.
+        self.links.remove(name);
+        self.links.add(ark_interact::links::Link::new(
+            name,
+            format!("unix:{}", socket.display()),
+            "member",
+        ));
+        *self.team_place.lock().unwrap() = Some(name.to_string());
+        self.emit(json!({ "kind": "attention", "linked": true }));
+    }
+
+    fn gone(&self) {
+        let Some(name) = self.team_place.lock().unwrap().take() else {
+            return;
+        };
+        self.links.remove(&name);
+        self.forget_mirrors(&name);
+        self.emit(json!({ "kind": "attention", "linked": true }));
+    }
+}
+
+impl Host {
+    /// Where the app keeps secrets for the dial: the app's own store, else the store's file.
+    pub(crate) fn dial_secrets(
+        &self,
+    ) -> anyhow::Result<Arc<dyn ark_sdk::prelude::ark_connect::Secrets>> {
+        if let Some(connections) = &self.caps.connections {
+            return Ok(connections.secret_store());
+        }
+        let mut kept = self.dial_secrets.lock().unwrap();
+        if let Some(secrets) = kept.as_ref() {
+            return Ok(secrets.clone());
+        }
+        let secrets: Arc<dyn ark_sdk::prelude::ark_connect::Secrets> = Arc::new(
+            ark_sdk::prelude::ark_connect::FileSecrets::in_store(self.engine.store.root())?,
+        );
+        *kept = Some(secrets.clone());
+        Ok(secrets)
+    }
+
+    /// A call from the joined computer `computer`, served under member scope (the host's part
+    /// of `member_scope`: the call was judged on its own already). The computer is known by
+    /// the dial its stream came in, never by anything it sent.
+    pub(crate) async fn member_call(
+        self: &Arc<Self>,
+        computer: &str,
+        method: &str,
+        params: Value,
+    ) -> anyhow::Result<Value> {
+        let place = self
+            .computers_handle()
+            .and_then(|c| c.dial_name(computer))
+            .ok_or_else(|| anyhow::anyhow!("this computer is not kept here"))?;
+        match method {
+            "hello" => Ok(json!({
+                "runtime": ark_interact::held::runtime_id(&self.engine),
+                "project_terminal": false,
+            })),
+            "attention" => Ok(serde_json::to_value(self.member_items(&place)?)?),
+            "hub_agents" => {
+                self.team_agents(&place, params["origin"].as_str().unwrap_or(""))
+                    .await
+            }
+            "chat_resource" => self.member_resource(computer, &place, params).await,
+            "approve" => self.member_approve(computer, &place, &params).await,
+            _ => anyhow::bail!("`{method}` is not open to a computer that joined this runtime"),
+        }
+    }
+
+    /// What waits for the person here and on the other joined computers: never the asking
+    /// computer's own items (its window shows them already).
+    fn member_items(&self, place: &str) -> anyhow::Result<Vec<ark_interact::attention::Item>> {
+        let mut items = ark_interact::attention::try_list(&self.engine, &self.labels)?;
+        let joined = self
+            .computers_handle()
+            .map(|c| c.dial_names())
+            .unwrap_or_default();
+        items.extend(self.links.items().into_iter().filter(|i| {
+            i.runtime
+                .as_ref()
+                .is_some_and(|r| r != place && joined.contains(r))
+        }));
+        Ok(items)
+    }
+
+    /// The team as one joined computer sees it (`hub_agents` from a member): this runtime's own
+    /// agents, then the agents of the other computers it mirrors. Never the asking computer's
+    /// own mirrors (it would list its own agents twice), and never a mirror of a mirror.
+    async fn team_agents(self: &Arc<Self>, place: &str, origin: &str) -> anyhow::Result<Value> {
+        self.adopt_computers().await;
+        let mut out = self
+            .hub_agents(origin)
+            .await?
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let rows = self.all_agents()?;
+        let mut projects: Vec<(String, Vec<AgentRecord>, String)> = Vec::new();
+        for p in self
+            .placed_all()
+            .into_iter()
+            .filter(|p| p.mirror && p.place != place)
+            .filter(|p| p.record.state != AgentState::Terminated)
+        {
+            match projects.iter_mut().find(|(id, _, _)| *id == p.project) {
+                Some((_, agents, _)) => agents.push(p.record),
+                None => projects.push((p.project.clone(), vec![p.record], p.session.clone())),
+            }
+        }
+        for (project, agents, session) in projects {
+            let Some(found) = self.engine.store.get_project(&ProjectId(project.clone()))? else {
+                continue;
+            };
+            let previews: serde_json::Map<String, Value> = rows
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|r| r["project"] == json!(project))
+                .map(|r| {
+                    (
+                        r["name"].as_str().unwrap_or("").to_string(),
+                        r["preview"].clone(),
+                    )
+                })
+                .collect();
+            out.push(json!({
+                "project": project,
+                "project_name": found.name,
+                "session": session,
+                "agents": agents,
+                "previews": previews,
+            }));
+        }
+        Ok(json!(out))
+    }
+
+    /// Whether `session` is a chat this runtime made to anchor its own project for a computer
+    /// that joined (`hub_anchor`).
+    fn is_anchor(&self, session: &str) -> bool {
+        self.engine
+            .store
+            .list_records(HUB_ANCHOR, None)
+            .unwrap_or_default()
+            .iter()
+            .any(|v| v["session"].as_str() == Some(session))
+    }
+
+    /// One operation on a mirrored or own agent's project, for a joined computer.
+    async fn member_resource(
+        self: &Arc<Self>,
+        computer: &str,
+        place: &str,
+        params: Value,
+    ) -> anyhow::Result<Value> {
+        let session = params["session"].as_str().unwrap_or("").to_string();
+        let reference: ResourceRef = serde_json::from_value(params["ref"].clone())?;
+        anyhow::ensure!(
+            reference.location.session == session,
+            "the resource belongs to another chat"
+        );
+        let operation: crate::resource::ResourceOperation =
+            serde_json::from_value(params["operation"].clone())?;
+        let sends = operation.kind == ResourceOperationKind::SubmitTask;
+        // A repeat of a send gets the answer the first one did: nothing runs twice.
+        let repeat = operation.input["request_id"]
+            .as_str()
+            .filter(|_| sends)
+            .map(|r| format!("{computer}:{session}:{r}"));
+        if let Some(key) = &repeat {
+            if let Some(v) = self.member_sent.lock().unwrap().get(key) {
+                return Ok(v.clone());
+            }
+        }
+        let v = match self.held_chat(&session) {
+            // Another computer's agents: on to that computer, as this runtime's own request
+            // under its hub scope (the same request id, which it keeps).
+            Some(chat) => {
+                anyhow::ensure!(chat.mirror, "that chat is not part of the team");
+                anyhow::ensure!(
+                    chat.place != place,
+                    "this computer's own agents are listed on it"
+                );
+                let v = self
+                    .mirror_op(&chat, operation.kind, operation.input.clone())
+                    .await?;
+                if let Some(task) = v["task"].as_str().filter(|_| sends) {
+                    self.remember_turn(&chat.place, task);
+                }
+                v
+            }
+            None => {
+                anyhow::ensure!(
+                    self.is_anchor(&session),
+                    "that chat is not part of the team"
+                );
+                Box::pin(self.call("chat_resource", params)).await?
+            }
+        };
+        if sends {
+            if let Some(task) = v["task"].as_str() {
+                let _ = self.engine.store.put_record(
+                    MEMBER_TURN,
+                    task,
+                    computer,
+                    &json!({ "computer": computer }),
+                );
+            }
+        }
+        if let Some(key) = repeat {
+            let mut sent = self.member_sent.lock().unwrap();
+            if sent.len() >= MEMBER_SENT {
+                sent.clear();
+            }
+            sent.insert(key, v.clone());
+        }
+        Ok(v)
+    }
+
+    /// The computer whose person's turn `task` is: it started it through this runtime.
+    fn member_of_turn(&self, task: &str) -> Option<String> {
+        self.engine
+            .store
+            .get_record(MEMBER_TURN, task)
+            .ok()
+            .flatten()
+            .and_then(|v| v["computer"].as_str().map(str::to_string))
+    }
+
+    /// A joined computer answers a question waiting for the person: here, or on another joined
+    /// computer by this runtime's own hub scope. Not a question from work that same computer
+    /// started: a computer must not approve its own agents' requests.
+    async fn member_approve(
+        self: &Arc<Self>,
+        computer: &str,
+        place: &str,
+        params: &Value,
+    ) -> anyhow::Result<Value> {
+        let id = params["id"].as_str().unwrap_or("");
+        let decision: ApprovalDecision = serde_json::from_value(params["decision"].clone())?;
+        let item = ark_interact::attention::try_list(&self.engine, &self.labels)?
+            .into_iter()
+            .chain(self.links.items())
+            .find(|i| i.id == id && i.is_question())
+            .ok_or_else(|| anyhow::anyhow!("that is no longer waiting"))?;
+        if let Some(task) = item.task.as_deref() {
+            if self.member_of_turn(task).as_deref() == Some(computer) {
+                anyhow::bail!(
+                    "That question comes from work this computer started: answer it on another device"
+                );
+            }
+        }
+        match item.runtime.as_deref() {
+            Some(runtime) if runtime == place => {
+                anyhow::bail!("That question is this computer's own")
+            }
+            Some(runtime) => {
+                let joined = self
+                    .computers_handle()
+                    .is_some_and(|c| c.dial_names().iter().any(|n| n == runtime));
+                anyhow::ensure!(joined, "That question is not part of the team");
+                self.links.answer(runtime, id, decision).await?;
+                Ok(json!({}))
+            }
+            None => Box::pin(self.call("approve", json!({ "id": id, "decision": decision }))).await,
+        }
     }
 }

@@ -867,6 +867,16 @@ pub struct Host {
     pick_default: AtomicBool,
     /// How this runtime's dial to the one it joined is (ADR 0138).
     pub(crate) dial_state: Arc<Mutex<crate::dial::DialState>>,
+    /// Listeners serving with an account pairing: while any runs, the signed-in account lists
+    /// this computer's computers and its team (ADR 0147).
+    account_hubs: std::sync::atomic::AtomicUsize,
+    /// The runtime this computer joined, as a place, while its dial lets this computer open
+    /// streams there (ADR 0147).
+    pub(crate) team_place: Mutex<Option<String>>,
+    /// Answers to sends a joined computer made, by request, so a repeat runs nothing twice.
+    pub(crate) member_sent: Mutex<HashMap<String, Value>>,
+    /// Secrets for the dial when the app keeps none of its own (the store's file).
+    dial_secrets: Mutex<Option<Arc<dyn ark_sdk::prelude::ark_connect::Secrets>>>,
     /// Conversations of mirrored agents a client was shown: id -> (project here, agent).
     mirror_threads: Mutex<HashMap<String, (String, String)>>,
     /// When the agents of joined computers were last read (ADR 0139).
@@ -1385,6 +1395,10 @@ impl Host {
             computers: Default::default(),
             pick_default: AtomicBool::new(false),
             dial_state: Arc::new(Mutex::new(crate::dial::DialState::None)),
+            account_hubs: std::sync::atomic::AtomicUsize::new(0),
+            team_place: Mutex::new(None),
+            member_sent: Mutex::new(HashMap::new()),
+            dial_secrets: Mutex::new(None),
             mirror_threads: Mutex::new(HashMap::new()),
             adopted: tokio::sync::Mutex::new(None),
             feed: Feed::new(),
@@ -2326,9 +2340,20 @@ impl Host {
     /// This runtime's agents reach the person's agents on other computers through the runtime
     /// it joined, when it joined one (ADR 0140).
     pub(crate) fn use_others(&self, store: &std::path::Path) {
+        let Ok(secrets) = self.dial_secrets() else {
+            return;
+        };
         self.orchs.set_others(Arc::new(crate::dial::HubOthers {
             store: store.to_path_buf(),
+            secrets,
         }));
+    }
+
+    /// Note that a listener with an account pairing serves this host, until the guard drops.
+    pub(crate) fn account_hub_guard(self: &Arc<Self>) -> AccountHubGuard {
+        self.account_hubs
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        AccountHubGuard(self.clone())
     }
 
     /// Where this runtime keeps its store.
@@ -4970,6 +4995,9 @@ impl Host {
                     // A computer can join by dialing out here (ADR 0138).
                     "can_invite": c.is_some_and(|c| c.can_invite()),
                     "join_command": c.and_then(|c| c.join_command()),
+                    // The account lists the computers and the team in its own place: this
+                    // page does not list them a second time (ADR 0147).
+                    "account_hub": self.account_hubs.load(std::sync::atomic::Ordering::SeqCst) > 0,
                     "computers": c.map(|c| c.list()).unwrap_or_default(),
                 }))
             }
@@ -4984,7 +5012,7 @@ impl Host {
             }
             // The runtime this one joined removed it: sign that runtime out here (ADR 0138).
             "hub_leave" => {
-                crate::dial::removed(self.engine.store.root())?;
+                crate::dial::removed(self.engine.store.root(), self.dial_secrets()?.as_ref())?;
                 Ok(json!({}))
             }
             // The runtime this one joined asks for its agents (ADR 0139).
@@ -7337,5 +7365,16 @@ mod dictation_tests {
         );
         assert!(write_dictation_chunk(upload, "alice", 0, b"two").is_err());
         assert!(write_dictation_chunk(upload, "alice", 1, &vec![0; DICTATION_CHUNK + 1]).is_err());
+    }
+}
+
+/// Held while a listener with an account pairing serves a host ([`Host::account_hub_guard`]).
+pub(crate) struct AccountHubGuard(Arc<Host>);
+
+impl Drop for AccountHubGuard {
+    fn drop(&mut self) {
+        self.0
+            .account_hubs
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }

@@ -510,7 +510,7 @@ async fn follow(
     let mut backoff = Duration::from_secs(1);
     let wait = |backoff: &mut Duration| {
         let now = *backoff;
-        *backoff = (*backoff * 2).min(Duration::from_secs(60));
+        *backoff = (*backoff * 2).min(Duration::from_secs(15));
         tokio::time::sleep(now)
     };
     loop {

@@ -109,7 +109,7 @@ pub(crate) fn allowed(method: &str, params: &Value) -> Result<(), String> {
     }
 }
 
-fn resource_allowed(params: &Value) -> Result<(), String> {
+pub(crate) fn resource_allowed(params: &Value) -> Result<(), String> {
     let refused = |what: &str| {
         Err(format!(
             "{what} is not open to the runtime this computer joined"

@@ -11,9 +11,16 @@
 //! ```
 //!
 //! Frames are binary WebSocket messages, `[kind u8][stream u32 BE][payload]`: OPEN, DATA (at
-//! most 64 KiB), CLOSE, CREDIT (u32 bytes). Only the runtime opens streams. Each stream has
-//! 256 KiB of credit each way: a sender waits at zero, the receiver gives credit back as it
-//! writes, so the reader never waits on one stream and a slow stream cannot stall the others.
+//! most 64 KiB), CLOSE, CREDIT (u32 bytes). Each stream has 256 KiB of credit each way: a
+//! sender waits at zero, the receiver gives credit back as it writes, so the reader never
+//! waits on one stream and a slow stream cannot stall the others.
+//!
+//! Version 2 lets the computer open streams too (the runtime's ids are even, the computer's
+//! odd). A computer always asks with `ark-dial: 1`; a runtime that speaks 2 says so in its 101
+//! answer (`ark-dial: 2`), and only then does the computer open a stream. A version 1 runtime
+//! or computer on the other end keeps today's behavior. The runtime serves a stream the
+//! computer opens under the member scope of that dial's computer (`member_scope`), never as
+//! an owner, and at most [`MEMBER_STREAMS`] at once.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,10 +35,16 @@ use tokio::sync::{mpsc, Notify};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
+use ark_interact::ark_sdk::prelude::ark_connect::Secrets;
+
 use crate::access::Tokens;
 
-/// The dial's protocol version, in the `ark-dial` header.
+/// What a computer sends in `ark-dial` (a version 1 runtime accepts only this).
 pub const VERSION: &str = "1";
+/// What a runtime that lets the computer open streams answers in `ark-dial` (ADR 0147).
+pub const PROTOCOL: &str = "2";
+/// The most streams a computer may have open at once inside its dial. The 33rd is closed.
+pub const MEMBER_STREAMS: usize = 32;
 /// Where a computer dials.
 pub const PATH: &str = "/hub/v1/dial";
 /// Where a computer trades its code.
@@ -254,13 +267,26 @@ impl Drop for Mux {
     }
 }
 
-/// Run one connection until it ends. `incoming`: the runtime side, whose connections become
-/// streams it opens. `accept`: the computer side, where each stream the runtime opens goes.
-async fn run<S>(
-    ws: WebSocketStream<S>,
-    mut incoming: Option<&mut (dyn Accept + Send)>,
-    accept: Option<mpsc::Sender<tokio::io::DuplexStream>>,
-) -> anyhow::Result<()>
+/// Streams the peer opens: where each goes, how many may be open at once, and which ids the
+/// peer may use (`Some(1)`: odd only). A stream past the limit is closed, not carried.
+pub(crate) struct Serve {
+    pub(crate) to: mpsc::Sender<tokio::io::DuplexStream>,
+    pub(crate) most: usize,
+    pub(crate) parity: Option<u32>,
+}
+
+/// What one side of a dial does with streams.
+pub(crate) struct Ends<'a> {
+    /// Connections this side carries to the peer, each as a stream it opens.
+    pub(crate) carry: Option<&'a mut (dyn Accept + Send)>,
+    /// The first id this side opens: ids go up by two, so the runtime's are even and the
+    /// computer's odd.
+    pub(crate) first: u32,
+    pub(crate) serve: Option<Serve>,
+}
+
+/// Run one connection until it ends.
+async fn run<S>(ws: WebSocketStream<S>, mut ends: Ends<'_>) -> anyhow::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -270,7 +296,7 @@ where
         out,
         streams: Mutex::new(HashMap::new()),
     });
-    let next = AtomicU32::new(1);
+    let next = AtomicU32::new(ends.first);
     let mut ping = tokio::time::interval(PING);
     ping.tick().await;
     let idle = tokio::time::sleep(IDLE);
@@ -290,11 +316,29 @@ where
                         let Some(frame) = Frame::decode(&bytes) else {
                             anyhow::bail!("a frame this version does not know");
                         };
-                        match (frame, accept.as_ref()) {
-                            (Frame::Open(id), Some(accept)) => {
+                        match (frame, ends.serve.as_ref()) {
+                            (Frame::Open(id), Some(serve)) => {
+                                if serve.parity.is_some_and(|p| id % 2 != p) {
+                                    anyhow::bail!("the other side opened a stream with an id that is not its own");
+                                }
+                                let (used, theirs) = {
+                                    let streams = mux.streams.lock().unwrap();
+                                    let theirs = streams
+                                        .keys()
+                                        .filter(|k| serve.parity.is_none_or(|p| *k % 2 == p))
+                                        .count();
+                                    (streams.contains_key(&id), theirs)
+                                };
+                                if used {
+                                    anyhow::bail!("the other side opened a stream twice");
+                                }
+                                if theirs >= serve.most {
+                                    let _ = mux.out.send(Frame::Close(id));
+                                    continue;
+                                }
                                 let (here, there) = tokio::io::duplex(WINDOW as usize);
                                 mux.attach(id, here);
-                                if accept.send(there).await.is_err() {
+                                if serve.to.send(there).await.is_err() {
                                     return Ok(());
                                 }
                             }
@@ -310,8 +354,8 @@ where
                     Some(Ok(_)) => {}
                 }
             }
-            conn = accept_next(&mut incoming) => {
-                let id = next.fetch_add(1, Ordering::Relaxed);
+            conn = accept_next(&mut ends.carry) => {
+                let id = next.fetch_add(2, Ordering::Relaxed);
                 let _ = mux.out.send(Frame::Open(id));
                 mux.attach(id, conn?);
             }
@@ -355,9 +399,14 @@ impl Accept for tokio::net::UnixListener {
 }
 
 /// The runtime side of a computer's dial: serve `ws` on the socket `path` until either ends.
-/// The socket is made 0600 in a folder the caller checked; it goes when this returns.
+/// The socket is made 0600 in a folder the caller checked; it goes when this returns. Streams
+/// the computer opens go to `opened`.
 #[cfg(unix)]
-pub(crate) async fn carry<S>(ws: WebSocketStream<S>, path: &Path) -> anyhow::Result<()>
+pub(crate) async fn carry<S>(
+    ws: WebSocketStream<S>,
+    path: &Path,
+    opened: mpsc::Sender<tokio::io::DuplexStream>,
+) -> anyhow::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -372,14 +421,27 @@ where
         }
     }
     let _gone = Gone(path);
-    run(ws, Some(&mut listener), None).await
+    run(
+        ws,
+        Ends {
+            carry: Some(&mut listener),
+            first: 2,
+            serve: Some(Serve {
+                to: opened,
+                most: MEMBER_STREAMS,
+                parity: Some(1),
+            }),
+        },
+    )
+    .await
 }
 
-/// The answer to a WebSocket upgrade with `key` (its `Sec-WebSocket-Key`).
+/// The answer to a WebSocket upgrade with `key` (its `Sec-WebSocket-Key`): it says this
+/// runtime lets the computer open streams.
 pub(crate) fn upgrade_answer(key: &str) -> String {
     let accept = tokio_tungstenite::tungstenite::handshake::derive_accept_key(key.as_bytes());
     format!(
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\nark-dial: {PROTOCOL}\r\n\r\n"
     )
 }
 
@@ -405,14 +467,18 @@ fn limits() -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
 // ---------------------------------------------------------------------------------------------
 // The computer's side.
 
-/// What a computer keeps of the runtime it joined: `<store>/hub.json`, mode 0600.
+/// What a computer keeps of the runtime it joined: `<store>/hub.json`, mode 0600, and the
+/// credential in the app's secrets (the Keychain on a Mac, `FileSecrets` on a server).
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Membership {
     /// The runtime's address, `https://…`.
     pub url: String,
     /// This computer's id there.
     pub computer: String,
-    /// This computer's credential there: it opens only the dial.
+    /// This computer's credential there: it opens only the dial. Never written to `hub.json`
+    /// (a local agent with a shell could read it there); [`membership`] reads it from the
+    /// secrets, and an older `hub.json` that holds one is moved there on the first read.
+    #[serde(default, skip_serializing)]
     pub credential: String,
     /// The name of the hub token this computer gave that runtime, in its own `access.json`.
     pub token_name: String,
@@ -434,10 +500,55 @@ fn file_in(store: &Path) -> PathBuf {
     store.join(FILE)
 }
 
-/// The runtime this computer joined, if any.
-pub fn membership(store: &Path) -> Option<Membership> {
+/// The secret's name for the credential of the computer `id`.
+fn secret_name(id: &str) -> String {
+    format!("dial:{id}")
+}
+
+/// The runtime this computer joined, if any, without its credential: enough to show it, to
+/// leave it, or to know whether to dial.
+pub fn joined(store: &Path) -> Option<Membership> {
     let bytes = std::fs::read(file_in(store)).ok()?;
     serde_json::from_slice(&bytes).ok()
+}
+
+/// The runtime this computer joined, if any, with its credential from `secrets`. A credential
+/// an older version kept in `hub.json` moves into `secrets` now and leaves the file.
+pub fn membership(store: &Path, secrets: &dyn Secrets) -> Option<Membership> {
+    let mut m = joined(store)?;
+    if m.credential.is_empty() {
+        m.credential = secrets
+            .get(&secret_name(&m.computer))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+    } else if secrets
+        .set(&secret_name(&m.computer), &m.credential)
+        .is_ok()
+    {
+        if let Err(e) = keep(store, &m) {
+            tracing::warn!("hub.json still holds its credential: {e:#}");
+        }
+    }
+    Some(m)
+}
+
+/// Whether two reads of `hub.json` are the same membership (the credential is not in it).
+fn same_membership(a: &Membership, b: &Membership) -> bool {
+    (&a.url, &a.computer, &a.token_name, a.removed)
+        == (&b.url, &b.computer, &b.token_name, b.removed)
+}
+
+/// What the person calls the runtime this computer joined.
+pub(crate) fn team_name(m: &Membership) -> String {
+    let host = reqwest::Url::parse(&m.url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_string))
+        .unwrap_or_else(|| m.url.clone());
+    match host.ends_with(".aiark.dev") || host == "aiark.dev" {
+        true => "ARK Cloud".to_string(),
+        false => host,
+    }
 }
 
 fn keep(store: &Path, m: &Membership) -> anyhow::Result<()> {
@@ -475,15 +586,23 @@ pub fn checked_url(url: &str) -> anyhow::Result<reqwest::Url> {
 
 /// Join the runtime at `url` with a `code` made there, as `name`: make a hub token for it here
 /// ([`Tokens::create_hub`]: only the calls a hub makes, never an owner's), trade the code for
-/// this computer's credential, and keep both. A computer that joined
-/// another runtime leaves it first. The serving process starts dialing within 10 s.
-pub async fn join(store: &Path, url: &str, code: &str, name: &str) -> anyhow::Result<Membership> {
+/// this computer's credential, and keep both: the credential in `secrets`, the rest in
+/// `hub.json`. A computer that joined another runtime leaves it first. The serving process
+/// starts dialing within a few seconds.
+pub async fn join(
+    store: &Path,
+    secrets: &dyn Secrets,
+    url: &str,
+    code: &str,
+    name: &str,
+) -> anyhow::Result<Membership> {
     let parsed = checked_url(url)?;
     let url = parsed.as_str().trim_end_matches('/').to_string();
     let host = parsed.host_str().unwrap_or("").to_string();
     let tokens = Tokens::in_store(store);
-    if let Some(old) = membership(store) {
+    if let Some(old) = joined(store) {
         let _ = tokens.revoke(&old.token_name);
+        let _ = secrets.delete(&secret_name(&old.computer));
     }
     let token_name = format!("hub {host}");
     let _ = tokens.revoke(&token_name);
@@ -528,27 +647,35 @@ pub async fn join(store: &Path, url: &str, code: &str, name: &str) -> anyhow::Re
         token_name,
         removed: false,
     };
-    keep(store, &m)?;
+    secrets.set(&secret_name(&m.computer), &m.credential)?;
+    if let Err(e) = keep(store, &m) {
+        let _ = secrets.delete(&secret_name(&m.computer));
+        let _ = tokens.revoke(&m.token_name);
+        return Err(e);
+    }
     Ok(m)
 }
 
 /// Leave the runtime this computer joined: its token here is revoked and nothing dials.
 /// Whether it had joined one.
-pub fn leave(store: &Path) -> anyhow::Result<bool> {
-    let Some(m) = membership(store) else {
+pub fn leave(store: &Path, secrets: &dyn Secrets) -> anyhow::Result<bool> {
+    let Some(m) = joined(store) else {
         return Ok(false);
     };
     Tokens::in_store(store).revoke(&m.token_name)?;
+    secrets.delete(&secret_name(&m.computer))?;
     std::fs::remove_file(file_in(store))?;
     Ok(true)
 }
 
 /// The runtime removed this computer: revoke its token here and stop dialing.
-pub(crate) fn removed(store: &Path) -> anyhow::Result<()> {
-    let Some(mut m) = membership(store) else {
+pub(crate) fn removed(store: &Path, secrets: &dyn Secrets) -> anyhow::Result<()> {
+    let Some(mut m) = joined(store) else {
         return Ok(());
     };
     Tokens::in_store(store).revoke(&m.token_name)?;
+    secrets.delete(&secret_name(&m.computer))?;
+    m.credential.clear();
     m.removed = true;
     keep(store, &m)
 }
@@ -565,7 +692,16 @@ enum Refused {
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
-async fn dial(m: &Membership) -> Result<WebSocketStream<Box<dyn Io>>, Refused> {
+/// Whether a 101 answer says the runtime lets this computer open streams.
+fn lets_open_streams(res: &tokio_tungstenite::tungstenite::handshake::client::Response) -> bool {
+    res.headers()
+        .get("ark-dial")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim() == PROTOCOL)
+}
+
+/// The dial, and whether the runtime lets this computer open streams in it.
+async fn dial(m: &Membership) -> Result<(WebSocketStream<Box<dyn Io>>, bool), Refused> {
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     let parsed = checked_url(&m.url).map_err(Refused::Other)?;
     let host = parsed.host_str().unwrap_or("").to_string();
@@ -581,6 +717,12 @@ async fn dial(m: &Membership) -> Result<WebSocketStream<Box<dyn Io>>, Refused> {
     )
     .into_client_request()
     .map_err(|e| Refused::Other(e.into()))?;
+    if m.credential.is_empty() {
+        return Err(Refused::Other(anyhow::anyhow!(
+            "this computer's credential for {} is missing",
+            m.url
+        )));
+    }
     let headers = request.headers_mut();
     headers.insert(
         "authorization",
@@ -609,7 +751,7 @@ async fn dial(m: &Membership) -> Result<WebSocketStream<Box<dyn Io>>, Refused> {
         Box::new(tcp)
     };
     match tokio_tungstenite::client_async_with_config(request, io, Some(limits())).await {
-        Ok((ws, _)) => Ok(ws),
+        Ok((ws, res)) => Ok((ws, lets_open_streams(&res))),
         Err(tokio_tungstenite::tungstenite::Error::Http(res)) => {
             let body = res
                 .body()
@@ -659,53 +801,154 @@ pub enum DialState {
     Removed,
 }
 
+/// The longest a computer waits before it dials again.
+const REDIAL: Duration = Duration::from_secs(15);
+/// The wait after a dial that did not work, `after` the one before: doubling, never more than
+/// [`REDIAL`].
+fn longer(after: Duration) -> Duration {
+    (after * 2).min(REDIAL)
+}
+
+/// How often the membership is read again: a join or a leave from another process, or this
+/// window's own sign-in, takes effect within this.
+const WATCH_MEMBERSHIP: Duration = Duration::from_secs(2);
+
+/// Run `start` once, as soon as this computer has joined a runtime: now if it has, else when a
+/// join (this window's own sign-in, or a command) writes `hub.json`. `every` is how often it
+/// looks. Ends after `start`.
+pub(crate) async fn once_joined<F, Fut>(store: PathBuf, every: Duration, start: F)
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    while !joined(&store).is_some_and(|m| !m.removed) {
+        tokio::time::sleep(every).await;
+    }
+    start().await;
+}
+
+/// What the window does with the runtime this computer joined (ADR 0147): its agents become a
+/// place beside this computer's own.
+pub(crate) trait Team: Send + Sync {
+    /// The dial reached a runtime that lets this computer open streams: it answers at the Unix
+    /// socket `socket`, called `name`.
+    fn up(&self, name: &str, socket: &Path);
+    /// This computer left that runtime or was removed from it: forget its agents here.
+    fn gone(&self);
+}
+
+/// Where this computer's connections to the runtime it joined are listened for: a socket of
+/// this user's, in a short path.
+#[cfg(unix)]
+fn hub_socket(m: &Membership) -> std::io::Result<PathBuf> {
+    let dir = crate::computers::short_dir();
+    ark_reach::private_dir(&dir)?;
+    let dir = dir.join("hub");
+    ark_reach::private_dir(&dir)?;
+    Ok(dir.join(format!("{}.sock", m.computer)))
+}
+
+/// Listen at the socket for `m`: a connection to it is a stream this computer opens.
+#[cfg(unix)]
+fn hub_listener(m: &Membership) -> anyhow::Result<(tokio::net::UnixListener, PathBuf)> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = hub_socket(m)?;
+    let _ = std::fs::remove_file(&path);
+    let listener = tokio::net::UnixListener::bind(&path)?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    Ok((listener, path))
+}
+
 /// Keep this computer dialed to the runtime it joined, for as long as the server runs: the
-/// membership is read again every 10 s, so `join` and `leave` from another process take
-/// effect. Each stream the runtime opens goes to `accept`, a connection into this server.
+/// membership is read again every 2 s, so `join` and `leave` take effect without a restart.
+/// Each stream the runtime opens goes to `accept`, a connection into this server. When the
+/// runtime lets this computer open streams too, `team` is told where they are made.
 pub(crate) async fn member(
     store: PathBuf,
+    secrets: Arc<dyn Secrets>,
     accept: mpsc::Sender<tokio::io::DuplexStream>,
     state: Arc<Mutex<DialState>>,
+    team: Arc<dyn Team>,
 ) {
     let set = |s: DialState| *state.lock().unwrap() = s;
     let mut backoff = Duration::from_secs(1);
+    let mut in_team = false;
     loop {
-        let Some(m) = membership(&store).filter(|m| !m.removed) else {
-            set(if membership(&store).is_some() {
+        let Some(m) = membership(&store, secrets.as_ref()).filter(|m| !m.removed) else {
+            set(if joined(&store).is_some() {
                 DialState::Removed
             } else {
                 DialState::None
             });
+            if std::mem::take(&mut in_team) {
+                team.gone();
+            }
             backoff = Duration::from_secs(1);
-            tokio::time::sleep(Duration::from_secs(10)).await;
+            tokio::time::sleep(WATCH_MEMBERSHIP).await;
             continue;
         };
         set(DialState::Connecting);
         match dial(&m).await {
-            Ok(ws) => {
+            Ok((ws, opens)) => {
                 set(DialState::Ok);
                 backoff = Duration::from_secs(1);
+                #[cfg(unix)]
+                let mut listener = match opens {
+                    true => match hub_listener(&m) {
+                        Ok((listener, path)) => {
+                            team.up(&team_name(&m), &path);
+                            in_team = true;
+                            Some((listener, path))
+                        }
+                        Err(e) => {
+                            tracing::warn!("dial to {m}: no socket for the team: {e:#}");
+                            None
+                        }
+                    },
+                    false => None,
+                };
+                #[cfg(not(unix))]
+                let _ = opens;
                 // The membership may change while dialed: a new join or a leave ends this one.
                 let watch = async {
                     loop {
-                        tokio::time::sleep(Duration::from_secs(10)).await;
-                        if membership(&store).as_ref() != Some(&m) {
+                        tokio::time::sleep(WATCH_MEMBERSHIP).await;
+                        if !joined(&store).is_some_and(|j| same_membership(&j, &m)) {
                             return;
                         }
                     }
                 };
+                #[cfg(unix)]
+                let carry = listener
+                    .as_mut()
+                    .map(|(l, _)| l as &mut (dyn Accept + Send));
+                #[cfg(not(unix))]
+                let carry = None;
+                let ends = Ends {
+                    carry,
+                    first: 1,
+                    serve: Some(Serve {
+                        to: accept.clone(),
+                        most: usize::MAX,
+                        parity: None,
+                    }),
+                };
                 tokio::select! {
-                    ended = run(ws, None, Some(accept.clone())) => {
+                    ended = run(ws, ends) => {
                         if let Err(e) = ended {
                             tracing::info!("dial to {m}: {e:#}");
                         }
                     }
                     _ = watch => {}
                 }
+                #[cfg(unix)]
+                if let Some((_, path)) = listener {
+                    let _ = std::fs::remove_file(path);
+                }
                 set(DialState::Connecting);
             }
             Err(Refused::Removed) => {
-                if let Err(e) = removed(&store) {
+                if let Err(e) = removed(&store, secrets.as_ref()) {
                     tracing::warn!("dial to {m}: removed there, but {e:#}");
                 }
                 continue;
@@ -713,7 +956,7 @@ pub(crate) async fn member(
             Err(Refused::Other(e)) => tracing::info!("dial to {m}: {e:#}"),
         }
         tokio::time::sleep(backoff).await;
-        backoff = (backoff * 2).min(Duration::from_secs(60));
+        backoff = longer(backoff);
     }
 }
 
@@ -721,11 +964,12 @@ pub(crate) async fn member(
 /// (ADR 0140). Without a membership there are none.
 pub(crate) struct HubOthers {
     pub(crate) store: PathBuf,
+    pub(crate) secrets: Arc<dyn Secrets>,
 }
 
 impl HubOthers {
     async fn reach(&self, body: serde_json::Value) -> Result<serde_json::Value, String> {
-        let m = membership(&self.store)
+        let m = membership(&self.store, self.secrets.as_ref())
             .filter(|m| !m.removed)
             .ok_or("this computer has not joined a runtime")?;
         let res = reqwest::Client::new()
@@ -756,7 +1000,7 @@ impl ark_interact::ark_orchestrate::others::OtherAgents for HubOthers {
         from: &str,
         task: &str,
     ) -> Vec<ark_interact::ark_orchestrate::others::OtherAgent> {
-        if membership(&self.store).is_none_or(|m| m.removed) {
+        if joined(&self.store).is_none_or(|m| m.removed) {
             return Vec::new();
         }
         let body =
@@ -837,6 +1081,28 @@ mod tests {
         tokio::join!(a, b)
     }
 
+    /// The runtime side with nothing opened by the computer: version 1's behavior.
+    fn hub_only(chan: &mut Chan) -> Ends<'_> {
+        Ends {
+            carry: Some(chan),
+            first: 2,
+            serve: None,
+        }
+    }
+
+    /// The computer side of version 1: it only serves what the runtime opens.
+    fn computer_serving(to: mpsc::Sender<tokio::io::DuplexStream>) -> Ends<'static> {
+        Ends {
+            carry: None,
+            first: 1,
+            serve: Some(Serve {
+                to,
+                most: usize::MAX,
+                parity: None,
+            }),
+        }
+    }
+
     struct Chan(mpsc::Receiver<BoxConn>);
     impl Accept for Chan {
         fn accept(
@@ -860,10 +1126,10 @@ mod tests {
         let (acc_tx, mut acc_rx) = mpsc::channel(4);
         tokio::spawn(async move {
             let mut chan = Chan(open_rx);
-            let _ = run(hub, Some(&mut chan), None).await;
+            let _ = run(hub, hub_only(&mut chan)).await;
         });
         tokio::spawn(async move {
-            let _ = run(computer, None, Some(acc_tx)).await;
+            let _ = run(computer, computer_serving(acc_tx)).await;
         });
         // Stream 1: the runtime sends far more than the window and the computer never reads.
         let (mut slow_here, slow_there) = tokio::io::duplex(1024);
@@ -897,10 +1163,10 @@ mod tests {
         let (acc_tx, mut acc_rx) = mpsc::channel(4);
         tokio::spawn(async move {
             let mut chan = Chan(open_rx);
-            let _ = run(hub, Some(&mut chan), None).await;
+            let _ = run(hub, hub_only(&mut chan)).await;
         });
         tokio::spawn(async move {
-            let _ = run(computer, None, Some(acc_tx)).await;
+            let _ = run(computer, computer_serving(acc_tx)).await;
         });
         let (mut here, there) = tokio::io::duplex(1024);
         open_tx.send(Box::new(there)).await.unwrap();
@@ -921,7 +1187,7 @@ mod tests {
         let (open_tx, open_rx) = mpsc::channel::<BoxConn>(4);
         let ended = tokio::spawn(async move {
             let mut chan = Chan(open_rx);
-            run(hub, Some(&mut chan), None).await
+            run(hub, hub_only(&mut chan)).await
         });
         // The runtime's end of the stream is never read: nothing is written through, so no
         // credit comes back.
@@ -950,10 +1216,345 @@ mod tests {
     async fn silence_ends_the_connection() {
         let (hub, _computer) = pair().await;
         // The computer side never reads or answers: no pong ever comes back.
-        let ended = tokio::time::timeout(IDLE * 2, run(hub, None, None)).await;
+        let ended = tokio::time::timeout(
+            IDLE * 2,
+            run(
+                hub,
+                Ends {
+                    carry: None,
+                    first: 2,
+                    serve: None,
+                },
+            ),
+        )
+        .await;
         assert!(
             matches!(ended, Ok(Err(_))),
             "a silent peer ends the connection within the idle limit"
         );
+    }
+
+    /// The runtime side of version 2: it serves what the computer opens.
+    fn hub_serving(
+        chan: &mut Chan,
+        to: mpsc::Sender<tokio::io::DuplexStream>,
+        most: usize,
+    ) -> Ends<'_> {
+        Ends {
+            carry: Some(chan),
+            first: 2,
+            serve: Some(Serve {
+                to,
+                most,
+                parity: Some(1),
+            }),
+        }
+    }
+
+    /// The computer side of version 2: it also opens streams (odd ids).
+    fn computer_opening(chan: &mut Chan, to: mpsc::Sender<tokio::io::DuplexStream>) -> Ends<'_> {
+        Ends {
+            carry: Some(chan),
+            first: 1,
+            serve: Some(Serve {
+                to,
+                most: usize::MAX,
+                parity: None,
+            }),
+        }
+    }
+
+    /// A7: a computer opens streams, the runtime serves them (and the runtime still opens its
+    /// own, even ids), and the 33rd one open at once is closed.
+    #[tokio::test]
+    async fn a_computer_opens_streams_the_runtime_serves_and_the_33rd_is_refused() {
+        let (hub, computer) = pair().await;
+        let (hub_open_tx, hub_open_rx) = mpsc::channel::<BoxConn>(4);
+        let (member_tx, mut member_rx) = mpsc::channel(64);
+        let (computer_open_tx, computer_open_rx) = mpsc::channel::<BoxConn>(64);
+        let (acc_tx, mut acc_rx) = mpsc::channel(4);
+        tokio::spawn(async move {
+            let mut chan = Chan(hub_open_rx);
+            let _ = run(hub, hub_serving(&mut chan, member_tx, MEMBER_STREAMS)).await;
+        });
+        tokio::spawn(async move {
+            let mut chan = Chan(computer_open_rx);
+            let _ = run(computer, computer_opening(&mut chan, acc_tx)).await;
+        });
+        // Thirty-two streams the computer opens: all served, each carries both ways.
+        let mut ends = Vec::new();
+        for i in 0..MEMBER_STREAMS {
+            let (mut here, there) = tokio::io::duplex(1024);
+            computer_open_tx.send(Box::new(there)).await.unwrap();
+            let mut served = tokio::time::timeout(Duration::from_secs(5), member_rx.recv())
+                .await
+                .expect("served")
+                .unwrap();
+            here.write_all(b"ask").await.unwrap();
+            let mut got = [0u8; 3];
+            served.read_exact(&mut got).await.unwrap();
+            assert_eq!(&got, b"ask", "stream {i}");
+            served.write_all(b"yes").await.unwrap();
+            here.read_exact(&mut got).await.unwrap();
+            assert_eq!(&got, b"yes", "stream {i}");
+            ends.push((here, served));
+        }
+        // The 33rd is closed: the computer's end sees the end, the runtime serves nothing.
+        let (mut extra, there) = tokio::io::duplex(1024);
+        computer_open_tx.send(Box::new(there)).await.unwrap();
+        let mut all = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), extra.read_to_end(&mut all))
+            .await
+            .expect("the 33rd is closed")
+            .unwrap();
+        assert!(all.is_empty());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), member_rx.recv())
+                .await
+                .is_err(),
+            "the runtime served nothing for it"
+        );
+        // One ends: the next is served again.
+        drop(ends.pop());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let (_again, there) = tokio::io::duplex(1024);
+        computer_open_tx.send(Box::new(there)).await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), member_rx.recv())
+                .await
+                .expect("served after one ended")
+                .is_some()
+        );
+        // The runtime opens its own as before.
+        let (mut mine, there) = tokio::io::duplex(1024);
+        hub_open_tx.send(Box::new(there)).await.unwrap();
+        let mut theirs = acc_rx.recv().await.unwrap();
+        mine.write_all(b"hi").await.unwrap();
+        let mut got = [0u8; 2];
+        theirs.read_exact(&mut got).await.unwrap();
+        assert_eq!(&got, b"hi");
+    }
+
+    /// The computer's ids are odd; an even one, or one used twice, ends the connection.
+    #[tokio::test]
+    async fn a_computer_that_opens_the_runtimes_ids_or_one_twice_is_cut_off() {
+        for ids in [vec![2u32], vec![1, 1]] {
+            let (hub, mut computer) = pair().await;
+            let (member_tx, _member_rx) = mpsc::channel(8);
+            let (_open_tx, open_rx) = mpsc::channel::<BoxConn>(1);
+            let ended = tokio::spawn(async move {
+                let mut chan = Chan(open_rx);
+                run(hub, hub_serving(&mut chan, member_tx, MEMBER_STREAMS)).await
+            });
+            for id in &ids {
+                computer
+                    .send(Message::binary(Frame::Open(*id).encode()))
+                    .await
+                    .unwrap();
+            }
+            let result = tokio::time::timeout(Duration::from_secs(5), ended)
+                .await
+                .expect("the runtime ends the connection")
+                .unwrap();
+            assert!(result.is_err(), "{ids:?}");
+        }
+    }
+
+    /// A version 1 computer never opens a stream: a runtime that only serves what the computer
+    /// opens, and a computer that does not, still carry the runtime's own.
+    #[test]
+    fn the_runtime_answers_two_and_the_computer_reads_it() {
+        let answer = upgrade_answer("dGhlIHNhbXBsZSBub25jZQ==");
+        assert!(answer.contains("\r\nark-dial: 2\r\n"), "{answer}");
+        let response = |value: Option<&str>| {
+            let mut b = tokio_tungstenite::tungstenite::http::Response::builder().status(101);
+            if let Some(v) = value {
+                b = b.header("ark-dial", v);
+            }
+            b.body(None).unwrap()
+        };
+        assert!(lets_open_streams(&response(Some("2"))));
+        assert!(!lets_open_streams(&response(Some("1"))));
+        assert!(
+            !lets_open_streams(&response(None)),
+            "a version 1 runtime says nothing"
+        );
+        assert_eq!(VERSION, "1", "a computer asks as version 1 always");
+    }
+
+    /// A9: the wait before dialing again doubles and never passes 15 s.
+    #[test]
+    fn the_wait_before_a_redial_stops_growing_at_fifteen_seconds() {
+        let mut wait = Duration::from_secs(1);
+        let mut seen = Vec::new();
+        for _ in 0..8 {
+            seen.push(wait.as_secs());
+            wait = longer(wait);
+        }
+        assert_eq!(seen, [1, 2, 4, 8, 15, 15, 15, 15]);
+    }
+
+    struct Seen {
+        ups: Mutex<Vec<(String, PathBuf)>>,
+        gone: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Team for Seen {
+        fn up(&self, name: &str, socket: &Path) {
+            self.ups
+                .lock()
+                .unwrap()
+                .push((name.to_string(), socket.to_path_buf()));
+        }
+        fn gone(&self) {
+            self.gone.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// A runtime on `127.0.0.1` that answers a dial as version `two` or 1, and records the
+    /// first frame the computer sends. Its address.
+    #[allow(clippy::result_large_err)]
+    async fn fake_runtime(two: bool) -> (String, mpsc::Receiver<Frame>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, rx) = mpsc::channel(8);
+        tokio::spawn(async move {
+            loop {
+                let Ok((tcp, _)) = listener.accept().await else {
+                    return;
+                };
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let ws = tokio_tungstenite::accept_hdr_async(
+                        tcp,
+                        |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
+                         mut res: tokio_tungstenite::tungstenite::handshake::server::Response| {
+                            assert_eq!(
+                                req.headers().get("ark-dial").and_then(|v| v.to_str().ok()),
+                                Some("1"),
+                                "a computer always asks as version 1"
+                            );
+                            if two {
+                                res.headers_mut().insert("ark-dial", "2".parse().unwrap());
+                            }
+                            Ok(res)
+                        },
+                    )
+                    .await;
+                    let Ok(mut ws) = ws else { return };
+                    while let Some(Ok(Message::Binary(bytes))) = ws.next().await {
+                        if let Some(frame) = Frame::decode(&bytes) {
+                            let _ = tx.send(frame).await;
+                        }
+                    }
+                });
+            }
+        });
+        (url, rx)
+    }
+
+    /// Keep a membership of the runtime at `url` in a store and its credential in secrets.
+    fn joined_to(url: &str) -> (tempfile::TempDir, Arc<dyn Secrets>, String) {
+        use ark_interact::ark_sdk::prelude::ark_connect::MemorySecrets;
+        let dir = tempfile::tempdir().unwrap();
+        let id = format!("c{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+        let m = Membership {
+            url: url.to_string(),
+            computer: id.clone(),
+            credential: "kept-elsewhere".into(),
+            token_name: "hub test".into(),
+            removed: false,
+        };
+        let secrets: Arc<dyn Secrets> = Arc::new(MemorySecrets::default());
+        secrets.set(&secret_name(&id), "kept-elsewhere").unwrap();
+        keep(dir.path(), &m).unwrap();
+        (dir, secrets, id)
+    }
+
+    /// A8: a computer opens streams only after the runtime said 2. A version 1 runtime says
+    /// nothing, and the computer dials, stays connected and opens none; a version 2 runtime
+    /// gets the computer's streams, with odd ids, and is told where they are made.
+    #[tokio::test]
+    async fn a_computer_opens_streams_only_when_the_runtime_answers_two() {
+        for two in [false, true] {
+            let (url, mut frames) = fake_runtime(two).await;
+            let (dir, secrets, _) = joined_to(&url);
+            let team = Arc::new(Seen {
+                ups: Mutex::new(Vec::new()),
+                gone: Default::default(),
+            });
+            let state = Arc::new(Mutex::new(DialState::None));
+            let (accept_tx, _accept_rx) = mpsc::channel(4);
+            let task = tokio::spawn(member(
+                dir.path().to_path_buf(),
+                secrets,
+                accept_tx,
+                state.clone(),
+                team.clone(),
+            ));
+            for _ in 0..50 {
+                if *state.lock().unwrap() == DialState::Ok {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert_eq!(*state.lock().unwrap(), DialState::Ok, "two={two}: it dials");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            if !two {
+                assert!(
+                    team.ups.lock().unwrap().is_empty(),
+                    "no place for a version 1 runtime"
+                );
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(300), frames.recv())
+                        .await
+                        .is_err(),
+                    "and no stream opened"
+                );
+            } else {
+                let socket = team.ups.lock().unwrap().first().expect("a place").1.clone();
+                let _conn = tokio::net::UnixStream::connect(&socket).await.unwrap();
+                let Some(Frame::Open(id)) =
+                    tokio::time::timeout(Duration::from_secs(5), frames.recv())
+                        .await
+                        .expect("an OPEN")
+                else {
+                    panic!("an OPEN first");
+                };
+                assert_eq!(id % 2, 1, "the computer's ids are odd");
+            }
+            task.abort();
+        }
+    }
+
+    /// S7: a join after start is seen, and `start` runs once, without a restart.
+    #[tokio::test]
+    async fn a_join_after_start_starts_the_dial_without_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = started.clone();
+        let task = tokio::spawn(once_joined(
+            dir.path().to_path_buf(),
+            Duration::from_millis(30),
+            move || async move {
+                counted.fetch_add(1, Ordering::SeqCst);
+            },
+        ));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(started.load(Ordering::SeqCst), 0, "nothing joined yet");
+        let (url, _) = ("http://127.0.0.1:1".to_string(), ());
+        let m = Membership {
+            url,
+            computer: "c000000000000".into(),
+            credential: String::new(),
+            token_name: "hub x".into(),
+            removed: false,
+        };
+        keep(dir.path(), &m).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("it starts once a membership appears")
+            .unwrap();
+        assert_eq!(started.load(Ordering::SeqCst), 1);
     }
 }

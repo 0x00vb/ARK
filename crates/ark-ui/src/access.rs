@@ -897,6 +897,15 @@ impl Tokens {
         }
     }
 
+    /// Whether the computer `id` has a credential that is live (not ended).
+    pub(crate) fn computer_live(&self, id: &str) -> bool {
+        self.read().is_ok_and(|file| {
+            file.computer_tokens
+                .iter()
+                .any(|t| t.info.name == id && t.info.expires_ms.is_none())
+        })
+    }
+
     /// Whether the computer `id`'s credential is kept as ended.
     pub(crate) fn computer_removed(&self, id: &str) -> bool {
         self.read().is_ok_and(|file| {
@@ -1071,6 +1080,25 @@ mod tests {
         let s = t.redeem_as(&code, "").unwrap().unwrap();
         assert_eq!(s.expires_ms, soon, "not past the session that made it");
         assert_eq!(s.name, "web › device");
+    }
+
+    #[test]
+    fn a_computer_is_live_until_its_credential_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = Tokens::in_store(dir.path());
+        let code = t.computer_code(Duration::from_secs(60)).unwrap();
+        let joined = t.redeem_computer_named(&code).unwrap().unwrap();
+        assert!(t.computer_live(&joined.id));
+        assert!(
+            !t.computer_live("c000000000000"),
+            "an unknown computer is not live"
+        );
+        assert!(t.revoke_computer(&joined.id).unwrap());
+        assert!(
+            !t.computer_live(&joined.id),
+            "a removed computer is refused"
+        );
+        assert!(t.computer_removed(&joined.id));
     }
 
     #[test]

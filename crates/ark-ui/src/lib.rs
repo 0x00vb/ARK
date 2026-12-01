@@ -41,6 +41,7 @@ mod files;
 mod frame;
 pub mod host;
 mod hub_scope;
+mod member_scope;
 mod native_push;
 mod notify;
 #[cfg(feature = "desktop-updater")]
@@ -514,22 +515,33 @@ impl ArkUi {
         let opened = tauri::async_runtime::block_on(async move {
             let (host, assets) = self.open().await?;
             opened(host.clone())?;
-            // A window whose runtime joined another dials it (ADR 0138). The dial runs with a
-            // server's accept loop, which hands each of its streams to this runtime checked
-            // against its saved tokens; the loopback address that loop also listens on takes
-            // only those tokens too.
+            // A window whose runtime joins another dials it (ADR 0138), also when it joins
+            // after the window opened (a sign-in, ADR 0147). The dial runs with a server's
+            // accept loop, which hands each of its streams to this runtime checked against its
+            // saved tokens; the loopback address that loop also listens on takes only those
+            // tokens too.
             let store = host.store_root();
-            if dial::membership(&store).is_some_and(|m| !m.removed) {
-                serve::serve(
-                    host.clone(),
-                    assets.clone(),
-                    "127.0.0.1:0",
-                    Access::Tokens(access::Tokens::in_store(&store)),
-                    None,
-                    None,
-                )
-                .await?;
-            }
+            tauri::async_runtime::spawn(dial::once_joined(
+                store.clone(),
+                std::time::Duration::from_secs(2),
+                {
+                    let (host, assets) = (host.clone(), assets.clone());
+                    move || async move {
+                        if let Err(e) = serve::serve(
+                            host,
+                            assets,
+                            "127.0.0.1:0",
+                            Access::Tokens(access::Tokens::in_store(&store)),
+                            None,
+                            None,
+                        )
+                        .await
+                        {
+                            tracing::error!("this window cannot dial the runtime it joined: {e:#}");
+                        }
+                    }
+                },
+            ));
             Ok::<_, anyhow::Error>((host, assets))
         });
         match opened {

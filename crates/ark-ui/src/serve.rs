@@ -306,6 +306,11 @@ struct RequestContext {
     provider_authorization: Option<Arc<ark_model::authorization::ClaudeAuthorization>>,
     provider_listener_id: Option<String>,
     limits: Arc<Limits>,
+    /// Where a computer's dial hands the streams the computer opens: with the computer's id.
+    members: tokio::sync::mpsc::Sender<(String, tokio::io::DuplexStream)>,
+    /// Set on a connection that is a stream a computer opened in its dial: the computer's id.
+    /// It is served as a member of this runtime and nothing else (`member_request`).
+    member: Option<String>,
 }
 
 struct ProviderAuthorizationGuard {
@@ -403,6 +408,7 @@ async fn serve_with(
     let entry = Arc::new(entry);
     let account_pairing = Arc::new(account_pairing);
     let route_id = Arc::new(route_id);
+    let account_hub = account_pairing.is_some().then(|| host.account_hub_guard());
     let provider_authorization = account_pairing
         .is_some()
         .then(|| Arc::new(ark_model::authorization::global_claude_authorization()));
@@ -418,6 +424,7 @@ async fn serve_with(
         streams: Arc::new(tokio::sync::Semaphore::new(STREAMS)),
         refusals: Arc::new(tokio::sync::Semaphore::new(REFUSALS)),
     });
+    let (members_tx, mut members) = tokio::sync::mpsc::channel(16);
     let request_context = RequestContext {
         limits: limits.clone(),
         host: host.clone(),
@@ -430,18 +437,31 @@ async fn serve_with(
         route_id,
         provider_authorization: provider_authorization.clone(),
         provider_listener_id: provider_listener_id.clone(),
+        members: members_tx,
+        member: None,
     };
     let webhook_listener = host.register_webhook_listener(port, webhook_origin.as_deref())?;
     // Streams of the runtime this one joined arrive as connections (ADR 0138).
     let (dialed_tx, mut dialed) = tokio::sync::mpsc::channel::<tokio::io::DuplexStream>(16);
     let member = match (check.as_ref(), surface) {
-        (Check::Tokens(tokens), ListenerSurface::Full) => tokens.path().parent().map(|store| {
-            tokio::spawn(crate::dial::member(
-                store.to_path_buf(),
-                dialed_tx,
-                host.dial_state.clone(),
-            ))
-        }),
+        (Check::Tokens(tokens), ListenerSurface::Full) => {
+            match (tokens.path().parent(), host.dial_secrets()) {
+                (Some(store), Ok(secrets)) => Some(tokio::spawn(crate::dial::member(
+                    store.to_path_buf(),
+                    secrets,
+                    dialed_tx,
+                    host.dial_state.clone(),
+                    host.clone(),
+                ))),
+                (_, Err(e)) => {
+                    tracing::error!(
+                        "this computer does not dial: its secrets cannot be read: {e:#}"
+                    );
+                    None
+                }
+                _ => None,
+            }
+        }
         _ => None,
     };
     let task = tokio::spawn(async move {
@@ -454,6 +474,7 @@ async fn serve_with(
             }
         }
         let _member = Member(member);
+        let _account_hub = account_hub;
         let _webhook_listener = webhook_listener;
         let _provider_authorization_guard = provider_authorization
             .as_ref()
@@ -496,6 +517,17 @@ async fn serve_with(
                         continue;
                     };
                     let request_context = request_context.clone();
+                    connections.spawn(async move {
+                        let _ = handle(sock, request_context, permit).await;
+                    });
+                }
+                Some((computer, sock)) = members.recv() => {
+                    // A stream a joined computer opened in its dial: served as that member.
+                    let Ok(permit) = Arc::clone(&limits.open).try_acquire_owned() else {
+                        continue;
+                    };
+                    let mut request_context = request_context.clone();
+                    request_context.member = Some(computer);
                     connections.spawn(async move {
                         let _ = handle(sock, request_context, permit).await;
                     });
@@ -922,6 +954,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
         provider_authorization,
         provider_listener_id,
         limits,
+        members,
+        member,
     } = context;
     let check = check.as_ref();
     let entry = entry.as_ref();
@@ -982,6 +1016,14 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
         working: Some(working),
         streams: Arc::clone(&limits.streams),
     };
+    // A stream a joined computer opened in its dial is a member's, whatever it sends: the
+    // owner routes below are never reached by it.
+    if let Some(computer) = member {
+        let Check::Tokens(tokens) = check else {
+            return respond(&mut sock, "404 Not Found", "text/plain", b"not found").await;
+        };
+        return member_request(sock, req, &host, tokens, &computer, places).await;
+    }
     let token_authed = match check {
         Check::OneTime(token) => {
             let host_ok = matches!(
@@ -1189,7 +1231,10 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             let (Check::Tokens(tokens), Some(computers)) = (check, host.computers_handle()) else {
                 return respond(&mut sock, "404 Not Found", "text/plain", b"not found").await;
             };
-            if req.header("ark-dial") != Some(crate::dial::VERSION) {
+            if !matches!(
+                req.header("ark-dial"),
+                Some(crate::dial::VERSION | crate::dial::PROTOCOL)
+            ) {
                 return respond(
                     &mut sock,
                     "426 Upgrade Required",
@@ -1229,7 +1274,20 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 .await?;
             let ws = crate::dial::server(sock).await;
             places.release();
-            let carried = computers.carry(&id, ws).await;
+            // What the computer opens in its dial is handed to this listener, tagged with its id.
+            let (opened, mut from_computer) = tokio::sync::mpsc::channel(8);
+            let forward = {
+                let (members, id) = (members.clone(), id.clone());
+                tokio::spawn(async move {
+                    while let Some(stream) = from_computer.recv().await {
+                        if members.send((id.clone(), stream)).await.is_err() {
+                            break;
+                        }
+                    }
+                })
+            };
+            let carried = computers.carry(&id, ws, opened).await;
+            forward.abort();
             if let Err(e) = carried {
                 tracing::info!("dial of {id}: {e:#}");
             }
@@ -3000,6 +3058,95 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             None => respond(&mut sock, "404 Not Found", "text/plain", b"not found").await,
         },
         _ => respond(&mut sock, "405 Method Not Allowed", "text/plain", b"").await,
+    }
+}
+
+/// A stream a joined computer opened inside its dial (ADR 0147): bound to that computer's id
+/// by the dial, never to a token it sends. Only `/rpc` under member scope and `/events`;
+/// every other route is closed to it by construction. It ends when the computer is removed.
+async fn member_request<S: AsyncRead + AsyncWrite + Unpin>(
+    mut sock: S,
+    req: Request,
+    host: &Arc<Host>,
+    tokens: &Tokens,
+    computer: &str,
+    mut places: Places,
+) -> anyhow::Result<()> {
+    if !tokens.computer_live(computer) {
+        return respond(
+            &mut sock,
+            "401 Unauthorized",
+            "application/json",
+            br#"{"error":"removed"}"#,
+        )
+        .await;
+    }
+    match (req.method.as_str(), req.path.as_str()) {
+        ("POST", "/rpc") => {
+            let v: Value = serde_json::from_slice(&req.body).unwrap_or(Value::Null);
+            let method = v["method"].as_str().unwrap_or("").to_string();
+            let params = v.get("params").cloned().unwrap_or(json!({}));
+            let out = match crate::member_scope::allowed(&method, &params) {
+                Err(words) => json!({ "ok": false, "error": words }),
+                Ok(()) => match Box::pin(host.member_call(computer, &method, params)).await {
+                    Ok(r) => json!({ "ok": true, "result": r }),
+                    Err(e) => json!({ "ok": false, "error": format!("{e:#}") }),
+                },
+            };
+            respond(
+                &mut sock,
+                "200 OK",
+                "application/json",
+                out.to_string().as_bytes(),
+            )
+            .await
+        }
+        ("GET", "/events") => {
+            if !places.stream() {
+                places.waiting();
+                return busy(&mut sock).await;
+            }
+            let mut rx = host.subscribe();
+            sock.write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\n\r\n: ready\n\n",
+            )
+            .await?;
+            let (mut peer, mut output) = tokio::io::split(sock);
+            let mut unexpected = [0u8; 1];
+            let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
+            let mut checked = std::time::Instant::now();
+            loop {
+                tokio::select! {
+                    closed = peer.read(&mut unexpected) => { closed?; return Ok(()); }
+                    ev = rx.recv() => {
+                        if checked.elapsed() >= std::time::Duration::from_secs(1) {
+                            checked = std::time::Instant::now();
+                            if !tokens.computer_live(computer) {
+                                return Ok(());
+                            }
+                        }
+                        match ev {
+                            Ok(v) => {
+                                if let Some(v) = crate::member_scope::heard(&v) {
+                                    output.write_all(format!("data: {v}\n\n").as_bytes()).await?
+                                }
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                                output.write_all(b"data: {\"kind\":\"resync\"}\n\n").await?
+                            }
+                            Err(_) => return Ok(()),
+                        }
+                    }
+                    _ = ping.tick() => {
+                        if !tokens.computer_live(computer) {
+                            return Ok(());
+                        }
+                        output.write_all(b": ping\n\n").await?
+                    }
+                }
+            }
+        }
+        _ => respond(&mut sock, "404 Not Found", "text/plain", b"not found").await,
     }
 }
 

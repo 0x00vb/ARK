@@ -886,3 +886,26 @@ test("an agent whose chat is on another computer opens there", () => fixture(asy
   agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: true, session: "held-1" }],
   held: { "held-1": { runtime: "laptop", project: "remote-p" } },
 }));
+
+test("words a team computer gave are text only and short: no markup, no control characters, capped (ADR 0147)", () => fixture(async (page) => {
+  const evil = '<img src=x onerror="window.pwned=1">' + "x".repeat(200);
+  const row = page.locator('#agents .agent-item[data-kind="row"]').filter({ hasText: "<img" });
+  await row.waitFor();
+  assert.equal(await page.locator("#agents img").count(), 0, "markup from the team is text");
+  assert.equal(await page.evaluate(() => window.pwned), undefined);
+  const name = await row.locator(".agent-name").textContent();
+  const sub = await row.locator(".agent-sub").textContent();
+  assert.ok([...name].length <= 60 && name.endsWith("…"), name);
+  assert.ok([...sub].length <= 120 && sub.endsWith("…"), sub);
+  assert.ok(!/[\u0000-\u001f‮]/.test(name + sub));
+  // Its own agents keep their full words.
+  const subs = await page.locator('#agents .agent-item[data-kind="row"] .agent-sub').allTextContents();
+  assert.ok(subs.some((t) => t.startsWith("Latest with ") && !t.endsWith("…")), subs.join("|"));
+}, {
+  agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: evilName(), title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now - 100 * HOUR, preview: `line\nbreak‮${"y".repeat(300)}`, program: false, place: "ARK Cloud", online: true, mirror: true, session: "held-2" }],
+  held: { "held-2": { runtime: "cloud", project: "cloud-p" } },
+}));
+
+function evilName() {
+  return '<img src=x onerror="window.pwned=1">' + "x".repeat(200);
+}

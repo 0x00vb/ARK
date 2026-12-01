@@ -9,6 +9,7 @@ import { registry } from "./ext.js";
 import { personName } from "./greeting.js";
 import { SETTINGS } from "./settings.js";
 import { label as keyLabel } from "./keys.js";
+import { cap } from "./text.js";
 
 export const ARK = "ark";
 const HIDDEN_PROJECTS = "ark-hidden-projects";
@@ -343,23 +344,27 @@ export class Sidebar {
   paint(item, entry, kind) {
     const button = item.firstElementChild;
     const mark = this.mark(entry);
-    const sub = entry.twin ? entry.project_name : kind === "row" ? entry.preview : null;
-    const signature = JSON.stringify([kind, entry.label, sub, mark, entry.ark ? this.nav.arkFaceKey?.() ?? "" : entry.group ? entry.members.map((m) => m.look) : entry.look]);
+    // Words another computer or the team gave (ADR 0147) are text only and short.
+    const given = Boolean(entry.place);
+    const label = given ? cap(entry.label, 60) : entry.label;
+    const sub0 = entry.twin ? entry.project_name : kind === "row" ? entry.preview : null;
+    const sub = given && sub0 ? cap(sub0, 120) : sub0;
+    const signature = JSON.stringify([kind, label, sub, mark, entry.ark ? this.nav.arkFaceKey?.() ?? "" : entry.group ? entry.members.map((m) => m.look) : entry.look]);
     item.dataset.kind = kind;
-    button.dataset.name = entry.label.toLocaleLowerCase();
+    button.dataset.name = label.toLocaleLowerCase();
     if (button.dataset.signature !== signature) {
       button.dataset.signature = signature;
       button.replaceChildren(
         h("span.agent-face-box", this.face(entry, FACE[kind]),
           mark ? h("span.agent-mark", { "data-mark": mark }, mark === "asking" ? icon("alert") : null) : null),
-        h("span.agent-text", h("span.agent-name", entry.label), sub ? h("span.agent-sub", sub) : null));
+        h("span.agent-text", h("span.agent-name", label), sub ? h("span.agent-sub", sub) : null));
     }
     // An agent whose computer is not answering (ADR 0139) is dimmed; its label says so.
     const away = Boolean(entry.place) && entry.online === false;
     item.toggleAttribute("data-away", away);
-    const words = [entry.label, entry.twin ? entry.project_name : null, mark === "asking" ? "needs you" : mark === "working" ? "working" : null, away ? `${entry.place} is not answering` : null];
+    const words = [label, entry.twin ? (given ? cap(entry.project_name, 60) : entry.project_name) : null, mark === "asking" ? "needs you" : mark === "working" ? "working" : null, away ? `${entry.place} is not answering` : null];
     button.setAttribute("aria-label", words.filter(Boolean).join(", "));
-    button.title = entry.twin ? `${entry.label}\n${entry.project_name}` : entry.label;
+    button.title = entry.twin ? `${label}\n${given ? cap(entry.project_name, 60) : entry.project_name}` : label;
     button.setAttribute("aria-disabled", String(!this.online));
   }
 

@@ -48,6 +48,13 @@ function section(el, ark) {
       return;
     }
     joinCommand = v.can_invite && v.join_command ? v.join_command : null;
+    // The signed-in account lists the computers and the team in its own place (ADR 0147).
+    el.hidden = Boolean(v.account_hub);
+    if (v.account_hub) {
+      clear(list);
+      clear(add);
+      return;
+    }
     clear(list);
     if (!v.computers.length) list.append(h("p.settings-none", "None yet."));
     for (const c of v.computers) {
@@ -228,13 +235,13 @@ function section(el, ark) {
 
   el.append(list, add, why);
   // The add row knows whether a command can be offered once the list was read.
-  drawList().then(() => drawAdd());
+  drawList().then(() => { if (!el.hidden) drawAdd(); });
   return { refresh: () => drawList(), dispose: () => { off(); offJoined(); clearTimeout(inviteEnds); } };
 }
 
 /// Offer the section when the app lets the person add computers.
 export async function registerComputers(ark) {
   const v = await ark.call("computers").catch(() => null);
-  if (!v?.can_add) return;
+  if (!v?.can_add || v.account_hub) return;
   ark.setting({ id: "computers", title: "Computers", icon: "server", builtin: true, render: (el) => section(el, ark) });
 }

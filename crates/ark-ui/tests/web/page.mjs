@@ -3423,6 +3423,13 @@ scenarios.places = async (page) => {
   await chip.click();
   const vps = page.locator(".places-pop .place-item", { hasText: "vps" });
   await vps.waitFor();
+  // Each name starts right after its icon, whether the row is the current one (a check at the
+  // end), answers, or not.
+  const starts = await page.locator(".places-pop .place-item").evaluateAll((rows) => rows.map((row) => {
+    const name = row.querySelector(":scope > span:not(.menu-sub):not(.ico)").getBoundingClientRect().left;
+    return Math.round(name - row.querySelector(":scope > .ico").getBoundingClientRect().right);
+  }));
+  assert.ok(starts.length >= 2 && starts.every((gap) => gap >= 0 && gap <= 12), starts.join());
   await shot(page, "places-menu");
   await vps.click();
   assert.equal((await chip.innerText()).trim(), "vps");

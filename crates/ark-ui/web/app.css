@@ -2314,7 +2314,8 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .place-chip[data-busy="true"] { color: var(--accent); pointer-events: none; }
 .place-chip[data-busy="true"] svg { animation: breathe 1.2s var(--ease) infinite; }
 @keyframes breathe { 50% { opacity: 0.35; } }
-.places-pop .place-item { display: flex; align-items: center; gap: 8px; }
+.places-pop .place-item { display: flex; justify-content: flex-start; align-items: center; gap: 8px; }
+.places-pop .place-item > span:not(.menu-sub):not(.ico) { flex: 1; min-width: 0; text-align: left; }
 .places-pop .place-item svg { width: 14px; height: 14px; flex: none; color: var(--text-3); }
 .places-pop .place-item .menu-sub { margin-left: auto; padding: 0; }
 .places-pop .place-item[aria-current="true"] { color: var(--accent); }

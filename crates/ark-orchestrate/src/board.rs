@@ -33,6 +33,27 @@ pub const FIRST_GOAL: &str = "Board";
 /// The owner that stands for the person.
 pub const PERSON: &str = "user";
 
+/// Whether a name stands for the person (or their conversation) on the board, so an agent with
+/// that name cannot act as an agent there.
+pub(crate) fn names_the_person(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        PERSON | "you" | "person" | "chat"
+    )
+}
+
+/// The owners an agent may give an item from its own board actions: nobody, itself, the person.
+/// Another agent gets work through a delegation or a start, which links a task to the item.
+pub(crate) fn agent_owner(agent: &str, owner: Option<&str>) -> Result<(), crate::OrchError> {
+    match owner.map(str::trim) {
+        None | Some("") => Ok(()),
+        Some(o) if o == agent || matches!(o, PERSON | "you" | "person") => Ok(()),
+        Some(o) => Err(crate::OrchError::NotAllowed(format!(
+            "an item's owner can be you or user, not `{o}`; to give work to another agent, delegate or start it"
+        ))),
+    }
+}
+
 /// Steps kept in an item's log.
 pub const LOG_KEPT: usize = 30;
 

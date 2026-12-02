@@ -1,6 +1,6 @@
 # 0023. The project's board: work items that follow their tasks
 
-Status: Accepted, amended by 0083 (a board per goal, beside the chat)
+Status: Accepted, amended by 0083 (a board per goal, beside the chat) and on 2026-12-02 (agents share the board)
 Date: 2026-10-05
 
 ## Context
@@ -34,7 +34,7 @@ kind `orch_work`) and traced as `EventKind::Work` and `WorkRemoved`.
 | Blocked | A field, not a column: a blocked item stays where it is. Blocked and owned by `user` is "Needs you"; so is an item whose task waits for the person's answer (the window reads that from the pending approvals) |
 | Who keeps it current | Code. `TaskSpec::item` (the chat's `agents.delegate {item}`, the window's "Give to…", `/board give`) links a task: the item moves to In progress with that agent as owner. The last open task finishing moves it to Done with the answer in its log; a failure blocks it with the error; a cancel puts it back in To do; a retry clears the block |
 | Two agents, one item | Refused: an item with an open task of one agent cannot be given to another, nor its owner changed, until that task ends |
-| What the model does | Plans: `board.add` (several items in one call), `board.update`, `board.list`, offered to the person's conversation only (`Orchestrator::board_tools`, beside `chat_tools`). A worker gets no board tools; its brief carries its item (title, note, its last 3 steps) |
+| What the model does | Plans: `board.add` (several items in one call), `board.update`, `board.list`, offered to the person's conversation (`Orchestrator::board_tools`, beside `chat_tools`) and, since the 2026-12-02 amendment, to agents within their own items. A worker's brief carries its item (title, note, its last 3 steps) |
 | What reaches the model | `board.list`'s description is the board in one line (`Board: 2 to do, 1 in progress, 4 done.`); the items come only when the model reads them, bounded (40 open, the 5 latest done) |
 | Front-ends | `/board` and `Control::{AddWork, ChangeWork, RemoveWork, GiveWork}` in `ark-interact`; the window's methods `board`, `board_add`, `board_change`, `board_remove`, `board_give` build the same controls. The window shows a Board tab beside Chat in every app that runs agents (`board.js`) |
 
@@ -58,3 +58,28 @@ kind `orch_work`) and traced as `EventKind::Work` and `WorkRemoved`.
   restart.
 - `crates/ark-interact/tests/interaction.rs`, `board_command_shows_and_changes_the_board`.
 - `crates/ark-ui/tests/page.rs` (WebKit), `the_board_is_worked_by_the_person_and_the_agents`.
+
+## Amendment 2026-12-02: agents share the board
+
+The owner asked that agents share a board, or at least its tasks. Before this, only the
+person's conversation had the board actions; in the agent-first window most chats are with
+named agents, so they could not read the board, note progress or add a follow-up.
+
+| Question | Decision |
+|---|---|
+| Who gets them | An agent's turns (its chat, delegated, started and scheduled work) are offered `board.list`, `board.add` and `board.update` as far as its `tools` allow (`board.*`; the default `*` includes them). Not in an automation's steps. They sit in its capability index, loaded on demand like its other actions |
+| What it may change | An item it owns or nobody owns. Changing one nobody owns makes it the owner. It may set the owner only to itself, `user`, or nobody. Another agent gets work through a delegation or a start, which links a task |
+| Two agents, one item | The ownership check runs in the same store transaction as the change, so two agents never both take an item |
+| A running task | An agent does not change the state of an item a task works on: the task moves it. Its note and what blocks it can change |
+| Names | An agent named `user`, `you`, `person` or `chat` is not offered the board: those names stand for the person and their conversation on it |
+| A refused add | Owners are checked before a new goal's board is made, so a refused add leaves nothing behind |
+| Who changed it | The agent's name, in the item's log and the `work` event (`by`) |
+| What it adds | Items owned by itself, `user` or nobody, on a goal's board (a new goal makes a board) |
+
+Code still moves an item with its
+task; the board actions are for what code cannot know (progress notes, what blocks it, the next
+piece of work).
+
+Check: `crates/ark-orchestrate/tests/board.rs`,
+`agents_share_the_board_and_change_only_their_own_items` and
+`an_agent_on_the_board_keeps_to_its_place`.

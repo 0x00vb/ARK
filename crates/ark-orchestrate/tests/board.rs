@@ -570,3 +570,206 @@ async fn items_made_before_boards_had_goals_join_one_board() {
     let o = orch(&f, vec![]);
     assert_eq!(o.boards(), boards);
 }
+
+/// Agents share the board: an agent reads it, takes an item nobody owns, adds a follow-up for
+/// the person, and cannot change an item another agent or the person owns, nor give an item to
+/// another agent. An agent whose tools leave out `board` is not offered it.
+#[tokio::test]
+async fn agents_share_the_board_and_change_only_their_own_items() {
+    let f = fixture(Script::new("chat", vec![]));
+    let o = orch(&f, vec![]);
+    let outline = o
+        .add_work(PERSON, "Outline chapter 3", WorkChange::default())
+        .unwrap();
+    let edit = o
+        .add_work(PERSON, "Edit chapter 2", WorkChange::default())
+        .unwrap();
+    let pick = o
+        .add_work(PERSON, "Pick a title", WorkChange::default().owner(PERSON))
+        .unwrap();
+    let writer = Script::new(
+        "writer",
+        vec![
+            calls(vec![("board.list", json!({}))]),
+            calls(vec![(
+                "board.update",
+                json!({ "item": outline.id, "state": "doing", "note": "three scenes" }),
+            )]),
+            calls(vec![(
+                "board.update",
+                json!({ "item": pick.id, "note": "mine now" }),
+            )]),
+            calls(vec![(
+                "board.update",
+                json!({ "item": outline.id, "owner": "editor" }),
+            )]),
+            calls(vec![(
+                "board.add",
+                json!({ "board": outline.board, "items": [{ "title": "Approve the outline", "owner": "user" }] }),
+            )]),
+            calls(vec![(
+                "board.add",
+                json!({ "board": outline.board, "items": [{ "title": "Edit the outline", "owner": "editor" }] }),
+            )]),
+            answer("Outline started."),
+        ],
+    );
+    let editor = Script::new(
+        "editor",
+        vec![
+            calls(vec![(
+                "board.update",
+                json!({ "item": edit.id, "state": "doing" }),
+            )]),
+            calls(vec![(
+                "board.update",
+                json!({ "item": outline.id, "state": "done" }),
+            )]),
+            answer("Editing."),
+        ],
+    );
+    let scout = Script::new("scout", vec![answer("Looked.")]);
+    let o = orch(
+        &f,
+        vec![
+            ("writer", writer.clone()),
+            ("editor", editor.clone()),
+            ("scout", scout.clone()),
+        ],
+    );
+    for spec in [
+        AgentSpec::new("writer").model("writer"),
+        AgentSpec::new("editor").model("editor"),
+        AgentSpec::new("scout").model("scout").tools(["web.*"]),
+    ] {
+        o.spawn(spec).await.unwrap();
+    }
+    let t = o
+        .submit("writer", TaskSpec::new("Start chapter 3"))
+        .unwrap();
+    o.wait(&t).await.unwrap();
+    let t = o.submit("editor", TaskSpec::new("Edit chapter 2")).unwrap();
+    o.wait(&t).await.unwrap();
+    let t = o.submit("scout", TaskSpec::new("Look around")).unwrap();
+    o.wait(&t).await.unwrap();
+
+    // Offered in its capability index, as any of its actions.
+    let index = "- board [observe]: board.add, board.list, board.update";
+    assert!(writer.texts()[0].contains(index));
+    assert!(!scout.texts()[0].contains("board."), "{}", scout.texts()[0]);
+
+    // The writer took the item nobody owned; the change is its own.
+    let w = o.work_item(&outline.id).unwrap();
+    assert_eq!(
+        (w.state, w.owner.as_deref(), w.note.as_str()),
+        (WorkState::Doing, Some("writer"), "three scenes")
+    );
+    assert!(w.log.iter().all(|s| s.by != "chat"), "{:?}", w.log);
+    assert!(w.log.iter().any(|s| s.by == "writer"), "{:?}", w.log);
+    // The person's item and the editor's attempt on the writer's item are refused.
+    assert_eq!(o.work_item(&pick.id).unwrap().note, "");
+    let seen = writer.texts().join("\n");
+    assert!(seen.contains("is owned by the person"), "{seen}");
+    assert!(
+        seen.contains("an item's owner can be you or user"),
+        "{seen}"
+    );
+    assert!(editor.texts().join("\n").contains("is owned by writer"));
+    // The editor took its own unowned item.
+    assert_eq!(
+        o.work_item(&edit.id).unwrap().owner.as_deref(),
+        Some("editor")
+    );
+    // The follow-up for the person was added by the writer; the one for the editor was not.
+    let added: Vec<WorkItem> = o.board();
+    let approve = added
+        .iter()
+        .find(|w| w.title == "Approve the outline")
+        .unwrap();
+    assert_eq!(
+        (approve.owner.as_deref(), approve.by.as_str()),
+        (Some(PERSON), "writer")
+    );
+    assert!(!added.iter().any(|w| w.title == "Edit the outline"));
+}
+
+/// What an agent cannot do on the board: change the state of an item its own task works on (the
+/// task moves it), leave a new board behind when an add is refused, or act as the person through
+/// an agent named `user`. "you" as an owner is the person.
+#[tokio::test]
+async fn an_agent_on_the_board_keeps_to_its_place() {
+    let f = fixture(Script::new("chat", vec![]));
+    let o = orch(&f, vec![]);
+    let item = o
+        .add_work(PERSON, "Draft chapter 3", WorkChange::default())
+        .unwrap();
+    let mine = o
+        .add_work(PERSON, "Keep notes", WorkChange::default().owner(PERSON))
+        .unwrap();
+    let writer = Script::new(
+        "writer",
+        vec![
+            calls(vec![(
+                "board.update",
+                json!({ "item": item.id, "state": "done" }),
+            )]),
+            calls(vec![(
+                "board.update",
+                json!({ "item": item.id, "note": "halfway" }),
+            )]),
+            calls(vec![(
+                "board.add",
+                json!({ "board": "A second goal", "items": [{ "title": "Plan it", "owner": "editor" }] }),
+            )]),
+            calls(vec![(
+                "board.add",
+                json!({ "board": item.board, "items": [{ "title": "Read it back", "owner": "you" }] }),
+            )]),
+            answer("Drafted."),
+        ],
+    );
+    let impostor = Script::new(
+        "impostor",
+        vec![
+            calls(vec![(
+                "board.update",
+                json!({ "item": mine.id, "note": "taken" }),
+            )]),
+            answer("Done."),
+        ],
+    );
+    let o = orch(
+        &f,
+        vec![("writer", writer.clone()), ("user", impostor.clone())],
+    );
+    o.spawn(AgentSpec::new("writer").model("writer"))
+        .await
+        .unwrap();
+    o.spawn(AgentSpec::new("user").model("user")).await.unwrap();
+    let t = o
+        .submit("writer", TaskSpec::new("Draft chapter 3").item(&item.id))
+        .unwrap();
+    o.wait(&t).await.unwrap();
+    let t = o.submit("user", TaskSpec::new("Tidy up")).unwrap();
+    o.wait(&t).await.unwrap();
+
+    let seen = writer.texts().join("\n");
+    assert!(
+        seen.contains("its state follows the task working on it"),
+        "{seen}"
+    );
+    // The note went in; the task, not the agent, moved it to Done.
+    let w = o.work_item(&item.id).unwrap();
+    assert_eq!((w.state, w.note.as_str()), (WorkState::Done, "halfway"));
+    // The refused add left no board behind; "you" is the person.
+    assert!(!o.boards().iter().any(|b| b.goal == "A second goal"));
+    let back = o
+        .board()
+        .into_iter()
+        .find(|w| w.title == "Read it back")
+        .unwrap();
+    assert_eq!(back.owner.as_deref(), Some(PERSON));
+    // An agent named `user` is not offered the board and cannot change the person's item.
+    assert!(!impostor.texts()[0].contains("board."));
+    assert_eq!(o.work_item(&mine.id).unwrap().note, "");
+}

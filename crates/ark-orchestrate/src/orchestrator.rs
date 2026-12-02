@@ -474,7 +474,10 @@ impl Orchestrator {
     /// `board.update` (see [`crate::board`]). Add them beside [`chat_tools`](Self::chat_tools).
     pub fn board_tools(&self) -> ark_sdk::TurnTools {
         ark_sdk::TurnTools {
-            adapter: Arc::new(tools::BoardTools { orch: self.clone() }),
+            adapter: Arc::new(tools::BoardTools {
+                orch: Arc::downgrade(&self.inner),
+                writer: tools::BoardWriter::Chat,
+            }),
             distiller: Some(tools::board_distiller()),
         }
     }
@@ -1312,6 +1315,15 @@ impl Orchestrator {
         change: WorkChange,
     ) -> Result<WorkItem, OrchError> {
         self.inner.change_work(by, id, change)
+    }
+
+    pub(crate) fn change_work_as_agent(
+        &self,
+        agent: &str,
+        id: &str,
+        change: WorkChange,
+    ) -> Result<WorkItem, OrchError> {
+        self.inner.change_work_as_agent(agent, id, change)
     }
 
     /// Remove an item. Tasks run for it stay as they are.
@@ -3982,6 +3994,19 @@ impl Inner {
                 comes_back: threads::continues_chat(&task) && !agent.on_program(),
             }));
         }
+        // The project's board, as far as its `tools` allow; never in an automation's steps.
+        let mut board = Registry::new();
+        if task.run.is_none() && !crate::board::names_the_person(owner) {
+            board.register(Arc::new(tools::BoardTools {
+                orch: self.me.clone(),
+                writer: tools::BoardWriter::Agent(owner.to_string()),
+            }));
+        }
+        let board = board.filtered(|a| spec.tools.iter().any(|p| action_matches(p, a)));
+        let board_offered = !board.adapters().is_empty();
+        for a in board.adapters() {
+            registry.register(a.clone());
+        }
         if let Some(run_id) = &task.run {
             let run = match self.engine.store.transact_records::<_, OrchError>(
                 self.project.id.as_str(),
@@ -4032,6 +4057,9 @@ impl Inner {
         };
         let mut per_agent_actions: Vec<String> = Vec::new();
         let mut per_agent_distillers = Vec::new();
+        if board_offered {
+            per_agent_distillers.push(tools::board_distiller());
+        }
         // What it can ask to turn on mid-task (the Computer), as far as its `tools` allow.
         let mut turn_on: Vec<Arc<dyn ark_runtime::AcquisitionProvider>> = Vec::new();
         for p in &self.per_agent {

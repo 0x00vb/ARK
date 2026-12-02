@@ -1453,10 +1453,33 @@ impl Adapter for ChatTools {
     }
 }
 
-/// The project's boards for the person's conversation: read them, add items, change them. Its
-/// changes are the chat's (`by: chat`).
+/// The project's boards: read them, add items, change them. The person's conversation changes
+/// any item (`by: chat`); an agent changes only items it owns or nobody owns (`by: <agent>`).
 pub(crate) struct BoardTools {
-    pub orch: Orchestrator,
+    pub orch: Weak<Inner>,
+    pub writer: BoardWriter,
+}
+
+pub(crate) enum BoardWriter {
+    Chat,
+    Agent(String),
+}
+
+impl BoardTools {
+    fn orch(&self) -> Option<Orchestrator> {
+        Some(Orchestrator {
+            inner: self.orch.upgrade()?,
+        })
+    }
+}
+
+impl BoardWriter {
+    fn by(&self) -> &str {
+        match self {
+            BoardWriter::Chat => CHAT,
+            BoardWriter::Agent(name) => name,
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -1466,20 +1489,34 @@ impl Adapter for BoardTools {
     }
 
     fn actions(&self) -> Vec<ActionDescriptor> {
-        vec![
-            ActionDescriptor::new(
+        // An agent's descriptions are short and fixed: a live summary would change its cached
+        // prompt at every board move, and common words would load them for unrelated work.
+        let list = match self.writer {
+            BoardWriter::Chat => ActionDescriptor::new(
                 BOARD_LIST,
                 format!(
                     "read the project's boards, one per goal: the work planned, in progress and done, kept across chats and sessions. Read them before planning or continuing project work. {}",
-                    board::summary(&self.orch.boards(), &self.orch.board())
+                    self.orch()
+                        .map(|o| board::summary(&o.boards(), &o.board()))
+                        .unwrap_or_default()
                 ),
                 RiskTier::Observe,
             )
-            .volatile()
-            .with_input_schema(json!({ "type": "object", "properties": {} })),
+            .volatile(),
+            BoardWriter::Agent(_) => ActionDescriptor::new(
+                BOARD_LIST,
+                "read the project's boards: each goal's items, their state and owner",
+                RiskTier::Observe,
+            ),
+        };
+        vec![
+            list.with_input_schema(json!({ "type": "object", "properties": {} })),
             ActionDescriptor::new(
                 BOARD_ADD,
-                "add items to the board of one goal: pieces of work worth tracking (a deliverable, a step that takes a task), not every small action. A new goal makes a new board, which the person sees beside the chat. Hand an item to an agent with agents.delegate and its item id",
+                match self.writer {
+                    BoardWriter::Chat => "add items to the board of one goal: pieces of work worth tracking (a deliverable, a step that takes a task), not every small action. A new goal makes a new board, which the person sees beside the chat. Hand an item to an agent with agents.delegate and its item id",
+                    BoardWriter::Agent(_) => "add items to a goal's board; a new goal starts a board",
+                },
                 RiskTier::Observe,
             )
             .with_input_schema(json!({
@@ -1495,7 +1532,10 @@ impl Adapter for BoardTools {
                             "properties": {
                                 "title": { "type": "string", "description": "short, what is done when it is done" },
                                 "note": { "type": "string" },
-                                "owner": { "type": "string", "description": "an agent, or user for the person" }
+                                "owner": { "type": "string", "description": match self.writer {
+                                    BoardWriter::Chat => "an agent, or user for the person",
+                                    BoardWriter::Agent(_) => "yourself, or user for the person",
+                                } }
                             }
                         }
                     }
@@ -1503,7 +1543,10 @@ impl Adapter for BoardTools {
             })),
             ActionDescriptor::new(
                 BOARD_UPDATE,
-                "change a board item: its state, what blocks it (with owner user when only the person can unblock it; empty clears it), owner, note or title",
+                match self.writer {
+                    BoardWriter::Chat => "change a board item: its state, what blocks it (with owner user when only the person can unblock it; empty clears it), owner, note or title",
+                    BoardWriter::Agent(_) => "change a board item you own or nobody owns (then it is yours): state, blocked (owner user when only the person can unblock it), note, title. Owner: yourself, user, or empty to let it go",
+                },
                 RiskTier::Observe,
             )
             .with_input_schema(json!({
@@ -1533,10 +1576,13 @@ impl Adapter for BoardTools {
                 .map(|x| x.trim().to_string())
         };
         let bad = |e: crate::OrchError| AdapterError::bad_input(action, e.to_string());
+        let Some(orch) = self.orch() else {
+            return Err(AdapterError::bad_input(action, "the project is closing"));
+        };
         match action {
             BOARD_LIST => {
-                let all = self.orch.board();
-                let boards = self.orch.boards();
+                let all = orch.board();
+                let boards = orch.boards();
                 let mut room = BOARD_LISTED;
                 let listed: Vec<Value> = boards
                     .iter()
@@ -1576,6 +1622,18 @@ impl Adapter for BoardTools {
                 if items.is_empty() {
                     return Err(AdapterError::bad_input(action, "name at least one item"));
                 }
+                // Every item is checked before a board or item is made, so a refusal leaves nothing.
+                if items
+                    .iter()
+                    .any(|it| opt(it, "title").unwrap_or_default().is_empty())
+                {
+                    return Err(AdapterError::bad_input(action, "every item needs a title"));
+                }
+                if let BoardWriter::Agent(me) = &self.writer {
+                    for it in &items {
+                        crate::board::agent_owner(me, opt(it, "owner").as_deref()).map_err(bad)?;
+                    }
+                }
                 let named = opt(&input, "board").unwrap_or_default();
                 if named.is_empty() {
                     return Err(AdapterError::bad_input(
@@ -1583,7 +1641,7 @@ impl Adapter for BoardTools {
                         "name the goal this work is for in `board`: an existing board's goal or id, or a new goal",
                     ));
                 }
-                let board = match self.orch.boards().into_iter().find(|b| b.id == named) {
+                let board = match orch.boards().into_iter().find(|b| b.id == named) {
                     Some(b) => b,
                     // An id that names no board is a mistake, not a goal.
                     None if is_board_id(&named) => {
@@ -1591,13 +1649,12 @@ impl Adapter for BoardTools {
                             action,
                             format!(
                                 "no board `{named}`; {}",
-                                board::summary(&self.orch.boards(), &self.orch.board())
+                                board::summary(&orch.boards(), &orch.board())
                             ),
                         ))
                     }
-                    None => self
-                        .orch
-                        .add_board(CHAT, &named, chat_of(ctx))
+                    None => orch
+                        .add_board(self.writer.by(), &named, chat_of(ctx))
                         .map_err(bad)?,
                 };
                 let mut added = Vec::new();
@@ -1610,7 +1667,9 @@ impl Adapter for BoardTools {
                         ..Default::default()
                     };
                     added.push(item_json(
-                        &self.orch.add_work(CHAT, &title, change).map_err(bad)?,
+                        &orch
+                            .add_work(self.writer.by(), &title, change)
+                            .map_err(bad)?,
                     ));
                 }
                 Ok(ActionOutput::json(
@@ -1634,7 +1693,11 @@ impl Adapter for BoardTools {
                     before: None,
                     board: None,
                 };
-                let w = self.orch.change_work(CHAT, &id, change).map_err(bad)?;
+                let w = match &self.writer {
+                    BoardWriter::Chat => orch.change_work(CHAT, &id, change),
+                    BoardWriter::Agent(me) => orch.change_work_as_agent(me, &id, change),
+                }
+                .map_err(bad)?;
                 Ok(ActionOutput::json(json!({ "updated": item_json(&w) })))
             }
             other => Err(AdapterError::UnknownAction(other.to_string())),

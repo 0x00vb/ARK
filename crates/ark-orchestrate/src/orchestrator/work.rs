@@ -455,7 +455,29 @@ impl Inner {
         &self,
         by: &str,
         id: &str,
+        change: WorkChange,
+    ) -> Result<WorkItem, OrchError> {
+        self.change_work_by(by, id, change, false)
+    }
+
+    /// `change_work` by agent `by` from its own board actions: only an item it owns or nobody
+    /// owns (which becomes its own), and only to itself or the person. Checked in the same
+    /// transaction as the change, so two agents never both take one item.
+    pub(crate) fn change_work_as_agent(
+        &self,
+        by: &str,
+        id: &str,
+        change: WorkChange,
+    ) -> Result<WorkItem, OrchError> {
+        self.change_work_by(by, id, change, true)
+    }
+
+    fn change_work_by(
+        &self,
+        by: &str,
+        id: &str,
         mut change: WorkChange,
+        agent: bool,
     ) -> Result<WorkItem, OrchError> {
         self.with_work(|data, tx| {
             let mut item = data
@@ -463,7 +485,25 @@ impl Inner {
                 .get(id)
                 .cloned()
                 .ok_or_else(|| OrchError::NotAllowed(format!("no board item `{id}`")))?;
-            if by == PERSON && change.state.is_some_and(|state| state != item.state) {
+            if agent {
+                if crate::board::names_the_person(by) {
+                    return Err(OrchError::NotAllowed(format!(
+                        "an agent named `{by}` cannot change the board: that name stands for the person"
+                    )));
+                }
+                match item.owner.as_deref() {
+                    Some(owner) if owner != by => {
+                        let whose = if owner == PERSON { "the person" } else { owner };
+                        return Err(OrchError::NotAllowed(format!(
+                            "`{id}` is owned by {whose}; change only items you own or nobody owns"
+                        )));
+                    }
+                    None if change.owner.is_none() => change.owner = Some(by.to_string()),
+                    _ => {}
+                }
+                crate::board::agent_owner(by, change.owner.as_deref())?;
+            }
+            if (by == PERSON || agent) && change.state.is_some_and(|state| state != item.state) {
                 let active_task = item.tasks.iter().any(|id| {
                     data.tasks
                         .get(id)
@@ -494,9 +534,11 @@ impl Inner {
                     }
                 }
                 if active_task || active_run || active_general {
-                    return Err(OrchError::NotAllowed(
-                        "wait for this execution to finish before changing its status".into(),
-                    ));
+                    return Err(OrchError::NotAllowed(if agent {
+                        "its state follows the task working on it; change its note or what blocks it instead".into()
+                    } else {
+                        "wait for this execution to finish before changing its status".into()
+                    }));
                 }
             }
             let to = change

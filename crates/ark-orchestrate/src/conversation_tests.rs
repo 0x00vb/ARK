@@ -3016,7 +3016,11 @@ async fn automation_existing_agent_reuses_task_executor_in_private_scope() {
     );
     assert_ne!(task.execution_scope.as_deref(), Some(agent.scope.as_str()));
     assert_eq!(o.agents().len(), 1);
-    assert_eq!(provider.calls.lock().unwrap().len(), 1);
+    let calls = provider.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    // An automation's step is not offered the project's board.
+    assert!(!calls[0].system.contains("board."), "{}", calls[0].system);
+    assert!(!calls[0].tools.iter().any(|t| t.name.starts_with("board.")));
 }
 
 #[tokio::test(flavor = "multi_thread")]

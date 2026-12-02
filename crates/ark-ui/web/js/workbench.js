@@ -5,7 +5,8 @@
 //   terminal  the project's shell (`term_*`); the agent may fill the prompt, never press Enter
 //   browser   a page in a frame, with an address bar
 //   files     the project's folder; a file opens in a tab of its own (file.js)
-//   processes what agents started, with output and Stop (processes.js), when the app offers it
+//   processes what agents started, with output and Stop (processes.js), when the app offers it;
+//             not in the side pane menu: it opens when an agent starts one, or from the palette
 
 import { h, icon, clear } from "./dom.js";
 import { KIND_ICON } from "./file.js";
@@ -745,7 +746,7 @@ export function registerBuiltins(ark) {
     }
     try { await ark.call("procs"); } catch { return; }
     added = true;
-    ark.panel({ id: "processes", title: "Processes", icon: "play", presents: ["processes"], nav: true, builtin: true, wide: true, fill: true, render: (el, params, scoped) => processes(el, params, scoped || ark) });
+    ark.panel({ id: "processes", title: "Processes", icon: "play", presents: ["processes"], builtin: true, wide: true, fill: true, render: (el, params, scoped) => processes(el, params, scoped || ark) });
     watchProcesses(ark);
   };
   add();

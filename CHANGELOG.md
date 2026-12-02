@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The side pane menu (layers button) lists Tasks, which opens the project's board, in apps that
+  run agents. Processes is no longer in it: it opens when an agent starts a process, and from the
+  palette.
+
 ## [0.59.0] - 2026-11-30
 
 A computer gives the runtime it joins a hub token, which opens only what a hub does (ADR 0138 amendment). A joined computer shows the team in its own window over its dial (ADR 0147).

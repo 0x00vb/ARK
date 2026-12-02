@@ -4,7 +4,8 @@
 //
 //   panel    "board" in the side pane: one board, and one item of it with its owner, note and
 //            the work done on it. It opens when the chat of this window makes a board, when the
-//            agent presents one (`present {view: "board", locator}`), or from the project's list
+//            agent presents one (`present {view: "board", locator}`), from Tasks in the side pane
+//            menu, or from the project's list
 //   section  "boards" in the current project in the sidebar: its boards, when it has any
 //
 // At rest a card is a status circle, a title and its owner. Two marks only: "Needs you" (an agent
@@ -179,7 +180,7 @@ export function registerBoard(ark) {
     store.items = first.items || [];
     store.tasks = first.tasks || {};
     store.agents = first.agents || [];
-    ark.panel({ id: "board", title: "Board", icon: "board", builtin: true, presents: ["board"], wide: true, fill: true, closesWithProject: true, render: (el, params) => boardView(el, params) });
+    ark.panel({ id: "board", title: "Tasks", nav: true, icon: "board", builtin: true, presents: ["board"], wide: true, fill: true, closesWithProject: true, render: (el, params) => boardView(el, params) });
     // With no project list in the sidebar, search (⇧⌘F) is where a person finds a board again.
     // Board calls reach the shown folder only, so other folders list none.
     ark.searchSource({

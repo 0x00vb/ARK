@@ -1137,6 +1137,14 @@ async function board(page) {
   await page.locator(".pane-tab-close").first().click();
   await (await boardResults(page)).filter({ hasText: "Chapter 3, first draft" }).click();
   await bd.locator(".bd-card", { hasText: "Pick a title" }).waitFor();
+  // Closed again, Tasks in the side pane menu opens it; Processes is not in that menu.
+  await page.locator(".pane-tab-close").first().click();
+  await page.locator(".pane-view.bd").waitFor({ state: "detached" });
+  await page.locator("#open-menu").click();
+  const opens = (await page.locator(".popover .open-item").allInnerTexts()).map((t) => t.split("\n")[0].trim());
+  assert.ok(opens.includes("Tasks") && !opens.includes("Processes"), opens.join());
+  await page.locator('.popover .open-item[data-panel="board"]').click();
+  await bd.locator(".bd-card", { hasText: "Pick a title" }).waitFor();
   await bd.locator(".bd-menu").click();
   await page.locator(".popover .menu-item", { hasText: "Delete the board and its 4 items" }).click();
   await page.waitForFunction(async () => (await window.ark.call("board")).boards.length === 0);
@@ -3317,6 +3325,12 @@ async function processes(page) {
   await page.locator('.proc-row[data-state="stopped"]').waitFor();
   const list = await page.evaluate(() => window.ark.call("procs"));
   assert.equal(list[0].state, "stopped");
+
+  // Processes opens by itself; the side pane menu does not list it.
+  await page.locator("#open-menu").click();
+  const opens = (await page.locator(".popover .open-item").allInnerTexts()).map((t) => t.split("\n")[0].trim());
+  assert.ok(opens.length && !opens.includes("Processes"), opens.join());
+  await page.keyboard.press("Escape");
 }
 scenarios.processes = processes;
 

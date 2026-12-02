@@ -1,8 +1,19 @@
+# Core 0.61.0: a work root for hosted runtimes, no runtime credentials in children (2026-12-02)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.61.0 (2026-12-02), over v0.60.1. Released from worktree `ark-cloud-folders` (branch `cloud-folders`, off origin/main) |
+| Why | The owner on ARK Cloud: agents had no folder, so the Terminal and Files did not work, and a shell could read the runtime's model key and secrets key. Plan and evidence: `../board/evidence/cloud-folders-provider-20261202/` |
+| Change | ADR 0148. `ArkUi::work_root(dir)`, `Engine::set_work_root`: top-level projects get `<dir>/<clean name>` (id suffix on a collision or a non-empty folder), `workspace` and `agent_folder` refuse outside it, the Terminal opens in the default folder, orphans work in `<dir>/.unowned/<id>`, uploads keep a reserved folder. `ark_os::process::std_command` and `command` remove `ARK_SECRETS_KEY`, `ARK_ACCOUNT_*` and endpoint key variables; the Terminal, ark-proc, ark-tools subprocess and MCP, model CLIs, ssh use them |
+| Tests | `crates/ark-runtime/tests/work_root.rs`, `crates/ark-ui/tests/work_root.rs`, a child-env test per spawn site; each failed without its change (mutation checked), see the plan's evidence |
+| Gates | qa (haiku): plan fail (7 findings) then revised; implementation fail (4 majors, 7 should-fix), all fixed; recheck pass. Dogfood on a real `--serve --tokens` server with a slot's variables: `../board/evidence/cloud-folders-provider-20261202/dogfood/README.md` |
+| Consumers | Desktop 0.27.0 sets `work_root(<store>/projects)` with `--tokens` and pins this tag; the Cloud slot image follows |
+
 # Core 0.60.1 patch: computer menu names line up (2026-12-02)
 
 | Item | State |
 |---|---|
-| Latest tag | v0.60.1 (2026-12-02), over v0.60.0. Released from worktree `ark-places-menu` (branch `places-menu`, off origin/main) |
+| Previous tag | v0.60.1 (2026-12-02), over v0.60.0. Released from worktree `ark-places-menu` (branch `places-menu`, off origin/main) |
 | Why | The owner's screenshot of Desktop's Details pane: in the Computer menu, "This Mac" sat in the middle, "macbook" at the right edge. `.menu-item` uses `justify-content: space-between`, which `.places-pop .place-item` never overrode |
 | Change | `.places-pop .place-item` starts at the left; the name (not the icon, not "Not answering") takes the free space |
 | Tests | page `places` scenario: each name starts within 12 px of its icon (63 and 170 px on v0.60.0) |

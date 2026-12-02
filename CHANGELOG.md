@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.61.0] - 2026-12-02
+
 ### Added
 
 - A work root for runtimes reached from a browser (ADR 0148): `ArkUi::work_root(dir)` and

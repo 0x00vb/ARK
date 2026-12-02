@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+### Added
+
+- A work root for runtimes reached from a browser (ADR 0148): `ArkUi::work_root(dir)` and
+  `Engine::set_work_root(dir)`. Each top-level project gets `<dir>/<its name>` at start and when it
+  is made; `workspace` and `agent_folder` refuse a folder outside it (symlinks and `..` resolved)
+  with "Choose a folder inside <dir>."; the project Terminal opens in the default folder instead of
+  asking for one. New: `Engine::{work_root, ensure_workspace, reserve_folder}`,
+  `Interaction::reload_project`. A project whose stored folder is outside the root silently moves
+  to its default folder at its next use; its agents then see an empty folder and the old files stay
+  where they were. A folder with files in it is never given to a new project, and the root itself is
+  not a project folder.
+- `ark_os::process::{scrub_runtime_credentials, without_runtime_credentials,
+  runtime_credential_vars, hold_credential, endpoint_key_var}`.
+
+### Changed
+
+- Every program ARK starts through `ark_os::process::{command, std_command}` (model CLIs, MCP
+  servers, ssh, the browser, tools), a Terminal, a program started in one and a command run through
+  ark-proc no longer inherit `ARK_SECRETS_KEY`, `ARK_ACCOUNT_*` or a model
+  endpoint's key variable (`<NAME>_API_KEY` for `ARK_ENDPOINTS` and registered endpoints). Other
+  variables are unchanged.
+
 ## [0.60.1] - 2026-12-02
 
 ### Fixed

@@ -4,6 +4,8 @@
 //! - it starts in its own process group, so [`Tree`] can stop it and its children together
 //!   (a Job Object on Windows, a process group on Unix);
 //! - on Windows no console window opens for it, even from a windowed app;
+//! - it never inherits the runtime's own credentials ([`scrub_runtime_credentials`]); a caller that
+//!   wants one in the child sets it with `.env` afterwards;
 //! - on Windows an npm `.cmd` launcher runs its target directly. Through `cmd.exe` a command
 //!   line is cut at 8191 characters and re-quoted by `cmd`'s rules; a system prompt passed as
 //!   an argument would break.
@@ -21,8 +23,101 @@ pub fn std_command(program: &Path) -> std::process::Command {
     let (exe, first) = launcher(program);
     let mut c = std::process::Command::new(exe);
     c.args(first);
+    scrub_runtime_credentials(&mut c);
     sys::own_group(&mut c);
     c
+}
+
+/// Names of variables that hold the runtime's own credentials, beyond the fixed ones: the key
+/// variable of each model endpoint an app registered ([`hold_credential`]).
+static HELD: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(Vec::new());
+
+/// The variable an endpoint named `name` reads its key from: `ROUTER_API_KEY` for `router`.
+pub fn endpoint_key_var(name: &str) -> String {
+    format!("{}_API_KEY", name.to_uppercase().replace('-', "_"))
+}
+
+/// Record `var` as one the runtime holds as its own credential (a registered endpoint's key
+/// variable), so [`scrub_runtime_credentials`] removes it from child processes. Endpoints named
+/// in `ARK_ENDPOINTS` are found there, so they need no call.
+pub fn hold_credential(var: impl Into<String>) {
+    let var = var.into();
+    let mut held = HELD.write().unwrap();
+    if !held.contains(&var) {
+        held.push(var);
+    }
+}
+
+/// The exact names the runtime holds as credentials: `ARK_SECRETS_KEY`, the key variable of
+/// each endpoint in `ARK_ENDPOINTS`, and each one registered with [`hold_credential`]. A
+/// variable `ARK_ACCOUNT_*` is one too ([`runtime_credential_vars`]).
+fn exact_credentials() -> Vec<String> {
+    let mut names = vec!["ARK_SECRETS_KEY".to_string()];
+    if let Some(spec) = std::env::var_os("ARK_ENDPOINTS") {
+        for entry in spec.to_string_lossy().split(',') {
+            if let Some((name, _)) = entry.split_once('=') {
+                if !name.trim().is_empty() {
+                    names.push(endpoint_key_var(name.trim()));
+                }
+            }
+        }
+    }
+    names.extend(HELD.read().unwrap().iter().cloned());
+    names
+}
+
+fn same_name(a: &std::ffi::OsStr, b: &str) -> bool {
+    let a = a.to_string_lossy();
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+fn is_account_var(name: &std::ffi::OsStr) -> bool {
+    const PREFIX: &str = "ARK_ACCOUNT_";
+    let name = name.to_string_lossy();
+    name.get(..PREFIX.len()).is_some_and(|head| {
+        if cfg!(windows) {
+            head.eq_ignore_ascii_case(PREFIX)
+        } else {
+            head == PREFIX
+        }
+    })
+}
+
+/// The variables of this process's environment that are the runtime's own credentials, for a
+/// child that must not see them. Only these names: a person's own `OPENAI_API_KEY` is not one
+/// unless it is an endpoint's key variable.
+pub fn runtime_credential_vars() -> Vec<OsString> {
+    let exact = exact_credentials();
+    let mut vars: Vec<OsString> = exact.iter().map(OsString::from).collect();
+    for (name, _) in std::env::vars_os() {
+        if is_account_var(&name) && !vars.contains(&name) {
+            vars.push(name);
+        }
+    }
+    vars
+}
+
+/// Remove the runtime's own credentials from the environment `command` will inherit. Call it
+/// before setting the variables the child is meant to get. Hygiene, not a sandbox: the child can
+/// still read whatever files the runtime can.
+pub fn scrub_runtime_credentials(command: &mut std::process::Command) {
+    for name in runtime_credential_vars() {
+        command.env_remove(name);
+    }
+}
+
+/// `env` without the runtime's own credentials, for an environment built as a list.
+pub fn without_runtime_credentials(
+    env: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    let exact = exact_credentials();
+    env.into_iter()
+        .filter(|(name, _)| !is_account_var(name) && !exact.iter().any(|e| same_name(name, e)))
+        .collect()
 }
 
 /// What actually runs for `program`: itself, or for an npm launcher on Windows, its target
@@ -154,7 +249,9 @@ pub fn login_path() {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let out = std::process::Command::new(shell)
+        let mut shell = std::process::Command::new(shell);
+        scrub_runtime_credentials(&mut shell);
+        let out = shell
             .args(["-ilc", "printf '%s' \"$PATH\""])
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -469,5 +566,99 @@ mod tests {
             !alive(grandchild),
             "grandchild {grandchild} outlived its tree"
         );
+    }
+
+    #[cfg(unix)]
+    fn print_env(command: &mut std::process::Command) -> String {
+        let out = command
+            .args([
+                "-c",
+                "printf '%s|%s|%s|%s|%s' \"${ARK_SECRETS_KEY-gone}\" \"${ARK_ACCOUNT_TOKEN-gone}\" \"${ROUTER_API_KEY-gone}\" \"${HELD_API_KEY-gone}\" \"${ARK_TEST_OWN-gone}\"",
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Tests that change this process's environment take this lock.
+    fn lock() -> std::sync::MutexGuard<'static, ()> {
+        ENV.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn set_credentials() {
+        std::env::set_var("ARK_SECRETS_KEY", "secret");
+        std::env::set_var("ARK_ACCOUNT_TOKEN", "token");
+        std::env::set_var(
+            "ARK_ENDPOINTS",
+            "router=http://x, my-router=http://x,other=http://y",
+        );
+        std::env::set_var("ROUTER_API_KEY", "key");
+        std::env::set_var("HELD_API_KEY", "held");
+        std::env::set_var("ARK_TEST_OWN", "mine");
+        hold_credential("HELD_API_KEY");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_child_never_sees_the_runtimes_credentials() {
+        let _env = lock();
+        set_credentials();
+        let mut plain = std::process::Command::new("/bin/sh");
+        assert_eq!(print_env(&mut plain), "secret|token|key|held|mine");
+        let mut scrubbed = std::process::Command::new("/bin/sh");
+        scrub_runtime_credentials(&mut scrubbed);
+        assert_eq!(print_env(&mut scrubbed), "gone|gone|gone|gone|mine");
+    }
+
+    #[test]
+    fn a_list_loses_only_the_runtimes_credentials() {
+        let _env = lock();
+        set_credentials();
+        let env: Vec<(OsString, OsString)> = [
+            "ARK_SECRETS_KEY",
+            "ARK_ACCOUNT_SESSION",
+            "MY_ROUTER_API_KEY",
+            "OTHER_API_KEY",
+            "HELD_API_KEY",
+            "OPENAI_API_KEY",
+            "PATH",
+        ]
+        .into_iter()
+        .map(|k| (k.into(), "v".into()))
+        .collect();
+        let kept: Vec<String> = without_runtime_credentials(env)
+            .into_iter()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(kept, ["OPENAI_API_KEY", "PATH"]);
+    }
+
+    #[test]
+    fn an_endpoints_key_variable_follows_its_name() {
+        assert_eq!(endpoint_key_var("my-router"), "MY_ROUTER_API_KEY");
+        assert_eq!(endpoint_key_var("ark"), "ARK_API_KEY");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_started_the_arc_way_never_sees_the_runtimes_credentials() {
+        let _env = lock();
+        set_credentials();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let mut std = std_command(Path::new("/bin/sh"));
+                assert_eq!(print_env(&mut std), "gone|gone|gone|gone|mine");
+                let out = command(Path::new("/bin/sh"))
+                    .args(["-c", "printf '%s' \"${ARK_SECRETS_KEY-gone}\""])
+                    .output()
+                    .await
+                    .unwrap();
+                assert_eq!(String::from_utf8_lossy(&out.stdout), "gone");
+            });
     }
 }

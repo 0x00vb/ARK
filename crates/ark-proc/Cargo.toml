@@ -8,6 +8,7 @@ description = "ARK's project processes: agents start, watch and stop long-runnin
 
 [dependencies]
 ark-core.workspace = true
+ark-os.workspace = true
 ark-tools.workspace = true
 ark-runtime.workspace = true
 serde.workspace = true

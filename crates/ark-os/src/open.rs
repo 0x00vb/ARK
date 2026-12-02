@@ -23,7 +23,9 @@ mod sys {
     };
 
     pub fn open(target: &OsStr) -> std::io::Result<()> {
-        let s = std::process::Command::new(OPENER)
+        let mut opener = std::process::Command::new(OPENER);
+        crate::process::scrub_runtime_credentials(&mut opener);
+        let s = opener
             .arg(target)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

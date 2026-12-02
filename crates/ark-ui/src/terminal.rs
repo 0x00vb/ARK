@@ -21,6 +21,14 @@ use crate::resource::{ResourceKind, ResourceRef, ResourceSubscribers};
 /// Scrollback kept per shell for a window that re-attaches (bytes).
 const HISTORY_CAP: usize = 256 * 1024;
 
+/// A shell or program that inherits this process's environment never gets the runtime's own
+/// credentials (`ark_os::process::scrub_runtime_credentials`).
+fn keep_credentials_out(cmd: &mut CommandBuilder) {
+    for name in ark_os::process::runtime_credential_vars() {
+        cmd.env_remove(name);
+    }
+}
+
 struct Shell {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
@@ -141,6 +149,7 @@ impl Terminals {
         })?;
         let mut cmd = CommandBuilder::new(ark_os::shell::interactive());
         cmd.cwd(&cwd);
+        keep_credentials_out(&mut cmd);
         cmd.env("TERM", "xterm-256color");
         let mut child = pair.slave.spawn_command(cmd)?;
         let mut reader = pair.master.try_clone_reader()?;
@@ -244,6 +253,8 @@ impl Terminals {
         cmd.cwd(&cwd);
         if clear_env {
             cmd.env_clear();
+        } else {
+            keep_credentials_out(&mut cmd);
         }
         cmd.env("TERM", "xterm-256color");
         for (name, value) in env {
@@ -467,7 +478,8 @@ impl Terminals {
 
 #[cfg(test)]
 mod tests {
-    use super::{ShellState, Terminals};
+    use super::{Program, ShellState, Terminals};
+    use std::sync::Mutex;
 
     #[test]
     fn replay_reports_a_gap_and_starts_on_a_utf8_boundary() {
@@ -489,5 +501,107 @@ mod tests {
         let state = ShellState::default();
         let error = Terminals::read_state("new", &state, "old", 0).unwrap_err();
         assert!(format!("{error}").contains("generation ended"));
+    }
+
+    #[cfg(unix)]
+    const SHOW: &str = "printf 'K=%s|%s|O=%s\\n' \"${ARK_SECRETS_KEY-gone}\" \"${ROUTER_API_KEY-gone}\" \"${ARK_TEST_OWN-gone}\"";
+
+    #[cfg(unix)]
+    static ENV: Mutex<()> = Mutex::new(());
+
+    /// Tests that change this process's environment take this lock.
+    #[cfg(unix)]
+    fn lock() -> std::sync::MutexGuard<'static, ()> {
+        ENV.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[cfg(unix)]
+    fn credentials_in_this_process() {
+        // A valid key: other tests of this crate read it from the environment.
+        std::env::set_var(
+            "ARK_SECRETS_KEY",
+            "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+        );
+        std::env::set_var("ARK_ENDPOINTS", "router=http://x");
+        std::env::set_var("ROUTER_API_KEY", "key");
+        std::env::set_var("ARK_TEST_OWN", "mine");
+    }
+
+    /// What the shell printed once it answered `SHOW`.
+    #[cfg(unix)]
+    fn shows(terminals: &Terminals, session: &str) -> String {
+        for _ in 0..200 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let history = terminals.opened(session).unwrap().history;
+            if history.contains("|O=mine") || history.contains("|O=gone") {
+                return history;
+            }
+        }
+        panic!("the shell did not answer");
+    }
+
+    #[cfg(unix)]
+    fn terminals() -> Terminals {
+        Terminals::new(Default::default())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_shell_does_not_see_the_runtimes_credentials() {
+        let _env = lock();
+        credentials_in_this_process();
+        std::env::set_var("SHELL", "/bin/sh");
+        let (terminals, feed) = (terminals(), crate::host::Feed::new());
+        let dir = tempfile::tempdir().unwrap();
+        let opened = terminals
+            .open(&feed, "p", dir.path().to_path_buf(), 100, 24)
+            .unwrap();
+        terminals
+            .write_for("p", &opened.session, &format!("{SHOW}\n"))
+            .unwrap();
+        let history = shows(&terminals, &opened.session);
+        assert!(history.contains("K=gone|gone|O=mine"), "{history}");
+        terminals.close(&opened.session);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_inherits_the_environment_does_not_see_the_runtimes_credentials() {
+        use crate::resource::{ResourceKind, ResourceLocation, ResourceRef};
+        let _env = lock();
+        credentials_in_this_process();
+        let (terminals, feed) = (terminals(), crate::host::Feed::new());
+        let dir = tempfile::tempdir().unwrap();
+        let argv = vec![
+            "/bin/sh".to_string(),
+            "-c".into(),
+            format!("{SHOW}; sleep 1"),
+        ];
+        let opened = terminals
+            .open_program(
+                &feed,
+                Program {
+                    argv: &argv,
+                    clear_env: false,
+                    env: &[],
+                    cwd: dir.path().to_path_buf(),
+                    cols: 100,
+                    rows: 24,
+                    reference: ResourceRef {
+                        location: ResourceLocation {
+                            runtime: "r".into(),
+                            project: "p".into(),
+                            session: "s".into(),
+                        },
+                        kind: ResourceKind::Terminal,
+                        id: String::new(),
+                        authority: Default::default(),
+                    },
+                },
+            )
+            .unwrap();
+        let history = shows(&terminals, &opened.session);
+        assert!(history.contains("K=gone|gone|O=mine"), "{history}");
+        terminals.close(&opened.session);
     }
 }

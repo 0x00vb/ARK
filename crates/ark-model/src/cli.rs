@@ -3672,4 +3672,23 @@ cat "$d/reply"
             "another lane of the same model does not pay the refusal again"
         );
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_model_cli_does_not_inherit_the_runtimes_credentials() {
+        let _env = crate::test_env::lock();
+        crate::test_env::credentials_in_this_process();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let out = command(Path::new("/bin/sh"))
+                    .args(["-c", crate::test_env::SHOW])
+                    .output()
+                    .await
+                    .unwrap();
+                assert_eq!(String::from_utf8_lossy(&out.stdout), "gone|gone|mine");
+            });
+    }
 }

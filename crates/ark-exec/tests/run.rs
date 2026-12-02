@@ -388,6 +388,22 @@ async fn a_run_cannot_read_outside_the_project_or_reach_the_network() {
 }
 
 #[tokio::test]
+async fn a_run_does_not_see_the_runtimes_credentials() {
+    static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _env = ENV.lock().await;
+    std::env::set_var("ARK_SECRETS_KEY", "recognizable-secret");
+    std::env::set_var("ARK_ENDPOINTS", "router=http://x");
+    std::env::set_var("ROUTER_API_KEY", "recognizable-key");
+    let s = setup(Arc::new(Sh));
+    let out = run(&s.exec, &s.project, "env").await;
+    let all = format!("{}{}", out.output["stdout"], out.output["stderr"]);
+    assert!(all.contains("PATH="), "{all}");
+    for held in ["ARK_SECRETS_KEY", "ROUTER_API_KEY", "recognizable"] {
+        assert!(!all.contains(held), "{held} reached the run: {all}");
+    }
+}
+
+#[tokio::test]
 async fn a_run_past_its_timeout_is_stopped() {
     let s = setup(Arc::new(Sh));
     let blobs = NoBlobs;

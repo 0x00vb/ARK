@@ -497,4 +497,40 @@ mod tests {
         let r = json!({ "content": [ { "type": "text", "text": "a" }, { "type": "text", "text": "b" } ] });
         assert_eq!(collect_text(&r), "a\nb");
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_mcp_server_does_not_inherit_the_runtimes_credentials() {
+        let _env = crate::test_env::lock();
+        crate::test_env::credentials_in_this_process();
+        let dir = tempfile::tempdir().unwrap();
+        let seen = dir.path().join("env");
+        let script = format!("{} > '{}'", crate::test_env::SHOW, seen.display());
+        // Not an MCP server: it exits after writing what it saw, so the handshake fails.
+        let _ = McpClient::connect_within(
+            "sh",
+            &["-c".to_string(), script],
+            &HashMap::new(),
+            Duration::from_millis(500),
+        );
+        assert_eq!(std::fs::read_to_string(&seen).unwrap(), "gone|gone|mine");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_variable_the_server_is_given_by_name_still_arrives() {
+        let _env = crate::test_env::lock();
+        crate::test_env::credentials_in_this_process();
+        let dir = tempfile::tempdir().unwrap();
+        let seen = dir.path().join("env");
+        let script = format!("{} > '{}'", crate::test_env::SHOW, seen.display());
+        let env = HashMap::from([("T_HELD_API_KEY".to_string(), "given".to_string())]);
+        let _ = McpClient::connect_within(
+            "sh",
+            &["-c".to_string(), script],
+            &env,
+            Duration::from_millis(500),
+        );
+        assert_eq!(std::fs::read_to_string(&seen).unwrap(), "gone|given|mine");
+    }
 }

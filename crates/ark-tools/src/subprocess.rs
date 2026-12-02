@@ -486,3 +486,41 @@ mod rt_tests {
         assert_eq!(r.code, 0);
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::test_env::{credentials_in_this_process, lock, SHOW};
+
+    #[test]
+    fn an_inheriting_spec_does_not_pass_the_runtimes_credentials() {
+        let _env = lock();
+        credentials_in_this_process();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let mut spec = Spec::new("/bin/sh");
+                spec.args = vec!["-c".into(), SHOW.into()];
+                let run = run_spec(&spec).await.unwrap();
+                assert_eq!(run.stdout, "gone|gone|mine");
+            });
+    }
+
+    #[test]
+    fn a_plain_run_does_not_pass_the_runtimes_credentials() {
+        let _env = lock();
+        credentials_in_this_process();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let run = run("sh", &["-c".to_string(), SHOW.to_string()])
+                    .await
+                    .unwrap();
+                assert_eq!(run.stdout, "gone|gone|mine");
+            });
+    }
+}

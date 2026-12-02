@@ -62,7 +62,7 @@ impl Endpoint {
 
     /// Where its key is read from when none is given: `ROUTER_API_KEY` for `router`.
     pub fn key_var(&self) -> String {
-        format!("{}_API_KEY", self.name.to_uppercase().replace('-', "_"))
+        ark_os::process::endpoint_key_var(&self.name)
     }
 
     /// The key to send: the given one, else the saved or environment one.
@@ -112,6 +112,8 @@ fn check(e: &Endpoint) -> Result<()> {
 /// not http(s).
 pub fn register(endpoint: Endpoint) -> Result<()> {
     check(&endpoint)?;
+    // Its key is the runtime's own: no process the runtime starts may inherit it.
+    ark_os::process::hold_credential(endpoint.key_var());
     let mut all = REGISTERED.write().unwrap();
     all.retain(|e| e.name != endpoint.name);
     all.push(endpoint);
@@ -291,5 +293,17 @@ mod tests {
             Endpoint::new("r", "http://x").key("k").api_key().as_deref(),
             Some("k")
         );
+    }
+
+    #[test]
+    fn a_registered_endpoints_key_is_kept_from_child_processes() {
+        register(Endpoint::new("t-held", "http://x/v1")).unwrap();
+        let env = vec![
+            ("T_HELD_API_KEY".into(), "k".into()),
+            ("UNRELATED".into(), "v".into()),
+        ];
+        let kept = ark_os::process::without_runtime_credentials(env);
+        assert_eq!(kept, vec![("UNRELATED".into(), "v".into())]);
+        unregister("t-held");
     }
 }

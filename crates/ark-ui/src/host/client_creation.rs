@@ -51,7 +51,14 @@ impl Host {
                 let mut project = Project::new(name, "");
                 project.id = id.clone();
                 match self.engine.store.put_project(&project) {
-                    Ok(()) => self.emit(json!({ "kind": "summary", "summary": self.summary() })),
+                    Ok(()) => {
+                        if self.engine.work_root().is_some() {
+                            self.engine
+                                .ensure_workspace(&id)
+                                .map_err(|e| ClientMutationError::Store(anyhow::Error::new(e)))?;
+                        }
+                        self.emit(json!({ "kind": "summary", "summary": self.summary() }))
+                    }
                     Err(ark_store::StoreError::ProjectNameConflict) => {
                         return Ok(("refused", "A project with that name already exists", None))
                     }

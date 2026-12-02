@@ -68,6 +68,8 @@ impl Shell {
                 std::env::vars_os().collect()
             }
         };
+        // Commands run with the person's environment, never the runtime's own credentials.
+        let env = ark_os::process::without_runtime_credentials(env);
         *slot = Some(env.clone());
         env
     }
@@ -106,7 +108,9 @@ fn is_executable(p: &Path) -> bool {
 /// `$SHELL -i -l -c 'env -0'`, with no terminal and a time limit. `None` when it fails.
 async fn read_login_env(shell: &Path) -> Option<Vec<(OsString, OsString)>> {
     let script = format!("printf '\\n{MARK}\\n'; /usr/bin/env -0");
-    let out = tokio::process::Command::new(shell)
+    let mut command = tokio::process::Command::new(shell);
+    ark_os::process::scrub_runtime_credentials(command.as_std_mut());
+    let out = command
         .args(["-i", "-l", "-c", &script])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -197,5 +201,69 @@ mod tests {
         assert_eq!(program_of("cd web && npm run dev"), None);
         assert_eq!(program_of("$HOME/bin/x"), None);
         assert_eq!(program_of("   "), None);
+    }
+
+    static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Tests that change this process's environment take this lock.
+    fn lock() -> std::sync::MutexGuard<'static, ()> {
+        ENV.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn credentials_in_this_process() {
+        std::env::set_var("ARK_SECRETS_KEY", "secret");
+        std::env::set_var("ARK_ACCOUNT_TOKEN", "token");
+        std::env::set_var("ARK_ENDPOINTS", "router=http://x");
+        std::env::set_var("ROUTER_API_KEY", "key");
+        std::env::set_var("ARK_TEST_OWN", "mine");
+    }
+
+    fn names(env: &[(OsString, OsString)]) -> Vec<String> {
+        env.iter()
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn person_shell(program: &str) -> Shell {
+        Shell {
+            program: PathBuf::from(program),
+            env: RwLock::new(None),
+            fixed: false,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_login_environment_has_no_runtime_credentials() {
+        let _env = lock();
+        credentials_in_this_process();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let env = names(&person_shell("/bin/sh").env().await);
+                assert!(env.contains(&"ARK_TEST_OWN".to_string()));
+                for held in ["ARK_SECRETS_KEY", "ARK_ACCOUNT_TOKEN", "ROUTER_API_KEY"] {
+                    assert!(!env.contains(&held.to_string()), "{held} reached a command");
+                }
+            });
+    }
+
+    #[test]
+    fn the_fallback_environment_has_no_runtime_credentials() {
+        let _env = lock();
+        credentials_in_this_process();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let env = names(&person_shell("/no/such/shell").env().await);
+                assert!(env.contains(&"ARK_TEST_OWN".to_string()));
+                for held in ["ARK_SECRETS_KEY", "ARK_ACCOUNT_TOKEN", "ROUTER_API_KEY"] {
+                    assert!(!env.contains(&held.to_string()), "{held} reached a command");
+                }
+            });
     }
 }

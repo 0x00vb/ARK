@@ -34,6 +34,34 @@ pub mod ssh;
 pub mod target;
 pub mod tunnel;
 
+/// Tests that put the runtime's credentials in this process's environment take the lock, so two
+/// never change it at once.
+#[cfg(all(test, unix))]
+pub(crate) mod test_env {
+    use std::sync::{Mutex, MutexGuard};
+
+    static ENV: Mutex<()> = Mutex::new(());
+
+    /// Prints what a child sees of `ARK_SECRETS_KEY`, a held endpoint key and a variable that
+    /// is not a credential.
+    pub const SHOW: &str = "printf '%s|%s|%s' \"${ARK_SECRETS_KEY-gone}\" \"${T_HELD_API_KEY-gone}\" \"${ARK_TEST_OWN-gone}\"";
+
+    pub fn lock() -> MutexGuard<'static, ()> {
+        ENV.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn credentials_in_this_process() {
+        // A valid key: other tests may read it from the environment.
+        std::env::set_var(
+            "ARK_SECRETS_KEY",
+            "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+        );
+        std::env::set_var("T_HELD_API_KEY", "held");
+        std::env::set_var("ARK_TEST_OWN", "mine");
+        ark_os::process::hold_credential("T_HELD_API_KEY");
+    }
+}
+
 pub use config::{hosts, KnownHost};
 pub use setup::{remove, setup, Build, Facts, Plan, ServeContract, Setup, Started};
 pub use ssh::{private_dir, Session, Ssh};

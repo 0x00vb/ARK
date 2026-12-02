@@ -65,6 +65,62 @@ pub struct Engine {
     /// What the agent said when it made the calls this engine runs ([`narrating`](Engine::narrating)).
     narration: Option<String>,
     guard: Option<Arc<dyn crate::guard::CallGuard>>,
+    /// The folder every project folder must be inside ([`set_work_root`](Engine::set_work_root)).
+    /// Shared with every engine made from this one, so it holds in all of them.
+    work_root: Arc<std::sync::OnceLock<std::path::PathBuf>>,
+    /// One project is given its default folder at a time, so two of the same name never get one.
+    assigning: Arc<std::sync::Mutex<()>>,
+}
+
+/// Whether `path` is below `root` (never `root` itself) once symlinks and `..` are resolved. A
+/// path that does not exist yet counts by its nearest folder that does.
+fn inside(root: &std::path::Path, path: &std::path::Path) -> bool {
+    let mut missing = Vec::new();
+    let mut at = path;
+    loop {
+        if let Ok(found) = ark_os::dirs::canonicalize(at) {
+            let full = missing.iter().rev().fold(found, |p, part| p.join(part));
+            return full != root && full.starts_with(root);
+        }
+        match (at.file_name(), at.parent()) {
+            (Some(name), Some(parent)) => {
+                missing.push(name);
+                at = parent;
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// A default folder kept for a project that is not stored yet ([`Engine::reserve_folder`]).
+pub struct ReservedFolder<'a> {
+    dir: std::path::PathBuf,
+    _lock: std::sync::MutexGuard<'a, ()>,
+}
+
+impl ReservedFolder<'_> {
+    pub fn path(&self) -> &std::path::Path {
+        &self.dir
+    }
+}
+
+/// Whether two folders are one, by what the system says and not by how their names are spelled
+/// (a case-insensitive disk).
+fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
+    if a == b {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(a), Ok(b)) = (std::fs::metadata(a), std::fs::metadata(b)) {
+            return a.dev() == b.dev() && a.ino() == b.ino();
+        }
+    }
+    match (ark_os::dirs::canonicalize(a), ark_os::dirs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// How many pictures stay for windows to show after the model got them.
@@ -141,6 +197,8 @@ impl Engine {
             continues: Vec::new(),
             narration: None,
             guard: None,
+            work_root: Arc::default(),
+            assigning: Arc::default(),
         }
     }
 
@@ -164,6 +222,8 @@ impl Engine {
             continues: self.continues.clone(),
             narration: self.narration.clone(),
             guard: self.guard.clone(),
+            work_root: self.work_root.clone(),
+            assigning: self.assigning.clone(),
         }
     }
 
@@ -195,6 +255,8 @@ impl Engine {
             continues: self.continues.clone(),
             narration: self.narration.clone(),
             guard: self.guard.clone(),
+            work_root: self.work_root.clone(),
+            assigning: self.assigning.clone(),
         }
     }
 
@@ -594,7 +656,127 @@ impl Engine {
     pub fn create_project(&self, name: &str, target: &str) -> Result<Project, AgentError> {
         let p = Project::new(name, target);
         self.store.put_project(&p)?;
+        if self.work_root.get().is_some() {
+            self.ensure_workspace(&p.id)?;
+            return self
+                .store
+                .get_project(&p.id)?
+                .ok_or_else(|| AgentError::ProjectNotFound(p.id.to_string()));
+        }
         Ok(p)
+    }
+
+    /// From now on every project folder is inside `dir` (made if absent, stored canonical): a
+    /// runtime that serves other people keeps their work in one place (ADR 0148).
+    /// [`set_workspace`](Engine::set_workspace) refuses a folder outside it,
+    /// [`workspace_dir`](Engine::workspace_dir) refuses a stored one that is, and a top-level
+    /// project without a folder gets `<dir>/<its name>`. Set it once, before projects are used.
+    pub fn set_work_root(&self, dir: impl AsRef<std::path::Path>) -> Result<(), AgentError> {
+        std::fs::create_dir_all(dir.as_ref())?;
+        let root = ark_os::dirs::canonicalize(dir.as_ref())?;
+        match self.work_root.set(root.clone()) {
+            Ok(()) => Ok(()),
+            Err(_) if self.work_root.get() == Some(&root) => Ok(()),
+            Err(_) => Err(AgentError::NotAllowed(
+                "this runtime already has another work root".into(),
+            )),
+        }
+    }
+
+    /// The folder every project folder must be inside, when there is one.
+    pub fn work_root(&self) -> Option<&std::path::Path> {
+        self.work_root.get().map(|root| root.as_path())
+    }
+
+    fn outside_root(root: &std::path::Path) -> AgentError {
+        AgentError::NotAllowed(format!("Choose a folder inside {}.", root.display()))
+    }
+
+    /// The folder `project` works in ([`workspace_dir`](Engine::workspace_dir)). With a work
+    /// root, a top-level project without a folder, or with one outside the root, is given
+    /// `<root>/<its name>` first (`-` and the first 8 characters of its id after the name when
+    /// another project has that folder), stored canonical.
+    pub fn ensure_workspace(&self, project: &ProjectId) -> Result<std::path::PathBuf, AgentError> {
+        self.workspace_dir(project)
+    }
+
+    fn assign_default_folder(
+        &self,
+        root: &std::path::Path,
+        project: &ProjectId,
+    ) -> Result<std::path::PathBuf, AgentError> {
+        let _one = self.assigning.lock().unwrap_or_else(|e| e.into_inner());
+        let mut top = self
+            .store
+            .get_project(project)?
+            .ok_or_else(|| AgentError::ProjectNotFound(project.to_string()))?;
+        if let Some(held) = top
+            .workspace
+            .as_deref()
+            .filter(|w| inside(root, std::path::Path::new(w)))
+        {
+            return Ok(held.into());
+        }
+        let dir = self.pick_default_folder(root, &top)?;
+        top.workspace = Some(dir.to_string_lossy().into_owned());
+        self.store.put_project(&top)?;
+        Ok(dir)
+    }
+
+    /// The folder a project not stored yet would get, made empty, when there is a work root.
+    /// For code that fills the folder before it stores the project (an upload). No other project
+    /// is given a folder while the [`ReservedFolder`] lives, so keep it until the project is stored.
+    pub fn reserve_folder(
+        &self,
+        project: &Project,
+    ) -> Result<Option<ReservedFolder<'_>>, AgentError> {
+        let Some(root) = self.work_root.get() else {
+            return Ok(None);
+        };
+        let lock = self.assigning.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = self.pick_default_folder(root, project)?;
+        Ok(Some(ReservedFolder { dir, _lock: lock }))
+    }
+
+    fn pick_default_folder(
+        &self,
+        root: &std::path::Path,
+        project: &Project,
+    ) -> Result<std::path::PathBuf, AgentError> {
+        let taken: Vec<std::path::PathBuf> = self
+            .store
+            .list_projects()?
+            .into_iter()
+            .filter(|p| p.id != project.id)
+            .filter_map(|p| p.workspace)
+            .map(std::path::PathBuf::from)
+            .collect();
+        let is_taken = |dir: &std::path::Path| taken.iter().any(|t| same_folder(t, dir));
+        let base = ark_os::fs::clean_name(&project.name);
+        let id: String = project.id.as_str().chars().take(8).collect();
+        for name in [base.clone(), format!("{base}-{id}")] {
+            let candidate = root.join(name);
+            // A folder that has files is somebody's (a deleted project's, a person's): never
+            // adopted by a new project.
+            let used = match std::fs::read_dir(&candidate) {
+                Ok(mut entries) => entries.next().is_some(),
+                Err(_) => candidate.exists(),
+            };
+            if used || is_taken(&candidate) {
+                continue;
+            }
+            std::fs::create_dir_all(&candidate)?;
+            let dir = ark_os::dirs::canonicalize(&candidate)?;
+            if !inside(root, &dir) || is_taken(&dir) {
+                continue;
+            }
+            return Ok(dir);
+        }
+        Err(AgentError::NotAllowed(format!(
+            "No folder inside {} is free for `{}`.",
+            root.display(),
+            project.name
+        )))
     }
 
     /// The on-disk workspace directory for a project's tools: the project's configured
@@ -618,6 +800,19 @@ impl Engine {
                 None => break,
             }
         }
+        if let Some(root) = self.work_root.get() {
+            let held = p.as_ref().and_then(|x| x.workspace.as_deref());
+            if held.is_some_and(|w| inside(root, std::path::Path::new(w))) {
+                // Stored inside the root: used as is.
+            } else if p.as_ref().is_some_and(|x| x.parent.is_none()) {
+                if let Some(outside) = held {
+                    tracing::warn!(project = %id, folder = outside, "a project folder outside the work root was replaced");
+                }
+                return self.assign_default_folder(root, &id);
+            } else if held.is_some() {
+                return Err(Self::outside_root(root));
+            }
+        }
         // An agent's own folder that is gone (a drive away, moved) is an error, not an empty
         // folder made in its place.
         let own = p.as_ref().is_some_and(|x| x.parent.is_some());
@@ -628,8 +823,11 @@ impl Engine {
                 format!("{} is not there", dir.display()),
             )));
         }
-        let dir =
-            configured.unwrap_or_else(|| self.store.root().join("workspaces").join(id.as_str()));
+        // With a work root even a project that belongs to nothing works inside it.
+        let dir = configured.unwrap_or_else(|| match self.work_root.get() {
+            Some(root) => root.join(".unowned").join(id.as_str()),
+            None => self.store.root().join("workspaces").join(id.as_str()),
+        });
         std::fs::create_dir_all(&dir)?;
         Ok(dir)
     }
@@ -647,15 +845,21 @@ impl Engine {
                 format!("{} is not a folder", dir.display()),
             )));
         }
+        let dir = ark_os::dirs::canonicalize(dir)?;
+        if let Some(root) = self
+            .work_root
+            .get()
+            .filter(|root| dir == **root || !dir.starts_with(root))
+        {
+            return Err(Self::outside_root(root));
+        }
+        // The default folder is given under this lock too, so it never overwrites this choice.
+        let _one = self.assigning.lock().unwrap_or_else(|e| e.into_inner());
         let mut p = self
             .store
             .get_project(project)?
             .ok_or_else(|| AgentError::ProjectNotFound(project.to_string()))?;
-        p.workspace = Some(
-            ark_os::dirs::canonicalize(dir)?
-                .to_string_lossy()
-                .into_owned(),
-        );
+        p.workspace = Some(dir.to_string_lossy().into_owned());
         self.store.put_project(&p)?;
         Ok(p)
     }

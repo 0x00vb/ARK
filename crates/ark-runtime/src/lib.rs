@@ -58,7 +58,7 @@ pub use ark_store::scrub_text;
 pub use cancel::CancelToken;
 pub use context_report::ContextReport;
 pub use distill::{call_digest, distill, Distiller, DistillerSet};
-pub use engine::{Engine, Restored};
+pub use engine::{Engine, ReservedFolder, Restored};
 pub use error::{AgentError, UNUSABLE_REPLY};
 pub use harness::{
     reads_as_note, FileBefore, Harness, HarnessEvent, HarnessOutcome, DEFAULT_STEPS,

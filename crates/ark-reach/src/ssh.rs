@@ -701,4 +701,25 @@ mod tests {
             ["--", "me@vps", "'sudo' 'loginctl' 'enable-linger' 'me'"]
         );
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn ssh_does_not_inherit_the_runtimes_credentials() {
+        use std::os::unix::fs::PermissionsExt;
+        let _env = crate::test_env::lock();
+        crate::test_env::credentials_in_this_process();
+        // A stand-in for ssh that ignores its arguments and says what it inherited.
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("ssh");
+        std::fs::write(&fake, format!("#!/bin/sh\n{}\n", crate::test_env::SHOW)).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let out = Ssh::new(fake, None).command().output().await.unwrap();
+                assert_eq!(String::from_utf8_lossy(&out.stdout), "gone|gone|mine");
+            });
+    }
 }

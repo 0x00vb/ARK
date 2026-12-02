@@ -496,6 +496,7 @@ name = "ark-proc"
 version = "0.60.1"
 dependencies = [
  "ark-core",
+ "ark-os",
  "ark-runtime",
  "ark-tools",
  "async-trait",

@@ -94,6 +94,7 @@ pub struct ArkUi {
     start_hidden: bool,
     ambient_window: bool,
     pick_default_model: bool,
+    work_root: Option<std::path::PathBuf>,
     links: Vec<ark_interact::links::Link>,
     computers: Option<computers::ComputerSetup>,
     keep_computers: Vec<(String, String, String)>,
@@ -102,6 +103,20 @@ pub struct ArkUi {
     transcription: Option<Arc<dyn transcription::TranscriptionProvider>>,
     #[cfg(feature = "desktop-updater")]
     page_updates: Option<page_updates::Config>,
+}
+
+/// Give every top-level project its folder in the work root now, so the page shows it at once.
+/// A project that cannot get one is logged and left; it gets one at its first use.
+fn assign_folders(engine: &ark_sdk::prelude::ark_runtime::Engine) -> anyhow::Result<()> {
+    for project in engine.store.list_projects()? {
+        if project.parent.is_some() {
+            continue;
+        }
+        if let Err(error) = engine.ensure_workspace(&project.id) {
+            tracing::warn!(project = %project.id, %error, "no folder was given to the project");
+        }
+    }
+    Ok(())
 }
 
 impl ArkUi {
@@ -157,6 +172,7 @@ impl ArkUi {
             start_hidden: false,
             ambient_window: false,
             pick_default_model: false,
+            work_root: None,
             links: Vec::new(),
             computers: None,
             keep_computers: Vec::new(),
@@ -358,6 +374,16 @@ impl ArkUi {
         self
     }
 
+    /// Keep every project folder inside `dir` (ADR 0148). A runtime that serves people through a
+    /// browser has nobody to choose a folder: each top-level project gets `<dir>/<its name>` when
+    /// the host starts and when it is made, and a folder set by hand (`workspace`,
+    /// `agent_folder`) is refused outside `dir`, after symlinks and `..` are resolved. Default:
+    /// off, so a project may work in any folder.
+    pub fn work_root(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.work_root = Some(dir.into());
+        self
+    }
+
     /// Let a kept native window offer a compact presentation of its current page from the
     /// menu-bar item. This changes only the window frame and a `data-ambient` page attribute;
     /// the consumer remains responsible for the compact page presentation. Default: off.
@@ -370,7 +396,13 @@ impl ArkUi {
     pub async fn open(self) -> anyhow::Result<(Arc<Host>, Arc<Assets>)> {
         let title = self.app.name().to_string();
         let (approver, approvals) = ChannelApprover::channel();
-        let opened = self.app.open(&self.start, Arc::new(approver))?;
+        let mut opened = self.app.open(&self.start, Arc::new(approver))?;
+        if let Some(dir) = &self.work_root {
+            let engine = opened.interaction.ark().engine();
+            engine.set_work_root(dir)?;
+            assign_folders(engine)?;
+            opened.interaction.reload_project()?;
+        }
         // Unless the application installed its own logger.
         ark_interact::logging::init(ark_interact::logging::LogTarget::File(
             ark_interact::logging::file_in(&opened.interaction.ark().settings().store_root),

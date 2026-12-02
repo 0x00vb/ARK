@@ -561,7 +561,7 @@ struct FeedState {
 }
 
 impl Feed {
-    fn new() -> Arc<Feed> {
+    pub(crate) fn new() -> Arc<Feed> {
         let (tx, _) = broadcast::channel(8192);
         Arc::new(Feed {
             tx,
@@ -2987,10 +2987,15 @@ impl Host {
             .store
             .get_project(&ProjectId(project_id.to_string()))?
             .ok_or_else(|| anyhow::anyhow!("there is no project `{project_id}` here"))?;
-        anyhow::ensure!(
-            project.workspace.is_some(),
-            "choose a folder for this project first"
-        );
+        // Where nobody can choose a folder (a work root), the project has its own.
+        if self.engine.work_root().is_some() {
+            self.engine.ensure_workspace(&project.id)?;
+        } else {
+            anyhow::ensure!(
+                project.workspace.is_some(),
+                "choose a folder for this project first"
+            );
+        }
         let place = params["place"].as_str().unwrap_or("");
         let route = uuid::Uuid::new_v4().simple().to_string();
         let here = ark_interact::held::runtime_id(&self.engine);

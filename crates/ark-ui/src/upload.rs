@@ -144,12 +144,32 @@ pub(crate) fn finish(engine: &Engine, id: &str, name: &str) -> anyhow::Result<Va
     // Where a project without a chosen folder keeps its files (`Engine::workspace_dir`), in
     // the same store, so the move is one rename. The project is stored only once its folder is
     // there: a failed move leaves no project.
-    let target = store.join("workspaces").join(project.id.as_str());
-    std::fs::create_dir_all(store.join("workspaces"))?;
+    // On a runtime with a work root it is the project's default folder there instead. That
+    // folder is kept for this project until it is stored, so no other upload or project gets it.
+    let mut project = project;
+    let reserved = engine.reserve_folder(&project)?;
+    let target = match &reserved {
+        Some(folder) => {
+            std::fs::remove_dir(folder.path())?;
+            project.workspace = Some(folder.path().to_string_lossy().into_owned());
+            folder.path().to_path_buf()
+        }
+        None => {
+            std::fs::create_dir_all(store.join("workspaces"))?;
+            store.join("workspaces").join(project.id.as_str())
+        }
+    };
     std::fs::rename(&dir, &target)?;
-    if let Err(e) = engine.store.put_project(&project) {
-        let _ = std::fs::rename(&target, &dir);
-        return Err(ark_runtime::AgentError::from(e).into());
+    if let Err(stored) = engine.store.put_project(&project) {
+        let stored = ark_runtime::AgentError::from(stored);
+        return Err(match std::fs::rename(&target, &dir) {
+            Ok(()) => stored.into(),
+            Err(back) => anyhow::anyhow!(
+                "{stored}; the files could not be moved back from {} to {}: {back}",
+                target.display(),
+                dir.display()
+            ),
+        });
     }
     let answer = json!({ "id": project.id.as_str(), "name": project.name });
     std::fs::write(&done, answer.to_string())?;

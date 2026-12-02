@@ -666,6 +666,36 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&output.stdout), "absent");
     }
 
+    /// `Acp::run` clears the environment and copies back only `BASE_ENV` and the entry's own
+    /// names, so none of these may be a name the runtime holds as a credential.
+    #[test]
+    fn a_worker_inherits_no_name_the_runtime_holds_as_a_credential() {
+        static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _env = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("ARK_SECRETS_KEY", "secret");
+        std::env::set_var("ARK_ENDPOINTS", "router=http://x");
+        std::env::set_var("ARK_ACCOUNT_TOKEN", "token");
+        let dir = tempfile::tempdir().unwrap();
+        let mut inherited: Vec<(std::ffi::OsString, std::ffi::OsString)> = BASE_ENV
+            .iter()
+            .map(|name| ((*name).into(), "v".into()))
+            .collect();
+        for entry in entries_at(Some(dir.path())) {
+            inherited.extend(entry.env.iter().map(|name| ((*name).into(), "v".into())));
+        }
+        let count = inherited.len();
+        assert_eq!(
+            ark_os::process::without_runtime_credentials(inherited).len(),
+            count
+        );
+        // The check itself catches a credential.
+        assert!(ark_os::process::without_runtime_credentials([(
+            "ARK_SECRETS_KEY".into(),
+            "v".into()
+        )])
+        .is_empty());
+    }
+
     #[test]
     fn grok_setup_owns_its_home_and_fixed_policy() {
         let dir = tempfile::tempdir().unwrap();

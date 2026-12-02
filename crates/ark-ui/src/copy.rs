@@ -116,7 +116,9 @@ pub fn select(dir: &Path) -> anyhow::Result<Selection> {
 
 /// What git tracks and does not ignore in `dir`, or `None` when git cannot say.
 fn git_files(dir: &Path) -> Option<Vec<String>> {
-    let out = Command::new("git")
+    let mut git = Command::new("git");
+    ark_os::process::scrub_runtime_credentials(&mut git);
+    let out = git
         .arg("-C")
         .arg(dir)
         .args(["ls-files", "-co", "--exclude-standard", "-z"])

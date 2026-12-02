@@ -1395,6 +1395,16 @@ impl Interaction {
         Ok((dir, self.project.workspace.is_some()))
     }
 
+    /// Read this project's record again, after something outside this conversation changed it
+    /// (a work root gave it its folder).
+    pub fn reload_project(&mut self) -> anyhow::Result<()> {
+        if let Some(stored) = self.engine().store.get_project(&self.project.id)? {
+            self.project = stored;
+            self.project_changed();
+        }
+        Ok(())
+    }
+
     /// Work in `dir` from now on: this project's tools and its agents' read and write there.
     pub fn set_workspace(&mut self, dir: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
         self.project = self.engine().set_workspace(&self.project.id, dir)?;

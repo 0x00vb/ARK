@@ -1,3 +1,14 @@
+# Core 0.60.0: agents share the board, Tasks in the side pane menu (2026-12-02)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.60.0 (2026-12-02), over v0.59.0. Released from worktree `ark-tasks-menu` (branch `tasks-menu`, off origin/main) |
+| Change | An agent's turns (chat, delegated, started, scheduled; not automation steps) are offered `board.list`, `board.add`, `board.update` as far as its `tools` allow. It changes only items it owns or nobody owns (taking them, checked in the work transaction), gives items only to itself or the person, cannot change the state of an item a task works on, and an agent named user, you, person or chat gets no board. Short fixed descriptions for agents (no live summary). ADR 0023 amendment. The side pane menu lists Tasks (the board) and no longer Processes |
+| Tests | `tests/board.rs` `agents_share_the_board_and_change_only_their_own_items`, `an_agent_on_the_board_keeps_to_its_place`; `conversation_tests.rs` automation step has no board; page suite `board` and `processes` scenarios check the menu. Each fails without its change (mutation checked) |
+| Bench | Simulated: success unchanged, cost per success +0.1% (the board line in agents' capability index; `board` workload +6.6% from simulated cache writes, tokens unchanged, request not isolated). Baseline regenerated |
+| Gates | qa (haiku): fail (1 blocker: an agent named `user` acted as the person; 2 majors: a refused add left a board, an agent changed the state of an item its task works on), all fixed with tests; recheck pass after should-fixes (partial add, automation test, case), done |
+| Not verified | A live model using the board actions; Desktop pins v0.59.0, so the menu and the board for agents reach the app with its next pin |
+
 # Core 0.59.0: one team when signed in, plan steps H1 and H2 (2026-11-30)
 
 | Item | State |

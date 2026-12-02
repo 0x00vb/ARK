@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.60.0] - 2026-12-02
+
+### Added
+
+- Agents share the project's board: an agent's turns are offered `board.list`, `board.add` and
+  `board.update` as far as its `tools` allow. It changes only items it owns or nobody owns (taking
+  them), gives items only to itself or the person, and its changes carry its name. ADR 0023
+  amendment.
+
 ### Changed
 
 - The side pane menu (layers button) lists Tasks, which opens the project's board, in apps that

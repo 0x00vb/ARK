@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.60.1] - 2026-12-02
+
+### Fixed
+
+- The computer menu (`.places-pop`): each computer's name starts right after its icon. It sat in the
+  middle or at the right edge, depending on whether the row had a check or "Not answering".
+
 ## [0.60.0] - 2026-12-02
 
 ### Added

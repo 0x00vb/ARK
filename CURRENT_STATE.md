@@ -1,8 +1,18 @@
+# Core 0.60.1 patch: computer menu names line up (2026-12-02)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.60.1 (2026-12-02), over v0.60.0. Released from worktree `ark-places-menu` (branch `places-menu`, off origin/main) |
+| Why | The owner's screenshot of Desktop's Details pane: in the Computer menu, "This Mac" sat in the middle, "macbook" at the right edge. `.menu-item` uses `justify-content: space-between`, which `.places-pop .place-item` never overrode |
+| Change | `.places-pop .place-item` starts at the left; the name (not the icon, not "Not answering") takes the free space |
+| Tests | page `places` scenario: each name starts within 12 px of its icon (63 and 170 px on v0.60.0) |
+| Consumers | Desktop adds `places-pop` to its Details pane Computer menu and pins this tag |
+
 # Core 0.60.0: agents share the board, Tasks in the side pane menu (2026-12-02)
 
 | Item | State |
 |---|---|
-| Latest tag | v0.60.0 (2026-12-02), over v0.59.0. Released from worktree `ark-tasks-menu` (branch `tasks-menu`, off origin/main) |
+| Previous tag | v0.60.0 (2026-12-02), over v0.59.0. Released from worktree `ark-tasks-menu` (branch `tasks-menu`, off origin/main) |
 | Change | An agent's turns (chat, delegated, started, scheduled; not automation steps) are offered `board.list`, `board.add`, `board.update` as far as its `tools` allow. It changes only items it owns or nobody owns (taking them, checked in the work transaction), gives items only to itself or the person, cannot change the state of an item a task works on, and an agent named user, you, person or chat gets no board. Short fixed descriptions for agents (no live summary). ADR 0023 amendment. The side pane menu lists Tasks (the board) and no longer Processes |
 | Tests | `tests/board.rs` `agents_share_the_board_and_change_only_their_own_items`, `an_agent_on_the_board_keeps_to_its_place`; `conversation_tests.rs` automation step has no board; page suite `board` and `processes` scenarios check the menu. Each fails without its change (mutation checked) |
 | Bench | Simulated: success unchanged, cost per success +0.1% (the board line in agents' capability index; `board` workload +6.6% from simulated cache writes, tokens unchanged, request not isolated). Baseline regenerated |

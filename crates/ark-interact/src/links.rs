@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
 use crate::attention::Item;
-use crate::remote::Client;
+use crate::remote::{Client, Download};
 use ark_sdk::prelude::ApprovalDecision;
 
 /// A runtime elsewhere: what a person calls it, where it is, and the token this runtime uses
@@ -125,7 +125,8 @@ impl Drop for Links {
 pub const HUB_CALLS: &[&str] = &["hub_leave", "hub_agents", "hub_reached_done"];
 
 /// Whether `path` is one of the reads a runtime makes on a joined computer's `client/v1` for
-/// a client of its own (ADR 0139): an agent's conversations, or one chat. Nothing else.
+/// a client of its own (ADR 0139): an agent's conversations, one chat, or a result of one chat.
+/// Nothing else.
 pub fn client_read_allowed(path: &str) -> bool {
     let seg = |s: &str| {
         !s.is_empty()
@@ -135,7 +136,10 @@ pub fn client_read_allowed(path: &str) -> bool {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
     };
     if let Some(rest) = path.strip_prefix("/client/v1/chats/") {
-        return seg(rest);
+        return match rest.split_once("/results/") {
+            Some((chat, result)) => seg(chat) && seg(result),
+            None => seg(rest),
+        };
     }
     if let Some(rest) = path.strip_prefix("/client/v1/agents/") {
         let parts: Vec<&str> = rest.split('/').collect();
@@ -148,6 +152,10 @@ pub fn client_read_allowed(path: &str) -> bool {
 const IDLE: Duration = Duration::from_secs(40);
 /// How long one call to a link may take.
 const CALL: Duration = Duration::from_secs(8);
+/// How long a result file may take to come from a link.
+const RESULT_CALL: Duration = Duration::from_secs(60);
+/// The longest result file a client opens, here and through a runtime that holds it.
+pub const CLIENT_RESULT_BYTES: u64 = 50 * 1024 * 1024;
 /// How long one call on a project's copy may take (a folder read, a part over a slow link).
 const COPY: Duration = Duration::from_secs(180);
 /// First dictation may download its model before transcribing up to eight minutes of audio.
@@ -360,6 +368,26 @@ impl Links {
         let f = self.get(runtime)?;
         match tokio::time::timeout(CALL, f.client.client_read(path)).await {
             Ok(Ok(v)) => Ok(v),
+            Ok(Err(e)) => Err(anyhow::anyhow!(plain(&e, &f.link))),
+            Err(_) => anyhow::bail!("{runtime} is not answering"),
+        }
+    }
+
+    /// One result file of a joined computer's `client/v1` for a client of this runtime: only
+    /// the paths [`client_read_allowed`] lets through, at most [`CLIENT_RESULT_BYTES`] long.
+    pub async fn client_read_bytes(&self, runtime: &str, path: &str) -> anyhow::Result<Download> {
+        anyhow::ensure!(
+            client_read_allowed(path),
+            "`{path}` is not read from another computer"
+        );
+        let f = self.get(runtime)?;
+        match tokio::time::timeout(
+            RESULT_CALL,
+            f.client.client_read_bytes(path, CLIENT_RESULT_BYTES),
+        )
+        .await
+        {
+            Ok(Ok(file)) => Ok(file),
             Ok(Err(e)) => Err(anyhow::anyhow!(plain(&e, &f.link))),
             Err(_) => anyhow::bail!("{runtime} is not answering"),
         }
@@ -582,6 +610,29 @@ mod hub_reads {
         }
         let unknown = links.client_read("laptop", "/client/v1/session").await;
         assert!(unknown.unwrap_err().to_string().contains("is not read"));
+    }
+
+    #[test]
+    fn a_runtime_reads_a_result_of_one_chat_and_nothing_beside_it() {
+        for ok in [
+            "/client/v1/chats/agent:p1:scout/results/9f2c-ab",
+            "/client/v1/chats/0b6c-11ee/results/e3b0c4",
+        ] {
+            assert!(client_read_allowed(ok), "{ok}");
+        }
+        for refused in [
+            "/client/v1/chats/a/results/",
+            "/client/v1/chats//results/b",
+            "/client/v1/chats/../results/b",
+            "/client/v1/chats/a/results/..",
+            "/client/v1/chats/a/results/../../session",
+            "/client/v1/chats/a/results/b/c",
+            "/client/v1/chats/a/results/b?x=1",
+            "/client/v1/chats/a/results/b/results/c",
+            "/client/v1/chats/a/result/b",
+        ] {
+            assert!(!client_read_allowed(refused), "{refused}");
+        }
     }
 
     #[test]

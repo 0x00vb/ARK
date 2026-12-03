@@ -349,6 +349,27 @@ impl Host {
         Ok(v)
     }
 
+    /// `GET /client/v1/chats/{id}/results/{result}` for a mirrored agent's chat: the file its
+    /// computer sends.
+    pub(crate) async fn client_mirror_result(
+        &self,
+        placed: &Placed,
+        chat: &HeldChat,
+        id: &str,
+        result: &str,
+    ) -> anyhow::Result<ark_interact::remote::Download> {
+        let there = match id.starts_with("agent:") {
+            true => format!("agent:{}:{}", chat.remote_project, placed.record.name),
+            false => id.to_string(),
+        };
+        self.links
+            .client_read_bytes(
+                &chat.place,
+                &format!("/client/v1/chats/{there}/results/{result}"),
+            )
+            .await
+    }
+
     /// One operation on the computer's project through the anchor.
     pub(crate) async fn mirror_op(
         &self,

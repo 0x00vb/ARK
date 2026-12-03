@@ -23,6 +23,7 @@
 use std::sync::Arc;
 
 use ark_account::pairing::PairingAssertionVerifier;
+use ark_interact::links::CLIENT_RESULT_BYTES;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -224,7 +225,6 @@ const STREAMS: usize = 32;
 const REFUSALS: usize = 64;
 const CLIENT_BODY_BYTES: usize = 1024 * 1024;
 const CLIENT_PAIR_BODY_BYTES: usize = 16 * 1024;
-const CLIENT_RESULT_BYTES: u64 = 50 * 1024 * 1024;
 static CLIENT_RESULT_DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
 enum Check {
@@ -2282,6 +2282,44 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 .await;
             }
             let (chat, result) = client_result_path(path).expect("guarded result path");
+            if let Some((placed, held)) = host.client_mirror_chat(chat) {
+                let Ok(_download) = CLIENT_RESULT_DOWNLOADS.try_acquire() else {
+                    return client_error(
+                        &mut sock,
+                        "result_busy",
+                        "Another result is opening. Try again.",
+                        "429 Too Many Requests",
+                    )
+                    .await;
+                };
+                return match host
+                    .client_mirror_result(&placed, &held, chat, result)
+                    .await
+                {
+                    Ok(file) => {
+                        let name = safe_download_name(&file.name);
+                        let headers =
+                            format!("Content-Disposition: attachment; filename=\"{name}\"\r\n");
+                        respond_with(
+                            &mut sock,
+                            "200 OK",
+                            client_result_mime("", &name),
+                            &headers,
+                            &file.bytes,
+                        )
+                        .await
+                    }
+                    Err(error) => {
+                        client_error(
+                            &mut sock,
+                            "computer_unavailable",
+                            &error.to_string(),
+                            "503 Service Unavailable",
+                        )
+                        .await
+                    }
+                };
+            }
             let Ok(_download) = CLIENT_RESULT_DOWNLOADS.try_acquire() else {
                 return client_error(
                     &mut sock,

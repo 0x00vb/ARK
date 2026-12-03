@@ -485,6 +485,164 @@ async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
     );
 }
 
+/// S5: a file an agent on a joined computer made opens on the phone through the hub, by the id
+/// the phone has for that chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_downloads_a_result_of_a_mirrored_agent() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let hub = hub(a.path()).await;
+    let laptop = computer(b.path()).await;
+    let scout = project_call(
+        &laptop,
+        "spawn_agent",
+        json!({ "spec": { "name": "scout", "title": "Scout" } }),
+    )
+    .await;
+    let code = invite(&hub).await;
+    join(b.path(), &hub.url, &code, "macbook").await.unwrap();
+    let links = hub.host.links();
+    assert!(
+        until(30, async || links.state("macbook")
+            == Some(ark_interact::links::State::Ok))
+        .await
+    );
+    let phone = Tokens::in_store(a.path())
+        .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
+        .unwrap()
+        .token;
+    let http = reqwest::Client::new();
+    let get = |path: String| {
+        let (http, phone, url) = (http.clone(), phone.clone(), hub.url.clone());
+        async move {
+            http.get(format!("{url}{path}"))
+                .bearer_auth(&phone)
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+    let agents: Value = get("/client/v1/agents".into()).await.json().await.unwrap();
+    let project = agents["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "scout")
+        .expect("the phone lists the computer's agent")["project"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let id = format!("agent:{project}:scout");
+
+    let store = ark_store::Store::open(b.path()).unwrap();
+    let output = store.put_blob(b"agent output").unwrap();
+    let private = store.put_blob(b"private input").unwrap();
+    let produced = |blob: &ArtifactId, name: &str| {
+        Artifact::new(
+            blob.clone(),
+            ArtifactKind::Text,
+            name,
+            12,
+            Provenance::Produced {
+                invocation: ark_sdk::prelude::ark_core::InvocationId::new(),
+            },
+        )
+    };
+    let scope = ProjectId(scout["scope"].as_str().unwrap().into());
+    store
+        .put_artifact(&scope, &produced(&output, "report.txt"))
+        .unwrap();
+    store
+        .put_artifact(
+            &scope,
+            &Artifact::new(
+                private.clone(),
+                ArtifactKind::Text,
+                "input.txt",
+                13,
+                Provenance::Captured {
+                    origin: "private".into(),
+                    locator: "private-input".into(),
+                },
+            ),
+        )
+        .unwrap();
+    let hello: Value = get("/client/v1/hello".into()).await.json().await.unwrap();
+    let input = json!({ "body": "Make a report.", "attachmentIds": [] });
+    use sha2::{Digest, Sha256};
+    let sent: Value = http
+        .post(format!("{}/client/v1/mutations", hub.url))
+        .bearer_auth(&phone)
+        .json(&json!({
+            "epoch": hello["mutationEpoch"], "counter": "1", "operation": "chat.send", "target": id,
+            "inputDigest": format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap())),
+            "input": input,
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(sent["status"], "completed", "{sent}");
+    assert!(
+        until(30, async || {
+            let read: Value = get(format!("/client/v1/chats/{id}"))
+                .await
+                .json()
+                .await
+                .unwrap();
+            read["messages"]
+                .as_array()
+                .is_some_and(|m| m.iter().any(|m| m["body"] == "Answered on the laptop."))
+        })
+        .await,
+        "the turn finished on the computer"
+    );
+    let mut task = Value::Null;
+    assert!(
+        until(30, async || {
+            task = store
+                .list_records("orch_task", None)
+                .unwrap()
+                .into_iter()
+                .find(|t| t["objective"] == "Make a report.")
+                .unwrap_or(Value::Null);
+            !task.is_null()
+        })
+        .await,
+        "the task runs on the computer"
+    );
+    task["outputs"] = json!([
+        { "id": output.as_str(), "name": "report.txt", "kind": "text" },
+        { "id": private.as_str(), "name": "input.txt", "kind": "text" },
+    ]);
+    store
+        .put_record(
+            "orch_task",
+            task["id"].as_str().unwrap(),
+            task["project"].as_str().unwrap(),
+            &task,
+        )
+        .unwrap();
+
+    let file = get(format!("/client/v1/chats/{id}/results/{output}")).await;
+    assert_eq!(file.status().as_u16(), 200);
+    let disposition = file.headers()["content-disposition"]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(disposition.contains("report.txt"), "{disposition}");
+    assert_eq!(file.bytes().await.unwrap().as_ref(), b"agent output");
+    let hidden = get(format!("/client/v1/chats/{id}/results/{private}")).await;
+    assert!(
+        !hidden.status().is_success(),
+        "a captured input is not a result"
+    );
+    assert!(!hidden.text().await.unwrap().contains("private input"));
+    let unknown = get(format!("/client/v1/chats/{id}/results/nothing")).await;
+    assert!(!unknown.status().is_success());
+}
+
 /// A phone following an agent on a joined computer hears when its chat changes, as for a local
 /// agent (ADR 0139): a numbered event that names the phone's id for that chat.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

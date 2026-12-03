@@ -25,6 +25,12 @@ impl std::fmt::Display for ProtocolError {
 
 impl std::error::Error for ProtocolError {}
 
+/// A file a runtime sent: the name it gave and the bytes.
+pub struct Download {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
 /// Calls a served runtime's methods and follows its events.
 #[derive(Clone)]
 pub struct Client {
@@ -98,6 +104,39 @@ impl Client {
     pub async fn client_read(&self, path: &str) -> anyhow::Result<Value> {
         anyhow::ensure!(path.starts_with("/client/v1/"), "not a client read");
         self.client_get(path, true).await
+    }
+
+    /// A file from the runtime's `client/v1` surface as its owner, at most `max_bytes` long.
+    pub async fn client_read_bytes(&self, path: &str, max_bytes: u64) -> anyhow::Result<Download> {
+        anyhow::ensure!(path.starts_with("/client/v1/"), "not a client read");
+        let mut response = self
+            .http
+            .get(format!("{}{path}", self.base))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .map_err(|error| self.unreachable(error))?;
+        if !response.status().is_success() {
+            return Err(self.protocol_error(response).await);
+        }
+        anyhow::ensure!(
+            response.content_length().is_none_or(|n| n <= max_bytes),
+            "the file is too large"
+        );
+        let name = response
+            .headers()
+            .get(reqwest::header::CONTENT_DISPOSITION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split("filename=\"").nth(1))
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or_default()
+            .to_string();
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            bytes.extend_from_slice(&chunk);
+            anyhow::ensure!(bytes.len() as u64 <= max_bytes, "the file is too large");
+        }
+        Ok(Download { name, bytes })
     }
 
     pub async fn client_hello(&self) -> anyhow::Result<ark_protocol::Hello> {

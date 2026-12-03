@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- A phone paired with a runtime opens a result file of an agent on a computer that joined it:
+  `Links::client_read_bytes`, `ark_client::Client::client_read_bytes` and `Download`, and
+  `links::CLIENT_RESULT_BYTES` (the 50 MiB cap moved from the server).
+
 ### Changed
 
 - `places` no longer lists the team place or a computer that joined this runtime: neither takes a

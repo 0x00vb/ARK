@@ -1152,6 +1152,11 @@ async fn events_are_numbered_and_a_late_window_gets_the_running_turn() {
     let working = next(&mut rx, "working").await;
     assert_eq!(working["seq"].as_u64().unwrap(), last + 1);
     last += 1;
+    // And the computer stops being busy.
+    let busy = next(&mut rx, "busy").await;
+    assert_eq!(busy["on"], false);
+    assert_eq!(busy["seq"].as_u64().unwrap(), last + 1);
+    last += 1;
     let after = host.call("hello", json!({})).await.unwrap();
     assert!(
         after["live"].as_array().unwrap().is_empty(),

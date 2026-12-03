@@ -8,6 +8,9 @@
   `Links::client_read_bytes`, `ark_client::Client::client_read_bytes` and `Download`, and
   `links::CLIENT_RESULT_BYTES` (the 50 MiB cap moved from the server).
 
+- `Host::busy()` and the event `{"kind":"busy","on":bool}`, sent when it changes: true while a chat
+  turn or an agent's task runs on this computer, so an app can keep the computer awake.
+
 ### Changed
 
 - `places` no longer lists the team place or a computer that joined this runtime: neither takes a

@@ -263,6 +263,7 @@ front-end uses the same.
 |---|---|
 | `turn_started`, `text`, `event`, `turn_finished` | A turn, with its chat's `session`. `event` carries the `HarnessEvent` and its described `Activity`. `turn_finished` carries `summary` only for the chat windows show |
 | `working` | The chats running a turn changed (`working`, as the method answers) |
+| `busy` | `{on}`: this computer starts or stops working, a chat turn or an agent's task runs (`Host::busy`). An app keeps the computer awake while `on` |
 | `computer` | Who uses the screen changed (`user`: `{owner, who, session}` or null) |
 | `term` | A terminal's output (`session`, `data`), or `exit: true`. Not replayed to a window that rejoins a turn; `term_open` returns the scrollback |
 | `approval`, `approval_closed` | A pending approval (`request`, `line`, `title`; for a chat's question `session` and `chat`, its title; for an agent's question `project`, `{id, name}`), and its end (answered, or the turn ended) |

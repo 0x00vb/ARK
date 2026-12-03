@@ -271,6 +271,18 @@ async fn forward_attention(
         ) {
             continue;
         }
+        if matches!(
+            ev.kind,
+            EventKind::TaskCreated { .. }
+                | EventKind::TaskQueued { .. }
+                | EventKind::TaskStarted { .. }
+                | EventKind::TaskWaiting { .. }
+                | EventKind::TaskResumed { .. }
+                | EventKind::TaskRetry { .. }
+                | EventKind::TaskFinished { .. }
+        ) {
+            host.emit_busy();
+        }
         for reference in
             host.resource_subscribers
                 .aliases(ResourceKind::Project, &ev.project, "orch")
@@ -873,6 +885,8 @@ pub struct Host {
     /// The runtime this computer joined, as a place, while its dial lets this computer open
     /// streams there (ADR 0147).
     pub(crate) team_place: Mutex<Option<String>>,
+    /// What `busy` said last, so `{kind: "busy", on}` goes out only when it changes.
+    busy_on: Mutex<bool>,
     /// Event streams each joined computer holds open now.
     member_events: Arc<Mutex<HashMap<String, usize>>>,
     /// Answers to sends a joined computer made, by request, so a repeat runs nothing twice.
@@ -1399,6 +1413,7 @@ impl Host {
             dial_state: Arc::new(Mutex::new(crate::dial::DialState::None)),
             account_hubs: std::sync::atomic::AtomicUsize::new(0),
             team_place: Mutex::new(None),
+            busy_on: Mutex::new(false),
             member_events: Arc::new(Mutex::new(HashMap::new())),
             member_sent: Mutex::new(HashMap::new()),
             dial_secrets: Mutex::new(None),
@@ -1523,6 +1538,13 @@ impl Host {
 
     /// Every conversation running a turn now, the current one first.
     fn working(&self) -> Vec<Value> {
+        let mut v = self.working_here();
+        v.extend(self.held_working());
+        v
+    }
+
+    /// The conversations running a turn on this computer.
+    fn working_here(&self) -> Vec<Value> {
         let cur = self.cur();
         let mut v: Vec<Value> = cur.working().into_iter().collect();
         let bg: Vec<Arc<Conv>> = self.background.lock().unwrap().clone();
@@ -1536,8 +1558,26 @@ impl Host {
                 .filter(|c| !shown(c))
                 .filter_map(|c| c.working()),
         );
-        v.extend(self.held_working());
         v
+    }
+
+    /// Whether this computer works now: a chat runs a turn, or an agent's task runs. An app
+    /// keeps the computer awake while it does; `{kind: "busy", on}` says when it changes.
+    pub fn busy(&self) -> bool {
+        !self.working_here().is_empty()
+            || self.orchs.list().iter().any(|o| {
+                o.tasks()
+                    .iter()
+                    .any(|t| t.state == ark_interact::ark_orchestrate::TaskState::Running)
+            })
+    }
+
+    fn emit_busy(&self) {
+        let mut last = self.busy_on.lock().unwrap();
+        let on = self.busy();
+        if std::mem::replace(&mut *last, on) != on {
+            self.emit(json!({ "kind": "busy", "on": on }));
+        }
     }
 
     /// Files of a project changed without a tool call (a restore, files added): open views and
@@ -1560,6 +1600,7 @@ impl Host {
 
     fn emit_working(&self) {
         self.emit(json!({ "kind": "working", "working": self.working() }));
+        self.emit_busy();
     }
 
     /// A new live conversation (session `session`, or a new one in `project`), with its own

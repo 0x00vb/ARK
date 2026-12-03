@@ -77,6 +77,7 @@ impl Adapter for Notes {
         vec![
             ActionDescriptor::new("notes.read", "read the notes", RiskTier::Read),
             ActionDescriptor::new("notes.save", "save the notes", RiskTier::Mutate),
+            ActionDescriptor::new("notes.slow", "read the notes slowly", RiskTier::Read),
         ]
     }
     async fn run(
@@ -87,6 +88,9 @@ impl Adapter for Notes {
     ) -> ark_tools::Result<ActionOutput> {
         if action == "notes.save" {
             self.saves.fetch_add(1, Ordering::SeqCst);
+        }
+        if action == "notes.slow" {
+            tokio::time::sleep(Duration::from_millis(800)).await;
         }
         Ok(ActionOutput::json(json!({ "ok": true })))
     }
@@ -130,7 +134,7 @@ async fn open_with(
         .tool(Arc::new(Notes { saves }))
         .profile(
             AgentProfile::builder()
-                .core_actions(["notes.read", "notes.save"])
+                .core_actions(["notes.read", "notes.save", "notes.slow"])
                 .build(),
         )
         .provider(provider)
@@ -182,6 +186,51 @@ async fn asking_chat(host: &Client, agent: &str) -> String {
 
 fn orch_type(v: &Value, ty: &str) -> bool {
     v["kind"] == "orch" && v["event"]["type"] == ty
+}
+
+/// An app keeps the computer awake while it works: `busy` is on while an agent's task runs and
+/// off once it ends, and `{kind: "busy", on}` says when it changes.
+#[tokio::test]
+async fn busy_is_on_while_an_agent_task_runs_and_off_after() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open_with(
+        dir.path(),
+        Arc::new(AtomicUsize::new(0)),
+        model("notes.slow", json!({})),
+    )
+    .await;
+    let mut rx = host.subscribe();
+    host.call(
+        "spawn_agent",
+        json!({ "spec": { "name": "scribe", "tools": ["notes.*"] } }),
+    )
+    .await
+    .unwrap();
+    assert!(!host.busy(), "nothing works yet");
+
+    host.call(
+        "submit_task",
+        json!({ "agent": "scribe", "task": { "objective": "read the notes slowly" } }),
+    )
+    .await
+    .unwrap();
+    let on = wait_for(&mut rx, "busy on", |v| v["kind"] == "busy").await;
+    assert_eq!(on["on"], true);
+    assert!(host.busy(), "the task runs");
+
+    let off = wait_for(&mut rx, "busy off", |v| v["kind"] == "busy").await;
+    assert_eq!(off["on"], false);
+    assert!(!host.busy(), "the task ended");
+
+    host.call("send", json!({ "text": "read the notes slowly" }))
+        .await
+        .unwrap();
+    let on = wait_for(&mut rx, "busy on for a turn", |v| v["kind"] == "busy").await;
+    assert_eq!(on["on"], true);
+    assert!(host.busy(), "the chat's turn runs");
+    let off = wait_for(&mut rx, "busy off after a turn", |v| v["kind"] == "busy").await;
+    assert_eq!(off["on"], false);
+    assert!(!host.busy());
 }
 
 #[tokio::test]

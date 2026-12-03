@@ -370,6 +370,12 @@ impl Host {
         v["remote_id"] = q["id"].clone();
         v["session"] = json!(chat.session);
         v["place"] = json!(chat.place);
+        if v["choices"].is_array() && self.joined_places().contains(&chat.place) {
+            let mut choices: Vec<ark_interact::Choice> =
+                serde_json::from_value(v["choices"].take()).unwrap_or_default();
+            crate::hub_scope::once_or_no(&mut choices);
+            v["choices"] = json!(choices);
+        }
         if let Ok(Some(p)) = self
             .engine
             .store

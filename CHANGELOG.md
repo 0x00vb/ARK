@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `places` no longer lists the team place or a computer that joined this runtime: neither takes a
+  new chat.
+- A question from a computer that joined this runtime, or from the runtime this one joined, offers
+  only Allow once and Deny in the attention list, the page and the phone.
+
 ## [0.61.0] - 2026-12-02
 
 ### Added

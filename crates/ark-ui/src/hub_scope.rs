@@ -16,6 +16,9 @@
 
 use serde_json::Value;
 
+use ark_interact::Choice;
+use ark_sdk::prelude::ApprovalDecision;
+
 use crate::resource::{ResourceKind, ResourceOperation, ResourceOperationKind, ResourceRef};
 
 /// The `/rpc` calls a hub token may make.
@@ -107,6 +110,17 @@ pub(crate) fn allowed(method: &str, params: &Value) -> Result<(), String> {
         "chat_resource" => resource_allowed(params),
         _ => Ok(()),
     }
+}
+
+/// A question from a computer that joined this runtime, or from the runtime this one joined, is
+/// answered once or not at all (`allowed`): a lasting answer is not offered.
+pub(crate) fn once_or_no(choices: &mut Vec<Choice>) {
+    choices.retain(|c| {
+        matches!(
+            c.decision,
+            ApprovalDecision::AllowOnce | ApprovalDecision::Deny
+        )
+    });
 }
 
 pub(crate) fn resource_allowed(params: &Value) -> Result<(), String> {

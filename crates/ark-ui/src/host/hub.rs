@@ -872,6 +872,7 @@ impl Host {
                 .as_ref()
                 .is_some_and(|r| r != place && joined.contains(r))
         }));
+        self.once_or_no_from_joined(&mut items);
         for i in &mut items {
             i.title = clean(&i.title, 200);
             i.line = clean(&i.line, 300);

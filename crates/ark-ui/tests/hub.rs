@@ -1655,6 +1655,113 @@ async fn a_computer_answers_the_teams_questions_but_not_those_of_its_own_turns()
     );
 }
 
+/// A chat can start on the person's own computers, not on the team place or on a computer that
+/// joined: neither takes `chat_new`.
+fn place_names(places: &Value) -> Vec<String> {
+    places["places"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| p["name"].as_str().map(str::to_string))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_joined_computer_offers_no_place_on_its_team() {
+    let t = team().await;
+    let places = t.a.links();
+    assert!(
+        until(30, async || places.state(&t.place)
+            == Some(ark_interact::links::State::Ok))
+        .await,
+        "the team place is linked"
+    );
+    let offered = place_names(&t.a.call("places", json!({})).await.unwrap());
+    assert!(offered.is_empty(), "{offered:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn the_hub_offers_no_place_on_a_joined_computer() {
+    let t = team().await;
+    assert_eq!(
+        t.hub.host.links().state("mac-a"),
+        Some(ark_interact::links::State::Ok)
+    );
+    let offered = place_names(&t.hub.owner.call("places", json!({})).await.unwrap());
+    assert!(offered.is_empty(), "{offered:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_joined_computers_question_offers_once_or_no() {
+    use ark_sdk::prelude::ApprovalDecision::{AllowOnce, Deny};
+    let t = team().await;
+    let chat = project_call(
+        &t.b,
+        "agent_conversation_start",
+        json!({ "agent": "scout" }),
+    )
+    .await;
+    let chat = chat["conversation"].as_str().unwrap().to_string();
+    t.b.call(
+        "chat_execution_mode",
+        json!({ "session": chat, "mode": "manual", "revision": 0 }),
+    )
+    .await
+    .unwrap();
+    project_call(
+        &t.b,
+        "submit_task",
+        json!({ "agent": "scout", "task": { "objective": "file the notes", "thread": chat } }),
+    )
+    .await;
+    let decisions = |items: Vec<ark_interact::attention::Item>| {
+        items
+            .into_iter()
+            .filter(|i| i.is_question() && i.agent.as_deref() == Some("scout"))
+            .map(|i| {
+                i.choices
+                    .into_iter()
+                    .map(|c| c.decision)
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let hub_links = t.hub.host.links();
+    assert!(
+        until(30, async || !decisions(hub_links.items()).is_empty()).await,
+        "the question reaches the hub"
+    );
+    assert!(
+        decisions(hub_links.items())[0].len() > 2,
+        "the computer itself offers more than once or no"
+    );
+
+    let on_the_page = t.hub.owner.call("attention_all", json!({})).await.unwrap();
+    let items: Vec<ark_interact::attention::Item> =
+        serde_json::from_value(on_the_page["items"].clone()).unwrap();
+    for choices in decisions(items) {
+        assert_eq!(choices, vec![AllowOnce, Deny], "the hub page");
+    }
+
+    let a_links = t.a.links();
+    assert!(
+        until(30, async || !decisions(a_links.items()).is_empty()).await,
+        "the question reaches the other computer"
+    );
+    let on_a = t.a.call("attention_all", json!({})).await.unwrap();
+    let items: Vec<ark_interact::attention::Item> =
+        serde_json::from_value(on_a["items"].clone()).unwrap();
+    let seen = decisions(items);
+    assert!(!seen.is_empty());
+    for choices in seen {
+        assert_eq!(
+            choices,
+            vec![AllowOnce, Deny],
+            "the other computer's window"
+        );
+    }
+}
+
 impl Team {
     fn hub_saves(&self) -> usize {
         self.cloud.saves.load(Ordering::SeqCst)

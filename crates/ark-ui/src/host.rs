@@ -2382,6 +2382,28 @@ impl Host {
         self.computers.get().cloned()
     }
 
+    /// The computers that joined this runtime and the runtime this one joined: they take no new
+    /// chat here, and what they ask is answered once or not at all (`hub_scope`).
+    pub(crate) fn joined_places(&self) -> Vec<String> {
+        self.computers_handle()
+            .map(|c| c.dial_names())
+            .unwrap_or_default()
+            .into_iter()
+            .chain(self.team_place.lock().unwrap().clone())
+            .collect()
+    }
+
+    /// The questions of `joined_places` offer once or no.
+    pub(crate) fn once_or_no_from_joined(&self, items: &mut [ark_interact::attention::Item]) {
+        let joined = self.joined_places();
+        for item in items
+            .iter_mut()
+            .filter(|i| i.runtime.as_ref().is_some_and(|r| joined.contains(r)))
+        {
+            crate::hub_scope::once_or_no(&mut item.choices);
+        }
+    }
+
     /// The other runtimes whose items this one shows too (ADR 0043 step 4). The app sets them
     /// (`Links::set`, `ArkUi::link`): the people who reach this runtime act on those as its owner.
     pub fn links(&self) -> Arc<ark_interact::links::Links> {
@@ -4996,10 +5018,12 @@ impl Host {
                 } else {
                     "This computer"
                 };
+                let joined = self.joined_places();
                 let places: Vec<Value> = self
                     .links()
                     .shown()
                     .into_iter()
+                    .filter(|l| !joined.contains(&l.name))
                     .map(|l| json!({ "name": l.name, "state": l.state, "project_terminal": l.project_terminal }))
                     .collect();
                 Ok(
@@ -5202,8 +5226,11 @@ impl Host {
             // the computers that joined it (ADR 0140).
             "attention_all" => {
                 let links = self.links();
+                let mut items =
+                    ark_interact::attention::try_everywhere(&self.engine, &self.labels, &links)?;
+                self.once_or_no_from_joined(&mut items);
                 Ok(json!({
-                    "items": ark_interact::attention::try_everywhere(&self.engine, &self.labels, &links)?,
+                    "items": items,
                     "notes": ark_interact::attention::link_notes(&links, false),
                     "away": ark_interact::attention::away(&links),
                 }))

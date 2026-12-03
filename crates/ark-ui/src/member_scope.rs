@@ -6,15 +6,14 @@
 //! mirror of the team makes: the team listing (`hub_agents`), operations on a mirrored agent's
 //! anchor chat (`chat_resource`), following (`hello`, `attention`) and the answer to a
 //! question waiting for the person (`approve`). Everything else an owner or a hub has is
-//! refused before it runs: settings, tools, a Terminal, files, sign-ins, tokens, making or
-//! ending agents.
+//! refused before it runs: settings, tools, sign-ins, tokens, making or ending agents.
 //!
 //! | Rule | Why |
 //! |---|---|
 //! | Only the calls in [`CALLS`] | A compromised computer is not an owner of the runtime |
-//! | `chat_resource` is a person's chat turn on a project: the operations a hub may run on a computer (`hub_scope::resource_allowed`) | No Terminal, file, browser, schedule, grant, skill or agent create |
+//! | `chat_resource` is what a hub may run on a computer (`hub_scope::resource_allowed`): a person's chat turn, and an agent's Files, Terminal, Browser and results | No screen capture, schedule, grant, skill or agent create |
 //! | `approve` once or no, by a kept question's id | A lasting answer would widen a rule there |
-//! | Events: only [`hears`] | The runtime's own window is not the computer's to watch |
+//! | Events: only [`heard`], and Terminal, process and file events of what this computer opened (`Host::member_heard`) | The runtime's own window is not the computer's to watch |
 
 use serde_json::Value;
 
@@ -133,20 +132,13 @@ mod tests {
     }
 
     #[test]
-    fn a_member_cannot_reach_a_terminal_a_file_or_an_agent_through_a_resource() {
+    fn a_member_cannot_reach_a_screen_a_grant_or_an_agent_through_a_resource() {
         for (class, kind, op, input) in [
-            ("Terminal", "terminal", "terminal_open", json!({})),
-            (
-                "Terminal",
-                "terminal",
-                "terminal_write",
-                json!({ "data": "rm -rf ~\n" }),
-            ),
-            ("files", "file", "file_read", json!({ "path": "a" })),
-            ("files", "file", "file_write", json!({ "path": "a" })),
+            ("the screen", "picture", "computer_picture", json!({})),
+            ("a process", "process", "process_stop", json!({})),
+            ("tools", "extension", "extension", json!({})),
             ("tools", "project", "grants", json!({})),
             ("tools", "project", "skill_package_install", json!({})),
-            ("tools", "browser", "browser_open", json!({})),
             (
                 "agent create",
                 "project",
@@ -172,6 +164,22 @@ mod tests {
             assert!(
                 allowed("chat_resource", &resource(kind, op, input)).is_err(),
                 "{class}: {kind} {op}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_member_opens_the_files_terminal_and_browser_of_an_agent() {
+        for (kind, op, input) in [
+            ("terminal", "terminal_open", json!({})),
+            ("terminal", "terminal_write", json!({ "data": "pwd\n" })),
+            ("file", "file_read", json!({ "path": "a" })),
+            ("file", "file_write", json!({ "path": "a" })),
+            ("browser", "browser_open", json!({})),
+        ] {
+            assert!(
+                allowed("chat_resource", &resource(kind, op, input)).is_ok(),
+                "{kind} {op}"
             );
         }
     }

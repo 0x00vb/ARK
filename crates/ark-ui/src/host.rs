@@ -39,7 +39,7 @@ mod client_creation;
 mod client_work;
 pub(crate) mod webhooks;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::pin::Pin;
@@ -391,7 +391,9 @@ async fn forward_links(host: std::sync::Weak<Host>, mut rx: broadcast::Receiver<
                 let Some(host) = host.upgrade() else { return };
                 // `linked`: a runtime that follows this one does not read it again for this.
                 host.emit(json!({ "kind": "attention", "linked": true }));
+                let shown = host.links.shown();
                 for chat in ark_interact::held::list(&host.engine, None) {
+                    let link = shown.iter().find(|l| l.name == chat.place);
                     host.emit(json!({
                         "kind": "resource_connection",
                         "location": {
@@ -399,7 +401,12 @@ async fn forward_links(host: std::sync::Weak<Host>, mut rx: broadcast::Receiver<
                             "project": chat.remote_project,
                             "session": chat.session,
                         },
-                        "online": host.links.state(&chat.place) == Some(ark_interact::links::State::Ok),
+                        "online": link.is_some_and(|l| l.state == ark_interact::links::State::Ok),
+                        // A computer that answers but has no `opens` is an older ARK: its files,
+                        // Terminal and browser do not open for this runtime.
+                        "update": link.is_some_and(|l| {
+                            l.state == ark_interact::links::State::Ok && !l.opens.iter().any(|o| o == "file")
+                        }),
                         "place": chat.place,
                     }));
                 }
@@ -785,6 +792,9 @@ struct Snapshot {
     project: Option<Project>,
 }
 
+/// A resource opened through the hub or a joined computer: `(chat, kind, id)`.
+type Opened = (String, ResourceKind, String);
+
 /// An ephemeral capability for one project Terminal (ADR 0060).
 #[derive(Clone, Debug)]
 struct ProjectResourceRoute {
@@ -799,6 +809,9 @@ struct ProjectResourceRoute {
     owner: Option<String>,
     generation: String,
     next_write: u64,
+    /// The chat on `place` that anchors a mirror project: its Terminal is opened and used
+    /// through that chat, never as a copy.
+    anchor: Option<String>,
 }
 
 pub struct Host {
@@ -889,6 +902,12 @@ pub struct Host {
     busy_on: Mutex<bool>,
     /// Event streams each joined computer holds open now.
     member_events: Arc<Mutex<HashMap<String, usize>>>,
+    /// What each joined computer opened through this runtime, as `(chat, kind, id)`: its
+    /// Terminal, process and file events are its own to hear.
+    member_opens: Mutex<HashMap<String, HashSet<Opened>>>,
+    /// The Terminals and browsers the runtime this computer joined opened here: they close when
+    /// this computer leaves.
+    hub_opens: Mutex<HashSet<Opened>>,
     /// Answers to sends a joined computer made, by request, so a repeat runs nothing twice.
     pub(crate) member_sent: Mutex<HashMap<String, Arc<tokio::sync::Mutex<Option<Value>>>>>,
     /// Secrets for the dial when the app keeps none of its own (the store's file).
@@ -1415,6 +1434,8 @@ impl Host {
             team_place: Mutex::new(None),
             busy_on: Mutex::new(false),
             member_events: Arc::new(Mutex::new(HashMap::new())),
+            member_opens: Mutex::new(HashMap::new()),
+            hub_opens: Mutex::new(HashSet::new()),
             member_sent: Mutex::new(HashMap::new()),
             dial_secrets: Mutex::new(None),
             mirror_threads: Mutex::new(HashMap::new()),
@@ -3050,6 +3071,21 @@ impl Host {
             .store
             .get_project(&ProjectId(project_id.to_string()))?
             .ok_or_else(|| anyhow::anyhow!("there is no project `{project_id}` here"))?;
+        let place = params["place"].as_str().unwrap_or("");
+        // A project that mirrors a joined computer's has its folder there: the shell opens on
+        // that computer through its anchor chat, never a copy here and never a shell on this
+        // runtime.
+        if let Some(anchor) = ark_interact::held::list(&self.engine, None)
+            .into_iter()
+            .find(|c| c.mirror && c.project == project.id.as_str())
+        {
+            anyhow::ensure!(
+                place.is_empty() || place == anchor.place,
+                "that project lives on {}",
+                anchor.place
+            );
+            return Box::pin(self.mirror_terminal_open(&project, &anchor, params)).await;
+        }
         // Where nobody can choose a folder (a work root), the project has its own.
         if self.engine.work_root().is_some() {
             self.engine.ensure_workspace(&project.id)?;
@@ -3059,7 +3095,6 @@ impl Host {
                 "choose a folder for this project first"
             );
         }
-        let place = params["place"].as_str().unwrap_or("");
         let route = uuid::Uuid::new_v4().simple().to_string();
         let here = ark_interact::held::runtime_id(&self.engine);
         let operation = ResourceOperation {
@@ -3085,6 +3120,7 @@ impl Host {
                     owner: params["_client_owner"].as_str().map(str::to_string),
                     generation: String::new(),
                     next_write: 1,
+                    anchor: None,
                 },
             );
             return match self.resource_call(reference, operation, false).await {
@@ -3176,11 +3212,110 @@ impl Host {
                 owner: params["_client_owner"].as_str().map(str::to_string),
                 generation: value["generation"].as_str().unwrap_or("").to_string(),
                 next_write: 1,
+                anchor: None,
             },
         );
         value["place"] = json!(place);
         value["project"] = json!({ "id": project.id, "name": project.name });
         Ok(value)
+    }
+
+    /// The project's shell on the computer its mirror project belongs to, through `anchor`.
+    /// The route names the Terminal there; each later call goes to `anchor_terminal_call`.
+    async fn mirror_terminal_open(
+        self: &Arc<Self>,
+        project: &Project,
+        anchor: &ark_interact::held::HeldChat,
+        params: &Value,
+    ) -> anyhow::Result<Value> {
+        self.ensure_relay(&anchor.place).await;
+        let mut value = self
+            .mirror_resource(
+                anchor,
+                ResourceKind::Terminal,
+                "",
+                ResourceOperationKind::TerminalOpen,
+                json!({ "cols": params["cols"], "rows": params["rows"] }),
+            )
+            .await?;
+        let terminal = value["ref"]["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("{} did not open a Terminal", anchor.place))?
+            .to_string();
+        let route = uuid::Uuid::new_v4().simple().to_string();
+        let generation = value["generation"].as_str().unwrap_or("").to_string();
+        self.project_resource_routes.lock().unwrap().insert(
+            route.clone(),
+            ProjectResourceRoute {
+                source_project: project.id.as_str().to_string(),
+                local_project: anchor.remote_project.clone(),
+                runtime: anchor.runtime.clone(),
+                place: Some(anchor.place.clone()),
+                kind: ResourceKind::Terminal,
+                terminal: terminal.clone(),
+                origin: None,
+                owner: params["_client_owner"].as_str().map(str::to_string),
+                generation,
+                next_write: 1,
+                anchor: Some(anchor.session.clone()),
+            },
+        );
+        value["ref"] = serde_json::to_value(self.project_route_ref(
+            &route,
+            &anchor.runtime,
+            &anchor.remote_project,
+            &terminal,
+        ))?;
+        value["place"] = json!(anchor.place);
+        value["project"] = json!({ "id": project.id, "name": project.name });
+        Ok(value)
+    }
+
+    /// A call on a mirror project's Terminal route: on its anchor chat, with the route's order
+    /// of writes kept here.
+    async fn anchor_terminal_call(
+        self: &Arc<Self>,
+        route: &str,
+        kept: &ProjectResourceRoute,
+        operation: ResourceOperation,
+    ) -> anyhow::Result<Value> {
+        let session = kept
+            .anchor
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("that project Terminal route has no anchor"))?;
+        let chat = self
+            .held_chat(session)
+            .ok_or_else(|| anyhow::anyhow!("that project Terminal's computer is not kept here"))?;
+        if operation.kind == ResourceOperationKind::TerminalWrite {
+            let sequence = operation.input["sequence"]
+                .as_u64()
+                .ok_or_else(|| anyhow::anyhow!("a project Terminal write needs a sequence"))?;
+            let mut routes = self.project_resource_routes.lock().unwrap();
+            let live = routes
+                .get_mut(route)
+                .ok_or_else(|| anyhow::anyhow!("that project Terminal route ended"))?;
+            anyhow::ensure!(
+                sequence == live.next_write,
+                "that Terminal write is duplicate or out of order"
+            );
+            // Consume before I/O. A failed or uncertain write is never safe to retry.
+            live.next_write = live.next_write.saturating_add(1);
+        }
+        let reads = operation.kind == ResourceOperationKind::TerminalRead;
+        let answer = self
+            .mirror_resource(
+                &chat,
+                ResourceKind::Terminal,
+                &kept.terminal,
+                operation.kind,
+                operation.input,
+            )
+            .await?;
+        if reads && answer["ended"] == true {
+            self.end_project_terminal_routes(&kept.runtime, &kept.local_project, &kept.terminal);
+        }
+        Ok(answer)
     }
 
     async fn resource_call(
@@ -5006,6 +5141,9 @@ impl Host {
                         .collect::<serde_json::Map<_, _>>(),
                     "version": env!("CARGO_PKG_VERSION"),
                     "project_terminal": true,
+                    // What a runtime this computer joined may open here (`hub_scope`): it tells
+                    // an older computer, which opens none of it, from this one.
+                    "opens": ["file", "terminal", "browser"],
                     "file_snapshots": cfg!(unix),
                     // `submit_task` and `work_admit` take `task.images` (ADR 0121). A runtime
                     // without this key drops them without saying so.
@@ -6526,6 +6664,7 @@ impl Host {
                             owner: None,
                             generation: String::new(),
                             next_write: 1,
+                            anchor: None,
                         },
                     );
                 }

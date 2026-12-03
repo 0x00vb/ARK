@@ -2980,8 +2980,10 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 Err(anyhow::anyhow!(
                     "only this computer's window opens another runtime's page"
                 ))
-            } else {
+            } else if authed {
                 host.call(&method, params).await
+            } else {
+                host.hub_call(&method, params).await
             } {
                 Ok(r) => json!({ "ok": true, "result": r }),
                 Err(e) => json!({ "ok": false, "error": format!("{e:#}") }),
@@ -3036,8 +3038,9 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                             return Ok(());
                         }
                         match ev {
-                            // A hub hears no Terminal's bytes and no app's own events.
-                            Ok(v) if !authed && matches!(v["kind"].as_str(), Some("term" | "ext")) => {}
+                            // A hub hears no app's own events, and the Terminals, processes and
+                            // files of the chats this computer anchors for it only.
+                            Ok(v) if !authed && !host.hub_hears(&v) => {}
                             Ok(v) => output.write_all(format!("data: {v}\n\n").as_bytes()).await?,
                             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                                 output.write_all(b"data: {\"kind\":\"resync\"}\n\n").await?
@@ -3157,7 +3160,7 @@ async fn member_request<S: AsyncRead + AsyncWrite + Unpin>(
                         }
                         match ev {
                             Ok(v) => {
-                                if let Some(v) = crate::member_scope::heard(&v) {
+                                if let Some(v) = host.member_heard(computer, &v) {
                                     output.write_all(format!("data: {v}\n\n").as_bytes()).await?
                                 }
                             }

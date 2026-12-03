@@ -13,6 +13,14 @@
 
 ### Changed
 
+- The same account opens an agent's Files, Terminal and Browser from any device while its
+  computer is joined (ADR 0138 and 0147, amended): the hub page and another computer's window
+  work on the agent's chat as the person does here, on chats a computer anchors for the hub.
+  Screen capture and process stop stay refused. `hello` lists `opens`; `links::Shown` has `opens`.
+  A mirror project's Terminal (and a phone's `terminals/open`) opens on its computer through the
+  anchor, never a copy. Leave closes the Terminals and browsers the hub opened. A member hears
+  only the Terminals it opened. `taskImages` and `agentChatFiles` are no longer off for another
+  computer.
 - `places` no longer lists the team place or a computer that joined this runtime: neither takes a
   new chat.
 - A question from a computer that joined this runtime, or from the runtime this one joined, offers

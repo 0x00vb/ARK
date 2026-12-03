@@ -53,6 +53,7 @@ const state = { summary: null, ui: {}, runtime: null, sessionId: null, running: 
 const secondaryChats = new Map();
 let activeSession = null;
 const resourceOnline = new Map();
+const resourceUpdate = new Map();
 const focusWrites = new Map();
 const locationKey = (location) => `${location?.runtime || ""}:${location?.project || ""}:${location?.session || ""}`;
 let readyResolve;
@@ -68,12 +69,12 @@ const api = {
   h, icon, markdown,
   fileSnapshots: () => !!state.fileSnapshots,
   // Whether this page's own runtime takes `task.images` in `submit_task` and `work_admit` (its
-  // hello says so). A runtime without the flag drops them without saying so. A chat asks for its
-  // own runtime: `ark.at(location).taskImages()`, false for another computer.
+  // hello says so). A runtime without the flag drops them without saying so. A chat asks
+  // `ark.at(location).taskImages()`, which says the same for a chat of another computer.
   taskImages: () => !!state.taskImages,
   // Whether this page's own runtime resolves an agent chat's files in the agent's folder (its
-  // hello says so). A chat asks `ark.at(location).agentChatFiles()`: false for another
-  // computer, whose runtime the page does not read.
+  // hello says so). A chat asks `ark.at(location).agentChatFiles()`, which says the same for a
+  // chat of another computer.
   agentChatFiles: () => !!state.agentChatFiles,
   on: onExt,
   call: (method, params = {}) => resourceMethod(method, params)
@@ -407,10 +408,12 @@ function scopedApi(location) {
     return true;
   };
   scoped.remoteResource = location.runtime !== state.runtime;
-  scoped.taskImages = () => !scoped.remoteResource && !!state.taskImages;
-  scoped.agentChatFiles = () => !scoped.remoteResource && !!state.agentChatFiles;
+  scoped.taskImages = () => !!state.taskImages;
+  scoped.agentChatFiles = () => !!state.agentChatFiles;
   scoped.destinationBrowser = scoped.remoteResource || transport.kind === "browser";
   scoped.online = () => resourceOnline.get(locationKey(location)) !== false;
+  // The computer's name while its ARK is too old to open files here, else "".
+  scoped.outdated = () => resourceUpdate.get(locationKey(location)) || "";
   if (scoped.destinationBrowser) scoped.browserView = undefined;
   scoped.call = (method, params = {}) => {
     const spec = resourceMethod(method, params);
@@ -1952,6 +1955,8 @@ function onEvent(msg) {
   }
   if (msg.kind === "resource_connection" && msg.location) {
     resourceOnline.set(locationKey(msg.location), !!msg.online);
+    if (msg.update) resourceUpdate.set(locationKey(msg.location), msg.place);
+    else resourceUpdate.delete(locationKey(msg.location));
   }
   if (msg.kind === "approval") {
     state.approvals.set(msg.id, msg);

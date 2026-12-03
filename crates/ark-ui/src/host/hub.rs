@@ -57,6 +57,9 @@ impl Host {
     /// answer only to a question this computer asked. Errors are the words the hub shows.
     pub(crate) fn hub_allows(&self, method: &str, params: &Value) -> Result<(), String> {
         crate::hub_scope::allowed(method, params)?;
+        if method == "chat_resource" {
+            self.hub_resource_allowed(params)?;
+        }
         // A question that a chat this computer holds on another computer asks is answered
         // there, by whoever holds that chat: never on through here.
         if method == "approve" {
@@ -71,6 +74,105 @@ impl Host {
             }
         }
         Ok(())
+    }
+
+    /// The part of `chat_resource` that needs this runtime's state: it names the chat it is
+    /// sent on, and an agent's Files, Terminal, Browser or results open only on a chat this
+    /// computer made to anchor its project for the runtime it joined (never the person's own
+    /// chats).
+    fn hub_resource_allowed(&self, params: &Value) -> Result<(), String> {
+        let Ok(reference) = serde_json::from_value::<ResourceRef>(params["ref"].clone()) else {
+            return Ok(());
+        };
+        let session = params["session"].as_str().unwrap_or("");
+        if reference.location.session != session {
+            return Err("That resource belongs to another chat".into());
+        }
+        if reference.kind != ResourceKind::Project && !self.is_anchor(session) {
+            return Err("That resource is not open to the runtime this computer joined".into());
+        }
+        Ok(())
+    }
+
+    /// Whether the runtime this computer joined hears `event` on its stream: no app's own
+    /// events, and Terminal, process and file events only of a chat this computer anchors for
+    /// it.
+    pub(crate) fn hub_hears(&self, event: &Value) -> bool {
+        match event["kind"].as_str() {
+            Some("ext") => false,
+            Some("term" | "proc" | "files_changed") => event["ref"]["location"]["session"]
+                .as_str()
+                .is_some_and(|session| self.is_anchor(session)),
+            _ => true,
+        }
+    }
+
+    /// `call`, for the runtime this computer joined: what it opens here is kept to close when
+    /// this computer leaves.
+    pub(crate) async fn hub_call(
+        self: &Arc<Self>,
+        method: &str,
+        params: Value,
+    ) -> anyhow::Result<Value> {
+        let asked = (method == "chat_resource").then(|| params.clone());
+        let answer = Box::pin(self.call(method, params)).await?;
+        if let Some(asked) = asked {
+            self.note_hub_open(&asked, &answer);
+        }
+        Ok(answer)
+    }
+
+    /// Keep a Terminal or browser the hub opened (not a shell this computer already had), or
+    /// forget one it closed.
+    fn note_hub_open(&self, asked: &Value, answer: &Value) {
+        let (Ok(reference), Ok(operation)) = (
+            serde_json::from_value::<ResourceRef>(asked["ref"].clone()),
+            serde_json::from_value::<crate::resource::ResourceOperation>(
+                asked["operation"].clone(),
+            ),
+        ) else {
+            return;
+        };
+        let session = reference.location.session;
+        let mut opens = self.hub_opens.lock().unwrap();
+        match operation.kind {
+            ResourceOperationKind::TerminalOpen if answer["reattached"] != true => {
+                if let Some(id) = answer["ref"]["id"].as_str() {
+                    opens.insert((session, ResourceKind::Terminal, id.to_string()));
+                }
+            }
+            ResourceOperationKind::TerminalClose => {
+                opens.remove(&(session, ResourceKind::Terminal, reference.id));
+            }
+            ResourceOperationKind::BrowserOpen | ResourceOperationKind::BrowserNavigate => {
+                opens.insert((session, ResourceKind::Browser, String::new()));
+            }
+            ResourceOperationKind::BrowserClose => {
+                opens.remove(&(session, ResourceKind::Browser, String::new()));
+            }
+            _ => {}
+        }
+    }
+
+    /// Close what the runtime this computer joined opened here: this computer left it.
+    pub(super) fn close_hub_opens(&self) {
+        let opened = std::mem::take(&mut *self.hub_opens.lock().unwrap());
+        let mut browsers = Vec::new();
+        for (session, kind, id) in opened {
+            match kind {
+                ResourceKind::Terminal => self.terminals.close(&id),
+                _ => browsers.push(session),
+            }
+        }
+        if let (Some(service), false) = (self.browser.clone(), browsers.is_empty()) {
+            tokio::spawn(async move {
+                for session in browsers {
+                    if let Err(error) = service.surface(&session).close().await {
+                        tracing::warn!(%error, "could not close a browser the hub opened");
+                    }
+                }
+            });
+        }
     }
 
     /// `hub_agents {origin}` on a computer: its live agents per top project, with a chat of
@@ -300,6 +402,15 @@ impl Host {
         self.client_mirror(&project, &name)
     }
 
+    /// The computer each mirror project belongs to, by this runtime's project id.
+    pub(crate) fn mirror_places(&self) -> HashMap<String, String> {
+        ark_interact::held::list(&self.engine, None)
+            .into_iter()
+            .filter(|c| c.mirror)
+            .map(|c| (c.project, c.place))
+            .collect()
+    }
+
     /// `GET /client/v1/agents/{project}/{name}/conversations` for a mirrored agent: its
     /// computer's answer, with each conversation remembered for the chat and send routes.
     pub(crate) async fn client_mirror_conversations(
@@ -370,10 +481,13 @@ impl Host {
             .await
     }
 
-    /// One operation on the computer's project through the anchor.
-    pub(crate) async fn mirror_op(
+    /// One operation on a resource of the computer's chat, through the anchor: the request's own
+    /// kind and id, located at the chat's computer, project and session.
+    pub(crate) async fn mirror_resource(
         &self,
         chat: &HeldChat,
+        ref_kind: ResourceKind,
+        ref_id: &str,
         kind: ResourceOperationKind,
         input: Value,
     ) -> anyhow::Result<Value> {
@@ -383,8 +497,8 @@ impl Host {
                 project: chat.remote_project.clone(),
                 session: chat.session.clone(),
             },
-            kind: ResourceKind::Project,
-            id: String::new(),
+            kind: ref_kind,
+            id: ref_id.to_string(),
             authority: ResourceAuthority::Chat,
         };
         // Straight to the link, not through `on_place`: what this runtime submits itself (a
@@ -420,8 +534,10 @@ impl Host {
             task["thread"] = json!(thread);
         }
         let v = self
-            .mirror_op(
+            .mirror_resource(
                 chat,
+                ResourceKind::Project,
+                "",
                 ResourceOperationKind::SubmitTask,
                 // The mutation's id as a fixed-length digest, within the bound a request id has
                 // there.
@@ -445,8 +561,10 @@ impl Host {
         chat: &HeldChat,
     ) -> anyhow::Result<String> {
         let v = self
-            .mirror_op(
+            .mirror_resource(
                 chat,
+                ResourceKind::Project,
+                "",
                 ResourceOperationKind::AgentConversationStart,
                 json!({ "agent": placed.record.name }),
             )
@@ -528,7 +646,13 @@ impl Host {
             return Err("that project is not kept here".into());
         };
         let state = self
-            .mirror_op(&chat, ResourceOperationKind::Task, json!({ "task": task }))
+            .mirror_resource(
+                &chat,
+                ResourceKind::Project,
+                "",
+                ResourceOperationKind::Task,
+                json!({ "task": task }),
+            )
             .await
             .map_err(|e| e.to_string())?;
         if matches!(
@@ -570,8 +694,10 @@ impl Host {
                 }
                 let request = format!("{:x}", sha2::Sha256::digest(key.as_bytes()));
                 let v = self
-                    .mirror_op(
+                    .mirror_resource(
                         &target_chat,
+                        ResourceKind::Project,
+                        "",
                         ResourceOperationKind::SubmitTask,
                         json!({ "agent": target.record.name, "request_id": request, "task": task_spec }),
                     )
@@ -628,8 +754,10 @@ impl Host {
                     return;
                 }
                 let Ok(v) = host
-                    .mirror_op(
+                    .mirror_resource(
                         &chat,
+                        ResourceKind::Project,
+                        "",
                         ResourceOperationKind::Task,
                         json!({ "task": handed.remote_task }),
                     )
@@ -702,7 +830,11 @@ impl Host {
             .filter(|c| c.place == name)
             .map(|c| c.session)
             .collect();
+        let dial = c.dial_id(name);
         c.remove(name, delete_store, here_only).await?;
+        if let Some(dial) = dial {
+            self.member_opens.lock().unwrap().remove(&dial);
+        }
         self.forget_place(name, &sessions).await;
         self.forget_mirrors(name);
         self.emit(json!({ "kind": "attention", "linked": true }));
@@ -796,6 +928,8 @@ const MEMBER_SENT: usize = 2048;
 const MEMBER_TURN_KEPT_MS: u64 = 24 * 3600 * 1000;
 /// The most projects and agents per project kept from one listing.
 const LISTED: usize = 200;
+/// The most Terminals, files and processes kept as opened by one joined computer.
+const MEMBER_OPENED: usize = 256;
 
 impl crate::dial::Team for Host {
     fn up(&self, name: &str, socket: &std::path::Path) {
@@ -815,6 +949,7 @@ impl crate::dial::Team for Host {
     }
 
     fn gone(&self) {
+        self.close_hub_opens();
         // The place this run made, or one a run before it left in the store.
         let kept = self
             .engine
@@ -1022,6 +1157,7 @@ impl Host {
         operation: crate::resource::ResourceOperation,
         sends: bool,
     ) -> anyhow::Result<Value> {
+        let reference: ResourceRef = serde_json::from_value(params["ref"].clone())?;
         let v = match self.held_chat(session) {
             // Another computer's agents: on to that computer, as this runtime's own request
             // under its hub scope (the same request id, which it keeps).
@@ -1031,8 +1167,18 @@ impl Host {
                     chat.place != place,
                     "this computer's own agents are listed on it"
                 );
+                // Terminal, file and process events of that computer come back on its stream.
+                if reference.kind != ResourceKind::Project {
+                    self.ensure_relay(&chat.place).await;
+                }
                 let v = self
-                    .mirror_op(&chat, operation.kind, operation.input.clone())
+                    .mirror_resource(
+                        &chat,
+                        reference.kind,
+                        &reference.id,
+                        operation.kind,
+                        operation.input.clone(),
+                    )
                     .await?;
                 if let Some(task) = v["task"].as_str().filter(|_| sends) {
                     self.remember_turn(&chat.place, task);
@@ -1044,6 +1190,7 @@ impl Host {
                 Box::pin(self.call("chat_resource", params)).await?
             }
         };
+        self.note_member_open(computer, session, &reference, operation.kind, &v);
         if sends {
             if let Some(task) = v["task"].as_str() {
                 let there = self.held_chat(session).map(|c| c.place).unwrap_or_default();
@@ -1053,6 +1200,62 @@ impl Host {
             }
         }
         Ok(v)
+    }
+
+    /// Keep what `computer` opened through this runtime, so it hears only that: the Terminal it
+    /// opened (or reached again), and the files and processes of a chat it asked about.
+    fn note_member_open(
+        &self,
+        computer: &str,
+        session: &str,
+        reference: &ResourceRef,
+        operation: ResourceOperationKind,
+        answer: &Value,
+    ) {
+        let key = match (reference.kind, operation) {
+            (ResourceKind::Terminal, ResourceOperationKind::TerminalOpen) => answer["ref"]["id"]
+                .as_str()
+                .map(|id| (session.to_string(), ResourceKind::Terminal, id.to_string())),
+            (ResourceKind::File | ResourceKind::Process, _) => {
+                Some((session.to_string(), reference.kind, String::new()))
+            }
+            _ => None,
+        };
+        let mut opens = self.member_opens.lock().unwrap();
+        if opens.len() >= MEMBER_SENT {
+            opens.clear();
+        }
+        let kept = opens.entry(computer.to_string()).or_default();
+        if operation == ResourceOperationKind::TerminalClose {
+            kept.remove(&(
+                session.to_string(),
+                ResourceKind::Terminal,
+                reference.id.clone(),
+            ));
+        } else if let Some(key) = key {
+            if kept.len() >= MEMBER_OPENED {
+                kept.clear();
+            }
+            kept.insert(key);
+        }
+    }
+
+    /// What the joined computer `computer` hears of `event`: the team's events (`member_scope`),
+    /// and Terminal, process and file events only of what it opened here.
+    pub(crate) fn member_heard(&self, computer: &str, event: &Value) -> Option<Value> {
+        let (kind, id) = match event["kind"].as_str() {
+            Some("term") => (ResourceKind::Terminal, event["ref"]["id"].as_str()?),
+            Some("proc") => (ResourceKind::Process, ""),
+            Some("files_changed") => (ResourceKind::File, ""),
+            _ => return crate::member_scope::heard(event),
+        };
+        let session = event["ref"]["location"]["session"].as_str()?;
+        self.member_opens
+            .lock()
+            .unwrap()
+            .get(computer)
+            .is_some_and(|kept| kept.contains(&(session.to_string(), kind, id.to_string())))
+            .then(|| event.clone())
     }
 
     /// Keep that `computer` started `task` through this runtime, on `agent` of `place` (empty:

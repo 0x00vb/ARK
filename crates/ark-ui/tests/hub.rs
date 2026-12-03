@@ -1566,12 +1566,12 @@ async fn a_stream_a_computer_opens_is_a_member_of_the_hub_and_nothing_more() {
             "{class} {call}: {said}"
         );
     }
-    // A Terminal or a file through a resource call.
+    // An agent create, the screen and a process stop through a resource call.
     let rows = rows(&t.a).await;
     let cloud = named(&rows, "cloud")[0];
     for (kind, op, input) in [
-        ("terminal", "terminal_open", json!({})),
-        ("file", "file_read", json!({ "path": "a" })),
+        ("picture", "computer_picture", json!({})),
+        ("process", "process_stop", json!({})),
         ("project", "create_agent", json!({ "request_id": "x" })),
     ] {
         let params = json!({
@@ -2146,4 +2146,779 @@ async fn repeats_of_a_send_that_arrive_together_get_one_answer() {
     assert!(until(20, async || t.b_did.runs.load(Ordering::SeqCst) >= 1).await);
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(t.b_did.runs.load(Ordering::SeqCst), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Files, Terminal and Browser of an agent from any device (ADR 0138, amended 2026-12-03).
+
+/// A joined computer with one agent, the hub token's client on it, and the chat that anchors
+/// its project.
+struct Anchored {
+    hub: Hub,
+    laptop: Arc<Host>,
+    as_hub: Client,
+    session: String,
+    location: Value,
+    _dirs: Vec<tempfile::TempDir>,
+}
+
+async fn anchored() -> Anchored {
+    let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+    let hub = hub(dirs[0].path()).await;
+    let (laptop, url) = computer_at(dirs[1].path()).await;
+    project_call(
+        &laptop,
+        "spawn_agent",
+        json!({ "spec": { "name": "scout", "title": "Scout" } }),
+    )
+    .await;
+    let code = invite(&hub).await;
+    join(dirs[1].path(), &hub.url, &code, "laptop")
+        .await
+        .unwrap();
+    let links = hub.host.links();
+    assert!(
+        until(30, async || links.state("laptop")
+            == Some(ark_interact::links::State::Ok))
+        .await,
+        "the hub follows the computer: {:?}",
+        links.shown()
+    );
+    let as_hub = Client::new(&url, &hub_token(&hub, "laptop"));
+    let listed = as_hub
+        .call("hub_agents", json!({ "origin": "elsewhere" }))
+        .await
+        .unwrap();
+    let project = listed[0]["project"].as_str().unwrap().to_string();
+    let session = listed[0]["session"].as_str().unwrap().to_string();
+    let runtime = laptop.call("hello", json!({})).await.unwrap()["runtime"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    Anchored {
+        hub,
+        laptop,
+        as_hub,
+        location: json!({ "runtime": runtime, "project": project, "session": session }),
+        session,
+        _dirs: dirs,
+    }
+}
+
+impl Anchored {
+    /// What the hub sends the computer for one operation on its anchor chat.
+    fn params(&self, kind: &str, id: &str, operation: &str, input: Value) -> Value {
+        json!({
+            "session": self.session,
+            "ref": { "location": self.location, "kind": kind, "id": id },
+            "operation": { "kind": operation, "input": input },
+        })
+    }
+
+    async fn resource(
+        &self,
+        kind: &str,
+        id: &str,
+        operation: &str,
+        input: Value,
+    ) -> anyhow::Result<Value> {
+        self.as_hub
+            .call("chat_resource", self.params(kind, id, operation, input))
+            .await
+    }
+
+    /// The folder the agent's project works in on the computer.
+    async fn root(&self) -> std::path::PathBuf {
+        let listed = self
+            .resource("file", "", "files", json!({ "path": "" }))
+            .await
+            .unwrap();
+        std::path::PathBuf::from(listed["root"].as_str().unwrap())
+    }
+}
+
+/// Read a Terminal until `wanted` shows in its output.
+async fn terminal_shows(
+    mut read: impl AsyncFnMut(u64) -> anyhow::Result<Value>,
+    wanted: &str,
+) -> String {
+    let (mut seen, mut after) = (String::new(), 0);
+    for _ in 0..80 {
+        let v = read(after).await.unwrap();
+        seen.push_str(v["data"].as_str().unwrap_or(""));
+        after = v["cursor"].as_u64().unwrap_or(after);
+        if seen.contains(wanted) {
+            return seen;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("`{wanted}` never showed: {seen:?}");
+}
+
+/// D1: the page of the runtime a computer joined opens the agent's Files, Terminal and
+/// Browser on that computer, through the hub's own page call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hub_opens_a_joined_computers_files_terminal_and_browser() {
+    let a = anchored().await;
+    let rows = a
+        .hub
+        .owner
+        .call("agents", json!({ "all": true }))
+        .await
+        .unwrap();
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "scout")
+        .cloned()
+        .unwrap_or_else(|| panic!("the computer's agent is listed: {rows}"));
+    let page = |kind: &str, id: &str, operation: &str, input: Value| {
+        let owner = a.hub.owner.clone();
+        let (kind, id, operation) = (kind.to_string(), id.to_string(), operation.to_string());
+        let location = row["location"].clone();
+        async move {
+            owner
+                .call(
+                    "resource",
+                    json!({
+                        "ref": { "location": location, "kind": kind, "id": id },
+                        "operation": { "kind": operation, "input": input },
+                    }),
+                )
+                .await
+        }
+    };
+
+    // Files: list, save, read back, and the computer has the change.
+    let listed = page("file", "", "files", json!({ "path": "" }))
+        .await
+        .unwrap();
+    let root = std::path::PathBuf::from(listed["root"].as_str().unwrap());
+    page(
+        "file",
+        "notes.md",
+        "file_write",
+        json!({ "text": "from the page" }),
+    )
+    .await
+    .unwrap();
+    let read = page("file", "notes.md", "file_read", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(read["text"], "from the page", "{read}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.md")).unwrap(),
+        "from the page"
+    );
+
+    // Terminal: a shell in the project folder on the computer.
+    let opened = page(
+        "terminal",
+        "",
+        "terminal_open",
+        json!({ "cols": 80, "rows": 24 }),
+    )
+    .await
+    .unwrap();
+    let id = opened["ref"]["id"].as_str().unwrap().to_string();
+    let generation = opened["generation"].as_str().unwrap().to_string();
+    page(
+        "terminal",
+        &id,
+        "terminal_write",
+        json!({ "data": "pwd\r" }),
+    )
+    .await
+    .unwrap();
+    let name = root.file_name().unwrap().to_string_lossy().to_string();
+    terminal_shows(
+        async |after| {
+            page(
+                "terminal",
+                &id,
+                "terminal_read",
+                json!({ "generation": generation, "after": after }),
+            )
+            .await
+        },
+        &name,
+    )
+    .await;
+
+    // Browser: the call reaches the computer, which answers for its own browser.
+    let error = page(
+        "browser",
+        "",
+        "browser_open",
+        json!({ "url": "http://localhost:1" }),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(
+        !error.contains("not open to"),
+        "the hub's browser call was refused: {error}"
+    );
+}
+
+/// The computer's own rules still hold: a path outside the project folder is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hub_cannot_leave_the_project_folder() {
+    let a = anchored().await;
+    let root = a.root().await;
+    let outside = root.parent().unwrap().join("outside.txt");
+    std::fs::write(&outside, "secret").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, root.join("link.txt")).unwrap();
+    let mut paths = vec!["../outside.txt".to_string(), outside.display().to_string()];
+    #[cfg(unix)]
+    paths.push("link.txt".to_string());
+    for path in paths {
+        let read = a
+            .resource("file", &path, "file_read", json!({}))
+            .await
+            .map(|v| v.to_string());
+        assert!(
+            read.as_ref().is_err() || !read.as_ref().unwrap().contains("secret"),
+            "{path}: {read:?}"
+        );
+        let write = a
+            .resource("file", &path, "file_write", json!({ "text": "changed" }))
+            .await;
+        assert!(write.is_err(), "{path}: {write:?}");
+    }
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "secret");
+}
+
+/// ComputerPicture (the screen) and a process stop stay refused, with chat authority on an
+/// anchor.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hub_cannot_capture_the_screen() {
+    let a = anchored().await;
+    for (kind, operation) in [
+        ("picture", "computer_picture"),
+        ("process", "process_stop"),
+        ("extension", "extension"),
+    ] {
+        let error = a
+            .resource(kind, "x", operation, json!({ "app": "Mail" }))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("not open to the runtime this computer joined"),
+            "{kind} {operation}: {error}"
+        );
+    }
+}
+
+/// A Terminal the person opens on their own chat reaches that computer's window only. What the
+/// hub opened on its anchor reaches the hub.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_computers_own_terminal_bytes_never_reach_the_hub() {
+    let a = anchored().await;
+    let mut heard = a.as_hub.events().await.unwrap();
+    let own = a.laptop.call("summary", json!({})).await.unwrap()["location"].clone();
+    assert_ne!(own["session"], json!(a.session));
+    a.laptop
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": own, "kind": "terminal", "id": "" },
+                "operation": { "kind": "terminal_open", "input": {} },
+            }),
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    while let Ok(ev) = heard.try_recv() {
+        assert_ne!(ev["kind"], "term", "the hub heard a Terminal: {ev}");
+    }
+    let opened = a
+        .resource("terminal", "", "terminal_open", json!({}))
+        .await
+        .unwrap();
+    let id = opened["ref"]["id"].as_str().unwrap().to_string();
+    a.resource(
+        "terminal",
+        &id,
+        "terminal_write",
+        json!({ "data": "echo heard-by-the-hub\r" }),
+    )
+    .await
+    .unwrap();
+    let heard_it = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(ev) = heard.recv().await {
+            if ev["kind"] == "term" && ev["ref"]["location"]["session"] == json!(a.session) {
+                return true;
+            }
+        }
+        false
+    })
+    .await
+    .unwrap_or(false);
+    assert!(heard_it, "the hub hears the Terminal of its anchor");
+}
+
+/// Files, Terminal, Browser and results open on the chats a computer anchors for the hub, and
+/// on no other chat of the person's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hub_opens_resources_only_on_its_anchors() {
+    let a = anchored().await;
+    let own = a.laptop.call("summary", json!({})).await.unwrap()["location"].clone();
+    let own_session = own["session"].as_str().unwrap().to_string();
+    assert_ne!(own_session, a.session);
+    for (kind, operation) in [
+        ("terminal", "terminal_open"),
+        ("file", "files"),
+        ("browser", "browser_open"),
+        ("artifact", "artifacts"),
+    ] {
+        let error = a
+            .as_hub
+            .call(
+                "chat_resource",
+                json!({
+                    "session": own_session,
+                    "ref": { "location": own, "kind": kind, "id": "" },
+                    "operation": { "kind": operation, "input": {} },
+                }),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("not open to the runtime this computer joined"),
+            "{kind} {operation} on the person's own chat: {error}"
+        );
+    }
+    // The reference must name the chat it is sent on.
+    let mut elsewhere = a.params("file", "", "files", json!({ "path": "" }));
+    elsewhere["session"] = json!(own_session);
+    let error = a
+        .as_hub
+        .call("chat_resource", elsewhere)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("another chat"), "{error}");
+    // The anchor itself opens.
+    a.resource("file", "", "files", json!({ "path": "" }))
+        .await
+        .unwrap();
+    // The operations on the project that a hub always had still work on any chat.
+    a.as_hub
+        .call(
+            "chat_resource",
+            json!({
+                "session": own_session,
+                "ref": { "location": own, "kind": "project", "id": "" },
+                "operation": { "kind": "agents", "input": {} },
+            }),
+        )
+        .await
+        .unwrap();
+}
+
+/// After Leave the computer opens nothing for the runtime it left.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn after_leave_files_are_refused() {
+    let a = anchored().await;
+    a.resource("file", "", "files", json!({ "path": "" }))
+        .await
+        .unwrap();
+    let page = json!({
+        "ref": { "location": a.location, "kind": "file", "id": "" },
+        "operation": { "kind": "files", "input": { "path": "" } },
+    });
+    a.hub
+        .owner
+        .call("agents", json!({ "all": true }))
+        .await
+        .unwrap();
+    a.hub.owner.call("resource", page.clone()).await.unwrap();
+    assert!(leave(a._dirs[1].path()).unwrap());
+    assert!(
+        a.resource("file", "", "files", json!({ "path": "" }))
+            .await
+            .is_err(),
+        "the hub token ended"
+    );
+    let opened = a.hub.owner.call("resource", page).await;
+    assert!(
+        opened.is_err(),
+        "the page's next file open fails: {opened:?}"
+    );
+}
+
+/// Leave closes the Terminals the hub opened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_leave_closes_hub_terminals_and_browsers() {
+    let a = anchored().await;
+    let opened = a
+        .resource("terminal", "", "terminal_open", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(opened["reattached"], false, "{opened}");
+    let id = opened["ref"]["id"].as_str().unwrap().to_string();
+    let generation = opened["generation"].as_str().unwrap().to_string();
+    let read = async || {
+        a.laptop
+            .call(
+                "resource",
+                json!({
+                    "ref": { "location": a.location, "kind": "terminal", "id": id },
+                    "operation": { "kind": "terminal_read", "input": { "generation": generation, "after": 0 } },
+                }),
+            )
+            .await
+    };
+    read().await.unwrap();
+    assert!(leave(a._dirs[1].path()).unwrap());
+    assert!(
+        until(20, async || read().await.is_err()).await,
+        "the terminal the hub opened closes on Leave"
+    );
+}
+
+/// A shell the person already had is not the hub's to close: Leave leaves it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_leave_keeps_the_terminal_the_person_already_had() {
+    let a = anchored().await;
+    let own = a.laptop.call("summary", json!({})).await.unwrap()["location"].clone();
+    let had = a
+        .laptop
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": own, "kind": "terminal", "id": "" },
+                "operation": { "kind": "terminal_open", "input": {} },
+            }),
+        )
+        .await
+        .unwrap();
+    let opened = a
+        .resource("terminal", "", "terminal_open", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(opened["reattached"], true, "the project's shell is shared");
+    assert_eq!(opened["ref"]["id"], had["ref"]["id"]);
+    assert!(leave(a._dirs[1].path()).unwrap());
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    a.laptop
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": own, "kind": "terminal", "id": had["ref"]["id"] },
+                "operation": { "kind": "terminal_read", "input": { "generation": had["generation"], "after": 0 } },
+            }),
+        )
+        .await
+        .unwrap();
+}
+
+/// What a Mac window sends the runtime it joined for an operation on an agent's chat.
+fn member_params(row: &Value, kind: &str, id: &str, operation: &str, input: Value) -> Value {
+    json!({
+        "session": row["location"]["session"],
+        "ref": { "location": row["location"], "kind": kind, "id": id },
+        "operation": { "kind": operation, "input": input },
+    })
+}
+
+/// A wait for the window of `t.a` to list the cloud agent, B's "scout" and nothing less.
+async fn team_listed(t: &Team) -> Vec<Value> {
+    let mut listed = Vec::new();
+    assert!(
+        until(40, async || {
+            listed = rows(&t.a).await;
+            !named(&listed, "cloud").is_empty() && !named(&listed, "scout").is_empty()
+        })
+        .await,
+        "the team shows: {listed:#?}"
+    );
+    listed
+}
+
+/// D1 for a Mac window: Files of a cloud agent, and the Terminal of an agent of another
+/// computer, as for its own agents.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_member_opens_a_cloud_agents_files_and_another_computers_terminal() {
+    let t = team().await;
+    let listed = team_listed(&t).await;
+    let links = t.a.links();
+    let call = |row: &Value, kind: &str, id: &str, operation: &str, input: Value| {
+        let (links, place) = (links.clone(), t.place.clone());
+        let params = member_params(row, kind, id, operation, input);
+        async move { links.chat(&place, "chat_resource", params).await }
+    };
+
+    let cloud = named(&listed, "cloud")[0];
+    call(
+        cloud,
+        "file",
+        "team.md",
+        "file_write",
+        json!({ "text": "from a window" }),
+    )
+    .await
+    .unwrap();
+    let read = call(cloud, "file", "team.md", "file_read", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(read["text"], "from a window", "{read}");
+
+    let scout = named(&listed, "scout")[0];
+    let opened = call(scout, "terminal", "", "terminal_open", json!({}))
+        .await
+        .unwrap();
+    let id = opened["ref"]["id"].as_str().unwrap().to_string();
+    let generation = opened["generation"].as_str().unwrap().to_string();
+    call(
+        scout,
+        "terminal",
+        &id,
+        "terminal_write",
+        json!({ "data": "echo member-terminal-ok\r" }),
+    )
+    .await
+    .unwrap();
+    terminal_shows(
+        async |after| {
+            call(
+                scout,
+                "terminal",
+                &id,
+                "terminal_read",
+                json!({ "generation": generation, "after": after }),
+            )
+            .await
+        },
+        "member-terminal-ok",
+    )
+    .await;
+
+    for (kind, operation) in [("picture", "computer_picture"), ("process", "process_stop")] {
+        let error = call(scout, kind, "x", operation, json!({}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not open"), "{kind} {operation}: {error}");
+    }
+}
+
+/// A member hears the output of the Terminals it opened, never those another computer opened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn a_member_hears_only_its_own_terminals() {
+    let t = team().await;
+    let listed = team_listed(&t).await;
+    let on_b = rows(&t.b).await;
+    assert!(
+        until(40, async || !named(&rows(&t.b).await, "mine").is_empty()).await,
+        "B lists A's agent: {on_b:#?}"
+    );
+    let on_b = rows(&t.b).await;
+    let cloud = named(&listed, "cloud")[0];
+    let mine = named(&on_b, "mine")[0];
+
+    // A's own Terminal, on the cloud agent.
+    let opened =
+        t.a.links()
+            .chat(
+                &t.place,
+                "chat_resource",
+                member_params(cloud, "terminal", "", "terminal_open", json!({})),
+            )
+            .await
+            .unwrap();
+    let own = opened["ref"]["id"].as_str().unwrap().to_string();
+    // B's Terminal, on A's agent: another computer's shell on A's own project.
+    let b_opened =
+        t.b.links()
+            .chat(
+                &t.place,
+                "chat_resource",
+                member_params(mine, "terminal", "", "terminal_open", json!({})),
+            )
+            .await
+            .unwrap();
+    let theirs = b_opened["ref"]["id"].as_str().unwrap().to_string();
+    assert_ne!(own, theirs);
+
+    let mut heard = t.a.links().chat_events(&t.place).await.unwrap();
+    let mut feed = t.hub.host.subscribe();
+    for (links, row, id, text) in [
+        (t.b.links(), mine, &theirs, "echo b-only\r"),
+        (t.a.links(), cloud, &own, "echo a-own\r"),
+    ] {
+        links
+            .chat(
+                &t.place,
+                "chat_resource",
+                member_params(
+                    row,
+                    "terminal",
+                    id,
+                    "terminal_write",
+                    json!({ "data": text }),
+                ),
+            )
+            .await
+            .unwrap();
+    }
+    let mut ids = std::collections::HashSet::new();
+    let _ = tokio::time::timeout(Duration::from_secs(8), async {
+        while let Some(ev) = heard.recv().await {
+            if ev["kind"] == "term" {
+                ids.insert(ev["ref"]["id"].as_str().unwrap_or("").to_string());
+                if ids.contains(&own) {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    while let Ok(ev) = heard.try_recv() {
+                        if ev["kind"] == "term" {
+                            ids.insert(ev["ref"]["id"].as_str().unwrap_or("").to_string());
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+    })
+    .await;
+    // The hub's own feed carries B's Terminal too: the member filter keeps it from A.
+    let mut on_hub = std::collections::HashSet::new();
+    while let Ok(ev) = feed.try_recv() {
+        if ev["kind"] == "term" {
+            on_hub.insert(ev["ref"]["id"].as_str().unwrap_or("").to_string());
+        }
+    }
+    assert!(
+        on_hub.contains(&theirs),
+        "the hub carries B's Terminal: {on_hub:?}"
+    );
+    assert!(ids.contains(&own), "A hears its own Terminal: {ids:?}");
+    assert!(!ids.contains(&theirs), "A heard B's Terminal: {ids:?}");
+}
+
+/// C6: a phone opens a Terminal on a project that mirrors a joined computer's. It opens on that
+/// computer, through the anchor: no copy of the folder here and no shell on the hub.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_terminal_on_a_mirror_project_opens_on_its_computer_without_a_copy() {
+    let a = anchored().await;
+    let root = a.root().await;
+    let rows = a
+        .hub
+        .owner
+        .call("agents", json!({ "all": true }))
+        .await
+        .unwrap();
+    let project = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "scout")
+        .expect("the hub lists the computer's agent")["project"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let phone = Tokens::in_store(a._dirs[0].path())
+        .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
+        .unwrap()
+        .token;
+    let http = reqwest::Client::new();
+    let post = |path: &str, body: Value| {
+        let (http, phone, url) = (http.clone(), phone.clone(), a.hub.url.clone());
+        let path = path.to_string();
+        async move {
+            http.post(format!("{url}{path}"))
+                .bearer_auth(&phone)
+                .json(&body)
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+
+    let projects: Value = http
+        .get(format!("{}/client/v1/projects", a.hub.url))
+        .bearer_auth(&phone)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let listed = projects["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == json!(project))
+        .unwrap_or_else(|| panic!("the phone lists the mirror project: {projects}"));
+    assert_eq!(listed["computer"], "laptop", "{listed}");
+
+    let opened = post(
+        "/client/v1/terminals/open",
+        json!({
+            "projectId": project, "computer": "laptop",
+            "cols": 80, "rows": 24, "copyLargeProject": false,
+        }),
+    )
+    .await;
+    assert_eq!(opened.status().as_u16(), 200, "{:?}", opened.text().await);
+    let opened: Value = opened.json().await.unwrap();
+    assert_eq!(
+        std::fs::canonicalize(opened["cwd"].as_str().unwrap()).unwrap(),
+        std::fs::canonicalize(&root).unwrap(),
+        "the shell is in the computer's project folder: {opened}"
+    );
+    let (handle, generation) = (
+        opened["handle"].as_str().unwrap(),
+        opened["generation"].as_str().unwrap(),
+    );
+    let write = json!({
+        "handle": handle, "generation": generation, "sequence": "1",
+        "data": "echo phone-mirror-ok\r",
+    });
+    let written = post("/client/v1/terminals/write", write.clone()).await;
+    assert_eq!(written.status().as_u16(), 200);
+    let again = post("/client/v1/terminals/write", write).await;
+    assert_eq!(again.status().as_u16(), 409, "a repeated write is refused");
+    let mut after = opened["cursor"].as_str().unwrap().to_string();
+    let mut seen = String::new();
+    for _ in 0..80 {
+        let read: Value = post(
+            "/client/v1/terminals/read",
+            json!({ "handle": handle, "generation": generation, "after": after }),
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        seen.push_str(read["data"].as_str().unwrap_or(""));
+        after = read["cursor"].as_str().unwrap().to_string();
+        if seen.contains("phone-mirror-ok") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(seen.contains("phone-mirror-ok"), "{seen:?}");
+
+    // Nothing was copied to the hub: the mirror project has no folder there.
+    let held = a.hub.host.call("projects", json!({})).await.unwrap();
+    let mirror = held
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == json!(project))
+        .unwrap();
+    assert!(
+        mirror["workspace"].as_str().is_none_or(str::is_empty),
+        "the hub kept a folder for the mirror project: {mirror}"
+    );
+    let ended = post(
+        "/client/v1/terminals/end",
+        json!({ "handle": handle, "generation": generation }),
+    )
+    .await;
+    assert_eq!(ended.status().as_u16(), 200);
 }

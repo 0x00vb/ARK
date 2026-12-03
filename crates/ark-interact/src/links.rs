@@ -78,6 +78,9 @@ pub struct Shown {
     pub had_items: bool,
     /// Whether this runtime advertises project-scoped Terminal routes (ADR 0060).
     pub project_terminal: bool,
+    /// The kinds of resource it opens for this runtime (`file`, `terminal`, `browser`), as its
+    /// `hello` says. Empty from an older version.
+    pub opens: Vec<String>,
 }
 
 struct Followed {
@@ -87,6 +90,7 @@ struct Followed {
     /// Its store id, from its `hello` (ADR 0052); `None` until read, or from an older version.
     runtime: Mutex<Option<String>>,
     project_terminal: Mutex<bool>,
+    opens: Mutex<Vec<String>>,
     items: Mutex<Vec<Item>>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -190,6 +194,7 @@ impl Links {
                 state: Mutex::new(State::Starting),
                 runtime: Mutex::new(None),
                 project_terminal: Mutex::new(false),
+                opens: Mutex::new(Vec::new()),
                 items: Mutex::new(Vec::new()),
                 task: Mutex::new(None),
             });
@@ -264,6 +269,7 @@ impl Links {
                 state: *f.state.lock().unwrap(),
                 had_items: !f.items.lock().unwrap().is_empty(),
                 project_terminal: *f.project_terminal.lock().unwrap(),
+                opens: f.opens.lock().unwrap().clone(),
             })
             .collect();
         out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -553,6 +559,12 @@ async fn follow(
                     *f.runtime.lock().unwrap() = Some(id.to_string());
                 }
                 *f.project_terminal.lock().unwrap() = v["project_terminal"] == true;
+                *f.opens.lock().unwrap() = v["opens"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|o| o.as_str().map(str::to_string))
+                    .collect();
             }
         }
         set(State::Ok);

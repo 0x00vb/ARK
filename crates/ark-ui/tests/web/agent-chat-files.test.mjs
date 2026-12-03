@@ -167,11 +167,11 @@ test("a runtime without the flag keeps the window's location for files", () => f
   assert.deepEqual([...new Set(files(calls).map((r) => r.session))], ["chat-a"]);
 }, { chatFiles: false }));
 
-test("a chat asks for its own runtime: another computer is never told an agent chat location", () => fixture(async (page) => {
+test("a chat of another computer asks the same: the page's flag answers for it", () => fixture(async (page) => {
   const flags = await page.evaluate(() => ({
     page: window.ark.agentChatFiles(),
     own: window.ark.at(window.ark.summary().location).agentChatFiles(),
     far: window.ark.at({ runtime: "far", project: "p", session: "s" }).agentChatFiles(),
   }));
-  assert.deepEqual(flags, { page: true, own: true, far: false });
+  assert.deepEqual(flags, { page: true, own: true, far: true });
 }));

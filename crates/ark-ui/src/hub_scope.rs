@@ -3,15 +3,17 @@
 //! A computer that joins a runtime gives it a hub token ([`crate::access::Tokens::create_hub`]),
 //! never an owner token. With it the runtime follows the computer, holds chats there, sends
 //! the person's messages to its agents, hands work on, and answers what this computer asked.
-//! It cannot change settings, permissions, tools, sign-ins, keys or tokens, open a Terminal,
-//! read or write files outside a turn, or make or end agents.
+//! It cannot change settings, permissions, tools, sign-ins, keys or tokens, or make or end
+//! agents. On a chat this computer anchors for the hub it opens the agent's Files, Terminal,
+//! Browser and results, as the person does here (ADR 0138, amended 2026-12-03).
 //!
 //! | Rule | Why |
 //! |---|---|
 //! | Only the calls in [`CALLS`] | Everything else an owner token opens is refused before it runs |
 //! | A message cannot carry an execution mode | A turn the hub sends runs under this computer's own rules |
 //! | Answers only by this computer's own ids, never on to a computer this one reaches | Only what this computer raised crosses |
-//! | `chat_resource`: chat authority, project kind, the operations in [`RESOURCE_OPS`] | No Terminal, file, browser, schedule, automation, grant, skill or agent create |
+//! | `chat_resource`: chat authority, the operations [`opens`] lists for the resource kind | No screen capture, process stop, schedule, automation, grant, skill or agent create |
+//! | Files, Terminal, Browser, results: only on a chat this computer anchors for the hub (`Host::hub_allows`) | The person's own chats are never a door |
 //! | `SubmitTask` only as a person's chat turn (`request_id`, objective, context, thread, images) | A task spec cannot carry anything else |
 
 use serde_json::Value;
@@ -75,6 +77,83 @@ pub(crate) const RESOURCE_OPS: &[ResourceOperationKind] = &[
     ResourceOperationKind::Board,
 ];
 
+const FILE_OPS: &[ResourceOperationKind] = &[
+    ResourceOperationKind::Subscribe,
+    ResourceOperationKind::Unsubscribe,
+    ResourceOperationKind::Files,
+    ResourceOperationKind::FileRead,
+    ResourceOperationKind::FileWrite,
+    ResourceOperationKind::FileEdit,
+    ResourceOperationKind::FileMedia,
+    ResourceOperationKind::FileSnapshotOpen,
+    ResourceOperationKind::FileSnapshotStatus,
+    ResourceOperationKind::FileSnapshotCancel,
+    ResourceOperationKind::FileSnapshotChunk,
+    ResourceOperationKind::FileSnapshotClose,
+    ResourceOperationKind::FileProbe,
+    ResourceOperationKind::FileVersion,
+    ResourceOperationKind::FileRestore,
+    ResourceOperationKind::UploadParts,
+    ResourceOperationKind::UploadAdd,
+    ResourceOperationKind::UploadCancel,
+];
+
+const TERMINAL_OPS: &[ResourceOperationKind] = &[
+    ResourceOperationKind::Subscribe,
+    ResourceOperationKind::Unsubscribe,
+    ResourceOperationKind::TerminalOpen,
+    ResourceOperationKind::TerminalRead,
+    ResourceOperationKind::TerminalWrite,
+    ResourceOperationKind::TerminalResize,
+    ResourceOperationKind::TerminalClose,
+];
+
+/// What the agent's processes print, not stopping them.
+const PROCESS_OPS: &[ResourceOperationKind] = &[
+    ResourceOperationKind::Subscribe,
+    ResourceOperationKind::Unsubscribe,
+    ResourceOperationKind::Processes,
+    ResourceOperationKind::ProcessOutput,
+];
+
+const BROWSER_OPS: &[ResourceOperationKind] = &[
+    ResourceOperationKind::BrowserOpen,
+    ResourceOperationKind::BrowserSnapshot,
+    ResourceOperationKind::BrowserNavigate,
+    ResourceOperationKind::BrowserResize,
+    ResourceOperationKind::BrowserPointer,
+    ResourceOperationKind::BrowserKey,
+    ResourceOperationKind::BrowserText,
+    ResourceOperationKind::BrowserWheel,
+    ResourceOperationKind::BrowserBack,
+    ResourceOperationKind::BrowserReload,
+    ResourceOperationKind::BrowserStop,
+    ResourceOperationKind::BrowserClose,
+];
+
+const ARTIFACT_OPS: &[ResourceOperationKind] = &[
+    ResourceOperationKind::Artifacts,
+    ResourceOperationKind::Artifact,
+];
+
+/// An agent's picture of a step, never a capture of the screen (`ComputerPicture`).
+const PICTURE_OPS: &[ResourceOperationKind] = &[ResourceOperationKind::Picture];
+
+/// The operations a hub may run on a resource of `kind` of a chat it holds here. An invocation
+/// and an extension are not listed: they stay refused.
+pub(crate) fn opens(kind: ResourceKind) -> &'static [ResourceOperationKind] {
+    match kind {
+        ResourceKind::Project => RESOURCE_OPS,
+        ResourceKind::File => FILE_OPS,
+        ResourceKind::Terminal => TERMINAL_OPS,
+        ResourceKind::Process => PROCESS_OPS,
+        ResourceKind::Browser => BROWSER_OPS,
+        ResourceKind::Artifact => ARTIFACT_OPS,
+        ResourceKind::Picture => PICTURE_OPS,
+        ResourceKind::Invocation | ResourceKind::Extension => &[],
+    }
+}
+
 /// Whether a hub token may make `method` with `params`, judged on the call alone. The host
 /// adds what needs its state (`Host::hub_allows`). Errors are the words the hub shows.
 pub(crate) fn allowed(method: &str, params: &Value) -> Result<(), String> {
@@ -136,10 +215,10 @@ pub(crate) fn resource_allowed(params: &Value) -> Result<(), String> {
     else {
         return refused("That operation");
     };
-    if !reference.authority.is_chat() || reference.kind != ResourceKind::Project {
+    if !reference.authority.is_chat() {
         return refused("That resource");
     }
-    if !RESOURCE_OPS.contains(&operation.kind) {
+    if !opens(reference.kind).contains(&operation.kind) {
         return refused("That operation");
     }
     match operation.kind {
@@ -207,6 +286,79 @@ mod tests {
     }
 
     #[test]
+    fn a_hub_opens_an_agents_files_terminal_browser_and_results() {
+        for (kind, op, input) in [
+            ("file", "files", json!({ "path": "" })),
+            ("file", "file_read", json!({ "path": "a" })),
+            ("file", "file_write", json!({ "path": "a", "text": "x" })),
+            ("file", "file_restore", json!({ "artifact": "a1" })),
+            (
+                "file",
+                "upload_parts",
+                json!({ "upload": "u", "parts": [] }),
+            ),
+            ("file", "subscribe", json!({})),
+            ("terminal", "terminal_open", json!({})),
+            ("terminal", "terminal_read", json!({ "after": 0 })),
+            ("terminal", "terminal_write", json!({ "data": "pwd\n" })),
+            (
+                "terminal",
+                "terminal_resize",
+                json!({ "cols": 80, "rows": 24 }),
+            ),
+            ("terminal", "terminal_close", json!({})),
+            ("process", "processes", json!({})),
+            ("process", "process_output", json!({})),
+            (
+                "browser",
+                "browser_open",
+                json!({ "url": "http://localhost" }),
+            ),
+            ("browser", "browser_snapshot", json!({})),
+            (
+                "browser",
+                "browser_navigate",
+                json!({ "url": "http://localhost" }),
+            ),
+            ("browser", "browser_close", json!({})),
+            ("artifact", "artifacts", json!({})),
+            ("artifact", "artifact", json!({})),
+            ("picture", "picture", json!({})),
+        ] {
+            assert!(
+                allowed("chat_resource", &resource(kind, op, input)).is_ok(),
+                "{kind} {op}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hub_cannot_capture_the_screen_stop_a_process_or_reach_an_extension() {
+        for (kind, op) in [
+            ("picture", "computer_picture"),
+            ("process", "process_stop"),
+            ("extension", "extension"),
+            ("invocation", "invocation"),
+            ("file", "file_open"),
+            // A kind takes its own operations only.
+            ("file", "terminal_open"),
+            ("terminal", "file_read"),
+            ("project", "terminal_open"),
+        ] {
+            assert!(
+                allowed("chat_resource", &resource(kind, op, json!({}))).is_err(),
+                "{kind} {op}"
+            );
+        }
+        let mut file = resource("file", "file_read", json!({ "path": "a" }));
+        file["ref"]["authority"] = json!({ "scope": "project", "route": "r" });
+        assert!(
+            allowed("chat_resource", &file).is_err(),
+            "project authority"
+        );
+    }
+
+    #[test]
     fn every_chat_call_it_makes_is_one_a_runtime_makes_on_a_chat_it_holds() {
         for call in CALLS
             .iter()
@@ -248,15 +400,6 @@ mod tests {
             assert!(allowed(call, &json!({})).is_err(), "{call}");
         }
         for (kind, op, input) in [
-            ("terminal", "terminal_open", json!({})),
-            (
-                "terminal",
-                "terminal_write",
-                json!({ "data": "rm -rf ~\n" }),
-            ),
-            ("file", "file_read", json!({ "path": "a" })),
-            ("file", "file_write", json!({ "path": "a" })),
-            ("browser", "browser_open", json!({})),
             ("project", "create_agent", json!({ "request_id": "x" })),
             ("project", "spawn_agent", json!({})),
             ("project", "terminate_agent", json!({})),
@@ -276,7 +419,6 @@ mod tests {
                 "agent_folder",
                 json!({ "agent": "a", "path": "/" }),
             ),
-            ("terminal", "subscribe", json!({})),
         ] {
             assert!(
                 allowed("chat_resource", &resource(kind, op, input)).is_err(),

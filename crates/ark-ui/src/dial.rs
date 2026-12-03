@@ -877,6 +877,9 @@ pub(crate) async fn member(
     let set = |s: DialState| *state.lock().unwrap() = s;
     let mut backoff = Duration::from_secs(1);
     let mut in_team = false;
+    // Whether this run dialed since the membership last ended: what the runtime opened here
+    // closes when it ends, also when no team was made.
+    let mut dialed = false;
     // Which membership the team place was made for, and whether stale mirrors were looked for.
     let mut up_for: Option<(String, String)> = None;
     let mut looked = false;
@@ -889,7 +892,10 @@ pub(crate) async fn member(
             });
             // Left or removed: the team goes. Also on the first look, for mirrors an earlier run
             // left when it was left while this one was closed.
-            if std::mem::take(&mut in_team) | !std::mem::replace(&mut looked, true) {
+            if std::mem::take(&mut in_team)
+                | std::mem::take(&mut dialed)
+                | !std::mem::replace(&mut looked, true)
+            {
                 team.gone();
             }
             up_for = None;
@@ -908,6 +914,7 @@ pub(crate) async fn member(
         set(DialState::Connecting);
         match dial(&m).await {
             Ok((ws, opens)) => {
+                dialed = true;
                 set(DialState::Ok);
                 backoff = Duration::from_secs(1);
                 #[cfg(unix)]

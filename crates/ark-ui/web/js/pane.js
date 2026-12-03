@@ -165,10 +165,13 @@ export class Pane {
         t.view.append(unavailable);
         const connection = () => {
           const offline = !t.api.online();
+          const outdated = offline ? "" : t.api.outdated();
+          const blocked = offline || !!outdated;
+          unavailable.textContent = outdated ? `Update ARK on ${outdated} to open its files` : "That computer is not answering";
           t.view.toggleAttribute("data-resource-offline", offline);
-          unavailable.hidden = !offline;
-          for (const child of t.view.children) if (child !== unavailable) child.inert = offline;
-          if (!offline) {
+          unavailable.hidden = !blocked;
+          for (const child of t.view.children) if (child !== unavailable) child.inert = blocked;
+          if (!blocked) {
             if (typeof t.ctl?.reconnect === "function") t.ctl.reconnect();
             else t.ctl?.refresh?.();
           }

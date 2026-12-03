@@ -281,6 +281,14 @@ impl Computers {
             .map(|r| r.name)
     }
 
+    /// The id of the computer called `name` that dials in.
+    pub(crate) fn dial_id(&self, name: &str) -> Option<String> {
+        self.records()
+            .into_iter()
+            .find(|r| r.name == name)
+            .and_then(|r| r.dial)
+    }
+
     /// True the first time only: the one watcher of removed computers starts then.
     pub(crate) fn start_watching_removed(&self) -> bool {
         !self

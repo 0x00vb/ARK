@@ -84,3 +84,26 @@ Check: `crates/ark-ui/tests/hub.rs` `a_hub_refuses_a_join_that_offers_anything_b
 `a_hub_token_opens_the_hubs_calls_and_nothing_an_owner_has`,
 `an_apps_command_invites_and_removes_a_computer_on_the_hubs_store`; `hub_scope.rs` unit tests;
 `access.rs` `a_hub_token_is_read_only_by_check_hub`.
+
+## Amendment (2026-12-03): open everywhere
+
+The owner chose that the same account sees and edits an agent's Files, Terminal and Browser from
+any device while its computer is joined. `hub_scope::resource_allowed` now takes, with chat
+authority on a chat this computer anchors for the hub (`hub_anchor`, and the reference names that
+chat), these operations: file (read, list, write, edit, restore, upload), terminal (open, read,
+input, resize, close), process (list, output), browser (every operation of the agent's browser
+view), and an agent's artifact and picture. Screen capture (`ComputerPicture`), `ProcessStop`,
+extensions and invocations stay refused. Project operations keep the list above. The hub hears
+Terminal, process and file events of its anchors only; another Terminal's bytes and every app
+event stay on this computer. A member (0147) gets the same through the hub and hears only the
+Terminals it opened. A mirror project's Terminal opens on its computer through the anchor, never
+as a copy. A Terminal or browser the hub opened closes when this computer leaves (a shell the
+person already had stays). The computer's `hello` lists `opens`; the page says "Update ARK on
+`<name>` to open its files" for a computer without it.
+
+Remaining risk, replacing the paragraph above: a compromised hub has a shell as the person on
+every joined computer, reads and writes the files of its agents' projects, and drives the
+agent's browser, while joined. A compromised member has the same on the other joined computers.
+The computer's own rules still hold: paths stay in the project folder, settings, permissions and
+sign-ins stay closed, a step is allowed once or not at all, and no runtime secret reaches the
+shell (ADR 0148). Leave ends it.

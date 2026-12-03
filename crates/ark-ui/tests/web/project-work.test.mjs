@@ -724,3 +724,25 @@ test('a detached Work approval remains clickable over the transparent workspace'
   await page.evaluate(()=>window.__approvalPane.restoreConversation());
   assert.equal(await page.evaluate(()=>window.__approvalHome.querySelector('.work-questions').classList.contains('workspace-conversation-attention')),false);
 }));
+
+test('a pane of a computer with an older ARK says to update it, and opens once it answers', () => fixture(async page => {
+  await page.evaluate(async () => {
+    const { Pane } = await import('./js/pane.js');
+    window.__outdated = 'Mac B'; window.__fire = null;
+    const api = {
+      remoteResource: true, online: () => true, outdated: () => window.__outdated, setFocus() {}, toast() {},
+      on: (name, fn) => { if (name === 'ark:resource_connection') window.__fire = fn; return () => {}; },
+    };
+    window.__pane = new Pane(document.getElementById('app'), { setFocus() {}, toast() {} });
+    window.__pane.reset('a');
+    window.__pane.openTab('files', 'Files', 'box', el => { el.append(document.createElement('button')); return {}; }, {}, { api });
+    window.__pane.open();
+  });
+  const line = page.locator('.pane-view[data-key="files"] .resource-unavailable');
+  assert.equal(await line.textContent(), 'Update ARK on Mac B to open its files');
+  assert.equal(await line.isHidden(), false);
+  assert.equal(await page.locator('.pane-view[data-key="files"] button').evaluate(el => el.inert), true);
+  await page.evaluate(() => { window.__outdated = ''; window.__fire(); });
+  assert.equal(await line.isHidden(), true);
+  assert.equal(await page.locator('.pane-view[data-key="files"] button').evaluate(el => el.inert), false);
+}, { boot: true }));

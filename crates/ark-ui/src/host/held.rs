@@ -535,25 +535,32 @@ impl Host {
                     if self.links.state(place) != Some(State::Ok) {
                         return Some(Err(anyhow::anyhow!("{place} is not answering")));
                     }
-                    let closes = serde_json::from_value::<crate::resource::ResourceOperation>(
+                    let operation = serde_json::from_value::<crate::resource::ResourceOperation>(
                         params["operation"].clone(),
-                    )
-                    .is_ok_and(|operation| {
+                    );
+                    let closes = operation.as_ref().is_ok_and(|operation| {
                         operation.kind == crate::resource::ResourceOperationKind::TerminalClose
                     });
-                    let answer = self
-                        .links
-                        .chat(
-                            place,
-                            "project_resource",
-                            json!({
-                                "origin": ark_interact::held::runtime_id(&self.engine),
-                                "origin_project": kept.source_project,
-                                "ref": reference,
-                                "operation": params["operation"],
-                            }),
-                        )
-                        .await;
+                    let answer = match (&kept.anchor, operation) {
+                        (Some(_), Ok(operation)) => {
+                            Box::pin(self.anchor_terminal_call(&route, &kept, operation)).await
+                        }
+                        (Some(_), Err(error)) => Err(error.into()),
+                        (None, _) => {
+                            self.links
+                                .chat(
+                                    place,
+                                    "project_resource",
+                                    json!({
+                                        "origin": ark_interact::held::runtime_id(&self.engine),
+                                        "origin_project": kept.source_project,
+                                        "ref": reference,
+                                        "operation": params["operation"],
+                                    }),
+                                )
+                                .await
+                        }
+                    };
                     if closes && answer.is_ok() {
                         self.end_project_terminal_routes(
                             &kept.runtime,

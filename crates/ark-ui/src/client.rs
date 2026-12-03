@@ -327,17 +327,24 @@ pub(crate) async fn projects(host: &Arc<Host>) -> anyhow::Result<ark_protocol::P
         .unwrap_or("This computer")
         .to_string();
     let rows = host.call("projects", json!({})).await?;
+    // A project that mirrors a joined computer's lives there: its folder and Terminal are there.
+    let mirrors = host.mirror_places();
     let projects = rows
         .as_array()
         .into_iter()
         .flatten()
-        .map(|project| ark_protocol::ProjectSummary {
-            id: project["id"].as_str().unwrap_or("").to_string(),
-            name: project["name"].as_str().unwrap_or("Project").to_string(),
-            computer: here.clone(),
-            has_folder: project["workspace"]
-                .as_str()
-                .is_some_and(|path| !path.is_empty()),
+        .map(|project| {
+            let id = project["id"].as_str().unwrap_or("").to_string();
+            let mirrored = mirrors.get(&id);
+            ark_protocol::ProjectSummary {
+                name: project["name"].as_str().unwrap_or("Project").to_string(),
+                computer: mirrored.cloned().unwrap_or_else(|| here.clone()),
+                has_folder: mirrored.is_some()
+                    || project["workspace"]
+                        .as_str()
+                        .is_some_and(|path| !path.is_empty()),
+                id,
+            }
         })
         .collect();
     Ok(ark_protocol::ProjectsSnapshot {

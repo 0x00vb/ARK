@@ -3,7 +3,7 @@
 //! Front-ends build their model picker from it.
 
 use crate::cli::{self, Cli};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// The built-in provider names a model spec may start with (`claude:sonnet`, `ollama qwen3:4b`).
@@ -15,6 +15,7 @@ pub const PROVIDERS: &[&str] = &[
     "claude",
     "codex",
     "opencode-go",
+    "lent",
     "mock",
 ];
 
@@ -26,10 +27,12 @@ pub enum BackendKind {
     Api,
     /// A named OpenAI-compatible endpoint ([`crate::endpoints`]).
     Endpoint,
+    /// A subscription a joined computer lends ([`crate::lent`]).
+    Lent,
 }
 
 /// A model the provider advertised, with the effort choices it accepts.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelOption {
     /// The identifier used in a model spec.
     pub id: String,
@@ -38,7 +41,7 @@ pub struct ModelOption {
     /// Supported effort values, in the provider's preferred order.
     pub efforts: Vec<String>,
     /// The effort used when a spec does not name one.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<String>,
     /// A model to chat with, not an embedding model ([`is_chat_model`]). Pickers offer only
     /// these (ADR 0144). The catalog sets it.
@@ -117,14 +120,16 @@ pub fn is_chat_model(id: &str) -> bool {
 }
 
 /// The model a runtime with no choice starts on (ADR 0142): the first ready backend the person
-/// connected, in the order subscription, local, API key, and its first chat model. Never a named
-/// endpoint an app registered, nor a second account: those are chosen, not defaulted to.
+/// connected, in the order subscription, local, API key, a sign-in a joined computer lends
+/// (ADR 0149), and its first chat model. Never a named endpoint an app registered, nor a second
+/// account (also a lent one): those are chosen, not defaulted to.
 /// `None`: nothing is connected, and the person is asked.
 pub fn default_model(backends: &[Backend]) -> Option<String> {
     [
         BackendKind::Subscription,
         BackendKind::Local,
         BackendKind::Api,
+        BackendKind::Lent,
     ]
     .iter()
     .find_map(|kind| {
@@ -137,7 +142,9 @@ pub fn default_model(backends: &[Backend]) -> Option<String> {
                     .iter()
                     .map(|o| o.id.as_str())
                     .chain(b.models.iter().map(String::as_str))
-                    .find(|m| is_chat_model(m))?;
+                    .find(|m| {
+                        is_chat_model(m) && !(*kind == BackendKind::Lent && m.contains('~'))
+                    })?;
                 Some(format!("{}:{first}", b.provider))
             })
     })
@@ -146,6 +153,13 @@ pub fn default_model(backends: &[Backend]) -> Option<String> {
 /// Check every backend. Runs the checks at once; a slow or missing one costs at most a few
 /// seconds and never fails the listing.
 pub async fn catalog() -> Vec<Backend> {
+    let (mut out, lent) = tokio::join!(own(), crate::lent::backends());
+    out.extend(lent);
+    out
+}
+
+/// What this machine itself offers: the part of the catalog that needs no joined computer.
+pub(crate) async fn own() -> Vec<Backend> {
     let named = crate::endpoints::endpoints();
     let (claude, codex, codex_models, ollama, named) = tokio::join!(
         cli::status(Cli::Claude),
@@ -288,7 +302,7 @@ pub async fn catalog() -> Vec<Backend> {
 
 /// Every ready backend lists its models as options with the chat mark: those that only listed
 /// ids get one option each, named without Ollama's `:latest`.
-fn with_options(b: &mut Backend) {
+pub(crate) fn with_options(b: &mut Backend) {
     if b.model_options.is_empty() {
         b.model_options = b
             .models
@@ -423,6 +437,30 @@ mod default_tests {
         assert_eq!(default_model(&signed_in).as_deref(), Some("claude:sonnet"));
         let only_endpoint = vec![backend("router", BackendKind::Endpoint, true, &["gpt-5"])];
         assert_eq!(default_model(&only_endpoint), None);
+    }
+
+    #[test]
+    fn a_sign_in_a_computer_lends_is_the_last_default_and_never_an_account() {
+        let lent = |models: &[&str]| backend("lent", BackendKind::Lent, true, models);
+        let api = backend("anthropic", BackendKind::Api, true, &["claude-sonnet-5-5"]);
+        assert_eq!(
+            default_model(&[lent(&["claude:sonnet"]), api]).as_deref(),
+            Some("anthropic:claude-sonnet-5-5"),
+            "what this runtime has comes first"
+        );
+        assert_eq!(
+            default_model(&[lent(&["claude:sonnet", "claude:opus"])]).as_deref(),
+            Some("lent:claude:sonnet")
+        );
+        assert_eq!(
+            default_model(&[lent(&[
+                "claude~f47ac10b-58cc-4372-a567-0e02b2c3d479:opus",
+                "codex:default"
+            ])])
+            .as_deref(),
+            Some("lent:codex:default"),
+            "a lent account is chosen, not defaulted to"
+        );
     }
 }
 

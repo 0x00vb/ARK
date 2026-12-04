@@ -21,6 +21,7 @@ pub mod cli;
 mod codex_app;
 pub mod endpoints;
 pub mod keys;
+pub mod lent;
 mod live;
 pub mod mock;
 mod ollama;
@@ -116,6 +117,11 @@ pub enum ProviderError {
     /// never shown to the model as its mistake (ADR 0050).
     #[error("{provider} refused the request: {detail}")]
     Refused { provider: String, detail: String },
+    /// A model a joined computer lends could not be used ([`lent`]). `words` is what the person
+    /// reads. `choose`: no computer lends it, so another model must be chosen; otherwise
+    /// sending again may work.
+    #[error("{words}")]
+    Away { words: String, choose: bool },
     #[error("missing credential: {0}")]
     MissingCredential(String),
     /// Nothing was chosen and nothing connected was found ([`NoModel`]).
@@ -144,6 +150,7 @@ impl ProviderError {
             ProviderError::Api { .. }
             | ProviderError::OutOfCredit { .. }
             | ProviderError::Retired { .. }
+            | ProviderError::Away { .. }
             | ProviderError::MissingCredential(_)
             | ProviderError::NoModel
             | ProviderError::Serde(_) => false,
@@ -595,6 +602,7 @@ fn build_box(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
             Cli::Codex,
             model.unwrap_or_default(),
         )?)),
+        lent::PROVIDER => Ok(Box::new(lent::LentModel::new(&model.unwrap_or_default())?)),
         "mock" => {
             let path = std::env::var("ARK_MOCK_SCRIPT")
                 .map_err(|_| ProviderError::MissingCredential("ARK_MOCK_SCRIPT".into()))?;

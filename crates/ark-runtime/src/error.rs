@@ -37,6 +37,11 @@ pub enum AgentError {
     #[error("{message}")]
     OutOfCredit { provider: String, message: String },
 
+    /// The model is one a joined computer lends and it could not be used. `message` is the
+    /// words for the person. `choose`: none lends it, and the turn goes on with another model.
+    #[error("{message}")]
+    ModelAway { message: String, choose: bool },
+
     #[error("serde: {0}")]
     Serde(#[from] serde_json::Error),
 
@@ -65,6 +70,10 @@ impl AgentError {
             ark_model::ProviderError::OutOfCredit { provider, detail } => AgentError::OutOfCredit {
                 provider: provider.clone(),
                 message: detail.clone(),
+            },
+            ark_model::ProviderError::Away { words, choose } => AgentError::ModelAway {
+                message: words.clone(),
+                choose: *choose,
             },
             ark_model::ProviderError::Malformed { provider, detail } => AgentError::UnusableReply {
                 provider: provider.clone(),

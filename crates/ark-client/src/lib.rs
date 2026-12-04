@@ -250,6 +250,51 @@ impl Client {
         Ok(receiver)
     }
 
+    /// POST `body` to `path` and follow the event stream it answers: each `data:` line as a
+    /// value, and `{"alive": true}` for each ping. The channel closes when the stream ends;
+    /// dropping the receiver closes the connection.
+    pub async fn post_events(
+        &self,
+        path: &str,
+        body: &Value,
+    ) -> anyhow::Result<mpsc::Receiver<Value>> {
+        let response = self
+            .http
+            .post(format!("{}{path}", self.base))
+            .bearer_auth(&self.token)
+            .json(body)
+            .send()
+            .await
+            .map_err(|error| self.unreachable(error))?;
+        if !response.status().is_success() {
+            return Err(self.protocol_error(response).await);
+        }
+        let (sender, receiver) = mpsc::channel(64);
+        let mut body = response.bytes_stream();
+        let mut lines = SseLines::default();
+        tokio::spawn(async move {
+            loop {
+                let chunk = tokio::select! {
+                    _ = sender.closed() => return,
+                    chunk = body.next() => match chunk {
+                        Some(Ok(chunk)) => chunk,
+                        _ => return,
+                    },
+                };
+                let (ping, events) = lines.push(&chunk);
+                if ping && sender.send(json!({ "alive": true })).await.is_err() {
+                    return;
+                }
+                for value in events {
+                    if sender.send(value).await.is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+        Ok(receiver)
+    }
+
     async fn client_get<T: DeserializeOwned>(&self, path: &str, auth: bool) -> anyhow::Result<T> {
         let request = self.http.get(format!("{}{path}", self.base));
         let request = if auth {

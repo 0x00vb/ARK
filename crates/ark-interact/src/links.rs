@@ -126,7 +126,16 @@ impl Drop for Links {
 
 /// The calls a runtime makes on a computer that joined it about that joining (ADR 0138):
 /// signing itself out there when the person removes the computer.
-pub const HUB_CALLS: &[&str] = &["hub_leave", "hub_agents", "hub_reached_done"];
+pub const HUB_CALLS: &[&str] = &[
+    "hub_leave",
+    "hub_agents",
+    "hub_reached_done",
+    // What the computer lends (ADR 0149).
+    "lend_offers",
+];
+
+/// Where a joined computer answers a lent model call (ADR 0149).
+pub const LEND_PATH: &str = "/lend/v1/complete";
 
 /// Whether `path` is one of the reads a runtime makes on a joined computer's `client/v1` for
 /// a client of its own (ADR 0139): an agent's conversations, one chat, or a result of one chat.
@@ -361,6 +370,24 @@ impl Links {
         );
         let f = self.get(runtime)?;
         call(&f, method, params).await
+    }
+
+    /// One lent model call on a computer that joined this runtime (ADR 0149): the events it
+    /// answers as they come (`{"text"}`, then `{"done"}` or `{"error"}`, `{"alive"}` for its
+    /// pings). Dropping the receiver ends the call there. Errors are in words, without its
+    /// address or token.
+    pub async fn lend(
+        &self,
+        runtime: &str,
+        call: &ark_sdk::prelude::ark_model::lent::Call,
+    ) -> anyhow::Result<tokio::sync::mpsc::Receiver<Value>> {
+        let f = self.get(runtime)?;
+        let body = serde_json::to_value(call)?;
+        match tokio::time::timeout(CALL, f.client.post_events(LEND_PATH, &body)).await {
+            Ok(Ok(rx)) => Ok(rx),
+            Ok(Err(e)) => Err(anyhow::anyhow!(plain(&e, &f.link))),
+            Err(_) => anyhow::bail!("{runtime} is not answering"),
+        }
     }
 
     /// One read of a joined computer's `client/v1` for a client of this runtime: only the

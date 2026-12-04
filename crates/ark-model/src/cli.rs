@@ -382,6 +382,8 @@ pub struct CliModel {
     model: String,
     effort: Option<String>,
     program: Option<PathBuf>,
+    /// The folder its calls run in, when not the shared empty one ([`CliModel::in_dir`]).
+    dir: Option<PathBuf>,
     calls: AtomicU64,
     /// Claude Code processes kept for vendor sessions, by session id. Only idle ones are
     /// here: a call takes its process out and puts it back after a complete reply.
@@ -425,6 +427,7 @@ impl CliModel {
             },
             effort,
             program: None,
+            dir: None,
             calls: AtomicU64::new(0),
             idle: Arc::default(),
             no_app: Default::default(),
@@ -478,6 +481,20 @@ impl CliModel {
     pub fn with_program(mut self, path: impl Into<PathBuf>) -> Self {
         self.program = Some(path.into());
         self
+    }
+
+    /// Run its calls in `dir` (an empty folder the caller makes and removes) instead of the
+    /// shared empty one.
+    pub fn in_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.dir = Some(dir.into());
+        self
+    }
+
+    fn work_dir(&self) -> Result<PathBuf> {
+        match &self.dir {
+            Some(dir) => Ok(dir.clone()),
+            None => work_dir(),
+        }
     }
 
     fn program(&self) -> Result<PathBuf> {
@@ -591,7 +608,7 @@ impl CliModel {
                     Some(sys),
                     CLAUDE_REPLY_SCHEMA,
                 ))
-                .current_dir(work_dir()?);
+                .current_dir(self.work_dir()?);
                 LiveProcess::spawn(cmd).map_err(|e| self.api(format!("could not start: {e}")))?
             }
         };
@@ -706,7 +723,7 @@ impl CliModel {
                 }
             }
         };
-        let dir = match work_dir() {
+        let dir = match self.work_dir() {
             Ok(d) => d,
             Err(e) => return Some(Err(e)),
         };
@@ -868,7 +885,7 @@ impl CliModel {
         search: bool,
     ) -> Result<Parsed> {
         let bin = self.program()?;
-        let dir = work_dir()?;
+        let dir = self.work_dir()?;
         let (mut cmd, out_file) = match self.cli {
             Cli::Claude => {
                 let mut c = self.command(&bin)?;

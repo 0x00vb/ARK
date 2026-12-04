@@ -36,6 +36,8 @@ pub(crate) const CALLS: &[&str] = &[
     "hub_leave",
     "hub_agents",
     "hub_reached_done",
+    // What this computer lends of its sign-ins, and nothing else of them (ADR 0149).
+    "lend_offers",
     // Chats the hub holds here (`held::CHAT_CALLS` without sign-ins, keys, installs, project
     // Terminals and copies).
     "chat_send",

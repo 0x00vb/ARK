@@ -1078,6 +1078,7 @@ impl Host {
                 "cancelled",
                 "error",
                 "out_of_credit",
+                "model_away",
                 "answer",
                 "steps",
                 "footer",

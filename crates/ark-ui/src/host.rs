@@ -76,6 +76,7 @@ mod copying;
 mod groups;
 mod held;
 mod hub;
+mod lend;
 pub(crate) mod placed;
 mod send;
 
@@ -900,6 +901,10 @@ pub struct Host {
     pub(crate) team_place: Mutex<Option<String>>,
     /// What `busy` said last, so `{kind: "busy", on}` goes out only when it changes.
     busy_on: Mutex<bool>,
+    /// What this computer lends of its sign-ins to the runtime it joined (ADR 0149).
+    lending: lend::Lending,
+    /// What this runtime uses of the sign-ins the computers that joined it lend (ADR 0149).
+    lender: std::sync::OnceLock<Arc<lend::HubLender>>,
     /// Event streams each joined computer holds open now.
     member_events: Arc<Mutex<HashMap<String, usize>>>,
     /// What each joined computer opened through this runtime, as `(chat, kind, id)`: its
@@ -1433,6 +1438,8 @@ impl Host {
             account_hubs: std::sync::atomic::AtomicUsize::new(0),
             team_place: Mutex::new(None),
             busy_on: Mutex::new(false),
+            lending: lend::Lending::default(),
+            lender: Default::default(),
             member_events: Arc::new(Mutex::new(HashMap::new())),
             member_opens: Mutex::new(HashMap::new()),
             hub_opens: Mutex::new(HashSet::new()),
@@ -1582,10 +1589,12 @@ impl Host {
         v
     }
 
-    /// Whether this computer works now: a chat runs a turn, or an agent's task runs. An app
-    /// keeps the computer awake while it does; `{kind: "busy", on}` says when it changes.
+    /// Whether this computer works now: a chat runs a turn, an agent's task runs, or it lends
+    /// a model call. An app keeps the computer awake while it does; `{kind: "busy", on}` says
+    /// when it changes.
     pub fn busy(&self) -> bool {
         !self.working_here().is_empty()
+            || self.lending.active()
             || self.orchs.list().iter().any(|o| {
                 o.tasks()
                     .iter()
@@ -2399,6 +2408,10 @@ impl Host {
             }
         }
         c.start();
+        let lender = lend::HubLender::new(self.links.clone(), c.clone());
+        let lent: Arc<dyn ark_sdk::prelude::ark_model::lent::Lender> = lender.clone();
+        ark_sdk::prelude::ark_model::lent::register(&lent);
+        let _ = self.lender.set(lender);
         let _ = self.computers.set(c);
     }
 
@@ -5234,6 +5247,11 @@ impl Host {
                 Ok(json!({ "code": code, "ends_ms": ends_ms }))
             }
             // The runtime this one joined removed it: sign that runtime out here (ADR 0138).
+            "lend_offers" => Ok(self.lend_offers().await),
+            "lend_sign_ins" => match params["on"].as_bool() {
+                Some(on) => self.lend_set(on),
+                None => Ok(self.lend_status()),
+            },
             "hub_leave" => {
                 crate::dial::removed(self.engine.store.root(), self.dial_secrets().as_ref())?;
                 Ok(json!({}))
@@ -7332,6 +7350,7 @@ impl Host {
             "cancelled": cancelled,
             "error": error,
             "out_of_credit": end.out_of_credit(),
+            "model_away": end.model_away(),
             "answer": answer,
             "steps": steps,
             "footer": end.footer,

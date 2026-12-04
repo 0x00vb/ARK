@@ -996,6 +996,21 @@ impl TurnEnd {
         self.result.as_ref().err().and_then(OutOfCredit::of)
     }
 
+    /// The turn stopped because the model is one a joined computer lends and none does: a
+    /// front-end offers another model.
+    pub fn model_away(&self) -> bool {
+        matches!(
+            self.result.as_ref().err(),
+            Some(ArkError::Runtime(ark_runtime::AgentError::ModelAway {
+                choose: true,
+                ..
+            })) | Some(ArkError::Provider(ark_model::ProviderError::Away {
+                choose: true,
+                ..
+            }))
+        )
+    }
+
     /// Why it failed, as the person reads it ([`crate::labels::person_error`]).
     pub fn error_line(&self) -> Option<String> {
         self.result

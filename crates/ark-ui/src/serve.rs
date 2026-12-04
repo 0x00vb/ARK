@@ -311,6 +311,9 @@ struct RequestContext {
     /// Set on a connection that is a stream a computer opened in its dial: the computer's id.
     /// It is served as a member of this runtime and nothing else (`member_request`).
     member: Option<String>,
+    /// Set on a connection that is a stream the runtime this computer joined opened in its
+    /// dial.
+    dialed: bool,
 }
 
 struct ProviderAuthorizationGuard {
@@ -439,6 +442,7 @@ async fn serve_with(
         provider_listener_id: provider_listener_id.clone(),
         members: members_tx,
         member: None,
+        dialed: false,
     };
     let webhook_listener = host.register_webhook_listener(port, webhook_origin.as_deref())?;
     // Streams of the runtime this one joined arrive as connections (ADR 0138).
@@ -507,7 +511,8 @@ async fn serve_with(
                     let Ok(permit) = Arc::clone(&limits.open).try_acquire_owned() else {
                         continue;
                     };
-                    let request_context = request_context.clone();
+                    let mut request_context = request_context.clone();
+                    request_context.dialed = true;
                     connections.spawn(async move {
                         let _ = handle(sock, request_context, permit).await;
                     });
@@ -785,6 +790,9 @@ async fn read_request<S: AsyncRead + Unpin>(
         (ListenerSurface::ClientOnly, "/client/v1/pair")
         | (ListenerSurface::ClientOnly, "/client/v1/account-pair") => CLIENT_PAIR_BODY_BYTES,
         (ListenerSurface::ClientOnly, _) => CLIENT_BODY_BYTES,
+        (ListenerSurface::Full, ark_interact::links::LEND_PATH) => {
+            ark_sdk::prelude::ark_model::lent::MAX_BODY
+        }
         (ListenerSurface::Full, _) => 32 * 1024 * 1024,
     };
     if len > body_limit {
@@ -947,6 +955,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
         limits,
         members,
         member,
+        dialed,
     } = context;
     let check = check.as_ref();
     let entry = entry.as_ref();
@@ -1283,6 +1292,21 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 tracing::info!("dial of {id}: {e:#}");
             }
             Ok(())
+        }
+        // A model call the runtime this computer joined asks it to lend (ADR 0149): a hub token on
+        // a stream of the dial, nothing else.
+        ("POST", ark_interact::links::LEND_PATH) if surface == ListenerSurface::Full => {
+            if authed {
+                return respond(&mut sock, "403 Forbidden", "text/plain", b"forbidden").await;
+            }
+            if !(hub_authed && dialed) {
+                return respond(&mut sock, "404 Not Found", "text/plain", b"not found").await;
+            }
+            if !places.stream() {
+                places.waiting();
+                return busy(&mut sock).await;
+            }
+            lend_stream(sock, &host, &req.body).await
         }
         ("GET", "/client/bootstrap") => {
             let body =
@@ -3090,6 +3114,51 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             None => respond(&mut sock, "404 Not Found", "text/plain", b"not found").await,
         },
         _ => respond(&mut sock, "405 Method Not Allowed", "text/plain", b"").await,
+    }
+}
+
+/// Answer a lent model call as `text/event-stream`: the events of [`LendRun`], pings while it
+/// thinks. The runtime closing the stream ends the call, and its program with it.
+async fn lend_stream<S: AsyncRead + AsyncWrite + Unpin>(
+    mut sock: S,
+    host: &Arc<Host>,
+    body: &[u8],
+) -> anyhow::Result<()> {
+    use ark_sdk::prelude::ark_model::lent::Event;
+    let run = match host.lend_begin(body) {
+        Ok(run) => run,
+        Err(refusal) => {
+            return respond(
+                &mut sock,
+                "200 OK",
+                "text/event-stream",
+                format!(": ready\n\ndata: {}\n\n", refusal.to_json()).as_bytes(),
+            )
+            .await
+        }
+    };
+    sock.write_all(
+        format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n{PAGE_HEADERS}Connection: close\r\n\r\n: ready\n\n")
+            .as_bytes(),
+    )
+    .await?;
+    let (mut peer, mut output) = tokio::io::split(sock);
+    let (events, mut heard) = tokio::sync::mpsc::unbounded_channel::<Event>();
+    let call = run.go(events);
+    tokio::pin!(call);
+    let mut over = false;
+    let mut unexpected = [0u8; 1];
+    let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
+    loop {
+        tokio::select! {
+            closed = peer.read(&mut unexpected) => { closed?; return Ok(()); }
+            _ = &mut call, if !over => { over = true; }
+            event = heard.recv() => match event {
+                Some(event) => output.write_all(format!("data: {}\n\n", event.to_json()).as_bytes()).await?,
+                None => return Ok(()),
+            },
+            _ = ping.tick() => output.write_all(b": ping\n\n").await?,
+        }
     }
 }
 

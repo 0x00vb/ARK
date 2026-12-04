@@ -137,6 +137,8 @@ pub(crate) struct Computers {
 struct Dialed {
     stop: tokio::sync::oneshot::Sender<()>,
     done: Arc<tokio::sync::Mutex<()>>,
+    /// When this dial was carried here.
+    at: std::time::Instant,
 }
 
 fn secret_name(name: &str) -> String {
@@ -273,6 +275,19 @@ impl Computers {
             .collect()
     }
 
+    /// The computers that dial in and are dialed now, the one that dialed last first.
+    pub(crate) fn dialed_recent(&self) -> Vec<String> {
+        let mut dialed: Vec<(std::time::Instant, String)> = self
+            .dials
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(id, d)| Some((d.at, self.dial_name(id)?)))
+            .collect();
+        dialed.sort_by_key(|d| std::cmp::Reverse(d.0));
+        dialed.into_iter().map(|(_, name)| name).collect()
+    }
+
     /// The name here of the computer `id` that dials in.
     pub(crate) fn dial_name(&self, id: &str) -> Option<String> {
         self.records()
@@ -339,6 +354,7 @@ impl Computers {
                 Dialed {
                     stop,
                     done: done.clone(),
+                    at: std::time::Instant::now(),
                 },
             );
             // The dial before goes first, and its socket with it.

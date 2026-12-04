@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.62.0] - 2026-12-04
+
 ### Added
 
 - A phone paired with a runtime opens a result file of an agent on a computer that joined it:

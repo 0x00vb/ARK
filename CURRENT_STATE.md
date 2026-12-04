@@ -1,13 +1,14 @@
-# Branch one-place: one place for the person's agents and models (2026-12-03, not released)
+# Core 0.62.0: one place for the person's agents and models (2026-12-04)
 
 | Item | State |
 |---|---|
-| Branch | `one-place` in worktree `ark-oneplace`, off bf685ef (v0.61.0). Not merged, not tagged, not pushed. Desktop builds against it |
+| Latest tag | v0.62.0 (2026-12-04), over v0.61.0 (bf685ef). Released from worktree `ark-oneplace` (branch `one-place`, off origin/main) |
 | Pieces | No new chat on the team or a joined computer, approvals from a joined computer offer once or no (8b9c0cc). A phone opens a result of a mirrored agent (de1c6db). `Host::busy` and a `busy` event so an app keeps the computer awake (62d8764). Files, Terminal and Browser of an agent open from any device of the team (5813b61, ADR 0138, 0147). A runtime uses a model a joined computer lends (1124d01, 6399598, ADR 0149). OpenCode CLI provider (31e8494). Review fixes (c82f391, 14944a0, 635a2e9): Leave drops the hub's subscriptions, a lent call counts when it starts, only offered models are lent, an unreadable switch reads as off, pictures and agent chat files follow the far computer's ARK version |
 | Decision kept | One Terminal everywhere: a hub opening the Terminal of an anchored project gets the person's own project Terminal, scrollback included. Terminals of other projects never reach the hub |
 | Review | qa implementation gate: pass after should-fixes, `../board/evidence/one-place-20261203/REVIEW-IMPL.md`. All seven fixed |
-| Waits | An ARK tag (`docs/RELEASING.md`). Desktop 0.29.0 pins it. The Cloud slot image follows. The owner's vendor-terms OK (board card cdd45813) for lending Claude Code, Codex and OpenCode sign-ins. Live checks with a real Claude Code, Codex and OpenCode on two Macs |
-| Not proven here | A live lent call on a real plan; two real Macs and a hub restart; the full `scripts/ci.sh` on this tree (focused tests, clippy and fmt only) |
+| Waits | Desktop 0.29.0 pins it. The Cloud slot image follows. The owner's vendor-terms OK (board card cdd45813) for lending Claude Code, Codex and OpenCode sign-ins. Live checks with a real Claude Code, Codex and OpenCode on two Macs |
+| Checks | `scripts/ci.sh` on the other MacBook (ulimit -n 10240; `the_native_screen_lists_apps_and_reads_the_front_window` needs a screen and passes here); page tests here: 68 pass, `an_apps_conversation_draws_exactly_as_the_chat` and `primary_buttons_read_in_light_and_dark_with_any_accent` fail as at v0.61.0 (card 787801b6). Evidence `../board/evidence/one-place-20261203/` |
+| Not proven | A live lent call on a real plan; two real Macs and a hub restart |
 
 # Core 0.61.0: a work root for hosted runtimes, no runtime credentials in children (2026-12-02)
 

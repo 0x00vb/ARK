@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.62.1] - 2026-12-04
+
 ### Fixed
 
 - A debug build no longer overflows a 2 MiB worker stack when a chat call opens an agent: `Host::call`

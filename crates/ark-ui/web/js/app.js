@@ -70,11 +70,12 @@ const api = {
   fileSnapshots: () => !!state.fileSnapshots,
   // Whether this page's own runtime takes `task.images` in `submit_task` and `work_admit` (its
   // hello says so). A runtime without the flag drops them without saying so. A chat asks
-  // `ark.at(location).taskImages()`, which says the same for a chat of another computer.
+  // `ark.at(location).taskImages()`, which is also false for a computer whose ARK is too old
+  // (its `resource_connection` says `update`).
   taskImages: () => !!state.taskImages,
   // Whether this page's own runtime resolves an agent chat's files in the agent's folder (its
-  // hello says so). A chat asks `ark.at(location).agentChatFiles()`, which says the same for a
-  // chat of another computer.
+  // hello says so). A chat asks `ark.at(location).agentChatFiles()`, which is also false for a
+  // computer whose ARK is too old.
   agentChatFiles: () => !!state.agentChatFiles,
   on: onExt,
   call: (method, params = {}) => resourceMethod(method, params)
@@ -408,8 +409,8 @@ function scopedApi(location) {
     return true;
   };
   scoped.remoteResource = location.runtime !== state.runtime;
-  scoped.taskImages = () => !!state.taskImages;
-  scoped.agentChatFiles = () => !!state.agentChatFiles;
+  scoped.taskImages = () => !!state.taskImages && !scoped.outdated();
+  scoped.agentChatFiles = () => !!state.agentChatFiles && !scoped.outdated();
   scoped.destinationBrowser = scoped.remoteResource || transport.kind === "browser";
   scoped.online = () => resourceOnline.get(locationKey(location)) !== false;
   // The computer's name while its ARK is too old to open files here, else "".

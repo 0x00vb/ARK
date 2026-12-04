@@ -110,7 +110,8 @@ async function fixture(run, { chatFiles = true } = {}) {
       });
       window.view.render([]);
     });
-    await run(page, { calls, settle });
+    const emit = (message) => { for (const stream of events) stream.write(`data: ${JSON.stringify(message)}\n\n`); };
+    await run(page, { calls, settle, emit });
     await settle();
     assert.deepEqual(errors, []);
   } catch (error) {
@@ -167,11 +168,18 @@ test("a runtime without the flag keeps the window's location for files", () => f
   assert.deepEqual([...new Set(files(calls).map((r) => r.session))], ["chat-a"]);
 }, { chatFiles: false }));
 
-test("a chat of another computer asks the same: the page's flag answers for it", () => fixture(async (page) => {
-  const flags = await page.evaluate(() => ({
+test("a chat of another computer takes what its computer's ARK takes", () => fixture(async (page, { emit }) => {
+  const far = { runtime: "far", project: "p", session: "s" };
+  const flags = () => page.evaluate((location) => ({
     page: window.ark.agentChatFiles(),
     own: window.ark.at(window.ark.summary().location).agentChatFiles(),
-    far: window.ark.at({ runtime: "far", project: "p", session: "s" }).agentChatFiles(),
-  }));
-  assert.deepEqual(flags, { page: true, own: true, far: true });
+    far: window.ark.at(location).agentChatFiles(),
+  }), far);
+  assert.deepEqual(await flags(), { page: true, own: true, far: true }, "a new ARK on the computer");
+  emit({ kind: "resource_connection", location: far, online: true, update: true, place: "Old Mac" });
+  await page.waitForFunction((location) => window.ark.at(location).outdated() === "Old Mac", far);
+  assert.deepEqual(await flags(), { page: true, own: true, far: false }, "an old ARK on the computer");
+  emit({ kind: "resource_connection", location: far, online: true, update: false, place: "Old Mac" });
+  await page.waitForFunction((location) => window.ark.at(location).outdated() === "", far);
+  assert.deepEqual(await flags(), { page: true, own: true, far: true }, "updated");
 }));

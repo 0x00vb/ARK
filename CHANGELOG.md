@@ -35,7 +35,13 @@
   A mirror project's Terminal (and a phone's `terminals/open`) opens on its computer through the
   anchor, never a copy. Leave closes the Terminals and browsers the hub opened. A member hears
   only the Terminals it opened. `taskImages` and `agentChatFiles` are no longer off for another
-  computer.
+  computer that lists `opens`. A hub opening the Terminal of an anchored project gets the project
+  Terminal the person has; Leave drops what the hub subscribed to, so a runtime that joins later
+  hears only what it opens.
+- A computer counts a lent call when it starts, so a cancelled or failed call counts toward the
+  300 a day, and two calls at once never pass the limit. It lends only a model it offers (with an
+  effort it lists) and refuses another with `not_lent`. A lending switch that cannot be read
+  reads as off.
 - `places` no longer lists the team place or a computer that joined this runtime: neither takes a
   new chat.
 - A question from a computer that joined this runtime, or from the runtime this one joined, offers

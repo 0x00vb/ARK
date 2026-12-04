@@ -3125,7 +3125,7 @@ async fn lend_stream<S: AsyncRead + AsyncWrite + Unpin>(
     body: &[u8],
 ) -> anyhow::Result<()> {
     use ark_sdk::prelude::ark_model::lent::Event;
-    let run = match host.lend_begin(body) {
+    let run = match host.lend_begin(body).await {
         Ok(run) => run,
         Err(refusal) => {
             return respond(

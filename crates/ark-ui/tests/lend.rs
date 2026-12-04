@@ -777,9 +777,105 @@ async fn a_lent_call_ends_when_the_hub_closes_it() {
     );
     assert_eq!(
         lent_today(&mac).await,
-        0,
-        "a closed call is not a lent reply"
+        1,
+        "a call counts when it starts, so a closed one is counted too"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_calls_at_once_never_pass_the_daily_cap() {
+    let _one = ONE.lock().await;
+    let fake = Fake::new("race", "never");
+    std::fs::write(fake.dir.join("hang"), "").unwrap();
+    let hub = hub().await;
+    let mac = mac(&hub, "mac").await;
+    let today = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 86_400;
+    mac.engine
+        .store
+        .put_record(
+            "lend",
+            "count",
+            "",
+            &json!({ "day": today, "n": 299, "last_ms": 1 }),
+        )
+        .unwrap();
+    let as_hub = Client::new(
+        &hub.host.links().page("mac").unwrap().0,
+        &hub_token(&hub, "mac"),
+    );
+    let call = call_body("claude");
+    mac.host.call("lend_offers", json!({})).await.unwrap();
+    let (one, two) = tokio::join!(
+        tokio::time::timeout(Duration::from_secs(4), events(&as_hub, &call)),
+        tokio::time::timeout(Duration::from_secs(4), events(&as_hub, &call)),
+    );
+    let refused = [one, two]
+        .into_iter()
+        .filter_map(|answered| answered.ok())
+        .map(|answered| error_code(&answered.unwrap()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        refused,
+        vec![Some(code::BUSY.to_string())],
+        "one call took the last place and the other was refused at once"
+    );
+    assert_eq!(lent_today(&mac).await, 300);
+    assert_eq!(fake.starts(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hub_lends_only_the_models_the_computer_offers() {
+    let _one = ONE.lock().await;
+    let fake = Fake::new("models", "Hello. Whole.");
+    let hub = hub().await;
+    let mac = mac(&hub, "mac").await;
+    let as_hub = Client::new(
+        &hub.host.links().page("mac").unwrap().0,
+        &hub_token(&hub, "mac"),
+    );
+    let offers = mac.host.call("lend_offers", json!({})).await.unwrap();
+    let claude = offers
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["provider"] == "claude")
+        .unwrap_or_else(|| panic!("no Claude offer: {offers}"));
+    let offered = &claude["models"][0];
+    let id = offered["id"].as_str().unwrap().to_string();
+    for model in [
+        "not-a-model".to_string(),
+        String::new(),
+        format!("{id}@not-an-effort"),
+        format!("{id}@"),
+    ] {
+        let mut call = call_body("claude");
+        call.model = model.clone();
+        let answered = events(&as_hub, &call).await.unwrap();
+        assert_eq!(
+            error_code(&answered).as_deref(),
+            Some(code::NOT_LENT),
+            "`{model}`"
+        );
+    }
+    assert_eq!(fake.starts(), 0, "none of those ran a CLI");
+    assert_eq!(lent_today(&mac).await, 0);
+    let mut models = vec![id.clone()];
+    if let Some(effort) = offered["efforts"][0].as_str() {
+        models.push(format!("{id}@{effort}"));
+    }
+    for model in models {
+        let mut call = call_body("claude");
+        call.model = model.clone();
+        let answered = events(&as_hub, &call).await.unwrap();
+        assert!(
+            matches!(answered.last(), Some(Event::Done(_))),
+            "`{model}`: {answered:?}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

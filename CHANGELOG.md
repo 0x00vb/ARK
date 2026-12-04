@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A debug build no longer overflows a 2 MiB worker stack when a chat call opens an agent: `Host::call`
+  hands its own methods to `own_call` and `Host::resource_call` to three functions by operation, so
+  the large frames of a chat or resource call are no longer on the stack together. The most a test
+  needed fell from 2.1 MB to 1.1 MB.
+
 ## [0.62.0] - 2026-12-04
 
 ### Added

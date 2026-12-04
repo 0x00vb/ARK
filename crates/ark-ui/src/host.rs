@@ -1134,6 +1134,17 @@ impl From<anyhow::Error> for ClientMutationError {
     }
 }
 
+/// What one resource operation works on, passed to the function that answers it.
+struct ResourceCall {
+    r: ResourceRef,
+    kind: ResourceOperationKind,
+    from_link: bool,
+    project: Project,
+    scope: ProjectId,
+    workspace: std::path::PathBuf,
+    input: Value,
+}
+
 impl Host {
     fn dictation_owner(params: &Value) -> anyhow::Result<String> {
         let owner = params
@@ -3346,11 +3357,116 @@ impl Host {
         let project = self.resource_project(&r)?;
         let scope = self.resource_scope(&r, &project)?;
         let workspace = self.engine.workspace_dir(&scope)?;
-        let input = operation.input;
+        use ResourceOperationKind as O;
+        let call = ResourceCall {
+            r,
+            kind: operation.kind,
+            from_link,
+            project,
+            scope,
+            workspace,
+            input: operation.input,
+        };
+        match operation.kind {
+            O::Automations
+            | O::WebhookSetup
+            | O::WebhookProbe
+            | O::WebhookGet
+            | O::AutomationRevoke
+            | O::AutomationPreview
+            | O::AutomationHistory
+            | O::AutomationStart
+            | O::AutomationGet
+            | O::AutomationSave
+            | O::AutomationLayout
+            | O::AutomationPrepare
+            | O::AutomationActivate
+            | O::AutomationPause
+            | O::AutomationPreviewInputs
+            | O::AutomationValidate
+            | O::AutomationBeginStart
+            | O::AutomationAcknowledgeStart
+            | O::AutomationCancelStart
+            | O::AutomationRun
+            | O::AutomationExecution
+            | O::WorkAdmit
+            | O::WorkReceipt
+            | O::WorkExecute
+            | O::WorkList
+            | O::WorkGet
+            | O::WorkAnswer
+            | O::WorkCancel
+            | O::WorkArchive
+            | O::WorkResolve
+            | O::SubmitTask
+            | O::CancelTask
+            | O::RetryTask => Box::pin(self.resource_work(call)).await,
+            O::Schedules
+            | O::Schedule
+            | O::Unschedule
+            | O::SchedulePause
+            | O::ScheduleResume
+            | O::ScheduleRun
+            | O::Board
+            | O::BoardRename
+            | O::BoardDelete
+            | O::BoardAdd
+            | O::BoardChange
+            | O::BoardRemove
+            | O::BoardGive
+            | O::SuspendAgent
+            | O::ResumeAgent
+            | O::TerminateAgent
+            | O::MessageAgent
+            | O::Profiles
+            | O::Grants
+            | O::GrantRemove
+            | O::SkillPackages
+            | O::SkillPackageInstall
+            | O::SkillPackageRemove
+            | O::Skills
+            | O::Models
+            | O::Tools
+            | O::Usage
+            | O::Artifacts
+            | O::Artifact
+            | O::Invocation
+            | O::Picture
+            | O::ComputerPicture
+            | O::RunAction
+            | O::Focus
+            | O::Extension
+            | O::BrowserOpen
+            | O::BrowserSnapshot
+            | O::BrowserNavigate
+            | O::BrowserResize
+            | O::BrowserPointer
+            | O::BrowserKey
+            | O::BrowserText
+            | O::BrowserWheel
+            | O::BrowserBack
+            | O::BrowserReload
+            | O::BrowserStop
+            | O::BrowserClose => Box::pin(self.resource_more(call)).await,
+            _ => Box::pin(self.resource_basics(call)).await,
+        }
+    }
+
+    /// Files, Terminals, processes, tasks and agents.
+    async fn resource_basics(self: &Arc<Self>, call: ResourceCall) -> anyhow::Result<Value> {
+        let ResourceCall {
+            r,
+            kind,
+            from_link,
+            project,
+            scope,
+            workspace,
+            input,
+        } = call;
         let s = |k: &str| input[k].as_str().unwrap_or("").to_string();
         let n = |k: &str| input[k].as_u64();
         use ResourceOperationKind as O;
-        match operation.kind {
+        match kind {
             O::Subscribe => {
                 let id = if r.id.is_empty() {
                     "*".to_string()
@@ -3573,7 +3689,7 @@ impl Host {
                 tokio::task::spawn_blocking(move || snapshots.status(&r, &request)).await?
             }
             O::FileSnapshotCancel | O::FileSnapshotClose => {
-                let id = s(if operation.kind == O::FileSnapshotCancel {
+                let id = s(if kind == O::FileSnapshotCancel {
                     "request"
                 } else {
                     "snapshot"
@@ -3851,6 +3967,25 @@ impl Host {
                     _ => Ok(json!({})),
                 }
             }
+            other => anyhow::bail!("operation {other:?} has no handler"),
+        }
+    }
+
+    /// Automations, webhooks, work and tasks.
+    async fn resource_work(self: &Arc<Self>, call: ResourceCall) -> anyhow::Result<Value> {
+        let ResourceCall {
+            r,
+            kind,
+            from_link: _,
+            project,
+            scope: _,
+            workspace: _,
+            input,
+        } = call;
+        let s = |k: &str| input[k].as_str().unwrap_or("").to_string();
+        let n = |k: &str| input[k].as_u64();
+        use ResourceOperationKind as O;
+        match kind {
             O::Automations => {
                 let o = self.resource_orchestrator(&r).await?;
                 self.resource_subscribers.subscribe(
@@ -4117,7 +4252,7 @@ impl Host {
                     })
                     .collect::<Vec<_>>();
                 let cursor = input["cursor"].as_str();
-                let mut page = if operation.kind == O::WorkGet {
+                let mut page = if kind == O::WorkGet {
                     o.work_detail(ark_interact::ark_orchestrate::board::PERSON, &s("work"))?
                 } else {
                     o.work_page(
@@ -4127,7 +4262,7 @@ impl Host {
                         n("limit").unwrap_or(50).min(100) as usize,
                     )?
                 };
-                let mut retained = if operation.kind == O::WorkGet {
+                let mut retained = if kind == O::WorkGet {
                     page.entries
                         .first()
                         .and_then(ark_interact::work::retained_answer)
@@ -4136,7 +4271,7 @@ impl Host {
                 };
                 let mut conversations = Vec::new();
                 let mut selected = None;
-                if operation.kind == O::WorkGet {
+                if kind == O::WorkGet {
                     let entry = page
                         .entries
                         .first_mut()
@@ -4186,7 +4321,7 @@ impl Host {
                     }
                 }
                 let mut usage = Vec::new();
-                if operation.kind == O::WorkGet {
+                if kind == O::WorkGet {
                     if let Some(entry) = page.entries.first() {
                         for task in &entry.tasks {
                             usage.push(json!({"id":task.id,"label":task.objective,"model":task.model,"usage":task.usage}));
@@ -4217,7 +4352,7 @@ impl Host {
                     }
                 }
                 let page = ark_interact::work::project(page, &self.labels, &questions);
-                if operation.kind == O::WorkGet {
+                if kind == O::WorkGet {
                     let mut item = page
                         .items
                         .into_iter()
@@ -4272,7 +4407,7 @@ impl Host {
                 } else {
                     None
                 };
-                if operation.kind == O::WorkCancel {
+                if kind == O::WorkCancel {
                     let conversations: std::collections::HashSet<_> = entry
                         .receipts
                         .iter()
@@ -4420,12 +4555,12 @@ impl Host {
             }
             O::CancelTask | O::RetryTask => {
                 let o = self.resource_orchestrator(&r).await?;
-                let control = if operation.kind == O::CancelTask {
+                let control = if kind == O::CancelTask {
                     Control::Cancel { task: s("task") }
                 } else {
                     Control::Retry { task: s("task") }
                 };
-                if operation.kind == O::CancelTask {
+                if kind == O::CancelTask {
                     // The stop is requested at once; a turn that cannot be cut short (a model
                     // call that has to finish) ends later, and the caller must not wait for it.
                     let cancel = self.control_on(&o, control);
@@ -4437,6 +4572,25 @@ impl Host {
                 self.control_on(&o, control).await?;
                 Ok(json!({}))
             }
+            _ => unreachable!(),
+        }
+    }
+
+    /// Schedules, the board, agent controls, skills, pictures and the Browser.
+    async fn resource_more(self: &Arc<Self>, call: ResourceCall) -> anyhow::Result<Value> {
+        let ResourceCall {
+            r,
+            kind,
+            from_link: _,
+            project,
+            scope: _,
+            workspace: _,
+            input,
+        } = call;
+        let s = |k: &str| input[k].as_str().unwrap_or("").to_string();
+        let n = |k: &str| input[k].as_u64();
+        use ResourceOperationKind as O;
+        match kind {
             O::Schedules => {
                 let o = self.resource_orchestrator(&r).await?;
                 self.resource_subscribers.subscribe(
@@ -4477,7 +4631,7 @@ impl Host {
             O::Unschedule | O::SchedulePause | O::ScheduleResume | O::ScheduleRun => {
                 let o = self.resource_orchestrator(&r).await?;
                 let schedule = s("schedule");
-                if operation.kind == O::ScheduleRun {
+                if kind == O::ScheduleRun {
                     if let Some(request) = input["request"].as_str() {
                         let execution = o.run_schedule_now_with_key(&schedule, request).await?;
                         let receipt = o
@@ -4493,7 +4647,7 @@ impl Host {
                         });
                     }
                 }
-                let control = match operation.kind {
+                let control = match kind {
                     O::Unschedule => Control::Unschedule { schedule },
                     O::SchedulePause => Control::PauseSchedule { schedule },
                     O::ScheduleResume => Control::ResumeSchedule { schedule },
@@ -4545,7 +4699,7 @@ impl Host {
             }
             O::BoardRename | O::BoardDelete => {
                 let o = self.resource_orchestrator(&r).await?;
-                let control = if operation.kind == O::BoardRename {
+                let control = if kind == O::BoardRename {
                     Control::ChangeBoard {
                         board: s("board"),
                         goal: s("goal"),
@@ -4560,7 +4714,7 @@ impl Host {
             }
             O::BoardAdd | O::BoardChange => {
                 let o = self.resource_orchestrator(&r).await?;
-                let control = if operation.kind == O::BoardAdd {
+                let control = if kind == O::BoardAdd {
                     Control::AddWork {
                         title: s("title"),
                         change: serde_json::from_value(input.clone())?,
@@ -4578,7 +4732,7 @@ impl Host {
             }
             O::BoardRemove | O::BoardGive => {
                 let o = self.resource_orchestrator(&r).await?;
-                let control = if operation.kind == O::BoardRemove {
+                let control = if kind == O::BoardRemove {
                     Control::RemoveWork { item: s("item") }
                 } else {
                     Control::GiveWork {
@@ -4598,7 +4752,7 @@ impl Host {
             }
             O::SuspendAgent | O::ResumeAgent | O::TerminateAgent | O::MessageAgent => {
                 let o = self.resource_orchestrator(&r).await?;
-                let control = match operation.kind {
+                let control = match kind {
                     O::SuspendAgent => Control::Suspend { agent: s("agent") },
                     O::ResumeAgent => Control::Resume { agent: s("agent") },
                     O::TerminateAgent => Control::Terminate { agent: s("agent") },
@@ -4954,6 +5108,7 @@ impl Host {
                     _ => unreachable!(),
                 }
             }
+            _ => unreachable!(),
         }
     }
 
@@ -5074,6 +5229,28 @@ impl Host {
 
     /// Handle one request. Errors become `{ "error": … }` at the transport.
     pub async fn call(self: &Arc<Self>, method: &str, params: Value) -> anyhow::Result<Value> {
+        // The person's chat may be held on another computer: its calls go there.
+        if let Some(r) = self.held_route(method, &params).await {
+            return r;
+        }
+        if let Some(value) = Box::pin(self.own_call(method, &params)).await? {
+            return Ok(value);
+        }
+        match method {
+            m if m.starts_with("chat_") => self.chat_call(m, &params).await,
+            m if m.starts_with("copy_") => self.copy_call(m, &params).await,
+            m if m.starts_with("project_resource") => self.chat_call(m, &params).await,
+            other => anyhow::bail!("unknown method `{other}`"),
+        }
+    }
+
+    /// The calls this runtime answers itself, apart from `call` so that a chat call does not keep
+    /// this large frame on the stack. `None`: not one of them.
+    async fn own_call(
+        self: &Arc<Self>,
+        method: &str,
+        params: &Value,
+    ) -> anyhow::Result<Option<Value>> {
         let s = |k: &str| {
             params
                 .get(k)
@@ -5082,11 +5259,7 @@ impl Host {
                 .to_string()
         };
         let n = |k: &str| params.get(k).and_then(|v| v.as_u64());
-        // The person's chat may be held on another computer: its calls go there.
-        if let Some(r) = self.held_route(method, &params).await {
-            return r;
-        }
-        match method {
+        let out = match method {
             "dictation_status" => {
                 let mut state = match &self.transcription {
                     Some(provider) => serde_json::to_value(provider.state())?,
@@ -5095,11 +5268,11 @@ impl Host {
                 state["runtime"] = json!(ark_interact::held::runtime_id(&self.engine));
                 Ok(state)
             }
-            "dictation_begin" => self.dictation_begin(&params),
-            "dictation_chunk" => self.dictation_chunk(&params),
-            "dictation_cancel" => self.dictation_cancel(&params),
-            "dictation_preview" => self.dictation_preview(&params).await,
-            "dictation_finish" => self.dictation_finish(&params).await,
+            "dictation_begin" => self.dictation_begin(params),
+            "dictation_chunk" => self.dictation_chunk(params),
+            "dictation_cancel" => self.dictation_cancel(params),
+            "dictation_preview" => self.dictation_preview(params).await,
+            "dictation_finish" => self.dictation_finish(params).await,
             "hello" => {
                 // The person's zone, as their browser says it: "at 9" is their 9 also when
                 // this runtime runs elsewhere.
@@ -5247,7 +5420,7 @@ impl Host {
                 Ok(json!({ "code": code, "ends_ms": ends_ms }))
             }
             // What this computer lends the runtime it joined, and the switch (ADR 0149).
-            "lend_offers" | "lend_sign_ins" => self.lend_call(method, &params).await,
+            "lend_offers" | "lend_sign_ins" => self.lend_call(method, params).await,
             // The runtime this one joined removed it: sign that runtime out here (ADR 0138).
             "hub_leave" => {
                 crate::dial::removed(self.engine.store.root(), self.dial_secrets().as_ref())?;
@@ -5256,7 +5429,7 @@ impl Host {
             // The runtime this one joined asks for its agents (ADR 0139).
             "hub_agents" => self.hub_agents(&s("origin")).await,
             // Work this computer's agent handed to another computer ended there (ADR 0140).
-            "hub_reached_done" => self.hub_reached_done(&params).await,
+            "hub_reached_done" => self.hub_reached_done(params).await,
             "computer_hosts" => match self.computers.get() {
                 Some(c) => Ok(json!(c.hosts().await)),
                 None => Ok(json!([])),
@@ -5354,14 +5527,14 @@ impl Host {
                     self.chat_conv(&session, &s("model"), true).await?
                 };
                 let sent = self
-                    .send_message(conv, send::Message::from_params(&params)?)
+                    .send_message(conv, send::Message::from_params(params)?)
                     .await?;
                 Ok(sent.answer())
             }
             // `session` names a chat working in the background; default the current one.
             "steer" => {
                 let text = s("text");
-                match self.conv_for(&params).running.lock().unwrap().as_ref() {
+                match self.conv_for(params).running.lock().unwrap().as_ref() {
                     Some(r) => {
                         r.ctl.steer.push(text);
                         Ok(json!({ "queued": true }))
@@ -5371,7 +5544,7 @@ impl Host {
             }
             "cancel" => {
                 let token = self
-                    .conv_for(&params)
+                    .conv_for(params)
                     .running
                     .lock()
                     .unwrap()
@@ -5465,7 +5638,7 @@ impl Host {
                 let links = self.links();
                 if method == "attention_clear" {
                     links.clear(&s("runtime"), &s("id")).await?;
-                    return Ok(json!({}));
+                    return Ok(Some(json!({})));
                 }
                 links.open(&s("runtime"), &s("id")).await
             }
@@ -5494,7 +5667,7 @@ impl Host {
                     self.orchs
                         .answer_with_engine(&self.engine, question, decision)?;
                     self.emit(json!({ "kind": "approval_closed", "id": question }));
-                    return Ok(json!({}));
+                    return Ok(Some(json!({})));
                 }
                 let id = n("id").unwrap_or(0);
                 match self.approvals.lock().unwrap().remove(&id) {
@@ -5519,7 +5692,7 @@ impl Host {
                 if let Some(Effect::Open(id)) = &reply.effect {
                     if let Some(chat) = ark_interact::held::get(&self.engine, id) {
                         self.held_open(chat).await?;
-                        return Ok(serde_json::to_value(reply)?);
+                        return Ok(Some(serde_json::to_value(reply)?));
                     }
                 }
                 // A list read while a held chat is shown leaves it shown.
@@ -5572,16 +5745,16 @@ impl Host {
                 }
             }
             "agents" if params["all"].as_bool() == Some(true) => self.all_agents_placed().await,
-            "agent_move" => self.agent_move(&params).await,
+            "agent_move" => self.agent_move(params).await,
             // An agent the sidebar lists, in its own folder whichever chat is shown: Delete
             // ends it (its chats stay), Undo brings it back as it was (ADR 0112).
             "groups" | "group_create" | "group_update" | "group_delete" | "group_messages"
-            | "group_send" => self.group_call(method, &params).await,
+            | "group_send" => self.group_call(method, params).await,
             "agent_end" | "agent_restore" => {
                 let project = s("project");
                 let agent = s("agent");
                 if method == "agent_end" && self.placed_end(&project, &agent).await? {
-                    return Ok(json!({}));
+                    return Ok(Some(json!({})));
                 }
                 let top = self
                     .engine
@@ -5609,7 +5782,7 @@ impl Host {
                 let agent = s("agent");
                 let path = Self::folder_change(params.get("path"), true)?.flatten();
                 if let Some(answer) = self.placed_folder(&project, &agent, path).await? {
-                    return Ok(answer);
+                    return Ok(Some(answer));
                 }
                 let top = self
                     .engine
@@ -5693,7 +5866,7 @@ impl Host {
                 Ok(serde_json::to_value(backends)?)
             }
             "worker_offers" => Ok(serde_json::to_value(self.worker_offers())?),
-            "worker_setup" => self.open_worker_setup(&self.session_id(), &params),
+            "worker_setup" => self.open_worker_setup(&self.session_id(), params),
             // Saved API keys (ark-connect): which providers have one, save one (checked with
             // the provider first), forget one. Without connections, keys come from the
             // environment only and these refuse.
@@ -5703,7 +5876,7 @@ impl Host {
             | "model_account_rename"
             | "model_account_reconnect"
             | "model_account_remove"
-            | "model_account_usage" => self.model_account_call(method, &params).await,
+            | "model_account_usage" => self.model_account_call(method, params).await,
             "api_keys" => {
                 let keys = self.api_keys();
                 Ok(json!({
@@ -5856,7 +6029,7 @@ impl Host {
             }
             // The Browser panel in a plain browser: whether a page lets a frame show it.
             "frame_check" => Ok(crate::frame::check(&s("url")).await),
-            "project_terminal_open" => self.project_terminal_open(&params).await,
+            "project_terminal_open" => self.project_terminal_open(params).await,
             "resource" => {
                 let reference: ResourceRef = serde_json::from_value(params["ref"].clone())?;
                 let operation: ResourceOperation =
@@ -5972,7 +6145,7 @@ impl Host {
             // `plugins` is null when the app has none (it was not opened on a store root).
             "plugins" => {
                 if !ark_interact::plugins::supported(&self.engine) {
-                    return Ok(Value::Null);
+                    return Ok(Some(Value::Null));
                 }
                 Ok(serde_json::to_value(ark_interact::plugins::list(
                     &self.engine,
@@ -5982,7 +6155,7 @@ impl Host {
             // managed-provider operation and will never be inferred from Add.
             "marketplace_plugins" => {
                 if !ark_interact::plugins::supported(&self.engine) {
-                    return Ok(Value::Null);
+                    return Ok(Some(Value::Null));
                 }
                 Ok(serde_json::to_value(ark_interact::plugins::marketplace(
                     &self.engine,
@@ -6033,11 +6206,9 @@ impl Host {
                 };
                 h(ctx, params.get("params").cloned().unwrap_or(Value::Null)).await
             }
-            m if m.starts_with("chat_") => self.chat_call(m, &params).await,
-            m if m.starts_with("copy_") => self.copy_call(m, &params).await,
-            m if m.starts_with("project_resource") => self.chat_call(m, &params).await,
-            other => anyhow::bail!("unknown method `{other}`"),
-        }
+            _ => return Ok(None),
+        };
+        out.map(Some)
     }
 
     /// Apply a change to the interaction, refresh the caches, and tell every window.

@@ -3556,12 +3556,12 @@ impl Host {
             }
             O::FileEdit => {
                 let base = Some(s("base")).filter(|b| !b.is_empty());
-                let value = crate::files::edit(
-                    &workspace,
-                    self.resource_path(&r, &input),
-                    input.get("edits").unwrap_or(&Value::Null),
-                    base.as_deref(),
-                )?;
+                let path = self.resource_path(&r, &input).to_string();
+                let edits = input.get("edits").cloned().unwrap_or(Value::Null);
+                let value = tokio::task::spawn_blocking(move || {
+                    crate::files::edit(&workspace, &path, &edits, base.as_deref())
+                })
+                .await??;
                 self.files_changed(&scope, std::slice::from_ref(&r.id));
                 Ok(value)
             }
@@ -5247,11 +5247,7 @@ impl Host {
                 Ok(json!({ "code": code, "ends_ms": ends_ms }))
             }
             // What this computer lends the runtime it joined, and the switch (ADR 0149).
-            "lend_offers" => Ok(self.lend_offers().await),
-            "lend_sign_ins" => match params["on"].as_bool() {
-                Some(on) => self.lend_set(on),
-                None => Ok(self.lend_status()),
-            },
+            "lend_offers" | "lend_sign_ins" => self.lend_call(method, &params).await,
             // The runtime this one joined removed it: sign that runtime out here (ADR 0138).
             "hub_leave" => {
                 crate::dial::removed(self.engine.store.root(), self.dial_secrets().as_ref())?;

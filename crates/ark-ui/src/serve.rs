@@ -3125,7 +3125,7 @@ async fn lend_stream<S: AsyncRead + AsyncWrite + Unpin>(
     body: &[u8],
 ) -> anyhow::Result<()> {
     use ark_sdk::prelude::ark_model::lent::Event;
-    let run = match host.lend_begin(body).await {
+    let run = match Box::pin(host.lend_begin(body)).await {
         Ok(run) => run,
         Err(refusal) => {
             return respond(
@@ -3144,8 +3144,7 @@ async fn lend_stream<S: AsyncRead + AsyncWrite + Unpin>(
     .await?;
     let (mut peer, mut output) = tokio::io::split(sock);
     let (events, mut heard) = tokio::sync::mpsc::unbounded_channel::<Event>();
-    let call = run.go(events);
-    tokio::pin!(call);
+    let mut call = Box::pin(run.go(events));
     let mut over = false;
     let mut unexpected = [0u8; 1];
     let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));

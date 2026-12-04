@@ -202,6 +202,15 @@ impl Host {
             })
     }
 
+    /// The `lend_offers` and `lend_sign_ins` calls, kept out of `Host::call` to keep its frame small.
+    pub(crate) async fn lend_call(&self, method: &str, params: &Value) -> anyhow::Result<Value> {
+        match (method, params["on"].as_bool()) {
+            ("lend_offers", _) => Ok(Box::pin(self.lend_offers()).await),
+            (_, Some(on)) => self.lend_set(on),
+            _ => Ok(self.lend_status()),
+        }
+    }
+
     /// What this computer lends, for the runtime it joined: nothing while the switch is off.
     pub(crate) async fn lend_offers(&self) -> Value {
         if !self.lend_on() {

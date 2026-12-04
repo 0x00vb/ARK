@@ -3,7 +3,7 @@
 //! the computer joins with a code and dials. The computer's `claude` is a script that logs how it
 //! was started and answers in Claude Code's stream format.
 //!
-//! The tests share `ARK_CLAUDE_BIN`, so each holds `ONE` for its whole run.
+//! The tests share `ARK_CLAUDE_BIN` (and `ARK_OPENCODE_BIN`), so each holds `ONE` for its whole run.
 #![cfg(unix)]
 
 use std::path::{Path, PathBuf};
@@ -387,6 +387,112 @@ async fn a_cloud_chat_with_no_model_runs_on_a_joined_computers_cli() {
     }
     assert!(worked, "the computer said it was busy");
     assert!(!mac.host.busy(), "and then it was not");
+}
+
+/// The `opencode` a computer has: it answers `auth list` as signed in and logs how a call
+/// started. Dropping it takes `ARK_OPENCODE_BIN` away.
+struct FakeOpencode {
+    dir: PathBuf,
+}
+
+impl FakeOpencode {
+    fn new(answer: &str) -> FakeOpencode {
+        let dir = std::env::temp_dir().join(format!("ark-lend-opencode-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = json!({"action": "reply", "text": answer, "tool_calls": []}).to_string();
+        let events = [
+            json!({"type":"step_start","timestamp":1,"sessionID":"ses_t","part":{"type":"step-start"}}),
+            json!({"type":"text","timestamp":2,"sessionID":"ses_t","part":{"type":"text","text":text}}),
+            json!({"type":"step_finish","timestamp":3,"sessionID":"ses_t","part":{"type":"step-finish","reason":"stop","tokens":{"input":10,"output":2,"reasoning":0,"cache":{"read":0,"write":0}}}}),
+        ];
+        let out: String = events.iter().map(|e| format!("{e}\n")).collect();
+        std::fs::write(dir.join("out"), out).unwrap();
+        let script = dir.join("opencode");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+d=$(dirname "$0")
+if [ "$1" = auth ]; then echo '[{"id":"anthropic","name":"Anthropic","connections":[{"type":"credential","label":"main"}]}]'; exit 0; fi
+if [ "$1" = models ]; then echo anthropic/claude-sonnet-4-5; exit 0; fi
+echo "--start--" >> "$d/log"
+printf '%s\n' "$@" >> "$d/log"
+env | grep '^OPENCODE_\|^PWD=' >> "$d/env"
+pwd -P >> "$d/cwd"
+cat >> "$d/stdin"
+cat "$d/out"
+"#,
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("ARK_OPENCODE_BIN", &script);
+        FakeOpencode { dir }
+    }
+
+    fn read(&self, file: &str) -> String {
+        std::fs::read_to_string(self.dir.join(file)).unwrap_or_default()
+    }
+}
+
+impl Drop for FakeOpencode {
+    fn drop(&mut self) {
+        std::env::remove_var("ARK_OPENCODE_BIN");
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lent_opencode_call_runs_there_with_its_tools_off_in_the_calls_folder() {
+    let _one = ONE.lock().await;
+    let _claude = Fake::new("opencode-claude", "unused");
+    let fake = FakeOpencode::new("Hello from OpenCode.");
+    let hub = hub().await;
+    let mac = mac(&hub, "mac").await;
+    let as_hub = Client::new(
+        &hub.host.links().page("mac").unwrap().0,
+        &hub_token(&hub, "mac"),
+    );
+    let mut call = call_body("opencode");
+    call.model = "anthropic/claude-sonnet-4-5".into();
+    let answered = events(&as_hub, &call).await.unwrap();
+    match answered.last() {
+        Some(Event::Done(done)) => assert_eq!(done.content, "Hello from OpenCode."),
+        other => panic!("the call did not finish: {other:?} in {answered:?}"),
+    }
+    assert!(
+        answered
+            .iter()
+            .any(|e| matches!(e, Event::Text(t) if t == "Hello from OpenCode.")),
+        "{answered:?}"
+    );
+    let log = fake.read("log");
+    assert!(
+        log.contains(
+            "run\n--standalone\n--format\njson\n--agent\nark\n-m\nanthropic/claude-sonnet-4-5\n"
+        ),
+        "{log}"
+    );
+    let env = fake.read("env");
+    assert!(env.contains("OPENCODE_DISABLE_PROJECT_CONFIG=1"), "{env}");
+    assert!(env.contains(r#""effect":"deny""#), "{env}");
+    let cwd = fake.read("cwd");
+    let folder = cwd.lines().next().unwrap();
+    assert!(folder.contains("ark-lend-"), "{folder}");
+    assert!(!Path::new(folder).exists(), "the call's folder is removed");
+    assert!(fake.read("stdin").contains("<user>\nhi\n</user>"));
+    assert_eq!(lent_today(&mac).await, 1);
+
+    // The computer offers it next to Claude Code, ready.
+    let offers = mac.host.call("lend_offers", json!({})).await.unwrap();
+    let opencode = offers
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|o| o["provider"] == "opencode")
+        .unwrap_or_else(|| panic!("no OpenCode offer: {offers}"));
+    assert_eq!(opencode["ready"], true);
+    assert_eq!(opencode["label"], "OpenCode");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

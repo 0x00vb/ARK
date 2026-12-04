@@ -71,6 +71,10 @@ async fn account_scopes_survive_restart_and_revoke_calls_processes_and_old_attem
         .add_account("unknown", &uuid::Uuid::new_v4().to_string(), "", "")
         .await
         .is_err());
+    assert!(keys
+        .add_account("opencode", &uuid::Uuid::new_v4().to_string(), "", "")
+        .await
+        .is_err());
     assert!(keys.accounts.rename(&a.id, "\n").is_err());
     let mut command = ark_os::process::command(std::path::Path::new("/bin/sh"));
     a.command(&mut command).unwrap();

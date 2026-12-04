@@ -57,7 +57,7 @@ impl Capacity {
     pub fn for_provider(name: &str) -> Self {
         let name = crate::accounts::provider(name);
         let base = match name {
-            "claude" | "codex" => 2,
+            "claude" | "codex" | "opencode" => 2,
             _ => 4,
         };
         let var = format!("ARK_{}_CONCURRENCY", name.to_ascii_uppercase());

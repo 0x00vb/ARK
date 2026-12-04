@@ -6,7 +6,7 @@
 //! answered.
 //!
 //! Auth: local models (no auth), API keys, and subscriptions through the vendor's official
-//! CLI ([`cli`]: Claude Code and Codex sign their own requests). ARK never reads a CLI's
+//! CLI ([`cli`]: Claude Code, Codex and OpenCode sign their own requests). ARK never reads a CLI's
 //! credentials or scrapes a web session. [`catalog`] lists what is usable on this machine.
 
 use async_trait::async_trait;
@@ -532,7 +532,7 @@ pub trait Provider: Send + Sync {
 }
 
 /// Build a provider from the environment:
-/// - `ARK_PROVIDER` = ollama | openai | anthropic | claude | codex, or a named endpoint
+/// - `ARK_PROVIDER` = ollama | openai | anthropic | claude | codex | opencode, or a named endpoint
 ///   ([`endpoints`]). Unset: [`NoModel`]; the runtime then starts on the person's saved choice
 ///   or on [`default_model`] (ADR 0142), never on a guessed local model.
 /// - `ARK_MODEL` overrides the model
@@ -602,6 +602,10 @@ fn build_box(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
             Cli::Codex,
             model.unwrap_or_default(),
         )?)),
+        "opencode" => Ok(Box::new(CliModel::try_new(
+            Cli::Opencode,
+            model.unwrap_or_default(),
+        )?)),
         lent::PROVIDER => Ok(Box::new(lent::LentModel::new(&model.unwrap_or_default())?)),
         "mock" => {
             let path = std::env::var("ARK_MOCK_SCRIPT")
@@ -629,7 +633,7 @@ fn build_box(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
             }
             None => Err(ProviderError::Api {
                 provider: other.into(),
-                detail: "unknown provider (use ollama|openai|anthropic|claude|codex|mock, or a named endpoint)"
+                detail: "unknown provider (use ollama|openai|anthropic|claude|codex|opencode|mock, or a named endpoint)"
                     .into(),
             }),
         },

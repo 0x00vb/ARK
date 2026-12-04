@@ -14,6 +14,7 @@ pub const PROVIDERS: &[&str] = &[
     "anthropic",
     "claude",
     "codex",
+    "opencode",
     "opencode-go",
     "lent",
     "mock",
@@ -161,16 +162,26 @@ pub async fn catalog() -> Vec<Backend> {
 /// What this machine itself offers: the part of the catalog that needs no joined computer.
 pub(crate) async fn own() -> Vec<Backend> {
     let named = crate::endpoints::endpoints();
-    let (claude, codex, codex_models, ollama, named) = tokio::join!(
+    let (claude, codex, codex_models, opencode, ollama, named) = tokio::join!(
         cli::status(Cli::Claude),
         cli::status(Cli::Codex),
         cli::codex_models(),
+        async {
+            let status = cli::status(Cli::Opencode).await;
+            let models = if status.signed_in {
+                cli::opencode_models().await
+            } else {
+                None
+            };
+            (status, models)
+        },
         ollama_models(),
         futures::future::join_all(named.iter().map(crate::endpoints::backend))
     );
     let mut out = vec![
         subscription(claude, None),
         subscription(codex, codex_models),
+        subscription(opencode.0, opencode.1),
     ];
     out.push(match ollama {
         Ok(models) => Backend {
@@ -495,5 +506,57 @@ mod option_tests {
                 ("nomic-embed-text", "nomic-embed-text", false)
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod opencode_tests {
+    use super::*;
+
+    fn status(installed: bool, signed_in: bool) -> cli::CliStatus {
+        cli::CliStatus {
+            cli: Cli::Opencode,
+            installed,
+            signed_in,
+            detail: String::new(),
+            identity: None,
+        }
+    }
+
+    #[test]
+    fn opencode_is_a_subscription_with_the_same_states_as_the_other_clis() {
+        assert!(PROVIDERS.contains(&"opencode"));
+        let missing = subscription(status(false, false), None);
+        assert_eq!(missing.provider, "opencode");
+        assert_eq!(missing.label, "OpenCode");
+        assert_eq!(missing.kind, BackendKind::Subscription);
+        assert!(!missing.ready);
+        assert_eq!(missing.step, Some("install"));
+        assert_eq!(missing.fix.as_deref(), Some("npm install -g @opencode/cli"));
+
+        let out = subscription(status(true, false), None);
+        assert!(!out.ready);
+        assert_eq!(out.step, Some("sign_in"));
+        assert_eq!(out.fix.as_deref(), Some("opencode auth login"));
+        assert_eq!(
+            out.models,
+            ["default"],
+            "signed out lists no OpenCode models"
+        );
+
+        let model = |id: &str| ModelOption {
+            id: id.into(),
+            label: id.into(),
+            efforts: vec![],
+            default_effort: None,
+            chat: true,
+        };
+        let ready = subscription(
+            status(true, true),
+            Some(vec![model("default"), model("anthropic/claude-sonnet-4-5")]),
+        );
+        assert!(ready.ready);
+        assert_eq!((ready.step, ready.fix), (None, None));
+        assert_eq!(ready.models, ["default", "anthropic/claude-sonnet-4-5"]);
     }
 }

@@ -237,6 +237,9 @@ impl ClaudeAuthorization {
         {
             return Err(AuthorizationError::InvalidRequest);
         }
+        if provider == Cli::Opencode {
+            return Err(AuthorizationError::Unavailable);
+        }
         let operation = self.inner.operation_gate.lock().await;
         let existing = {
             let mut state = self.inner.state.lock().expect("authorization state");
@@ -335,6 +338,7 @@ impl ClaudeAuthorization {
             match provider {
                 Cli::Claude => run_claude_login(inner, run_id, code_rx, cancel_rx).await,
                 Cli::Codex => run_codex_login(inner, run_id, cancel_rx).await,
+                Cli::Opencode => unreachable!("begin_for refuses OpenCode above"),
             }
         });
         drop(operation);
@@ -542,6 +546,7 @@ impl ClaudeAuthorization {
         let args: &[&str] = match provider {
             Cli::Claude => &["auth", "logout"],
             Cli::Codex => &["logout"],
+            Cli::Opencode => return Err(AuthorizationError::Unavailable),
         };
         let output = match run_bounded(&program, args).await {
             Err(AuthorizationError::CleanupFailed) => {
@@ -1296,6 +1301,7 @@ async fn strict_status(inner: &Inner, provider: Cli) -> ConnectionState {
     let args: &[&str] = match provider {
         Cli::Claude => &["auth", "status"],
         Cli::Codex => &["login", "status"],
+        Cli::Opencode => return ConnectionState::Unavailable,
     };
     let output = match run_bounded(&program, args).await {
         Ok(output) => output,
@@ -1308,6 +1314,7 @@ async fn strict_status(inner: &Inner, provider: Cli) -> ConnectionState {
     match provider {
         Cli::Claude => status_from_output(output.success, &output.stdout),
         Cli::Codex => codex_status_from_output(output.success, &output.stderr),
+        Cli::Opencode => ConnectionState::Unavailable,
     }
 }
 

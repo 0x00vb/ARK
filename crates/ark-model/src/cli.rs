@@ -1,10 +1,11 @@
 //! Subscription models through a vendor's official CLI: Claude Code (`claude`, a Claude
-//! subscription) and Codex (`codex`, a ChatGPT plan). ARK never reads their credentials; each
-//! completion runs the CLI once and the CLI signs the request with its own login.
+//! subscription), Codex (`codex`, a ChatGPT plan) and OpenCode (`opencode`, any provider the
+//! person signed in to there). ARK never reads their credentials; each completion runs the CLI
+//! once and the CLI signs the request with its own login.
 //!
 //! The CLIs are agents with their own tools. Here those tools are off (`claude --tools ""`;
-//! Codex runs read-only and is told it has none), and ARK's tools are described in the system
-//! prompt instead. The reply is JSON checked against a schema: either text for the person or a
+//! Codex runs read-only and is told it has none; OpenCode runs an agent that denies every
+//! action, [`OPENCODE_CONFIG`]), and ARK's tools are described in the system prompt instead. The reply is JSON checked against a schema: either text for the person or a
 //! list of tool calls. For Codex the schema is built from the tools of the call, so each call's
 //! arguments arrive as an object of the tool's own shape (ADR 0049, `reply.rs`); Claude Code
 //! takes arguments as an open object ([`CLAUDE_REPLY_SCHEMA`]). ARK's loop runs the tools, so
@@ -14,6 +15,10 @@
 //! [`SessionBackend`], driven by a [`crate::session::ManagedSession`], a vendor session is
 //! opened once (Claude `--session-id`, Codex `exec`) and continued with only what is new
 //! (Claude `--resume`, Codex `exec resume`).
+//!
+//! OpenCode has no reply schema: the model is told to answer with one JSON object, which is
+//! read from its text. It runs once per call (`opencode run --format json`) and its text arrives
+//! when the reply is complete; it keeps no vendor session.
 //!
 //! Claude Code runs with streaming JSON in and out: the reply's text reaches `on_text` while
 //! the model writes it, and a vendor session keeps its process between calls ([`crate::live`]),
@@ -72,6 +77,8 @@ pub enum Cli {
     Claude,
     /// OpenAI Codex, signed in with ChatGPT.
     Codex,
+    /// OpenCode, signed in to any provider it supports.
+    Opencode,
 }
 
 impl Cli {
@@ -80,6 +87,7 @@ impl Cli {
         match self {
             Cli::Claude => "claude",
             Cli::Codex => "codex",
+            Cli::Opencode => "opencode",
         }
     }
 
@@ -91,6 +99,7 @@ impl Cli {
         match self {
             Cli::Claude => "ARK_CLAUDE_BIN",
             Cli::Codex => "ARK_CODEX_BIN",
+            Cli::Opencode => "ARK_OPENCODE_BIN",
         }
     }
 
@@ -98,7 +107,7 @@ impl Cli {
     pub fn default_model(self) -> &'static str {
         match self {
             Cli::Claude => "sonnet",
-            Cli::Codex => "default",
+            Cli::Codex | Cli::Opencode => "default",
         }
     }
 
@@ -106,7 +115,7 @@ impl Cli {
     pub fn suggested_models(self) -> &'static [&'static str] {
         match self {
             Cli::Claude => &["sonnet", "opus", "fable"],
-            Cli::Codex => &["default"],
+            Cli::Codex | Cli::Opencode => &["default"],
         }
     }
 
@@ -115,6 +124,7 @@ impl Cli {
         match self {
             Cli::Claude => &["low", "medium", "high", "xhigh", "max"],
             Cli::Codex => &["low", "medium", "high", "xhigh", "max", "ultra"],
+            Cli::Opencode => &[],
         }
     }
 
@@ -124,6 +134,7 @@ impl Cli {
             (Cli::Claude, "opus") => "Opus".into(),
             (Cli::Claude, "fable") => "Fable".into(),
             (_, "default") => "Default".into(),
+            (Cli::Opencode, id) => id.into(),
             _ => model
                 .split('-')
                 .map(|part| {
@@ -139,11 +150,13 @@ impl Cli {
     }
 
     /// The input tokens a request may have ([`Provider::context_window`]): Claude models take
-    /// 200k; Codex's models take 272k of input.
+    /// 200k; Codex's models take 272k of input; OpenCode reaches many models and gets the
+    /// smallest window a current model has.
     pub fn context_window(self) -> u32 {
         match self {
             Cli::Claude => 200_000,
             Cli::Codex => 272_000,
+            Cli::Opencode => 128_000,
         }
     }
 
@@ -152,6 +165,7 @@ impl Cli {
         match self {
             Cli::Claude => "claude auth login",
             Cli::Codex => "codex login",
+            Cli::Opencode => "opencode auth login",
         }
     }
 
@@ -160,6 +174,7 @@ impl Cli {
         match self {
             Cli::Claude => "npm install -g @anthropic-ai/claude-code",
             Cli::Codex => "npm install -g @openai/codex",
+            Cli::Opencode => "npm install -g @opencode/cli",
         }
     }
 
@@ -169,6 +184,7 @@ impl Cli {
         match self {
             Cli::Claude => "curl -fsSL https://claude.ai/install.sh | bash",
             Cli::Codex => "npm install -g --prefix \"$HOME/.local\" @openai/codex",
+            Cli::Opencode => "npm install -g --prefix \"$HOME/.local\" @opencode/cli",
         }
     }
 
@@ -179,12 +195,13 @@ impl Cli {
         match self {
             Cli::Claude => &["auth", "login"],
             Cli::Codex => &["login", "--device-auth"],
+            Cli::Opencode => &["auth", "login"],
         }
     }
 
     /// The program for a provider name (`claude`, `codex`).
     pub fn of(name: &str) -> Option<Cli> {
-        [Cli::Claude, Cli::Codex]
+        [Cli::Claude, Cli::Codex, Cli::Opencode]
             .into_iter()
             .find(|c| c.name() == name)
     }
@@ -193,6 +210,7 @@ impl Cli {
         match self {
             Cli::Claude => "Claude subscription",
             Cli::Codex => "ChatGPT subscription (Codex)",
+            Cli::Opencode => "OpenCode",
         }
     }
 
@@ -300,6 +318,7 @@ pub(crate) async fn status_for(
     let args: &[&str] = match cli {
         Cli::Claude => &["auth", "status"],
         Cli::Codex => &["login", "status"],
+        Cli::Opencode => &["auth", "list", "--standalone", "--format", "json"],
     };
     let mut cmd = command(&bin);
     if let Some(account) = account {
@@ -336,11 +355,16 @@ pub(crate) async fn status_for(
         }
     };
     tree.disarm();
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    // OpenCode's listing is JSON on stdout; its warnings on stderr are not part of it.
+    let text = if cli == Cli::Opencode {
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    } else {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    };
     (st.signed_in, st.detail) = parse_status(cli, out.status.success(), &text);
     if cli == Cli::Claude && st.signed_in {
         st.identity = serde_json::from_slice::<Value>(&out.stdout)
@@ -372,7 +396,25 @@ fn parse_status(cli: Cli, ok: bool, text: &str) -> (bool, String) {
                 (false, "not signed in".into())
             }
         }
+        Cli::Opencode => match opencode_signed_in(text) {
+            Some(names) if ok && !names.is_empty() => (true, names.join(", ")),
+            _ => (false, "not signed in".into()),
+        },
     }
+}
+
+/// The providers `opencode auth list --format json` reports a connection for, by name. Never
+/// anything else of the listing: its connections name where a credential lives. `None` when
+/// the output is not that listing.
+fn opencode_signed_in(text: &str) -> Option<Vec<String>> {
+    let listing: Vec<Value> = serde_json::from_str(text.trim()).ok()?;
+    Some(
+        listing
+            .iter()
+            .filter(|p| p["connections"].as_array().is_some_and(|c| !c.is_empty()))
+            .filter_map(|p| p["name"].as_str().map(str::to_string))
+            .collect(),
+    )
 }
 
 /// A model reached through a vendor CLI.
@@ -552,6 +594,9 @@ impl CliModel {
         if self.cli == Cli::Claude {
             return self.claude(mode, sys, &input, on_text).await;
         }
+        if self.cli == Cli::Opencode {
+            return self.opencode(mode, sys, &input, on_text).await;
+        }
         let shape = self.codex_shape(tools);
         if !matches!(mode, Mode::OneShot) && !self.no_app.load(Ordering::Relaxed) {
             if let Some(e) = self.codex_app(mode, sys, &input, &shape, on_text).await {
@@ -689,6 +734,32 @@ impl CliModel {
             completion: c,
             vendor,
             gave_up,
+        })
+    }
+
+    /// One OpenCode completion: `opencode run` once, the system prompt and the transcript on
+    /// its input, the reply read from its text. OpenCode keeps no vendor session here.
+    async fn opencode(
+        &self,
+        mode: Mode<'_>,
+        sys: &str,
+        input: &Input,
+        on_text: Option<TextSink<'_>>,
+    ) -> Result<Exec> {
+        if !matches!(mode, Mode::OneShot) {
+            return Err(self.api("opencode keeps no vendor session".into()));
+        }
+        let p = self
+            .invoke(mode, None, format!("{sys}\n\n{}", input.text), "", false)
+            .await?;
+        let c = self.completion(&p.reply, p.usage, &ReplyShape::open())?;
+        if let Some(f) = on_text.filter(|_| !c.content.is_empty()) {
+            f(&c.content);
+        }
+        Ok(Exec {
+            completion: c,
+            vendor: None,
+            gave_up: false,
         })
     }
 
@@ -954,6 +1025,32 @@ impl CliModel {
                 c.arg("-");
                 (c, Some(schema))
             }
+            Cli::Opencode => {
+                if self.model.starts_with('-') {
+                    return Err(self.api(format!("`{}` is not a model", self.model)));
+                }
+                let mut c = self.command(&bin)?;
+                c.args([
+                    "run",
+                    "--standalone",
+                    "--format",
+                    "json",
+                    "--agent",
+                    OPENCODE_AGENT,
+                ]);
+                if self.model != "default" {
+                    c.args(["-m", &self.model]);
+                }
+                c.env("OPENCODE_CONFIG_CONTENT", OPENCODE_CONFIG)
+                    .env("PWD", &dir);
+                for name in OPENCODE_ENV_OFF {
+                    c.env(name, "1");
+                }
+                for name in OPENCODE_ENV_REMOVED {
+                    c.env_remove(name);
+                }
+                (c, None)
+            }
         };
         cmd.current_dir(&dir)
             .stdin(Stdio::piped())
@@ -986,6 +1083,7 @@ impl CliModel {
         let parsed = match self.cli {
             Cli::Claude => parse_claude(&stdout),
             Cli::Codex => parse_codex(&stdout),
+            Cli::Opencode => parse_opencode(&stdout),
         };
         match parsed {
             Ok(p) => Ok(p),
@@ -1144,9 +1242,9 @@ impl Provider for CliModel {
     }
 
     /// Claude Code takes image blocks on its input, Codex's app server image items. (`codex
-    /// exec`, the fallback, takes text only.)
+    /// exec`, the fallback, takes text only, and so does OpenCode here.)
     fn reads_pictures(&self) -> bool {
-        true
+        self.cli != Cli::Opencode
     }
     fn context_window(&self) -> Option<u32> {
         Some(self.cli.context_window())
@@ -1174,7 +1272,11 @@ impl Provider for CliModel {
         self.run(system, messages, tools, Some(on_text)).await
     }
 
+    /// OpenCode has no search of its own that stays inside a tools-off run.
     async fn web_search(&self, query: &str, limit: usize) -> Option<Result<Vec<WebHit>>> {
+        if self.cli == Cli::Opencode {
+            return None;
+        }
         Some(self.search(query, limit).await)
     }
 
@@ -1336,7 +1438,7 @@ impl SessionBackend for CliModel {
         Provider::host_controls_tools(self)
     }
     fn reads_pictures(&self) -> bool {
-        true
+        Provider::reads_pictures(self)
     }
     fn context_window(&self) -> Option<u32> {
         Some(self.cli.context_window())
@@ -1465,6 +1567,7 @@ impl CliModel {
                 .vendor
                 .clone()
                 .ok_or_else(|| self.api("codex reported no thread id".into()))?,
+            Cli::Opencode => return Err(self.api("opencode keeps no vendor session".into())),
         };
         if !(first.gave_up && !tools.is_empty()) {
             return Ok((vendor, first.completion));
@@ -1560,6 +1663,7 @@ impl CliModel {
                 };
                 codex_session_files(&codex.join("sessions"), vendor)
             }
+            Cli::Opencode => Vec::new(),
         }
     }
 }
@@ -1612,11 +1716,11 @@ fn codex_session_files(sessions: &Path, id: &str) -> Vec<PathBuf> {
 }
 
 /// The session backend for a model spec's provider and model, when it is a subscription
-/// CLI (`claude`, `codex`).
+/// CLI that keeps vendor sessions (`claude`, `codex`; not `opencode`).
 pub fn session_backend(provider: &str, model: &str) -> Option<Arc<dyn SessionBackend>> {
     if provider.contains('~') {
         let account = crate::accounts::get(provider).ok()??;
-        let cli = Cli::of(&account.provider)?;
+        let cli = Cli::of(&account.provider).filter(|cli| *cli != Cli::Opencode)?;
         return CliModel::for_account(cli, model, account)
             .ok()
             .map(|m| Arc::new(m) as Arc<dyn SessionBackend>);
@@ -1655,12 +1759,13 @@ fn split_effort_for(
         return Ok((requested.to_string(), None));
     };
     if model.is_empty() || effort.is_empty() || !cli.efforts().contains(&effort) {
+        let choose = match cli.efforts() {
+            [] => "this CLI takes none".to_string(),
+            efforts => format!("choose {}", efforts.join(", ")),
+        };
         return Err(ProviderError::Api {
             provider: cli.name().into(),
-            detail: format!(
-                "effort `{effort}` is unavailable; choose {}",
-                cli.efforts().join(", ")
-            ),
+            detail: format!("effort `{effort}` is unavailable; {choose}"),
         });
     }
     if let (Cli::Codex, Some(account)) = (cli, account) {
@@ -1818,6 +1923,72 @@ async fn codex_models_from_for(
     Some(listed)
 }
 
+/// How long a listing of OpenCode's models is kept: asking costs a process start.
+const OPENCODE_MODELS_TTL: Duration = Duration::from_secs(300);
+type ModelsKept = (Instant, Vec<crate::ModelOption>);
+static OPENCODE_MODELS: LazyLock<Mutex<HashMap<PathBuf, ModelsKept>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// The models OpenCode lists (`provider/model`, after its own Default), or `None` when it is
+/// not installed or does not answer.
+pub(crate) async fn opencode_models() -> Option<Vec<crate::ModelOption>> {
+    opencode_models_from(&Cli::Opencode.locate()?).await
+}
+
+async fn opencode_models_from(bin: &Path) -> Option<Vec<crate::ModelOption>> {
+    if let Some((at, models)) = OPENCODE_MODELS.lock().unwrap().get(bin) {
+        if at.elapsed() < OPENCODE_MODELS_TTL {
+            return Some(models.clone());
+        }
+    }
+    let child = command(bin)
+        .args(["models", "--standalone"])
+        .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let mut tree = ark_os::process::Tree::of(child.id());
+    let out = tokio::time::timeout(Duration::from_secs(20), child.wait_with_output())
+        .await
+        .ok()?
+        .ok()?;
+    tree.disarm();
+    if !out.status.success() {
+        return None;
+    }
+    let mut models = vec![crate::ModelOption {
+        id: Cli::Opencode.default_model().into(),
+        label: Cli::Opencode.model_label(Cli::Opencode.default_model()),
+        efforts: Vec::new(),
+        default_effort: None,
+        chat: true,
+    }];
+    models.extend(
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|id| id.contains('/') && !id.contains(char::is_whitespace))
+            .map(|id| crate::ModelOption {
+                id: id.into(),
+                label: Cli::Opencode.model_label(id),
+                efforts: Vec::new(),
+                default_effort: None,
+                chat: true,
+            }),
+    );
+    if models.len() == 1 {
+        return None;
+    }
+    OPENCODE_MODELS
+        .lock()
+        .unwrap()
+        .insert(bin.to_path_buf(), (Instant::now(), models.clone()));
+    Some(models)
+}
+
 /// A version-4 UUID, as Claude Code requires for `--session-id`.
 fn new_session_id() -> String {
     uuid::Uuid::new_v4().to_string()
@@ -1878,6 +2049,28 @@ pub(crate) const CODEX_FEATURES_OFF: &[&str] = &[
     "tool_suggest",
 ];
 
+/// The agent OpenCode runs a completion as, defined by [`OPENCODE_CONFIG`].
+const OPENCODE_AGENT: &str = "ark";
+
+/// OpenCode's configuration for a completion, given inline so no file is written. The agent
+/// denies every action, which leaves the model no tool of its own (OpenCode offers no tool its
+/// agent denies for every resource), and the policy removes every MCP server of the person's
+/// own configuration. ARK runs the tools.
+const OPENCODE_CONFIG: &str = r#"{"agents":{"ark":{"mode":"primary","system":"Follow the instructions in the message.","permissions":[{"action":"*","resource":"*","effect":"deny"}]}},"policies":[{"action":"integration.use","resource":"mcp:*","effect":"deny"}]}"#;
+
+/// Variables set to 1 for OpenCode: no project configuration (it runs in an empty folder
+/// anyway), none of the Claude Code skills it would find, no update check, no file watcher.
+const OPENCODE_ENV_OFF: &[&str] = &[
+    "OPENCODE_DISABLE_PROJECT_CONFIG",
+    "OPENCODE_CONFIG_PROJECT_DISABLE",
+    "OPENCODE_DISABLE_CLAUDE_CODE",
+    "OPENCODE_DISABLE_AUTOUPDATE",
+    "OPENCODE_DISABLE_FILEWATCHER",
+];
+
+/// Variables that would add configuration of the person's own to a completion.
+const OPENCODE_ENV_REMOVED: &[&str] = &["OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"];
+
 pub(crate) fn host_codex_flags(cmd: &mut tokio::process::Command, search: bool) {
     for feature in CODEX_FEATURES_OFF {
         cmd.args(["-c", &format!("features.{feature}=false")]);
@@ -1920,6 +2113,13 @@ pub fn session_prompt(system: &str, tools: &[ToolDef]) -> String {
 /// with the generic wording, 2 turns and 1,384 tokens with this one).
 fn opening(cli: Option<Cli>) -> &'static str {
     match cli {
+        Some(Cli::Opencode) => {
+            "You are the model behind a host application's agent. The host owns the tools listed \
+below and runs them. You have no tools of your own: never try to run anything yourself and \
+never call a tool by name. Your whole answer is one JSON object and nothing else: no code \
+fence, no text around it. The host tools are used only by naming them in tool_calls of that \
+object. Every tool listed below is available now; no loading step is needed for it.\n\n"
+        }
         Some(Cli::Claude) => {
             "You are the model behind a host application's agent. Your only tool is \
 StructuredOutput: answer every turn with exactly one StructuredOutput call and nothing else. The \
@@ -1943,7 +2143,7 @@ your own to reach a host tool: it fails there.\n\n"
 fn protocol(cli: Option<Cli>, system: &str, tools: &[ToolDef], session: bool) -> String {
     let mut s = String::from(opening(cli));
     let arguments = match cli {
-        Some(Cli::Claude) => "a JSON object",
+        Some(Cli::Claude | Cli::Opencode) => "a JSON object",
         _ => "a JSON object, as the reply schema shapes it",
     };
     s.push_str(&format!(
@@ -1954,6 +2154,9 @@ text may hold a short note. The host runs the calls and sends the results back.\
 Earlier results appear in the transcript as <tool_result>. Never repeat a call whose result \
 you already have.\n",
     ));
+    if cli == Some(Cli::Opencode) {
+        s.push_str(OPENCODE_SHAPE);
+    }
     if session {
         s.push_str(
             "\nThis conversation continues over several requests. Each later request carries only \
@@ -1976,6 +2179,11 @@ instructions it names.\n",
     }
     s
 }
+
+/// The object an OpenCode model answers with: it has no reply schema to enforce one.
+const OPENCODE_SHAPE: &str = "\nThe object has exactly these keys: {\"action\": \"reply\" or \
+\"call_tools\", \"text\": a string, \"tool_calls\": a list of {\"name\": a tool name, \
+\"arguments\": an object}}. Always give all three keys.\n";
 
 /// The conversation as tagged text, ending with the cue to continue.
 pub fn render_transcript(messages: &[Message]) -> String {
@@ -2217,6 +2425,65 @@ fn parse_codex(stdout: &str) -> std::result::Result<Parsed, String> {
         usage,
         vendor: thread,
     })
+}
+
+/// `opencode run --format json`: JSONL events. A `text` event holds one block of the model's
+/// text (the last is the reply), a `step_finish` event the tokens of one step, an `error`
+/// event why the run failed. The text is one JSON object ([`reply_in`]).
+fn parse_opencode(stdout: &str) -> std::result::Result<Parsed, String> {
+    let mut text = None;
+    let mut failure = None;
+    let (mut prompt, mut completion, mut cached, mut written) = (0u32, 0u32, 0u32, 0u32);
+    for line in stdout.lines() {
+        let Ok(ev) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        match ev["type"].as_str() {
+            Some("text") => text = ev["part"]["text"].as_str().map(str::to_string),
+            Some("step_finish") => {
+                let t = &ev["part"]["tokens"];
+                let n = |v: &Value| v.as_u64().unwrap_or(0) as u32;
+                cached += n(&t["cache"]["read"]);
+                written += n(&t["cache"]["write"]);
+                prompt += n(&t["input"]) + n(&t["cache"]["read"]) + n(&t["cache"]["write"]);
+                completion += n(&t["output"]) + n(&t["reasoning"]);
+            }
+            Some("error") => {
+                failure = ev["error"]["message"].as_str().map(str::to_string);
+            }
+            _ => {}
+        }
+    }
+    if let Some(f) = failure.filter(|_| text.is_none()) {
+        return Err(f);
+    }
+    let text = text.ok_or_else(|| format!("no reply: {}", clip(stdout)))?;
+    Ok(Parsed {
+        reply: reply_in(&text)?,
+        usage: Usage::measured(prompt, completion)
+            .with_cached(cached)
+            .with_cache_write(written),
+        vendor: None,
+    })
+}
+
+/// The reply object in a model's text: the whole text, or the whole text inside one code
+/// fence. A text with no object that names an action is the model answering in prose, and is
+/// the reply; one that looks like an attempt at the object and is not JSON is an error.
+fn reply_in(text: &str) -> std::result::Result<Value, String> {
+    let body = text.trim();
+    let inner = body
+        .strip_prefix("```")
+        .and_then(|rest| rest.split_once('\n'))
+        .and_then(|(_, rest)| rest.trim_end().strip_suffix("```"))
+        .unwrap_or(body);
+    match serde_json::from_str::<Value>(inner.trim()) {
+        Ok(v) if v["action"].is_string() => Ok(v),
+        _ if body.contains("\"tool_calls\"") => {
+            Err(format!("reply was not structured: {}", clip(body)))
+        }
+        _ => Ok(json!({"action": "reply", "text": body, "tool_calls": []})),
+    }
 }
 
 fn clip(s: &str) -> String {
@@ -3688,6 +3955,252 @@ cat "$d/reply"
             third.contains(r#""arguments":{"type":"string"}"#),
             "another lane of the same model does not pay the refusal again"
         );
+    }
+
+    /// What `opencode run --format json` prints for one reply, in the shape its `run` command
+    /// writes (opencode 2.1.2: `{type, timestamp, sessionID, part}`, tokens per step). Built
+    /// from its source and the error of a live run, not from a recorded reply: the live calls
+    /// hit the free-usage limit.
+    fn opencode_events(text: &str) -> String {
+        let events = [
+            json!({"type":"step_start","timestamp":1,"sessionID":"ses_t","part":{"type":"step-start","sessionID":"ses_t","messageID":"msg_t"}}),
+            json!({"type":"text","timestamp":2,"sessionID":"ses_t","part":{"type":"text","text":text,"time":{"start":1,"end":2}}}),
+            json!({"type":"step_finish","timestamp":3,"sessionID":"ses_t","part":{"type":"step-finish","reason":"stop","cost":0,"tokens":{"input":5,"output":7,"reasoning":2,"cache":{"read":100,"write":20}}}}),
+        ];
+        events.iter().map(|e| format!("{e}\n")).collect()
+    }
+
+    /// A fake `opencode` that records what it was started with (arguments, its `OPENCODE_`
+    /// variables and `PWD`, the folder it runs in, its input) and prints `out`.
+    #[cfg(unix)]
+    fn fake_opencode(name: &str, out: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ark-cli-oc-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("out"), out).unwrap();
+        let p = dir.join("opencode");
+        std::fs::write(
+            &p,
+            r#"#!/bin/sh
+d=$(dirname "$0")
+case "$1" in auth) printf '%s' "$(cat "$d/auth" 2>/dev/null || echo '[]')"; exit 0 ;; models) cat "$d/models"; exit 0 ;; esac
+printf '%s\n' "$@" > "$d/args"
+env | grep '^OPENCODE_\|^PWD=' | sort > "$d/env"
+pwd -P > "$d/cwd"
+cat > "$d/stdin"
+cat "$d/out"
+"#,
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    #[cfg(unix)]
+    fn read_beside(bin: &Path, file: &str) -> String {
+        std::fs::read_to_string(bin.with_file_name(file)).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn opencode_runs_with_no_tools_no_project_config_and_the_given_folder() {
+        let reply = r#"{"action":"reply","text":"All done.","tool_calls":[]}"#;
+        let bin = fake_opencode("shape", &opencode_events(reply));
+        let dir = std::env::temp_dir().join(format!("ark-cli-oc-dir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let m = CliModel::new(Cli::Opencode, "anthropic/claude-sonnet-4-5")
+            .with_program(&bin)
+            .in_dir(&dir);
+        let streamed = Mutex::new(String::new());
+        let on_text = |t: &str| streamed.lock().unwrap().push_str(t);
+        let c = m
+            .complete_streaming(
+                "Be brief.",
+                &[Message::user("hi there")],
+                &tools(),
+                &on_text,
+            )
+            .await
+            .unwrap();
+        assert_eq!(c.content, "All done.");
+        assert_eq!(*streamed.lock().unwrap(), "All done.");
+        assert!(c.tool_calls.is_empty());
+        assert_eq!(c.usage.prompt_tokens, 125);
+        assert_eq!(c.usage.completion_tokens, 9);
+        assert_eq!(c.usage.cached_tokens, 100);
+        assert_eq!(c.usage.cache_write_tokens, 20);
+        assert_eq!(
+            read_beside(&bin, "args"),
+            "run\n--standalone\n--format\njson\n--agent\nark\n-m\nanthropic/claude-sonnet-4-5\n"
+        );
+        let env = read_beside(&bin, "env");
+        for set in [
+            "OPENCODE_DISABLE_PROJECT_CONFIG=1",
+            "OPENCODE_CONFIG_PROJECT_DISABLE=1",
+            "OPENCODE_DISABLE_CLAUDE_CODE=1",
+            "OPENCODE_DISABLE_AUTOUPDATE=1",
+        ] {
+            assert!(env.contains(set), "{set} in {env}");
+        }
+        let config: Value = serde_json::from_str(
+            env.lines()
+                .find_map(|l| l.strip_prefix("OPENCODE_CONFIG_CONTENT="))
+                .expect("an inline configuration"),
+        )
+        .unwrap();
+        assert_eq!(
+            config["agents"]["ark"]["permissions"],
+            json!([{"action":"*","resource":"*","effect":"deny"}])
+        );
+        assert_eq!(
+            config["policies"],
+            json!([{"action":"integration.use","resource":"mcp:*","effect":"deny"}])
+        );
+        let folder = std::fs::canonicalize(&dir).unwrap();
+        assert_eq!(read_beside(&bin, "cwd").trim(), folder.to_str().unwrap());
+        assert!(
+            env.lines()
+                .any(|l| l.strip_prefix("PWD=").is_some_and(|p| Path::new(p) == dir)),
+            "OpenCode takes its folder from PWD: {env}"
+        );
+        let stdin = read_beside(&bin, "stdin");
+        assert!(stdin.contains("Be brief."), "{stdin}");
+        assert!(stdin.contains("fs.read"), "{stdin}");
+        assert!(stdin.contains("<user>\nhi there\n</user>"), "{stdin}");
+        assert!(stdin.contains("exactly these keys"), "{stdin}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn opencode_tool_calls_come_back_as_ark_calls() {
+        let fenced = "```json\n{\"action\":\"call_tools\",\"text\":\"Reading.\",\"tool_calls\":[{\"name\":\"fs.read\",\"arguments\":{\"path\":\"a\"}}]}\n```";
+        let bin = fake_opencode("calls", &opencode_events(fenced));
+        let m = CliModel::new(Cli::Opencode, "default").with_program(&bin);
+        let c = m
+            .complete("", &[Message::user("read a")], &tools())
+            .await
+            .unwrap();
+        assert_eq!(c.content, "Reading.");
+        assert_eq!(c.tool_calls.len(), 1);
+        assert_eq!(c.tool_calls[0].name, "fs.read");
+        assert_eq!(c.tool_calls[0].arguments, json!({"path":"a"}));
+        assert!(
+            !read_beside(&bin, "args").contains("-m"),
+            "the default model passes no -m"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn opencode_prose_is_the_reply_and_a_broken_object_is_an_error() {
+        let bin = fake_opencode("prose", &opencode_events("Just a plain answer."));
+        let m = CliModel::new(Cli::Opencode, "").with_program(&bin);
+        let c = m.complete("", &[Message::user("hi")], &[]).await.unwrap();
+        assert_eq!(c.content, "Just a plain answer.");
+        assert!(c.tool_calls.is_empty());
+
+        let broken = r#"{"action":"call_tools","tool_calls":[{"name":"fs.read""#;
+        let bin = fake_opencode("broken", &opencode_events(broken));
+        let m = CliModel::new(Cli::Opencode, "").with_program(&bin);
+        let e = m
+            .complete("", &[Message::user("hi")], &tools())
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("reply was not structured"), "{e}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_opencode_error_event_is_the_calls_error() {
+        // The event a live run printed when the free models' usage limit was reached.
+        let out = r#"{"type":"error","timestamp":1796348650982,"sessionID":"ses_t","error":{"type":"provider.free-limit","message":"Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models.","status":429,"retryAfterMs":80150000}}"#;
+        let bin = fake_opencode("limit", out);
+        let m = CliModel::new(Cli::Opencode, "opencode/big-pickle").with_program(&bin);
+        let e = m
+            .complete("", &[Message::user("hi")], &[])
+            .await
+            .unwrap_err();
+        let said = e.to_string();
+        assert!(
+            said.contains("OpenCode: Free usage limit reached"),
+            "{said}"
+        );
+        assert!(said.contains("Use another model meanwhile"), "{said}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn opencode_keeps_no_session_and_takes_no_model_that_looks_like_a_flag() {
+        let bin = fake_opencode("flag", &opencode_events("x"));
+        let m = CliModel::new(Cli::Opencode, "--auto").with_program(&bin);
+        let e = m
+            .complete("", &[Message::user("hi")], &[])
+            .await
+            .unwrap_err();
+        assert!(e.to_string().contains("is not a model"), "{e}");
+        assert!(!bin.with_file_name("args").exists(), "nothing was started");
+        assert!(session_backend("opencode", "default").is_none());
+        assert!(CliModel::try_new(Cli::Opencode, "a/b@high").is_err());
+        assert_eq!(Cli::of("opencode"), Some(Cli::Opencode));
+        assert_eq!(Cli::Opencode.label(), "OpenCode");
+    }
+
+    #[test]
+    fn opencode_is_signed_in_when_it_lists_a_connection_and_its_detail_names_no_credential() {
+        let none = "[]";
+        assert!(!parse_status(Cli::Opencode, true, none).0);
+        assert!(!parse_status(Cli::Opencode, true, "not json").0);
+        let listing = r#"[{"id":"anthropic","name":"Anthropic","connections":[{"type":"credential","label":"sk-ant-SECRET"}]},{"id":"x","name":"Empty","connections":[]},{"id":"openai","name":"OpenAI","connections":[{"type":"environment","name":"OPENAI_API_KEY"}]}]"#;
+        let (signed_in, detail) = parse_status(Cli::Opencode, true, listing);
+        assert!(signed_in);
+        assert_eq!(detail, "Anthropic, OpenAI");
+        assert!(!parse_status(Cli::Opencode, false, listing).0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opencode_is_not_installed_signed_out_or_ready_like_the_other_clis() {
+        let _env = crate::test_env::lock();
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+            let bin = fake_opencode("states", "");
+            std::env::set_var("ARK_OPENCODE_BIN", bin.with_file_name("missing"));
+            let st = status(Cli::Opencode).await;
+            assert!(!st.installed && !st.signed_in);
+            assert!(st.detail.starts_with("not installed"), "{}", st.detail);
+
+            std::env::set_var("ARK_OPENCODE_BIN", &bin);
+            let st = status(Cli::Opencode).await;
+            assert!(st.installed && !st.signed_in, "{st:?}");
+            assert_eq!(st.detail, "not signed in");
+
+            std::fs::write(
+                bin.with_file_name("auth"),
+                r#"[{"id":"anthropic","name":"Anthropic","connections":[{"type":"credential","label":"main"}]}]"#,
+            )
+            .unwrap();
+            std::fs::write(
+                bin.with_file_name("models"),
+                "anthropic/claude-sonnet-4-5\nopenai/gpt-5\nnot a model line\n",
+            )
+            .unwrap();
+            let st = status(Cli::Opencode).await;
+            assert!(st.installed && st.signed_in, "{st:?}");
+            assert_eq!(st.detail, "Anthropic");
+            let models = opencode_models_from(&bin).await.unwrap();
+            let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
+            assert_eq!(
+                ids,
+                ["default", "anthropic/claude-sonnet-4-5", "openai/gpt-5"]
+            );
+            assert_eq!(models[0].label, "Default");
+            assert!(models.iter().all(|m| m.efforts.is_empty()));
+            std::env::remove_var("ARK_OPENCODE_BIN");
+            });
     }
 
     #[cfg(unix)]

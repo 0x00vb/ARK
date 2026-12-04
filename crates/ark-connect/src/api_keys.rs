@@ -78,6 +78,10 @@ impl ApiKeys {
         {
             return Ok(account);
         }
+        // OpenCode keeps one sign-in per computer: it has no folder an account could own.
+        if ark_model::Cli::of(provider) == Some(ark_model::Cli::Opencode) {
+            return Err(ConnectError::Unknown(provider.into()));
+        }
         let subscription = ark_model::Cli::of(provider).is_some();
         let key = key.trim();
         self.validate_account_key(provider, key).await?;

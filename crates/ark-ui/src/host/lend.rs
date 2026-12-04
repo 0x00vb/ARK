@@ -1,4 +1,4 @@
-//! A computer lends its Claude Code and Codex sign-ins to the runtime it joined, and a runtime
+//! A computer lends its Claude Code, Codex and OpenCode sign-ins to the runtime it joined, and a runtime
 //! uses what the computers that joined it lend (ADR 0149).
 //!
 //! ```text
@@ -10,7 +10,7 @@
 //! | Rule | Why |
 //! |---|---|
 //! | The route exists for a hub token on a stream of the dial, nothing else | An owner token is refused (403), the LAN, a phone and a member find nothing (404) |
-//! | Only Claude Code, Codex and their accounts; never a key, an endpoint or a local model | `lent::lendable_provider` |
+//! | Only Claude Code, Codex, OpenCode and their accounts; never a key, an endpoint or a local model | `lent::lendable_provider` |
 //! | One call at a time per call, 2 at once, [`LEND_DAILY`] a day, 10 minutes each, 8 MiB, 4 pictures | A compromised runtime can spend the person's plan, so it is bounded |
 //! | A switch (`lend_sign_ins`, on by default) | The person's call |
 //! | The runtime runs every tool; the computer runs none | The CLI has its tools off and an empty folder |
@@ -414,6 +414,7 @@ impl HubLender {
         let name = &failed.computer;
         let program = match call.provider.split('~').next() {
             Some("codex") => "Codex",
+            Some("opencode") => "OpenCode",
             _ => "Claude Code",
         };
         let away = |words: String, choose: bool| ProviderError::Away { words, choose };

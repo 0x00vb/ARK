@@ -1,5 +1,5 @@
 //! A model a joined computer lends (ADR 0149). A runtime with no model of its own (a hosted one)
-//! can use the Claude Code or Codex sign-in of a computer that joined it. One `complete` call
+//! can use the Claude Code, Codex or OpenCode sign-in of a computer that joined it. One `complete` call
 //! goes to that computer, runs there in a CLI with its tools off, and comes back as text and
 //! tool calls: the runtime runs every tool, and no credential leaves the computer.
 //!
@@ -54,7 +54,7 @@ pub mod code {
 /// What a computer offers to lend: one of its sign-ins, with the models it runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Offer {
-    /// `claude`, `codex`, or an account of one (`claude~<id>`).
+    /// `claude`, `codex`, `opencode`, or an account of one (`claude~<id>`).
     pub provider: String,
     pub label: String,
     pub models: Vec<ModelOption>,
@@ -251,6 +251,7 @@ pub fn person_name(provider: &str) -> &'static str {
     match provider.split('~').next() {
         Some("claude") => "Claude",
         Some("codex") => "ChatGPT",
+        Some("opencode") => "OpenCode",
         _ => "an AI",
     }
 }
@@ -263,7 +264,8 @@ pub fn no_lender(provider: &str) -> String {
     )
 }
 
-/// Whether `provider` is one a computer may lend: Claude Code or Codex, or an account of one.
+/// Whether `provider` is one a computer may lend: Claude Code, Codex or OpenCode, or an account
+/// of one.
 pub fn lendable_provider(provider: &str) -> bool {
     match provider.split_once('~') {
         Some((base, id)) => Cli::of(base).is_some() && uuid::Uuid::parse_str(id).is_ok(),
@@ -287,7 +289,7 @@ impl LentModel {
             return Err(ProviderError::Api {
                 provider: PROVIDER.into(),
                 detail: format!(
-                    "say what is lent: {PROVIDER}:claude:<model> or {PROVIDER}:codex:<model>"
+                    "say what is lent: {PROVIDER}:claude:<model>, {PROVIDER}:codex:<model> or {PROVIDER}:opencode:<model>"
                 ),
             });
         }
@@ -377,8 +379,9 @@ impl Provider for LentModel {
         self.run(system, messages, tools, on_text).await
     }
 
+    /// What the lending computer's CLI reads: OpenCode here takes text only.
     fn reads_pictures(&self) -> bool {
-        true
+        Cli::of(self.provider.split('~').next().unwrap_or("")) != Some(Cli::Opencode)
     }
 
     fn context_window(&self) -> Option<u32> {
@@ -436,7 +439,7 @@ pub(crate) async fn backends() -> Vec<Backend> {
     out
 }
 
-/// What this computer would lend: its own Claude Code and Codex sign-ins and their accounts,
+/// What this computer would lend: its own Claude Code, Codex and OpenCode sign-ins and their accounts,
 /// whether or not they are ready. Never a key, an endpoint or a local model.
 pub async fn lendable() -> Vec<Offer> {
     crate::catalog::own()
@@ -603,9 +606,11 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_and_codex_are_lent() {
+    fn only_claude_codex_opencode_and_their_accounts_are_lent() {
         assert!(LentModel::new("claude:sonnet").is_ok());
         assert!(LentModel::new("codex:default@high").is_ok());
+        assert!(LentModel::new("opencode:anthropic/claude-sonnet-4-5").is_ok());
+        assert_eq!(person_name("opencode"), "OpenCode");
         assert!(LentModel::new("claude~f47ac10b-58cc-4372-a567-0e02b2c3d479:opus").is_ok());
         for spec in [
             "openai:gpt-5",

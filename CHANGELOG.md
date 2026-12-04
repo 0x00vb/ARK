@@ -18,6 +18,14 @@
   `lend_offers` and `lend_sign_ins` (`{on, today, last_ms}`). A lent model is the last default
   (ADR 0142).
 
+- OpenCode (`opencode`) is a sign-in model provider next to Claude Code and Codex:
+  `ark_model::Cli::Opencode`, the spec `opencode:<provider>/<model>`, and a joined computer
+  lends it (`lent:opencode:<provider>/<model>`, ADR 0149 amended). It runs with every action
+  denied and no MCP, project or Claude Code configuration, in the folder ARK gives, and answers
+  with one JSON object it is told to write. The catalog lists it as "OpenCode" (not installed,
+  signed out, ready) and its models only when `opencode auth list` shows a connection. Not the
+  `opencode-go` API key provider, which stays. No pictures, accounts or vendor sessions.
+
 ### Changed
 
 - The same account opens an agent's Files, Terminal and Browser from any device while its

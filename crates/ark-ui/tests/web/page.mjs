@@ -742,6 +742,9 @@ const scenarios = {
     const codex = page.locator(".model-group", { hasText: "ChatGPT subscription" });
     assert.equal(await codex.locator(".model-dot").getAttribute("data-ok"), "false");
     assert.ok((await codex.locator(".model-fix code").textContent()).includes("npm install"));
+    const opencode = page.locator(".model-group", { hasText: "OpenCode" });
+    assert.equal(await opencode.locator(".model-dot").getAttribute("data-ok"), "false");
+    assert.equal(await opencode.locator(".model-fix code").textContent(), "opencode auth login");
     // A click applies the model with its default level (ADR 0144); the level is a second step.
     await claude.locator(".model-item", { hasText: "Opus" }).click();
     await page.waitForFunction(() => document.getElementById("model-chip").textContent === "claude opus");

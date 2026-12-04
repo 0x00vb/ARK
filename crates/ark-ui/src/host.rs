@@ -5246,12 +5246,13 @@ impl Host {
                 let (code, ends_ms) = c.invite()?;
                 Ok(json!({ "code": code, "ends_ms": ends_ms }))
             }
-            // The runtime this one joined removed it: sign that runtime out here (ADR 0138).
+            // What this computer lends the runtime it joined, and the switch (ADR 0149).
             "lend_offers" => Ok(self.lend_offers().await),
             "lend_sign_ins" => match params["on"].as_bool() {
                 Some(on) => self.lend_set(on),
                 None => Ok(self.lend_status()),
             },
+            // The runtime this one joined removed it: sign that runtime out here (ADR 0138).
             "hub_leave" => {
                 crate::dial::removed(self.engine.store.root(), self.dial_secrets().as_ref())?;
                 Ok(json!({}))

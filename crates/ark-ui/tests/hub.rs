@@ -1813,8 +1813,7 @@ async fn a_computer_answers_the_teams_questions_but_not_those_of_its_own_turns()
     );
 }
 
-/// A chat can start on the person's own computers, not on the team place or on a computer that
-/// joined: neither takes `chat_new`.
+/// The names of the places a window lists.
 fn place_names(places: &Value) -> Vec<String> {
     places["places"]
         .as_array()
@@ -1824,6 +1823,8 @@ fn place_names(places: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A chat can start on the person's own computers, not on the team place or on a computer that
+/// joined: neither takes `chat_new`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_joined_computer_offers_no_place_on_its_team() {
     let t = team().await;
@@ -2156,6 +2157,7 @@ async fn repeats_of_a_send_that_arrive_together_get_one_answer() {
 struct Anchored {
     hub: Hub,
     laptop: Arc<Host>,
+    url: String,
     as_hub: Client,
     session: String,
     location: Value,
@@ -2198,6 +2200,7 @@ async fn anchored() -> Anchored {
     Anchored {
         hub,
         laptop,
+        url,
         as_hub,
         location: json!({ "runtime": runtime, "project": project, "session": session }),
         session,
@@ -2413,15 +2416,25 @@ async fn a_hub_cannot_capture_the_screen() {
     }
 }
 
-/// A Terminal the person opens on their own chat reaches that computer's window only. What the
-/// hub opened on its anchor reaches the hub.
+/// The hub subscribes to Terminal, process and file events of its anchor, then a Terminal of a
+/// project the hub does not anchor prints: the hub hears none of it. What the hub opened on its
+/// anchor reaches the hub.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_computers_own_terminal_bytes_never_reach_the_hub() {
     let a = anchored().await;
+    for kind in ["terminal", "process", "file"] {
+        a.resource(kind, "", "subscribe", json!({})).await.unwrap();
+    }
     let mut heard = a.as_hub.events().await.unwrap();
-    let own = a.laptop.call("summary", json!({})).await.unwrap()["location"].clone();
-    assert_ne!(own["session"], json!(a.session));
     a.laptop
+        .call("add_project", json!({ "name": "Elsewhere" }))
+        .await
+        .unwrap();
+    let own = a.laptop.call("summary", json!({})).await.unwrap()["location"].clone();
+    assert_ne!(own["project"], a.location["project"], "another project");
+    assert_ne!(own["session"], json!(a.session));
+    let opened = a
+        .laptop
         .call(
             "resource",
             json!({
@@ -2431,9 +2444,22 @@ async fn a_computers_own_terminal_bytes_never_reach_the_hub() {
         )
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    a.laptop
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": own, "kind": "terminal", "id": opened["ref"]["id"] },
+                "operation": { "kind": "terminal_write", "input": { "data": "echo not-for-the-hub\r" } },
+            }),
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
     while let Ok(ev) = heard.try_recv() {
-        assert_ne!(ev["kind"], "term", "the hub heard a Terminal: {ev}");
+        assert!(
+            !matches!(ev["kind"].as_str(), Some("term" | "proc" | "files_changed")),
+            "the hub heard another project's event: {ev}"
+        );
     }
     let opened = a
         .resource("terminal", "", "terminal_open", json!({}))
@@ -2459,6 +2485,69 @@ async fn a_computers_own_terminal_bytes_never_reach_the_hub() {
     .await
     .unwrap_or(false);
     assert!(heard_it, "the hub hears the Terminal of its anchor");
+}
+
+/// Leave drops what the hub subscribed to: a computer that joins later (the same hub again)
+/// hears nothing it did not open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn after_leave_and_a_new_join_the_hub_hears_only_what_it_opens() {
+    let a = anchored().await;
+    for kind in ["terminal", "process", "file"] {
+        a.resource(kind, "", "subscribe", json!({})).await.unwrap();
+    }
+    assert!(leave(a._dirs[1].path()).unwrap());
+    assert!(
+        until(30, async || a.hub.host.links().state("laptop")
+            != Some(ark_interact::links::State::Ok))
+        .await,
+        "the computer left"
+    );
+    let code = invite(&a.hub).await;
+    join(a._dirs[1].path(), &a.hub.url, &code, "laptop")
+        .await
+        .unwrap();
+    assert!(
+        until(30, async || a.hub.host.links().state("laptop 2")
+            == Some(ark_interact::links::State::Ok))
+        .await,
+        "the computer joined again, named for the hub as laptop 2"
+    );
+    let again = Client::new(&a.url, &hub_token(&a.hub, "laptop 2"));
+    let mut heard = again.events().await.unwrap();
+    // The person works in the project the hub anchored; its terminal prints.
+    let own = a.laptop.call("summary", json!({})).await.unwrap()["location"].clone();
+    assert_eq!(
+        own["project"], a.location["project"],
+        "the anchored project"
+    );
+    let opened = a
+        .laptop
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": own, "kind": "terminal", "id": "" },
+                "operation": { "kind": "terminal_open", "input": {} },
+            }),
+        )
+        .await
+        .unwrap();
+    a.laptop
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": own, "kind": "terminal", "id": opened["ref"]["id"] },
+                "operation": { "kind": "terminal_write", "input": { "data": "echo after-leave\r" } },
+            }),
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    while let Ok(ev) = heard.try_recv() {
+        assert!(
+            !matches!(ev["kind"].as_str(), Some("term" | "proc" | "files_changed")),
+            "the hub heard what it did not open: {ev}"
+        );
+    }
 }
 
 /// Files, Terminal, Browser and results open on the chats a computer anchors for the hub, and

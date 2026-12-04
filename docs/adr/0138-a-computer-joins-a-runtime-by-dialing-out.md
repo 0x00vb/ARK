@@ -94,8 +94,10 @@ chat), these operations: file (read, list, write, edit, restore, upload), termin
 input, resize, close), process (list, output), browser (every operation of the agent's browser
 view), and an agent's artifact and picture. Screen capture (`ComputerPicture`), `ProcessStop`,
 extensions and invocations stay refused. Project operations keep the list above. The hub hears
-Terminal, process and file events of its anchors only; another Terminal's bytes and every app
-event stay on this computer. A member (0147) gets the same through the hub and hears only the
+Terminal, process and file events of its anchors only. A hub that opens the Terminal of an
+anchored project gets the same project Terminal the person has, scrollback included (one Terminal
+on every device); Terminals of projects the hub does not anchor, and every app event, never reach
+it. Leave drops what the hub subscribed to. A member (0147) gets the same through the hub and hears only the
 Terminals it opened. A mirror project's Terminal opens on its computer through the anchor, never
 as a copy. A Terminal or browser the hub opened closes when this computer leaves (a shell the
 person already had stays). The computer's `hello` lists `opens`; the page says "Update ARK on

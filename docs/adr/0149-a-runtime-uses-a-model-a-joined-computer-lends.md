@@ -4,8 +4,8 @@ Status: Accepted. Date: 2026-12-03. Amends 0142 (the default model), builds on 0
 
 ## Context
 
-A hosted runtime (the account's cloud slot) has no AI of its own: no key, no local model, and a
-Claude Code or Codex sign-in that lives on the person's Mac. A chat there said "Choose a model."
+A runtime that other computers joined and that runs elsewhere than the person's Mac has no AI of
+its own: no key, no local model, and a Claude Code or Codex sign-in that lives on the person's Mac. A chat there said "Choose a model."
 The person already has a Mac joined to that runtime (0138) with a Claude or ChatGPT plan.
 
 ## Decision

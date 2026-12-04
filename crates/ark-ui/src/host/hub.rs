@@ -175,6 +175,21 @@ impl Host {
         }
     }
 
+    /// Forget what the runtime this computer joined asked to hear: a runtime that joins later
+    /// hears only what it opens itself.
+    fn drop_hub_subscriptions(&self) {
+        let anchors = match self.engine.store.list_records(HUB_ANCHOR, None) {
+            Ok(anchors) => anchors,
+            Err(error) => {
+                tracing::warn!(%error, "could not list the chats anchored for the hub");
+                return;
+            }
+        };
+        for session in anchors.iter().filter_map(|v| v["session"].as_str()) {
+            self.resource_subscribers.remove_session(session);
+        }
+    }
+
     /// `hub_agents {origin}` on a computer: its live agents per top project, with a chat of
     /// that project that anchors them. Projects that are copies of `origin`'s own are left
     /// out: `origin` placed those agents itself. So are projects that mirror another
@@ -950,6 +965,7 @@ impl crate::dial::Team for Host {
 
     fn gone(&self) {
         self.close_hub_opens();
+        self.drop_hub_subscriptions();
         // The place this run made, or one a run before it left in the store.
         let kept = self
             .engine

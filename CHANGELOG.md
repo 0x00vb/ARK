@@ -11,6 +11,13 @@
 - `Host::busy()` and the event `{"kind":"busy","on":bool}`, sent when it changes: true while a chat
   turn or an agent's task runs on this computer, so an app can keep the computer awake.
 
+- A runtime with no model of its own uses the Claude Code or Codex sign-in of a computer that
+  joined it (ADR 0149): `lent:<provider>:<model>`, `ark_model::lent::{Lender, register}`,
+  `ProviderError::Away`, `BackendKind::Lent`, `turn_finished.model_away`, `Links::lend`,
+  `ark_client::Client::post_events`, the hub-token route `/lend/v1/complete` and the calls
+  `lend_offers` and `lend_sign_ins` (`{on, today, last_ms}`). A lent model is the last default
+  (ADR 0142).
+
 ### Changed
 
 - The same account opens an agent's Files, Terminal and Browser from any device while its
@@ -25,6 +32,8 @@
   new chat.
 - A question from a computer that joined this runtime, or from the runtime this one joined, offers
   only Allow once and Deny in the attention list, the page and the phone.
+- Breaking: `ProviderError::Away`, `AgentError::ModelAway` and `BackendKind::Lent` are new
+  variants; an exhaustive `match` on them needs an arm.
 
 ## [0.61.0] - 2026-12-02
 

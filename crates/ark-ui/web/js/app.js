@@ -918,6 +918,7 @@ class SecondaryChat {
     switch (message.kind) {
       case "turn_started":
         if (!this.thread.live) this.thread.begin(message.input);
+        this.asked = message.input;
         this.setRunning(true);
         break;
       case "turn_cleanup": toast(message.message); break;
@@ -943,6 +944,7 @@ class SecondaryChat {
         this.setRunning(false);
         if (message.summary) this.applySummary(message.summary);
         this.composer.clearSteering();
+        if (message.model_away) chooseAnother(this.composer, this.asked);
         const next = this.composer.takeNext(message.undelivered || []);
         if (next) setTimeout(() => this.submit(next.text, { images: next.images, named: next.named }), 120);
         break;
@@ -1390,6 +1392,15 @@ function popover(anchor, children, { above = false, end = false, onClose } = {})
 }
 
 // ---- actions --------------------------------------------------------------------------------
+
+/// The model a computer was lending is gone (the words say so): the message waits in the
+/// composer while the person picks another one, as with no model chosen.
+function chooseAnother(target, text) {
+  if (text) target.set(text);
+  target.modelMenu();
+}
+
+let asked = "";
 
 async function submit(text, { images = [], named = false } = {}) {
   text = String(text || "").trim();
@@ -1983,6 +1994,7 @@ function onEvent(msg) {
       if (!thread.live) {
         thread.begin(msg.input);
       }
+      asked = msg.input;
       setRunning(true);
       break;
     case "turn_cleanup":
@@ -2040,6 +2052,7 @@ function onEvent(msg) {
       sidebar.refresh(state.sessionId);
       refreshRing();
       composer.clearSteering();
+      if (msg.model_away) chooseAnother(composer, asked);
       const next = composer.takeNext(msg.undelivered || []);
       if (next) setTimeout(() => submit(next.text, { images: next.images, named: next.named }), 120);
       break;

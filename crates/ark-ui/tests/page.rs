@@ -168,6 +168,9 @@ async fn drive_app(scenario: &str, script: Vec<Completion>, chunk: Duration, age
             cut: std::sync::atomic::AtomicBool::new(false),
         });
     }
+    if scenario == "model-away" {
+        model = Arc::new(Away);
+    }
     if scenario == "repair" || scenario == "unusable" {
         model = Arc::new(Unusable {
             inner: model,
@@ -600,6 +603,32 @@ async fn text_of_a_failed_attempt_is_taken_back_and_the_retry_shows_once() {
         say("The notes mention a locket.", false),
     ];
     drive("withdrawn", script, Duration::from_millis(40)).await;
+}
+
+/// A model a joined computer lends, with no computer lending it.
+struct Away;
+
+#[async_trait::async_trait]
+impl ark_model::Provider for Away {
+    async fn complete(
+        &self,
+        _: &str,
+        _: &[ark_model::Message],
+        _: &[ark_model::ToolDef],
+    ) -> ark_model::Result<Completion> {
+        Err(ark_model::ProviderError::Away {
+            words: "No computer of yours is lending Claude right now. Open ARK on your Mac, or choose an AI.".into(),
+            choose: true,
+        })
+    }
+    fn describe(&self) -> String {
+        "lent claude:sonnet".into()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lent_model_with_no_lender_opens_the_model_menu_with_the_text_kept() {
+    drive("model-away", vec![], Duration::ZERO).await;
 }
 
 /// A model whose first `left` replies cannot be used (arguments that do not parse, after some

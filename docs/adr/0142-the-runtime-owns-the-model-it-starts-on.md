@@ -38,3 +38,10 @@ model in `desktop.json` (handed to the runtime once on the first launch of the n
 (a pick in the window, a restart with no window, work sent to an agent runs on the pick; fails
 when the saved pick is ignored),
 `ark-model` `default_tests`. Desktop `ui/tests/model-default.webkit.test.mjs`.
+
+## Amendment (2026-12-03): a lent model comes last
+
+`default_model` takes a model a joined computer lends after the runtime's own (subscription,
+local, API key), so a hosted runtime with no AI of its own starts on the person's Claude or
+ChatGPT plan through their Mac (0149). Never a lent account. With no computer lending, it stays
+on `NoModel` and the page asks for a model, as before.

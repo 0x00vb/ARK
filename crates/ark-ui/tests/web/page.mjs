@@ -2205,6 +2205,22 @@ async function picker(page) {
 }
 scenarios.picker = picker;
 
+// A model a joined computer lends and nobody lends: the turn ends in the words, and the model
+// menu opens with the message kept in the composer (ADR 0149).
+scenarios["model-away"] = async (page) => {
+  await page.evaluate(() => {
+    window.ark.modelPicker({
+      label: () => "Lent",
+      render: (el) => el.append(window.ark.h("button.pick-m", { type: "button" }, "m")),
+    });
+  });
+  await page.locator("#input").fill("What do the notes say?");
+  await page.keyboard.press("Enter");
+  await page.locator(".popover .pick-m").waitFor();
+  assert.equal(await page.locator("#input").inputValue(), "What do the notes say?", "the text is kept");
+  assert.match(await page.locator(".notice.tone-error").first().textContent(), /No computer of yours is lending Claude/);
+};
+
 // An app module runs while the first hello is deliberately still in flight. `ark.ready()`
 // wakes it once, after the applied summary has a complete resource location, and only then may
 // its project-scoped call reach the host.

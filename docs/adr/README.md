@@ -193,3 +193,4 @@ Local integration decisions:
 - [0146-a-request-waits-for-a-place](0146-a-request-waits-for-a-place.md)
 - [0147-a-joined-computer-shows-the-team-through-its-dial](0147-a-joined-computer-shows-the-team-through-its-dial.md)
 - [0148-a-work-root-for-hosted-runtimes-and-no-credentials-in-children](0148-a-work-root-for-hosted-runtimes-and-no-credentials-in-children.md)
+- [0149-a-runtime-uses-a-model-a-joined-computer-lends](0149-a-runtime-uses-a-model-a-joined-computer-lends.md)

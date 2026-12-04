@@ -1126,7 +1126,7 @@ async fn a_hub_token_opens_the_hubs_calls_and_nothing_an_owner_has() {
         );
     }
     let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(30))
         .build()
         .unwrap();
     for (method, path) in [

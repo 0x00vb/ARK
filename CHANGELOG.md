@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.63.2] - 2026-12-08
+
 ### Changed
 
 - Work that waits for the person (a failure, a result posted into a chat nobody was in) no

@@ -1,3 +1,15 @@
+# Core 0.63.2: notifications behind a button (2026-12-08)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.63.2 (2026-12-08), over v0.63.1 (ede00ce). Released from worktree `ark-topbar` (branch `topbar`, off origin/main) |
+| Why | The owner's screenshot of Desktop: two failed "Hi" rows stacked bottom right over the chat, "cluttering and noisy" |
+| Change | ADR 0043 amendment: failure and result rows sit in a list opened from a Notifications button left of Search; the button shows only while something waits, with the count. Questions stay as cards over the composer. `popover()` keeps a menu open on a click inside its anchor's children |
+| Tests | Page scenario `waiting` (renamed `work_that_waits_for_the_person_sits_behind_the_notifications_button`): no rows over the chat, count 4, the button left of Search, list closes when a row opens a chat, button hidden when nothing waits. Screenshots `../board/evidence/notify-offline-20261208/` |
+| Release gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh`: fmt, protocol, version, macOS 11, clippy pass; it stops at `ark-model` `invalid_url_hits_the_start_deadline_and_reaps_descendants` (fails in every full crate run on this Mac, passes alone 3 of 3, `ark-model` identical to v0.63.1; card 6cc8e9b5). The rest with `--no-fail-fast`: node pass, WebKit 204 of 206 (1 skipped; `primary controls have distinct targets` fails on v0.63.1 too and passes alone), page suite: the 2 known plus `a_schedule_made_in_the_chat_survives_a_kill_and_runs_at_its_time` (ran 209 s late under load, passes alone), notification pass, release build pass, simulated bench no delta. Logs `../board/evidence/notify-offline-20261208/ark-ci*.log` |
+| Review | qa (haiku): pass; its Desktop blocker (Stop from a stale graph) fixed in Desktop 1fb34b1; the 99+ nit in 20a71e0 |
+| Consumers | Desktop 0.30.0 pins this tag |
+
 # Core 0.63.1: one chat per window (2026-12-08)
 
 | Item | State |

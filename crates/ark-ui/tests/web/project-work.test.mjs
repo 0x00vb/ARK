@@ -377,16 +377,17 @@ test("focus writes for one chat are ordered despite a delayed response", () => f
   assert.equal(applied, 'Second');
 }, { boot: true }));
 
-test("chat tab context actions reflect whether rename can run", () => fixture(async page => {
+test("the title bar shows who the chat is with, never a strip of chats or a title field", () => fixture(async page => {
   await page.evaluate(() => window.ark.openSession("chat-b"));
-  const active=page.locator('.chat-tab-item[data-session="chat-b"] .chat-tab');
-  await active.click({button:'right'});
-  assert.equal(await page.getByRole('menuitem',{name:'Rename chat',exact:true}).isEnabled(),true);
-  await page.keyboard.press('Escape');
-  await page.locator('.chat-tab-item[data-session="chat-a"] .chat-tab').click({button:'right'});
-  assert.equal(await page.getByRole('menuitem',{name:'Rename chat',exact:true}).isDisabled(),true);
-  await page.keyboard.press('Escape');
-  assert.equal(await page.locator('.chat-tab-close').first().evaluate(el=>el.getBoundingClientRect().width),24);
+  await page.waitForFunction(() => window.ark.summary().session.id === "chat-b");
+  assert.equal(await page.locator(".topbar [role=tab]").count(), 0, "no tabs of open chats");
+  const name = page.locator("#session-title .identity-name");
+  assert.equal(await name.isVisible(), true, "the capsule keeps its name");
+  await page.locator(".topbar").dblclick({ position: { x: 700, y: 20 } });
+  await page.locator("#session-title").dblclick();
+  assert.equal(await page.locator(".topbar input").count(), 0, "a double-click edits nothing");
+  assert.equal(await name.isVisible(), true);
+  assert.equal(await page.locator("#session-title .identity-chats-btn").isVisible(), true);
 }, {boot:true}));
 
 test('a project panel can retain its draft before its tab is removed', () => fixture(async page => {

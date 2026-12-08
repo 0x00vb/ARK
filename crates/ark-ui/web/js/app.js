@@ -32,7 +32,6 @@ import { Identity, DETAILS } from "./identity.js";
 import { registerComputers } from "./computers.js";
 import { reviewComputerMessage } from "./computer-recovery.js";
 import { openLinksOutside, setOpener } from "./links.js";
-import { MAX_VISIBLE_CHATS, chatLeaf, visibleChats, splitChat as splitLayoutChat, removeChat as removeLayoutChat, replaceChat, updateRatio, restoreLayout } from "./chat-layout.js";
 
 const transport = connect();
 if (transport.openLink) {
@@ -41,12 +40,7 @@ if (transport.openLink) {
 openLinksOutside(document);
 const pageParams = new URL(location.href).searchParams;
 const detachedSession = pageParams.get("detached") || "";
-const windowIdentity = pageParams.get("window") || "main";
 const detachedWindow = !!detachedSession;
-const tabStorageKey = windowIdentity === "main" ? "ark-open-chats" : `ark-open-chats:${windowIdentity}`;
-const layoutStorageKey = windowIdentity === "main" ? "ark-chat-layout" : `ark-chat-layout:${windowIdentity}`;
-const TAB_STORAGE_VERSION = 1;
-const LAYOUT_STORAGE_VERSION = 1;
 document.documentElement.dataset.runtime = transport.local ? "local" : "remote";
 const appEl = $("#app");
 const state = { summary: null, ui: {}, runtime: null, sessionId: null, running: false, approvals: new Map(), working: [], online: true, connectionEpoch: 0, extChanged: false, restyle: false, view: null, homeView: null, agent: null };
@@ -155,7 +149,7 @@ const api = {
   pairCode: () => transport.pairCode(),
   openSession: (id) => {
     leaveStart();
-    return openChatTab(id);
+    return openChat(id);
   },
   /// An agent's chat in the app's `agentConversation` view. `options` is `{ project,
   /// conversation }` (another folder: the window goes there first), or, as before, a session
@@ -169,7 +163,7 @@ const api = {
       // An agent on another computer: its chat there puts the window at its project. The view
       // opens once the window is on that chat; its summary comes over the event stream, after
       // the call returns.
-      try { await openChatTab(session); } catch (error) { toast(error.message); return false; }
+      try { await openChat(session); } catch (error) { toast(error.message); return false; }
       await this.shown(session);
       if (state.sessionId !== session) { toast("That chat did not open. Try again."); return false; }
       await showView(view.id, params);
@@ -492,10 +486,9 @@ registerBuiltins(installApi(api));
 
 let thread, composer, sidebar, topbar, identity, pane, waiting, places;
 let primarySurface;
+// The chat the window shows: the window's own, or a detached window's.
 let chatLayout = null;
-let pendingPrimary = null;
-let draggedSession = null;
-const chatTabs = { ids: [], titles: new Map() };
+const chatLeaf = (session) => ({ kind: "chat", session });
 
 function draftKey(session, runtime = state.runtime) {
   return `ark-draft:${runtime || "runtime"}:${session}`;
@@ -533,271 +526,24 @@ function captureDraft(location) {
   };
 }
 
-function saveTabs() {
-  // Do not let the early spatial-tabs experiment reopen a stray chat on launch. Tabs written
-  // from this release carry an explicit format and restore normally.
-  try { localStorage.setItem(tabStorageKey, JSON.stringify({ version: TAB_STORAGE_VERSION, ids: chatTabs.ids.slice(-12) })); } catch {}
-}
-
-function saveLayout() {
-  // The pre-release tree format could reopen an incomplete split after a chat disappeared.
-  // Start this version in one full-height chat. Layouts made from here restore normally.
-  try { localStorage.setItem(layoutStorageKey, JSON.stringify({ version: LAYOUT_STORAGE_VERSION, tree: chatLayout })); } catch {}
-}
-
-function rememberTab(summary = state.summary) {
-  const session = summary?.session;
-  if (!session?.id) return;
-  if (!chatTabs.ids.includes(session.id)) chatTabs.ids.push(session.id);
-  chatTabs.titles.set(session.id, session.title || "Untitled chat");
-  saveTabs();
-  renderChatTabs();
-}
-
-async function openChatTab(id) {
+async function openChat(id) {
   if (!id) return focusChat(state.sessionId);
-  if (visibleChats(chatLayout).includes(id)) {
-    if (activeSession === id) {
-      if (!await showConversation(false)) return;
-      return (id === state.sessionId ? composer : secondaryChats.get(id)?.composer)?.focus();
-    }
-    return focusChat(id);
+  if (chatLayout?.session === id) {
+    if (!await showConversation(false)) return;
+    return (id === state.sessionId ? composer : secondaryChats.get(id)?.composer)?.focus();
   }
   if (detachedWindow) {
     const before = activeSession;
-    const chat = await loadSecondary(id);
-    if (!chat) return;
-    if (!chatLayout || visibleChats(chatLayout).length <= 1) {
-      chatLayout = chatLeaf(id);
-      if (before && before !== id) removeSecondary(before);
-    } else if (before) {
-      chatLayout = replaceChat(chatLayout, before, id);
-      if (before !== id) removeSecondary(before);
-    }
-    saveLayout();
+    if (!await loadSecondary(id)) return;
+    chatLayout = chatLeaf(id);
+    if (before && before !== id) removeSecondary(before);
     renderWorkspace();
     focusChat(id);
     return;
   }
   saveDraft();
   if (!await showConversation(false)) return;
-  if (!chatTabs.ids.includes(id)) chatTabs.ids.push(id);
-  saveTabs();
-  if (!chatLayout || activeSession === state.sessionId || visibleChats(chatLayout).length === 1) {
-    pendingPrimary = { before: state.sessionId, after: id };
-    if (!(await change("open_session", { id }))) pendingPrimary = null;
-    return;
-  }
-  const before = activeSession;
-  const chat = await loadSecondary(id);
-  if (!chat) return;
-  removeSecondary(before);
-  chatLayout = replaceChat(chatLayout, before, id);
-  saveLayout();
-  renderWorkspace();
-  focusChat(id);
-}
-
-async function closeChatTab(id) {
-  const at = chatTabs.ids.indexOf(id);
-  chatTabs.ids = chatTabs.ids.filter((entry) => entry !== id);
-  chatTabs.titles.delete(id);
-  saveTabs();
-  if (secondaryChats.has(id)) {
-    chatLayout = removeLayoutChat(chatLayout, id);
-    removeSecondary(id);
-    saveLayout();
-    renderWorkspace();
-  }
-  if (detachedWindow) {
-    const next = visibleChats(chatLayout)[0] || chatTabs.ids[Math.min(at, chatTabs.ids.length - 1)];
-    if (next) await openChatTab(next);
-    else await transport.closeWindow?.();
-    renderChatTabs();
-    return;
-  }
-  if (id === state.sessionId) {
-    chatLayout = removeLayoutChat(chatLayout, id);
-    const next = visibleChats(chatLayout)[0] || chatTabs.ids[Math.min(at, chatTabs.ids.length - 1)];
-    if (next) {
-      if (!chatLayout) chatLayout = chatLeaf(next);
-      pendingPrimary = { promote: next };
-      await change("open_session", { id: next });
-    }
-    else await createGeneralSession();
-  }
-  if (!activeSession || activeSession === id) focusChat(state.sessionId, false);
-  renderChatTabs();
-}
-
-/// The strip of open chats. A tab keeps its element while it stays open, so the selection
-/// moves with a transition, the focus and hover survive and nothing flickers. A conversation
-/// view that is not a chat yet (a new chat) takes a tab of its own at the end.
-const chatTabItems = new Map();
-const DRAFT_TAB = "view:draft";
-
-function chatTabItem(key) {
-  const close = h("button.chat-tab-close", { type: "button" }, icon("x"));
-  const titleEl = h("span.chat-tab-title");
-  const tab = h("button.chat-tab", { type: "button", role: "tab" }, titleEl);
-  const item = h("div.chat-tab-item", { "data-key": key, draggable: key === DRAFT_TAB ? "false" : "true" }, tab, close);
-  const entry = { key, item, tab, close, titleEl, title: "" };
-  const draft = key === DRAFT_TAB;
-  const select = (event) => {
-    if (draft) return;
-    // The highlight moves now; the chat follows when the host has switched.
-    for (const other of chatTabItems.values()) other.item.dataset.selected = String(other === entry);
-    (event.altKey ? splitInto(key, activeSession || state.sessionId, "right") : openChatTab(key)).finally(renderChatTabs);
-  };
-  close.addEventListener("click", (event) => {
-    event.stopPropagation();
-    if (draft) void showConversation();
-    else void closeChatTab(key);
-  });
-  tab.addEventListener("click", select);
-  tab.addEventListener("keydown", (event) => {
-    if (event.key === "Tab" && !event.shiftKey) {
-      event.preventDefault();
-      close.focus();
-      return;
-    }
-    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(event); }
-  });
-  if (!draft) {
-    bindContextMenu(item, () => {
-      const active = activeSession || state.sessionId;
-      return [
-        { label: "Open chat", run: () => void openChatTab(key) },
-        { label: "Rename chat", disabled: key !== active || (key === state.sessionId ? state.running : !!secondaryChats.get(key)?.running), run: () => renameChatTabInline(entry) },
-        { label: "Split right", disabled: key === active || visibleChats(chatLayout).length >= MAX_VISIBLE_CHATS, run: () => void splitInto(key, active, "right") },
-        { label: "Close chat", run: () => void closeChatTab(key) },
-      ];
-    });
-    item.addEventListener("dragstart", (event) => beginTabDrag(event, key, item));
-    item.addEventListener("dragend", (event) => void endTabDrag(event, key));
-    item.addEventListener("dragover", (event) => {
-      if (!draggedSession || draggedSession === key) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "move";
-      item.dataset.drop = "true";
-    });
-    item.addEventListener("dragleave", () => delete item.dataset.drop);
-    item.addEventListener("drop", (event) => {
-      event.preventDefault();
-      const from = draggedSession;
-      delete item.dataset.drop;
-      if (!from || from === key) return;
-      const ordered = chatTabs.ids.filter((entryId) => entryId !== from);
-      ordered.splice(ordered.indexOf(key), 0, from);
-      chatTabs.ids = ordered;
-      saveTabs();
-      renderChatTabs();
-    });
-    tab.addEventListener("dblclick", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      renameChatTabInline(entry);
-    });
-  }
-  return entry;
-}
-
-function renderChatTabs() {
-  const bar = $("#chat-tabs");
-  const list = $("#chat-tab-list");
-  if (!bar || !list) return;
-  const conversationView = !!state.view && !!registry.views.get(state.view)?.agentConversation;
-  // An agent's chat names itself in the title, whose menu holds its other chats; ARK's open
-  // chats stay as tabs over its new chat.
-  const agentChat = conversationView && !!views.get(state.view)?.ctl?.identity?.()?.agent;
-  const draftTitle = conversationView ? views.get(state.view)?.ctl?.title?.() || "New chat" : null;
-  const keys = agentChat ? [] : [...chatTabs.ids, ...(conversationView ? [DRAFT_TAB] : [])];
-  bar.hidden = agentChat || keys.length < 2 && visibleChats(chatLayout).length < 2;
-  if (conversationView) appEl.dataset.conversationView = "true";
-  else delete appEl.dataset.conversationView;
-  const active = state.view ? null : activeSession || state.sessionId;
-  let selected = null;
-  keys.forEach((key, index) => {
-    let entry = chatTabItems.get(key);
-    if (!entry) {
-      entry = chatTabItem(key);
-      chatTabItems.set(key, entry);
-    }
-    const draft = key === DRAFT_TAB;
-    const title = draft ? draftTitle : chatTabs.titles.get(key) || "Untitled chat";
-    const isSelected = draft || key === active;
-    if (entry.title !== title) {
-      entry.title = title;
-      entry.titleEl.textContent = title;
-      entry.close.title = `Close ${title}`;
-      entry.close.setAttribute("aria-label", entry.close.title);
-    }
-    if (draft && !entry.face) {
-      const face = views.get(state.view)?.ctl?.identity?.()?.avatar?.(16);
-      if (face) {
-        entry.face = h("span.chat-tab-face", { "aria-hidden": "true" }, face);
-        entry.tab.prepend(entry.face);
-      }
-    }
-    entry.item.dataset.session = draft ? "" : key;
-    entry.item.dataset.selected = String(isSelected);
-    entry.tab.setAttribute("aria-selected", String(isSelected));
-    entry.tab.title = isSelected && !draft ? `${title}\nDouble-click to rename` : title;
-    if (list.children[index] !== entry.item) list.insertBefore(entry.item, list.children[index] || null);
-    if (isSelected) selected = entry.item;
-  });
-  for (const [key, entry] of chatTabItems) {
-    if (keys.includes(key)) continue;
-    entry.item.remove();
-    chatTabItems.delete(key);
-  }
-  if (selected && selected !== lastSelectedTab) requestAnimationFrame(() => selected.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" }));
-  lastSelectedTab = selected;
-  const split = $("#chat-split");
-  if (split) {
-    const divided = visibleChats(chatLayout).length > 1;
-    split.disabled = !divided && !chatTabs.ids.some((id) => !visibleChats(chatLayout).includes(id));
-    split.setAttribute("aria-pressed", String(divided));
-    split.title = divided ? "Close other panes" : "Split with another open chat";
-    split.setAttribute("aria-label", split.title);
-  }
-}
-let lastSelectedTab = null;
-
-function renameChatTabInline(entry) {
-  const { item, key: id, title: before } = entry;
-  const active = activeSession || state.sessionId;
-  const running = id === state.sessionId
-    ? state.running
-    : !!secondaryChats.get(id)?.running;
-  if (item.querySelector("input") || id !== active || running) return;
-  const input = h("input.chat-tab-rename", { value: before === "Untitled chat" ? "" : before, "aria-label": "Chat title" });
-  item.replaceChildren(input);
-  input.focus();
-  input.select();
-  let done = false;
-  const finish = async (save) => {
-    if (done) return;
-    done = true;
-    const title = input.value.trim();
-    if (save && title) {
-      const chat = secondaryChats.get(id);
-      if (chat) {
-        try {
-          chat.applySummary(await transport.call("chat_rename", { session: id, title, model: chat.summary.model }));
-          chatTabs.titles.set(id, title);
-        } catch (error) { toast(error.message || String(error)); }
-      } else if (await change("rename_session", { id, title })) chatTabs.titles.set(id, title);
-    }
-    item.replaceChildren(entry.tab, entry.close);
-    renderChatTabs();
-    requestAnimationFrame(() => entry.tab.focus());
-  };
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") { event.preventDefault(); void finish(true); }
-    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); void finish(false); }
-  });
-  input.addEventListener("blur", () => void finish(true));
+  await change("open_session", { id });
 }
 
 function buildSecondarySurface(session) {
@@ -872,7 +618,6 @@ class SecondaryChat {
     this.summary = summary;
     this.composer.setModel(summary.model);
     this.composer.setExecutionMode(summary.execution_mode || "auto", summary.execution_mode_revision || 0);
-    chatTabs.titles.set(this.session, summary.session.title || "Untitled chat");
     if (detachedWindow && activeSession === this.session) {
       state.summary = summary;
       state.sessionId = this.session;
@@ -880,7 +625,6 @@ class SecondaryChat {
       showTitle();
       document.title = summary.session.title ? `${summary.session.title} · ${summary.name}` : summary.name;
     }
-    renderChatTabs();
   }
 
   setRunning(running) {
@@ -980,7 +724,6 @@ async function focusChat(session = state.sessionId, focusComposer = true) {
     document.title = summary.session.title ? `${summary.session.title} · ${summary.name}` : summary.name;
   }
   for (const surface of document.querySelectorAll(".chat-surface")) surface.dataset.active = String(surface.dataset.session === session);
-  renderChatTabs();
   if (focusComposer) (secondaryChats.get(session)?.composer || (session === state.sessionId ? composer : null))?.focus();
   pane?.syncConversation();
 }
@@ -998,7 +741,6 @@ async function loadSecondary(id, suppliedRead) {
     }
     const chat = new SecondaryChat(read, buildSecondarySurface(id));
     secondaryChats.set(id, chat);
-    rememberTab(read.summary);
     return chat;
   } catch (error) {
     toast(error.message || String(error));
@@ -1019,11 +761,7 @@ async function showWindowSession(id) {
   state.title = read.summary.session.title || (read.summary.session.turns ? "Untitled chat" : "");
   const chat = new SecondaryChat(read, buildSecondarySurface(id));
   secondaryChats.set(id, chat);
-  chatTabs.ids = [id];
-  chatTabs.titles = new Map([[id, read.summary.session.title || "Untitled chat"]]);
   chatLayout = chatLeaf(id);
-  saveTabs();
-  saveLayout();
   renderWorkspace();
   await focusChat(id, false);
   pane.reset(read.summary.project?.id);
@@ -1074,205 +812,34 @@ function removeSecondary(id) {
   secondaryChats.delete(id);
 }
 
-async function splitInto(id, target = activeSession || state.sessionId, edge = "right") {
-  if (!id || id === target) return;
-  const visible = visibleChats(chatLayout);
-  if (!visible.includes(id) && visible.length >= MAX_VISIBLE_CHATS) return toast("A window can show up to four chats");
-  if (id !== state.sessionId && !(await loadSecondary(id))) return;
-  chatLayout = splitLayoutChat(chatLayout, target, id, edge);
-  saveLayout();
-  renderWorkspace();
-  focusChat(id);
-}
-
-function closeOtherPanes() {
-  for (const id of [...secondaryChats.keys()]) removeSecondary(id);
-  chatLayout = chatLeaf(state.sessionId);
-  saveLayout();
-  renderWorkspace();
-  focusChat(state.sessionId, false);
-}
-
-function beginTabDrag(event, id, item) {
-  if (event.target.closest(".chat-tab-close, input")) return event.preventDefault();
-  draggedSession = id;
-  event.dataTransfer.effectAllowed = "move";
-  event.dataTransfer.setData("text/x-ark-chat", id);
-  appEl.dataset.arranging = "true";
-  requestAnimationFrame(() => { item.dataset.dragging = "true"; });
-}
-
-function clearTabDrag() {
-  draggedSession = null;
-  delete appEl.dataset.arranging;
-  for (const item of document.querySelectorAll("[data-dragging], [data-drop], .chat-drop-target[data-over]")) {
-    delete item.dataset.dragging;
-    delete item.dataset.drop;
-    delete item.dataset.over;
-  }
-}
-
-function dragEndedOutside(event) {
-  if (!transport.detachChat || !event || event.dataTransfer?.dropEffect !== "none") return false;
-  const { screenX: x, screenY: y } = event;
-  if (!Number.isFinite(x) || !Number.isFinite(y) || (x === 0 && y === 0)) return false;
-  const inset = 6;
-  return x < window.screenX + inset || x > window.screenX + window.outerWidth - inset
-    || y < window.screenY + inset || y > window.screenY + window.outerHeight - inset;
-}
-
-async function endTabDrag(event, id) {
-  const detach = draggedSession === id && dragEndedOutside(event);
-  const point = { x: event?.screenX || 0, y: event?.screenY || 0 };
-  clearTabDrag();
-  if (!detach) return;
-  const item = document.querySelector(`.chat-tab-item[data-session="${CSS.escape(id)}"]`);
-  if (item) item.dataset.detaching = "true";
-  try {
-    await transport.detachChat(id, point);
-    await closeChatTab(id);
-  } catch (error) {
-    if (item) delete item.dataset.detaching;
-    toast(error.message || "That chat could not open in a new window");
-  }
-}
-
 function renderWorkspace() {
   const workspace = $("#chat-workspace");
   if (!workspace || !chatLayout) return;
   chatLayout = pruneLayout(chatLayout) || chatLeaf(state.sessionId);
-  clear(workspace).append(renderLayoutNode(chatLayout, []));
+  clear(workspace).append(renderLayoutNode(chatLayout));
   thread?.restore();
   for (const chat of secondaryChats.values()) chat.thread?.restore();
-  const divided = visibleChats(chatLayout).length > 1;
-  workspace.dataset.split = String(divided);
-  appEl.dataset.split = String(divided);
   pane?.syncConversation();
 }
 
-/// A visible split may only contain live chat surfaces. Missing presentation state collapses
-/// instead of reserving an empty bordered region in the workspace.
+/// The window shows one live chat surface; a missing one falls back to the window's chat.
 function pruneLayout(node) {
-  if (!node) return null;
-  if (node.kind === "chat") return node.session === state.sessionId || secondaryChats.has(node.session) ? node : null;
-  const first = pruneLayout(node.first);
-  const second = pruneLayout(node.second);
-  if (!first) return second;
-  if (!second) return first;
-  return { ...node, first, second };
+  return node?.kind === "chat" && (node.session === state.sessionId || secondaryChats.has(node.session)) ? node : null;
 }
 
-function renderLayoutNode(node, path) {
-  if (node.kind === "chat") {
-    const surface = secondaryChats.get(node.session)?.elements.surface
-      || (node.session === state.sessionId ? primarySurface : null);
-    const leaf = h("div.chat-layout-leaf", { "data-session": node.session });
-    if (surface) leaf.append(surface);
-    for (const edge of ["top", "right", "bottom", "left"]) {
-      const target = h(`div.chat-drop-target.${edge}`, { "data-edge": edge, "aria-hidden": "true" });
-      target.addEventListener("dragenter", (event) => { event.preventDefault(); target.dataset.over = "true"; });
-      target.addEventListener("dragleave", () => delete target.dataset.over);
-      target.addEventListener("dragover", (event) => {
-        if (!draggedSession || draggedSession === node.session) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = "move";
-      });
-      target.addEventListener("drop", (event) => {
-        event.preventDefault();
-        const id = draggedSession;
-        clearTabDrag();
-        if (id) void splitInto(id, node.session, edge);
-      });
-      leaf.append(target);
-    }
-    return leaf;
-  }
-  const group = h(`div.chat-layout-split.${node.direction}`, { "data-direction": node.direction });
-  const first = renderLayoutNode(node.first, [...path, "first"]);
-  const second = renderLayoutNode(node.second, [...path, "second"]);
-  const divider = h("div.chat-divider", {
-    role: "separator", tabindex: "0",
-    "aria-orientation": node.direction === "row" ? "vertical" : "horizontal",
-    "aria-label": "Resize chats", "aria-valuemin": "20", "aria-valuemax": "80", "aria-valuenow": String(Math.round(node.ratio * 100)),
-  });
-  const paint = (ratio) => {
-    const a = `${ratio}fr`;
-    const b = `${1 - ratio}fr`;
-    if (node.direction === "row") group.style.gridTemplateColumns = `${a} 5px ${b}`;
-    else group.style.gridTemplateRows = `${a} 5px ${b}`;
-    divider.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
-  };
-  paint(node.ratio);
-  divider.addEventListener("pointerdown", (event) => {
-    event.preventDefault();
-    divider.setPointerCapture(event.pointerId);
-    const move = (next) => {
-      const rect = group.getBoundingClientRect();
-      const raw = node.direction === "row" ? (next.clientX - rect.left) / rect.width : (next.clientY - rect.top) / rect.height;
-      paint(Math.min(0.8, Math.max(0.2, raw)));
-    };
-    divider.onpointermove = move;
-    divider.onpointerup = (next) => {
-      move(next);
-      divider.onpointermove = null;
-      divider.onpointerup = null;
-      const ratio = Number(divider.getAttribute("aria-valuenow")) / 100;
-      chatLayout = updateRatio(chatLayout, path, ratio);
-      saveLayout();
-    };
-  });
-  divider.addEventListener("keydown", (event) => {
-    const lower = node.direction === "row" ? "ArrowLeft" : "ArrowUp";
-    const higher = node.direction === "row" ? "ArrowRight" : "ArrowDown";
-    if (![lower, higher].includes(event.key)) return;
-    event.preventDefault();
-    chatLayout = updateRatio(chatLayout, path, node.ratio + (event.key === higher ? 0.05 : -0.05));
-    saveLayout();
-    renderWorkspace();
-  });
-  group.append(first, divider, second);
-  return group;
+function renderLayoutNode(node) {
+  const surface = secondaryChats.get(node.session)?.elements.surface
+    || (node.session === state.sessionId ? primarySurface : null);
+  const leaf = h("div.chat-layout-leaf", { "data-session": node.session });
+  if (surface) leaf.append(surface);
+  return leaf;
 }
 
-async function restoreVisibleChats(available) {
-  let stored = null;
-  try { stored = JSON.parse(localStorage.getItem(layoutStorageKey) || "null"); } catch {}
-  // Do not revive a legacy split. A deliberate layout from this version is versioned and will
-  // restore, but an older experimental tree cannot surprise someone on launch.
-  const tree = stored?.version === LAYOUT_STORAGE_VERSION ? stored.tree : null;
-  chatLayout = restoreLayout(tree, available, state.sessionId);
-  for (const id of visibleChats(chatLayout)) {
-    if ((detachedWindow || id !== state.sessionId) && !(await loadSecondary(id))) chatLayout = removeLayoutChat(chatLayout, id);
-  }
-  saveLayout();
-  renderWorkspace();
-  activeSession = state.sessionId;
-  for (const surface of document.querySelectorAll(".chat-surface")) surface.dataset.active = String(surface.dataset.session === state.sessionId);
-  renderChatTabs();
-}
-
-function applyPrimaryChange(before, after) {
+function applyPrimaryChange(after) {
   pane?.restoreConversation();
-  if (!before) {
-    chatLayout = chatLeaf(after);
-    activeSession = after;
-    renderWorkspace();
-    renderChatTabs();
-    return;
-  }
-  if (!chatLayout) chatLayout = chatLeaf(after);
-  if (pendingPrimary?.promote === after) {
-    removeSecondary(after);
-  } else if (pendingPrimary?.before === before && pendingPrimary.after === after) {
-    chatLayout = replaceChat(chatLayout, before, after);
-  } else if (!visibleChats(chatLayout).includes(after)) {
-    chatLayout = replaceChat(chatLayout, before, after);
-  }
-  pendingPrimary = null;
+  chatLayout = chatLeaf(after);
   activeSession = after;
-  saveLayout();
   renderWorkspace();
-  renderChatTabs();
 }
 
 const expectedExtensions = [...document.querySelectorAll("script[data-ark-extension]")]
@@ -1606,10 +1173,9 @@ async function agentChats(entry) {
     mark: row.asking ? "asking" : row.running ? "working" : null }));
 }
 
-/// A tile or row: the agent's latest chat in its own folder. ARK: its newest chat of any folder,
-/// in a chat tab of its own with `newTab` (⌘-click). An agent with no chat yet opens its first
-/// one, which becomes its default chat.
-async function openEntry(entry, { newTab = false } = {}) {
+/// A tile or row: the agent's latest chat in its own folder. ARK: its newest chat of any folder.
+/// An agent with no chat yet opens its first one, which becomes its default chat.
+async function openEntry(entry) {
   if (entry.group) {
     if (!groupView()) return false;
     await showView(groupView(), { id: entry.id });
@@ -1618,10 +1184,6 @@ async function openEntry(entry, { newTab = false } = {}) {
   if (entry.ark) {
     const newest = (await arkChats())[0];
     if (!newest) return arkNewChat();
-    if (newTab) {
-      await openChatTab(newest.id);
-      return true;
-    }
     if (newest.id === state.sessionId && !detachedWindow) return showConversation();
     await api.openSession(newest.id);
     return true;
@@ -1795,11 +1357,6 @@ function applySummary(s) {
   const projectChanged = s.project?.id !== state.summary?.project?.id;
   const runtimeChanged = !!state.summary && s.location?.runtime !== state.summary?.location?.runtime;
   if (projectChanged || runtimeChanged) { viewRequest++; pane?.setWorkspace(null); pane?.setExpanded(false); rememberedConversation = null; }
-  if (state.summary && projectChanged) {
-    if (visibleChats(chatLayout).length > 1) closeOtherPanes();
-    chatTabs.ids = [];
-    chatTabs.titles.clear();
-  }
   state.summary = s;
   if (!isReady && validLocation(s.location)) {
     isReady = true;
@@ -1825,12 +1382,10 @@ function applySummary(s) {
   composer.setModel(s.model);
   composer.setExecutionMode(s.execution_mode || "auto", s.execution_mode_revision || 0);
   showTitle();
-  rememberTab(s);
   if (changed) {
-    // The pictures wait with the chat they were put in. Promotion disposes the secondary
-    // composer and saves its latest draft and pictures first.
+    // The pictures wait with the chat they were put in.
     if (before) imageStash.set(before, composer.stashImages());
-    applyPrimaryChange(before, state.sessionId);
+    applyPrimaryChange(state.sessionId);
     composer.restoreImages(imageStash.get(state.sessionId));
     imageStash.delete(state.sessionId);
     const draft = savedDraft(state.sessionId);
@@ -2189,9 +1744,6 @@ async function showView(id, params) {
   if (v.workspace && !registry.views.get(state.view)?.workspace) rememberedConversation = previous?.ctl?.conversation?.() || null;
   if (!v.workspace) rememberedConversation = null;
   pane?.restoreConversation();
-  // A project view owns the full main column. End the chat layout before showing it so the
-  // top selector always remains a visible route back to Chat.
-  if (visibleChats(chatLayout).length > 1) closeOtherPanes();
   if ((v.projectScoped || v.resourceScoped) && params === undefined) params = { project: api.project() };
   const location = { ...currentLocation() };
   let entry = views.get(id);
@@ -2323,7 +1875,6 @@ function chatIdentity() {
     rename: async (title) => {
       await transport.call("rename_session", { id: sessionId, title });
       if (sessionId === state.sessionId) state.title = title;
-      chatTabs.titles.set(sessionId, title);
       showTitle();
     },
     folder: summary.project ? { name: summary.project.name, path: summary.project.workspace || "", open: (anchor) => folderMenu(anchor) } : null,
@@ -2348,7 +1899,6 @@ function showTitle() {
   // The face and name of who the chat is with replace the plain title and open its details.
   const chip = identity?.draw(chatIdentity());
   if (chip) el.replaceChildren(chip);
-  renderChatTabs();
   // A chat that runs on another computer says where.
   const place = !v && state.summary?.place;
   if (place) el.append(h("span.place-mark", { title: `Runs on ${place.name}` }, icon("server"), place.name));
@@ -2700,30 +2250,6 @@ function keys(e) {
   if (!mod && e.key.length === 1 && !e.target.closest("input, textarea, [contenteditable], .pane, .popover")) composer.focus();
 }
 
-function renameInline() {
-  const el = $("#session-title");
-  if (state.view) return views.get(state.view)?.ctl?.rename?.();
-  if (el.querySelector("input") || state.running) return;
-  const before = el.textContent;
-  const input = h("input.title-input", { value: state.summary?.session.title || "", "aria-label": "Session title" });
-  clear(el).append(input);
-  input.focus();
-  input.select();
-  let done = false;
-  const finish = async (save) => {
-    if (done) return;
-    done = true;
-    const title = input.value.trim();
-    el.textContent = before;
-    if (save && title) await change("rename_session", { title });
-  };
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") finish(true);
-    if (e.key === "Escape") { e.stopPropagation(); finish(false); }
-  });
-  input.addEventListener("blur", () => finish(true));
-}
-
 function toggleSidebar() {
   if (appEl.dataset.compact === "true") {
     appEl.dataset.drawer = appEl.dataset.drawer === "open" ? "closed" : "open";
@@ -2905,21 +2431,10 @@ async function start() {
   appEl.dataset.window = detachedWindow ? "detached" : "main";
   relabel(document.body);
   if (transport.shell === "desktop") appLike();
-  try {
-    const restored = JSON.parse(localStorage.getItem(tabStorageKey) || "null");
-    if (restored?.version === TAB_STORAGE_VERSION && Array.isArray(restored.ids)) {
-      chatTabs.ids = restored.ids.filter((id) => typeof id === "string").slice(-12);
-    }
-  } catch {}
-  if (detachedSession && !chatTabs.ids.includes(detachedSession)) chatTabs.ids.push(detachedSession);
   const primaryElements = createChatSurface({ kind: "primary" });
   primarySurface = primaryElements.surface;
-  const workspace = h("div.chat-workspace", { id: "chat-workspace", "data-split": "false" }, primarySurface);
+  const workspace = h("div.chat-workspace", { id: "chat-workspace" }, primarySurface);
   $("#stage").before(workspace);
-  primarySurface.addEventListener("pointerdown", () => {
-    if (visibleChats(chatLayout).length < 2) return;
-    focusChat(state.sessionId, false);
-  }, true);
   thread = new Thread($("#thread"), $("#scroller"), api);
   composer = new Composer(api, { ...primaryElements, captureDraft });
   places = new Places(api);
@@ -2984,15 +2499,9 @@ async function start() {
     if (!inside || e.target.closest("button, a")) appEl.dataset.drawer = "closed";
   });
   $("#search-chats").addEventListener("click", () => searchChats());
-  $("#chat-split").addEventListener("click", () => {
-    if (visibleChats(chatLayout).length > 1) return closeOtherPanes();
-    const other = [...chatTabs.ids].reverse().find((id) => !visibleChats(chatLayout).includes(id));
-    if (other) void splitInto(other, activeSession || state.sessionId, "right");
-  });
   $("#reveal-sidebar").addEventListener("click", toggleSidebar);
   $("#toggle-pane").addEventListener("click", () => pane.toggle());
   $("#ctx-ring").addEventListener("click", () => runCommand("/context"));
-  $("#session-title").addEventListener("dblclick", renameInline);
   document.addEventListener("keydown", keys);
   addEventListener("ark:menu-key", menuKey);
   transport.subscribe(receive);
@@ -3010,17 +2519,8 @@ async function start() {
     }).catch(() => {});
   });
   await boot();
-  try {
-    const sessions = await transport.call("sessions", { project: state.summary?.project?.id });
-    const available = new Set((sessions || []).map((session) => session.id));
-    available.add(state.sessionId);
-    chatTabs.ids = chatTabs.ids.filter((id) => available.has(id));
-    for (const session of sessions || []) {
-      if (chatTabs.ids.includes(session.id)) chatTabs.titles.set(session.id, session.title || "Untitled chat");
-    }
-    await restoreVisibleChats([...available]);
-    renderChatTabs();
-  } catch {}
+  activeSession = state.sessionId;
+  for (const surface of document.querySelectorAll(".chat-surface")) surface.dataset.active = String(surface.dataset.session === state.sessionId);
   try {
     const path = fileRecovery(currentLocation());
     if (path) api.openFile(path, { recover: true });

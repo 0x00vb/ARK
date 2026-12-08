@@ -37,8 +37,6 @@ export class Identity {
     }, icon("clock"));
     this.recent = recent;
     this.chip = h("div.identity-chip", this.titleButton, this.chatsButton);
-    // The chip's own double-click is not a rename: the title it replaces renames on double-click.
-    this.chip.addEventListener("dblclick", (event) => event.stopPropagation());
     this.redraws = new Set();
   }
 

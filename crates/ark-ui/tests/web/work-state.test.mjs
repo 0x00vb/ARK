@@ -28,7 +28,7 @@ const ARK_WORKING = `${ARK} .agent-mark[data-mark="working"]`;
 const ARK_ASKING = `${ARK} .agent-mark[data-mark="asking"]`;
 const markShown = (page) => page.locator(`${ARK} .agent-mark`).evaluateAll((marks) => marks.filter((mark) => getComputedStyle(mark).display !== "none").map((mark) => mark.dataset.mark));
 
-async function fixture(run, { detached = false, empty = false, coarse = false, remote = false, chosenMode = false, tabs = null, places = { here: "This computer", places: [] } } = {}) {
+async function fixture(run, { detached = false, empty = false, coarse = false, remote = false, chosenMode = false, places = { here: "This computer", places: [] } } = {}) {
   const projects = [{ id: "a", name: "Operations", current: true }, { id: "b", name: "Writing", current: false }];
   const sessions = ["chat-a", "chat-b"].map((id, i) => ({ id, title: i ? "Supplier comparison" : "Quarterly review", turns: 1, updated_at: Date.now(), working: i === 1, participants: i ? ["Editor", "Lead", "Reader", "Writer"] : [] }));
   let summary = { name: "ARK", tagline: "", model: "mock", grants: [], project: projects[0], session: sessions[0], location: { runtime: "fixture", project: "a", session: "chat-a" }, execution_mode: chosenMode ? "manual" : "auto", execution_mode_revision: chosenMode ? 1 : 0 };
@@ -96,7 +96,6 @@ async function fixture(run, { detached = false, empty = false, coarse = false, r
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const context = await browser.newContext({ viewport: { width: 1180, height: 800 }, hasTouch: coarse });
-  if (tabs) await context.addInitScript(ids => localStorage.setItem("ark-open-chats", JSON.stringify({ version: 1, ids })), tabs);
   const page = await context.newPage();
   page.setDefaultTimeout(7000);
   page.on("pageerror", error => errors.push(error.message));
@@ -411,29 +410,6 @@ test("agent chat navigation uses the registered conversation view with a session
   await page.getByText("Conversation with Editor", { exact: true }).waitFor();
 }));
 
-
-test("open tabs stay while a new chat is drafted, and a click moves the selection at once", () => fixture(async page => {
-  await page.evaluate(async () => {
-    window.ark.view({ id: "draft-chat", title: "New chat", agentConversation: true, resourceScoped: true, render(el) { el.textContent = "A new chat"; return { title: () => "New chat" }; } });
-  });
-  const tabs = page.locator("#chat-tab-list .chat-tab-item");
-  await page.waitForFunction(() => document.querySelectorAll("#chat-tab-list .chat-tab-item").length === 2);
-  const before = await tabs.evaluateAll(nodes => nodes.map(node => node.dataset.session));
-  await page.evaluate(() => window.ark.openView("draft-chat"));
-  await page.getByText("A new chat", { exact: true }).waitFor();
-  assert.equal(await page.locator("#chat-tabs").isVisible(), true, "the strip stays over a new chat");
-  assert.equal(await tabs.count(), 3);
-  assert.deepEqual(await tabs.evaluateAll(nodes => nodes.map(node => node.dataset.selected)), ["false", "false", "true"]);
-  assert.deepEqual((await tabs.evaluateAll(nodes => nodes.map(node => node.dataset.session))).slice(0, 2), before, "the open tabs keep their order");
-  assert.equal(await tabs.nth(2).locator(".chat-tab-title").textContent(), "New chat");
-  await shoot(page, "tabs-new-chat");
-  const first = await tabs.first().elementHandle();
-  await tabs.first().locator(".chat-tab").click();
-  await page.waitForFunction(() => document.querySelector("#chat-tab-list .chat-tab-item").dataset.selected === "true");
-  await page.waitForFunction(() => document.querySelectorAll("#chat-tab-list .chat-tab-item").length === 2);
-  assert.equal(await first.evaluate(node => node.isConnected), true, "a tab keeps its element while it stays open");
-  assert.equal(await page.locator("#chat-tabs").isVisible(), true);
-}, { tabs: ["chat-a", "chat-b"] }));
 
 test("a property menu stays within the window at the bottom edge", () => fixture(async page => {
   const bounds = await page.evaluate(() => {

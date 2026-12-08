@@ -186,53 +186,6 @@ test("same-chat upload keeps the cursor above its saved attachment line", async 
   assert.equal(await input.inputValue(), "Compare them\nAdded to the project: notes.txt");
 }));
 
-for (const runtime of ["fixture", "window"]) for (const state of ["mounted", "disposed", "promoted"]) {
-  test(`upload completion follows a ${state} secondary origin on ${runtime}`, async () => fixture(async (page, upload) => {
-    await page.evaluate(id => window.ark.openSession(id), "chat-b");
-    await page.waitForFunction(() => window.ark.summary().session.id === "chat-b");
-    await page.locator("#chat-split").click();
-    const origin = page.locator(".secondary textarea");
-    await origin.waitFor();
-    if (runtime === "window") assert.equal(await origin.inputValue(), "Existing remote draft");
-    await origin.fill("Initial origin draft");
-    const chooser = page.waitForEvent("filechooser");
-    await page.locator('.secondary [aria-label="Add files"]').click();
-    await (await chooser).setFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("origin only") });
-    await upload.waiting;
-    await origin.fill("Latest origin draft");
-    const input = page.locator("#input");
-    if (state === "disposed") await page.locator('.chat-tab-item[data-session="chat-a"] .chat-tab-close').click();
-    if (state === "promoted") {
-      await page.locator('.chat-tab-item[data-session="chat-b"] .chat-tab-close').click();
-      await page.waitForFunction(() => window.ark.summary().session.id === "chat-a");
-      await page.locator(".secondary").waitFor({ state: "detached" });
-    } else await input.fill("Unrelated primary draft");
-    await input.evaluate(el => el.setSelectionRange(2, 5));
-    await page.locator("#dictate").focus();
-    upload.release();
-    await page.locator(".adding").waitFor({ state: "detached" });
-    const expected = "Latest origin draft\nAdded to the project: notes.txt";
-    // A promoted origin's draft is restored, then completed, after the progress row goes.
-    if (state === "promoted") await page.waitForFunction(v => document.querySelector("#input").value === v, expected, { timeout: 5000 }).catch(() => {});
-    assert.equal(await input.inputValue(), state === "promoted" ? expected : "Unrelated primary draft");
-    assert.deepEqual(await input.evaluate(el => [el.selectionStart, el.selectionEnd]), [2, 5]);
-    assert.equal(await page.locator("#dictate").evaluate(el => document.activeElement === el), true);
-    if (state === "mounted") assert.equal(await origin.inputValue(), expected);
-    if (state === "disposed") {
-      await page.evaluate(id => window.ark.openSession(id), "chat-a");
-      await page.waitForFunction(() => window.ark.summary().session.id === "chat-a");
-      assert.equal(await input.inputValue(), expected);
-    }
-    assert.deepEqual(upload.files, [{ location: { runtime: "fixture", project: "a", session: "chat-a" }, path: "notes.txt" }]);
-    await upload.settle();
-    await page.reload();
-    await page.locator('#agents .agent-btn[data-key="ark"]').waitFor({ state: "attached" });
-    if (state === "mounted") await page.locator(".secondary textarea").waitFor();
-    assert.equal(await (state === "mounted" ? page.locator(".secondary textarea") : input).inputValue(), expected);
-    if (runtime === "window") assert.equal(await page.evaluate(() => localStorage.getItem("ark-draft:fixture:chat-a")), null);
-  }, "success", runtime));
-}
-
 for (const next of ["general", "other-project"]) {
   test(`main conversation drop keeps captured origin after navigating to ${next}`, async () => fixture(async (page, upload) => {
     await page.evaluate(() => {

@@ -72,7 +72,7 @@ const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").match
 
 export class Sidebar {
   /// `nav` is the window's side of it: `runtime()`, `hasAgents()`, `loadAgents()`, `arkName()`,
-  /// `arkFace(size)`, `open(entry, { newTab })` (false when it could not), `newChat()`,
+  /// `arkFace(size)`, `open(entry)` (false when it could not), `newChat()`,
   /// `newAgent()`, `newChatWith(entry)`, `history(entry)` and `openView(id, options)`.
   constructor(api, nav) {
     this.api = api;
@@ -314,7 +314,7 @@ export class Sidebar {
     const button = h("button.agent-btn", { type: "button", tabindex: "-1", "data-key": key });
     button.addEventListener("click", (event) => {
       if (button.dataset.pressed === "long") { delete button.dataset.pressed; return; }
-      void this.open(key, event);
+      void this.open(key);
     });
     bindContextMenu(button, () => this.menu(key));
     // A long press on a touch screen opens the same menu.
@@ -412,7 +412,7 @@ export class Sidebar {
   }
 
   /// Opens an agent's latest chat. The tile is current at once; the latest click wins.
-  async open(key, event) {
+  async open(key) {
     if (!this.online) return;
     const entry = this.find(key);
     if (!entry) return;
@@ -421,7 +421,7 @@ export class Sidebar {
     this.paintCurrent();
     let ok;
     try {
-      ok = await this.nav.open(entry, { newTab: !!(event?.metaKey || event?.ctrlKey) });
+      ok = await this.nav.open(entry);
     } catch {
       ok = false;
     }

@@ -75,7 +75,7 @@ things work; an ADR records why a choice was made, so the next session does not 
 | [0065](0065-workspace-destinations-have-one-stable-rail.md) | Home and Schedules use one icon rail; Home restores its last project view and Schedules has race-safe project-wide states | Accepted, amended by 0083 |
 | [0066](0066-generated-images-are-durable-project-files.md) | Generated images are validated raster outputs written as durable project files; chat previews and the side pane use that one file and viewer path | Accepted |
 | [0067](0067-signed-page-assets-can-update-without-the-native-app.md) | A local native page may load a separately signed, exact-compatible asset release with atomic activation and automatic last-known-good rollback | Accepted |
-| [0068](0068-tabs-form-a-spatial-window-layout.md) | Tabs form a spatial window layout with nested drag-created splits and a four-chat visibility bound | Accepted |
+| [0068](0068-tabs-form-a-spatial-window-layout.md) | Tabs form a spatial window layout with nested drag-created splits and a four-chat visibility bound | Superseded by 0150 |
 | [0069](0069-plugins-are-reviewed-capabilities-from-independent-providers.md) | Plugins are reviewed capabilities from independent providers; packages, servers, provider integrations, accounts, account activation and action approval stay distinct | Proposed |
 | [0070](0070-dictation-is-client-capture-and-an-injected-transcriber.md) | Dictation captures in the client and transcribes through an optional provider at the selected runtime | Accepted |
 | [0071](0071-advanced-files-use-one-viewer-seam.md) | Maps, 3D models and later professional files use one file-viewer seam with versioned bounded bytes and focus; CAD generation stays in a consuming app's contained runtime | Accepted for implementation |
@@ -194,3 +194,4 @@ Local integration decisions:
 - [0147-a-joined-computer-shows-the-team-through-its-dial](0147-a-joined-computer-shows-the-team-through-its-dial.md)
 - [0148-a-work-root-for-hosted-runtimes-and-no-credentials-in-children](0148-a-work-root-for-hosted-runtimes-and-no-credentials-in-children.md)
 - [0149-a-runtime-uses-a-model-a-joined-computer-lends](0149-a-runtime-uses-a-model-a-joined-computer-lends.md)
+- [0150-one-chat-per-window](0150-one-chat-per-window.md)

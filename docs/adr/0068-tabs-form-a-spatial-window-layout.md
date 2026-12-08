@@ -1,6 +1,6 @@
 # 0068. Tabs form a spatial window layout
 
-Status: Accepted
+Status: Superseded by 0150 (one chat per window)
 Date: 2026-10-14
 
 ## Context

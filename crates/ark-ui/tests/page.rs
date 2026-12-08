@@ -1203,17 +1203,12 @@ async fn a_project_can_be_removed_from_the_sidebar_without_deleting_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn chat_tabs_composer_and_split_share_one_visual_model() {
+async fn the_title_bar_names_one_chat_and_the_composer_shares_one_visual_model() {
     drive("chat-workspace-polish", vec![], Duration::ZERO).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn chat_tabs_form_nested_resizable_window_layouts() {
-    drive("spatial-chat-layouts", vec![], Duration::ZERO).await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_detached_chat_window_keeps_its_own_foreground_and_layout() {
+async fn a_detached_chat_window_keeps_its_own_foreground() {
     drive("detached-chat-window", vec![], Duration::ZERO).await;
 }
 

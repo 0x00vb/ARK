@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A window shows one chat (ADR 0150). The strip of open chats, the split button, split panes and
+  dragging a chat out to a new window are gone; chats are switched from the sidebar, the Chats
+  button and Search, the same for ARK and every agent. The title bar's capsule always shows the
+  face and the name. A saved split or list of open chats opens as one chat.
+
+### Fixed
+
+- A double-click on the title bar no longer turns the capsule into a text field (Escape left the
+  plain text "ARK" with no capsule and no Chats button). A chat is renamed from the details pane's
+  Name row.
+
 ## [0.62.1] - 2026-12-04
 
 ### Fixed

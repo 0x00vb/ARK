@@ -159,17 +159,6 @@ const scenarios = {
     await page.waitForFunction(() => window.ark.summary().session.title === "Draft B");
     assert.equal(await input.inputValue(), second, "same-chat summaries preserve text");
     assert.equal(await input.evaluate(el => el.selectionStart), 2, "same-chat summaries preserve selection");
-    await page.locator("#chat-split").click();
-    const secondary = page.locator(".secondary textarea");
-    await secondary.waitFor();
-    const promoted = "Latest split draft 👋.";
-    await secondary.fill(promoted);
-    await input.click();
-    await page.locator(`.chat-tab-item[data-session="${b}"] .chat-tab-close`).click();
-    await page.waitForFunction(a => window.ark.summary().session.id === a, a);
-    await page.evaluate(id => window.ark.shown(id), a);
-    assert.equal(await input.inputValue(), promoted, "promotion restores the secondary's latest draft");
-    assert.equal(await page.locator(".secondary").count(), 0);
     assert.equal((await page.evaluate(() => window.ark.call("transcript"))).length, 0);
     await shot(page, "draft-isolation");
   },
@@ -594,7 +583,7 @@ const scenarios = {
     await arrow.click();
     await page.waitForFunction(() => { const s = document.querySelector("#scroller"); return s.scrollHeight - s.scrollTop - s.clientHeight < 4; });
     await arrow.waitFor({ state: "hidden" });
-    // A split draws the chats again: the person scrolled up keeps their place, not the top.
+    // A chat opened again starts at its newest message.
     await page.emulateMedia({ colorScheme: "light" });
     const a = await page.evaluate(() => window.ark.summary().session.id);
     await page.evaluate(() => window.ark.newSession());
@@ -609,13 +598,6 @@ const scenarios = {
     await scroller.hover();
     await page.mouse.wheel(0, -700);
     await arrow.waitFor({ state: "visible" });
-    await page.locator("#chat-split").click();
-    await page.locator(".secondary textarea").waitFor();
-    await page.waitForTimeout(300);
-    const kept = await scroller.evaluate((s) => ({ top: s.scrollTop, gap: s.scrollHeight - s.scrollTop - s.clientHeight }));
-    assert.ok(kept.top > 200 && kept.gap > 160, `kept the place: ${JSON.stringify(kept)}`);
-    assert.equal(await arrow.isVisible(), true);
-    await shot(page, "scroll-end-split");
   },
 
   // A row that arrives after the streamed answer (a failed self-check) does not make the page
@@ -2687,41 +2669,6 @@ scenarios.dictation = async (page) => {
   await mic.click();
   await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "recording");
   await page.evaluate(() => dispatchEvent(new Event("pagehide")));
-
-  // Two real split composers own distinct microphone controls. A pending permission prompt
-  // reserves capture; disposing the second pane releases it without removing the first mic.
-  await page.locator("#chat-split").click();
-  await page.waitForFunction(() => document.getElementById("app").dataset.split === "true");
-  const secondary = page.locator(".chat-surface.secondary");
-  const otherMic = secondary.locator(".dictate");
-  await otherMic.waitFor();
-  await page.waitForFunction(() => !document.querySelector(".secondary .dictate")?.disabled);
-  assert.equal(await page.locator(".dictate").count(), 2);
-  const statusIds = await page.locator(".dictate").evaluateAll((buttons) => buttons.map((b) => b.getAttribute("aria-describedby")));
-  assert.equal(new Set(statusIds).size, 2, "each microphone describes its own status");
-  await page.evaluate(() => {
-    window.__permissionRequests = 0;
-    Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia: () => {
-      window.__permissionRequests++;
-      return new Promise((resolve) => { window.__allowRecording = () => resolve({ getTracks: () => [{ stop() { window.__lateTrackStopped = true; } }] }); });
-    } }, configurable: true });
-  });
-  await otherMic.click();
-  await mic.click();
-  assert.equal(await page.evaluate(() => window.__permissionRequests), 1, "one permission prompt across split composers");
-  assert.match(await page.locator("#dictation-status").innerText(), /Another chat is listening/);
-  await shot(page, "dictation-split");
-  // Focus the primary pane before closing the secondary one.
-  await input.click();
-  await page.locator("#chat-split").click();
-  await page.evaluate(() => window.__allowRecording());
-  await page.waitForFunction(() => window.__lateTrackStopped === true);
-  assert.equal(await page.locator("#dictate").count(), 1, "closing a split preserves the primary microphone");
-  assert.equal(await secondary.count(), 0);
-  await page.evaluate(() => Object.defineProperty(navigator, "mediaDevices", { value: window.__TestMedia, configurable: true }));
-  await mic.click();
-  await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "recording");
-  await page.evaluate(() => dispatchEvent(new Event("pagehide")));
 };
 
 // A chat keeps working when the person opens another: its question waits in the tray with the
@@ -2910,14 +2857,15 @@ scenarios["hidden-project"] = hiddenProject;
 async function chatWorkspacePolish(page) {
   await page.evaluate(() => window.ark.ready());
   const initial = await page.evaluate(() => window.ark.summary().session.id);
-  // A person upgrading from the early spatial-tabs experiment gets one complete conversation,
-  // not a stale empty pane or an unexplained extra tab.
+  // A split or a strip of open chats saved by an older version opens as one complete chat.
   await page.evaluate((id) => {
     localStorage.setItem("ark-chat-layout", JSON.stringify({
-      kind: "split", direction: "column", ratio: 0.5,
-      first: { kind: "chat", session: id }, second: { kind: "chat", session: "missing-chat" },
+      version: 1, tree: {
+        kind: "split", direction: "column", ratio: 0.5,
+        first: { kind: "chat", session: id }, second: { kind: "chat", session: "missing-chat" },
+      },
     }));
-    localStorage.setItem("ark-open-chats", JSON.stringify([id, "missing-chat"]));
+    localStorage.setItem("ark-open-chats", JSON.stringify({ version: 1, ids: [id, "missing-chat"] }));
   }, initial);
   await rpcIdle();
   await page.reload();
@@ -2928,17 +2876,20 @@ async function chatWorkspacePolish(page) {
     const surface = document.querySelector(".chat-surface").getBoundingClientRect();
     return {
       leaves: document.querySelectorAll(".chat-layout-leaf").length,
-      chatTabsHidden: document.querySelector("#chat-tabs").hidden,
+      tabs: document.querySelectorAll(".topbar [role=tab]").length,
       heightDelta: Math.round(Math.abs(workspace.height - surface.height)),
     };
   });
-  assert.deepEqual(recovery, { leaves: 1, chatTabsHidden: true, heightDelta: 0 }, JSON.stringify(recovery));
+  assert.deepEqual(recovery, { leaves: 1, tabs: 0, heightDelta: 0 }, JSON.stringify(recovery));
 
+  // A second chat replaces the first: the title bar still says who the chat is with.
   const first = await page.evaluate(() => window.ark.summary().session.id);
   await page.locator("#new-agent").click();
   await page.waitForFunction((id) => window.ark.summary().session.id !== id, first);
-  const primary = await page.evaluate(() => window.ark.summary().session.id);
-  await page.waitForFunction(() => document.querySelectorAll(".chat-tab").length === 2);
+  await page.evaluate((id) => window.ark.openSession(id), first);
+  await page.waitForFunction((id) => window.ark.summary().session.id === id, first);
+  assert.equal(await page.locator(".topbar [role=tab]").count(), 0, "no tabs of open chats");
+  assert.equal(await page.locator(".chat-surface").count(), 1, "one chat in the window");
 
   await page.evaluate(() => {
     window.ark.view({
@@ -2970,7 +2921,6 @@ async function chatWorkspacePolish(page) {
   const shell = await page.evaluate(() => {
     const app = document.querySelector("#app");
     const topbar = document.querySelector(".topbar");
-    const chats = document.querySelector("#chat-tabs");
     const views = document.querySelector("#view-tabs");
     const proof = document.querySelector('.sidebar-view[data-view="split-view-proof"]');
     const account = document.querySelector("#open-settings");
@@ -2979,13 +2929,11 @@ async function chatWorkspacePolish(page) {
     const nativeHeight = Math.round(topbar.getBoundingClientRect().height);
     app.dataset.shell = "browser";
     return {
-      chatsParent: chats.parentElement.className,
-      chatLabel: chats.getAttribute("aria-label"),
       browserHeight,
       nativeHeight,
-      // With tabs, the title keeps only the capsule's face and the chats button (ADR 0110).
+      // The capsule shows the face and the name, and the chats button beside it.
       titleDisplay: getComputedStyle(document.querySelector("#session-title")).display,
-      titleName: getComputedStyle(document.querySelector("#session-title .identity-name") || document.body).display,
+      titleName: document.querySelector("#session-title .identity-name")?.offsetWidth > 0,
       titleRecent: !!document.querySelector("#session-title .identity-chats-btn")?.offsetWidth,
       titleBarViewsHidden: views.hidden,
       proofParent: proof.parentElement.id,
@@ -2996,27 +2944,12 @@ async function chatWorkspacePolish(page) {
     };
   });
   assert.deepEqual(shell, {
-    chatsParent: "topbar", chatLabel: "Open chats", browserHeight: 52, nativeHeight: 52,
-    titleDisplay: "flex", titleName: "none", titleRecent: true, titleBarViewsHidden: true, proofParent: "sidebar-views",
+    browserHeight: 52, nativeHeight: 52,
+    titleDisplay: "flex", titleName: true, titleRecent: true, titleBarViewsHidden: true, proofParent: "sidebar-views",
     proofLabel: "Proof", accountParent: "sidebar-foot-row", accountLabel: "Settings",
     sidebarMaterial: "rgb(247, 247, 246)",
   });
   await shot(page, "chat-workspace-shell");
-  const grammar = await page.evaluate(() => {
-    const pick = (selector) => {
-      const s = getComputedStyle(document.querySelector(selector));
-      return {
-        height: s.height,
-        radius: s.borderRadius,
-        fontSize: s.fontSize,
-        fontWeight: s.fontWeight,
-        selected: s.backgroundColor,
-      };
-    };
-    return { chat: pick('.chat-tab-item[data-selected="true"]'), artifact: pick('.pane-tab-item[data-selected="true"]') };
-  });
-  assert.deepEqual(grammar.chat, grammar.artifact, "chat and artifact tabs share one visual grammar");
-  assert.equal(grammar.chat.height, "34px", "workspace tabs keep one tab scale (34 px with the 52 px header row, ADR 0133)");
 
   const artifactItem = page.locator('.pane-tab-item[data-selected="true"]');
   const artifactTab = artifactItem.getByRole("tab");
@@ -3027,40 +2960,12 @@ async function chatWorkspacePolish(page) {
   assert.equal(artifactCloseBox.width, 24);
   assert.equal(artifactCloseBox.height, 24);
 
-  const firstItem = page.locator(`.chat-tab-item[data-session="${first}"]`);
-  const firstTab = firstItem.getByRole("tab");
-  const firstClose = firstItem.getByRole("button", { name: /^Close / });
-  assert.equal(await firstTab.count(), 1, "chat activation is its own accessible control");
-  assert.equal(await firstClose.count(), 1, "chat close is its own accessible control");
-  const closeBox = await firstClose.boundingBox();
-  assert.equal(closeBox.width, 24);
-  assert.equal(closeBox.height, 24);
-  await firstTab.focus();
-  await page.keyboard.press("Tab");
-  assert.equal(await firstClose.evaluate((el) => el === document.activeElement), true, "Tab reaches the matching close action");
-
-  const selectedTab = page.locator('.chat-tab[aria-selected="true"]');
-  await selectedTab.dblclick();
-  const renameInput = page.getByRole("textbox", { name: "Chat title" });
-  await renameInput.fill("Discarded title");
-  await renameInput.press("Escape");
-  assert.equal(await selectedTab.innerText(), "Untitled chat", "Escape keeps the saved title");
-  await page.waitForFunction(() => document.querySelector('.chat-tab[aria-selected="true"]') === document.activeElement);
-  assert.equal(await selectedTab.evaluate((el) => el === document.activeElement), true, "Escape returns focus to the active chat");
-
-  await selectedTab.dblclick();
-  await renameInput.fill("Blurred chat");
-  await renameInput.evaluate((el) => el.blur());
-  await page.waitForFunction(() => document.querySelector('.chat-tab[aria-selected="true"]')?.textContent.includes("Blurred chat"));
-  await page.waitForFunction(() => document.querySelector('.chat-tab[aria-selected="true"]') === document.activeElement);
-  assert.equal(await selectedTab.evaluate((el) => el === document.activeElement), true, "blur saves and returns focus");
-
-  await selectedTab.dblclick();
-  await renameInput.fill("Aligned chat");
-  await renameInput.press("Enter");
-  await page.waitForFunction(() => document.querySelector('.chat-tab[aria-selected="true"]')?.textContent.includes("Aligned chat"));
-  await page.waitForFunction(() => document.querySelector('.chat-tab[aria-selected="true"]') === document.activeElement);
-  assert.equal(await page.locator('.chat-tab[aria-selected="true"]').evaluate((el) => el === document.activeElement), true, "rename returns focus to the active chat");
+  // A double-click on the title bar edits nothing; the capsule and its chats button stay.
+  await page.locator(".topbar").dblclick({ position: { x: 640, y: 20 } });
+  await page.locator("#session-title").dblclick();
+  assert.equal(await page.locator(".topbar input").count(), 0);
+  assert.equal(await page.locator("#session-title .identity-chip").count(), 1);
+  assert.equal(await page.locator("#session-title .identity-chats-btn").isVisible(), true);
 
   const centers = await page.evaluate(() => {
     const center = (selector) => {
@@ -3084,97 +2989,7 @@ async function chatWorkspacePolish(page) {
   await page.locator("#close-pane").click();
   const proofDestination = page.locator('.sidebar-view[data-view="split-view-proof"]');
   assert.equal(await proofDestination.isVisible(), true);
-  await page.locator("#chat-split").click();
-  await page.waitForFunction(() => document.getElementById("app").dataset.split === "true");
-  assert.equal(await proofDestination.isVisible(), true, "the fixed rail remains the way to the project view during split view");
-  assert.equal(await page.locator('.chat-tab[aria-selected="true"]').count(), 1, "one chat owns composer focus");
-  assert.equal(await page.locator(".secondary-head").count(), 0, "the chat tab is the only title for the secondary chat");
-
-  const primaryTab = page.locator(`.chat-tab-item[data-session="${primary}"] .chat-tab`);
-  const secondaryTab = page.locator(`.chat-tab-item[data-session="${first}"] .chat-tab`);
-  const orderBeforeSelection = await page.locator(".chat-tab-item").evaluateAll((tabs) => tabs.map((tab) => tab.dataset.session));
-  await primaryTab.click();
-  assert.equal(await primaryTab.getAttribute("aria-selected"), "true");
-  assert.equal(await page.locator(".chat-surface.primary").getAttribute("data-active"), "true");
-  await secondaryTab.click();
-  assert.equal(await secondaryTab.getAttribute("aria-selected"), "true");
-  assert.equal(await page.locator(".chat-surface.secondary").getAttribute("data-active"), "true");
-  assert.deepEqual(await page.locator(".chat-tab-item").evaluateAll((tabs) => tabs.map((tab) => tab.dataset.session)),
-    orderBeforeSelection, "selecting a chat never reorders its tab");
-  await page.evaluate(() => {
-    window.__workspaceFetch = window.fetch;
-    window.fetch = async (input, init) => {
-      const call = typeof init?.body === "string" ? JSON.parse(init.body) : null;
-      if (String(input).endsWith("/rpc") && call?.method === "chat_rename") {
-        return new Response(JSON.stringify({ ok: false, error: "A working chat cannot be renamed" }), {
-          status: 200, headers: { "content-type": "application/json" },
-        });
-      }
-      return window.__workspaceFetch(input, init);
-    };
-  });
-  await secondaryTab.dblclick();
-  await page.getByRole("textbox", { name: "Chat title" }).fill("Unsaved split title");
-  await page.getByRole("textbox", { name: "Chat title" }).press("Enter");
-  await page.waitForFunction(() => !document.querySelector('.chat-tab-item[data-selected="true"] input'));
-  assert.equal(await secondaryTab.innerText(), "Untitled chat", "a host-rejected split rename never changes the displayed title");
-  await page.evaluate(() => { window.fetch = window.__workspaceFetch; delete window.__workspaceFetch; });
   await shot(page, "chat-workspace-polish");
-
-  await page.setViewportSize({ width: 800, height: 700 });
-  assert.equal(await page.locator(".chat-surface:not([hidden])").count(), 2);
-  assert.equal(await page.locator(".chat-surface:not([hidden])").evaluateAll((els) => els.filter((el) => getComputedStyle(el).display !== "none").length), 1);
-  await primaryTab.click();
-  assert.equal(await primaryTab.getAttribute("aria-selected"), "true");
-  assert.equal(await page.locator(".chat-surface.primary").evaluate((el) => getComputedStyle(el).display), "flex");
-  assert.equal(await page.locator(".chat-surface.secondary").evaluate((el) => getComputedStyle(el).display), "none");
-  await secondaryTab.click();
-  assert.equal(await secondaryTab.getAttribute("aria-selected"), "true");
-  assert.equal(await page.locator(".chat-surface.primary").evaluate((el) => getComputedStyle(el).display), "none");
-  assert.equal(await page.locator(".chat-surface.secondary").evaluate((el) => getComputedStyle(el).display), "flex");
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-  await page.setViewportSize({ width: 1100, height: 800 });
-
-  await page.locator("#chat-split").click();
-  assert.equal(await page.locator("#app").getAttribute("data-split"), "false");
-  assert.equal(await proofDestination.isVisible(), true, "the fixed rail stays stable when split closes");
-
-  await page.locator("#chat-split").click();
-  await page.waitForFunction(() => document.getElementById("app").dataset.split === "true");
-  await page.evaluate(() => window.ark.openView("split-view-proof"));
-  assert.equal(await page.locator("#app").getAttribute("data-split"), "false");
-  assert.equal(await proofDestination.isVisible(), true, "opening a project view exits split and keeps the way back");
-
-  await page.evaluate(() => window.ark.showConversation());
-  for (let index = 0; index < 8; index++) {
-    const before = await page.evaluate(() => window.ark.summary().session.id);
-    await page.locator("#new-agent").click();
-    await page.waitForFunction((id) => window.ark.summary().session.id !== id, before);
-  }
-  await page.waitForFunction(() => {
-    const list = document.querySelector("#chat-tab-list");
-    const chosen = list.querySelector('[data-selected="true"]').getBoundingClientRect();
-    const bounds = list.getBoundingClientRect();
-    return chosen.right > bounds.left && chosen.left < bounds.right;
-  });
-  const overflow = await page.evaluate(() => {
-    const list = document.querySelector("#chat-tab-list");
-    const selected = list.querySelector('[data-selected="true"]');
-    const bounds = list.getBoundingClientRect();
-    const chosen = selected.getBoundingClientRect();
-    const effectiveTarget = (selector) => {
-      const el = document.querySelector(selector);
-      const box = el.getBoundingClientRect();
-      return [Math.round(box.width), Math.round(box.height), getComputedStyle(el, "::before").content];
-    };
-    return {
-      overflow: list.scrollWidth > list.clientWidth,
-      selectedVisible: chosen.right > bounds.left && chosen.left < bounds.right,
-      splitTarget: effectiveTarget("#chat-split"),
-      paneTarget: effectiveTarget("#toggle-pane"),
-    };
-  });
-  assert.deepEqual(overflow, { overflow: true, selectedVisible: true, splitTarget: [36, 36, "none"], paneTarget: [36, 36, "none"] });
 
   await proofDestination.click();
   const projectName = await page.evaluate(() => window.ark.summary().project.name);
@@ -3185,94 +3000,8 @@ async function chatWorkspacePolish(page) {
 }
 scenarios["chat-workspace-polish"] = chatWorkspacePolish;
 
-// ADR 0068: the tab is the object being arranged. Edge drops create a nested spatial tree,
-// dividers keep an accessible value, and the fifth visible chat is constrained without damage.
-async function spatialChatLayouts(page) {
-  const sessions = [await page.evaluate(() => window.ark.summary().session.id)];
-  for (let index = 0; index < 3; index++) {
-    await page.locator("#new-agent").click();
-    await page.waitForFunction((known) => !known.includes(window.ark.summary().session.id), sessions);
-    sessions.push(await page.evaluate(() => window.ark.summary().session.id));
-  }
-  const primary = sessions[3];
-  await page.locator(`.chat-tab-item[data-session="${sessions[0]}"]`).dragTo(
-    page.locator(`.chat-tab-item[data-session="${sessions[2]}"]`), { force: true },
-  );
-  assert.deepEqual(await page.locator(".chat-tab-item").evaluateAll((tabs) => tabs.map((tab) => tab.dataset.session)),
-    [sessions[1], sessions[0], sessions[2], sessions[3]], "dropping on a tab reorders without opening it");
-  const dragToEdge = async (session, target, edge) => {
-    const tab = page.locator(`.chat-tab-item[data-session="${session}"]`);
-    const leaf = page.locator(`.chat-layout-leaf[data-session="${target}"]`);
-    await tab.dragTo(leaf.locator(`.chat-drop-target.${edge}`), { force: true });
-    await page.waitForFunction((id) => document.querySelector(`.chat-layout-leaf[data-session="${id}"]`), session);
-  };
-  await dragToEdge(sessions[0], primary, "left");
-  await dragToEdge(sessions[1], sessions[0], "bottom");
-  await dragToEdge(sessions[2], primary, "top");
-
-  const shape = await page.evaluate(() => ({
-    leaves: [...document.querySelectorAll(".chat-layout-leaf")].map((leaf) => leaf.dataset.session),
-    rows: document.querySelectorAll(".chat-layout-split.row").length,
-    columns: document.querySelectorAll(".chat-layout-split.column").length,
-    surfaces: document.querySelectorAll(".chat-surface").length,
-    active: document.querySelector('.chat-surface[data-active="true"]')?.dataset.session,
-  }));
-  assert.deepEqual(new Set(shape.leaves), new Set(sessions));
-  assert.ok(shape.rows >= 1 && shape.columns >= 1, JSON.stringify(shape));
-  assert.equal(shape.surfaces, 4);
-  assert.equal(shape.active, sessions[2]);
-
-  const divider = page.locator('.chat-divider[aria-orientation="vertical"]').first();
-  const before = Number(await divider.getAttribute("aria-valuenow"));
-  await divider.focus();
-  await divider.press("ArrowRight");
-  const resized = before + 5;
-  assert.equal(Number(await page.locator('.chat-divider[aria-orientation="vertical"]').first().getAttribute("aria-valuenow")), resized);
-
-  const leavesBeforeCancel = await page.locator(".chat-layout-leaf").count();
-  await page.evaluate((session) => {
-    const tab = document.querySelector(`.chat-tab-item[data-session="${CSS.escape(session)}"]`);
-    const transfer = new DataTransfer();
-    tab.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: transfer }));
-    tab.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: transfer }));
-  }, sessions[0]);
-  assert.equal(await page.locator(".chat-layout-leaf").count(), leavesBeforeCancel, "an outside-window cancel keeps the layout");
-  assert.equal(await page.locator("#app").getAttribute("data-arranging"), null);
-
-  await page.reload();
-  await page.locator("#input").waitFor();
-  await page.waitForFunction(() => document.querySelectorAll(".chat-layout-leaf").length === 4);
-  assert.equal(Number(await page.locator('.chat-divider[aria-orientation="vertical"]').first().getAttribute("aria-valuenow")), resized, "the divider ratio restores");
-
-  await page.locator("#new-agent").click();
-  await page.waitForFunction((known) => !known.includes(window.ark.summary().session.id), sessions);
-  const fifth = await page.evaluate(() => window.ark.summary().session.id);
-  await page.locator(`.chat-tab-item[data-session="${primary}"]`).dragTo(
-    page.locator(`.chat-layout-leaf[data-session="${fifth}"] .chat-drop-target.right`), { force: true },
-  );
-  assert.equal(await page.locator(".chat-layout-leaf").count(), 4, "a fifth visible chat is constrained");
-  assert.equal(await page.locator("#toast").innerText(), "A window can show up to four chats");
-
-  await page.setViewportSize({ width: 800, height: 700 });
-  assert.equal(await page.locator(".chat-layout-leaf").evaluateAll((leaves) => leaves.filter((leaf) => getComputedStyle(leaf).display !== "none").length), 1);
-  await page.setViewportSize({ width: 1200, height: 800 });
-
-  const visibleBeforeClose = await page.locator(".chat-layout-leaf").count();
-  await page.locator(`.chat-tab-item[data-session="${sessions[0]}"] .chat-tab-close`).click();
-  assert.equal(await page.locator(".chat-layout-leaf").count(), visibleBeforeClose - 1);
-  assert.equal(await page.locator(".chat-layout-split").count(), visibleBeforeClose - 2, "an empty split collapses with its leaf");
-  const primaryBeforeClose = await page.evaluate(() => window.ark.summary().session.id);
-  await page.locator(`.chat-tab-item[data-session="${primaryBeforeClose}"] .chat-tab-close`).click();
-  await page.waitForFunction((before) => window.ark.summary().session.id !== before, primaryBeforeClose);
-  assert.equal(await page.locator(".chat-layout-leaf").count(), visibleBeforeClose - 2);
-  assert.equal(await page.locator(".chat-surface.primary").getAttribute("data-session"), await page.evaluate(() => window.ark.summary().session.id));
-  await shot(page, "spatial-chat-layouts");
-}
-scenarios["spatial-chat-layouts"] = spatialChatLayouts;
-
 // A detached page addresses its own chat. Opening another chat in that native-window mode does
-// not move the runtime-wide foreground that the original window owns, and its layout has its own
-// storage key.
+// not move the runtime-wide foreground that the original window owns.
 async function detachedChatWindow(page) {
   const sessions = [await page.evaluate(() => window.ark.summary().session.id)];
   for (let index = 0; index < 2; index++) {
@@ -3281,7 +3010,6 @@ async function detachedChatWindow(page) {
     sessions.push(await page.evaluate(() => window.ark.summary().session.id));
   }
   const originalForeground = sessions[2];
-  await page.evaluate(() => localStorage.setItem("ark-chat-layout", "main-window-value"));
   const detached = new URL(page.url());
   detached.searchParams.set("detached", sessions[0]);
   detached.searchParams.set("window", "chat-page-test");
@@ -3296,8 +3024,6 @@ async function detachedChatWindow(page) {
   await page.waitForFunction((session) => window.ark.summary()?.session?.id === session, sessions[1]);
   assert.equal((await page.evaluate(() => window.ark.windowCall("hello"))).summary.session.id, originalForeground,
     "a detached window does not move the original window's foreground");
-  assert.equal(await page.evaluate(() => localStorage.getItem("ark-chat-layout")), "main-window-value");
-  assert.ok(await page.evaluate(() => localStorage.getItem("ark-chat-layout:chat-page-test")));
   await shot(page, "detached-chat-window");
 }
 scenarios["detached-chat-window"] = detachedChatWindow;
@@ -3386,7 +3112,7 @@ async function waiting(page) {
 
   // A result posted into a chat: opening it opens the chat, where the post is.
   await rows.first().click();
-  await page.locator('.chat-tab[aria-selected="true"]', { hasText: "hi" }).waitFor();
+  await page.waitForFunction(() => (window.ark.summary()?.session?.title || "").includes("hi"));
   await page.locator("#thread", { hasText: "Filed." }).waitFor();
   await page.locator(".asks .waiting").waitFor({ state: "detached" });
 

@@ -136,11 +136,9 @@ for (const other of ["chat-b", "chat-c"]) {
   }));
 }
 
-test("primary, split and app conversations share the same canvas and composer", async () => fixture(async (page) => {
+test("the chat and an app's conversation share the same canvas and composer", async () => fixture(async (page) => {
   await page.evaluate(id => window.ark.openSession(id), "chat-b");
   await page.waitForFunction(() => window.ark.summary().session.id === "chat-b");
-  await page.locator("#chat-split").click();
-  await page.locator(".secondary textarea").waitFor();
   await page.evaluate(() => {
     const mount = document.createElement("div");
     document.querySelector(".pane-body").append(mount);
@@ -165,9 +163,8 @@ test("primary, split and app conversations share the same canvas and composer", 
         mic: !!composer.querySelector(".dictate"),
       };
     }));
-    assert.equal(styles.length, 3);
+    assert.equal(styles.length, 2);
     assert.deepEqual(styles[1], styles[0]);
-    assert.deepEqual(styles[2], styles[0]);
   }
   await page.locator(".chat-view .model-chip").dispatchEvent("click");
   assert.equal(await page.locator(".pane-body > div").getAttribute("data-model-opened"), "true");

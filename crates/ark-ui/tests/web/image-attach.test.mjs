@@ -230,24 +230,6 @@ test("while the agent works a picture queues with its words instead of steering"
   assert.equal(await chips(page).count(), 0);
 }));
 
-test("a picture put in a split chat is sent from that chat", () => fixture(async (page, { calls, settle }) => {
-  // Chat B opens (the tab strip appears), then chat A splits off from its tab.
-  await page.evaluate(id => window.ark.openSession(id), "chat-b");
-  await page.locator('.chat-tab-item[data-key="chat-a"]').waitFor();
-  await page.locator('.chat-tab-item[data-key="chat-a"]').click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Split right" }).click();
-  const pane = page.locator('.chat-surface[data-session="chat-a"]');
-  await pane.waitFor();
-  await dropFiles(page, [["shot.png", "image/png"]]);
-  await pane.locator(".thumb-chip img").waitFor({ state: "visible" });
-  assert.equal(await page.locator('.chat-surface[data-session="chat-b"] .thumb-chip').count(), 0, "not in the other chat");
-  await pane.locator("textarea").fill("and this?");
-  await pane.locator("textarea").press("Enter");
-  await pane.locator(".user-image img").waitFor({ state: "visible" });
-  await settle();
-  assert.deepEqual(chatSends(calls).map((c) => [c.params.session, c.params.text, c.params.images]), [["chat-a", "and this?", ["shot.png"]]]);
-}));
-
 test("a picture stays with its chat while another chat is shown", () => fixture(async (page) => {
   await dropFiles(page, [["shot.png", "image/png"]]);
   await chips(page).first().waitFor();

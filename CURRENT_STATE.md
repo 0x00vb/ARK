@@ -1,3 +1,15 @@
+# Core 0.63.0: one chat per window (2026-12-08)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.63.0 (2026-12-08), over v0.62.1 (1f58f86). Released from worktree `ark-topbar` (branch `topbar`, off origin/main) |
+| Why | The owner: chat tabs did not fit beside the sidebar's Search and + (keep those), and clicking the title to rename broke the bar. Reproduced on Desktop 0.29.0 with a copy of their store |
+| Change | ADR 0150 (supersedes 0068, amends 0063): no strip of open chats, no split, no drag out to a window (`ark_detach_chat` removed); the capsule always shows face and name; no rename on a title bar double-click (details pane Name row renames); saved tab and split keys cleared once |
+| Tests | New `project-work` test (fails on v0.62.1: "no tabs of open chats"); `chat-workspace-polish` page scenario rewritten; split-only tests removed (spatial layouts, split drafts, split pictures, split dictation). Node 45 of 45, WebKit fixtures pass (`primary controls have distinct targets` flaky, fails the same on v0.62.1) |
+| Review | qa implementation gate: pass after one blocker check (detached boot) and should-fixes; fixed in ec2d093 |
+| Evidence | `../board/evidence/topbar-20261208/` (before and after screenshots) |
+| Consumers | Desktop 0.30.0 pins this tag |
+
 # Core 0.62.1: one place for the person's agents and models (2026-12-04)
 
 | Item | State |

@@ -2270,21 +2270,17 @@ async function marketplace(page) {
     })),
     [["rgba(0, 0, 0, 0)", "none"], ["rgba(0, 0, 0, 0)", "none"]],
   );
-  // Only that chat: a chat in the side pane stays solid, and a split's divider leaves the view.
-  assert.deepEqual(
+  // Only that chat: a chat in the side pane stays solid.
+  assert.equal(
     await page.evaluate(() => {
       const paneChat = document.createElement("section");
       paneChat.className = "chat-surface";
       document.querySelector(".pane").append(paneChat);
-      const divider = document.createElement("div");
-      divider.className = "chat-divider";
-      document.querySelector(".chat-workspace").append(divider);
-      const state = [getComputedStyle(paneChat).backgroundColor !== "rgba(0, 0, 0, 0)", getComputedStyle(divider).visibility];
+      const solid = getComputedStyle(paneChat).backgroundColor !== "rgba(0, 0, 0, 0)";
       paneChat.remove();
-      divider.remove();
-      return state;
+      return solid;
     }),
-    [true, "hidden"],
+    true,
   );
   assert.deepEqual(await page.locator(".market-row .market-copy strong").allInnerTexts(), ["Mail", "Calendar"]);
   const size = page.viewportSize();
@@ -2961,7 +2957,6 @@ async function chatWorkspacePolish(page) {
   assert.equal(artifactCloseBox.height, 24);
 
   // A double-click on the title bar edits nothing; the capsule and its chats button stay.
-  await page.locator(".topbar").dblclick({ position: { x: 640, y: 20 } });
   await page.locator("#session-title").dblclick();
   assert.equal(await page.locator(".topbar input").count(), 0);
   assert.equal(await page.locator("#session-title .identity-chip").count(), 1);

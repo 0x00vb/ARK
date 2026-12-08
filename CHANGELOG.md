@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.63.0] - 2026-12-08
+
 ### Changed
 
 - A window shows one chat (ADR 0150). The strip of open chats, the split button, split panes and

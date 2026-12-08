@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.63.1] - 2026-12-08
+
+### Fixed
+
+- Clearing the open chats and splits saved before 0.63.0 logs an error when storage refuses,
+  instead of hiding it.
+
 ## [0.63.0] - 2026-12-08
 
 ### Changed

@@ -1,8 +1,8 @@
-# Core 0.63.0: one chat per window (2026-12-08)
+# Core 0.63.1: one chat per window (2026-12-08)
 
 | Item | State |
 |---|---|
-| Latest tag | v0.63.0 (2026-12-08), over v0.62.1 (1f58f86). Released from worktree `ark-topbar` (branch `topbar`, off origin/main) |
+| Latest tag | v0.63.1 (2026-12-08), over v0.63.0 (de2f88b; its storage cleanup swallowed an error, found by the vstack slop gate), over v0.62.1 (1f58f86). Released from worktree `ark-topbar` (branch `topbar`, off origin/main) |
 | Why | The owner: chat tabs did not fit beside the sidebar's Search and + (keep those), and clicking the title to rename broke the bar. Reproduced on Desktop 0.29.0 with a copy of their store |
 | Change | ADR 0150 (supersedes 0068, amends 0063): no strip of open chats, no split, no drag out to a window (`ark_detach_chat` removed); the capsule always shows face and name; no rename on a title bar double-click (details pane Name row renames); saved tab and split keys cleared once |
 | Tests | New `project-work` test (fails on v0.62.1: "no tabs of open chats"); `chat-workspace-polish` page scenario rewritten; split-only tests removed (spatial layouts, split drafts, split pictures, split dictation). Node 45 of 45, WebKit fixtures pass (`primary controls have distinct targets` flaky, fails the same on v0.62.1) |

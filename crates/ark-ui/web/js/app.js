@@ -2432,7 +2432,9 @@ async function start() {
   relabel(document.body);
   if (transport.shell === "desktop") appLike();
   // Open chats and splits saved before ADR 0150.
-  try { for (const key of Object.keys(localStorage)) if (/^ark-(open-chats|chat-layout)(:|$)/.test(key)) localStorage.removeItem(key); } catch {}
+  try {
+    for (const key of Object.keys(localStorage)) if (/^ark-(open-chats|chat-layout)(:|$)/.test(key)) localStorage.removeItem(key);
+  } catch (error) { console.error(error); }
   const primaryElements = createChatSurface({ kind: "primary" });
   primarySurface = primaryElements.surface;
   const workspace = h("div.chat-workspace", { id: "chat-workspace" }, primarySurface);

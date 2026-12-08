@@ -93,7 +93,7 @@ export class Waiting {
   drawButton(rows, notes) {
     const any = rows + notes > 0;
     this.button.hidden = !any;
-    this.count.textContent = rows ? String(Math.min(rows, 99)) : "";
+    this.count.textContent = rows > 99 ? "99+" : rows ? String(rows) : "";
     this.count.hidden = !rows;
     this.button.setAttribute("aria-label", rows ? `Notifications, ${rows}` : "Notifications");
     if (!any) this.menu?.close();

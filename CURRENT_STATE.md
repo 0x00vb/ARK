@@ -1,3 +1,12 @@
+# Core 0.63.3 patch: a held Send reads as off (2026-12-08)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.63.3 (2026-12-08), over v0.63.2 (c086661). Worktree `ark-topbar` |
+| Why | Desktop's offline chat holds Send (`submitDisabled`), but Send looked ready: core had no disabled style. Desktop may not restyle the chat (its `agent-chat-parity` test) |
+| Change | `.send:disabled` at 0.35 opacity, no press scale. CSS only |
+| Tests | Desktop `agent-threads` offline test reads Send's settled opacity: fails on v0.63.2's page, passes on this one. ARK node and WebKit fixtures 205 pass; page suite 67 of 69 (the 2 known). Rust code unchanged since v0.63.2. Log `../board/evidence/notify-offline-20261208/ark-0.63.3-page.log` |
+
 # Core 0.63.2: notifications behind a button (2026-12-08)
 
 | Item | State |

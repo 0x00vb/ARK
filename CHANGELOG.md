@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+## [0.63.3] - 2026-12-08
+
+### Fixed
+
+- A Send that cannot send now (the chat holds the message, for example while its computer does
+  not answer) reads as off instead of looking ready.
+
 ## [0.63.2] - 2026-12-08
 
 ### Changed

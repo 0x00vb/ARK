@@ -1201,6 +1201,9 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 }
 .send::before { content: ""; position: absolute; inset: -5px; }
 .send:active { scale: 0.96; }
+/* A Send that cannot send now (the chat waits on something) reads as off. */
+.send:disabled { opacity: 0.35; cursor: default; }
+.send:disabled:active { scale: 1; }
 /* Send appears with text, in the agent's colour when the chat has one (BRAND.md section 13). */
 .composer[data-empty="true"]:not([data-running="true"]) .send { opacity: 0; visibility: hidden; pointer-events: none; }
 .send-icon { position: absolute; display: grid; place-items: center; transition: opacity 200ms var(--ease), scale 200ms var(--ease), filter 200ms var(--ease); }

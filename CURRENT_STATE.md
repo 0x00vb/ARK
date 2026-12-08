@@ -1,3 +1,12 @@
+# Core 0.63.4 patch: notifications seen with the sidebar hidden (2026-12-08)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.63.4 (2026-12-08), over v0.63.3 (ef67ae2). Worktree `ark-topbar` |
+| Why | Second review (sonnet): with the sidebar closed or compact (phone) the Notifications button was out of sight and nothing else said work waited |
+| Change | `#reveal-sidebar[data-waiting]` shows the same dot as `data-attention` while a row waits; the list is clamped inside the window. Page JS and CSS only |
+| Tests | Page scenario `waiting` checks the dot with the sidebar closed (fails without the change) and none once cleared. Page suite 67 of 69 (the 2 known), node 45 of 45, WebKit 204 of 206 (1 skipped; `primary controls have distinct targets` fails on v0.63.1 too). Logs `../board/evidence/notify-offline-20261208/ark-0.63.4-*.log` |
+
 # Core 0.63.3 patch: a held Send reads as off (2026-12-08)
 
 | Item | State |

@@ -96,6 +96,8 @@ export class Waiting {
     this.count.textContent = rows > 99 ? "99+" : rows ? String(rows) : "";
     this.count.hidden = !rows;
     this.button.setAttribute("aria-label", rows ? `Notifications, ${rows}` : "Notifications");
+    // With the sidebar hidden (closed, or a phone) its button carries the dot instead.
+    $("#reveal-sidebar")?.toggleAttribute("data-waiting", rows > 0);
     if (!any) this.menu?.close();
   }
 
@@ -105,6 +107,8 @@ export class Waiting {
       this.button.setAttribute("aria-expanded", "false");
     } });
     menu.classList.add("notify-menu");
+    // The list is wider than a menu: keep it inside a narrow window.
+    menu.style.left = `${Math.max(12, Math.min(this.button.getBoundingClientRect().left, window.innerWidth - menu.offsetWidth - 12))}px`;
     menu.setAttribute("role", "dialog");
     menu.setAttribute("aria-label", "Notifications");
     this.menu = menu;

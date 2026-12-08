@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.63.4] - 2026-12-08
+
+### Fixed
+
+- With the sidebar closed or on a phone, the button that shows it carries a dot while a failure
+  or a result waits, so the Notifications button is not the only sign.
+- The Notifications list stays inside a narrow window.
+
 ## [0.63.3] - 2026-12-08
 
 ### Fixed

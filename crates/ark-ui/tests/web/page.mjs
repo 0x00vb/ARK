@@ -3083,6 +3083,11 @@ async function waiting(page) {
   await bell.waitFor();
   assert.equal(await page.locator(".asks .waiting").count(), 0, "nothing floats over the chat");
   assert.equal(await bell.locator(".notify-count").innerText(), "4");
+  // A closed sidebar still says something waits: its button carries the dot.
+  await page.evaluate(() => { document.querySelector("#app").dataset.sidebar = "closed"; });
+  const dot = await page.locator("#reveal-sidebar").evaluate((b) => b.hasAttribute("data-waiting") && getComputedStyle(b, "::after").content !== "none" && getComputedStyle(b).display !== "none");
+  assert.ok(dot, "the sidebar button shows the dot");
+  await page.evaluate(() => { document.querySelector("#app").dataset.sidebar = "open"; });
   const order = await page.evaluate(() => [...document.querySelector(".sidebar-top").children].map((b) => b.id));
   assert.deepEqual(order.slice(0, 2), ["notifications", "search-chats"], "left of Search");
   await bell.click();
@@ -3124,6 +3129,7 @@ async function waiting(page) {
   await page.locator("#input").waitFor();
   await page.waitForTimeout(300);
   assert.ok(await page.locator("#notifications").isHidden(), "cleared stays cleared");
+  assert.equal(await page.locator("#reveal-sidebar[data-waiting]").count(), 0);
 }
 scenarios.waiting = waiting;
 

@@ -451,7 +451,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .agents-retry { border: 0; padding: 4px 8px; border-radius: 7px; background: var(--hover); color: var(--text-2); font: inherit; cursor: pointer; }
 .agents-retry:active { scale: 0.97; }
 .reveal-sidebar { position: relative; }
-.reveal-sidebar[data-attention]::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
+.reveal-sidebar:is([data-attention], [data-waiting])::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
 @media (prefers-reduced-motion: reduce) {
   .agent-btn { transition-property: background-color, color; }
   .agent-btn:active { scale: 1; }

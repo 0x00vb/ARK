@@ -1460,7 +1460,7 @@ async fn seed_waiting(host: &Arc<ark_ui::Host>, dir: &std::path::Path) {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn work_that_waits_for_the_person_sits_in_the_tray() {
+async fn work_that_waits_for_the_person_sits_behind_the_notifications_button() {
     drive_app("waiting", vec![say("Hello.", false)], Duration::ZERO, true).await;
 }
 

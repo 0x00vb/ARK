@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Work that waits for the person (a failure, a result posted into a chat nobody was in) no
+  longer floats over the chat. It sits behind a Notifications button left of Search, which shows
+  only while something waits and says how many (ADR 0043 amendment). Questions stay as cards
+  over the composer.
+
 ## [0.63.1] - 2026-12-08
 
 ### Fixed

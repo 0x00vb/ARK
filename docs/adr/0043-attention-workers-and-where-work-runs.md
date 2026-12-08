@@ -299,3 +299,10 @@ real server over the network.
 - Step 4: `crates/ark-ui/tests/links.rs`: a linked runtime's item is answered on it, and its
   token never leaves the process.
 - Review: a new item kind needs a record that already exists, not a new store.
+
+## Amendment (2026-12-08): rows behind a button
+The owner found the rows over the chat noisy (two failures stacked bottom right). The rows
+(failures and results) move into a list opened from a Notifications button left of the
+sidebar's Search. The button shows only while something waits, with the count of rows. A
+question stays a card over the composer: it needs an answer before work goes on. Opening a row
+that goes to a chat closes the list. Checked by the page scenario `waiting` (`tests/page.rs`).

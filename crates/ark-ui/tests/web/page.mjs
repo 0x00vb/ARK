@@ -3074,11 +3074,19 @@ async function processes(page) {
 }
 scenarios.processes = processes;
 
-// Work that waits for the person (ADR 0043): rows in the tray, newest first, above any
-// question. Opening a result goes to its chat; opening a failure with no chat shows why under
-// the row; the x and Delete clear. Cleared stays cleared after a reload.
+// Work that waits for the person (ADR 0043): rows behind the Notifications button left of
+// Search, newest first; never floating over the chat. Opening a result goes to its chat;
+// opening a failure with no chat shows why under the row; the x and Delete clear. Cleared stays
+// cleared after a reload, and the button goes.
 async function waiting(page) {
-  const rows = page.locator(".asks .waiting .wait-row");
+  const bell = page.locator("#notifications");
+  await bell.waitFor();
+  assert.equal(await page.locator(".asks .waiting").count(), 0, "nothing floats over the chat");
+  assert.equal(await bell.locator(".notify-count").innerText(), "4");
+  const order = await page.evaluate(() => [...document.querySelector(".sidebar-top").children].map((b) => b.id));
+  assert.deepEqual(order.slice(0, 2), ["notifications", "search-chats"], "left of Search");
+  await bell.click();
+  const rows = page.locator(".notify-menu .waiting .wait-row");
   await rows.first().waitFor();
   assert.equal(await rows.count(), 3, "three shown, the fourth behind More");
   assert.equal(await rows.nth(0).getAttribute("data-kind"), "finished");
@@ -3109,12 +3117,13 @@ async function waiting(page) {
   await rows.first().click();
   await page.waitForFunction(() => (window.ark.summary()?.session?.title || "").includes("hi"));
   await page.locator("#thread", { hasText: "Filed." }).waitFor();
-  await page.locator(".asks .waiting").waitFor({ state: "detached" });
+  await page.locator(".notify-menu").waitFor({ state: "detached" });
+  await bell.waitFor({ state: "hidden" });
 
   await page.reload();
   await page.locator("#input").waitFor();
   await page.waitForTimeout(300);
-  assert.equal(await page.locator(".asks .waiting").count(), 0, "cleared stays cleared");
+  assert.ok(await page.locator("#notifications").isHidden(), "cleared stays cleared");
 }
 scenarios.waiting = waiting;
 

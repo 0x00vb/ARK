@@ -887,12 +887,17 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .app[data-view] .asks { bottom: max(20px, var(--view-dock, 0px)); }
 
 /* Work that waits for the person (waiting.js): a failure, a result posted while nobody was
-   in its chat. One row each, above the questions. */
-.waiting {
-  display: flex; flex-direction: column; gap: 1px; padding: 4px;
-  border-radius: 14px; background: var(--card); box-shadow: var(--shadow-float);
-  animation: rise 280ms var(--ease) both;
+   in its chat. One row each, in the Notifications list at the sidebar top. */
+#notifications { position: relative; }
+.notify-count {
+  position: absolute; top: -2px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 8px; background: var(--accent); color: var(--accent-fg);
+  font-size: 10.5px; font-weight: 600; line-height: 16px; text-align: center;
+  font-variant-numeric: tabular-nums; pointer-events: none;
 }
+.notify-count[hidden] { display: none; }
+.notify-menu { width: min(340px, calc(100vw - 24px)); }
+.waiting { display: flex; flex-direction: column; gap: 1px; }
 .wait-row {
   display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; column-gap: 8px;
   padding: 7px 6px 7px 10px; border-radius: 10px; cursor: pointer; outline: none;

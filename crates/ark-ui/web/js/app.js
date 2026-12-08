@@ -941,7 +941,7 @@ function popover(anchor, children, { above = false, end = false, onClose } = {})
     el.style.transformOrigin = end ? "bottom right" : "bottom left";
   } else el.style.top = `${Math.max(12, Math.min(r.bottom + 6, window.innerHeight - height - 12))}px`;
   requestAnimationFrame(() => el.classList.add("open"));
-  const onDown = (e) => { if (!el.contains(e.target) && e.target !== anchor) close(); };
+  const onDown = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) close(); };
   const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
   function close() {
     document.removeEventListener("mousedown", onDown, true);
@@ -2471,7 +2471,7 @@ async function start() {
     },
   });
   sidebarGrip(appEl, $("#sidebar-grip"), toggleSidebar, toast);
-  waiting = new Waiting(api, transport, () => state.sessionId);
+  waiting = new Waiting(api, transport, () => state.sessionId, popover);
   topbar = new Topbar(api, sidebar);
   identity = new Identity(api, chatIdentity, recentMenu);
   pane = new Pane(appEl, api, { conversation: () => {

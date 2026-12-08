@@ -1,5 +1,6 @@
 // Work that waits for the person, in any project (ADR 0043): a failure or a result posted into
-// a chat nobody was in. They sit in the tray with the questions, one row each. Opening a row
+// a chat nobody was in. They sit behind the Notifications button at the sidebar top, one row
+// each; the button shows only while something waits, with how many. Opening a row
 // goes where the work lives and clears it; the x clears it in place. The list is the host's
 // (`attention_all`, the terminal's `/waiting`); nothing here is kept that could drift from it.
 // This runtime's questions are the tray's cards (`approval` events). What waits on a linked
@@ -16,10 +17,16 @@ const SHOWN = 3;
 const key = (it) => (it.runtime ? `${it.runtime}:${it.id}` : it.id);
 
 export class Waiting {
-  /// `chat` says which chat the window shows.
-  constructor(api, transport, chat) {
+  /// `chat` says which chat the window shows; `popover(anchor, children, options)` opens a menu.
+  constructor(api, transport, chat, popover) {
     this.api = api;
     this.transport = transport;
+    this.popover = popover;
+    this.menu = null;
+    this.button = $("#notifications");
+    this.count = h("span.notify-count", { "aria-hidden": "true" });
+    this.button.append(this.count);
+    this.button.addEventListener("click", () => (this.menu ? this.menu.close() : this.openList()));
     this.box = h("div.waiting", { role: "list" });
     this.cards = h("div.waiting-cards");
     this.items = [];
@@ -76,12 +83,33 @@ export class Waiting {
       this.box.append(h("button.wait-more", { type: "button", onclick: () => { this.all = !this.all; this.draw(); } },
         this.all ? "Show less" : `${rows.length - SHOWN} more`));
     }
-    if (rows.length || this.notes.length) {
-      // Above the questions: the card waiting for an answer stays nearest the composer.
-      if (this.box.parentNode !== tray) tray.prepend(this.box);
-    } else this.box.remove();
+    this.drawButton(rows.length, this.notes.length);
     this.drawCards(tray);
     if (focused) this.box.querySelector(`.wait-row[data-id="${CSS.escape(focused)}"]`)?.focus();
+  }
+
+  /// The button says how many wait and opens them; with nothing waiting it goes, and so does
+  /// an open list.
+  drawButton(rows, notes) {
+    const any = rows + notes > 0;
+    this.button.hidden = !any;
+    this.count.textContent = rows ? String(Math.min(rows, 99)) : "";
+    this.count.hidden = !rows;
+    this.button.setAttribute("aria-label", rows ? `Notifications, ${rows}` : "Notifications");
+    if (!any) this.menu?.close();
+  }
+
+  openList() {
+    const menu = this.popover(this.button, [this.box], { onClose: () => {
+      this.menu = null;
+      this.button.setAttribute("aria-expanded", "false");
+    } });
+    menu.classList.add("notify-menu");
+    menu.setAttribute("role", "dialog");
+    menu.setAttribute("aria-label", "Notifications");
+    this.menu = menu;
+    this.button.setAttribute("aria-expanded", "true");
+    this.box.querySelector(".wait-row")?.focus();
   }
 
   /// Questions waiting on a linked runtime: cards like this runtime's, saying where, answered
@@ -183,7 +211,8 @@ export class Waiting {
     }
     if (it.runtime) {
       try {
-        return await this.transport.call("attention_go", { runtime: it.runtime, id: it.id });
+        await this.transport.call("attention_go", { runtime: it.runtime, id: it.id });
+        return this.menu?.close();
       } catch {
         // No window to open it in: its words, here.
       }
@@ -198,6 +227,7 @@ export class Waiting {
     if (item.chat && !it.runtime) {
       this.items = this.items.filter((x) => key(x) !== k);
       this.draw();
+      this.menu?.close();
       this.api.openSession(item.chat);
     } else {
       this.open.set(k, { ...it, text: item.text });

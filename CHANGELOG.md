@@ -9,6 +9,11 @@
   button and Search, the same for ARK and every agent. The title bar's capsule always shows the
   face and the name. A saved split or list of open chats opens as one chat.
 
+### Removed
+
+- The native `ark_detach_chat` command and the page's `transport.detachChat`: nothing opens a
+  chat in a window of its own now.
+
 ### Fixed
 
 - A double-click on the title bar no longer turns the capsule into a text field (Escape left the

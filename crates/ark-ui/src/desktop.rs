@@ -444,95 +444,6 @@ async fn ark_call(
         .map_err(|e| format!("{e:#}"))
 }
 
-fn detached_window_label(session: &str) -> Result<String, String> {
-    if session.is_empty()
-        || session.len() > 128
-        || !session
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-    {
-        return Err("that chat cannot be opened in a window".into());
-    }
-    Ok(format!("chat-{session}"))
-}
-
-/// Open one chat in a native window of its own. The page in that window uses the addressed
-/// `chat_*` calls, so changing its visible chat never changes another window's foreground.
-#[tauri::command]
-async fn ark_detach_chat(
-    app: tauri::AppHandle,
-    webview: tauri::Webview,
-    state: tauri::State<'_, State>,
-    session: String,
-    x: f64,
-    y: f64,
-) -> Result<Value, String> {
-    from_own_page(&webview)?;
-    let label = detached_window_label(&session)?;
-    if let Some(window) = app.get_window(&label) {
-        window.unminimize().map_err(|error| error.to_string())?;
-        window.show().map_err(|error| error.to_string())?;
-        window.set_focus().map_err(|error| error.to_string())?;
-        return Ok(serde_json::json!({ "window": label, "created": false }));
-    }
-
-    let read = state
-        .0
-        .call(
-            "chat_read",
-            serde_json::json!({ "session": session, "limit": 1 }),
-        )
-        .await
-        .map_err(|error| format!("{error:#}"))?;
-    let title = read["summary"]["session"]["title"]
-        .as_str()
-        .filter(|title| !title.trim().is_empty())
-        .unwrap_or("Untitled chat");
-
-    let mut url = webview.url().map_err(|error| error.to_string())?;
-    url.set_query(None);
-    url.query_pairs_mut()
-        .append_pair("detached", &session)
-        .append_pair("window", &label);
-
-    let source = webview.window();
-    let scale = source.scale_factor().unwrap_or(1.0);
-    let size = source
-        .inner_size()
-        .map(|size| size.to_logical::<f64>(scale))
-        .unwrap_or_else(|_| LogicalSize::new(980.0, 720.0));
-    let mut config = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|window| window.label == MAIN)
-        .cloned()
-        .ok_or_else(|| "the main window has no configuration".to_string())?;
-    config.label = label.clone();
-    config.url = WebviewUrl::External(url);
-    config.title = title.to_string();
-    config.width = size.width.max(config.min_width.unwrap_or(680.0));
-    config.height = size.height.max(config.min_height.unwrap_or(480.0));
-    config.center = false;
-    config.maximized = false;
-    config.fullscreen = false;
-    if x.is_finite() && y.is_finite() && (x > 0.0 || y > 0.0) {
-        config.x = Some((x - 44.0).max(0.0));
-        config.y = Some((y - 22.0).max(0.0));
-    } else if let Ok(position) = source.outer_position() {
-        let position = position.to_logical::<f64>(scale);
-        config.x = Some(position.x + 28.0);
-        config.y = Some(position.y + 28.0);
-    }
-    let window = tauri::WebviewWindowBuilder::from_config(&app, &config)
-        .map_err(|error| error.to_string())?
-        .build()
-        .map_err(|error| error.to_string())?;
-    window.set_focus().map_err(|error| error.to_string())?;
-    Ok(serde_json::json!({ "window": label, "created": true }))
-}
-
 #[tauri::command]
 fn ark_subscribe(
     webview: tauri::Webview,
@@ -1056,7 +967,6 @@ pub(crate) fn run(
         .plugin(window_plugin())
         .invoke_handler(tauri::generate_handler![
             ark_call,
-            ark_detach_chat,
             ark_subscribe,
             ark_pick_folder,
             ark_open_link,
@@ -1973,17 +1883,6 @@ mod tests {
         assert!(!own("http://127.0.0.1:8420/"));
         assert!(!own("http://tauri.localhost.example.com/"));
         assert!(!own(OWN_PAGE));
-    }
-
-    #[test]
-    fn detached_windows_have_one_safe_label_per_chat() {
-        assert_eq!(
-            detached_window_label("018f0f5d-4b85-7a15-a565-2f5ee81493af"),
-            Ok("chat-018f0f5d-4b85-7a15-a565-2f5ee81493af".into())
-        );
-        for invalid in ["", "chat/elsewhere", "chat elsewhere", "chat?elsewhere"] {
-            assert!(detached_window_label(invalid).is_err(), "{invalid}");
-        }
     }
 
     #[test]

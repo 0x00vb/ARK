@@ -31,9 +31,9 @@ in a list.
 | Renaming | The details pane's Name row: the agent's name, or the chat's title when the chat is with ARK |
 | Saved state | `ark-open-chats` and `ark-chat-layout` are no longer read. A window that had a split opens with one chat |
 
-Kept: the detached window mode (`?detached=<session>`) and its session-addressed calls, which no
-control in the page opens now. Removing it and the secondary chat surfaces it uses is a later
-change.
+Kept: the page's detached window mode (`?detached=<session>`) and its session-addressed calls.
+Nothing opens it now: the native `ark_detach_chat` command is removed with the drag that called it.
+Removing the page mode and the secondary chat surfaces it uses is a later change.
 
 Rejected: tabs for every agent with a face on each tab. They repeat the capsule and the Chats
 button, give two places to switch chats, and crowd the bar beside the sidebar's buttons.

@@ -736,7 +736,7 @@ async function loadSecondary(id, suppliedRead) {
     const current = state.summary?.location;
     const other = read.summary?.location;
     if (!current || !other || current.project !== other.project || current.runtime !== other.runtime) {
-      toast("Open chats from the same project and computer in a split");
+      toast("That chat is in another folder or on another computer");
       return null;
     }
     const chat = new SecondaryChat(read, buildSecondarySurface(id));
@@ -2431,6 +2431,8 @@ async function start() {
   appEl.dataset.window = detachedWindow ? "detached" : "main";
   relabel(document.body);
   if (transport.shell === "desktop") appLike();
+  // Open chats and splits saved before ADR 0150.
+  try { for (const key of Object.keys(localStorage)) if (/^ark-(open-chats|chat-layout)(:|$)/.test(key)) localStorage.removeItem(key); } catch {}
   const primaryElements = createChatSurface({ kind: "primary" });
   primarySurface = primaryElements.surface;
   const workspace = h("div.chat-workspace", { id: "chat-workspace" }, primarySurface);

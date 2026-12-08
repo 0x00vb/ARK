@@ -1,6 +1,6 @@
 # 0063. Two chats can share one window without sharing state
 
-Status: Accepted
+Status: Accepted; its window tabs and visible panes are superseded by 0150 (one chat per window)
 Date: 2026-10-11
 
 ## Context

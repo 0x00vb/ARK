@@ -2852,8 +2852,8 @@ async function hiddenProject(page) {
 }
 scenarios["hidden-project"] = hiddenProject;
 
-// Multi-chat controls use the same quiet tab grammar as artifacts. Split view has one clear
-// scope, so project views disappear while it is open and return on every exit path.
+// The window shows one chat (ADR 0150): the title bar names who it is with, the side pane keeps
+// its tabs, and a project view keeps the way back.
 async function chatWorkspacePolish(page) {
   await page.evaluate(() => window.ark.ready());
   const initial = await page.evaluate(() => window.ark.summary().session.id);
@@ -2893,7 +2893,7 @@ async function chatWorkspacePolish(page) {
 
   await page.evaluate(() => {
     window.ark.view({
-      id: "split-view-proof", title: "Proof", nav: true,
+      id: "project-view-proof", title: "Proof", nav: true,
       render(el) { el.textContent = "Proof"; },
     });
     window.ark.panel({
@@ -2922,7 +2922,7 @@ async function chatWorkspacePolish(page) {
     const app = document.querySelector("#app");
     const topbar = document.querySelector(".topbar");
     const views = document.querySelector("#view-tabs");
-    const proof = document.querySelector('.sidebar-view[data-view="split-view-proof"]');
+    const proof = document.querySelector('.sidebar-view[data-view="project-view-proof"]');
     const account = document.querySelector("#open-settings");
     const browserHeight = Math.round(topbar.getBoundingClientRect().height);
     app.dataset.shell = "desktop";
@@ -2987,7 +2987,7 @@ async function chatWorkspacePolish(page) {
   assert.equal(await tile.evaluate((el) => getComputedStyle(el).transitionProperty), "background-color, color, scale", "hover changes colour only, press scales");
 
   await page.locator("#close-pane").click();
-  const proofDestination = page.locator('.sidebar-view[data-view="split-view-proof"]');
+  const proofDestination = page.locator('.sidebar-view[data-view="project-view-proof"]');
   assert.equal(await proofDestination.isVisible(), true);
   await shot(page, "chat-workspace-polish");
 

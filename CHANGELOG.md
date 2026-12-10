@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.63.5] - 2026-12-10
+
+### Fixed
+
+- A failed turn never shows the runtime's raw text (`provider: anthropic returned 401: {...}`).
+  A sign-in, limit, outage or unreadable-reply failure reads as one plain line, with Choose
+  model where picking another helps; any other raw failure reads "Something went wrong with
+  this AI. Try again." The terminal keeps its own text.
+- A runtime behind a proxy no longer offers "Notifications on this device" (the proxy refuses
+  service workers). The pairing code stays.
+- The card that asks a question docks on the composer at any height of the composer, and the
+  last lines of the chat stay clear of it.
+- "Close the window to leave. Your work is saved." replaces "The session is saved."
+
 ## [0.63.4] - 2026-12-08
 
 ### Fixed

@@ -1,8 +1,20 @@
+# Core 0.63.5 patch: readiness review, ARK items (2026-12-10)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.63.5 (2026-12-10), over v0.63.4 (f339666). Worktree `ark-ready` (branch `ready-1209`). Page JS and CSS only |
+| R6 | `failure.js` `plainFailure` maps sign-in, limit, outage, unreadable reply and any other raw shape (`provider:`, `serde:`, JSON braces) to one plain line; the notice shows Choose model only where picking another model helps. `cli.rs` unchanged |
+| R22 | `devices.js`: a runtime with an `entry` in `/session` hides "Notifications on this device" and keeps the pairing code |
+| L7 | `.asks` sits above the composer by its measured height (`--dock-h` from `chat-surface.js`), not a fixed 108px |
+| Words | "Your work is saved." (app.js). No other page string says "session" outside Advanced. `computers.rs:743` says "the session travel over it" (Rust, not changed) |
+| A12 | Not ARK's page: the default comes from `ArkUi::theme` (Rust) and Desktop sets `Theme::Light` (`ark-desktop/src/main.rs:536`). A fronted runtime starting dark is a Desktop change |
+| Tests | New `tests/web/failure.test.mjs` (17), `dogfood-fixes` and `live-audit` extended. Node suite 262 tests: 259 pass with the 2 files that need `--experimental-vm-modules` (pass with it); `icons-family` fails the same on v0.63.4. No Rust built or run |
+
 # Core 0.63.4 patch: notifications seen with the sidebar hidden (2026-12-08)
 
 | Item | State |
 |---|---|
-| Latest tag | v0.63.4 (2026-12-08), over v0.63.3 (ef67ae2). Worktree `ark-topbar` |
+| Previous tag | v0.63.4 (2026-12-08), over v0.63.3 (ef67ae2). Worktree `ark-topbar` |
 | Why | Second review (sonnet): with the sidebar closed or compact (phone) the Notifications button was out of sight and nothing else said work waited |
 | Change | `#reveal-sidebar[data-waiting]` shows the same dot as `data-attention` while a row waits; the list is clamped inside the window. Page JS and CSS only |
 | Tests | Page scenario `waiting` checks the dot with the sidebar closed (fails without the change) and none once cleared. Page suite 67 of 69 (the 2 known), node 45 of 45, WebKit 204 of 206 (1 skipped; `primary controls have distinct targets` fails on v0.63.1 too). Logs `../board/evidence/notify-offline-20261208/ark-0.63.4-*.log` |

@@ -17,6 +17,9 @@ let base;
 
 const RAW = "provider: http: error sending request for url (http://localhost:11434/api/chat)";
 
+const SIGNED_OUT = 'provider: anthropic returned 401: {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}';
+const UNREADABLE = "serde: expected value at line 1 column 1";
+
 const page_html = `<!doctype html><link rel="stylesheet" href="/app.css">
 <style>html, body { height: 100%; margin: 0; } .app { position: relative; height: 100%; display: flex; } #host { flex: 1; min-width: 0; display: flex; } #host > * { flex: 1; min-width: 0; }</style>
 <div class="app" data-view="agents"><div id="host"></div><div class="asks" id="asks"><div class="waiting" style="height:110px">tray</div></div></div>
@@ -34,6 +37,8 @@ window.view.render([
   { key: "a", input: "Set it up", unfinished: ${JSON.stringify(RAW)} },
   { key: "b", input: "Again", unfinished: "The disk is full." },
   { key: "c", input: "Fetch", unfinished: "dns error: the page host is unknown" },
+  { key: "d", input: "Sign", unfinished: ${JSON.stringify(SIGNED_OUT)} },
+  { key: "e", input: "Parse", unfinished: ${JSON.stringify(UNREADABLE)} },
 ]);
 window.ready = true;
 </script>`;
@@ -72,11 +77,19 @@ test("a failed turn that could not reach its model says so in plain words and of
   assert.doesNotMatch(await page.locator(".turn").nth(0).innerText(), /provider|http|11434/);
   await notice.getByRole("button", { name: "Choose model" }).click();
   assert.equal(await page.evaluate(() => window.opened), 1, "one click opens the model menu");
-  // Any other failure keeps the runtime's own words and has no model button.
+  // Words already written for the person stay and has no model button.
   const other = page.locator(".turn").nth(1).locator(".notice.tone-error");
   assert.equal(await other.innerText(), "The disk is full.");
   assert.equal(await other.getByRole("button").count(), 0);
-  assert.equal(await page.locator(".turn").nth(2).locator(".notice.tone-error").innerText(), "dns error: the page host is unknown", "only a model request that got no answer is reworded");
+  assert.equal(await page.locator(".turn").nth(2).locator(".notice.tone-error").innerText(), "dns error: the page host is unknown", "only a failure in the runtime's raw shape is reworded");
+  // A raw failure never reaches the page: a sign-in and an unreadable reply show only the words.
+  const signed = page.locator(".turn").nth(3).locator(".notice.tone-error");
+  assert.equal(await signed.innerText(), "This AI needs you to sign in again.");
+  assert.equal(await signed.getByRole("button").count(), 0);
+  assert.doesNotMatch(await page.locator(".turn").nth(3).innerText(), /provider|401|\{/);
+  const unreadable = page.locator(".turn").nth(4).locator(".notice.tone-error");
+  assert.equal(await unreadable.innerText(), "This AI sent a reply ARK could not read. Try again.");
+  assert.equal(await unreadable.getByRole("button").count(), 0);
   assert.deepEqual(errors, []);
   await context.close();
 });

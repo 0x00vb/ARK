@@ -708,6 +708,7 @@ class SecondaryChat {
     this.composer.dispose();
     imageStash.set(this.session, this.composer.stashImages());
     saveDraft(this.session, this.composer.input.value);
+    this.elements.release();
     this.elements.surface.remove();
   }
 }
@@ -1036,7 +1037,7 @@ async function runCommand(line) {
   }
   const effect = reply.effect;
   if (effect?.type === "clear_view") thread.clear();
-  else if (effect?.type === "exit") transport.call("quit").catch(() => toast("Close the window to leave. The session is saved."));
+  else if (effect?.type === "exit") transport.call("quit").catch(() => toast("Close the window to leave. Your work is saved."));
   else if (effect?.type === "submit") {
     // The host started the turn; show it like any other.
     thread.begin(effect.text).local = true;

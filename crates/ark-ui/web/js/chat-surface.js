@@ -43,5 +43,9 @@ export function createChatSurface({ kind = "secondary", session, capabilities = 
   const plans = primary ? h("div.plans", { id: "plans" }) : null;
   const dock = h("div.dock", placeLine, plans, uploads, queue, slash, form);
   const surface = h(`section.chat-surface.${kind}`, { "data-session": session, "data-active": String(primary) }, scroller, asks, dock);
-  return { surface, scroller, threadEl, asks, uploads, queue, slash, input, attach, mic, dictationStatus, model, send, form, actions, dock };
+  // The tray of questions docks on the composer, whatever its height (a long message, files, queued messages).
+  const dockWatch = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => surface.style.setProperty("--dock-h", `${Math.ceil(dock.getBoundingClientRect().height)}px`)) : null;
+  dockWatch?.observe(dock);
+  const release = () => dockWatch?.disconnect();
+  return { release, surface, scroller, threadEl, asks, uploads, queue, slash, input, attach, mic, dictationStatus, model, send, form, actions, dock };
 }

@@ -378,6 +378,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
       thread.dispose();
       composer.dispose();
       dockWatch.disconnect();
+      elements.release();
       surface.remove();
       reserveDocks();
     },

@@ -858,10 +858,10 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 /* Questions from orchestrated agents and from chats working in the background: they wait
    here, whatever the main column shows. */
 .asks {
-  position: absolute; right: 20px; bottom: 108px; z-index: 20;
+  position: absolute; right: 20px; bottom: calc(var(--dock-h, 90px) + 12px); z-index: 20;
   width: min(380px, calc(100% - 40px));
   display: flex; flex-direction: column; gap: 10px;
-  max-height: calc(100% - 140px); overflow-y: auto;
+  max-height: calc(100% - var(--dock-h, 90px) - 50px); overflow-y: auto;
 }
 .asks:empty { display: none; }
 /* While an agent uses the person's computer. */

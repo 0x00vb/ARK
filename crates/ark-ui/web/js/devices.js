@@ -94,7 +94,7 @@ export function openItems(open) {
   navigator.serviceWorker?.addEventListener("message", (e) => e.data?.kind === "open_item" && open(e.data.id));
 }
 
-function section(el, ark, pairing) {
+function section(el, ark, pairing, fronted) {
   el.classList.add("plugins");
   const why = h("p.plugin-why", { role: "status" });
   const mine = h("div.devices-mine");
@@ -104,7 +104,8 @@ function section(el, ark, pairing) {
   const drawMine = async () => {
     clear(mine);
     const no = blocked();
-    if (no === "hidden") return;
+    // A runtime behind a proxy (it has an entry) cannot register the worker that notifications need.
+    if (no === "hidden" || fronted) return;
     const on = !no && Notification.permission === "granted" && !!(await subscription().catch(() => null));
     const seg = (label, want) =>
       h("button.seg", {
@@ -189,13 +190,16 @@ export async function registerDevices(ark) {
   // The native window notifies itself and has no browser session endpoint.
   if (window.__TAURI__) return;
   let pairing = false;
+  let fronted = false;
   try {
     const r = await fetch("/session", { cache: "no-store" });
-    pairing = r.ok && (await r.json())?.pairing === true;
+    const session = r.ok ? await r.json() : null;
+    pairing = session?.pairing === true;
+    fronted = !!session?.entry;
   } catch {
     // Offline or not JSON: the section still works without offering a pairing code.
     pairing = false;
   }
-  if (blocked() === "hidden" && !pairing) return;
-  ark.setting({ id: "devices", title: "Devices", icon: "phone", builtin: true, render: (el) => section(el, ark, pairing) });
+  if ((blocked() === "hidden" || fronted) && !pairing) return;
+  ark.setting({ id: "devices", title: "Devices", icon: "phone", builtin: true, render: (el) => section(el, ark, pairing, fronted) });
 }

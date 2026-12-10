@@ -48,11 +48,30 @@ window.ask = () => document.getElementById("asks").append(approvalCard(
 window.ready = true;
 </script>`;
 
+const surface_html = `<!doctype html><link rel="stylesheet" href="/app.css">
+<style>html, body { height: 100%; margin: 0; } .app { position: relative; height: 100%; display: flex; flex-direction: column; } .chat-workspace { flex: 1; }</style>
+<div class="app"><div class="chat-workspace"><div class="chat-layout-leaf" id="leaf"></div></div></div>
+<script type="module">
+import { createChatSurface } from "/js/chat-surface.js";
+import { approvalCard } from "/js/conversation.js";
+const api = { call: async () => ({}), toast() {}, on() { return () => {}; }, openFile() {}, popover() {} };
+const s = createChatSurface({ kind: "primary", session: "s" });
+document.getElementById("leaf").append(s.surface);
+s.threadEl.innerHTML = ${JSON.stringify(Array.from({ length: 40 }, (_, n) => `<p>Line ${n + 1} of the answer.</p>`).join(""))};
+s.scroller.scrollTop = s.scroller.scrollHeight;
+window.s = s;
+window.ask = () => s.asks.append(approvalCard(
+  { id: "q1", request: { action: "files.write", agent: "Lucia" }, title: "Lucia wants to:", line: "Save spanish.docx", choices: ${JSON.stringify(CHOICES)} },
+  () => {}, api));
+window.ready = true;
+</script>`;
+
 before(async () => {
   browser = await webkit.launch({ headless: true });
   server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
     if (url.pathname === "/t.html") { res.setHeader("content-type", "text/html"); res.end(page_html); return; }
+    if (url.pathname === "/s.html") { res.setHeader("content-type", "text/html"); res.end(surface_html); return; }
     const file = resolve(root, "." + url.pathname);
     if (!file.startsWith(root + sep)) { res.writeHead(403).end(); return; }
     try {
@@ -65,12 +84,12 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
-async function open(viewport = { width: 900, height: 700 }) {
+async function open(viewport = { width: 900, height: 700 }, path = "/t.html") {
   const context = await browser.newContext({ viewport });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto(`${base}/t.html`);
+  await page.goto(`${base}${path}`);
   await page.waitForFunction(() => window.ready);
   return { context, page, errors };
 }
@@ -117,6 +136,27 @@ test("a message from another agent is drawn on the agents' side with its name an
   assert.equal(await peer.locator(".bubble").innerText(), "Translate the email to Spanish.");
   const [bubble, thread] = await Promise.all([peer.locator(".bubble").boundingBox(), page.locator(".thread").boundingBox()]);
   assert.ok(bubble.x < thread.x + thread.width / 2, "on the left");
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a question docks on the composer, whatever its height, and never covers the last lines (L7)", async () => {
+  const { context, page, errors } = await open({ width: 900, height: 700 }, "/s.html");
+  await page.evaluate(() => window.ask());
+  const boxes = () => page.evaluate(() => {
+    const rect = (el) => el.getBoundingClientRect();
+    const lines = [...document.querySelectorAll(".thread p")];
+    return { last: rect(lines.at(-1)), tray: rect(document.querySelector("#asks")), composer: rect(document.querySelector("form.composer")) };
+  });
+  for (const rows of [1, 6]) {
+    await page.evaluate((rows) => { window.s.input.rows = rows; window.s.input.value = Array(rows).fill("a line").join("\n"); }, rows);
+    await page.waitForTimeout(200);
+    await page.evaluate(() => { window.s.scroller.scrollTop = window.s.scroller.scrollHeight; });
+    const { last, tray, composer } = await boxes();
+    assert.ok(tray.bottom <= composer.top, `${rows} rows: the card ends at ${tray.bottom}, the composer starts at ${composer.top}`);
+    assert.ok(composer.top - tray.bottom < 40, `${rows} rows: the card sits on the composer, not ${composer.top - tray.bottom}px above it`);
+    assert.ok(last.bottom <= tray.top, `${rows} rows: the last line ends at ${last.bottom}, the card starts at ${tray.top}`);
+  }
   assert.deepEqual(errors, []);
   await context.close();
 });

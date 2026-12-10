@@ -92,7 +92,7 @@ function section(el, ark) {
       }
     };
     let shown = settingRow(`Remove ${c.name}?`,
-      c.address ? `Its chats leave this computer's list. This computer stays signed in there until you sign it out under Settings › Devices on ${c.name}.` : "Its chats leave this computer's list.",
+      c.address ? `Its chats leave this computer's list. This computer stays signed in on ${c.name} until you sign it out there.` : "Its chats leave this computer's list.",
       h("button.btn.small", { type: "button", onclick: () => go(false) }, "Remove"),
       h("button.btn.small", { type: "button", onclick: () => go(true) }, "Remove and delete its data there"),
       h("button.btn.ghost.small", { type: "button", onclick: () => drawList() }, "Cancel"));

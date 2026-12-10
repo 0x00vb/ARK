@@ -623,7 +623,7 @@ class TurnView {
 
   notice(text, tone) {
     const plain = tone === "error" ? plainFailure(text) : null;
-    const pick = plain && h("button.link.notice-action", { type: "button", onclick: () => (this.api.openModels ? this.api.openModels() : document.querySelector("#model-chip")?.click()) }, "Choose model");
+    const pick = plain && plain.action === "model" && h("button.link.notice-action", { type: "button", onclick: () => (this.api.openModels ? this.api.openModels() : document.querySelector("#model-chip")?.click()) }, "Choose model");
     this.agent.append(h(`div.notice.tone-${tone || "muted"}`, plain ? plain.text : text, pick ? [" ", pick] : null));
     this.keepWorkingLast();
   }

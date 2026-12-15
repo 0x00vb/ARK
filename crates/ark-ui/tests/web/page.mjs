@@ -23,6 +23,8 @@ async function shape(page) {
       if (cls.contains("steered")) out.push(`steer: ${text}`);
       else if (cls.contains("answer")) out.push(`answer: ${text}`);
       else if (cls.contains("prose")) out.push(`text: ${text}`);
+      // "Worked for 8s": its time differs between a live and a replayed turn.
+      else if (cls.contains("worked")) out.push("worked");
       else if (cls.contains("work")) { if (el.dataset.summary != null) out.push(`work: ${el.querySelector(".work-summary").innerText.trim()}`); }
       else out.push(`${el.className}: ${text}`);
     }
@@ -481,6 +483,7 @@ const scenarios = {
     const live = await shape(page);
     assert.deepEqual(live, [
       "text: Reading the notes now.",
+      "worked",
       "answer: The notes mention a locket.",
     ]);
     // A finished turn shows its answer, not its steps: no line for work that went right.
@@ -785,6 +788,7 @@ const scenarios = {
     const after = await shape(page);
     assert.deepEqual(after, [
       `text: ${NARRATION}`,
+      "worked",
       "answer: The notes mention a locket.",
     ]);
     assert.equal(await page.locator(".turn").count(), 1, "one turn, not a copy");

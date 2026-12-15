@@ -9,7 +9,9 @@
 | Tests | `tests/threads.rs` `one_conversation_queues_its_own_tasks` (failed before: 0 rows), `an_empty_chat_is_unlisted_and_a_stopped_first_turn_keeps_its_chat`; `agent-sidebar.test.mjs` two Search tests (failed before). Dogfood: Desktop debug build patched to this tree on the store copy, `../board/evidence/agent-chats-20261214/search-after.png` |
 | Gates | qa (haiku): pass, should-fixes done |
 | Release gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` at load average 50 to 100 (another project's renders): fmt, protocol, version, macOS 11, clippy pass; tests stopped at `places` `a_move_drops_a_model_the_computer_does_not_offer` (30 of 30 alone). The rest with `--no-fail-fast`: workspace tests pass; node 45 of 45; WebKit 228 of 230 (`agent-sidebar` "⌘N, the tile menu and /new" fails 2 of 4 runs on v0.63.5 too, 38 of 38 alone); page suite: the 2 known plus `closing_a_setup_sheet_while_it_opens_closes_the_late_terminal` (passes alone); notification pass; release build; simulated bench no delta |
-| Next | Desktop pin to v0.63.7. Features planned in `../board/evidence/agent-chats-20261214/FEATURES.md` (Schedules view, chat finding, Projects: owner picks A or B) |
+| Fresh clone | `verify-release.sh v0.63.7`: fmt, protocol, version, macOS 11, clippy pass; tests stopped at `ark-model` `cancellation_and_idle_timeout_release_a_silent_go_stream` (timing under load 100, 3 of 3 alone in the clone). Logs `../board/evidence/agent-chats-20261214/ark-0.63.7-*.log` |
+| Consumers | Desktop 0.30.6 pins this tag (published 2026-12-15) |
+| Next | Features planned in `../board/evidence/agent-chats-20261214/FEATURES.md` (Schedules view, chat finding, Projects: owner picks A or B) |
 
 # Core 0.63.5 patch: readiness review, ARK items (2026-12-10)
 

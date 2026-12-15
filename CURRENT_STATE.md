@@ -1,3 +1,16 @@
+# Core 0.63.7 patch: a running new chat is listed, Search without deleted folders (2026-12-14)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.63.7 (2026-12-14), over v0.63.5 (5ef9d84). v0.63.6 is skipped: branch `prodready` holds an unpushed local tag of that name (1164e34), never to be pushed; that branch takes the next version. Worktree `ark-threads` (branch `agent-threads`) |
+| Found from | The owner on Desktop 0.30.5: started a new chat with an agent while another chat worked, went back, could not reach the new one; Search showed chats of deleted agents. Reproduced with the installed 0.30.5 `--serve` on a copy of their store |
+| Cause | `threads.rs` `agent_threads` dropped a non-default chat with no turn before looking at running tasks. `app.js` unscoped Search listed every folder's ARK chats (hidden folders too, and with no ARK tile) and no agent chats |
+| Change | Worktree `ark-threads`. A chat with a running turn is listed; Search lists shown agents' chats (face, name, Working), skips hidden folders, lists ARK chats only with an ARK tile |
+| Tests | `tests/threads.rs` `one_conversation_queues_its_own_tasks` (failed before: 0 rows), `an_empty_chat_is_unlisted_and_a_stopped_first_turn_keeps_its_chat`; `agent-sidebar.test.mjs` two Search tests (failed before). Dogfood: Desktop debug build patched to this tree on the store copy, `../board/evidence/agent-chats-20261214/search-after.png` |
+| Gates | qa (haiku): pass, should-fixes done |
+| Release gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` at load average 50 to 100 (another project's renders): fmt, protocol, version, macOS 11, clippy pass; tests stopped at `places` `a_move_drops_a_model_the_computer_does_not_offer` (30 of 30 alone). The rest with `--no-fail-fast`: workspace tests pass; node 45 of 45; WebKit 228 of 230 (`agent-sidebar` "⌘N, the tile menu and /new" fails 2 of 4 runs on v0.63.5 too, 38 of 38 alone); page suite: the 2 known plus `closing_a_setup_sheet_while_it_opens_closes_the_late_terminal` (passes alone); notification pass; release build; simulated bench no delta |
+| Next | Desktop pin to v0.63.7. Features planned in `../board/evidence/agent-chats-20261214/FEATURES.md` (Schedules view, chat finding, Projects: owner picks A or B) |
+
 # Core 0.63.5 patch: readiness review, ARK items (2026-12-10)
 
 | Item | State |

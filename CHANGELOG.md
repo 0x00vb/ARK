@@ -1,6 +1,17 @@
 # Changelog
 
-## [Unreleased]
+## [0.63.7] - 2026-12-14
+
+### Fixed
+
+- A new chat with an agent is listed while its first turn runs (`agent_conversations`, the
+  Chats menu, `/history`, Search, the phone). Before, it was missing until that turn was
+  written, so a person who went to another chat could not get back to it. A phone send to it
+  now goes into that running turn, as for any running chat.
+- Search lists every shown agent's chats with the agent's face and name, a running one too,
+  and opens the chat. It no longer lists chats of hidden folders (where deleted agents' folders
+  go), nor ARK's chats in a window without ARK. Agents' chats are searched where an app draws
+  them (`agentConversation` view), four agents at a time.
 
 ## [0.63.5] - 2026-12-10
 

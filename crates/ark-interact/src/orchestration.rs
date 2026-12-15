@@ -119,6 +119,8 @@ pub struct ScheduleView {
     pub says: String,
     /// The IANA zone its times are read in.
     pub tz: Option<String>,
+    /// When, as kept: what a form opens on.
+    pub when: ark_orchestrate::When,
     pub next_ms: Option<u64>,
     /// The next run in words, in the schedule's zone: `Thu 02:00`.
     pub next: Option<String>,
@@ -136,6 +138,77 @@ pub struct ScheduleView {
     pub missed: u32,
     pub skipped: u32,
     pub last_task: Option<String>,
+}
+
+/// The most schedules a folder keeps when a person makes one from a window.
+pub const PERSON_SCHEDULES: usize = 50;
+/// The shortest repeat a person sets from a window, in minutes.
+pub const PERSON_EVERY_MINUTES: u32 = 15;
+
+/// A schedule a person makes or changes from a window: with `schedule`, a change of its words
+/// or time; without, a new one for `agent`. Its runs post into `chat` (one of the agent's
+/// chats; its default chat when empty) as the agent's next message.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct ScheduleSet {
+    pub schedule: String,
+    pub agent: String,
+    pub objective: Option<String>,
+    pub when: Option<ark_orchestrate::When>,
+    pub chat: String,
+}
+
+/// Make or change the schedule `set` names. A window's time is a time of day (on days or a
+/// date) or a repeat of at least [`PERSON_EVERY_MINUTES`]; never a cron line. A folder keeps
+/// at most [`PERSON_SCHEDULES`].
+pub fn set_schedule(
+    o: &ark_orchestrate::Orchestrator,
+    set: ScheduleSet,
+) -> anyhow::Result<ScheduleView> {
+    if let Some(w) = &set.when {
+        anyhow::ensure!(w.cron.is_none(), "pick a time, a repeat or a date");
+        if let Some(m) = w.every_minutes {
+            anyhow::ensure!(
+                m >= PERSON_EVERY_MINUTES,
+                "repeat at most every {PERSON_EVERY_MINUTES} minutes"
+            );
+        }
+    }
+    let objective = set.objective.as_deref().map(str::trim);
+    if !set.schedule.is_empty() {
+        let change = ark_orchestrate::ScheduleChange {
+            objective: objective.map(str::to_string),
+            when: set.when,
+            ..Default::default()
+        };
+        let rec = o.change_schedule(&set.schedule, change)?;
+        return Ok(schedule_view(o, &rec));
+    }
+    let when = set
+        .when
+        .ok_or_else(|| anyhow::anyhow!("say when it runs"))?;
+    let objective = objective
+        .filter(|o| !o.is_empty())
+        .ok_or_else(|| anyhow::anyhow!("say what it does"))?;
+    let chat = if set.chat.is_empty() {
+        o.default_thread(&set.agent)?
+    } else {
+        o.threads(&set.agent)?
+            .into_iter()
+            .find(|t| t.id == set.chat)
+            .map(|t| t.id)
+            .ok_or_else(|| anyhow::anyhow!("that chat is not one of {}'s", set.agent))?
+    };
+    let mut task = ark_orchestrate::TaskSpec::new(objective).report_to(chat);
+    task.reply = true;
+    let rec = o.schedule_within(
+        &set.agent,
+        task,
+        when,
+        ark_orchestrate::ScheduleChange::default(),
+        PERSON_SCHEDULES,
+    )?;
+    Ok(schedule_view(o, &rec))
 }
 
 /// One run of a schedule, newest first in [`schedule_runs`].
@@ -379,6 +452,7 @@ pub fn schedule_view(
         context: s.task.context.clone(),
         says: s.says.clone(),
         tz: s.when.tz.clone(),
+        when: s.when.clone(),
         next_ms: s.next_ms,
         next: s.next_label(),
         paused: s.paused,

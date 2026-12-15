@@ -195,3 +195,4 @@ Local integration decisions:
 - [0148-a-work-root-for-hosted-runtimes-and-no-credentials-in-children](0148-a-work-root-for-hosted-runtimes-and-no-credentials-in-children.md)
 - [0149-a-runtime-uses-a-model-a-joined-computer-lends](0149-a-runtime-uses-a-model-a-joined-computer-lends.md)
 - [0150-one-chat-per-window](0150-one-chat-per-window.md)
+- [0151-the-person-makes-and-changes-schedules-from-the-window](0151-the-person-makes-and-changes-schedules-from-the-window.md)

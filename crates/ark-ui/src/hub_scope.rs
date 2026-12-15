@@ -397,6 +397,7 @@ mod tests {
             "push_add",
             "agent_move",
             "agent_end",
+            "folder_schedule",
             "",
         ] {
             assert!(allowed(call, &json!({})).is_err(), "{call}");

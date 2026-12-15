@@ -33,8 +33,9 @@ export function agentRows(count, { projects = ["a", "b", "c", "d", "e", "f"], tw
   return rows;
 }
 
-async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {} } = {}) {
+async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {}, scheds = null, scope = null } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: coarse, reducedMotion });
+  if (scope) await context.addInitScript((scope) => localStorage.setItem("ark-project:fixture", JSON.stringify(scope)), scope);
   if (pins || hidden) await context.addInitScript(([pins, hidden]) => {
     if (pins) localStorage.setItem("ark-pins:fixture", JSON.stringify(pins));
     if (hidden) localStorage.setItem("ark-hidden-projects", JSON.stringify(hidden));
@@ -58,7 +59,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     { id: "chat-b", title: "Garden plan", turns: 3, updated_at: iso(HOUR), project: "b", project_name: "Writing" },
   ];
   let releaseAgents = null;
-  const control = { holdConversations: null, failConversations: false, agentsCalls: 0, failAgents, holdAgents: holdAgents ? new Promise((done) => { releaseAgents = done; }) : null };
+  const control = { holdConversations: null, failConversations: false, agentsCalls: 0, scheduleCalls: [], made: 0, holdSave: null, refuseSave: null, failAgents, holdAgents: holdAgents ? new Promise((done) => { releaseAgents = done; }) : null };
   control.release = () => { control.holdAgents = null; releaseAgents?.(); };
   const switchTo = (project, session) => {
     const p = projects.find((entry) => entry.id === project);
@@ -80,6 +81,35 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     }
     if (key === "project:agent_conversation_start") return { conversation: `new-${input.agent}` };
     if (key === "project:board") return board;
+    // The real host refuses a chat resource with no chat: the Schedules view never takes this path.
+    if (scheds && (key.startsWith("project:schedule") || key === "project:unschedule") && !ref.location.session) throw Error("missing field `session`");
+    if (scheds && key.startsWith("project:schedule") || scheds && key === "project:unschedule") {
+      const folder = ref.location.project;
+      if (ref.location.missing) throw Error(`there is no project \`${folder}\` here`);
+      if (control.silent === folder) throw Error("That computer is not answering");
+      const mine = scheds[folder] ||= [];
+      control.scheduleCalls.push({ folder, kind: operation.kind, input });
+      if (control.holdSave && operation.kind === "schedule_set") await control.holdSave;
+      if (operation.kind === "schedules") return structuredClone(mine);
+      const found = mine.find((row) => row.id === input.schedule);
+      if (operation.kind === "schedule_set") {
+        if (control.refuseSave) throw Error(control.refuseSave);
+        if (control.loseSave && !found) {
+          mine.push({ id: `s-${++control.made}`, agent: input.agent, objective: input.objective, says: "every day at 09:00", when: input.when, next_ms: now + HOUR, next: "Mon 09:00", paused: false, state: "scheduled", status: "next Mon 09:00", chat: `default-${input.agent}` });
+          throw Error("Load failed");
+        }
+        if (found) { if (input.objective) found.objective = input.objective; if (input.when) found.when = input.when; return structuredClone(found); }
+        const made = { id: `s-${++control.made}`, agent: input.agent, objective: input.objective, says: "every weekday at 09:00", when: input.when, next_ms: now + HOUR, next: "Mon 09:00", paused: false, state: "scheduled", status: "next Mon 09:00", chat: `default-${input.agent}` };
+        mine.push(made);
+        return structuredClone(made);
+      }
+      if (!found) throw Error(`no schedule \`${input.schedule}\``);
+      if (operation.kind === "schedule_pause") { found.paused = true; found.state = "paused"; found.status = "paused"; }
+      if (operation.kind === "schedule_resume") { found.paused = false; found.state = "scheduled"; found.status = "next Mon 09:00"; }
+      if (operation.kind === "schedule_run") { found.state = "running"; found.status = "running now"; return { task: "t-1" }; }
+      if (operation.kind === "unschedule") mine.splice(mine.indexOf(found), 1);
+      return structuredClone(found);
+    }
     const results = { "project:grants": [], "project:skills": [], "project:schedules": [], "process:processes": [], "project:focus": null };
     if (Object.hasOwn(results, key)) return results[key];
     throw Error(`Unknown fixture resource ${key}`);
@@ -88,6 +118,13 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     hello: () => ({ summary: structuredClone(summary), ui: {}, commands: [], seq: 0, working: [], approvals: [], runtime: "fixture" }),
     summary: () => structuredClone(summary),
     projects: () => structuredClone(projects),
+    add_project: (params) => {
+      const made = { id: "n", name: params.path.split("/").pop(), workspace: params.path, current: true };
+      for (const project of projects) project.current = false;
+      projects.push(made);
+      control.added = params;
+      return null;
+    },
     sessions: (params) => params.general ? structuredClone(generalChats) : structuredClone(generalChats.filter((chat) => chat.project === (params.project || summary.project.id))),
     agents: async (params) => {
       assert.deepEqual(params, { all: true });
@@ -104,6 +141,11 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     context: () => ({ total: 0, budget: 64000 }),
     dictation_status: () => ({ status: "unavailable" }),
     resource,
+    // The Schedules view's window call: the same stand-in as a folder's schedule operations.
+    folder_schedule: ({ project, op, input }) => resource({
+      ref: { kind: "project", location: { runtime: "fixture", project, session: "folder-call", missing: !scheds?.[project] && !agents.some((a) => a.project === project) } },
+      operation: { kind: { list: "schedules", set: "schedule_set", pause: "schedule_pause", resume: "schedule_resume", run: "schedule_run", delete: "unschedule" }[op], input },
+    }),
     open_project: (params) => { switchTo(params.id, generalChats.find((chat) => chat.project === params.id)?.id || `empty-${params.id}`); return null; },
     open_session: async (params) => {
       // A chat held for another computer (ADR 0114, 0139): its summary names that runtime. One
@@ -985,4 +1027,296 @@ test("an agent on a computer that does not answer shows at once, and a later cli
 }, {
   agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: false, session: "held-1" }],
   held: { "held-1": { runtime: "laptop", project: "remote-p", away: true, slow: 1500 } },
+}));
+
+// Schedules (one list of every schedule, ../board/evidence/agent-suite-20261215).
+const sched = (id, agent, objective, extra = {}) => ({ id, agent, objective, says: "every day at 09:00", when: { at: "09:00", days: [], tz: "UTC" }, next_ms: now + HOUR, next: "Mon 09:00", paused: false, state: "scheduled", status: "next Mon 09:00", chat: `default-${agent}`, ...extra });
+const twoFolders = () => ({
+  a: [sched("s-1", "Mia", "Sum up the week", { next_ms: now + 5 * HOUR, status: "next Fri 09:00" }), sched("s-2", "Mia", "Weekly invoices", { paused: true, state: "paused", status: "paused", next_ms: null })],
+  b: [sched("s-3", "Writer", "Check the site is up", { says: "every 30 minutes", when: { every_minutes: 30 }, next_ms: now + HOUR / 2, status: "next 14:30" }), sched("s-4", "Writer", "Draft the newsletter", { state: "running", status: "running now" })],
+});
+const openSchedules = async (page) => {
+  if (await page.evaluate(() => document.querySelector(".app")?.dataset.compact === "true")) await page.locator("#reveal-sidebar").click();
+  await page.locator('#sidebar-views [data-view="schedules"]').click();
+  await page.locator(".schedules .sched-head").waitFor();
+};
+const rowTexts = (page) => page.locator(".sched-row .sched-what").allTextContents();
+
+test("Schedules lists every folder's schedules, running first, then soonest, paused last, in plain words", () => fixture(async (page) => {
+  await openSchedules(page);
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 4);
+  assert.deepEqual(await rowTexts(page), ["Draft the newsletter", "Check the site is up", "Sum up the week", "Weekly invoices"]);
+  assert.match(await page.locator(".sched-row").nth(1).locator(".sched-when").textContent(), /every 30 minutes · next 14:30/);
+  assert.equal(await page.locator(".sched-row.dim .sched-what").textContent(), "Weekly invoices");
+  const text = await page.locator(".schedules").innerText();
+  assert.doesNotMatch(text, /\b(tool|session|MCP|cron|harness|worker)\b/i);
+  await shot(page, "schedules-list-light");
+}, { scheds: twoFolders() }));
+
+test("a row opens in place: change the words, pause, run now; Esc closes and keeps focus", () => fixture(async (page, { control }) => {
+  await openSchedules(page);
+  await page.locator(".sched-row", { hasText: "Sum up the week" }).click();
+  const words = page.locator(".sched-form textarea");
+  await page.waitForFunction(() => document.activeElement?.matches(".sched-form textarea"), null, { timeout: 1000 });
+  assert.equal(await page.locator(".sched-form .seg[aria-pressed=true]").textContent(), "Every day");
+  await shot(page, "schedules-open-light");
+  await words.fill("Sum up the month");
+  await page.keyboard.press("Meta+Enter");
+  await page.locator(".sched-row", { hasText: "Sum up the month" }).waitFor();
+  const set = control.scheduleCalls.find((c) => c.kind === "schedule_set");
+  assert.deepEqual(set, { folder: "a", kind: "schedule_set", input: { schedule: "s-1", objective: "Sum up the month" } }, "words alone keep the kept time and its zone");
+  // A new time is written in the schedule's own zone, not this browser's.
+  await page.locator(".sched-row", { hasText: "Sum up the month" }).click();
+  await page.locator(".sched-form input[type=time]").fill("10:30");
+  await page.keyboard.press("Meta+Enter");
+  await page.locator(".sched-form").waitFor({ state: "detached" });
+  const retimed = control.scheduleCalls.filter((c) => c.kind === "schedule_set").at(-1);
+  assert.deepEqual(retimed.input.when, { at: "10:30", days: [], tz: "UTC" });
+  await page.locator(".sched-row", { hasText: "Sum up the month" }).click();
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll(".sched-row.dim .sched-what")].some((el) => el.textContent === "Sum up the month"));
+  await page.locator(".sched-row", { hasText: "Check the site" }).click();
+  await page.getByRole("button", { name: "Run now" }).click();
+  await page.waitForFunction(() => [...document.querySelectorAll(".sched-row")].some((el) => /Check the site.*running now/s.test(el.textContent)));
+  await page.locator(".sched-row", { hasText: "Draft the newsletter" }).click();
+  await page.waitForFunction(() => document.activeElement?.matches(".sched-form textarea"));
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator(".sched-form").count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent?.includes("Draft the newsletter")), true);
+}, { scheds: twoFolders() }));
+
+test("New: pick an agent, say what, Every on weekdays; Save once even when pressed twice; a refusal stays under Save", () => fixture(async (page, { control }) => {
+  await openSchedules(page);
+  await page.locator(".sched-head").getByRole("button", { name: "New" }).click();
+  const save = page.locator(".sched-form").getByRole("button", { name: "Save" });
+  assert.equal(await save.isDisabled(), true, "no agent and no words yet");
+  await page.locator(".sched-agent", { hasText: "Writer" }).click();
+  await page.locator(".sched-form textarea").fill("Post the weekly update");
+  for (const day of ["sat", "sun"]) await page.locator(`.sched-day[title=${day}]`).click();
+  await shot(page, "schedules-new-light");
+  control.refuseSave = "this folder keeps at most 50 schedules; delete one first";
+  await save.click();
+  await page.locator(".sched-why", { hasText: "at most 50" }).waitFor();
+  assert.equal(await page.locator(".sched-form textarea").inputValue(), "Post the weekly update");
+  control.refuseSave = null;
+  let release; control.holdSave = new Promise((done) => { release = done; });
+  await save.click();
+  assert.equal(await save.isDisabled(), true, "held while it saves");
+  await save.click({ force: true });
+  release();
+  await page.locator(".sched-row", { hasText: "Post the weekly update" }).waitFor();
+  const made = control.scheduleCalls.filter((c) => c.kind === "schedule_set" && !c.input.schedule);
+  assert.equal(made.length, 2, "the refused one and one more");
+  assert.deepEqual(made[1].input.when.days, ["mon", "tue", "wed", "thu", "fri"]);
+  assert.equal(made[1].folder, "b");
+  assert.equal(made[1].input.agent, "Writer");
+}, { scheds: {} }));
+
+test("Delete hides the row with Undo; Undo brings it back; after the toast it is gone; a reload inside it still deletes", () => fixture(async (page, { control }) => {
+  await openSchedules(page);
+  await page.locator(".sched-row", { hasText: "Sum up the week" }).click();
+  await page.locator(".sched-form").getByRole("button", { name: "Delete" }).click();
+  await page.waitForFunction(() => ![...document.querySelectorAll(".sched-row")].some((el) => el.textContent.includes("Sum up the week")));
+  await page.locator("#toast button", { hasText: "Undo" }).click();
+  await page.locator(".sched-row", { hasText: "Sum up the week" }).waitFor();
+  assert.deepEqual(control.scheduleCalls.filter((c) => c.input.schedule === "s-1").map((c) => c.kind), ["schedule_pause", "schedule_resume"]);
+  await page.locator(".sched-row", { hasText: "Sum up the week" }).focus();
+  await page.keyboard.press("Delete");
+  await page.waitForTimeout(6400);
+  assert.equal(control.scheduleCalls.filter((c) => c.input.schedule === "s-1").at(-1).kind, "unschedule");
+  // A window that closed inside the Undo time left its delete listed: the next window sends it.
+  await page.evaluate(() => localStorage.setItem("ark.schedules.deleting", JSON.stringify([{ runtime: "fixture", project: "b", id: "s-3" }])));
+  const next = await page.context().newPage();
+  await next.goto(page.url());
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline && !control.scheduleCalls.some((c) => c.kind === "unschedule" && c.input.schedule === "s-3")) await page.waitForTimeout(100);
+  assert.ok(control.scheduleCalls.some((c) => c.kind === "unschedule" && c.input.schedule === "s-3"), "the delete reached the host");
+  await next.waitForFunction(() => localStorage.getItem("ark.schedules.deleting") === "[]");
+  await next.close();
+}, { scheds: twoFolders() }));
+
+test("a picked project shows only its schedules; All shows every one again", () => fixture(async (page) => {
+  await openSchedules(page);
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 4);
+  const pick = async (name) => {
+    await page.locator("#agents-scope").click();
+    await page.locator(".context-menu").getByRole("menuitem", { name }).click();
+  };
+  await pick("Folder B");
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 2);
+  assert.deepEqual(await rowTexts(page), ["Draft the newsletter", "Check the site is up"]);
+  await pick("All");
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 4);
+  await pick("Folder A");
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 2);
+  assert.deepEqual(await rowTexts(page), ["Sum up the week", "Weekly invoices"]);
+  const box = await page.locator("#agents-scope").boundingBox();
+  assert.ok(box.width < 140, `the project line fits its name (${box.width} px)`);
+}, { scheds: twoFolders() }));
+
+test("a folder that does not answer is said with Try again, never shown as no schedules", () => fixture(async (page, { control }) => {
+  control.silent = "b";
+  await openSchedules(page);
+  const down = page.locator(".sched-down");
+  await down.waitFor();
+  assert.equal(await down.textContent(), "Folder B did not answer.Try again");
+  assert.deepEqual(await rowTexts(page), ["Sum up the week", "Weekly invoices"]);
+  control.silent = null;
+  await down.getByRole("button", { name: "Try again" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 4);
+  assert.equal(await page.locator(".sched-down").count(), 0);
+}, { scheds: twoFolders() }));
+
+test("a delete left for a folder that is gone is dropped, not sent forever", () => fixture(async (page, { control }) => {
+  await page.evaluate(() => localStorage.setItem("ark.schedules.deleting", JSON.stringify([{ runtime: "fixture", project: "gone", id: "s-9" }])));
+  await openSchedules(page);
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 4);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("ark.schedules.deleting") || "[]").length === 0);
+  assert.equal(control.scheduleCalls.some((c) => c.folder === "gone"), false);
+}, { scheds: twoFolders() }));
+
+test("Schedules has no button without an app that draws agents' chats, and says No schedules when empty", async () => {
+  await fixture(async (page) => {
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('#sidebar-views [data-view="schedules"]').count(), 0);
+  }, { agentView: false, scheds: {} });
+  await fixture(async (page) => {
+    await openSchedules(page);
+    await page.locator(".sched-none", { hasText: "No schedules" }).waitFor();
+    await shot(page, "schedules-empty-light");
+  }, { scheds: {} });
+});
+
+test("Schedules in dark and in a narrow window", () => fixture(async (page) => {
+  await openSchedules(page);
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 4);
+  const box = await page.locator(".sched-row").first().boundingBox();
+  assert.ok(box.width <= 520, `rows fit the window: ${box.width}`);
+  await shot(page, "schedules-dark-narrow");
+}, { scheds: twoFolders(), theme: "dark", width: 560 }));
+
+test("a working agent's tile opens the chat that waits or works, and its Chats menu lists those first", () => fixture(async (page) => {
+  await agent(page, "a", "Mia").click();
+  await page.waitForFunction(() => window.opened.at(-1)?.name === "Mia");
+  assert.equal((await page.evaluate(() => window.opened.at(-1))).conversation, "ask-1", "the chat that waits for the person opens, not the newest");
+  await page.locator(".identity-chats-btn").click();
+  const menu = page.locator(".recent-menu");
+  await menu.locator(".recent-row").first().waitFor();
+  assert.deepEqual((await menu.locator(".recent-title").allTextContents()).slice(0, 5), ["Needs an answer", "Long job", "Older job", "Newest idle", "Mia"]);
+}, {
+  agents: agentRows(4, { working: ["Mia"] }),
+  conversations: { "a:Mia": [
+    { id: "idle-1", title: "Newest idle", updated_at: iso(HOUR / 4), turns: 2, running: null, asking: false, default: false },
+    { id: "busy-1", title: "Long job", updated_at: iso(3 * HOUR), turns: 1, running: "t-9", asking: false, default: false },
+    { id: "busy-2", title: "Older job", updated_at: iso(4 * HOUR), turns: 1, running: "t-7", asking: false, default: false },
+    { id: "ask-1", title: "Needs an answer", updated_at: iso(5 * HOUR), turns: 1, running: "t-8", asking: true, default: false },
+    { id: "default-Mia", title: "Mia", updated_at: iso(9 * HOUR), turns: 3, running: null, asking: false, default: true },
+  ] },
+}));
+
+// Projects: a project is a top folder with several agents (owner's option A), optional.
+const listed = (page) => page.locator("#agents .agent-item:not(.placeholder):not([data-leaving])").evaluateAll((items) => items.map((item) => item.dataset.key));
+
+test("one folder of agents: no project line; the list is as before", () => fixture(async (page) => {
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator("#agents-scope").isHidden(), true);
+}, { agents: agentRows(3, { projects: ["a"], twin: false }) }));
+
+test("two folders: a project line picks All or one project; the list follows, + makes the agent there, and the pick is kept", () => fixture(async (page) => {
+  await page.evaluate(() => { window.ark.newAgent({ open: ({ location }) => { window.newAgentAt = location; } }); });
+  const line = page.locator("#agents-scope");
+  await line.waitFor();
+  assert.equal(await line.textContent(), "All");
+  await shot(page, "projects-all-light");
+  await line.click();
+  const menu = page.locator(".context-menu");
+  assert.deepEqual(await menu.locator(".menu-item > span:not(.ico)").allTextContents(), ["All", "Folder A", "Folder B", "Folder C", "Folder D", "New project"]);
+  assert.deepEqual(await menu.locator('.menu-item[aria-current="true"]').allTextContents(), ["All"], "the shown one is checked");
+  await menu.getByRole("menuitem", { name: "Folder B" }).click();
+  await page.waitForFunction(() => document.querySelector("#agents-scope").textContent === "Folder B");
+  await page.waitForFunction(() => document.querySelectorAll("#agents .agent-item:not(.placeholder)").length === 3);
+  assert.deepEqual((await listed(page)).sort(), ["ark", "b/Mia", "b/Writer"]);
+  await shot(page, "projects-picked-light");
+  await page.locator("#new-agent").click();
+  await page.waitForFunction(() => window.newAgentAt);
+  assert.deepEqual(await page.evaluate(() => window.newAgentAt), { runtime: "fixture", project: "b" });
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("ark-project:fixture"))), { id: "b", name: "Folder B" }, "the pick is kept");
+  await page.locator("#agents-scope").click();
+  await page.locator(".context-menu").getByRole("menuitem", { name: "All" }).click();
+  await page.waitForFunction(() => document.querySelectorAll("#agents .agent-item:not(.placeholder)").length === 6);
+}));
+
+test("a picked project that was hidden falls back to All", () => fixture(async (page) => {
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator("#agents-scope").textContent(), "All");
+}, { agents: agentRows(4), hidden: [{ id: "c", name: "Garden" }], scope: { id: "c", name: "Garden" } }));
+
+test("a Save whose answer is lost after the schedule was made shows that one, and sends nothing again", () => fixture(async (page, { control }) => {
+  await openSchedules(page);
+  await page.locator(".sched-head").getByRole("button", { name: "New" }).click();
+  await page.locator(".sched-agent", { hasText: "Writer" }).click();
+  await page.locator(".sched-form textarea").fill("Back up the notes");
+  control.loseSave = true;
+  await page.locator(".sched-form").getByRole("button", { name: "Save" }).click();
+  await page.locator(".sched-form").waitFor({ state: "detached" });
+  assert.equal(await page.locator(".sched-row", { hasText: "Back up the notes" }).count(), 1);
+  assert.equal(control.scheduleCalls.filter((c) => c.kind === "schedule_set").length, 1);
+  await page.waitForFunction(() => document.activeElement?.closest(".sched-row")?.textContent.includes("Back up the notes"));
+  // Another failure the host answered: a plain line under Save, the words kept, Save again.
+  control.loseSave = false;
+  control.refuseSave = "store: disk I/O error {code: 5}";
+  await page.locator(".sched-head").getByRole("button", { name: "New" }).click();
+  await page.locator(".sched-agent", { hasText: "Writer" }).click();
+  await page.locator(".sched-form textarea").fill("Water the plants");
+  await page.locator(".sched-form").getByRole("button", { name: "Save" }).click();
+  await page.locator(".sched-why", { hasText: "Not saved. Try again." }).waitFor();
+  assert.equal(await page.locator(".sched-form").getByRole("button", { name: "Save" }).isDisabled(), false);
+  assert.equal(await page.locator(".sched-form textarea").inputValue(), "Water the plants");
+}, { scheds: {} }));
+
+test("keyboard only: open a row, change it, pause, run now, delete and undo; focus stays on the row", () => fixture(async (page, { control }) => {
+  await openSchedules(page);
+  const focusedRow = () => page.evaluate(() => document.activeElement?.closest(".sched-row")?.dataset.id || null);
+  await page.locator(".sched-row").first().focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  const id = await focusedRow();
+  assert.equal(id, "s-1");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement?.matches(".sched-form textarea"));
+  await page.keyboard.press("Meta+A");
+  await page.keyboard.type("Sum up the month");
+  await page.keyboard.press("Meta+Enter");
+  await page.waitForFunction(() => document.activeElement?.closest(".sched-row")?.dataset.id === "s-1");
+  assert.match(await page.locator('.sched-row[data-id="s-1"]').textContent(), /Sum up the month/);
+  for (const name of ["Pause", "Run now"]) {
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.matches(".sched-form textarea"));
+    const button = page.locator(".sched-form").getByRole("button", { name, exact: true });
+    await button.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.closest(".sched-row")?.dataset.id === "s-1");
+  }
+  assert.deepEqual(control.scheduleCalls.filter((c) => c.input.schedule === "s-1").map((c) => c.kind), ["schedule_set", "schedule_pause", "schedule_run"]);
+  await page.keyboard.press("Delete");
+  await page.waitForFunction(() => !document.querySelector('.sched-row[data-id="s-1"]'));
+  assert.ok(await page.evaluate(() => !!document.activeElement?.closest(".sched-row")), "focus moves to the next row");
+  await page.keyboard.press("Meta+z");
+  await page.waitForFunction(() => document.activeElement?.closest(".sched-row")?.dataset.id === "s-1");
+}, { scheds: twoFolders() }));
+
+test("New project: a folder becomes the picked project, + opens there, and the pick is kept with its name", () => fixture(async (page, { control }) => {
+  await page.evaluate(() => { window.ark.newAgent({ open: ({ location }) => { window.newAgentAt = location; } }); });
+  await page.locator("#agents-scope").click();
+  await page.locator(".context-menu").getByRole("menuitem", { name: "New project" }).click();
+  const input = page.locator(".menu-input");
+  await input.fill("/work/launch");
+  await input.press("Enter");
+  await page.waitForFunction(() => window.newAgentAt);
+  assert.deepEqual(control.added, { path: "/work/launch" });
+  assert.deepEqual(await page.evaluate(() => window.newAgentAt), { runtime: "fixture", project: "n" });
+  await page.waitForFunction(() => document.querySelector("#agents-scope").textContent === "launch");
+  await page.waitForFunction(() => document.querySelectorAll("#agents .agent-item:not(.placeholder):not([data-leaving])").length === 1);
+  assert.deepEqual(await listed(page), ["ark"], "no agent there yet");
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("ark-project:fixture"))), { id: "n", name: "launch" });
 }));

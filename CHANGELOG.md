@@ -1,5 +1,34 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Schedules: a button in the sidebar foot (apps with agents) opens one list of every schedule
+  of the folders this computer shows, running first, then the soonest, paused last. A row opens
+  in place to change its words and time, pause or resume, run now, open its chat or delete it
+  (with Undo for 6 s). New makes one for an agent: every day at a time on chosen days, every
+  15 minutes to 12 hours, or once on a date. Its runs post into the agent's chat. With a
+  project picked in the sidebar it lists that project's schedules.
+- Window call `folder_schedule {project, op, input}` on a top folder of this computer, whichever
+  chat is shown: `list`, `set` (`ark_interact::orchestration::set_schedule`), `pause`,
+  `resume`, `run`, `delete`. `set` makes or changes a schedule: a repeat is at least every 15
+  minutes, no cron line, at most 50 schedules in a folder, and the chat must be the agent's.
+  A change of words alone keeps the kept time and its zone. `ScheduleView.when` carries the
+  kept time. The hub and joined computers are refused. ADR 0151.
+- `Orchestrator::schedule_within(agent, task, when, opts, cap)`: refuses a new schedule when
+  the project keeps `cap`, counted under the insert's lock.
+- `Orchestrator::default_thread(agent)`: the agent's default conversation, made now when it
+  has none, so a schedule made for a new agent reports into the chat its runs open.
+- Projects in the sidebar: with agents in two or more folders, one line above the list picks
+  All or one project (kept per computer). The list shows that project's agents, + makes the
+  new agent there, and New project turns a folder into a project and opens New agent in it.
+
+### Changed
+
+- An agent's chats, and ARK's, list those waiting for the person first, then those working,
+  each newest first. A tile opens the first, so a working agent opens the chat that works.
+
 ## [0.63.8] - 2026-12-15
 
 ### Fixed

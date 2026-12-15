@@ -119,6 +119,7 @@ mod tests {
             ("tokens", "computer_remove"),
             ("agent create or delete", "agent_move"),
             ("agent create or delete", "agent_end"),
+            ("schedules", "folder_schedule"),
             ("files", "copy_put"),
             ("Terminal", "project_resource_open"),
             ("Terminal", "resource"),

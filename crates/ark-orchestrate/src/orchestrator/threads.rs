@@ -173,6 +173,32 @@ impl Orchestrator {
         Ok(session.id().to_string())
     }
 
+    /// The agent's default conversation, made now when it has none yet (it is made by its
+    /// first run otherwise), so work can report to it before the agent ever ran.
+    pub fn default_thread(&self, agent: &str) -> Result<String, OrchError> {
+        let record = self
+            .agent(agent)
+            .ok_or_else(|| OrchError::UnknownAgent(agent.into()))?;
+        if record.state == AgentState::Terminated {
+            return Err(OrchError::Terminated(agent.into()));
+        }
+        refuse_program(&record)?;
+        if let Some(id) = record.session {
+            return Ok(id);
+        }
+        let made = Session::start(&self.inner.engine, &ProjectId(record.scope))?
+            .id()
+            .to_string();
+        let kept = self
+            .inner
+            .update_agent(agent, |a| {
+                a.session.get_or_insert(made);
+            })
+            .and_then(|a| a.session)
+            .ok_or_else(|| OrchError::UnknownAgent(agent.into()))?;
+        Ok(kept)
+    }
+
     /// The conversations of `agent` with turns or a running turn, and its default one, newest
     /// first.
     pub fn threads(&self, agent: &str) -> Result<Vec<AgentThread>, OrchError> {

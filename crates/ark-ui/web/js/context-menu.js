@@ -56,7 +56,7 @@ export function contextMenu(event, anchor, actions, { handled = false } = {}) {
     for (const action of ordered) {
       if (action.danger && action === ordered.find(a => a.danger) && ordered.length > 1) menu.append(h("div.menu-sep", { role: "separator" }));
       const control = h(action.danger ? "button.menu-item.danger" : "button.menu-item", { type: "button", role: "menuitem", disabled: action.disabled,
-        ...(action.items ? {"aria-haspopup": "menu"} : {}), onclick: () => {
+        ...(action.items ? {"aria-haspopup": "menu"} : {}), ...(action.current === undefined ? {} : { "aria-current": String(action.current) }), onclick: () => {
           if (action.disabled) return;
           if (action.items) { stack.push(actions); render(typeof action.items === "function" ? action.items() : action.items); return; }
           close(true); action.run();

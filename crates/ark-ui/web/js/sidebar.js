@@ -48,6 +48,19 @@ function saveHiddenProjects(hidden) {
 }
 
 /// Pinned agents of one runtime, in the order they were pinned: `[project, name]` pairs.
+/// The project the sidebar shows, per runtime: `{ id, name }` of a top folder; none: all.
+/// The name is kept so a project with no agent yet still reads as itself.
+const SCOPE = "ark-project:";
+function readScope(runtime) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SCOPE + runtime) || "null");
+    return saved && typeof saved.id === "string" ? saved : null;
+  } catch { return null; }
+}
+function saveScope(runtime, project) {
+  try { if (project) localStorage.setItem(SCOPE + runtime, JSON.stringify(project)); else localStorage.removeItem(SCOPE + runtime); } catch {}
+}
+
 export function readPins(runtime) {
   if (!runtime) return [];
   try {
@@ -84,6 +97,7 @@ export class Sidebar {
     this.settings = $("#open-settings");
     this.views = $("#sidebar-views");
     this.newButton = $("#new-agent");
+    this.scopeButton = $("#agents-scope");
     this.agents = null;
     this.failed = false;
     this.order = null;
@@ -102,6 +116,7 @@ export class Sidebar {
     this.agentView = false;
     this.typed = { text: "", at: 0 };
     this.newButton.addEventListener("click", () => registry.newAgent ? nav.newAgent() : nav.newChat());
+    this.scopeButton.addEventListener("click", () => this.scopeMenu());
     this.settings.addEventListener("click", () => api.openSettings());
     this.list.addEventListener("keydown", (event) => this.keys(event));
     this.list.addEventListener("focusin", (event) => this.rove(event.target.closest(".agent-btn")));
@@ -218,10 +233,73 @@ export class Sidebar {
     this.nav.settled?.(this.arrange(this.entries()));
   }
 
+  /// The top folders whose agents show, by name.
+  projects() {
+    const byId = new Map();
+    for (const agent of this.agents || []) {
+      if (this.hidden.has(agent.project) || agent.place) continue;
+      const seen = byId.get(agent.project) || { id: agent.project, name: agent.project_name || "Untitled", count: 0 };
+      seen.count++;
+      byId.set(agent.project, seen);
+    }
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /// The project the list shows, when one is picked and not hidden.
+  scope() {
+    const picked = readScope(this.nav.runtime());
+    return picked && !this.hidden.has(picked.id) ? picked.id : null;
+  }
+
+  /// Where a new agent goes: the picked project, else the window's own place.
+  scopeLocation() {
+    const project = this.scope();
+    return project ? { runtime: this.nav.runtime(), project } : null;
+  }
+
+  pick(project) {
+    saveScope(this.nav.runtime(), project && { id: project.id, name: project.name });
+    this.order = null;
+    this.draw();
+    document.dispatchEvent(new CustomEvent("ark:scope"));
+  }
+
+  scopeMenu() {
+    const current = this.scope();
+    const at = { type: "keydown", target: this.scopeButton, defaultPrevented: false, preventDefault() {}, stopPropagation() {} };
+    const items = [{ label: "All", id: null }, ...this.projects().map((p) => ({ label: p.name, id: p.id, project: p }))];
+    contextMenu(at, this.scopeButton, [
+      // The shown one is checked at the end of its row, as other menus mark theirs.
+      ...items.map((item) => ({ label: item.label, current: item.id === current, run: () => this.pick(item.project || null) })),
+      { label: "New project", run: () => void this.newProject() },
+    ], { handled: true });
+  }
+
+  /// A folder the person picks becomes a project; it is picked and a new agent opens there.
+  async newProject() {
+    let project;
+    try { project = await this.nav.newProject?.(this.scopeButton); }
+    catch { this.nav.toast?.("That folder could not be added. Try again."); return; }
+    if (!project) return;
+    this.pick(project);
+    this.nav.newAgent();
+  }
+
+  paintScope() {
+    const many = this.agentView && (this.projects().length > 1 || !!this.scope());
+    this.scopeButton.hidden = !many;
+    if (!many) return;
+    const current = this.scope();
+    const name = current ? this.projects().find((p) => p.id === current)?.name || readScope(this.nav.runtime())?.name || "Project" : "All";
+    this.scopeButton.replaceChildren(h("span.agents-scope-name", name), icon("chevron-down"));
+    this.scopeButton.setAttribute("aria-label", `Project: ${name}`);
+  }
+
   entries() {
     const name = this.nav.arkName() || "ARK";
     const ark = { key: ARK, ark: true, name, label: name };
-    const shown = (this.agents || []).filter((agent) => !this.hidden.has(agent.project));
+    const scope = this.scope();
+    const shown = (this.agents || []).filter((agent) => !this.hidden.has(agent.project) && (!scope || agent.project === scope));
     const label = (agent) => agent.title || agent.name;
     const seen = new Map();
     for (const agent of shown) seen.set(label(agent).toLocaleLowerCase(), (seen.get(label(agent).toLocaleLowerCase()) || 0) + 1);
@@ -229,7 +307,7 @@ export class Sidebar {
       ...agent, look: typeof agent.look === "string" ? agent.look : "", key: agentKey(agent.project, agent.name), label: label(agent), twin: seen.get(label(agent).toLocaleLowerCase()) > 1,
     }));
     const looks = new Map(shown.map((agent) => [agentKey(agent.project, agent.name), agent.look || ""]));
-    const groups = (this.groups || []).map((group) => ({
+    const groups = (this.groups || []).filter((group) => !scope || (group.members || []).some((m) => m.project === scope)).map((group) => ({
       key: `group:${group.id}`, group: true, id: group.id, name: group.name, label: group.name, updated_ms: group.updated_ms,
       members: (group.members || []).map((m) => ({ ...m, look: looks.get(agentKey(m.project, m.agent)) || "" })),
     }));
@@ -273,6 +351,7 @@ export class Sidebar {
   }
 
   draw() {
+    this.paintScope();
     const entries = this.arrange(this.entries());
     const focused = this.list.contains(document.activeElement) ? document.activeElement.closest(".agent-btn")?.dataset.key : null;
     const seen = new Set();

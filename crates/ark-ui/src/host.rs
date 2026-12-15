@@ -5776,6 +5776,42 @@ impl Host {
                 }
                 Ok(json!({}))
             }
+            // The schedules of one of this computer's top folders, from the window's Schedules
+            // view, whichever chat is shown (ADR 0151). The hub and members never reach it.
+            "folder_schedule" => {
+                let project = s("project");
+                let top = self
+                    .engine
+                    .store
+                    .get_project(&ProjectId(project.clone()))?
+                    .filter(|p| p.parent.is_none())
+                    .ok_or_else(|| anyhow::anyhow!("there is no project `{project}` here"))?;
+                let o = self.siblings.project_orchestrator(&top.id)?;
+                let input = params.get("input").cloned().unwrap_or_else(|| json!({}));
+                let schedule = input["schedule"].as_str().unwrap_or_default().to_string();
+                let control = match s("op").as_str() {
+                    "list" => {
+                        return Ok(Some(serde_json::to_value(
+                            ark_interact::orchestration::schedules(&o, None),
+                        )?));
+                    }
+                    "set" => {
+                        let set = serde_json::from_value(input)?;
+                        return Ok(Some(serde_json::to_value(
+                            ark_interact::orchestration::set_schedule(&o, set)?,
+                        )?));
+                    }
+                    "pause" => Control::PauseSchedule { schedule },
+                    "resume" => Control::ResumeSchedule { schedule },
+                    "run" => Control::RunSchedule { schedule },
+                    "delete" => Control::Unschedule { schedule },
+                    other => anyhow::bail!("there is no schedule operation `{other}`"),
+                };
+                match self.control_on(&o, control).await? {
+                    ControlOutcome::Submitted { task } => Ok(json!({ "task": task })),
+                    _ => Ok(json!({})),
+                }
+            }
             // The folder one agent works in: a path of its own, or null for its project's.
             "agent_folder" => {
                 let project = s("project");

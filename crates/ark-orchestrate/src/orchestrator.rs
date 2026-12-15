@@ -920,6 +920,20 @@ impl Orchestrator {
         when: When,
         opts: ScheduleChange,
     ) -> Result<ScheduleRecord, OrchError> {
+        self.schedule_within(agent, task, when, opts, usize::MAX)
+    }
+
+    /// [`schedule_with`](Self::schedule_with), refused when the project already keeps `cap`
+    /// schedules. The count is taken under the same lock as the insert, so two calls at once
+    /// cannot both pass at `cap - 1`.
+    pub fn schedule_within(
+        &self,
+        agent: &str,
+        task: TaskSpec,
+        when: When,
+        opts: ScheduleChange,
+        cap: usize,
+    ) -> Result<ScheduleRecord, OrchError> {
         let when = when.normalized().map_err(OrchError::NotAllowed)?;
         match self.agent(agent) {
             None => return Err(OrchError::UnknownAgent(agent.into())),
@@ -945,6 +959,11 @@ impl Orchestrator {
         }
         opts.policies(&mut rec);
         let _one = self.inner.ticks.lock().unwrap();
+        if self.inner.state.lock().unwrap().schedules.len() >= cap {
+            return Err(OrchError::NotAllowed(format!(
+                "this folder keeps at most {cap} schedules; delete one first"
+            )));
+        }
         let rec = self.inner.save_schedule(&rec)?;
         self.inner
             .state

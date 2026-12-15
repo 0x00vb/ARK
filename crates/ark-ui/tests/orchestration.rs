@@ -43,11 +43,22 @@ impl Client {
             | "cancel_task"
             | "workspace"
             | "unschedule"
+            | "schedules"
             | "agent_conversations"
             | "agent_conversation_start" => Some(("project", method, "")),
             "artifact" => Some(("artifact", method, input["id"].as_str().unwrap_or(""))),
             _ => None,
         };
+        if method == "schedule_set" {
+            let project = self.0.call("summary", json!({})).await?["location"]["project"].clone();
+            return self
+                .0
+                .call(
+                    "folder_schedule",
+                    json!({ "project": project, "op": "set", "input": input }),
+                )
+                .await;
+        }
         let Some((kind, operation, id)) = operation else {
             return self.0.call(method, input).await;
         };
@@ -889,6 +900,279 @@ async fn a_scheduled_run_posts_its_result_in_the_chat_and_the_window_shows_it() 
         last["posts"][0]["text"],
         "The notes say the locket is brass."
     );
+}
+
+/// The Schedules view's window call: every operation on a top folder, whichever chat is shown,
+/// and plain refusals for a folder, an operation or a schedule that is not there.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_folder_schedule_call_lists_pauses_runs_deletes_and_refuses_what_is_not_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(
+        MockProvider::new("m", vec![]).with_fallback(|_| Completion {
+            content: "Done.".into(),
+            tool_calls: vec![],
+            usage: Usage::default(),
+        }),
+    );
+    let provider: Arc<dyn ark_model::Provider> = model;
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .provider(provider)
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let app = App::new("Test").ark(ark).orchestrate(|ark, project, gate| {
+        Ok(Orchestrator::builder(ark, project)
+            .approvals(gate)
+            .build()?)
+    });
+    let host = Client(ArkUi::new(app).open().await.unwrap().0);
+    host.call("spawn_agent", json!({ "spec": { "name": "helper" } }))
+        .await
+        .unwrap();
+    let project = host.0.call("summary", json!({})).await.unwrap()["location"]["project"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let folder = |op: &str, input: Value| {
+        let call = json!({ "project": project, "op": op, "input": input });
+        let host = &host.0;
+        async move { host.call("folder_schedule", call).await }
+    };
+    let when = json!({ "every_minutes": 60, "tz": "UTC" });
+    let made = folder(
+        "set",
+        json!({ "agent": "helper", "objective": "check the site", "when": when }),
+    )
+    .await
+    .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let listed = folder("list", json!({})).await.unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed[0]["objective"], "check the site");
+
+    folder("pause", json!({ "schedule": id })).await.unwrap();
+    assert_eq!(folder("list", json!({})).await.unwrap()[0]["paused"], true);
+    folder("resume", json!({ "schedule": id })).await.unwrap();
+    assert_eq!(folder("list", json!({})).await.unwrap()[0]["paused"], false);
+    let ran = folder("run", json!({ "schedule": id })).await.unwrap();
+    assert!(ran["task"].is_string(), "Run now starts a task: {ran}");
+    folder("delete", json!({ "schedule": id })).await.unwrap();
+    assert_eq!(folder("list", json!({})).await.unwrap(), json!([]));
+
+    let gone = folder("pause", json!({ "schedule": id }))
+        .await
+        .unwrap_err();
+    assert!(gone.to_string().contains("no schedule"), "{gone}");
+    let odd = folder("rename", json!({})).await.unwrap_err();
+    assert!(
+        odd.to_string().contains("no schedule operation `rename`"),
+        "{odd}"
+    );
+    let elsewhere = host
+        .0
+        .call(
+            "folder_schedule",
+            json!({ "project": "nowhere", "op": "list", "input": {} }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        elsewhere
+            .to_string()
+            .contains("there is no project `nowhere` here"),
+        "{elsewhere}"
+    );
+}
+
+/// The window makes a schedule for an agent, its runs posting into the agent's own chat, and
+/// changes its words and time; it refuses what a picker cannot set, a chat of someone else,
+/// an ended agent, a time gone by, and a 51st schedule in the folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_window_makes_and_changes_schedules_within_its_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(
+        MockProvider::new("m", vec![]).with_fallback(|_| Completion {
+            content: "Done.".into(),
+            tool_calls: vec![],
+            usage: Usage::default(),
+        }),
+    );
+    let provider: Arc<dyn ark_model::Provider> = model;
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .provider(provider)
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let built: Arc<std::sync::Mutex<Option<Orchestrator>>> = Default::default();
+    let keep = built.clone();
+    let app = App::new("Test")
+        .ark(ark)
+        .orchestrate(move |ark, project, gate| {
+            let o = Orchestrator::builder(ark, project)
+                .approvals(gate)
+                .build()?;
+            *keep.lock().unwrap() = Some(o.clone());
+            Ok(o)
+        });
+    let host = Client(ArkUi::new(app).open().await.unwrap().0);
+    for name in ["helper", "other"] {
+        host.call("spawn_agent", json!({ "spec": { "name": name } }))
+            .await
+            .unwrap();
+    }
+    let weekdays = json!({ "at": "09:00", "days": ["weekdays"], "tz": "UTC" });
+    let made = host
+        .call(
+            "schedule_set",
+            json!({ "agent": "helper", "objective": "sum up the week", "when": weekdays }),
+        )
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let chats = host
+        .call("agent_conversations", json!({ "agent": "helper" }))
+        .await
+        .unwrap();
+    let default = chats
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["default"] == true)
+        .unwrap()["id"]
+        .clone();
+    assert_eq!(made["chat"], default, "runs post into the agent's chat");
+    assert_eq!(made["when"]["at"], "09:00");
+    assert!(made["next_ms"].is_u64());
+    let o = built.lock().unwrap().clone().unwrap();
+    assert!(
+        o.schedule_record(&id).unwrap().task.reply,
+        "a run answers as the agent"
+    );
+
+    let changed = host
+        .call(
+            "schedule_set",
+            json!({ "schedule": id, "objective": "sum up the month" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed["id"], json!(id));
+    assert_eq!(changed["objective"], "sum up the month");
+    assert_eq!(
+        changed["when"]["days"],
+        json!(["mon", "tue", "wed", "thu", "fri"]),
+        "the time is kept"
+    );
+    let retimed = host
+        .call(
+            "schedule_set",
+            json!({ "schedule": id, "when": { "every_minutes": 15 } }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(retimed["when"]["every_minutes"], 15);
+
+    // A cron line an agent set keeps its time when only the words change.
+    let cron = o
+        .schedule(
+            "helper",
+            ark_interact::ark_orchestrate::TaskSpec::new("check the site"),
+            ark_interact::ark_orchestrate::When {
+                cron: Some("0 9 * * 1".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let kept = host
+        .call(
+            "schedule_set",
+            json!({ "schedule": cron.id, "objective": "check the shop" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(kept["when"]["cron"], "0 9 * * 1");
+
+    let refused = |input: Value, says: &'static str| {
+        let host = &host;
+        async move {
+            let e = host.call("schedule_set", input).await.unwrap_err();
+            assert!(e.to_string().contains(says), "{says}: {e}");
+        }
+    };
+    let new = |when: Value| json!({ "agent": "helper", "objective": "x", "when": when });
+    refused(new(json!({ "every_minutes": 10 })), "every 15 minutes").await;
+    refused(new(json!({ "cron": "* * * * *" })), "pick a time").await;
+    refused(
+        new(json!({ "at": "09:00", "date": "2020-01-01", "once": true })),
+        "has passed",
+    )
+    .await;
+    refused(
+        json!({ "agent": "helper", "objective": "x", "when": weekdays, "chat": "not-a-chat" }),
+        "not one of helper's",
+    )
+    .await;
+    let theirs = o.default_thread("other").unwrap();
+    refused(
+        json!({ "agent": "helper", "objective": "x", "when": weekdays, "chat": theirs }),
+        "not one of helper's",
+    )
+    .await;
+    refused(
+        json!({ "agent": "helper", "when": weekdays }),
+        "say what it does",
+    )
+    .await;
+    host.call("terminate_agent", json!({ "agent": "other" }))
+        .await
+        .unwrap();
+    let e = host
+        .call(
+            "schedule_set",
+            json!({ "agent": "other", "objective": "x", "when": weekdays }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        e.to_string().contains("`other` is terminated"),
+        "an ended agent is refused by name: {e}"
+    );
+
+    let have = o.schedules().len();
+    for i in have..50 {
+        host.call(
+            "schedule_set",
+            json!({ "agent": "helper", "objective": format!("job {i}"), "when": weekdays }),
+        )
+        .await
+        .unwrap();
+    }
+    refused(new(weekdays.clone()), "at most 50 schedules").await;
+
+    // Two makes at once at 49: the count is taken with the insert, so one is refused.
+    let set = |n: u32| {
+        serde_json::from_value::<ark_interact::orchestration::ScheduleSet>(
+            json!({ "agent": "helper", "objective": format!("race {n}"), "when": weekdays }),
+        )
+        .unwrap()
+    };
+    for round in 0..20 {
+        o.unschedule(&o.schedules()[0].id).unwrap();
+        let (a, b) = std::thread::scope(|s| {
+            let a = s.spawn(|| ark_interact::orchestration::set_schedule(&o, set(1)).is_ok());
+            let b = s.spawn(|| ark_interact::orchestration::set_schedule(&o, set(2)).is_ok());
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        assert_eq!(
+            (a as u8 + b as u8, o.schedules().len()),
+            (1, 50),
+            "round {round}: exactly one of two makes at 49 is kept"
+        );
+    }
 }
 
 /// A question an agent asks outlives the process (ADR 0036): after a restart, `hello` lists it

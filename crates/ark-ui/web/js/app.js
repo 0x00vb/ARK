@@ -24,6 +24,7 @@ import { registerMarketplace } from "./marketplace.js";
 import { registerSkills } from "./skills.js";
 import { registerBoard, boardWaiting } from "./board.js";
 import { registerCalendar } from "./calendar.js";
+import { registerSchedules } from "./schedules.js";
 import { Waiting } from "./waiting.js";
 import { registerDevices, keepInStep, openItems, deviceName } from "./devices.js";
 import { os, label, relabel } from "./keys.js";
@@ -1105,7 +1106,8 @@ async function arkNewChat(project) {
 async function newAgent(anchor = $("#new-agent")) {
   if (appEl.dataset.compact === "true") appEl.dataset.drawer = "closed";
   try {
-    await registry.newAgent.open({ location: { ...currentLocation() }, anchor });
+    // A project picked in the sidebar is where the agent goes.
+    await registry.newAgent.open({ location: { ...(sidebar.scopeLocation() || currentLocation()) }, anchor });
   } catch (error) {
     toast(error.message || String(error));
   }
@@ -1179,16 +1181,21 @@ async function arkChats() {
   const hidden = hiddenProjects();
   const asking = new Set([...state.approvals.values()].filter(item => !item.request?.agent).map(item => item.session));
   const running = (chat) => chat.working || state.working.some(w => w.session === chat.id);
-  return (await transport.call("sessions", { general: true }) || [])
+  return waitingFirst((await transport.call("sessions", { general: true }) || [])
     .filter(chat => (chat.turns > 0 || running(chat)) && !hidden.has(chat.project))
     .map(chat => ({ id: chat.id, title: chat.title || "Untitled chat", updated_at: chat.updated_at, project: chat.project, folder: chat.project_name,
-      mark: asking.has(chat.id) ? "asking" : running(chat) ? "working" : null }));
+      mark: asking.has(chat.id) ? "asking" : running(chat) ? "working" : null })));
 }
 
+/// Chats that wait for the person first, then those working, each kept newest first.
+const RANK = { asking: 0, working: 1 };
+const waitingFirst = (chats) => [...chats].sort((a, b) => (RANK[a.mark] ?? 2) - (RANK[b.mark] ?? 2));
+
+/// An agent's chats: a tile opens the first, the Chats menu lists them in this order.
 async function agentChats(entry) {
   const rows = await api.call("agent_conversations", { agent: entry.name, project: entry.project });
-  return (Array.isArray(rows) ? rows : []).map(row => ({ id: row.id, title: row.title || "Untitled chat", updated_at: row.updated_at, default: !!row.default, turns: row.turns || 0,
-    mark: row.asking ? "asking" : row.running ? "working" : null }));
+  return waitingFirst((Array.isArray(rows) ? rows : []).map(row => ({ id: row.id, title: row.title || "Untitled chat", updated_at: row.updated_at, default: !!row.default, turns: row.turns || 0,
+    mark: row.asking ? "asking" : row.running ? "working" : null })));
 }
 
 /// A tile or row: the agent's latest chat in its own folder. ARK: its newest chat of any folder.
@@ -2431,6 +2438,9 @@ async function bootOnce(again) {
     registerBoard(window.ark);
     boardWaiting((count) => sidebar.setBoardWaiting(count));
     registerCalendar(window.ark);
+    // One list of every schedule, when the app runs agents.
+    registerSchedules(window.ark, { runtime: () => state.runtime, hasAgents: hasAgentView, loadAgents: () => transport.call("agents", { all: true }),
+    folder: (project, op, input) => transport.call("folder_schedule", { project, op, input }), scope: () => sidebar?.scope() ?? null });
   }
   if (detachedWindow) {
     secondaryChats.get(detachedSession)?.dispose();
@@ -2513,7 +2523,14 @@ async function start() {
     open: (entry, options) => openEntry(entry, options),
     newChat: () => api.newSession(),
     newAgent: () => newAgent(),
+    newProject: async (anchor) => {
+      const path = await askFolder(anchor, "New project");
+      if (!path || !await api.addProject({ path })) return null;
+      const made = (await transport.call("projects").catch(() => [])).find(project => project.current);
+      return made ? { id: made.id, name: made.name } : null;
+    },
     settled: (entries) => void agentsSettled(entries),
+    toast,
     newChatWith,
     history: (entry) => openHistory(entry),
     openView: (id) => {

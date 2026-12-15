@@ -10,6 +10,8 @@
 | Gates | qa design: pass after fixes. qa implementation (haiku): fail, fixed; recheck fail (3 blockers: host path untested for list to delete, a folder's load error swallowed, a stale delete retried forever), fixed with tests that fail without them; recheck pass |
 | Dogfood | Desktop debug build patched to this tree on a fresh store: list, edit, New, Delete, Undo, Delete running out, the project menu and pick. `../board/evidence/agent-suite-20261215/shots/dogfood-*.png` |
 | Release gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` at load average 20 to 40: fmt, protocol, version, macOS 11, clippy, workspace tests pass; node 45 of 45; WebKit 245 of 247: "⌘N, the tile menu and /new" (4 of 4 alone) and "primary controls have distinct targets" (2 of 3 alone, fails on v0.63.8 too). The rest by hand with ci.sh's commands: page suite 67 of 69 (the 2 known), notification 3 of 3, release build, simulated bench no delta. Logs `../board/evidence/agent-suite-20261215/ark-0.63.9-*` |
+| Fresh clone | `verify-release.sh v0.63.9`: fmt, protocol, version, macOS 11, clippy pass; tests stopped at `ark-model` `invalid_url_hits_the_start_deadline_and_reaps_descendants` (card 6cc8e9b5; 3 of 3 alone in the clone; `ark-model` unchanged since v0.63.8). The release tree passed every workspace test, the release build and the bench on the same code |
+| Consumers | Desktop 0.30.8 pins this tag (published 2026-12-15) |
 
 # Core 0.63.8 patch: opening an agent on another computer (2026-12-15)
 

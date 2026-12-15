@@ -1,3 +1,13 @@
+# Unreleased: the Terminal of a local agent in an ARK Cloud project (2026-12-15)
+
+| Item | State |
+|---|---|
+| Found from | The owner on Desktop 0.30.8: Terminal from the chat of `engineer---aquenda` (an agent of this Mac in `Personal`, a project the hub made as a mirror of an ARK Cloud project) said "Could not start a shell: ARK Cloud is not set up here" |
+| Change | Worktree `ark-agent-terminal` (branch `agent-terminal`, off v0.63.9), not committed. `host.rs` `project_terminal_open` takes `agent`: a live local agent with an empty place opens here on its own folder; with no folder in a mirror project, "choose a folder for <agent> first". `app.js` `shownAgent`, `panelKey`: the place and agent come from the agent on screen, one Terminal per local agent |
+| Tests | `agent_files.rs` and two `agent-sidebar.test.mjs` tests, each failing before. Dogfood on a copy of the owner's store with `--serve`: `../board/evidence/agent-terminal-20261215/` |
+| Gates | qa (haiku) twice: majors fixed, the rest answered in the evidence README |
+| Next | Owner OK: commit, release v0.63.10, Desktop 0.30.9 pins it (worktree `ark-desktop-agent-terminal` patched to this tree, gitignored `.cargo/config.toml`) |
+
 # Core 0.63.9: Schedules, Projects, waiting chats first (2026-12-15)
 
 | Item | State |

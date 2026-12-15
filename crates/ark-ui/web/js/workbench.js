@@ -106,6 +106,7 @@ function terminal(el, params, ark) {
     const input = {
       project: project.id,
       place,
+      ...(params?.agent ? { agent: params.agent } : {}),
       here: places.here || "This computer",
       cols: s.term?.cols || 80,
       rows: s.term?.rows || 24,

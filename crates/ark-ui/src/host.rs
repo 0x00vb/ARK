@@ -3087,6 +3087,30 @@ impl Host {
             .remove_resource(ResourceKind::Terminal, project, terminal);
     }
 
+    /// The context of `agent`, a live agent of top project `project` on this runtime; `None` for
+    /// no name, or a name this runtime does not run there (a placed or mirrored agent).
+    fn local_agent_project(
+        &self,
+        project: &Project,
+        agent: &str,
+    ) -> anyhow::Result<Option<Project>> {
+        if agent.is_empty() || project.parent.is_some() {
+            return Ok(None);
+        }
+        let Some(record) = self
+            .siblings
+            .project_orchestrator(&project.id)?
+            .agents()
+            .into_iter()
+            .find(|a| {
+                a.name == agent && a.state != ark_interact::ark_orchestrate::AgentState::Terminated
+            })
+        else {
+            return Ok(None);
+        };
+        Ok(self.engine.store.get_project(&ProjectId(record.scope))?)
+    }
+
     /// Open a project's shell without opening or changing a chat (ADR 0060).
     async fn project_terminal_open(self: &Arc<Self>, params: &Value) -> anyhow::Result<Value> {
         let project_id = params["project"].as_str().unwrap_or("");
@@ -3096,13 +3120,26 @@ impl Host {
             .get_project(&ProjectId(project_id.to_string()))?
             .ok_or_else(|| anyhow::anyhow!("there is no project `{project_id}` here"))?;
         let place = params["place"].as_str().unwrap_or("");
+        // An agent of this computer works here: its shell opens here, in its own folder when it
+        // has one, also in a project that mirrors another computer's.
+        let name = params["agent"].as_str().unwrap_or("");
+        let agent = match place {
+            "" => self.local_agent_project(&project, name)?,
+            _ => None,
+        };
+        let here_agent = agent.is_some();
+        let project = agent.filter(|p| p.workspace.is_some()).unwrap_or(project);
         // A project that mirrors a joined computer's has its folder there: the shell opens on
         // that computer through its anchor chat, never a copy here and never a shell on this
         // runtime.
-        if let Some(anchor) = ark_interact::held::list(&self.engine, None)
+        let anchor = ark_interact::held::list(&self.engine, None)
             .into_iter()
-            .find(|c| c.mirror && c.project == project.id.as_str())
-        {
+            .find(|c| c.mirror && c.project == project.id.as_str());
+        anyhow::ensure!(
+            !here_agent || anchor.is_none(),
+            "choose a folder for {name} first"
+        );
+        if let Some(anchor) = anchor {
             anyhow::ensure!(
                 place.is_empty() || place == anchor.place,
                 "that project lives on {}",

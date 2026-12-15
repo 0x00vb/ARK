@@ -457,3 +457,93 @@ async fn a_deleted_agents_chat_and_a_chat_after_a_restart() {
         .to_string();
     assert!(e.contains("does not match"), "{e}");
 }
+
+/// A project mirrored from a joined runtime (ARK Cloud) can also hold this computer's own
+/// agents. The Terminal of such an agent opens here, in its folder: the project's other place
+/// is not asked, also when it does not answer.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_terminal_of_a_local_agent_in_a_mirrored_project_opens_here_in_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = folder(dir.path(), "own");
+    let store = dir.path().join("store");
+    let host = open(&store).await;
+    let chat = agent_chat(&host, "scout", Some(&own)).await;
+    let project = chat["project"].as_str().unwrap().to_string();
+    ark_store::Store::open(&store)
+        .unwrap()
+        .put_record(
+            "held_chat",
+            "anchor",
+            &project,
+            &json!({ "session": "anchor", "place": "ARK Cloud", "runtime": "cloud",
+                     "project": project, "remote_project": "theirs", "mirror": true }),
+        )
+        .unwrap();
+
+    let open_for = |agent: &str, place: &str| {
+        json!({ "project": project, "agent": agent, "place": place, "here": "This computer",
+                "cols": 80, "rows": 24 })
+    };
+    {
+        let opened = host
+            .call("project_terminal_open", open_for("scout", ""))
+            .await
+            .unwrap();
+        assert_eq!(opened["place"], "This computer");
+        host.call(
+            "resource",
+            json!({ "ref": opened["ref"], "operation": { "kind": "terminal_write",
+                    "input": { "data": "pwd -P\n", "sequence": 1 } } }),
+        )
+        .await
+        .unwrap();
+        let mut seen = String::new();
+        until("the shell to print its folder", async || {
+            let read = host
+                .call(
+                    "resource",
+                    json!({ "ref": opened["ref"], "operation": { "kind": "terminal_read",
+                            "input": { "generation": opened["generation"], "after": 0 } } }),
+                )
+                .await
+                .unwrap();
+            seen = read["data"].as_str().unwrap_or("").to_string();
+            seen.contains(own.to_str().unwrap())
+        })
+        .await;
+        host.call(
+            "resource",
+            json!({ "ref": opened["ref"], "operation": { "kind": "terminal_close", "input": {} } }),
+        )
+        .await
+        .unwrap();
+    }
+
+    // An agent of this computer without a folder of its own: the project's folder is on the
+    // other computer, so it says what to do here.
+    project_call(
+        &host,
+        "spawn_agent",
+        json!({ "spec": { "name": "helper" } }),
+    )
+    .await
+    .unwrap();
+    let e = host
+        .call("project_terminal_open", open_for("helper", ""))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert_eq!(e, "choose a folder for helper first");
+
+    // Without an agent of this computer, or asked for the other place, the project's shell is
+    // still its home's.
+    for (agent, place) in [("", ""), ("nobody", ""), ("scout", "ARK Cloud")] {
+        let e = host
+            .call("project_terminal_open", open_for(agent, place))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert_eq!(e, "ARK Cloud is not set up here", "{agent} {place}");
+    }
+}

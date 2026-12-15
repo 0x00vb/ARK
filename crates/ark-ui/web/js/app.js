@@ -237,26 +237,35 @@ const api = {
     const current = currentLocation();
     const project = params?.project || state.summary?.project;
     if (!panelShown(p, project)) return toast(`${p.title} is not available for this project`);
-    const place = params && Object.hasOwn(params, "place") ? params.place : state.summary?.place?.name || "";
+    // An agent's chat on screen: a project panel opens where that agent runs, not where the
+    // window's chat underneath runs.
+    const row = shownAgent();
+    const place = params && Object.hasOwn(params, "place") ? params.place
+      : row ? row.place || ""
+      : state.summary?.place?.name || "";
     const location = p.projectScoped ? { ...current, session: "" } : current;
-    if (p.projectScoped) params = { ...(params || {}), project, place };
+    if (p.projectScoped) params = { ...(params || {}), project, place, ...(row && !row.place ? { agent: row.name } : {}) };
     const ark = scopedApi(location);
     const where = place || api.hereName() || "This computer";
     const title = p.projectScoped ? `${p.title} · ${project?.name || "Project"} · ${where}` : p.title;
-    pane.openTab(resourceKey("panel", location, id), title, p.icon || "box", (el, prm) => p.render(el, prm, ark) || {}, params, {
+    pane.openTab(panelKey(p, location, id), title, p.icon || "box", (el, prm) => p.render(el, prm, ark) || {}, params, {
       wide: !!p.wide, fill: !!p.fill, expandable: !!p.expandable, api: ark, projectScoped: !!p.projectScoped, closesWithProject: !!p.closesWithProject, project: project?.id,
     });
   },
-  panelOpen: (id) => !!pane?.isOpen && pane.active === resourceKey("panel", currentLocation(), id),
+  panelOpen: (id) => {
+    const p = registry.panels.get(id);
+    const location = p?.projectScoped ? { ...currentLocation(), session: "" } : currentLocation();
+    return !!pane?.isOpen && pane.active === panelKey(p, location, id);
+  },
   setPanelTitle: (id, title) => {
     const p = registry.panels.get(id);
     const location = p?.projectScoped ? { ...currentLocation(), session: "" } : currentLocation();
-    retitle(resourceKey("panel", location, id), title);
+    retitle(panelKey(p, location, id), title);
   },
   closePanel: (id) => {
     const p = registry.panels.get(id);
     const location = p?.projectScoped ? { ...currentLocation(), session: "" } : currentLocation();
-    return pane.remove(resourceKey("panel", location, id));
+    return pane.remove(panelKey(p, location, id));
   },
   toast,
   popover,
@@ -384,6 +393,23 @@ function resourceKey(prefix, location, id) {
   return `${prefix}:${location.runtime}:${location.project}:${location.session}:${id}`;
 }
 
+/// The sidebar row of the agent whose chat is on screen: the one the window's chat is, else this
+/// computer's. None with ARK's own chat.
+function shownAgent() {
+  const agent = registry.views.get(state.view)?.agentConversation ? state.agent : null;
+  if (!agent) return null;
+  const rows = (sidebar?.agents || []).filter(a => a.name === agent.name && a.project === agent.project);
+  const session = activeSummary()?.location?.session;
+  return rows.find(a => a.session && a.session === session) || rows.find(a => !a.place) || null;
+}
+
+/// A panel's tab. A project panel of an agent of this computer is that agent's own: another
+/// agent of the project opens its own.
+function panelKey(panel, location, id) {
+  const row = panel?.projectScoped ? shownAgent() : null;
+  return resourceKey("panel", location, row && !row.place ? `${id}:${row.name}` : id);
+}
+
 function openFileTab(path, params, location, ark) {
   pane.openTab(resourceKey('file', location, path), path.split('/').pop(), KIND_ICON[kindOf(path)],
     (el, p) => fileView(el, path, ark, p), params, { wide: true, fill: true, api: ark,
@@ -493,8 +519,8 @@ function scopedApi(location) {
     });
   };
   const panelLocation = id => registry.panels.get(id)?.projectScoped ? { ...location, session: "" } : location;
-  scoped.setPanelTitle = (id, title) => retitle(resourceKey("panel", panelLocation(id), id), title);
-  scoped.closePanel = (id) => pane.remove(resourceKey("panel", panelLocation(id), id));
+  scoped.setPanelTitle = (id, title) => retitle(panelKey(registry.panels.get(id), panelLocation(id), id), title);
+  scoped.closePanel = (id) => pane.remove(panelKey(registry.panels.get(id), panelLocation(id), id));
   return scoped;
 }
 

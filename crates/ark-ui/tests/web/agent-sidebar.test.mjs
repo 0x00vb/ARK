@@ -162,6 +162,8 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
       }
       switchTo(generalChats.find((chat) => chat.id === params.id)?.project || summary.project.id, params.id); return null;
     },
+    // A project Terminal: the test reads what was asked; the shell itself is the host's test.
+    project_terminal_open: (params) => { control.terminals = [...(control.terminals || []), params]; throw Error("no shell in this fixture"); },
     new_session: (params) => { switchTo(params?.project || summary.project.id, `new-${calls.filter((c) => c.method === "new_session").length}`); return null; },
     rename_session: () => null,
   };
@@ -971,6 +973,47 @@ test("an agent whose chat is on another computer opens there", () => fixture(asy
 }, {
   agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: true, session: "held-1" }],
   held: { "held-1": { runtime: "laptop", project: "remote-p" } },
+}));
+
+// A folder mirrored from ARK Cloud also holds this computer's own agents. With such an agent's
+// chat on screen, its Terminal opens here and names the agent, whatever the window's chat
+// underneath; with ARK's own chat it still opens where that chat runs.
+test("the Terminal of an agent of this computer opens here, also over a chat that runs elsewhere", () => fixture(async (page, { emit, control, summary }) => {
+  summary.place = { name: "ARK Cloud", state: "ok" };
+  await emit({ kind: "summary", summary: structuredClone(summary) });
+  await agent(page, "a", "Mia").click();
+  await page.waitForFunction(() => window.opened.some((o) => o.name === "Mia"));
+  await page.evaluate(() => window.ark.openPanel("terminal"));
+  await page.waitForFunction(() => document.querySelector(".wb-terminal"));
+  for (let i = 0; i < 100 && !control.terminals?.length; i++) await page.waitForTimeout(20);
+  assert.deepEqual(control.terminals.map(({ place, agent }) => ({ place, agent })), [{ place: "", agent: "Mia" }]);
+  assert.match(await page.locator(".pane-tab[aria-selected='true']").getAttribute("title"), /Terminal · Notes · this computer/i);
+
+  await page.evaluate(() => window.ark.closePanel("terminal"));
+  await page.locator('#agents .agent-btn[data-key="ark"]').click();
+  await page.locator("#stage").waitFor({ state: "hidden" });
+  await page.evaluate(() => window.ark.openPanel("terminal"));
+  for (let i = 0; i < 100 && control.terminals.length < 2; i++) await page.waitForTimeout(20);
+  assert.deepEqual(control.terminals.slice(1).map(({ place, agent }) => ({ place, agent })), [{ place: "ARK Cloud", agent: undefined }]);
+}));
+
+// Two agents of this computer in one folder each get their own Terminal, not the first one's.
+test("each agent of this computer in a folder opens its own Terminal", () => fixture(async (page, { emit, control, summary }) => {
+  summary.place = { name: "ARK Cloud", state: "ok" };
+  await emit({ kind: "summary", summary: structuredClone(summary) });
+  for (const name of ["Mia", "Scout"]) {
+    await page.evaluate((name) => window.ark.openAgentChat(name, { project: "a" }), name);
+    await page.waitForFunction((name) => window.opened.at(-1)?.name === name, name);
+    await page.evaluate(() => window.ark.openPanel("terminal"));
+    for (let i = 0; i < 100 && (control.terminals?.length || 0) < (name === "Mia" ? 1 : 2); i++) await page.waitForTimeout(20);
+  }
+  assert.deepEqual(control.terminals.map(({ place, agent }) => ({ place, agent })), [{ place: "", agent: "Mia" }, { place: "", agent: "Scout" }]);
+  assert.equal(await page.locator(".wb-terminal").count(), 2, "one Terminal per agent");
+}, {
+  agents: [
+    ...agentRows(4),
+    { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now - HOUR, preview: "", program: false },
+  ],
 }));
 
 test("words a team computer gave are text only and short: no markup, no control characters, capped (ADR 0147)", () => fixture(async (page) => {

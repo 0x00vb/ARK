@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The Terminal of an agent of this computer opens here, in the agent's own folder when it has
+  one, also when its project mirrors another computer's (ADR 0147) and also over a window
+  chat that runs elsewhere. It said "ARK Cloud is not set up here". `project_terminal_open`
+  takes `agent`: with an empty `place` and a live agent of that top project on this runtime,
+  the shell opens on its context. The page sends the agent and its place (from the sidebar
+  row) while an agent's chat is on screen.
+
 ## [0.63.9] - 2026-12-15
 
 ### Added

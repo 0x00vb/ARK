@@ -1,3 +1,16 @@
+# Core 0.63.8 patch: opening an agent on another computer (2026-12-15)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.63.8 (2026-12-15), over v0.63.7 (8e7a4dd). Worktree `ark-threads` (branch `agent-threads`), owner OK 2026-12-15 |
+| Found from | The owner on Desktop 0.30.6: censu-ceo (moved to the MacBook, which often does not answer) said "No such agent"; back to the agent before, "Could not open". Reproduced with the installed 0.30.6 `--serve` on a copy of their store |
+| Cause | `openEntry` asked the far computer for a local agent's chats; `arriveAt` refused a runtime change; `openAgentChat` waited the whole 5 s `open_session`; a late `held_open` summary took the window back |
+| Change | `app.js`: `homeFor` and `arriveAt` go back to this computer's folder; one `opens` counter, the latest click wins; the agent shows once the window is on the chat. `held.rs` `held_open`: emits at once when the computer is away, and only while the chat is still held |
+| Tests | `places.rs` `a_late_open_of_an_away_chat_does_not_take_the_window_back` (fails without each half); `agent-sidebar.test.mjs` two tests (fail without app.js). `a_move_drops_a_model_the_computer_does_not_offer` uses `fake_ollama` |
+| Gates | qa (haiku): fail (3 blockers), fixed; recheck pass after the Desktop half showed "can't be reached" from the summary |
+| Release gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` at load average 40 to 60 (another project): fmt, protocol, version, macOS 11, clippy pass; tests stopped at `ark-interact` `exchanges` (order tie, 3 of 3 alone). The rest with `--no-fail-fast`: node 45 of 45, WebKit 231 of 231, page suite the 2 known, release build, simulated bench no delta; `places` `a_move_drops_a_model_the_computer_does_not_offer` (B's model list reads this Mac's Claude and Codex sign-ins in 2 s against a 3 s limit; fails alone at load 60, as in v0.63.7's gate) and `serve` `route_models_create_and_change_are_typed_idempotent_and_durable` (2 of 3 alone). Logs `../board/evidence/agent-open-20261215/ark-*.log` |
+| Consumers | Desktop 0.30.7 pins this tag |
+
 # Core 0.63.7 patch: a running new chat is listed, Search without deleted folders (2026-12-14)
 
 | Item | State |

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.64.0] - 2026-12-15
+
 ### Added
 
 - The sidebar shows an agent's chats at work: with two or more, each is a row under the agent

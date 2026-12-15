@@ -1,12 +1,14 @@
-# Unreleased: the Terminal of a local agent in an ARK Cloud project (2026-12-15)
+# Core 0.64.0: an agent's chats at work in sight, Worked for, the Terminal where the agent runs (2026-12-15)
 
 | Item | State |
 |---|---|
-| Found from | The owner on Desktop 0.30.8: Terminal from the chat of `engineer---aquenda` (an agent of this Mac in `Personal`, a project the hub made as a mirror of an ARK Cloud project) said "Could not start a shell: ARK Cloud is not set up here" |
-| Change | Worktree `ark-agent-terminal` (branch `agent-terminal`, off v0.63.9), not committed. `host.rs` `project_terminal_open` takes `agent`: a live local agent with an empty place opens here on its own folder; with no folder in a mirror project, "choose a folder for <agent> first". `app.js` `shownAgent`, `panelKey`: the place and agent come from the agent on screen, one Terminal per local agent |
-| Tests | `agent_files.rs` and two `agent-sidebar.test.mjs` tests, each failing before. Dogfood on a copy of the owner's store with `--serve`: `../board/evidence/agent-terminal-20261215/` |
-| Gates | qa (haiku) twice: majors fixed, the rest answered in the evidence README |
-| Next | Owner OK: commit, release v0.63.10, Desktop 0.30.9 pins it (worktree `ark-desktop-agent-terminal` patched to this tree, gitignored `.cargo/config.toml`) |
+| Asked | The owner (2026-12-15): the Terminal of a local agent in an ARK Cloud project said "ARK Cloud is not set up here"; then, after another product's release with bots running several threads at once: the same job, cleaner, "hace todos estos cambios en la misma rama. y mandemos el release con todo junto" |
+| Change | 375755d: `project_terminal_open` takes `agent`; a live local agent opens here in its own folder; the page sends the agent on screen and gives each its own Terminal tab. Then: `agents {all}` rows carry `live` (`agent_threads_with`, tasks read once per project); the sidebar lists two or more live chats under their agent (a tile's after the tiles, with its face), waiting first; the row's line says Needs you, Working, n working; a finished turn with steps says "Worked for 1m 12s" and opens them. ADR 0112, 0131, 0150 amendments |
+| Cut | A computer mark in an agent chat's composer (BRAND 13 puts it on the agent's page); a recommended answer (ARK has no tool that asks with choices: card); helpers under their starter; a model mark per chat |
+| Tests | Terminal: `agent_files.rs` and 2 page tests. Threads: `orchestration.rs` `an_agent_row_lists_its_chats_at_work_and_drops_them_when_they_end` (failed: no `live`); `agent-sidebar.test.mjs` 4 tests and 3 shots, `work-lines.test.mjs` Worked for (all 4 fail on the v0.63.9 page); Desktop `agent-conversation.test.mjs` elapsed |
+| Gates | Terminal: qa twice, majors fixed. Threads: plan and design gate fail (3 blockers, 4 majors), triage in `../board/evidence/orca-threads-20261215/PLAN.md`; implementation gate: see the evidence |
+| Dogfood | Desktop debug build patched to this tree, `--serve` on a copy of the owner's store: the Terminal of engineer---aquenda opens in `~/projects/qendaweb`; its chat shows "Worked for 1m 36s", "1m 12s", "29s", "11s", a click opens its steps, no page error. `../board/evidence/agent-terminal-20261215/`, `../board/evidence/orca-threads-20261215/shots/` |
+| Not proven | Live chats under an agent with real running chats in the app (no live model run; the host test drives two real chats waiting on approvals) |
 
 # Core 0.63.9: Schedules, Projects, waiting chats first (2026-12-15)
 

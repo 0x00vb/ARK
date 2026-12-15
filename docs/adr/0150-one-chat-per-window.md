@@ -37,3 +37,8 @@ Removing the page mode and the secondary chat surfaces it uses is a later change
 
 Rejected: tabs for every agent with a face on each tab. They repeat the capsule and the Chats
 button, give two places to switch chats, and crowd the bar beside the sidebar's buttons.
+
+## Amendment 2026-12-15
+
+The sidebar (who) may list an agent's chats at work under it (ADR 0112 amendment of the same
+day). It is still the one place to switch to them; no tab or strip comes back.

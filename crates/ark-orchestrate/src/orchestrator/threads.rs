@@ -220,6 +220,17 @@ pub fn agent_threads(
         .transpose()?
         .filter(|r: &AgentRecord| r.project == project)
         .ok_or_else(|| OrchError::UnknownAgent(agent.into()))?;
+    agent_threads_with(engine, &record, &person_tasks(engine, project)?)
+}
+
+/// [`agent_threads`] for an agent record already read, with the project's [`person_tasks`]
+/// read once for every agent of it (the window's listing of all agents).
+pub fn agent_threads_with(
+    engine: &Engine,
+    record: &AgentRecord,
+    tasks: &[TaskRecord],
+) -> Result<Vec<AgentThread>, OrchError> {
+    let project = record.project.as_str();
     let mut running = Vec::new();
     for id in &record.running {
         if let Some(value) = engine.store.get_record(TASK, id)? {
@@ -236,8 +247,7 @@ pub fn agent_threads(
         }
     }
     let session = record.session.as_deref();
-    let tasks = person_tasks(engine, project)?;
-    let objectives = first_objectives(&record, &tasks);
+    let objectives = first_objectives(record, tasks);
     let mut out = Vec::new();
     for s in Session::list(engine, Some(&ProjectId(record.scope.clone())))? {
         let id = s.id.as_str();

@@ -59,3 +59,19 @@ faces on top, then rows of face, name and the last message), and step lines clut
 
 Rejected: a date on every row (the order already says it, and it took the preview's space);
 three columns of 64 px faces (names cut to a few letters at the default width).
+
+## Amendment 2026-12-15: an agent's chats at work
+
+The owner asked for an agent's parallel work in sight after seeing another product list a
+bot's threads under it (`board/evidence/orca-threads-20261215/`, in the workspace).
+
+| Part | Rule |
+|---|---|
+| Data | Local `agents {all}` rows carry `live: [{id, title, asking, default}]`: the agent's listed chats with a turn at work or a question for the person, waiting first. Read only for an agent with work, with the project's tasks read once (`agent_threads_with`). Placed rows have none |
+| Rows | With two or more live chats, each is a row of its own right under its agent: the spinner dot (the attention dot when it waits) and the chat's title, indented to the agent's name. A click opens that chat. With one, the agent opens it (waiting or working first), so no row repeats it |
+| Tiles | A tile's live chats come right after the last tile, each with the agent's 18 px face; the grid keeps its pairs and the arrows reach them after the tiles |
+| State line | A row's grey line says "Needs you", "Working" or "n working" while there is a state, else the last answer |
+| Leaving | A chat that ends leaves at the next refresh of the list (`refreshAgentsSoon`, 250 ms after the task's events), with the list's leave fade |
+
+Rejected: a row per started helper under the agent that started it (the helper is an agent with
+its own row that already shows it working); a model mark per chat (noise; not in the listing).

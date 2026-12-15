@@ -1858,3 +1858,82 @@ async fn a_chat_makes_a_group_and_the_window_lists_its_agents_and_group() {
         .unwrap();
     assert_eq!(cmo["spec"]["groups"][0], groups[0]["id"]);
 }
+
+/// The live chats of an agent: each one with a turn at work or a question for the person is
+/// listed on its row, so the window shows them without asking per agent; a finished one leaves.
+#[tokio::test]
+async fn an_agent_row_lists_its_chats_at_work_and_drops_them_when_they_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
+    let mut rx = host.subscribe();
+    host.call("graph", json!({})).await.unwrap();
+    host.call(
+        "spawn_agent",
+        json!({ "spec": { "name": "scribe", "tools": ["notes.*"] } }),
+    )
+    .await
+    .unwrap();
+    let live = |all: &Value| -> Vec<String> {
+        let row = all
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "scribe")
+            .unwrap_or_else(|| panic!("no scribe in {all}"));
+        row["live"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no live list on {row}"))
+            .iter()
+            .map(|c| c["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert!(live(&host.call("agents", json!({ "all": true })).await.unwrap()).is_empty());
+
+    let mut chats = Vec::new();
+    let mut asks = Vec::new();
+    for objective in ["save the notes", "save the draft"] {
+        let chat = asking_chat(&host, "scribe").await;
+        host.call(
+            "submit_task",
+            json!({ "agent": "scribe", "task": { "objective": objective, "thread": chat } }),
+        )
+        .await
+        .unwrap();
+        asks.push(wait_for(&mut rx, "agent approval", |v| v["kind"] == "approval").await);
+        chats.push(chat);
+    }
+    let all = host.call("agents", json!({ "all": true })).await.unwrap();
+    let mut both = live(&all);
+    both.sort();
+    let mut want = chats.clone();
+    want.sort();
+    assert_eq!(both, want, "both chats at work are listed: {all}");
+    let row = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "scribe")
+        .unwrap();
+    assert!(
+        row["live"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["default"] == false && c["title"].is_string()),
+        "{row}"
+    );
+
+    let first = asks
+        .iter()
+        .find(|a| a["chat"] == chats[0].as_str())
+        .unwrap_or(&asks[0]);
+    host.call(
+        "approve",
+        json!({ "id": first["id"], "decision": "allow_once" }),
+    )
+    .await
+    .unwrap();
+    wait_for(&mut rx, "task finished", |v| orch_type(v, "task_finished")).await;
+    let left = live(&host.call("agents", json!({ "all": true })).await.unwrap());
+    assert_eq!(left.len(), 1, "a finished chat leaves the list: {left:?}");
+}

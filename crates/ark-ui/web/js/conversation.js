@@ -205,7 +205,10 @@ export class Thread {
     }
     // Work still going keeps its block open, as a live turn does.
     if (t.working) turn.since(t.working.label, t.working.since);
-    else turn.closeBlocks();
+    else {
+      turn.closeBlocks();
+      turn.worked(t.elapsed_ms);
+    }
     if (t.author) turn.agent.prepend(h("div.turn-author", t.author.avatar?.(20) || null, h("span", t.author.name)));
     if (t.status) turn.notice(t.status, "muted");
     // A replayed "stopped" activity already said so, as it did live.
@@ -321,6 +324,15 @@ function messageView(p) {
     : h("div.notice.tone-error", p.text || "Did not finish."));
 }
 
+/// How long a turn worked, as a person says it: "12s", "1m 12s", "1h 3m".
+export function workedFor(ms) {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
+  return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 60)}h`;
+}
+
 class TurnView {
   /// `images`: what the person attached, `{ path, url? }`, drawn above the message.
   /// `from`: the agent that wrote the message, drawn on its side with its face, not as the person's.
@@ -407,6 +419,23 @@ class TurnView {
     this.textEl = null;
     this.keepWorkingLast();
     return this.block;
+  }
+
+  /// A finished turn that took steps says how long it worked, one quiet line that opens them
+  /// (ADR 0131 amendment, 2026-12-15). A turn with no step says nothing.
+  worked(ms) {
+    this.agent.querySelector(":scope > .worked")?.remove();
+    // A block with a step to review stays open by itself (ADR 0131): it needs no line.
+    const blocks = [...this.agent.querySelectorAll(".work")].filter((b) => b.querySelector(".act") && !b.querySelector(".act[data-review]"));
+    if (!blocks.length) return;
+    const words = Number.isFinite(ms) && ms >= 1000 ? `Worked for ${workedFor(ms)}` : "Steps";
+    const line = h("button.worked", { type: "button", "aria-expanded": "false" }, h("span", words), icon("chevron-right", "chev"));
+    line.addEventListener("click", () => {
+      const open = line.getAttribute("aria-expanded") !== "true";
+      line.setAttribute("aria-expanded", String(open));
+      for (const b of blocks) b.dataset.open = String(open);
+    });
+    blocks[0].before(line);
   }
 
   /// A finished turn shows its answer, not its steps. A block keeps one line only when a step
@@ -661,6 +690,7 @@ class TurnView {
     if (this.textEl && !msg.cancelled && !msg.error) this.markAnswer();
     else this.textEl?.classList.remove("streaming");
     this.closeBlocks();
+    this.worked(msg.elapsed_ms);
     if (msg.error) {
       this.notice(msg.error, "error");
       // Out of credit: the provider's words, then what to do (the host words it).

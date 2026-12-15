@@ -34,3 +34,12 @@ page, so an app that reopens a row (`carry`) still can.
 
 - Inspecting a successful call from the chat is gone. The trace keeps every call.
 - `page.mjs` scenarios and `work-lines.test.mjs` hold the rule.
+
+## Amendment 2026-12-15: how long it worked
+
+The owner approved one quiet line on a finished turn that took steps, "Worked for 1m 12s" with a
+chevron (Grok, the UI reference, says "Thought for"). It is the only way into steps that went
+right, which this ADR had left with none. A click opens every block of the turn and again closes
+them. A turn with no step has no line; a turn without a time says "Steps". A failed step keeps
+its own line. The time is `elapsed_ms` of `turn_finished` and of a stored turn; an app's
+`chatView` turn may pass it (ARK Desktop passes its task's time).

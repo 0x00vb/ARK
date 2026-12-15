@@ -1241,6 +1241,11 @@ async function openEntry(entry) {
     return true;
   }
   if (entry.session) return api.openAgentChat(entry.name, { project: entry.project, session: entry.session });
+  // One of an agent's chats at work (a row under it): that chat. The default opens without an id.
+  if (entry.chat) {
+    if (!await homeFor(entry.agent, mine)) return false;
+    return api.openAgentChat(entry.agent.name, { project: entry.agent.project, conversation: entry.chat.default ? undefined : entry.chat.id });
+  }
   // This computer's agent while the window shows a chat on another one: its chats are listed here.
   if (!await homeFor(entry, mine)) return false;
   const latest = (await agentChats(entry))[0];

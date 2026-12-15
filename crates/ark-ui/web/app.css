@@ -394,6 +394,19 @@ kbd { font: 11px var(--font); color: var(--text-3); }
   transition-timing-function: var(--ease);
 }
 .agent-btn:active { scale: 0.97; }
+/* An agent's chats at work, under its row (indented to its name) or, for a tile, after the tiles with its small face. */
+.agent-item[data-kind="live"] { flex-basis: 100%; }
+.agent-item[data-kind="tile"] + .agent-item[data-kind="live"] { margin-top: 10px; }
+.agent-live-row { min-height: 28px; gap: 8px; padding: 0 8px 0 48px; font-size: 13px; color: var(--text-2); }
+.agent-live-row[data-under-tile] { padding-left: 10px; }
+.agent-live-face { display: inline-flex; flex: none; }
+.agent-live-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-live-glyph { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.agent-live-row[data-mark="working"] .agent-live-glyph { animation: live-pulse 1.4s var(--ease) infinite; }
+.agent-live-row[data-mark="asking"] .agent-live-glyph { background: var(--text); }
+#agents[data-offline="true"] .agent-live-glyph { visibility: hidden; }
+@keyframes live-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .agent-live-row[data-mark="working"] .agent-live-glyph { animation: none; } }
 .agent-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
 .agent-btn[aria-current="true"] { background: var(--active); color: var(--text); }
 @media (hover: hover) and (pointer: fine) {
@@ -744,6 +757,17 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .work-head .chev { width: 13px; height: 13px; transition: rotate 220ms var(--ease); }
 .work[data-open="true"] > .work-head .chev { rotate: 90deg; }
 .work-summary:empty { display: none; }
+/* "Worked for 1m 12s": the one line of a finished turn that took steps; it opens them. */
+.worked {
+  display: inline-flex; align-items: center; gap: 4px; align-self: flex-start;
+  border: 0; background: none; padding: 2px 6px 2px 0; margin-bottom: 2px;
+  font: inherit; font-size: 13px; color: var(--text-3); cursor: pointer;
+  transition: color 150ms var(--ease);
+}
+.worked:hover { color: var(--text-2); }
+.worked:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; border-radius: 6px; }
+.worked .chev { width: 13px; height: 13px; transition: rotate 220ms var(--ease); }
+.worked[aria-expanded="true"] .chev { rotate: 90deg; }
 /* The head shows once the block has a summary (set by closeBlocks). An attribute, not
    :has(:empty): the macOS web view does not restyle when the summary text arrives. */
 .work:not([data-summary]) > .work-head { display: none; }

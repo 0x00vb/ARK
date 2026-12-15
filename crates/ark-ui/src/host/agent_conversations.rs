@@ -1,7 +1,7 @@
 use super::*;
 use ark_interact::ark_orchestrate::{
-    agent_threads, latest_thread_preview, person_tasks, AgentRecord, AgentState, AgentThread,
-    OrchError, Origin, TaskRecord, TaskSpec, TaskState,
+    agent_threads, agent_threads_with, latest_thread_preview, person_tasks, AgentRecord,
+    AgentState, AgentThread, OrchError, Origin, TaskRecord, TaskSpec, TaskState,
 };
 use ark_sdk::prelude::ark_runtime::session::SessionRecord;
 use std::collections::{HashMap, HashSet};
@@ -523,6 +523,17 @@ impl Host {
                 tasks_in.insert(project.to_string(), person_tasks(&self.engine, project)?);
             }
             let preview = latest_thread_preview(&self.engine, agent, &tasks_in[project])?;
+            // Its chats at work or waiting for the person, waiting first: read only for an agent
+            // with work, so an idle store lists as fast as before.
+            let mut live: Vec<AgentThread> = if agent.running.is_empty() && !asking {
+                Vec::new()
+            } else {
+                agent_threads_with(&self.engine, agent, &tasks_in[project])?
+                    .into_iter()
+                    .filter(|t| t.running.is_some() || t.asking)
+                    .collect()
+            };
+            live.sort_by_key(|t| !t.asking);
             let own_folder = self
                 .engine
                 .store
@@ -547,6 +558,12 @@ impl Host {
                     "description": agent.spec.description,
                     "folder": own_folder.as_ref().or(entry.project.workspace.as_ref()),
                     "own_folder": own_folder.is_some(),
+                    "live": live.iter().map(|t| json!({
+                        "id": t.id,
+                        "title": t.title,
+                        "asking": t.asking,
+                        "default": t.default,
+                    })).collect::<Vec<_>>(),
                 }),
             ));
         }

@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- The sidebar shows an agent's chats at work: with two or more, each is a row under the agent
+  (a tile's after the tiles, with its face), waiting first, and opens that chat. A row's grey
+  line says "Needs you", "Working" or "n working" while there is a state. `agents {all}` rows
+  carry `live` (ADR 0112 amendment). `ark_orchestrate::agent_threads_with`.
+- A finished turn that took steps shows "Worked for 1m 12s", which opens its steps (ADR 0131
+  amendment). `chatView` turns take `elapsed_ms`.
+
 ### Fixed
 
 - The Terminal of an agent of this computer opens here, in the agent's own folder when it has

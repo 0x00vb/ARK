@@ -33,7 +33,7 @@ export function agentRows(count, { projects = ["a", "b", "c", "d", "e", "f"], tw
   return rows;
 }
 
-async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {}, scheds = null, scope = null } = {}) {
+async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {}, scheds = null, scope = null, desktop = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: coarse, reducedMotion });
   if (scope) await context.addInitScript((scope) => localStorage.setItem("ark-project:fixture", JSON.stringify(scope)), scope);
   if (pins || hidden) await context.addInitScript(([pins, hidden]) => {
@@ -41,6 +41,8 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     if (hidden) localStorage.setItem("ark-hidden-projects", JSON.stringify(hidden));
   }, [pins, hidden]);
   if (theme) await context.addInitScript(mode => localStorage.setItem("ark-theme", mode), theme);
+  // The Desktop window's shell (its keys), over the same browser transport.
+  if (desktop) await context.addInitScript(() => { window.__TAURI__ = {}; });
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   const errors = [], calls = [], unexpected = [];
@@ -210,7 +212,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
         };
       } });
     });
-    if (agentView && !failAgents && !holdAgents) await page.waitForFunction((n) => document.querySelectorAll("#agents .agent-item:not(.placeholder)").length === n, 1 + agents.filter((a) => !(hidden || []).some((h) => h.id === a.project)).length);
+    if (agentView && !failAgents && !holdAgents) await page.waitForFunction((n) => document.querySelectorAll("#agents .agent-item:not(.placeholder):not([data-kind=\"live\"])").length === n, 1 + agents.filter((a) => !(hidden || []).some((h) => h.id === a.project)).length);
     await run(page, { calls, emit, control, summary });
     assert.deepEqual(errors, [], "uncaught page errors");
     assert.deepEqual(unexpected, [], "unexpected fixture requests");
@@ -1363,3 +1365,93 @@ test("New project: a folder becomes the picked project, + opens there, and the p
   assert.deepEqual(await listed(page), ["ark"], "no agent there yet");
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("ark-project:fixture"))), { id: "n", name: "launch" });
 }));
+
+/// An agent's parallel work in sight (board/evidence/orca-threads-20261215): a row with two or
+/// more chats at work lists them under it, waiting first, and its grey line says the state.
+function liveRows() {
+  const rows = agentRows(8);
+  const builder = rows.find((r) => r.name === "Builder");
+  Object.assign(builder, { state: "running", asking: true, running: ["t1", "t2"], live: [
+    { id: "c1", title: "Fix the pay button", asking: true, default: false },
+    { id: "c2", title: "Release notes", asking: false, default: false },
+  ] });
+  const scout = rows.find((r) => r.name === "Scout");
+  Object.assign(scout, { state: "running", running: ["t3"], live: [{ id: "s1", title: "Triage", asking: false, default: true }] });
+  // Work in no listed chat (a stale task id, an unlisted lane): the mark stays, the line does not say so.
+  Object.assign(rows.find((r) => r.name === "Editor"), { state: "running", running: ["t9"], live: [] });
+  const planner = rows.find((r) => r.name === "Planner");
+  Object.assign(planner, { state: "running", running: ["t4", "t5"], live: [
+    { id: "p1", title: "Plan the week", asking: false, default: true },
+    { id: "p2", title: "Budget", asking: false, default: false },
+  ] });
+  return rows;
+}
+
+test("an agent row lists its chats at work under it, waiting first, and a click opens that chat", () => fixture(async (page) => {
+  const builder = page.locator('#agents .agent-item[data-key="a/Builder"]');
+  const live = page.locator('#agents .agent-item[data-agent="a/Builder"] .agent-live-row');
+  await live.first().waitFor();
+  assert.deepEqual(await live.evaluateAll((rows) => rows.map((row) => row.textContent.trim())), ["Fix the pay button", "Release notes"]);
+  assert.equal(await live.nth(0).getAttribute("data-mark"), "asking");
+  assert.equal(await live.nth(1).getAttribute("data-mark"), "working");
+  assert.equal(await builder.locator(".agent-sub").textContent(), "Needs you");
+  await live.nth(1).click();
+  await page.waitForFunction(() => window.opened.at(-1)?.conversation === "c2");
+  assert.deepEqual(await page.evaluate(() => window.opened.at(-1)), { name: "Builder", project: "a", conversation: "c2" });
+  // The default chat opens without an id, as a click on the agent does.
+  await page.locator('#agents .agent-item[data-agent="e/Planner"] .agent-live-row').first().click();
+  await page.waitForFunction(() => window.opened.at(-1)?.name === "Planner");
+  assert.equal(await page.evaluate(() => window.opened.at(-1).conversation), undefined);
+  assert.equal(await page.locator('#agents .agent-item[data-key="e/Planner"] .agent-sub').textContent(), "2 working");
+}, { agents: liveRows() }));
+
+test("one chat at work adds no row under the agent: the agent opens it; its line says Working", () => fixture(async (page) => {
+  const scout = page.locator('#agents .agent-item[data-key="d/Scout"]');
+  await scout.locator(".agent-sub").waitFor();
+  assert.equal(await page.locator('#agents .agent-item[data-agent="d/Scout"]').count(), 0);
+  assert.equal(await scout.locator(".agent-sub").textContent(), "Working");
+  assert.equal(await page.locator('#agents .agent-item[data-key="b/Writer"] .agent-sub').textContent(), "Latest with Writer");
+  assert.equal(await page.locator('#agents .agent-item[data-key="c/Editor"] .agent-sub').textContent(), "Latest with Editor", "no listed chat: the last answer");
+  assert.equal(await page.locator("#agents .agent-live-row").count(), 4, "Builder's two and Planner's two");
+}, { agents: liveRows() }));
+
+test("a tile's chats at work come after the tiles with its face, and the arrows reach them", () => fixture(async (page) => {
+  const live = page.locator('#agents .agent-item[data-agent="a/Builder"] .agent-live-row');
+  await live.first().waitFor();
+  const order = await page.locator("#agents .agent-item").evaluateAll((items) => items.map((item) => item.dataset.kind));
+  const lastTile = order.lastIndexOf("tile");
+  assert.deepEqual(order.slice(lastTile + 1, lastTile + 3), ["live", "live"], `${order}`);
+  assert.equal(await live.first().locator(".agent-live-face").count(), 1, "its face says whose chat it is");
+  assert.equal(await live.first().getAttribute("aria-label"), "Fix the pay button, Builder, needs you");
+  await page.locator('#agents .agent-btn[data-key="a/Builder"]').focus();
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.evaluate(() => document.activeElement.querySelector(".agent-live-title")?.textContent), "Fix the pay button");
+}, { agents: liveRows(), pins: [["a", "Builder"]] }));
+
+for (const [theme, width] of [["light", 1180], ["dark", 1180], ["light", 760]]) {
+  test(`chats at work under their agents read in ${theme} at ${width} px`, () => fixture(async (page) => {
+    // A narrow window keeps the sidebar as a drawer: open it as a person does.
+    if (width < 900) {
+      await page.locator("#reveal-sidebar").click();
+      await page.locator('.app[data-drawer="open"]').waitFor();
+      await page.waitForTimeout(500);
+    }
+    await page.locator("#agents .agent-live-row").first().waitFor();
+    const row = page.locator('#agents .agent-item[data-agent="a/Builder"] .agent-live-row').first();
+    const box = await row.boundingBox();
+    const title = await row.locator(".agent-live-title").boundingBox();
+    const name = await page.locator('#agents .agent-btn[data-key="a/Builder"] .agent-name').boundingBox();
+    assert.ok(Math.abs(title.x - name.x) <= 2, `the title lines up under the agent's name: ${title.x} ${name.x}`);
+    assert.ok(box.height >= 28, "a row is a target of 28 px at least");
+    await shot(page, `live-rows-${theme}-${width}`);
+  }, { agents: liveRows(), theme, width }));
+}
+
+test("⌘1 to ⌘9 count agents, not their chats at work", () => fixture(async (page) => {
+  await page.locator("#agents .agent-live-row").first().waitFor();
+  const agents = await page.locator("#agents .agent-btn:not(.agent-live-row)").evaluateAll((buttons) => buttons.map((b) => b.dataset.key));
+  const index = agents.indexOf("f/Archivist");
+  assert.ok(index > 0 && index < 9, `${agents}`);
+  await page.keyboard.press(`Meta+${index + 1}`);
+  await page.waitForFunction(() => window.opened.at(-1)?.name === "Archivist");
+}, { agents: liveRows(), desktop: true }));

@@ -83,6 +83,27 @@ function writePins(runtime, pins) {
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+
+/// An agent's chats at work or waiting, as entries of the list: only when there are two or
+/// more, as with one the agent itself opens it (`openEntry` opens the waiting or working chat
+/// first). An agent placed elsewhere lists none (its computer answers for it).
+function liveOf(entry, underTile) {
+  const live = Array.isArray(entry.live) ? entry.live : [];
+  if (entry.ark || entry.group || entry.place || live.length < 2) return [];
+  return live.map((chat) => ({ key: `live:${entry.key}:${chat.id}`, agent: entry, chat, label: chat.title || "Chat", underTile }));
+}
+
+/// The grey line of an agent row while there is something to say: it waits for the person,
+/// or how many of its chats work. Else the row shows its last answer.
+function stateLine(entry, mark) {
+  if (mark === "asking") return "Needs you";
+  if (mark !== "working") return null;
+  // The line names only chats the person can open: work in no listed chat keeps the mark.
+  if (!Array.isArray(entry.live)) return "Working";
+  const n = entry.live.length;
+  return n > 1 ? `${n} working` : n === 1 ? "Working" : null;
+}
+
 export class Sidebar {
   /// `nav` is the window's side of it: `runtime()`, `hasAgents()`, `loadAgents()`, `arkName()`,
   /// `arkFace(size)`, `open(entry)` (false when it could not), `newChat()`,
@@ -337,11 +358,23 @@ export class Sidebar {
   }
 
   find(key) {
-    return this.entries().find((entry) => entry.key === key) || null;
+    const entries = this.entries();
+    return entries.find((entry) => entry.key === key) || entries.flatMap((entry) => liveOf(entry, false)).find((entry) => entry.key === key) || null;
+  }
+
+  /// The agents in list order with their chats at work (board/evidence/orca-threads-20261215):
+  /// under a row, right after it; a tile's after the last tile, so the grid keeps its pairs and
+  /// arrows keep their order (`keys`).
+  withLive(entries) {
+    const out = entries.slice(0, this.tiles);
+    out.push(...out.flatMap((entry) => liveOf(entry, true)));
+    for (const entry of entries.slice(this.tiles)) out.push(entry, ...liveOf(entry, false));
+    return out;
   }
 
   mark(entry) {
     if (!this.online) return null;
+    if (entry.chat) return entry.chat.asking ? "asking" : "working";
     if (entry.ark) {
       if (this.board > 0 || this.attention.some((item) => !item.request?.agent)) return "asking";
       return this.working.size ? "working" : null;
@@ -352,7 +385,7 @@ export class Sidebar {
 
   draw() {
     this.paintScope();
-    const entries = this.arrange(this.entries());
+    const entries = this.withLive(this.arrange(this.entries()));
     const focused = this.list.contains(document.activeElement) ? document.activeElement.closest(".agent-btn")?.dataset.key : null;
     const seen = new Set();
     let previous = null;
@@ -363,7 +396,7 @@ export class Sidebar {
         item = this.item(entry.key);
         this.items.set(entry.key, item);
       }
-      this.paint(item, entry, index < this.tiles ? "tile" : "row");
+      this.paint(item, entry, entry.chat ? "live" : index < this.tiles ? "tile" : "row");
       const next = previous ? previous.nextElementSibling : this.list.firstElementChild;
       if (next !== item) this.list.insertBefore(item, next);
       previous = item;
@@ -423,10 +456,11 @@ export class Sidebar {
   paint(item, entry, kind) {
     const button = item.firstElementChild;
     const mark = this.mark(entry);
+    if (kind === "live") return this.paintLive(item, entry, mark);
     // Words another computer or the team gave (ADR 0147) are text only and short.
     const given = Boolean(entry.place);
     const label = given ? cap(entry.label, 60) : entry.label;
-    const sub0 = entry.twin ? entry.project_name : kind === "row" ? entry.preview : null;
+    const sub0 = entry.twin ? entry.project_name : kind === "row" ? stateLine(entry, mark) || entry.preview : null;
     const sub = given && sub0 ? cap(sub0, 120) : sub0;
     const signature = JSON.stringify([kind, label, sub, mark, entry.ark ? this.nav.arkFaceKey?.() ?? "" : entry.group ? entry.members.map((m) => m.look) : entry.look]);
     item.dataset.kind = kind;
@@ -444,6 +478,31 @@ export class Sidebar {
     const words = [label, entry.twin ? (given ? cap(entry.project_name, 60) : entry.project_name) : null, mark === "asking" ? "needs you" : mark === "working" ? "working" : null, away ? `${entry.place} is not answering` : null];
     button.setAttribute("aria-label", words.filter(Boolean).join(", "));
     button.title = entry.twin ? `${label}\n${given ? cap(entry.project_name, 60) : entry.project_name}` : label;
+    button.setAttribute("aria-disabled", String(!this.online));
+  }
+
+  /// A chat at work under its agent: the agent's small face when the agent is a tile (its row
+  /// is not right above), the spinner or the attention dot, the chat's title.
+  paintLive(item, entry, mark) {
+    const button = item.firstElementChild;
+    const signature = JSON.stringify(["live", entry.label, mark, entry.underTile, entry.agent.look]);
+    item.dataset.kind = "live";
+    item.dataset.agent = entry.agent.key;
+    button.classList.add("agent-live-row");
+    button.toggleAttribute("data-under-tile", entry.underTile);
+    if (mark) button.dataset.mark = mark;
+    else delete button.dataset.mark;
+    button.dataset.name = entry.label.toLocaleLowerCase();
+    if (button.dataset.signature !== signature) {
+      button.dataset.signature = signature;
+      button.replaceChildren(
+        ...(entry.underTile ? [h("span.agent-live-face", agentFace(entry.agent.name, 18, entry.agent.look))] : []),
+        h("span.agent-live-glyph", { "aria-hidden": "true" }),
+        h("span.agent-live-title", entry.label));
+    }
+    const words = [entry.label, entry.agent.label, mark === "asking" ? "needs you" : mark === "working" ? "working" : null];
+    button.setAttribute("aria-label", words.filter(Boolean).join(", "));
+    button.title = `${entry.label}\n${entry.agent.label}`;
     button.setAttribute("aria-disabled", String(!this.online));
   }
 
@@ -512,12 +571,13 @@ export class Sidebar {
 
   /// The nth agent (⌘1 to ⌘9).
   openNth(index) {
-    const key = this.buttons()[index]?.dataset.key;
+    const key = this.buttons().filter((button) => !button.classList.contains("agent-live-row"))[index]?.dataset.key;
     if (key) void this.open(key);
   }
 
   menu(key) {
     const entry = this.find(key);
+    if (entry?.chat) return this.menu(entry.agent.key);
     if (!entry || !this.online) return [];
     if (entry.group) {
       const ctx = { group: { id: entry.id, name: entry.label } };

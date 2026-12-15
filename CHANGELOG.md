@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.63.9] - 2026-12-15
+
 ### Added
 
 - Schedules: a button in the sidebar foot (apps with agents) opens one list of every schedule

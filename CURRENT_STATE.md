@@ -1,12 +1,15 @@
-# Schedules, Projects, chat finding: in progress on branch agent-threads (2026-12-15)
+# Core 0.63.9: Schedules, Projects, waiting chats first (2026-12-15)
 
 | Item | State |
 |---|---|
+| Latest tag | v0.63.9 (2026-12-15), over v0.63.8 (5ccd977). Worktree `ark-threads` (branch `agent-threads`), owner OK 2026-12-15 ("once done and reviewed send update and release") |
 | Asked | The owner (2026-12-14, 2026-12-15): one view of all schedules (view, edit, pause, run, delete, create); projects as folders with several agents, optional in the sidebar; better ways to find an agent's chats. Minimal, Grok-like |
-| Change | `schedules.js` view and `schedule_set` (ADR 0151, `Orchestrator::schedule_within`); the sidebar project line (`sidebar.js` scope, New project); chats waiting then working first (`app.js` `waitingFirst`). Uncommitted in worktree `ark-threads` |
-| Design | `../board/evidence/agent-suite-20261215/DESIGN-SCHEDULES.md` (qa design gate: pass after fixes) |
-| Gates | qa implementation (haiku): fail (Save retry could duplicate; Rust not run; cap not atomic; no ADR; tests missing). Fixed: lost answer reloads, cap under the insert lock with a 20-round race test, terminated text asserted, keyboard and New project tests, ADR 0151, plain words. Recheck and the Rust run pending |
-| Next | Rust test and clippy, page suites, Desktop dogfood with screenshots, qa recheck, release as v0.63.9 (prodready then takes later numbers) |
+| Change | 3fbbe43. `schedules.js` view on the window call `folder_schedule` (ADR 0151; `Orchestrator::schedule_within`, `default_thread`); the sidebar project line (`sidebar.js`, New project, Schedules follows the pick); chats waiting then working first (`app.js` `waitingFirst`) |
+| Found in the real app | The first run in the Desktop debug build: the view's chat-scoped resource calls had no chat and the host refused every one (now `folder_schedule`); a words-only edit rewrote the schedule's time zone (now kept); the project button stretched across the sidebar |
+| Tests | Rust: `the_folder_schedule_call_lists_pauses_runs_deletes_and_refuses_what_is_not_there`, `a_window_makes_and_changes_schedules_within_its_limits` (the 50 cap race failed before `schedule_within`); orchestration 22 of 22, scope 13 of 13, clippy clean. Page: node 45 of 45, WebKit 247 of 247 |
+| Gates | qa design: pass after fixes. qa implementation (haiku): fail, fixed; recheck fail (3 blockers: host path untested for list to delete, a folder's load error swallowed, a stale delete retried forever), fixed with tests that fail without them; recheck pass |
+| Dogfood | Desktop debug build patched to this tree on a fresh store: list, edit, New, Delete, Undo, Delete running out, the project menu and pick. `../board/evidence/agent-suite-20261215/shots/dogfood-*.png` |
+| Release gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` at load average 20 to 40: fmt, protocol, version, macOS 11, clippy, workspace tests pass; node 45 of 45; WebKit 245 of 247: "⌘N, the tile menu and /new" (4 of 4 alone) and "primary controls have distinct targets" (2 of 3 alone, fails on v0.63.8 too). The rest by hand with ci.sh's commands: page suite 67 of 69 (the 2 known), notification 3 of 3, release build, simulated bench no delta. Logs `../board/evidence/agent-suite-20261215/ark-0.63.9-*` |
 
 # Core 0.63.8 patch: opening an agent on another computer (2026-12-15)
 

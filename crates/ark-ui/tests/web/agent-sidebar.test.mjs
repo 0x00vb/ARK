@@ -433,6 +433,43 @@ test("/history opens this agent's chats in the search overlay, filtered by the w
   { id: "default-Writer", title: "Chapter one", updated_at: iso(9 * HOUR), turns: 2, running: null, asking: false, default: true },
 ] } }));
 
+const searchConversations = { "b:Writer": [
+  { id: "conv-2", title: "Chapter two", updated_at: iso(HOUR), turns: 0, running: "task-2", asking: false, default: false },
+  { id: "default-Writer", title: "Chapter one", updated_at: iso(9 * HOUR), turns: 2, running: null, asking: false, default: true },
+], "c:Editor": [{ id: "default-Editor", title: "Edits of a deleted agent", updated_at: iso(HOUR), turns: 3, running: null, asking: false, default: true }] };
+const searchGeneral = [
+  { id: "chat-a", title: "First draft", turns: 2, updated_at: iso(2 * HOUR), project: "a", project_name: "Notes" },
+  { id: "chat-c", title: "Old chat in a hidden folder", turns: 2, updated_at: iso(HOUR), project: "c", project_name: "Garden" },
+];
+const searchRows = async (page) => {
+  await page.locator("#search-chats").click();
+  await page.locator('#chat-search-results[aria-busy="false"]').waitFor();
+  return page.locator(".palette-item .palette-item-main > span:first-child").allTextContents();
+};
+
+test("Search lists agents' chats, a running one too, and nothing from a hidden folder", () => fixture(async (page) => {
+  const titles = await searchRows(page);
+  assert.ok(titles.includes("Chapter two"), `a chat whose first turn runs is found: ${titles}`);
+  assert.ok(titles.includes("Chapter one"));
+  assert.ok(titles.includes("First draft"), "ARK's chats stay while the window has ARK");
+  assert.ok(!titles.includes("Old chat in a hidden folder"), `hidden folder's chats stay out: ${titles}`);
+  assert.ok(!titles.includes("Edits of a deleted agent"), "a hidden folder's agent stays out");
+  const running = page.locator(".palette-item", { hasText: "Chapter two" });
+  assert.match(await running.innerText(), /Writer/);
+  assert.match(await running.innerText(), /Working/);
+  await page.locator(".palette-input").fill("chapter two");
+  await page.keyboard.press("Enter");
+  await page.getByText("Chat with Writer conv-2", { exact: true }).waitFor();
+}, { conversations: searchConversations, general: searchGeneral, hidden: [{ id: "c", name: "Garden" }] }));
+
+test("Search in an app with only its agents lists their chats and no ARK chats", () => fixture(async (page) => {
+  await page.evaluate(() => { window.ark.newAgent({ assistant: false, open() {} }); window.ark.refreshSidebar(); });
+  await page.waitForFunction(() => !document.querySelector('#agents [data-key="ark"]'));
+  const titles = await searchRows(page);
+  assert.ok(titles.includes("Chapter two"), `${titles}`);
+  assert.ok(!titles.includes("First draft"), `no ARK chats without ARK: ${titles}`);
+}, { conversations: searchConversations, general: searchGeneral, hidden: [{ id: "c", name: "Garden" }] }));
+
 test("the list is one tab stop: arrows by tile row, Home, End, typeahead and the menu key", () => fixture(async (page) => {
   await page.locator("#new-agent").focus();
   await page.keyboard.press("Tab");

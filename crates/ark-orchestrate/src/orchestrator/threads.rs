@@ -173,7 +173,8 @@ impl Orchestrator {
         Ok(session.id().to_string())
     }
 
-    /// The conversations of `agent` with turns, and its default one, newest first.
+    /// The conversations of `agent` with turns or a running turn, and its default one, newest
+    /// first.
     pub fn threads(&self, agent: &str) -> Result<Vec<AgentThread>, OrchError> {
         agent_threads(&self.inner.engine, self.project().id.as_str(), agent)
     }
@@ -215,13 +216,17 @@ pub fn agent_threads(
     for s in Session::list(engine, Some(&ProjectId(record.scope.clone())))? {
         let id = s.id.as_str();
         let default = Some(id) == session;
-        if !is_conversation(&s, &record.scope) || (s.turn_count == 0 && !default) || s.background {
+        if !is_conversation(&s, &record.scope) || s.background {
             continue;
         }
         let task = running.iter().find(|t| match own_thread(t, session) {
             Some(thread) => thread == id,
             None => default,
         });
+        // A chat whose first turn still runs has no turn yet and is listed all the same.
+        if s.turn_count == 0 && !default && task.is_none() {
+            continue;
+        }
         out.push(AgentThread {
             id: id.to_string(),
             title: objectives

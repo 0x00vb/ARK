@@ -1170,7 +1170,7 @@ async function arkChats() {
 
 async function agentChats(entry) {
   const rows = await api.call("agent_conversations", { agent: entry.name, project: entry.project });
-  return (Array.isArray(rows) ? rows : []).map(row => ({ id: row.id, title: row.title || "Untitled chat", updated_at: row.updated_at, default: !!row.default,
+  return (Array.isArray(rows) ? rows : []).map(row => ({ id: row.id, title: row.title || "Untitled chat", updated_at: row.updated_at, default: !!row.default, turns: row.turns || 0,
     mark: row.asking ? "asking" : row.running ? "working" : null }));
 }
 
@@ -2083,7 +2083,7 @@ async function searchChats({ scope = null, words = "" } = {}) {
       list.append(h("div.palette-empty", message));
     }
     shown.forEach((item, index) => {
-      const face = item.source ? item.source.face?.(item.entry, 28) || null : arkFace(28);
+      const face = item.face ? item.face(28) : item.source ? item.source.face?.(item.entry, 28) || null : arkFace(28);
       const row = h("div.palette-item", { id: `chat-search-${index}`, role: "option", "aria-selected": String(index === selected) },
         face ? h("span.palette-face", { "aria-hidden": "true" }, face) : null,
         h("span.palette-item-main", h("span", item.title || "Untitled"), h("span.palette-hint", [item.project?.name, item.description].filter(Boolean).join(" · "))),
@@ -2130,11 +2130,14 @@ async function searchChats({ scope = null, words = "" } = {}) {
         paint();
         return;
       }
-      const projects = await api.call("projects");
+      // What the sidebar can reach: no hidden folder, ARK's chats only while ARK has a tile.
+      const hidden = hiddenProjects();
+      const projects = (await api.call("projects")).filter(project => !hidden.has(project.id));
+      const withArk = assistant();
       const sources = [...registry.searchSources.values()];
       const groups = await Promise.all(projects.map(async (project) => {
         const results = await Promise.allSettled([
-          api.call("sessions", { project: project.id }),
+          withArk ? api.call("sessions", { project: project.id }) : [],
           ...sources.map(source => Promise.resolve().then(() => source.load(project, api))),
         ]);
         const rows = [];
@@ -2151,6 +2154,20 @@ async function searchChats({ scope = null, words = "" } = {}) {
         });
         return rows;
       }));
+      // Each agent the sidebar shows, with its chats; one whose first turn runs counts.
+      const agents = hasAgentView() ? (sidebar?.entries() || []).filter(entry => !entry.ark && !entry.group && entry.online !== false) : [];
+      const chatsOf = async (entry) => {
+        let chats;
+        try { chats = await agentChats(entry); } catch { failedProjects++; return []; }
+        return chats.filter(row => row.turns > 0 || row.mark).map(row => ({
+          title: row.title, description: entry.label, updated_at: row.updated_at, mark: row.mark, face: (size) => sidebar.face(entry, size),
+          open: () => entry.program ? api.openAgentChat(entry.name, { project: entry.project })
+            : entry.session ? api.openAgentChat(entry.name, { project: entry.project, session: entry.session })
+              : api.openAgentChat(entry.name, { project: entry.project, conversation: row.default ? undefined : row.id }),
+        }));
+      };
+      // Four at a time: an agent on another computer answers over the network.
+      for (let i = 0; i < agents.length; i += 4) groups.push(...await Promise.all(agents.slice(i, i + 4).map(chatsOf)));
       if (generation !== searchGeneration) return;
       items = groups.flat().sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0));
       loadState = "ready";

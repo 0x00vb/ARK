@@ -199,12 +199,13 @@ async fn one_conversation_queues_its_own_tasks() {
     let queued = f.o.task(&b).unwrap();
     assert_eq!(queued.state, TaskState::Queued);
     assert_eq!(queued.waiting_on.as_deref(), Some("agent w is busy"));
+    // A chat whose first turn runs has no turn recorded yet, and the person must still reach it.
     let rows = f.o.threads("w").unwrap();
-    assert_eq!(
-        rows.len(),
-        0,
-        "no turn recorded yet, and it is not the default"
-    );
+    assert_eq!(rows.len(), 1, "the running chat is listed: {rows:?}");
+    assert_eq!(rows[0].id, one);
+    assert_eq!(rows[0].turns, 0);
+    assert_eq!(rows[0].running.as_deref(), Some(a.as_str()));
+    assert!(!rows[0].default);
     release(&f, &[&a, &b]).await;
     assert_eq!(f.model.peak.load(Ordering::SeqCst), 1);
 }
@@ -711,4 +712,29 @@ async fn each_conversation_gets_its_own_vendor_session_and_releases_it_when_its_
         o.graph().agents[0].session.is_some(),
         "the default conversation keeps its session"
     );
+}
+
+#[tokio::test]
+async fn an_empty_chat_is_unlisted_and_a_stopped_first_turn_keeps_its_chat() {
+    let f = fixture().await;
+    let empty = f.o.start_thread("w").unwrap();
+    assert!(
+        f.o.threads("w").unwrap().iter().all(|r| r.id != empty),
+        "a chat nobody wrote in is not listed"
+    );
+    let one = f.o.start_thread("w").unwrap();
+    let a =
+        f.o.submit("w", TaskSpec::new("first words").thread(&one))
+            .unwrap();
+    until("the first turn to run", || f.model.in_flight() == 1).await;
+    f.o.cancel(&a).unwrap();
+    release(&f, &[&a]).await;
+    let rows = f.o.threads("w").unwrap();
+    let row = rows.iter().find(|r| r.id == one);
+    assert!(
+        row.is_some(),
+        "the person's chat stays after its first turn stopped: {rows:?}"
+    );
+    assert_eq!(row.unwrap().title, "first words");
+    assert!(rows.iter().all(|r| r.id != empty));
 }

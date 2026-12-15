@@ -124,9 +124,12 @@ const api = {
   dictationRoute: () => ({ place: places?.pending || state.summary?.place?.name || "", session: state.sessionId || "", runtime: places?.pending ? undefined : state.summary?.location?.runtime }),
   pendingModel: () => composer?.pendingModel || "",
   placeChanged: (place) => composer?.placeChanged(place),
-  // Resolves once the page shows chat `id`, rebuilt (a chat the host just opened).
-  shown: async (id) => {
-    for (let i = 0; i < 200 && (state.sessionId !== id || feed.booting); i++) await new Promise((r) => setTimeout(r, 25));
+  // Resolves once the page shows chat `id`, rebuilt (a chat the host just opened): 5 s at most,
+  // or sooner when `stop()` says so.
+  shown: async (id, stop) => {
+    // A chat on a computer that is not answering never finishes booting: it is shown as it is.
+    const booting = () => feed.booting && !AWAY.has(activeSummary()?.place?.state);
+    for (let i = 0; i < 200 && !stop?.() && (state.sessionId !== id || booting()); i++) await new Promise((r) => setTimeout(r, 25));
   },
   project: () => activeSummary()?.project,
   send: (text) => submit(text),
@@ -159,18 +162,25 @@ const api = {
     const view = [...registry.views.values()].find(view => view.agentConversation);
     if (!view) return fallback ? this.openSession(fallback) : false;
     const params = { name, ...(project ? { project } : {}), ...(conversation ? { conversation } : {}) };
+    // The latest open wins: an earlier one that finishes later does not take the window back.
+    const gen = ++opens;
     if (session) {
       // An agent on another computer: its chat there puts the window at its project. The view
-      // opens once the window is on that chat; its summary comes over the event stream, after
-      // the call returns.
-      try { await openChat(session); } catch (error) { toast(error.message); return false; }
-      await this.shown(session);
+      // opens once the window is on that chat (its summary comes over the event stream), even
+      // while the call still waits on a computer that is not answering.
+      let failed = null;
+      const opening = openChat(session).catch((error) => { failed = error; });
+      await this.shown(session, () => failed || gen !== opens);
+      if (gen !== opens) return false;
+      if (failed) { toast(failed.message); return false; }
       if (state.sessionId !== session) { toast("That chat did not open. Try again."); return false; }
       await showView(view.id, params);
+      void opening.then(() => { if (failed && gen === opens) toast(failed.message); });
       return true;
     }
     if (project) {
-      try { await arriveAt(project); } catch (error) { toast(error.message); return false; }
+      try { await arriveAt(project); } catch (error) { if (gen === opens) toast(error.message); return false; }
+      if (gen !== opens) return false;
       await showView(view.id, params);
       return true;
     }
@@ -349,6 +359,12 @@ const RESOURCE_METHODS = {
 function resourceMethod(method, params) {
   return method === "agents" && params?.all ? null : RESOURCE_METHODS[method];
 }
+
+/// Opens of an agent's chat, counted: only the latest one shows. Each open (a tile, a row, New
+/// chat, an app's call) takes a number and stops after any wait if a later one took another.
+let opens = 0;
+// The states of a far computer that is not answering, as a held chat's summary names them.
+const AWAY = new Set(["down", "refused", "too_old", "gone"]);
 
 /// Pictures waiting in a chat's composer while another chat is shown, by chat.
 const imageStash = new Map();
@@ -1048,17 +1064,18 @@ async function runCommand(line) {
 
 // ---- agents: who the window shows and opening their chats (ADR 0110) -----------------------
 
-/// Resolves once the window shows `project` on the same computer, opening it when it does not.
+/// Resolves once the window shows `project`, a folder of this computer, opening it when it does
+/// not: from another of its folders, or back from a chat on another computer.
 async function arriveAt(project) {
   const now = currentLocation();
-  if (now.project === project) return;
-  const runtime = now.runtime;
+  const home = state.runtime;
+  if (now.project === project && now.runtime === home) return;
   let off, timer;
   const observed = new Promise((resolve, reject) => {
     const inspect = () => {
       const at = currentLocation();
-      if (at.runtime !== runtime) reject(new Error("The computer changed. Try again."));
-      else if (at.project === project) resolve();
+      if (at.runtime !== home && at.runtime !== now.runtime) reject(new Error("The computer changed. Try again."));
+      else if (at.runtime === home && at.project === project) resolve();
     };
     off = onExt("ark:summary", inspect);
     timer = setTimeout(() => reject(new Error("The project did not open. Try again.")), 4000);
@@ -1177,6 +1194,7 @@ async function agentChats(entry) {
 /// A tile or row: the agent's latest chat in its own folder. ARK: its newest chat of any folder.
 /// An agent with no chat yet opens its first one, which becomes its default chat.
 async function openEntry(entry) {
+  const mine = ++opens;
   if (entry.group) {
     if (!groupView()) return false;
     await showView(groupView(), { id: entry.id });
@@ -1190,7 +1208,10 @@ async function openEntry(entry) {
     return true;
   }
   if (entry.session) return api.openAgentChat(entry.name, { project: entry.project, session: entry.session });
+  // This computer's agent while the window shows a chat on another one: its chats are listed here.
+  if (!await homeFor(entry, mine)) return false;
   const latest = (await agentChats(entry))[0];
+  if (mine !== opens) return false;
   // The default chat opens without an id: the view knows it before it lists the agent's chats.
   return api.openAgentChat(entry.name, { project: entry.project, conversation: latest && !latest.default ? latest.id : undefined });
 }
@@ -1202,9 +1223,21 @@ async function newChatWith(entry) {
   if (!entry || entry.ark) return arkNewChat();
   if (entry.program) return api.openAgentChat(entry.name, { project: entry.project });
   if (entry.session) return api.openAgentChat(entry.name, { project: entry.project, session: entry.session });
+  const mine = ++opens;
+  if (!await homeFor(entry, mine)) return false;
   let chats;
-  try { chats = await agentChats(entry); } catch (error) { toast(error.message); return false; }
+  try { chats = await agentChats(entry); } catch (error) { if (mine === opens) toast(error.message); return false; }
+  if (mine !== opens) return false;
   return api.openAgentChat(entry.name, { project: entry.project, ...(chats.some(chat => chat.default) ? { conversation: "new" } : {}) });
+}
+
+/// The window back on this computer, at the folder of `entry` (an agent of this computer), when
+/// it shows a chat on another computer. False when it could not go back (with a toast) or a later
+/// open (`mine`) took over.
+async function homeFor(entry, mine) {
+  if (currentLocation().runtime === state.runtime) return true;
+  try { await arriveAt(entry.project); } catch (error) { if (mine === opens) toast(error.message); return false; }
+  return mine === opens;
 }
 
 function newChatWithCurrent() {

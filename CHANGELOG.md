@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- From a chat on another computer, clicking an agent of this computer opens it in its folder.
+  Before, its chats were asked of the other computer, and the page said "Could not open".
+- An agent on a computer that does not answer opens at once and says it can't be reached.
+  Before, the window showed a plain chat for about 5 seconds first.
+- The latest click wins: a slow open of a chat on another computer no longer takes the window
+  back after the person went to another chat (page and host, `held_open`).
+
 ## [0.63.7] - 2026-12-14
 
 ### Fixed

@@ -72,6 +72,8 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     const key = `${ref.kind}:${operation.kind}`;
     const input = operation.input || {};
     if (key === "project:agent_conversations") {
+      // A call at a chat on another computer goes there, which knows no folder of this one.
+      if (ref.location.runtime !== "fixture") throw Error("That computer is not answering");
       if (control.holdConversations) await control.holdConversations;
       if (control.failConversations) throw Error("store busy");
       return structuredClone(conversations[`${input.project || ref.location.project}:${input.agent}`] || [{ id: `default-${input.agent}`, title: input.agent, updated_at: iso(HOUR), turns: 0, running: null, asking: false, default: true }]);
@@ -103,12 +105,17 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     dictation_status: () => ({ status: "unavailable" }),
     resource,
     open_project: (params) => { switchTo(params.id, generalChats.find((chat) => chat.project === params.id)?.id || `empty-${params.id}`); return null; },
-    open_session: (params) => {
-      // A chat held for another computer (ADR 0114, 0139): its summary names that runtime.
+    open_session: async (params) => {
+      // A chat held for another computer (ADR 0114, 0139): its summary names that runtime. One
+      // that does not answer is shown at once and the call waits on it (`slow` ms).
       if (held[params.id]) {
+        const chat = held[params.id];
         summary.session = { id: params.id, title: "", turns: 1 };
-        summary.location = { runtime: held[params.id].runtime, project: held[params.id].project, session: params.id };
-        setTimeout(() => void emit({ kind: "summary", summary: structuredClone(summary) }), 30);
+        summary.location = { runtime: chat.runtime, project: chat.project, session: params.id };
+        const shown = structuredClone(summary);
+        if (chat.away) shown.place = { name: chat.runtime, state: "gone" };
+        setTimeout(() => void emit({ kind: "summary", summary: shown }), 30);
+        if (chat.slow) await new Promise((done) => setTimeout(done, chat.slow));
         return null;
       }
       switchTo(generalChats.find((chat) => chat.id === params.id)?.project || summary.project.id, params.id); return null;
@@ -946,3 +953,36 @@ test("words a team computer gave are text only and short: no markup, no control 
 function evilName() {
   return '<img src=x onerror="window.pwned=1">' + "x".repeat(200);
 }
+
+// The owner on Desktop 0.30.6: an agent moved to a MacBook that did not answer opened, then the
+// agent they came from said "Could not open": its chats were asked of the MacBook.
+test("back from an agent on another computer, an agent here opens in its folder", () => fixture(async (page) => {
+  await page.locator('#agents .agent-btn[data-name="scout"]').first().click();
+  await page.waitForFunction(() => window.openedAt?.runtime === "laptop");
+  await page.locator('#agents .agent-btn[data-name="writer"]').first().click();
+  await page.waitForFunction(() => window.opened.at(-1)?.name === "Writer");
+  assert.deepEqual(await page.evaluate(() => window.ark.summary().location.runtime), "fixture");
+  assert.equal(await page.evaluate(() => window.ark.summary().project.id), "b");
+  assert.equal(await page.locator(".toast", { hasText: "Could not open" }).count(), 0);
+}, {
+  agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: false, session: "held-1" }],
+  held: { "held-1": { runtime: "laptop", project: "remote-p", away: true, slow: 1500 } },
+}));
+
+// A computer that does not answer keeps the open waiting: the agent shows at once, saying so,
+// and a click on another agent meanwhile is the one that stays.
+test("an agent on a computer that does not answer shows at once, and a later click wins", () => fixture(async (page) => {
+  await page.locator('#agents .agent-btn[data-name="scout"]').first().click();
+  // Before the call returns (1.5 s): the agent shows, on its computer, with no toast.
+  await page.waitForFunction(() => window.opened.at(-1)?.name === "Scout", null, { timeout: 1000 });
+  assert.equal(await page.evaluate(() => window.openedAt?.runtime), "laptop");
+  assert.deepEqual(await page.locator(".toast", { hasText: /\S/ }).allTextContents(), []);
+  await page.locator('#agents .agent-btn[data-name="writer"]').first().click();
+  await page.waitForTimeout(2200);
+  assert.equal(await page.evaluate(() => window.opened.at(-1)?.name), "Writer");
+  assert.equal(await page.evaluate(() => window.ark.summary().location.runtime), "fixture");
+  assert.deepEqual(await page.locator(".toast", { hasText: /\S/ }).allTextContents(), [], "a superseded open says nothing");
+}, {
+  agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: false, session: "held-1" }],
+  held: { "held-1": { runtime: "laptop", project: "remote-p", away: true, slow: 1500 } },
+}));

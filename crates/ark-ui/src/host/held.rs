@@ -306,11 +306,23 @@ impl Host {
                 .await;
         }
         *self.held.lock().unwrap() = Some(chat.session.clone());
+        // A computer that is not answering, or is gone, is shown as that at once: the waits
+        // below take seconds on it.
+        if !matches!(
+            self.links.state(&chat.place),
+            Some(State::Ok | State::Starting)
+        ) {
+            self.emit_held_summary(&chat);
+        }
         self.ensure_relay(&chat.place).await;
         let _ = self.held_read(&chat).await;
         let summary = self.held_summary(&chat);
-        self.emit(json!({ "kind": "summary", "summary": summary }));
-        self.emit_working();
+        // A computer that does not answer keeps this open waiting: windows that went to
+        // another chat meanwhile stay there.
+        if self.held.lock().unwrap().as_deref() == Some(&chat.session) {
+            self.emit(json!({ "kind": "summary", "summary": summary }));
+            self.emit_working();
+        }
         Ok(summary)
     }
 

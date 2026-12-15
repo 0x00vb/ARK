@@ -2318,6 +2318,68 @@ async fn project_of(host: &Arc<Host>) -> String {
         .to_string()
 }
 
+/// Opening a moved agent's chat waits on a server that does not answer. A window that goes
+/// back to a folder here meanwhile stays there: the late open does not pull it to the server.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_late_open_of_an_away_chat_does_not_take_the_window_back() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (port, token, stop, thread) = away_server(dir_b.path());
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let project = project_of(&a).await;
+    resource_call(
+        &a,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"scout","title":"Scout"}}),
+    )
+    .await
+    .unwrap();
+    let moved = a
+        .call(
+            "agent_move",
+            json!({"agent":"scout","project":project,"place":"vps"}),
+        )
+        .await
+        .unwrap();
+    let session = moved["session"].as_str().unwrap().to_string();
+    stop.send(()).unwrap();
+    thread.join().unwrap();
+    until("B to count as away", async || {
+        a.links().state("vps") != Some(ark_interact::links::State::Ok)
+    })
+    .await;
+
+    let seen = record(&a);
+    let opening = {
+        let (a, session) = (a.clone(), session.clone());
+        tokio::spawn(async move { a.call("open_session", json!({ "id": session })).await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let early = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|v| v["kind"] == "summary" && v["summary"]["location"]["session"] == session);
+    assert!(
+        early,
+        "a chat whose computer is away is shown at once, not after the waits"
+    );
+    a.call("open_project", json!({ "id": project }))
+        .await
+        .unwrap();
+    let home = seen.lock().unwrap().len();
+    let _ = opening.await.unwrap();
+    let late: Vec<Value> = seen.lock().unwrap()[home..]
+        .iter()
+        .filter(|v| v["kind"] == "summary" && v["summary"]["location"]["session"] == session)
+        .cloned()
+        .collect();
+    assert!(late.is_empty(), "the window was taken back: {late:?}");
+    let now = a.call("summary", json!({})).await.unwrap();
+    assert_ne!(now["location"]["session"], session, "{now}");
+}
+
 /// B on a runtime of its own, so that it can go away: (its port, its token, stop).
 fn away_server(
     dir: &std::path::Path,
@@ -2653,6 +2715,7 @@ async fn a_moved_agents_folder_is_a_folder_on_its_computer() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_move_drops_a_model_the_computer_does_not_offer() {
+    fake_ollama().await;
     let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
     let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;

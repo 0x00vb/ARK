@@ -1857,7 +1857,14 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 .await;
             }
             // With the agents of computers that joined this runtime (ADR 0139).
-            let body = json!({ "agents": host.all_agents_placed().await? });
+            // The window's chats at work (`live`) are not part of the phone's AgentRow.
+            let mut agents = host.all_agents_placed().await?;
+            for row in agents.as_array_mut().into_iter().flatten() {
+                if let Some(row) = row.as_object_mut() {
+                    row.remove("live");
+                }
+            }
+            let body = json!({ "agents": agents });
             respond(
                 &mut sock,
                 "200 OK",

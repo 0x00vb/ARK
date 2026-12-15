@@ -1,3 +1,13 @@
+# Schedules, Projects, chat finding: in progress on branch agent-threads (2026-12-15)
+
+| Item | State |
+|---|---|
+| Asked | The owner (2026-12-14, 2026-12-15): one view of all schedules (view, edit, pause, run, delete, create); projects as folders with several agents, optional in the sidebar; better ways to find an agent's chats. Minimal, Grok-like |
+| Change | `schedules.js` view and `schedule_set` (ADR 0151, `Orchestrator::schedule_within`); the sidebar project line (`sidebar.js` scope, New project); chats waiting then working first (`app.js` `waitingFirst`). Uncommitted in worktree `ark-threads` |
+| Design | `../board/evidence/agent-suite-20261215/DESIGN-SCHEDULES.md` (qa design gate: pass after fixes) |
+| Gates | qa implementation (haiku): fail (Save retry could duplicate; Rust not run; cap not atomic; no ADR; tests missing). Fixed: lost answer reloads, cap under the insert lock with a 20-round race test, terminated text asserted, keyboard and New project tests, ADR 0151, plain words. Recheck and the Rust run pending |
+| Next | Rust test and clippy, page suites, Desktop dogfood with screenshots, qa recheck, release as v0.63.9 (prodready then takes later numbers) |
+
 # Core 0.63.8 patch: opening an agent on another computer (2026-12-15)
 
 | Item | State |
@@ -9,7 +19,8 @@
 | Tests | `places.rs` `a_late_open_of_an_away_chat_does_not_take_the_window_back` (fails without each half); `agent-sidebar.test.mjs` two tests (fail without app.js). `a_move_drops_a_model_the_computer_does_not_offer` uses `fake_ollama` |
 | Gates | qa (haiku): fail (3 blockers), fixed; recheck pass after the Desktop half showed "can't be reached" from the summary |
 | Release gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` at load average 40 to 60 (another project): fmt, protocol, version, macOS 11, clippy pass; tests stopped at `ark-interact` `exchanges` (order tie, 3 of 3 alone). The rest with `--no-fail-fast`: node 45 of 45, WebKit 231 of 231, page suite the 2 known, release build, simulated bench no delta; `places` `a_move_drops_a_model_the_computer_does_not_offer` (B's model list reads this Mac's Claude and Codex sign-ins in 2 s against a 3 s limit; fails alone at load 60, as in v0.63.7's gate) and `serve` `route_models_create_and_change_are_typed_idempotent_and_durable` (2 of 3 alone). Logs `../board/evidence/agent-open-20261215/ark-*.log` |
-| Consumers | Desktop 0.30.7 pins this tag |
+| Fresh clone | `verify-release.sh v0.63.8`: all checks passed (`../board/evidence/agent-open-20261215/ark-0.63.8-verify.log`) |
+| Consumers | Desktop 0.30.7 pins this tag (published 2026-12-15) |
 
 # Core 0.63.7 patch: a running new chat is listed, Search without deleted folders (2026-12-14)
 

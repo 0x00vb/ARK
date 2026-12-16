@@ -47,9 +47,17 @@ function saveHiddenProjects(hidden) {
   }
 }
 
+/// A project is the folder its agents work in (an agent's own folder, else its top folder's);
+/// an agent with no folder stays with its top folder.
+export function projectOf(agent) {
+  const folder = typeof agent.folder === "string" && agent.folder ? agent.folder : null;
+  if (!folder) return { id: agent.project, name: agent.project_name || "Untitled" };
+  return { id: folder, name: folder.split(/[\\/]/).filter(Boolean).pop() || folder };
+}
+
 /// Pinned agents of one runtime, in the order they were pinned: `[project, name]` pairs.
-/// The project the sidebar shows, per runtime: `{ id, name }` of a top folder; none: all.
-/// The name is kept so a project with no agent yet still reads as itself.
+/// The project the sidebar shows, per runtime: `{ id, name, project, folder }`, the folder and
+/// where a new agent goes there; none: all. Kept so a project with no agent yet reads as itself.
 const SCOPE = "ark-project:";
 function readScope(runtime) {
   try {
@@ -254,32 +262,54 @@ export class Sidebar {
     this.nav.settled?.(this.arrange(this.entries()));
   }
 
-  /// The top folders whose agents show, by name.
+  /// The folders whose agents show, by name. A new agent of one goes into the top folder whose
+  /// folder it is, else into an agent's top folder with the folder as its own.
   projects() {
     const byId = new Map();
     for (const agent of this.agents || []) {
       if (this.hidden.has(agent.project) || agent.place) continue;
-      const seen = byId.get(agent.project) || { id: agent.project, name: agent.project_name || "Untitled", count: 0 };
+      const { id, name } = projectOf(agent);
+      const seen = byId.get(id) || { id, name, count: 0 };
+      if (!seen.project || (seen.folder && !agent.own_folder)) Object.assign(seen, { project: agent.project, folder: agent.own_folder ? id : null });
       seen.count++;
-      byId.set(agent.project, seen);
+      byId.set(id, seen);
     }
     return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /// The project the list shows, when one is picked and not hidden.
+  /// The project the list shows: a picked one that still has agents here, or one made with
+  /// New project that has none yet. A pick of a hidden folder is not shown.
+  picked() {
+    const saved = readScope(this.nav.runtime());
+    if (!saved) return null;
+    return this.projects().find((p) => p.id === saved.id) || (saved.fresh && typeof saved.project === "string" && !this.hidden.has(saved.project) ? saved : null);
+  }
+
   scope() {
-    const picked = readScope(this.nav.runtime());
-    return picked && !this.hidden.has(picked.id) ? picked.id : null;
+    return this.picked()?.id ?? null;
+  }
+
+  /// Whether an agent shows under the picked project, the pick read once.
+  scopeFilter() {
+    const scope = this.scope();
+    return (agent) => this.inScope(agent, scope);
+  }
+
+  /// Whether an agent's tile shows under the picked project.
+  inScope(agent, scope = this.scope()) {
+    if (this.hidden.has(agent.project)) return false;
+    return !scope || projectOf(agent).id === scope;
   }
 
   /// Where a new agent goes: the picked project, else the window's own place.
   scopeLocation() {
-    const project = this.scope();
-    return project ? { runtime: this.nav.runtime(), project } : null;
+    const picked = this.picked();
+    if (!picked?.project) return null;
+    return { runtime: this.nav.runtime(), project: picked.project, ...(picked.folder ? { folder: picked.folder } : {}) };
   }
 
   pick(project) {
-    saveScope(this.nav.runtime(), project && { id: project.id, name: project.name });
+    saveScope(this.nav.runtime(), project && { id: project.id, name: project.name, project: project.project, ...(project.folder ? { folder: project.folder } : {}), ...(project.fresh ? { fresh: true } : {}) });
     this.order = null;
     this.draw();
     document.dispatchEvent(new CustomEvent("ark:scope"));
@@ -307,11 +337,9 @@ export class Sidebar {
   }
 
   paintScope() {
-    const many = this.agentView && (this.projects().length > 1 || !!this.scope());
-    this.scopeButton.hidden = !many;
-    if (!many) return;
-    const current = this.scope();
-    const name = current ? this.projects().find((p) => p.id === current)?.name || readScope(this.nav.runtime())?.name || "Project" : "All";
+    this.scopeButton.hidden = !this.agentView;
+    if (!this.agentView) return;
+    const name = this.picked()?.name || "All";
     this.scopeButton.replaceChildren(h("span.agents-scope-name", name), icon("chevron-down"));
     this.scopeButton.setAttribute("aria-label", `Project: ${name}`);
   }
@@ -320,7 +348,7 @@ export class Sidebar {
     const name = this.nav.arkName() || "ARK";
     const ark = { key: ARK, ark: true, name, label: name };
     const scope = this.scope();
-    const shown = (this.agents || []).filter((agent) => !this.hidden.has(agent.project) && (!scope || agent.project === scope));
+    const shown = (this.agents || []).filter((agent) => this.inScope(agent, scope));
     const label = (agent) => agent.title || agent.name;
     const seen = new Map();
     for (const agent of shown) seen.set(label(agent).toLocaleLowerCase(), (seen.get(label(agent).toLocaleLowerCase()) || 0) + 1);
@@ -328,7 +356,8 @@ export class Sidebar {
       ...agent, look: typeof agent.look === "string" ? agent.look : "", key: agentKey(agent.project, agent.name), label: label(agent), twin: seen.get(label(agent).toLocaleLowerCase()) > 1,
     }));
     const looks = new Map(shown.map((agent) => [agentKey(agent.project, agent.name), agent.look || ""]));
-    const groups = (this.groups || []).filter((group) => !scope || (group.members || []).some((m) => m.project === scope)).map((group) => ({
+    const rows = new Map((this.agents || []).map((agent) => [agentKey(agent.project, agent.name), agent]));
+    const groups = (this.groups || []).filter((group) => !scope || (group.members || []).some((m) => projectOf(rows.get(agentKey(m.project, m.agent)) || { project: m.project }).id === scope)).map((group) => ({
       key: `group:${group.id}`, group: true, id: group.id, name: group.name, label: group.name, updated_ms: group.updated_ms,
       members: (group.members || []).map((m) => ({ ...m, look: looks.get(agentKey(m.project, m.agent)) || "" })),
     }));

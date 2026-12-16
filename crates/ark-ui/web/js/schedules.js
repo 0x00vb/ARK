@@ -62,12 +62,14 @@ function schedules(el, ark, deps) {
     const hidden = new Set(ark.hiddenFolders());
     const all = await deps.loadAgents();
     if (mine !== gen) return;
-    const only = deps.scope?.();
-    agents = all.filter((a) => !a.place && !a.program && !hidden.has(a.project) && (!only || a.project === only));
+    const everyone = all.filter((a) => !a.place && !a.program && !hidden.has(a.project));
+    agents = everyone.filter(deps.scopeFilter ? deps.scopeFilter() : () => true);
     const folders = [...new Set(agents.map((a) => a.project))];
     const next = [], gone = new Set();
     const slow = setTimeout(() => { if (alive && !loaded && mine === gen) draw("Loading"); }, 300);
-    const kept = (s) => !undoing.has(s.id) && !pending().some((p) => p.id === s.id);
+    // A top folder holds agents of other projects too (their own folders): theirs stay out.
+    const elsewhere = (s) => everyone.some((a) => a.project === s.project && a.name === s.agent) && !agents.some((a) => a.project === s.project && a.name === s.agent);
+    const kept = (s) => !undoing.has(s.id) && !pending().some((p) => p.id === s.id) && !elsewhere(s);
     await Promise.all(folders.map(async (project) => {
       try {
         const got = await call(project, "schedules", {});

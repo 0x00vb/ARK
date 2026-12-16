@@ -75,3 +75,20 @@ bot's threads under it (`board/evidence/orca-threads-20261215/`, in the workspac
 
 Rejected: a row per started helper under the agent that started it (the helper is an agent with
 its own row that already shows it working); a model mark per chat (noise; not in the listing).
+
+## Amendment 2026-12-15: a project is the folder its agents work in
+
+The owner on Desktop 0.31.0: agents in their own folders showed no project line. All five of
+their agents sat in one top project ("Personal"), each with its own folder, and the line
+grouped by top project, so it hid with one group.
+
+| Part | Rule |
+|---|---|
+| Project | An agent's project is the folder it works in: the row's `folder` (its own folder, else its top folder's), named by the folder's last part. An agent with no folder stays with its top folder |
+| Line | The project line shows whenever the window lists agents, so New project is always one click away |
+| Pick | A pick is kept as `{id, name, project, folder}`: the folder, and where + makes the agent. A New project pick is marked `fresh` and stays with no agent yet; any other pick of a folder with no agent left reads as All |
+| Shared folder | When the folder is a top folder's own workspace and also another agent's own folder, + goes into that top folder, with no folder change |
+| + | In a picked project that is an agent's own folder, `newAgent.open` gets `location.folder`; the app gives the new agent that folder |
+| Schedules | A picked project lists only its agents' schedules; another folder's agents in the same top project stay out |
+
+Hiding a folder from the sidebar still hides a top project with all its agents.

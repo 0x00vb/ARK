@@ -2471,7 +2471,7 @@ async function bootOnce(again) {
     registerCalendar(window.ark);
     // One list of every schedule, when the app runs agents.
     registerSchedules(window.ark, { runtime: () => state.runtime, hasAgents: hasAgentView, loadAgents: () => transport.call("agents", { all: true }),
-    folder: (project, op, input) => transport.call("folder_schedule", { project, op, input }), scope: () => sidebar?.scope() ?? null });
+    folder: (project, op, input) => transport.call("folder_schedule", { project, op, input }), scopeFilter: () => sidebar ? sidebar.scopeFilter() : () => true });
   }
   if (detachedWindow) {
     secondaryChats.get(detachedSession)?.dispose();
@@ -2558,7 +2558,8 @@ async function start() {
       const path = await askFolder(anchor, "New project");
       if (!path || !await api.addProject({ path })) return null;
       const made = (await transport.call("projects").catch(() => [])).find(project => project.current);
-      return made ? { id: made.id, name: made.name } : null;
+      // A project is its folder; a new agent there goes into this top folder.
+      return made ? { id: made.workspace || made.id, name: made.name, project: made.id, fresh: true } : null;
     },
     settled: (entries) => void agentsSettled(entries),
     toast,

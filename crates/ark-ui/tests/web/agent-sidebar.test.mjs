@@ -33,7 +33,7 @@ export function agentRows(count, { projects = ["a", "b", "c", "d", "e", "f"], tw
   return rows;
 }
 
-async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {}, scheds = null, scope = null, desktop = false } = {}) {
+async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {}, scheds = null, scope = null, desktop = false, settle = true } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: coarse, reducedMotion });
   if (scope) await context.addInitScript((scope) => localStorage.setItem("ark-project:fixture", JSON.stringify(scope)), scope);
   if (pins || hidden) await context.addInitScript(([pins, hidden]) => {
@@ -212,7 +212,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
         };
       } });
     });
-    if (agentView && !failAgents && !holdAgents) await page.waitForFunction((n) => document.querySelectorAll("#agents .agent-item:not(.placeholder):not([data-kind=\"live\"])").length === n, 1 + agents.filter((a) => !(hidden || []).some((h) => h.id === a.project)).length);
+    if (settle && agentView && !failAgents && !holdAgents) await page.waitForFunction((n) => document.querySelectorAll("#agents .agent-item:not(.placeholder):not([data-kind=\"live\"])").length === n, 1 + agents.filter((a) => !(hidden || []).some((h) => h.id === a.project)).length);
     await run(page, { calls, emit, control, summary });
     assert.deepEqual(errors, [], "uncaught page errors");
     assert.deepEqual(unexpected, [], "unexpected fixture requests");
@@ -1199,6 +1199,16 @@ test("a picked project shows only its schedules; All shows every one again", () 
   assert.ok(box.width < 140, `the project line fits its name (${box.width} px)`);
 }, { scheds: twoFolders() }));
 
+test("agents of one project in their own folders: a picked folder shows only its agents' schedules", () => fixture(async (page) => {
+  await openSchedules(page);
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 3);
+  await page.locator("#agents-scope").click();
+  await page.locator(".context-menu").getByRole("menuitem", { name: "qendaweb" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 2);
+  assert.deepEqual((await rowTexts(page)).sort(), ["Plan the launch", "Review the booking page"]);
+  assert.equal(await page.locator(".sched-row.dim").count(), 0, "no row reads as a deleted agent's");
+}, { agents: ownFolders(), scheds: { p: [sched("s-1", "Engineer", "Review the booking page"), sched("s-2", "Ceo", "Plan the launch"), sched("s-3", "Fre", "Count the orders")] } }));
+
 test("a folder that does not answer is said with Try again, never shown as no schedules", () => fixture(async (page, { control }) => {
   control.silent = "b";
   await openSchedules(page);
@@ -1262,10 +1272,58 @@ test("a working agent's tile opens the chat that waits or works, and its Chats m
 // Projects: a project is a top folder with several agents (owner's option A), optional.
 const listed = (page) => page.locator("#agents .agent-item:not(.placeholder):not([data-leaving])").evaluateAll((items) => items.map((item) => item.dataset.key));
 
-test("one folder of agents: no project line; the list is as before", () => fixture(async (page) => {
-  await page.waitForTimeout(200);
-  assert.equal(await page.locator("#agents-scope").isHidden(), true);
+test("one folder of agents: the project line still offers New project", () => fixture(async (page) => {
+  const line = page.locator("#agents-scope");
+  await line.waitFor();
+  assert.equal(await line.textContent(), "All");
+  await line.click();
+  assert.deepEqual(await page.locator(".context-menu .menu-item > span:not(.ico)").allTextContents(), ["All", "Folder A", "New project"]);
 }, { agents: agentRows(3, { projects: ["a"], twin: false }) }));
+
+// The owner's store (2026-12-15): every agent in one top project, each working in its own
+// folder. The folder an agent works in is its project.
+function ownFolders() {
+  const at = (name, folder, i) => ({ project: "p", project_name: "Personal", name, title: "", role: "", state: "idle", asking: false, running: [],
+    updated_ms: now - i * HOUR, preview: `Latest with ${name}`, program: false, folder, own_folder: true });
+  return [at("Engineer", "/u/projects/qendaweb", 0), at("Ceo", "/u/projects/qendaweb", 1), at("Efefw", "/u/projects/redagro", 2),
+    at("Ewfefwd", "/u/projects/FeastQR", 3), at("Fre", "/u/projects/FeastQR", 4)];
+}
+
+test("a pick kept from before (a top folder's id) still shows that project", () => fixture(async (page) => {
+  await page.waitForFunction(() => document.querySelector("#agents-scope")?.textContent === "Folder B");
+  assert.deepEqual((await listed(page)).sort(), ["ark", "b/Mia", "b/Writer"]);
+}, { scope: { id: "b", name: "Folder B" }, settle: false }));
+
+test("a picked folder whose last agent is gone reads as All; a New project one stays", () => fixture(async (page) => {
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator("#agents-scope").textContent(), "All");
+}, { agents: ownFolders(), scope: { id: "/u/projects/gone", name: "gone", project: "p", folder: "/u/projects/gone" } }));
+
+test("a folder that is a top folder's own and another agent's own folder: + goes into that top folder", () => fixture(async (page) => {
+  await page.evaluate(() => { window.ark.newAgent({ open: ({ location }) => { window.newAgentAt = location; } }); });
+  await page.locator("#agents-scope").click();
+  await page.locator(".context-menu").getByRole("menuitem", { name: "qendaweb" }).click();
+  await page.waitForFunction(() => document.querySelectorAll("#agents .agent-item:not(.placeholder):not([data-leaving])").length === 4);
+  await page.locator("#new-agent").click();
+  await page.waitForFunction(() => window.newAgentAt);
+  assert.deepEqual(await page.evaluate(() => window.newAgentAt), { runtime: "fixture", project: "q" });
+}, { agents: [...ownFolders(), { project: "q", project_name: "qendaweb", name: "Site", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now - 9 * HOUR, preview: "", program: false, folder: "/u/projects/qendaweb", own_folder: false }] }));
+
+test("agents of one project in their own folders: each folder is a project, and + makes the agent in the picked folder", () => fixture(async (page) => {
+  await page.evaluate(() => { window.ark.newAgent({ open: ({ location }) => { window.newAgentAt = location; } }); });
+  const line = page.locator("#agents-scope");
+  await line.waitFor();
+  await line.click();
+  const menu = page.locator(".context-menu");
+  assert.deepEqual(await menu.locator(".menu-item > span:not(.ico)").allTextContents(), ["All", "FeastQR", "qendaweb", "redagro", "New project"]);
+  await menu.getByRole("menuitem", { name: "qendaweb" }).click();
+  await page.waitForFunction(() => document.querySelector("#agents-scope").textContent === "qendaweb");
+  await page.waitForFunction(() => document.querySelectorAll("#agents .agent-item:not(.placeholder):not([data-leaving])").length === 3);
+  assert.deepEqual((await listed(page)).sort(), ["ark", "p/Ceo", "p/Engineer"]);
+  await page.locator("#new-agent").click();
+  await page.waitForFunction(() => window.newAgentAt);
+  assert.deepEqual(await page.evaluate(() => window.newAgentAt), { runtime: "fixture", project: "p", folder: "/u/projects/qendaweb" });
+}, { agents: ownFolders() }));
 
 test("two folders: a project line picks All or one project; the list follows, + makes the agent there, and the pick is kept", () => fixture(async (page) => {
   await page.evaluate(() => { window.ark.newAgent({ open: ({ location }) => { window.newAgentAt = location; } }); });
@@ -1285,7 +1343,7 @@ test("two folders: a project line picks All or one project; the list follows, + 
   await page.locator("#new-agent").click();
   await page.waitForFunction(() => window.newAgentAt);
   assert.deepEqual(await page.evaluate(() => window.newAgentAt), { runtime: "fixture", project: "b" });
-  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("ark-project:fixture"))), { id: "b", name: "Folder B" }, "the pick is kept");
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("ark-project:fixture"))), { id: "b", name: "Folder B", project: "b" }, "the pick is kept");
   await page.locator("#agents-scope").click();
   await page.locator(".context-menu").getByRole("menuitem", { name: "All" }).click();
   await page.waitForFunction(() => document.querySelectorAll("#agents .agent-item:not(.placeholder)").length === 6);
@@ -1363,7 +1421,7 @@ test("New project: a folder becomes the picked project, + opens there, and the p
   await page.waitForFunction(() => document.querySelector("#agents-scope").textContent === "launch");
   await page.waitForFunction(() => document.querySelectorAll("#agents .agent-item:not(.placeholder):not([data-leaving])").length === 1);
   assert.deepEqual(await listed(page), ["ark"], "no agent there yet");
-  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("ark-project:fixture"))), { id: "n", name: "launch" });
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("ark-project:fixture"))), { id: "/work/launch", name: "launch", project: "n", fresh: true });
 }));
 
 /// An agent's parallel work in sight (board/evidence/orca-threads-20261215): a row with two or

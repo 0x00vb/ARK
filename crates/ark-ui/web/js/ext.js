@@ -55,6 +55,7 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //     lists the runtime's groups (`groups`) as tiles that open it.
 //   ark.newAgent({ open({ location, anchor }), assistant })
 //     What the sidebar's + does: make an agent and open its chat. Without it, + starts a chat.
+//     `location.folder`, when set, is the picked project's folder: the agent's own folder.
 //     `assistant: false` leaves the built-in assistant out of the sidebar: the window opens
 //     the latest agent, or offers New agent when there is none.
 //

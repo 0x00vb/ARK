@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The sidebar's projects are the folders agents work in: agents of one top project, each in
+  its own folder, now list one project per folder. The project line always shows, so New
+  project is always reachable. + in such a project passes `location.folder` to the app's
+  `newAgent`. Schedules of a picked project list only its agents'. ADR 0112 amendment.
+
 ## [0.64.0] - 2026-12-15
 
 ### Added

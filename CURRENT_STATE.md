@@ -1,3 +1,15 @@
+# Core 0.64.1: a project is the folder its agents work in (2026-12-15)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.64.1 (2026-12-15), over v0.64.0 (3ed2d90). Worktree `ark-agent-terminal` (branch `agent-terminal`), owner OK 2026-12-15 ("dale arreglalo") |
+| Asked | The owner on Desktop 0.31.0: agents in their own folders, no project line. Their 5 agents sit in one top project ("Personal"), each with its own folder (qendaweb x2, redagro, FeastQR x2); the line grouped by top project |
+| Change | 12fb4ec: `sidebar.js` `projectOf` (the row's `folder` names the project), the line always shows, a pick keeps `{id, name, project, folder, fresh}`, + passes `location.folder`, Schedules of a pick list only its agents'. ADR 0112 amendment. Desktop gives the new agent that folder (`agent_folder`) |
+| Tests | `agent-sidebar.test.mjs` 70 of 70 (6 new; each new rule's test fails without it); Desktop `new-agent-sheet` 9 of 9 (2 new) |
+| Gates | qa (haiku): pass after 4 majors (stale pick, shared folder, Desktop failure path, dogfood), fixed with tests |
+| Dogfood | Desktop debug build, `ARK_UI_WEB` at this tree, `--serve` on a copy of the owner's store: menu All, FeastQR, qendaweb, redagro; + in qendaweb made an agent in `~/projects/qendaweb`. `../board/evidence/project-folders-20261215/` |
+| Release gate | pending |
+
 # Core 0.64.0: an agent's chats at work in sight, Worked for, the Terminal where the agent runs (2026-12-15)
 
 | Item | State |

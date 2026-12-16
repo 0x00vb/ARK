@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.64.1] - 2026-12-15
+
 ### Fixed
 
 - The sidebar's projects are the folders agents work in: agents of one top project, each in

@@ -9,6 +9,8 @@
 | Gates | qa (haiku): pass after 4 majors (stale pick, shared folder, Desktop failure path, dogfood), fixed with tests |
 | Dogfood | Desktop debug build, `ARK_UI_WEB` at this tree, `--serve` on a copy of the owner's store: menu All, FeastQR, qendaweb, redagro; + in qendaweb made an agent in `~/projects/qendaweb`. `../board/evidence/project-folders-20261215/` |
 | Release gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on 6eb5b19: fmt, protocol, version, macOS 11, clippy pass; tests stopped at `ark-model` `bounded_output_and_missing_url_fail_without_waiting_for_attempt_expiry` (timing, 3 of 3 alone; `ark-model` unchanged since v0.64.0). The rest with ci.sh's commands: workspace tests `--no-fail-fast` pass but `ark-store` `output_publication_recovers_before_and_after_process_exit` (3 of 3 alone, crate unchanged); node 45 of 45; WebKit 260 of 262 (the known "⌘N, the tile menu and /new" and "primary controls have distinct targets", both pass alone); page suite 67 of 69 (the 2 known); notification 3 of 3; release build; simulated bench no delta. Logs `../board/evidence/project-folders-20261215/ark-0.64.1-*` |
+| Fresh clone | `verify-release.sh v0.64.1`: fmt, protocol, version, macOS 11, clippy pass; tests stopped at `ark-model` `invalid_url_hits_the_start_deadline_and_reaps_descendants` (card 6cc8e9b5; 3 of 3 alone in the clone; `ark-model` unchanged since v0.64.0). The release tree passed every other workspace test, the release build and the bench on the same code. Log `../board/evidence/project-folders-20261215/ark-0.64.1-verify.log` |
+| Consumers | Desktop 0.31.1 pins this tag (published 2026-12-16 01:45 UTC) |
 
 # Core 0.64.0: an agent's chats at work in sight, Worked for, the Terminal where the agent runs (2026-12-15)
 

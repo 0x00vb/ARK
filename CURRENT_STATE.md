@@ -8,7 +8,7 @@
 | Tests | `chat-reader.test.mjs` 10 of 10 (5 of 5 failed before; the Esc, inert, view, title-click and dispose tests each fail without their part); WebKit suite 270 of 273 then the 2 failures alone: `primary controls have distinct targets` (known), `each agent ... opens its own Terminal` (ResizeObserver page error once, 3 of 3 alone) |
 | Gates | qa (haiku) plan and design: pass after 2 blockers (Esc reaching the window, the asks tray), fixed. Implementation: pass after 1 blocker (Esc after a click on the title) and dispose, fixed with tests |
 | Dogfood | Installed Desktop 0.31.1 `--serve` with `ARK_UI_WEB` at this tree on the live run 4 store: the Engineer's PLAN.md card opens the reader, no pane tab, no page error; light, dark, 700 px. `../board/evidence/chat-reader-20261217/shots/` |
-| Release gate | See `../board/evidence/chat-reader-20261217/` (remote `ci.sh` logs) |
+| Release gate | `ci.sh` on the other MacBook with `ulimit -n 10240` (without it `hub.rs` failed 23 tests on "Too many open files"): fmt, protocol, version, macOS 11, clippy pass; workspace tests `--no-fail-fast` pass but `places` `resources_keep_the_opening_chat_location_after_the_window_moves` (that machine's shell, fails there on v0.65.0 too; one run also `a_move_keeps_a_model_the_computer_offers`); node 45 of 45; WebKit here 270 of 273 (above); page suite there 64 of 69: the 2 known, `analysis` and `restore` expected the pane for a Markdown card (updated, both pass), `processes` needs a Chrome the MacBook lacks; notification 3 of 3; release build; simulated bench same numbers as v0.65.1 (handoff 0.015303). Logs `../board/evidence/chat-reader-20261217/ark-0.66.0-*.log` |
 
 # Core 0.65.1 patch, never tagged: the live check of agents.open_chat (2026-12-17)
 

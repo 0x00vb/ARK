@@ -1383,6 +1383,10 @@ async function analysis(page) {
   await area.waitFor({ state: "detached" });
   assert.match(await page.locator(".md-page p").first().innerText(), /North led with 120\. South followed\./);
   assert.equal(await page.locator(".md-page img.md-img").evaluate((i) => i.naturalWidth > 0), true, "untouched blocks are not drawn again");
+  // The report is read over the conversation (ADR 0153); closing it brings the turn back.
+  assert.equal(await page.locator(".reader .md-page").count(), 1, "the report opens in the reader");
+  await page.locator(".reader .reader-close").click();
+  await page.locator(".reader").first().waitFor({ state: "hidden" });
 
   // The table opens as a sheet.
   await page.locator(".file-card[aria-label=\"Open table.csv\"]").click();
@@ -1457,10 +1461,11 @@ async function restore(page) {
   await old.locator(".file-restore").waitFor({ state: "hidden" });
   assert.equal(await read("old.md"), "old\n");
   await old.locator(".file-card").click();
-  await page.locator(".md-page").waitFor();
+  await page.locator(".reader .md-page").waitFor();
+  await page.locator(".reader .reader-close").click();
 
   // A view of the file open beside the conversation follows a restore.
-  await notes.locator(".file-card").click();
+  await page.evaluate(() => window.ark.openFile("notes.md"));
   await page.locator(".md-page h1, .md-page p", { hasText: "two" }).first().waitFor();
   await notes.locator(".file-restore").click();
   await page.locator(".md-page p", { hasText: "one" }).first().waitFor();

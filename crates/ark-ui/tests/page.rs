@@ -884,8 +884,8 @@ async fn a_file_a_run_changed_or_removed_is_put_back_from_its_card() {
 }
 
 /// "Analyze the sales": one contained run writes a chart, a table (longer than the grid shows),
-/// a report that shows the chart, and a PDF; each opens beside the conversation in the view for
-/// its kind.
+/// a report that shows the chart, and a PDF; each opens in the view for its kind, the report and
+/// the PDF in the reader over the conversation (ADR 0153), the others beside it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_writes_a_chart_and_a_report_that_open_beside_the_conversation() {
     let program = format!(

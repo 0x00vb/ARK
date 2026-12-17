@@ -52,7 +52,8 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   if (fileLocation) {
     api.call = (method, params) => (fileCall(method) ? base.at(own(fileLocation)) : base).call(method, params);
     api.openFile = (path, params) => base.at(own(fileLocation)).openFile(path, params);
-    api.mountFile = (el, path, params) => base.at(own(fileLocation)).mountFile(el, path, params);
+    // A base without it (an older page) leaves the chat's documents to the side pane.
+    if (base.mountFile) api.mountFile = (el, path, params) => base.at(own(fileLocation)).mountFile(el, path, params);
   }
   let submitDisabled = false;
   let unavailable = false;

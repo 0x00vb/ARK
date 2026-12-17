@@ -112,6 +112,7 @@ export class Thread {
 
   /// A closed chat stops watching its size.
   dispose() {
+    this.reader.close();
     this.resized.disconnect();
   }
 

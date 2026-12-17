@@ -12,8 +12,6 @@ let browser;
 before(async () => { browser = await webkit.launch({ headless: true }); });
 after(async () => { await browser?.close(); });
 
-// The real page over a runtime that records its calls, with a chat view the way Desktop mounts an
-// agent's chat: its own file location names the agent's chat (ADR 0124) when the runtime's hello
 // The real page over a runtime that records its calls, with an agent's chat mounted the way Desktop
 // mounts one (its files at the agent's chat location, ADR 0124).
 async function fixture(run) {
@@ -218,4 +216,27 @@ test("a chat that is itself the open view shows its reader", () => fixture(async
   await page.locator(`${reader} .md-page`).waitFor();
   assert.equal(await page.locator(reader).isVisible(), true);
   assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector(".stage .chat-surface")).position), "relative");
+}));
+
+test("Esc after a click on the title or a margin still closes only the reader", () => fixture(async (page) => {
+  await draw(page, ANSWER);
+  await page.evaluate(() => { window.escapes = 0; document.addEventListener("keydown", (e) => { if (e.key === "Escape") window.escapes++; }); });
+  await page.locator(".chat-view a.file-link", { hasText: "Cost routing" }).click();
+  await page.locator(`${reader} .md-page`).waitFor();
+  await page.locator(`${reader} .reader-title`).click();
+  await page.keyboard.press("Escape");
+  await page.locator(reader).waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => window.escapes), 0);
+}));
+
+test("a link written ./path opens the same file, and a closed chat ends its reader's view", () => fixture(async (page, { calls, settle }) => {
+  await draw(page, "See [the routing](./notes/cost-routing.md).");
+  await page.locator(".chat-view a.file-link").click();
+  await page.locator(`${reader} .md-page`).waitFor();
+  await settle();
+  assert.deepEqual([...new Set(reads(calls))], ["agent-chat:notes/cost-routing.md"]);
+  await page.evaluate(() => window.view.dispose());
+  await settle();
+  assert.equal(await page.locator(reader).isVisible(), false);
+  assert.ok(calls.some((c) => c.method === "resource" && c.params.operation.kind === "unsubscribe" && c.params.ref.id === "notes/cost-routing.md"), "the file view ended");
 }));

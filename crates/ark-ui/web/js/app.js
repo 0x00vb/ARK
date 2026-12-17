@@ -6,6 +6,7 @@ import { connect } from "./transport.js";
 import { h, icon, clear, $, hydrateIcons, tokens, ago } from "./dom.js";
 import { markdown } from "./md.js";
 import { Thread, approvalCard } from "./conversation.js";
+import { projectPath } from "./reader.js";
 import { Composer } from "./composer.js";
 import { createChatSurface } from "./chat-surface.js";
 import { chatView } from "./chat-view.js";
@@ -226,13 +227,13 @@ const api = {
   },
   // A file of the project in a tab of its own: a spreadsheet, a document or text.
   openFile: (path, params) => {
-    path = String(path).replace(/^\.\//, "");
+    path = projectPath(path);
     const location = currentLocation();
     const ark = scopedApi(location);
     openFileTab(path, params, location, ark);
   },
   // A file of the project drawn into `el` (the chat's reader), as its tab would draw it.
-  mountFile: (el, path, params) => fileView(el, String(path).replace(/^\.\//, ""), scopedApi(currentLocation()), params),
+  mountFile: (el, path, params) => fileView(el, projectPath(path), scopedApi(currentLocation()), params),
   openPanel(id, params) {
     const p = registry.panels.get(id);
     if (!p) return toast(`No panel named ${id}`);
@@ -492,10 +493,10 @@ function scopedApi(location) {
     return next;
   };
   scoped.openFile = (path, params) => {
-    path = String(path).replace(/^\.\//, "");
+    path = projectPath(path);
     openFileTab(path, params, location, scoped);
   };
-  scoped.mountFile = (el, path, params) => fileView(el, String(path).replace(/^\.\//, ""), scoped, params);
+  scoped.mountFile = (el, path, params) => fileView(el, projectPath(path), scoped, params);
   scoped.openInvocation = (id) => {
     const key = resourceKey("inv", location, id);
     pane.openTab(key, `inv:${String(id).replace(/^inv:/, "").slice(0, 6)}`, "file", (el) => invocationView(el, scoped, id), undefined, { api: scoped });

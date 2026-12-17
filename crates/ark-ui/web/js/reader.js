@@ -25,7 +25,9 @@ export class Reader {
     this.title = h("span.reader-title");
     this.closeBtn = h("button.icon-btn.reader-close", { type: "button", title: "Close", "aria-label": "Close", onclick: () => this.close() }, icon("x"));
     this.body = h("div.reader-body");
-    this.el = h("section.reader", { role: "region", hidden: true }, h("header.reader-head", this.title, this.closeBtn), this.body);
+    // Focusable, so a click on its title or margins keeps the keys here.
+    this.el = h("section.reader", { role: "region", tabindex: "-1", hidden: true }, h("header.reader-head", this.title, this.closeBtn), this.body);
+    this.surface = surface;
     surface.append(this.el);
     // Esc leaves a field inside the document first; the next one closes. It never reaches the
     // window, where it would deny a question or stop the turn.
@@ -61,7 +63,9 @@ export class Reader {
     this.el.hidden = true;
     clear(this.body);
     for (const el of this.covered) el.inert = false;
-    if (this.opener?.isConnected && !this.opener.disabled) this.opener.focus({ preventScroll: true });
+    // The opener may be gone (the turn drew its files again): the composer takes the keys.
+    const back = this.opener?.isConnected && !this.opener.disabled ? this.opener : this.surface.querySelector("form.composer textarea");
+    back?.focus({ preventScroll: true });
     this.opener = null;
   }
 }

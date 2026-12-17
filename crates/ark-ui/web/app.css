@@ -2776,7 +2776,10 @@ button.ticket-property:hover { background: var(--hover); }
   background: var(--card); box-shadow: 0 0 0 1px var(--hair), 0 4px 14px rgba(0, 0, 0, 0.05);
 }
 .reader-close { position: absolute; right: 16px; top: 12px; width: 32px; height: 32px; border-radius: 50%; background: var(--card); box-shadow: 0 0 0 1px var(--hair); }
+.reader:focus { outline: none; }
 .reader-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* A question over the chat leaves the end of any document clear (the Markdown page scrolls itself). */
+.reader-body:not(:has(.md-page)) { padding-bottom: var(--asks-room, 0px); }
 .reader-body > .fv { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .reader .md-page { padding: 8px max(28px, calc((100% - var(--col)) / 2 + 28px)) calc(48px + var(--asks-room, 0px)); }
 .prose a.file-link .ico { width: 1em; height: 1em; margin-right: 0.25em; vertical-align: -0.125em; }

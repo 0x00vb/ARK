@@ -33,6 +33,43 @@ pub(super) fn continues_chat(task: &TaskRecord) -> bool {
     task.own_chat_turn() || (task.continues.is_some() && task.origin == Origin::External)
 }
 
+/// How `agents.open_chat` refuses words that name more than one ready model.
+const TIED: &str = "more than one ready model is called";
+
+/// The person's message just before `turn` in the same chat, when the last `agents.open_chat`
+/// call on it (in the turn, then its continuations) was refused because its words named more
+/// than one ready model. The person's next message then says which one, and the words of both
+/// name it (ADR 0152).
+fn answered_turn<'a>(st: &'a State, turn: &TaskRecord) -> Option<&'a TaskRecord> {
+    if !turn.own_chat_turn() {
+        return None;
+    }
+    let before = st
+        .tasks
+        .values()
+        .map(|t| &t.record)
+        .filter(|t| {
+            t.owner == turn.owner
+                && t.thread == turn.thread
+                && t.id != turn.id
+                && t.own_chat_turn()
+                && t.created_ms < turn.created_ms
+        })
+        .max_by_key(|t| t.created_ms)?;
+    let mut chain: Vec<&TaskRecord> = st
+        .tasks
+        .values()
+        .map(|t| &t.record)
+        .filter(|t| t.owner == before.owner && t.continues.as_deref() == Some(before.id.as_str()))
+        .collect();
+    chain.sort_by_key(|t| t.created_ms);
+    let last = std::iter::once(before)
+        .chain(chain)
+        .flat_map(|t| t.tool_calls.iter())
+        .rfind(|c| c.action == tools::OPEN_CHAT)?;
+    (last.ok == Some(false) && last.summary.contains(TIED)).then_some(before)
+}
+
 /// The person's own chat turn, or the continuation of one in the same chat (ADR 0126): the turns
 /// that follow their chat's mode.
 fn persons_turn(st: &State, task: &TaskRecord) -> bool {
@@ -827,11 +864,21 @@ impl Inner {
                     "a chat can be opened only from the person's own message".into(),
                 ));
             }
-            let message = match &t.continues {
-                Some(turn) => st.tasks.get(turn).map(|t| t.record.objective.clone()),
-                None => Some(t.objective.clone()),
+            let turn = match &t.continues {
+                Some(turn) => st.tasks.get(turn).map(|t| &t.record),
+                None => Some(t),
             };
-            message.unwrap_or_default()
+            match turn {
+                Some(turn) => {
+                    let mut said = turn.objective.clone();
+                    if let Some(before) = answered_turn(&st, turn) {
+                        said.push('\n');
+                        said.push_str(&before.objective);
+                    }
+                    said
+                }
+                None => String::new(),
+            }
         };
         let said = ark_model::name_words(&asked);
         if !ark_model::name_words(written).is_subset(&said) {
@@ -852,10 +899,7 @@ impl Inner {
             }
             ark_model::ReadyMatch::Several(many) => {
                 return Err(OrchError::NotAllowed(not_ready(
-                    "more than one ready model is called",
-                    written,
-                    &ready,
-                    &many,
+                    TIED, written, &ready, &many,
                 )));
             }
         };

@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `agents.open_chat`: when the person's words named more than one ready model and the agent
+  asked which one, the person's answer now opens the chat. The answer and the message it
+  answers count together (ADR 0152 amendment). Before, "the OpenCode Go one" was refused
+  because the model's other words were only in the earlier message.
+- OpenCode: a reply whose text is calls in DeepSeek's own markup (`<tool_calls><invoke
+  name="..."><parameter name="...">`, also with `｜DSML｜` tags, or a bare `<invoke>`) is read
+  as those calls. In those calls only, a mangled name is the tool's, and a string value the
+  tool's schema types as a number, integer, boolean, object or array is read as that JSON.
+  Before, DeepSeek V4 Pro on OpenCode Go wrote its calls so, the reply was refused as a tool
+  call written as text, and one bare `<invoke>` reached the person as the answer. A reply that starts like that markup and does not read is now malformed, so
+  the model is asked again (ADR 0050 amendment).
+
 ## [0.65.0] - 2026-12-17
 
 ### Breaking

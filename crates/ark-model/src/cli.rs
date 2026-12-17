@@ -595,7 +595,7 @@ impl CliModel {
             return self.claude(mode, sys, &input, on_text).await;
         }
         if self.cli == Cli::Opencode {
-            return self.opencode(mode, sys, &input, on_text).await;
+            return self.opencode(mode, sys, &input, tools, on_text).await;
         }
         let shape = self.codex_shape(tools);
         if !matches!(mode, Mode::OneShot) && !self.no_app.load(Ordering::Relaxed) {
@@ -744,14 +744,18 @@ impl CliModel {
         mode: Mode<'_>,
         sys: &str,
         input: &Input,
+        tools: &[ToolDef],
         on_text: Option<TextSink<'_>>,
     ) -> Result<Exec> {
         if !matches!(mode, Mode::OneShot) {
             return Err(self.api("opencode keeps no vendor session".into()));
         }
-        let p = self
+        let mut p = self
             .invoke(mode, None, format!("{sys}\n\n{}", input.text), "", false)
             .await?;
+        if p.markup {
+            markup_arguments(&mut p.reply, tools);
+        }
         let c = self.completion(&p.reply, p.usage, &ReplyShape::open())?;
         if let Some(f) = on_text.filter(|_| !c.content.is_empty()) {
             f(&c.content);
@@ -1087,6 +1091,14 @@ impl CliModel {
         };
         match parsed {
             Ok(p) => Ok(p),
+            // The model's own text could not be read: a reply it can be told about and asked
+            // again for (ADR 0050), not a failure of the program.
+            Err(detail) if self.cli == Cli::Opencode && detail.starts_with(UNREAD) => {
+                Err(ProviderError::Malformed {
+                    provider: self.cli.name().into(),
+                    detail,
+                })
+            }
             Err(detail) => {
                 let stderr = String::from_utf8_lossy(&out.stderr);
                 let tail = stderr.trim().lines().last().unwrap_or("");
@@ -2369,6 +2381,7 @@ fn parse_claude_result(v: &Value) -> std::result::Result<Parsed, String> {
         reply,
         usage,
         vendor: session,
+        markup: false,
     })
 }
 
@@ -2377,6 +2390,8 @@ struct Parsed {
     reply: Value,
     usage: Usage,
     vendor: Option<String>,
+    /// The reply's calls were read from the model's own markup ([`invoke_calls`]).
+    markup: bool,
 }
 
 /// `codex exec --json`: JSONL events; the last agent message is the reply.
@@ -2424,6 +2439,7 @@ fn parse_codex(stdout: &str) -> std::result::Result<Parsed, String> {
         reply: v,
         usage,
         vendor: thread,
+        markup: false,
     })
 }
 
@@ -2458,31 +2474,143 @@ fn parse_opencode(stdout: &str) -> std::result::Result<Parsed, String> {
         return Err(f);
     }
     let text = text.ok_or_else(|| format!("no reply: {}", clip(stdout)))?;
+    let (reply, markup) = reply_in(&text)?;
     Ok(Parsed {
-        reply: reply_in(&text)?,
+        reply,
         usage: Usage::measured(prompt, completion)
             .with_cached(cached)
             .with_cache_write(written),
         vendor: None,
+        markup,
     })
 }
+
+/// How a model's OpenCode text that is not a reply begins its error.
+const UNREAD: &str = "reply was not structured";
 
 /// The reply object in a model's text: the whole text, or the whole text inside one code
 /// fence. A text with no object that names an action is the model answering in prose, and is
 /// the reply; one that looks like an attempt at the object and is not JSON is an error.
-fn reply_in(text: &str) -> std::result::Result<Value, String> {
+fn reply_in(text: &str) -> std::result::Result<(Value, bool), String> {
     let body = text.trim();
     let inner = body
         .strip_prefix("```")
         .and_then(|rest| rest.split_once('\n'))
         .and_then(|(_, rest)| rest.trim_end().strip_suffix("```"))
         .unwrap_or(body);
+    if let Some(calls) = invoke_calls(body) {
+        return Ok((calls, true));
+    }
+    let bare = body.replace("｜DSML｜", "");
+    if ["<tool_calls", "<function_calls", "<invoke name="]
+        .iter()
+        .any(|m| bare.starts_with(m))
+    {
+        return Err(format!("{UNREAD}: {}", clip(body)));
+    }
     match serde_json::from_str::<Value>(inner.trim()) {
-        Ok(v) if v["action"].is_string() => Ok(v),
-        _ if body.contains("\"tool_calls\"") => {
-            Err(format!("reply was not structured: {}", clip(body)))
+        Ok(v) if v["action"].is_string() => Ok((v, false)),
+        _ if body.contains("\"tool_calls\"") => Err(format!("{UNREAD}: {}", clip(body))),
+        _ => Ok((
+            json!({"action": "reply", "text": body, "tool_calls": []}),
+            false,
+        )),
+    }
+}
+
+/// Calls a model wrote in its own markup instead of the reply object: DeepSeek's
+/// `<tool_calls><invoke name="files.read"><parameter name="path">PLAN.md</parameter></invoke>`,
+/// also with its `｜DSML｜` tags. The text before the first call is the reply's text. A value
+/// marked `string="false"` is JSON, any other a string, kept as written ([`markup_arguments`]
+/// reads it as the tool's schema says). `None` when the text holds no call or is not only calls
+/// after its text.
+fn invoke_calls(text: &str) -> Option<Value> {
+    let text = text.replace("｜DSML｜", "").replace("<|DSML|", "<");
+    let start = text.find("<invoke name=\"")?;
+    let (before, mut rest) = text.split_at(start);
+    let before = before.trim();
+    let lead = before
+        .strip_suffix("<tool_calls>")
+        .or_else(|| before.strip_suffix("<function_calls>"))
+        .unwrap_or(before)
+        .trim();
+    let mut calls = Vec::new();
+    while let Some(open) = rest.strip_prefix("<invoke name=\"") {
+        let (name, after) = open.split_once("\">")?;
+        let (body, after) = after.split_once("</invoke>")?;
+        let mut arguments = serde_json::Map::new();
+        let mut params = body.trim();
+        while let Some(p) = params.strip_prefix("<parameter name=\"") {
+            let (key, p) = p.split_once('"')?;
+            let (attrs, p) = p.split_once('>')?;
+            let (value, p) = p.split_once("</parameter>")?;
+            let parsed = serde_json::from_str::<Value>(value.trim())
+                .ok()
+                .filter(|_| attrs.contains("string=\"false\""));
+            arguments.insert(
+                key.to_string(),
+                parsed.unwrap_or_else(|| Value::String(value.to_string())),
+            );
+            params = p.trim();
         }
-        _ => Ok(json!({"action": "reply", "text": body, "tool_calls": []})),
+        if !params.is_empty() {
+            return None;
+        }
+        calls.push(json!({"name": name.trim(), "arguments": Value::Object(arguments)}));
+        rest = after.trim();
+    }
+    let rest = rest
+        .strip_prefix("</tool_calls>")
+        .or_else(|| rest.strip_prefix("</function_calls>"))
+        .unwrap_or(rest)
+        .trim();
+    (rest.is_empty() && !calls.is_empty())
+        .then(|| json!({"action": "call_tools", "text": lead, "tool_calls": calls}))
+}
+
+/// The calls of a reply [`invoke_calls`] read from a model's own markup, in the tools' terms:
+/// a mangled name (`fs__read`) is the offered tool's, and a string argument whose parameter the
+/// tool's schema types as a number, integer, boolean, object or array is read as that JSON when
+/// it parses as it, since such markup gives every value as text.
+fn markup_arguments(reply: &mut Value, tools: &[ToolDef]) {
+    let Some(calls) = reply["tool_calls"].as_array_mut() else {
+        return;
+    };
+    for call in calls {
+        let Some(tool) = call["name"].as_str().and_then(|n| {
+            tools
+                .iter()
+                .find(|t| t.name == n || crate::mangle_tool_name(&t.name) == n)
+        }) else {
+            continue;
+        };
+        call["name"] = Value::String(tool.name.clone());
+        let Some(args) = call["arguments"].as_object_mut() else {
+            continue;
+        };
+        for (key, value) in args.iter_mut() {
+            let kind = tool.parameters["properties"][key]["type"].as_str();
+            let Some(want) = kind.filter(|k| *k != "string") else {
+                continue;
+            };
+            let Some(parsed) = value
+                .as_str()
+                .and_then(|v| serde_json::from_str::<Value>(v.trim()).ok())
+            else {
+                continue;
+            };
+            let fits = match want {
+                "number" => parsed.is_number(),
+                "integer" => parsed.is_i64() || parsed.is_u64(),
+                "boolean" => parsed.is_boolean(),
+                "object" => parsed.is_object(),
+                "array" => parsed.is_array(),
+                _ => false,
+            };
+            if fits {
+                *value = parsed;
+            }
+        }
     }
 }
 
@@ -4089,6 +4217,99 @@ cat "$d/out"
             !read_beside(&bin, "args").contains("-m"),
             "the default model passes no -m"
         );
+    }
+
+    /// DeepSeek V4 Pro on OpenCode Go wrote this as its whole reply in a live run (2026-12-17).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn opencode_calls_in_deepseeks_markup_come_back_as_ark_calls() {
+        let tools = vec![ToolDef {
+            name: "fs.read".into(),
+            description: "Read a file".into(),
+            parameters: json!({"type":"object","properties":{
+                "path":{"type":"string"},"limit":{"type":"integer"},"all":{"type":"boolean"}}}),
+        }];
+        for (reply, text, args) in [
+            (
+                "<tool_calls>\n<invoke name=\"fs.read\">\n<parameter name=\"path\">PLAN.md</parameter>\n</invoke>\n</tool_calls>",
+                "",
+                json!({"path": "PLAN.md"}),
+            ),
+            (
+                "Reading it.\n<｜DSML｜tool_calls>\n<｜DSML｜invoke name=\"fs.read\">\n<｜DSML｜parameter name=\"path\" string=\"true\">{\"a\": 1}</｜DSML｜parameter>\n<｜DSML｜parameter name=\"limit\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"all\">true</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜tool_calls>",
+                "Reading it.",
+                json!({"path": "{\"a\": 1}", "limit": 10, "all": true}),
+            ),
+        ] {
+            let bin = fake_opencode("markup", &opencode_events(reply));
+            let m = CliModel::new(Cli::Opencode, "default").with_program(&bin);
+            let c = m
+                .complete("", &[Message::user("read it")], &tools)
+                .await
+                .unwrap();
+            assert_eq!(c.content, text, "{reply}");
+            assert_eq!(c.tool_calls.len(), 1, "{reply}");
+            assert_eq!(c.tool_calls[0].name, "fs.read");
+            assert_eq!(c.tool_calls[0].arguments, args, "{reply}");
+        }
+        let bin = fake_opencode(
+            "markup-mangled",
+            &opencode_events(
+                "<invoke name=\"fs__read\">\n<parameter name=\"limit\">3</parameter>\n</invoke>",
+            ),
+        );
+        let m = CliModel::new(Cli::Opencode, "default").with_program(&bin);
+        let c = m
+            .complete("", &[Message::user("read")], &tools)
+            .await
+            .unwrap();
+        assert_eq!(
+            c.tool_calls[0].name, "fs.read",
+            "a bare, mangled call is the tool's"
+        );
+        assert_eq!(c.tool_calls[0].arguments, json!({"limit": 3}));
+
+        let json_route = r#"{"action":"call_tools","text":"","tool_calls":[{"name":"fs.read","arguments":{"limit":"10"}}]}"#;
+        let bin = fake_opencode("markup-json", &opencode_events(json_route));
+        let m = CliModel::new(Cli::Opencode, "default").with_program(&bin);
+        let c = m
+            .complete("", &[Message::user("read")], &tools)
+            .await
+            .unwrap();
+        assert_eq!(
+            c.tool_calls[0].arguments,
+            json!({"limit": "10"}),
+            "the reply object is read as before"
+        );
+
+        let bin = fake_opencode(
+            "markup-prose",
+            &opencode_events("Use <invoke name=\"fs.read\"> to read."),
+        );
+        let m = CliModel::new(Cli::Opencode, "default").with_program(&bin);
+        let c = m
+            .complete("", &[Message::user("hi")], &tools)
+            .await
+            .unwrap();
+        assert!(c.tool_calls.is_empty());
+        assert_eq!(c.content, "Use <invoke name=\"fs.read\"> to read.");
+
+        for broken in [
+            "<tool_calls>\n<invoke name=\"fs.read\">\n<parameter name=\"path\">a</parameter>\n</invoke>\n</tool_calls>\nThen I stop.",
+            "<invoke name=\"fs.read\"> <parameter name=\"path\">PLAN.md</parameter>",
+            "<｜DSML｜tool_calls>\n<｜DSML｜invoke name=\"fs.read\">",
+        ] {
+            let bin = fake_opencode("markup-broken", &opencode_events(broken));
+            let m = CliModel::new(Cli::Opencode, "default").with_program(&bin);
+            let e = m
+                .complete("", &[Message::user("hi")], &tools)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(e, ProviderError::Malformed { .. }),
+                "the model is asked again: {broken}: {e}"
+            );
+        }
     }
 
     #[cfg(unix)]

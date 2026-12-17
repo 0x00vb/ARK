@@ -22,6 +22,8 @@ const CONTINUED: &str = "colleagues you started from this chat have finished";
 const OPUS: &str = "claude:opus";
 const DEEPSEEK: &str = "opencode:deepseek/deepseek-v4";
 const FLASH: &str = "opencode:deepseek/deepseek-v4-flash";
+const PRO_LAB: &str = "opencode:explabs/deepseek-v4-pro";
+const PRO_GO: &str = "opencode:opencode-go/deepseek-v4-pro";
 
 struct Seen {
     label: &'static str,
@@ -230,6 +232,8 @@ fn world() -> World {
         ("codex:gpt-5.1", "GPT-5.1"),
         ("opencode:openai/gpt-5.1", "GPT-5.1 on OpenCode"),
         (FLASH, "DeepSeek V4 Flash"),
+        (PRO_LAB, "explabs/deepseek-v4-pro"),
+        (PRO_GO, "opencode-go/deepseek-v4-pro"),
     ]));
     for (id, label) in [
         (OPUS, "A"),
@@ -237,6 +241,8 @@ fn world() -> World {
         ("codex:gpt-5.1", "C"),
         ("opencode:openai/gpt-5.1", "D"),
         (FLASH, "E"),
+        (PRO_LAB, "F"),
+        (PRO_GO, "G"),
     ] {
         models = models.provider(
             id,
@@ -838,6 +844,100 @@ async fn a_model_named_in_an_earlier_message_is_not_enough() {
         .requests("A")
         .iter()
         .any(|r| r.contains("the person did not name `deepseek v4`")));
+}
+
+const TIE: &str = "Usá OpenCode DeepSeek V4 Pro para construirlo. zzplan";
+
+async fn tied(w: &World, chat: Option<&str>, calls: &[(&str, Value)]) {
+    w.plan(calls);
+    let mut spec = said(TIE);
+    if let Some(chat) = chat {
+        spec = spec.thread(chat);
+    }
+    w.o.run("ceo", spec).await.unwrap();
+    w.finish().await;
+    assert!(w.opened().is_empty());
+    assert!(w
+        .requests("A")
+        .iter()
+        .any(|r| r.contains("more than one ready model is called `OpenCode DeepSeek V4 Pro`")));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+}
+
+#[tokio::test]
+async fn an_answer_to_which_ai_names_it_with_the_message_it_answers() {
+    let w = world();
+    w.agents().await;
+    tied(&w, None, &[open("OpenCode DeepSeek V4 Pro", "Build it")]).await;
+    w.plan(&[open("OpenCode Go DeepSeek V4 Pro", "Build it")]);
+    w.o.run("ceo", said("Usá la de OpenCode Go. zzplan"))
+        .await
+        .unwrap();
+    w.finish().await;
+    let [chat] = w.opened().try_into().unwrap();
+    assert_eq!(
+        chat.model, PRO_GO,
+        "the answer and the message it answers name it"
+    );
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    w.plan(&[open("OpenCode Go DeepSeek V4 Pro", "Build it again")]);
+    w.o.run("ceo", said("Gracias, hacelo de nuevo. zzplan"))
+        .await
+        .unwrap();
+    w.finish().await;
+    assert_eq!(
+        w.opened().len(),
+        1,
+        "a message after an opened chat stands alone"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_counts_only_after_a_tie_was_the_last_refusal_and_only_in_its_chat() {
+    let w = world();
+    w.agents().await;
+    tied(
+        &w,
+        None,
+        &[
+            open("OpenCode DeepSeek V4 Pro", "Build it"),
+            open("opus", "Build it"),
+        ],
+    )
+    .await;
+    w.plan(&[open("OpenCode Go DeepSeek V4 Pro", "Build it")]);
+    w.o.run("ceo", said("Usá la de OpenCode Go. zzplan"))
+        .await
+        .unwrap();
+    w.finish().await;
+    assert!(
+        w.opened().is_empty(),
+        "the last try on the message was not a tie"
+    );
+
+    let chat = w.o.start_thread("ceo").unwrap();
+    let other = w.o.start_thread("ceo").unwrap();
+    tied(
+        &w,
+        Some(&chat),
+        &[open("OpenCode DeepSeek V4 Pro", "Build it")],
+    )
+    .await;
+    w.plan(&[open("OpenCode Go DeepSeek V4 Pro", "Build it")]);
+    w.o.run("ceo", said("Usá la de OpenCode Go. zzplan").thread(&other))
+        .await
+        .unwrap();
+    w.finish().await;
+    assert!(
+        w.opened().is_empty(),
+        "another chat's message does not count"
+    );
+    w.o.run("ceo", said("Usá la de OpenCode Go. zzplan").thread(&chat))
+        .await
+        .unwrap();
+    w.finish().await;
+    let [opened] = w.opened().try_into().unwrap();
+    assert_eq!(opened.model, PRO_GO);
 }
 
 #[tokio::test]

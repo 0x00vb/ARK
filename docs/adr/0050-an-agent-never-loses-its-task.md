@@ -136,3 +136,24 @@ be used." JSON counts only when its `name` is a tool the call offered, so a sche
 asked for stays an answer. Tests: `crates/ark-runtime/tests/retry.rs`
 (`a_tool_call_written_as_text_is_never_the_answer`, `after_a_tool_call_written_as_text_a_real_answer_is_kept`,
 `a_json_answer_that_names_no_offered_tool_is_kept`).
+
+## Amendment (v0.65.1, 2026-12-17): calls in a model's own markup on OpenCode
+
+The OpenCode route (`opencode run`) has no reply schema: the model is told to answer with one
+JSON object. DeepSeek V4 Pro on OpenCode Go answered with its own markup instead
+(`<tool_calls><invoke name="files.read"><parameter name="path">PLAN.md</parameter></invoke></tool_calls>`),
+so the rule above refused it, and after the repair it answered in words and did nothing. One
+bare `<invoke>` reply, which the rule's prefixes miss, reached the person as the answer.
+
+On that route only, a reply whose text is such calls (an optional lead, an optional
+`<tool_calls>` or `<function_calls>` wrapper, DeepSeek's `｜DSML｜` tags, nothing after the
+calls) is read as those calls (`cli.rs` `invoke_calls`). A mangled name is the offered tool's,
+and a value is a string unless marked `string="false"` or the tool's schema types it otherwise
+(`markup_arguments`, applied to these calls only). A reply that starts like that markup and
+does not read is malformed, so the repair runs instead of the person reading it.
+
+Accepted risk: a model that echoes calls it read in a file, as its whole reply, makes them. The
+JSON object route has the same property. Each call still goes through the registry (an unknown
+name fails) and the approvals of its tool. Test: `cli.rs`
+`opencode_calls_in_deepseeks_markup_come_back_as_ark_calls`.
+

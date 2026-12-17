@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- A document an agent names in the chat (a link, or the turn's file card) of kind Markdown,
+  document or PDF opens in a reader over the thread: a title pill, a close button, the
+  document in the chat's column, the composer still below. Esc, the close button or a sent
+  message bring the thread back. Other files open in the side pane as before. Links to such
+  documents carry the document mark. ADR 0153.
+- `ark.mountFile(el, path, params)`: the file view a tab would draw, mounted in an element, at
+  the same location as `openFile`. The composer's form sends `ark:sent` when a message goes.
+
 ## [0.65.1] - 2026-12-17
 
 ### Fixed

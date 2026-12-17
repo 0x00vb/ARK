@@ -13,6 +13,11 @@ import { kindOf, kindNoun, KIND_ICON, shownName } from "./file.js";
 import { greetingFor } from "./greeting.js";
 import { plainFailure } from "./failure.js";
 import { thumb, baseName } from "./thumbs.js";
+import { Reader, readable } from "./reader.js";
+import { setFileLinkMark } from "./md.js";
+
+// A link to a document the reader opens carries the document mark before its words.
+setFileLinkMark((path) => (readable(path) ? icon("doc").outerHTML : ""));
 
 const GREETING_DELAY = 1000;
 /// Chats whose line was already typed in this window.
@@ -75,6 +80,7 @@ export class Thread {
     // Away from the newest message, a round arrow above the composer goes back to it.
     this.end = h("button.jump-end", { type: "button", "aria-label": "Scroll to latest", tabindex: "-1", "data-show": "false", "aria-hidden": "true", onclick: () => this.toEnd() }, icon("arrow-down"));
     scroller.after(h("div.jump-end-dock", this.end));
+    this.reader = new Reader(scroller.parentElement, api, [scroller, this.end.parentElement]);
     // Content that grows on its own (an image loads, a block opens) and a window that changes
     // size keep the end in view.
     const resized = this.resized = new ResizeObserver(() => {
@@ -92,9 +98,16 @@ export class Thread {
       const file = e.target.closest("a.file-link");
       if (file) {
         e.preventDefault();
-        api.openFile(file.dataset.path);
+        this.openFile(file.dataset.path, file, file.textContent);
       }
     });
+  }
+
+  /// A file the chat names: a document opens in the reader over the thread, anything else in
+  /// the side pane.
+  openFile(path, opener, title) {
+    if (readable(path) && this.api.mountFile) return this.reader.open(path, { opener, title });
+    this.api.openFile(path);
   }
 
   /// A closed chat stops watching its size.
@@ -663,7 +676,7 @@ class TurnView {
     this.agent.querySelector(".turn-files")?.remove();
     const paths = new Set([...this.files, ...this.before.keys()]);
     if (!paths.size) return;
-    this.agent.append(h("div.turn-files", [...paths].map((path) => fileCard(this.api, path, this.files.has(path), this.before.get(path)))));
+    this.agent.append(h("div.turn-files", [...paths].map((path) => fileCard(this.api, path, this.files.has(path), this.before.get(path), (card) => this.thread.openFile(path, card)))));
   }
 
   footer(parts, index) {
@@ -711,14 +724,15 @@ class TurnView {
 
 /// A file of the turn. `here`: the turn left the file in the folder (else it removed it).
 /// `before`: the artifact with the file as it was before the turn, which Restore puts back; the
-/// file as it was then is kept in turn, so Undo puts the turn's version back.
-function fileCard(api, path, here, before) {
+/// file as it was then is kept in turn, so Undo puts the turn's version back. `show(card)`
+/// opens the file, through the thread the turn is in.
+function fileCard(api, path, here, before, show) {
   const kind = kindOf(path);
   const name = path.split("/").pop();
   const sub = h("span.file-card-sub", here ? kindNoun(kind, path) : "Removed");
   const open = h("span.file-card-open", { "aria-hidden": "true", hidden: !here }, icon("chevron-right"));
   const preview = kind === "image" && here ? h("img.file-card-image", { alt: "", hidden: true }) : null;
-  const card = h("button.file-card", { type: "button", "data-kind": kind, title: path, "aria-label": here ? `Open ${name}` : `${name}, removed`, disabled: !here, onclick: () => api.openFile(path) },
+  const card = h("button.file-card", { type: "button", "data-kind": kind, title: path, "aria-label": here ? `Open ${name}` : `${name}, removed`, disabled: !here, onclick: (e) => show(e.currentTarget) },
     preview || h("span.file-card-ico", icon(KIND_ICON[kind])),
     h("span.file-card-text", h("span.file-card-name", shownName(path)), sub),
     open);

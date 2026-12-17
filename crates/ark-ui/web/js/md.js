@@ -14,6 +14,14 @@ let blockLines = false;
 /// ` data-lines="a:b"` for the block drawn from source lines `a` to `b` (end exclusive).
 const at = (a, b) => (blockLines ? ` data-lines="${a}:${b}"` : "");
 
+/// What a link to a project file shows before its words (`setFileLinkMark`), as HTML.
+let fileLinkMark = () => "";
+
+/// Sets the mark a link to a project file shows before its words: `mark(path)` returns HTML.
+export function setFileLinkMark(mark) {
+  fileLinkMark = mark;
+}
+
 /// A path inside the project: relative, no scheme, no `..`, not a page anchor.
 function projectPath(path) {
   return !/^([a-z][a-z0-9+.-]*:|\/|#|~)/i.test(path) && !path.split("/").includes("..");
@@ -46,7 +54,7 @@ function inline(s) {
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, text, url) => keep(`<a href="${url}" target="_blank" rel="noreferrer">`, text))
     .replace(/\[([^\]]+)\]\(www\.([^)\s]+)\)/g, (_, text, rest) => keep(`<a href="https://www.${rest}" target="_blank" rel="noreferrer">`, text))
     // A relative path is a file of the project: it opens in the file view.
-    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (all, text, path) => (projectPath(path) ? keep(`<a class="file-link" href="#" data-path="${path}">`, text) : all))
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (all, text, path) => (projectPath(path) ? keep(`<a class="file-link" href="#" data-path="${path}">${fileLinkMark(path)}`, text) : all))
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
     .replace(/(^|\W)_([^_\s][^_]*)_(?=\W|$)/g, "$1<em>$2</em>");

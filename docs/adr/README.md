@@ -197,3 +197,4 @@ Local integration decisions:
 - [0150-one-chat-per-window](0150-one-chat-per-window.md)
 - [0151-the-person-makes-and-changes-schedules-from-the-window](0151-the-person-makes-and-changes-schedules-from-the-window.md)
 - [0152-an-agent-opens-another-chat-of-itself-on-another-model](0152-an-agent-opens-another-chat-of-itself-on-another-model.md)
+- [0153-a-document-the-chat-names-opens-in-a-reader-over-the-thread](0153-a-document-the-chat-names-opens-in-a-reader-over-the-thread.md)

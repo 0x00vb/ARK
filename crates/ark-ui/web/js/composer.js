@@ -348,6 +348,8 @@ export class Composer {
     this.changed();
     const view = command && viewForCommand(text, this.api.project?.());
     if (view) return this.api.openView(view.id);
+    // The chat around the composer hears that a message went (its reader gives way to the reply).
+    this.form.dispatchEvent(new Event("ark:sent", { bubbles: true }));
     // A queued message stays the saved draft until it is sent (the queue lives in this window).
     const waits = this.running && (command || queue || images.length);
     // Otherwise the saved draft empties, as typing would, so a sent message does not come back.

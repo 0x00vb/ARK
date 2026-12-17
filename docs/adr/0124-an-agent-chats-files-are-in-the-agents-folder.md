@@ -38,3 +38,7 @@ An agent chat is a session in the agent's own scope project (0109). The agent's 
 - The card of a file the turn removed keeps its "Removed" state. The "<name> is not in <folder>" message shows when a file is opened (a link, a card or a tab), whether the turn wrote it or not.
 - A group's member thread is an ordinary conversation of that agent (`start_thread`), so its chat names that agent's folder like any of its chats. A group has no session of its own in an agent's scope.
 - The phone (`ark-ios`) sends no file call by chat location.
+
+## Amendment (2026-12-17, ADR 0153)
+
+`mountFile` follows `fileLocation` as `openFile` does: the reader over an agent chat reads the file in the agent's folder.

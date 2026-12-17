@@ -231,6 +231,8 @@ const api = {
     const ark = scopedApi(location);
     openFileTab(path, params, location, ark);
   },
+  // A file of the project drawn into `el` (the chat's reader), as its tab would draw it.
+  mountFile: (el, path, params) => fileView(el, String(path).replace(/^\.\//, ""), scopedApi(currentLocation()), params),
   openPanel(id, params) {
     const p = registry.panels.get(id);
     if (!p) return toast(`No panel named ${id}`);
@@ -493,6 +495,7 @@ function scopedApi(location) {
     path = String(path).replace(/^\.\//, "");
     openFileTab(path, params, location, scoped);
   };
+  scoped.mountFile = (el, path, params) => fileView(el, String(path).replace(/^\.\//, ""), scoped, params);
   scoped.openInvocation = (id) => {
     const key = resourceKey("inv", location, id);
     pane.openTab(key, `inv:${String(id).replace(/^inv:/, "").slice(0, 6)}`, "file", (el) => invocationView(el, scoped, id), undefined, { api: scoped });

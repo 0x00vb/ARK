@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.66.0] - 2026-12-17
+
 ### Added
 
 - A document an agent names in the chat (a link, or the turn's file card) of kind Markdown,
@@ -11,8 +13,6 @@
   documents carry the document mark. ADR 0153.
 - `ark.mountFile(el, path, params)`: the file view a tab would draw, mounted in an element, at
   the same location as `openFile`. The composer's form sends `ark:sent` when a message goes.
-
-## [0.65.1] - 2026-12-17
 
 ### Fixed
 

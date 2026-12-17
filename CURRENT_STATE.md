@@ -1,8 +1,20 @@
-# Core 0.65.1 patch: the live check of agents.open_chat (2026-12-17)
+# Core 0.66.0: a document the chat names opens in a reader, with the open_chat live fixes (2026-12-17)
 
 | Item | State |
 |---|---|
-| Latest tag | v0.65.1 (2026-12-17), over v0.65.0 (aca89c7). Worktree `ark-agent-terminal` (branch `agent-terminal`), owner OK 2026-12-17 ("release", then "dale proba" for the live check) |
+| Latest tag | v0.66.0 (2026-12-17), over v0.65.0 (aca89c7). Carries the 0.65.1 fixes below (v0.65.1 was never tagged). Worktree `ark-agent-terminal` (branch `agent-terminal`), owner OK 2026-12-17 ("hazlo, pushea, y haz el release con los anteriores cambios juntos") |
+| Asked | The owner (2026-12-17), with two Grok Bot screenshots: the clean reader Grok opens for a document its bot wrote |
+| Change | 6e3cdbc, 516dc3e: `reader.js`; a link or file card of a Markdown, document or PDF file opens over the thread, title pill, close, the composer below; `ark.mountFile`; `ark:sent` from the composer. Other kinds keep the pane. ADR 0153, 0124 amendment |
+| Tests | `chat-reader.test.mjs` 10 of 10 (5 of 5 failed before; the Esc, inert, view, title-click and dispose tests each fail without their part); WebKit suite 270 of 273 then the 2 failures alone: `primary controls have distinct targets` (known), `each agent ... opens its own Terminal` (ResizeObserver page error once, 3 of 3 alone) |
+| Gates | qa (haiku) plan and design: pass after 2 blockers (Esc reaching the window, the asks tray), fixed. Implementation: pass after 1 blocker (Esc after a click on the title) and dispose, fixed with tests |
+| Dogfood | Installed Desktop 0.31.1 `--serve` with `ARK_UI_WEB` at this tree on the live run 4 store: the Engineer's PLAN.md card opens the reader, no pane tab, no page error; light, dark, 700 px. `../board/evidence/chat-reader-20261217/shots/` |
+| Release gate | See `../board/evidence/chat-reader-20261217/` (remote `ci.sh` logs) |
+
+# Core 0.65.1 patch, never tagged: the live check of agents.open_chat (2026-12-17)
+
+| Item | State |
+|---|---|
+| Latest tag | None: these fixes ship in v0.66.0. Over v0.65.0 (aca89c7), owner OK 2026-12-17 ("release", then "dale proba" for the live check) |
 | Found live | Engineer on `claude:opus`, "usá OpenCode DeepSeek V4 Pro": OpenCode serves `explabs/` and `opencode-go/deepseek-v4-pro`, the agent asked which. (1) The answer "Usá la de OpenCode Go." was refused 3 times. (2) DeepSeek wrote its calls as `<tool_calls><invoke ...>` text: refused, then nothing done; a bare `<invoke>` reached the chat as the answer. (3) An unreadable OpenCode reply failed the chat at once |
 | Change | bc2fd38: the message an answer answers counts after a tie refusal (same chat, agent, own turn; ADR 0152 amendment); OpenCode reads DeepSeek's markup as calls, unmangles names and types values by schema for those calls only, and an unreadable reply is `Malformed` so the harness asks again (ADR 0050 amendment, echo risk accepted) |
 | Tests | `open_chat.rs` 17 of 17 (2 new), `cli.rs` `opencode_calls_in_deepseeks_markup_come_back_as_ark_calls`; each part fails without its change (5 mutations) |

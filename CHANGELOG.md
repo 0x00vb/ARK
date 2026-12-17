@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.65.1] - 2026-12-17
+
 ### Fixed
 
 - `agents.open_chat`: when the person's words named more than one ready model and the agent

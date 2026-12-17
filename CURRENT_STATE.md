@@ -1,3 +1,15 @@
+# Core 0.65.1 patch: the live check of agents.open_chat (2026-12-17)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.65.1 (2026-12-17), over v0.65.0 (aca89c7). Worktree `ark-agent-terminal` (branch `agent-terminal`), owner OK 2026-12-17 ("release", then "dale proba" for the live check) |
+| Found live | Engineer on `claude:opus`, "usá OpenCode DeepSeek V4 Pro": OpenCode serves `explabs/` and `opencode-go/deepseek-v4-pro`, the agent asked which. (1) The answer "Usá la de OpenCode Go." was refused 3 times. (2) DeepSeek wrote its calls as `<tool_calls><invoke ...>` text: refused, then nothing done; a bare `<invoke>` reached the chat as the answer. (3) An unreadable OpenCode reply failed the chat at once |
+| Change | bc2fd38: the message an answer answers counts after a tie refusal (same chat, agent, own turn; ADR 0152 amendment); OpenCode reads DeepSeek's markup as calls, unmangles names and types values by schema for those calls only, and an unreadable reply is `Malformed` so the harness asks again (ADR 0050 amendment, echo risk accepted) |
+| Tests | `open_chat.rs` 17 of 17 (2 new), `cli.rs` `opencode_calls_in_deepseeks_markup_come_back_as_ark_calls`; each part fails without its change (5 mutations) |
+| Gates | qa (haiku) on each fix: pass after rechecks (last refusal, not any; no widening across chats or group turns; markup flag on the Rust side; malformed markup asked again). `scripts/ci.sh` on the other MacBook (this Mac had 14 GB free): fmt, protocol, version, macOS 11, clippy pass; workspace tests `--no-fail-fast` pass but `ark-ui` `places` `resources_keep_the_opening_chat_location_after_the_window_moves` (fails there on v0.65.0 too, 2 of 2: the MacBook's shell; passed on this Mac in v0.65.0's gate); release build; simulated bench no delta. Page tests not run (no page change). Logs `../board/evidence/multi-ai-handoff-20261215/ark-0.65.1-ci-remote*.log` |
+| Live | 4 handoff runs and 2 quick questions through Desktop `--serve` on fresh stores: run 4 (all fixes) opened DeepSeek V4 Pro on OpenCode Go on the answer, DeepSeek wrote slug.js and ran `node --test` (7 of 7), the Engineer reviewed and ran them again; quick questions opened nothing. `../board/evidence/multi-ai-handoff-20261215/README.md` |
+| Seen, not changed | The one-line progress note came in English in a Spanish chat |
+
 # Core 0.65.0: an agent opens another chat of itself on another model (2026-12-17)
 
 | Item | State |

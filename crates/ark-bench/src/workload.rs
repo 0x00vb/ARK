@@ -323,6 +323,12 @@ pub trait Workload: Send + Sync {
     fn agent_chat(&self) -> bool {
         false
     }
+    /// With a team: models of their own, `(spec, name)`, each a separate provider of the same
+    /// simulated or live model. They are the models an agent may open a chat on, and the ones
+    /// the team's agents name in their specs.
+    fn named_models(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
 }
 
 fn build_provider(
@@ -392,6 +398,14 @@ pub async fn run(
         HarnessKind::Ark => w.team(),
         HarnessKind::Naive => Vec::new(),
     };
+    let named: Vec<(String, String, Arc<dyn Provider>)> = w
+        .named_models()
+        .into_iter()
+        .map(|(id, name)| {
+            let p = tier(&models.strong, w, rep, &policy, &recorder, settings)?;
+            Ok((id, name, p))
+        })
+        .collect::<anyhow::Result<_>>()?;
     let mut ark = w.build(&env)?;
     let project = w.prepare(&ark)?;
     let mut session = ark.start_session(&project)?;
@@ -445,7 +459,24 @@ pub async fn run(
                                 .get_project(&project)
                                 .map_err(|e| e.to_string())?
                                 .ok_or("no project")?;
+                            let named = named.clone();
                             let o = Orchestrator::builder(&ark, &p)
+                                .configure_models(move |mut b| {
+                                    let ready: Vec<ark_model::ReadyModel> = named
+                                        .iter()
+                                        .map(|(id, name, _)| ark_model::ReadyModel {
+                                            id: id.clone(),
+                                            name: name.clone(),
+                                        })
+                                        .collect();
+                                    for (id, _, p) in named {
+                                        b = b.provider(id, p);
+                                    }
+                                    if !ready.is_empty() {
+                                        b = b.ready(ready);
+                                    }
+                                    b
+                                })
                                 .build()
                                 .map_err(|e| e.to_string())?;
                             for a in &team {

@@ -608,6 +608,7 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
         ark_orchestrate::CREATE => format!("Creating agent {}", s("name")),
         ark_orchestrate::MESSAGE => format!("Messaging {}", s("to")),
         ark_orchestrate::WORK_LATER => "Looking into it".into(),
+        ark_orchestrate::OPEN_CHAT => format!("Opening a chat: {}", clip(s("title"), 60)),
         ark_orchestrate::START => format!("Starting a conversation with {}", s("to")),
         ark_orchestrate::SCHEDULE => match (s("schedule"), s("to")) {
             ("", "") => format!(
@@ -1158,6 +1159,13 @@ mod tests {
         assert_eq!(
             l.call_label("work.later", &json!({ "brief": "read the filings" })),
             "Looking into it"
+        );
+        assert_eq!(
+            l.call_label(
+                "agents.open_chat",
+                &json!({ "model": "opus", "title": "Review", "brief": "x" })
+            ),
+            "Opening a chat: Review"
         );
 
         assert_eq!(

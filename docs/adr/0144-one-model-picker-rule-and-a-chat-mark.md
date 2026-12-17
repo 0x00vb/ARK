@@ -32,3 +32,7 @@ Desktop keeps its own picker (accounts, usage, sign-in live there) and reads the
 `ark-ui/tests/web/work-state.test.mjs` "clicking a model with levels applies it, and only chat
 models are offered" (fails before: the level page opened, a model marked not for chat was
 offered). `ark-model` `option_tests`. Desktop `ui/tests/model-default.webkit.test.mjs`.
+
+## Amendment 2026-12-15: an agent chat's own model is honoured
+
+`thread_models` resolves the conversation's own model when `SessionRecord.model` is set, else the agent's. Agent chats ignored the field before. An agent opens a chat on the model the person names with it (0152).

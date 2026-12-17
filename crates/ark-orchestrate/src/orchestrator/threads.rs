@@ -3,11 +3,20 @@
 //! stay the agent's; the conversation, its working state and its model lane are its own.
 
 use super::*;
+use ark_model::ReadyModel;
 use ark_runtime::session::SessionRecord;
 use serde::{Deserialize, Serialize};
 
-/// Hand-offs of one agent that may be open at once ([`Inner::work_later`]).
+/// Hand-offs of one agent that may be at work at once: `work.later` and chats opened on
+/// another model together ([`Inner::hand_off`]).
 pub(super) const LATER_OPEN: usize = 3;
+
+/// Chats opened on another model for one message the person typed, counted over its lineage
+/// (ADR 0152).
+pub(super) const OPENED_PER_REQUEST: usize = 3;
+
+/// Ready models an error names at most.
+const READY_LISTED: usize = 30;
 
 /// Continuations of one chat after the person's latest message there (ADR 0126).
 pub(super) const CONTINUATIONS: usize = 3;
@@ -24,14 +33,30 @@ pub(super) fn continues_chat(task: &TaskRecord) -> bool {
     task.own_chat_turn() || (task.continues.is_some() && task.origin == Origin::External)
 }
 
+/// The person's own chat turn, or the continuation of one in the same chat (ADR 0126): the turns
+/// that follow their chat's mode.
+fn persons_turn(st: &State, task: &TaskRecord) -> bool {
+    task.own_chat_turn()
+        || (task.origin == Origin::External
+            && task.continues.as_deref().is_some_and(|turn| {
+                st.tasks.get(turn).is_some_and(|t| {
+                    t.record.owner == task.owner
+                        && t.record.own_chat_turn()
+                        && t.record.thread == task.thread
+                })
+            }))
+}
+
 /// The inbox mail that carries `task`'s result to the chat that started it, when it is a
-/// colleague a person's chat turn started and it has ended (ADR 0126). Secrets are scrubbed
-/// before the text is clipped.
+/// colleague a person's chat turn started or a chat that turn opened on another model, and it
+/// has ended (ADR 0126, 0152). Secrets are scrubbed before the text is clipped.
 pub(super) fn result_mail(st: &State, task: &TaskRecord) -> Option<(String, Mail)> {
-    let Origin::Agent { agent, task: from } = &task.origin else {
-        return None;
+    let agent = match &task.origin {
+        Origin::Agent { agent, .. } => agent,
+        Origin::External if task.opened => &task.owner,
+        Origin::External => return None,
     };
-    let parent = &st.tasks.get(from)?.record;
+    let parent = &st.tasks.get(task.started_from()?)?.record;
     if task.handoff_key.is_none() || !task.state.is_final() || !continues_chat(parent) {
         return None;
     }
@@ -57,6 +82,49 @@ pub(super) fn result_mail(st: &State, task: &TaskRecord) -> Option<(String, Mail
             result: true,
         },
     ))
+}
+
+/// What an opened chat adds to a hand-off: the model it runs on and its title.
+struct Opened {
+    model: ReadyModel,
+    title: String,
+}
+
+/// The refusal for a model that is not exactly one ready model: what was asked, and at most
+/// [`READY_LISTED`] ready models by name: the tied ones first, then the named provider's.
+fn not_ready(what: &str, written: &str, ready: &[ReadyModel], tied: &[&ReadyModel]) -> String {
+    let wanted = ark_model::name_words(written);
+    let named = |m: &ReadyModel| {
+        m.id.split(':')
+            .next()
+            .is_some_and(|p| wanted.contains(&p.to_lowercase()))
+    };
+    let mut listed: Vec<&ReadyModel> = tied.to_vec();
+    for first in [true, false] {
+        listed.extend(
+            ready
+                .iter()
+                .filter(|m| named(m) == first && !tied.contains(m)),
+        );
+    }
+    let names: Vec<String> = listed
+        .iter()
+        .take(READY_LISTED)
+        .map(|m| {
+            if m.name == m.id {
+                m.id.clone()
+            } else {
+                format!("{} ({})", m.name, m.id)
+            }
+        })
+        .collect();
+    if names.is_empty() {
+        return format!("{what} `{written}`: no model is ready. Tell the person");
+    }
+    format!(
+        "{what} `{written}`. Ready: {}. Use the words the person wrote, or ask the person which AI to use",
+        names.join(", ")
+    )
 }
 
 /// The lane of the agent's default conversation. Work and automations run on it too.
@@ -306,7 +374,15 @@ pub fn person_tasks(engine: &Engine, project: &str) -> Result<Vec<TaskRecord>, O
 fn first_objectives(agent: &AgentRecord, tasks: &[TaskRecord]) -> HashMap<String, String> {
     let session = agent.session.as_deref();
     let mut out = HashMap::new();
-    for task in tasks.iter().filter(|t| t.owner == agent.name) {
+    // A chat the agent opened keeps the title it was given, not its brief or the next message.
+    let opened: Vec<&str> = tasks
+        .iter()
+        .filter(|t| t.owner == agent.name && t.opened)
+        .filter_map(|t| t.thread.as_deref())
+        .collect();
+    for task in tasks.iter().filter(|t| {
+        t.owner == agent.name && !t.thread.as_deref().is_some_and(|c| opened.contains(&c))
+    }) {
         let key = match own_thread(task, session) {
             Some(thread) => thread,
             None => match session {
@@ -496,20 +572,26 @@ impl Inner {
         if !task.later || task.origin != Origin::External {
             return Manual;
         }
-        let (Some(turn), Some(chat)) = (task.work.as_deref(), task.report_to.as_deref()) else {
+        let Some(turn) = task.work.as_deref() else {
             return Manual;
         };
-        let from_turn = {
+        // The chat the asking turn is in: the one `work.later` reports to, and the one an opened
+        // chat is mailed back to.
+        let chat = {
             let st = self.state.lock().unwrap();
-            st.tasks.get(turn).is_some_and(|t| {
-                t.record.owner == task.owner
-                    && t.record.own_chat_turn()
-                    && turn_chat(&t.record, agent).as_deref() == Some(chat)
-            })
+            st.tasks
+                .get(turn)
+                .filter(|t| {
+                    t.record.owner == task.owner
+                        && persons_turn(&st, &t.record)
+                        && (task.opened
+                            || turn_chat(&t.record, agent).as_deref() == task.report_to.as_deref())
+                })
+                .and_then(|t| turn_chat(&t.record, agent))
         };
-        if !from_turn {
+        let Some(chat) = chat.as_deref() else {
             return Manual;
-        }
+        };
         match Session::open(&self.engine, chat) {
             Ok(Some(asking)) => asking.execution_mode(),
             Ok(None) => Manual,
@@ -592,18 +674,18 @@ impl Inner {
                 return;
             }
             let open_sibling = waiting.iter().any(|h| {
-                let Origin::Agent { task: from, .. } = &h.origin else {
+                let Some(from) = h.started_from() else {
                     return false;
                 };
                 st.tasks.values().any(|t| {
                     t.record.handoff_key.is_some()
                         && !t.record.state.is_final()
-                        && matches!(&t.record.origin, Origin::Agent { task, .. } if task == from)
+                        && t.record.started_from() == Some(from)
                 })
             });
             // The person stopped the turn that started them, or it failed: nothing goes on.
             let starter_ended = waiting.iter().any(|h| {
-                let Origin::Agent { task: from, .. } = &h.origin else {
+                let Some(from) = h.started_from() else {
                     return false;
                 };
                 st.tasks.get(from).is_some_and(|t| {
@@ -718,10 +800,102 @@ impl Inner {
         task: &str,
         brief: &str,
     ) -> Result<bool, OrchError> {
+        self.hand_off(agent, task, brief, None).await
+    }
+
+    /// Open a listed chat of the same agent on the model the person named, with `brief` as its
+    /// first message. Its result comes back to the turn's chat as the result of a colleague
+    /// does (ADR 0152). Asking again with the same model and brief changes nothing and
+    /// returns `true`.
+    pub(crate) async fn open_chat(
+        &self,
+        agent: &str,
+        task: &str,
+        written: &str,
+        title: &str,
+        brief: &str,
+    ) -> Result<(ReadyModel, bool), OrchError> {
+        let asked = {
+            let st = self.state.lock().unwrap();
+            let t = &st
+                .tasks
+                .get(task)
+                .ok_or_else(|| OrchError::UnknownTask(task.into()))?
+                .record;
+            if t.owner != agent || !continues_chat(t) {
+                return Err(OrchError::NotAllowed(
+                    "a chat can be opened only from the person's own message".into(),
+                ));
+            }
+            let message = match &t.continues {
+                Some(turn) => st.tasks.get(turn).map(|t| t.record.objective.clone()),
+                None => Some(t.objective.clone()),
+            };
+            message.unwrap_or_default()
+        };
+        let said = ark_model::name_words(&asked);
+        if !ark_model::name_words(written).is_subset(&said) {
+            return Err(OrchError::NotAllowed(format!(
+                "the person did not name `{written}`. Use only the words the person wrote for the AI, or ask the person which AI to use"
+            )));
+        }
+        let ready = self.models.ready_models().await;
+        let model = match ark_model::match_ready(written, &ready) {
+            ark_model::ReadyMatch::One(model) => model.clone(),
+            ark_model::ReadyMatch::None => {
+                return Err(OrchError::NotAllowed(not_ready(
+                    "no ready model is called",
+                    written,
+                    &ready,
+                    &[],
+                )))
+            }
+            ark_model::ReadyMatch::Several(many) => {
+                return Err(OrchError::NotAllowed(not_ready(
+                    "more than one ready model is called",
+                    written,
+                    &ready,
+                    &many,
+                )));
+            }
+        };
+        if let Some(named) = ark_model::more_specific_named(&asked, &model, &ready) {
+            return Err(OrchError::NotAllowed(format!(
+                "the person's words name {} ({}), not {} ({}). Use the words the person wrote for the AI",
+                named.name, named.id, model.name, model.id
+            )));
+        }
+        let opened = Opened {
+            title: format!("{} · {}", clip(title.trim(), 60), model.name),
+            model: model.clone(),
+        };
+        let already = self.hand_off(agent, task, brief, Some(opened)).await?;
+        Ok((model, already))
+    }
+
+    /// The one hand-off path of `work.later` and `agents.open_chat`: a new conversation of the
+    /// agent, a task in it that keeps the turn's origin, and the asking chat's mode. A `work.later`
+    /// conversation is background and posts its answer; an opened one is listed, runs on its own
+    /// model and mails its result to the asking chat.
+    async fn hand_off(
+        &self,
+        agent: &str,
+        task: &str,
+        brief: &str,
+        opened: Option<Opened>,
+    ) -> Result<bool, OrchError> {
         let _guard = self.conversations.lock().await;
-        let key = blake3::hash(&serde_json::to_vec(&(task, "work.later"))?)
-            .to_hex()
-            .to_string();
+        let key = match &opened {
+            None => blake3::hash(&serde_json::to_vec(&(task, "work.later"))?),
+            Some(o) => blake3::hash(&serde_json::to_vec(&(
+                task,
+                "agents.open_chat",
+                &o.model.id,
+                brief,
+            ))?),
+        }
+        .to_hex()
+        .to_string();
         let (chat, origin, record) = {
             let st = self.state.lock().unwrap();
             if st
@@ -745,20 +919,42 @@ impl Inner {
                     "this turn is no longer active".into(),
                 ));
             }
-            if !t.is_chat_turn() {
+            if opened.is_none() && !t.is_chat_turn() {
                 return Err(OrchError::NotAllowed(
                     "only a chat turn can answer later".into(),
+                ));
+            }
+            if opened.is_some() && !continues_chat(t) {
+                return Err(OrchError::NotAllowed(
+                    "a chat can be opened only from the person's own message".into(),
                 ));
             }
             let open = st
                 .tasks
                 .values()
-                .filter(|o| o.record.owner == agent && o.record.reply && !o.record.state.is_final())
+                .filter(|o| o.record.owner == agent && o.record.later && !o.record.state.is_final())
                 .count();
             if open >= LATER_OPEN {
                 return Err(OrchError::NotAllowed(format!(
-                    "{LATER_OPEN} answers are already on their way; wait for one"
+                    "{LATER_OPEN} hand-offs are already at work; wait for one"
                 )));
+            }
+            if opened.is_some() {
+                let root = Self::conversation_root(&st, task)?;
+                let in_request = st
+                    .tasks
+                    .values()
+                    .filter(|o| {
+                        o.record.opened
+                            && Self::conversation_root(&st, &o.record.id).is_ok_and(|r| r == root)
+                    })
+                    .count();
+                let (limit, starts) = Self::request_starts(&st, task)?;
+                if in_request >= OPENED_PER_REQUEST || starts >= limit {
+                    return Err(OrchError::NotAllowed(format!(
+                        "this request may open {OPENED_PER_REQUEST} chats and start {limit} turns in all; reply to the person with what you have"
+                    )));
+                }
             }
             let agent_record = st
                 .agents
@@ -772,19 +968,27 @@ impl Inner {
         };
         refuse_program(&record)?;
         let mut lane = Session::start(&self.engine, &ProjectId(record.scope.clone()))?;
-        lane.set_background(&self.engine)?;
+        match &opened {
+            None => lane.set_background(&self.engine)?,
+            Some(o) => {
+                lane.set_model(&self.engine, o.model.id.clone())?;
+                lane.set_title(&self.engine, &o.title)?;
+            }
+        }
         if let Some(asking) = Session::open(&self.engine, &chat)? {
             let mode = asking.execution_mode();
             if mode != ark_core::ExecutionMode::Auto {
                 lane.set_execution_mode(&self.engine, lane.execution_mode_revision(), mode)?;
             }
         }
-        let mut spec = TaskSpec::new(brief)
-            .work(task)
-            .report_to(&chat)
-            .thread(lane.id().as_str());
-        spec.reply = true;
+        let mut spec = TaskSpec::new(brief).work(task).thread(lane.id().as_str());
         spec.later = true;
+        if opened.is_some() {
+            spec.opened = true;
+        } else {
+            spec = spec.report_to(&chat);
+            spec.reply = true;
+        }
         let id = self.create_run(agent, spec, origin, None, Some(&key))?;
         // A Stop on the turn that came before the hand-off was made means no work: the task
         // ends unstarted. A Stop after it does not reach the work; the person stops that from
@@ -870,9 +1074,11 @@ impl Inner {
         };
         refuse_program(&record)?;
         let lane = self.thread_lane(agent, thread);
+        // A conversation with a model of its own runs on it (ADR 0152).
+        let own = Session::open(&self.engine, thread)?.and_then(|s| s.model().map(str::to_string));
         let models = self
             .models
-            .resolve(&lane, record.spec.model.as_deref())
+            .resolve(&lane, own.as_deref().or(record.spec.model.as_deref()))
             .await?;
         if let Some(s) = &models.session {
             let weak = self.me.clone();
@@ -1020,6 +1226,151 @@ mod tests {
         assert!(same_thread(None, None, Some("s-1")));
         assert!(!same_thread(Some("s-2"), None, Some("s-1")));
         assert!(same_thread(Some("s-2"), Some("s-2"), Some("s-1")));
+    }
+
+    fn record(id: &str, spec: &TaskSpec) -> TaskRecord {
+        TaskRecord::queued(
+            id.into(),
+            "p".into(),
+            "ceo".into(),
+            spec,
+            Origin::External,
+            Default::default(),
+            Vec::new(),
+        )
+    }
+
+    fn state(tasks: Vec<TaskRecord>) -> State {
+        let mut st = State::default();
+        for record in tasks {
+            let (done, _) = watch::channel(false);
+            st.tasks.insert(
+                record.id.clone(),
+                TaskRt {
+                    execution_lease: None,
+                    execution_model: None,
+                    record,
+                    cancel: CancelToken::new(),
+                    stop: None,
+                    done,
+                    slots: Default::default(),
+                    waiting_for: Vec::new(),
+                    delegations: 0,
+                    answer: None,
+                    answered: Default::default(),
+                    recovering: false,
+                    steering: None,
+                },
+            );
+        }
+        st
+    }
+
+    fn said() -> TaskSpec {
+        let mut spec = TaskSpec::new("build it with deepseek");
+        spec.person = true;
+        spec.thread = Some("chat-1".into());
+        spec
+    }
+
+    fn opened_of(turn: &str) -> TaskRecord {
+        let mut spec = TaskSpec::new("build what PLAN.md says");
+        spec.opened = true;
+        spec.later = true;
+        spec.work = Some(turn.into());
+        spec.thread = Some("chat-2".into());
+        let mut t = record("t-opened", &spec);
+        t.handoff_key = Some("k".into());
+        t
+    }
+
+    #[test]
+    fn an_opened_chats_result_is_mailed_to_the_asking_chat_when_it_ends() {
+        let turn = record("t-turn", &said());
+        let mut done = opened_of("t-turn");
+        done.state = TaskState::Done;
+        done.result = Some("built sk-ant-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into());
+        let st = state(vec![turn.clone(), done.clone()]);
+        let (agent, mail) = result_mail(&st, &done).expect("a mail");
+        assert_eq!(agent, "ceo");
+        assert_eq!(mail.text, "finished: build what PLAN.md says");
+        assert!(mail.result && mail.thread.as_deref() == Some("chat-1"));
+        assert!(mail.context.starts_with("built "), "{}", mail.context);
+        assert!(
+            !mail.context.contains("sk-ant"),
+            "scrubbed: {}",
+            mail.context
+        );
+
+        let mut failed = done.clone();
+        failed.state = TaskState::Failed;
+        failed.error = Some("no answer".into());
+        let (_, mail) = result_mail(&st, &failed).unwrap();
+        assert_eq!(mail.text, "could not finish: build what PLAN.md says");
+        assert_eq!(mail.context, "no answer");
+        let mut stopped = done.clone();
+        stopped.state = TaskState::Cancelled;
+        let (_, mail) = result_mail(&st, &stopped).unwrap();
+        assert!(mail.text.starts_with("was stopped before it finished"));
+
+        let mut running = done.clone();
+        running.state = TaskState::Running;
+        assert!(result_mail(&st, &running).is_none(), "not final");
+        let mut unkeyed = done.clone();
+        unkeyed.handoff_key = None;
+        assert!(result_mail(&st, &unkeyed).is_none());
+        let mut plain = done;
+        plain.opened = false;
+        assert!(
+            result_mail(&st, &plain).is_none(),
+            "a plain task of the person mails nothing"
+        );
+    }
+
+    #[test]
+    fn nothing_is_mailed_for_a_chat_opened_from_a_turn_that_is_not_the_persons() {
+        let mut group = said();
+        group.person = false;
+        group.group_turn = true;
+        let mut done = opened_of("t-turn");
+        done.state = TaskState::Done;
+        let st = state(vec![record("t-turn", &group), done.clone()]);
+        assert!(result_mail(&st, &done).is_none());
+        assert!(
+            result_mail(&state(vec![done.clone()]), &done).is_none(),
+            "no asking turn"
+        );
+    }
+
+    #[test]
+    fn the_persons_turn_is_their_own_turn_or_a_continuation_of_it_in_the_same_chat() {
+        let turn = record("t-turn", &said());
+        let mut continuation = TaskSpec::new("continue");
+        continuation.thread = Some("chat-1".into());
+        let mut next = record("t-next", &continuation);
+        next.continues = Some("t-turn".into());
+        let mut elsewhere = next.clone();
+        elsewhere.id = "t-else".into();
+        elsewhere.thread = Some("chat-9".into());
+        let mut stray = next.clone();
+        stray.id = "t-stray".into();
+        stray.continues = Some("t-missing".into());
+        let opened = opened_of("t-turn");
+        let st = state(vec![
+            turn.clone(),
+            next.clone(),
+            elsewhere.clone(),
+            stray.clone(),
+            opened.clone(),
+        ]);
+        assert!(persons_turn(&st, &turn));
+        assert!(persons_turn(&st, &next));
+        assert!(!persons_turn(&st, &elsewhere), "another chat");
+        assert!(!persons_turn(&st, &stray), "a turn that is gone");
+        assert!(
+            !persons_turn(&st, &opened),
+            "an opened chat is not the person's turn"
+        );
     }
 
     #[test]

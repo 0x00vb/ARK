@@ -2,6 +2,34 @@
 
 ## [Unreleased]
 
+## [0.65.0] - 2026-12-17
+
+### Breaking
+
+- `TaskSpec` has a new public field, `opened`. A struct literal needs it or `..Default::default()`.
+
+### Added
+
+- An agent opens another chat of itself on another model when the person asks: `agents.open_chat
+  {model, title, brief}`, on the person's own chat turn of a named agent and on a continuation
+  of one. The model is matched as the person wrote it (`ark_model::match_ready`: case, spaces,
+  punctuation and word order do not matter, the provider word is optional, two matches are never
+  guessed between) and must be words the person wrote. The chat is listed under the agent,
+  titled "<title> · <model name>", runs on that model, follows the asking chat's mode, and its
+  result comes back to the asking chat as a colleague's does (ADR 0126). At most 3 hand-offs at
+  work per agent (`work.later` counts too) and 3 opened chats per person message. ADR 0152.
+- `ModelResolver::ready_models`, `ModelsBuilder::ready`, `TaskNode.opened` (a page draws the
+  opened chat's first turn as the agent's message), `TaskSpec.opened` and `TaskRecord.opened`.
+  `ark-bench` workload `handoff`.
+
+### Changed
+
+- A conversation of an agent, other than its default one, with a model of its own runs on it
+  (`SessionRecord.model`, ADR 0144 amendment). Such chats ran on the agent's model before; the
+  default conversation and chats with no model of their own are unchanged. Simulated bench: the new tool adds to the schema of agent chat turns
+  (`teamwork` cost per success +1.7%, `agent-memory` and `agent-memory-aside` +0.3%); baseline
+  regenerated.
+
 ## [0.64.1] - 2026-12-15
 
 ### Fixed

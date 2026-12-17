@@ -40,3 +40,7 @@ Orchestrator tests: two threads run at once, the same thread queues, Work stays 
 lane, state derivation, cancel and suspend per lane, steering and late mail per thread, foreign and
 program refusals, `agent.session` unchanged by a thread, reload of legacy and multi-lane records,
 concurrent memory suggestions. Host tests for the new calls.
+
+## Amendment 2026-12-15: an agent chat may have its own model
+
+A conversation of an agent with `SessionRecord.model` set runs its turns on that model, not the agent's (`thread_models`). An agent opens such a chat on the model the person names (0152).

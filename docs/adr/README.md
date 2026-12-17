@@ -196,3 +196,4 @@ Local integration decisions:
 - [0149-a-runtime-uses-a-model-a-joined-computer-lends](0149-a-runtime-uses-a-model-a-joined-computer-lends.md)
 - [0150-one-chat-per-window](0150-one-chat-per-window.md)
 - [0151-the-person-makes-and-changes-schedules-from-the-window](0151-the-person-makes-and-changes-schedules-from-the-window.md)
+- [0152-an-agent-opens-another-chat-of-itself-on-another-model](0152-an-agent-opens-another-chat-of-itself-on-another-model.md)

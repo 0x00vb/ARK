@@ -66,6 +66,11 @@ pub trait ModelResolver: Send + Sync {
             "explicit model selection is not supported by this resolver".into(),
         ))
     }
+    /// The chat models ready to use now, for an agent that opens a chat on the model the person
+    /// names (ADR 0152). A resolver that lists none offers no such choice.
+    async fn ready_models(&self) -> Vec<ark_model::ReadyModel> {
+        Vec::new()
+    }
     /// Changes whenever the default model changes. The orchestrator resolves an agent that has
     /// no model of its own again before its next task when this moved since it was resolved,
     /// so the agent follows the session's model. A resolver whose default never changes
@@ -107,6 +112,7 @@ pub struct Models {
     default: Option<CurrentModel>,
     default_spec: Option<String>,
     named: HashMap<String, Arc<dyn Provider>>,
+    ready: Option<Vec<ark_model::ReadyModel>>,
     capacities: HashMap<String, Capacity>,
     limiters: Mutex<HashMap<String, Arc<Limiter>>>,
 }
@@ -117,6 +123,7 @@ pub struct ModelsBuilder {
     default: Option<CurrentModel>,
     default_spec: Option<String>,
     named: HashMap<String, Arc<dyn Provider>>,
+    ready: Option<Vec<ark_model::ReadyModel>>,
     capacities: HashMap<String, Capacity>,
     policy: Option<SessionPolicy>,
     ledger: Option<Arc<dyn SessionLedger>>,
@@ -171,6 +178,12 @@ impl ModelsBuilder {
         self.subs = Some(s);
         self
     }
+    /// The chat models an agent may open a chat on (ADR 0152), instead of the named providers
+    /// and this machine's catalog. For tests and benchmarks that need a fixed list.
+    pub fn ready(mut self, models: Vec<ark_model::ReadyModel>) -> Self {
+        self.ready = Some(models);
+        self
+    }
     pub fn build(self) -> Models {
         if let Some(subs) = &self.subs {
             for (account, c) in &self.capacities {
@@ -197,6 +210,7 @@ impl ModelsBuilder {
             default: self.default,
             default_spec: self.default_spec,
             named: self.named,
+            ready: self.ready,
             capacities: self.capacities,
             limiters: Mutex::new(HashMap::new()),
         }
@@ -261,6 +275,27 @@ impl ModelResolver for Models {
                 .describe()
                 .replacen(' ', ":", 1)
         }
+    }
+
+    async fn ready_models(&self) -> Vec<ark_model::ReadyModel> {
+        if let Some(ready) = &self.ready {
+            return ready.clone();
+        }
+        let mut named: Vec<&String> = self.named.keys().collect();
+        named.sort();
+        let mut ready: Vec<ark_model::ReadyModel> = named
+            .into_iter()
+            .map(|id| ark_model::ReadyModel {
+                id: id.clone(),
+                name: id.clone(),
+            })
+            .collect();
+        for model in ark_model::ready_chat_models(&ark_model::catalog().await) {
+            if !ready.iter().any(|r| r.id == model.id) {
+                ready.push(model);
+            }
+        }
+        ready
     }
 
     async fn validate_selection(&self, spec: &str) -> Result<(), OrchError> {

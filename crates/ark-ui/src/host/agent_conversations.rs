@@ -657,6 +657,7 @@ impl Host {
 
 pub(crate) fn task_sender(task: &TaskRecord) -> &str {
     match &task.origin {
+        Origin::External if task.opened => &task.owner,
         Origin::External => "You",
         Origin::Agent { agent, .. } => agent,
     }

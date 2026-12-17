@@ -19,7 +19,7 @@ pub use analysis::{analysis, AnalysisSpec};
 pub use board::{board, BoardSpec};
 pub use claims::{claimed_files, claimed_schedule, ClaimsSpec};
 pub use files::{files_edit, FilesSpec};
-pub use teamwork::{agent_memory, agent_memory_aside, teamwork, AgentChatSpec};
+pub use teamwork::{agent_memory, agent_memory_aside, handoff, teamwork, AgentChatSpec};
 pub use web::{web, WebSpec};
 pub use workbooks::{workbooks, WorkbooksSpec};
 
@@ -147,6 +147,7 @@ pub fn all(long_turns: usize) -> Vec<Box<dyn Workload>> {
         Box::new(teamwork()),
         Box::new(agent_memory()),
         Box::new(agent_memory_aside()),
+        Box::new(handoff()),
     ]
 }
 

@@ -5,6 +5,7 @@
 //! |---|---|---|
 //! | `teamwork` | asks their agent, which has no lookup tools of its own, for two independent lookups, put together | parts split, the two colleagues who fit used and no agent made, parts in parallel, results combined, the board shows who does each part, one notice at the end |
 //! | `agent-memory` | says how they work in one chat, then asks for something unrelated in a second, then (after a restart, a new chat) asks for work the first chat's words decide | the third answer follows the first chat's words without the person repeating them |
+//! | `handoff` | asks their agent to plan, build with another AI and review | one chat opened on the model named, its build finished there, the review back on the first model, the chat listed under its title |
 //! | `agent-memory-aside` | mentions a fact in passing while asking for something else, then (after a restart, a new chat) asks for a plan the fact decides | the plan uses the fact |
 //!
 //! The simulated model is a careful agent: it uses what its request shows. It does not look
@@ -29,6 +30,8 @@ const ASK: &str = "Two things for the garden budget, put together for me: Ada Lo
 pub struct AgentChatSpec {
     spec: Spec,
     agents: Vec<AgentSpec>,
+    /// Models of their own, `(spec, name)`, for an agent to open a chat on.
+    models: Vec<(String, String)>,
 }
 
 impl Workload for AgentChatSpec {
@@ -61,6 +64,9 @@ impl Workload for AgentChatSpec {
     }
     fn agent_chat(&self) -> bool {
         true
+    }
+    fn named_models(&self) -> Vec<(String, String)> {
+        self.models.clone()
     }
 }
 
@@ -281,6 +287,7 @@ pub fn teamwork() -> AgentChatSpec {
                 .role("looks up the weather")
                 .tools(["weather.*"]),
         ],
+        models: Vec::new(),
     }
 }
 
@@ -367,6 +374,7 @@ pub fn agent_memory() -> AgentChatSpec {
             check: Arc::new(check_memory),
         },
         agents: vec![AgentSpec::new("assistant").role("the person's assistant")],
+        models: Vec::new(),
     }
 }
 
@@ -411,5 +419,95 @@ pub fn agent_memory_aside() -> AgentChatSpec {
             }),
         },
         agents: vec![AgentSpec::new("assistant").role("the person's assistant")],
+        models: Vec::new(),
+    }
+}
+
+const HANDOFF: &str =
+    "Plan the garden budget page, then build it with Beta, then review what Beta built.";
+
+fn handoff_lead(r: &SimRequest) -> Reply {
+    if r.is_planner() {
+        return Reply::Text("- plan\n- build on the other AI\n- review".into());
+    }
+    if r.is_critic() {
+        return Reply::Text(r.draft());
+    }
+    let task = r.task();
+    if task.contains(CONTINUED) {
+        return Reply::Text("Reviewed: the page matches the plan.".into());
+    }
+    // The chat opened on the other model: its first message is the brief.
+    if task.contains("PLAN.md") {
+        return Reply::Text("Built the budget page as PLAN.md says.".into());
+    }
+    if r.count_calls("agents.open_chat") == 0 {
+        let args = json!({
+            "model": "beta",
+            "title": "Build the budget page",
+            "brief": "Build the garden budget page as PLAN.md says. Reply with what you built."
+        });
+        return call(r, "agents.open_chat", args)
+            .unwrap_or_else(|| Reply::Text("I cannot open a chat.".into()));
+    }
+    Reply::Text("Beta is building it. I will review it when it is done.".into())
+}
+
+fn check_handoff(o: &RunOutput) -> Verdict {
+    let Some(orch) = orchestrator(o) else {
+        return Verdict::fail("the orchestrator could not be read");
+    };
+    let tasks = orch.tasks();
+    let opened: Vec<_> = tasks.iter().filter(|t| t.opened).collect();
+    let continued: Vec<_> = tasks.iter().filter(|t| t.continues.is_some()).collect();
+    let one = opened.len() == 1;
+    let on_beta = one && opened[0].model == "sim:beta" && opened[0].state == TaskState::Done;
+    let reviewed = continued.len() == 1 && continued[0].model == "sim:alpha";
+    let listed = one
+        && orch.threads("lead").is_ok_and(|rows| {
+            rows.iter()
+                .any(|t| Some(&t.id) == opened[0].thread.as_ref() && t.title.ends_with("· Beta"))
+        });
+    let answer = o.answer();
+    let combined = has(answer, "Reviewed");
+    Verdict::all(&[
+        (one, "not exactly one chat was opened"),
+        (
+            on_beta,
+            "the build did not run to its end on the model asked for",
+        ),
+        (reviewed, "the review did not come back on the first model"),
+        (listed, "the opened chat is not listed under its title"),
+        (combined, "the person's chat did not end with the review"),
+    ])
+    .scored([
+        ("opened", opened.len() as f64),
+        ("on_beta", f64::from(u8::from(on_beta))),
+        ("reviewed", f64::from(u8::from(reviewed))),
+        ("listed", f64::from(u8::from(listed))),
+    ])
+}
+
+/// The person asks their agent to plan, build with another AI and review: the build runs in a
+/// chat opened on the other model, and the review comes back to the first chat.
+pub fn handoff() -> AgentChatSpec {
+    AgentChatSpec {
+        spec: Spec {
+            name: "handoff",
+            class: "orchestration",
+            description: "the person's agent plans on one model, opens a chat on another to build, and reviews the result back on the first",
+            turns: Arc::new(|_| vec![TurnSpec::new(HANDOFF)]),
+            policy: Arc::new(handoff_lead),
+            prepare: None,
+            check: Arc::new(check_handoff),
+        },
+        agents: vec![AgentSpec::new("lead")
+            .role("the person's assistant")
+            .model("sim:alpha")
+            .tools(["agents.*"])],
+        models: vec![
+            ("sim:alpha".into(), "Alpha".into()),
+            ("sim:beta".into(), "Beta".into()),
+        ],
     }
 }

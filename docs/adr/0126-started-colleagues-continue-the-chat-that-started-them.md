@@ -32,3 +32,7 @@ The owner's traces of 2026-11-16: a named agent started three translators with `
 ## Check
 
 `crates/ark-orchestrate/tests/helper_wake.rs` (8 tests: one batch with a failed colleague, a held batch, stopped colleagues, a failed starting turn, the cap and its reset, no nudge after a narrated start, the stored turn's empty input, the creator's folder). `crates/ark-interact/tests/exchanges.rs` sends its turns as the app, so its scripted colleagues do not continue the chat. `crates/ark-ui/tests/web/post-message.test.mjs` (a turn with no input has no person line, WebKit).
+
+## Amendment 2026-12-15: opened chats are colleagues of the batch
+
+A chat the agent opened on another model (0152) ends like a colleague: its result goes to the agent's inbox for the asking chat ("finished", "could not finish", "was stopped"), it holds the batch until it ends, and the continuation follows these rules. `conversation_root` follows an opened task to the turn that opened it, so it counts in the 8 starts of a person message. At most 3 chats are opened per person message.

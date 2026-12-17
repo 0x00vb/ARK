@@ -55,6 +55,7 @@ impl Adapter for RunTools {
             can_create: false,
             schedule: None,
             comes_back: false,
+            opens_chat: false,
         }
         .actions()
         .into_iter()

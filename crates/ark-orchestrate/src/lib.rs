@@ -77,8 +77,8 @@ pub use schedule::{
 };
 pub use spec::{AgentSpec, Budget, TaskSpec};
 pub use tools::{
-    BOARD_ADD, BOARD_LIST, BOARD_UPDATE, CHAT, CREATE, DELEGATE, GROUPS_SET, MESSAGE, SCHEDULE,
-    START, UNSCHEDULE, WAIT, WORK_LATER,
+    BOARD_ADD, BOARD_LIST, BOARD_UPDATE, CHAT, CREATE, DELEGATE, GROUPS_SET, MESSAGE, OPEN_CHAT,
+    SCHEDULE, START, UNSCHEDULE, WAIT, WORK_LATER,
 };
 
 #[derive(Debug, thiserror::Error)]

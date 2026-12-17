@@ -27,6 +27,7 @@ pub mod mock;
 mod ollama;
 mod openai;
 mod opencode_go;
+mod ready;
 mod reply;
 pub mod resilience;
 pub mod session;
@@ -72,6 +73,10 @@ pub use mock::MockProvider;
 pub use ollama::Ollama;
 pub use openai::OpenAi;
 pub use opencode_go::OpenCodeGo;
+pub use ready::{
+    match_ready, more_specific_named, ready_chat_models, words as name_words, ReadyMatch,
+    ReadyModel,
+};
 pub use resilience::{HttpConfig, RetryPolicy};
 pub use session::{
     ManagedSession, SessionBackend, SessionEvent, SessionEventKind, SessionPolicy, SessionSnapshot,

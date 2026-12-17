@@ -460,6 +460,10 @@ pub struct TaskRecord {
     /// Made by `work.later` ([`crate::TaskSpec::later`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub later: bool,
+    /// The first turn of a chat the agent opened on another model (`agents.open_chat`, ADR 0152):
+    /// its result continues the chat that asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opened: bool,
     /// The person's own chat turn it continues after the colleagues started from that chat
     /// finished (ADR 0126). Set by the orchestrator only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -492,7 +496,8 @@ fn yes() -> bool {
 impl TaskRecord {
     /// A turn of a chat with the agent: the person's own or a group chat's member turn. Not
     /// delegated or started by an agent, scheduled, an automation, Work, a board item's, or
-    /// work already handed off by `work.later` (ADR 0118).
+    /// work already handed off by `work.later` (ADR 0118) or opened by `agents.open_chat`
+    /// (ADR 0152).
     pub(crate) fn is_chat_turn(&self) -> bool {
         self.origin == Origin::External
             && (self.person || self.group_turn)
@@ -502,6 +507,17 @@ impl TaskRecord {
             && self.submission.is_none()
             && self.item.is_none()
             && !self.reply
+            && !self.opened
+    }
+
+    /// The turn whose work this task is the result of: the turn that started it as a colleague
+    /// (ADR 0126), or the turn that opened it as a chat (ADR 0152).
+    pub(crate) fn started_from(&self) -> Option<&str> {
+        match &self.origin {
+            Origin::Agent { task, .. } => Some(task),
+            Origin::External if self.opened => self.work.as_deref(),
+            Origin::External => None,
+        }
     }
 
     /// The person's own turn in a chat with the agent: a chat turn the person typed, not a group
@@ -520,9 +536,9 @@ impl TaskRecord {
             return false;
         }
         let started = |id: &str| {
-            tasks.iter().any(|t| {
-                t.parent.is_none() && matches!(&t.origin, Origin::Agent { task, .. } if task == id)
-            })
+            tasks
+                .iter()
+                .any(|t| t.parent.is_none() && t.started_from() == Some(id))
         };
         if started(&self.id) {
             return false;
@@ -613,6 +629,7 @@ impl TaskRecord {
             report_to: spec.report_to.clone(),
             reply: spec.reply,
             later: spec.later,
+            opened: spec.opened,
             continues: None,
             work: spec.work.clone(),
             reported: false,
@@ -682,7 +699,7 @@ mod tests {
         let own = person_turn();
         assert!(own.own_chat_turn());
         type Change = fn(&mut TaskRecord);
-        let cases: [(&str, Change); 9] = [
+        let cases: [(&str, Change); 10] = [
             ("group turn", |t| t.group_turn = true),
             ("not the person", |t| t.person = false),
             ("automation run", |t| t.run = Some("r".into())),
@@ -691,6 +708,7 @@ mod tests {
             ("submission", |t| t.submission = Some("s".into())),
             ("board item", |t| t.item = Some("w-1".into())),
             ("work handed off", |t| t.reply = true),
+            ("chat opened on another model", |t| t.opened = true),
             ("delegated or started", |t| {
                 t.origin = Origin::Agent {
                     agent: "a".into(),
@@ -718,6 +736,42 @@ mod tests {
         }))
         .unwrap();
         assert!(!spec.later, "a sent task never carries the mark");
+    }
+
+    #[test]
+    fn a_request_has_not_ended_while_a_chat_its_turn_opened_works() {
+        let mut turn = person_turn();
+        turn.id = "t-turn".into();
+        turn.children = vec!["t-child".into()];
+        turn.state = TaskState::Done;
+        turn.finished_ms = Some(5);
+        let mut child = person_turn();
+        child.id = "t-child".into();
+        child.person = false;
+        child.finished_ms = Some(1);
+        let mut chat = person_turn();
+        chat.id = "t-chat".into();
+        chat.person = false;
+        chat.opened = true;
+        chat.work = Some("t-turn".into());
+        let both = [turn.clone(), child.clone(), chat];
+        assert!(!turn.ends_request(&both), "the opened chat still works");
+        assert!(turn.ends_request(&[turn.clone(), child]));
+    }
+
+    #[test]
+    fn a_task_stored_before_the_opened_mark_loads_without_it() {
+        let mut t = person_turn();
+        assert!(!t.opened);
+        assert!(serde_json::to_value(&t).unwrap().get("opened").is_none());
+        t.opened = true;
+        let back: TaskRecord = serde_json::from_value(serde_json::to_value(&t).unwrap()).unwrap();
+        assert!(back.opened);
+        let spec: TaskSpec = serde_json::from_value(serde_json::json!({
+            "objective": "x", "opened": true
+        }))
+        .unwrap();
+        assert!(!spec.opened, "a sent task never carries the mark");
     }
 
     #[test]

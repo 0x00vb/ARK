@@ -1,3 +1,14 @@
+# Core 0.65.0: an agent opens another chat of itself on another model (2026-12-17)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.65.0 (2026-12-17), over v0.64.1 (500fd71). Worktree `ark-agent-terminal` (branch `agent-terminal`), owner OK 2026-12-17 ("release") |
+| Asked | The owner (2026-12-15): a bot plans on one model and hands the build to another (OpenCode DeepSeek V4) in another chat of the same bot, no questions in Auto, only when asked |
+| Change | `agents.open_chat {model, title, brief}`, `ark_model::match_ready`, `TaskSpec.opened` (Breaking: new public field), a non-default chat's own model, the `handoff` bench workload, ADR 0152 (amends 0109, 0118, 0123, 0126, 0144) |
+| Gates | qa plan/design and implementation: pass after fixes, each with a test that fails without it. ci on the change: fmt, protocol, version, macOS 11, clippy, workspace tests but `ark-bench` `record_replay_and_faults_are_reproducible` (twice under load, 0 of 21 reproduced, card 54902b5d), node 45 of 45, WebKit 261 of 262 (the known "primary controls have distinct targets"), page suite 67 of 69 (the 2 known), notification 3 of 3, release build, simulated bench success 1 to 1, cost per success +0.0% against the regenerated baseline |
+| Release commit | Version files only over the gated change: `check-version.sh`, fmt. The full check runs in the fresh clone (`verify-release.sh v0.65.0`) |
+| Not proven | A live model calling `agents.open_chat` (card 33faabf5). `../board/evidence/multi-ai-handoff-20261215/README.md` |
+
 # Core 0.64.1: a project is the folder its agents work in (2026-12-15)
 
 | Item | State |

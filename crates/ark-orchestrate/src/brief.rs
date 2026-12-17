@@ -246,6 +246,7 @@ mod tests {
             report_to: None,
             reply: false,
             later: false,
+            opened: false,
             continues: None,
             group_turn: false,
             work: None,

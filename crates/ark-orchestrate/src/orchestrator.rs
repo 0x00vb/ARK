@@ -4012,6 +4012,12 @@ impl Inner {
                 can_create: spec.tools.iter().any(|p| action_matches(p, tools::CREATE)),
                 schedule,
                 comes_back: threads::continues_chat(&task) && !agent.on_program(),
+                opens_chat: threads::continues_chat(&task)
+                    && !agent.on_program()
+                    && spec
+                        .tools
+                        .iter()
+                        .any(|p| action_matches(p, tools::OPEN_CHAT)),
             }));
         }
         // The project's board, as far as its `tools` allow; never in an automation's steps.
@@ -4868,7 +4874,11 @@ impl Inner {
         // Nobody is waiting for a task delegated without `wait` whose parent has ended: tell
         // the parent's agent in its next brief.
         let mut wake = None;
-        if let Origin::Agent { agent, task } = &rec.origin {
+        let starter = match &rec.origin {
+            Origin::Agent { agent, task } => Some((agent, task.as_str())),
+            Origin::External => rec.started_from().map(|task| (&rec.owner, task)),
+        };
+        if let Some((agent, task)) = starter {
             let (parent_open, parent_thread, from_chat) = {
                 let st = self.state.lock().unwrap();
                 let parent = st.tasks.get(task);
@@ -5068,13 +5078,46 @@ impl Inner {
                 .get(id)
                 .ok_or_else(|| OrchError::UnknownTask(id.into()))?;
             match (&t.record.origin, &t.record.continues) {
-                // A continuation counts with the person's turn it continues (ADR 0126).
+                // A continuation counts with the person's turn it continues (ADR 0126), and a
+                // chat opened on another model with the turn that opened it (ADR 0152).
                 (Origin::External, Some(turn)) if turn != id => id = turn,
+                (Origin::External, _) if t.record.opened => match &t.record.work {
+                    Some(turn) if turn != id => id = turn,
+                    _ => return Ok(id.to_string()),
+                },
                 (Origin::External, _) => return Ok(id.to_string()),
                 (Origin::Agent { task, .. }, _) => id = task,
             }
         }
         Err(OrchError::NotAllowed("cyclic conversation origin".into()))
+    }
+
+    /// How many independent turns the request `task` belongs to may start, and how many it has
+    /// started: colleagues (`agents.start`) and chats opened on another model count together
+    /// (ADR 0126, 0152).
+    pub(super) fn request_starts(st: &State, task: &str) -> Result<(usize, usize), OrchError> {
+        let root = Self::conversation_root(st, task)?;
+        let source = st
+            .tasks
+            .get(task)
+            .ok_or_else(|| OrchError::UnknownTask(task.into()))?;
+        let limit = source
+            .record
+            .budget
+            .max_delegations
+            .unwrap_or(8)
+            .min(st.tasks[&root].record.budget.max_delegations.unwrap_or(8))
+            .min(8) as usize;
+        let starts = st
+            .tasks
+            .values()
+            .filter(|t| {
+                t.record.handoff_key.is_some()
+                    && (matches!(t.record.origin, Origin::Agent { .. }) || t.record.opened)
+                    && Self::conversation_root(st, &t.record.id).is_ok_and(|r| r == root)
+            })
+            .count();
+        Ok((limit, starts))
     }
 
     #[cfg(test)]
@@ -5671,23 +5714,7 @@ impl Inner {
                     "the sending turn is no longer active".into(),
                 ));
             }
-            let root = Self::conversation_root(&st, task)?;
-            let limit = source
-                .record
-                .budget
-                .max_delegations
-                .unwrap_or(8)
-                .min(st.tasks[&root].record.budget.max_delegations.unwrap_or(8))
-                .min(8) as usize;
-            let starts = st
-                .tasks
-                .values()
-                .filter(|t| {
-                    t.record.handoff_key.is_some()
-                        && matches!(t.record.origin, Origin::Agent { .. })
-                        && Self::conversation_root(&st, &t.record.id).is_ok_and(|r| r == root)
-                })
-                .count();
+            let (limit, starts) = Self::request_starts(&st, task)?;
             if starts >= limit {
                 return Err(OrchError::NotAllowed(format!(
                     "this request may start {limit} independent turns"

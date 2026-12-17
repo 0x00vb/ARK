@@ -847,6 +847,7 @@ impl Inner {
             can_create: false,
             schedule: None,
             comes_back: false,
+            opens_chat: false,
         };
         let descriptors: Vec<_> = agent_tools
             .actions()

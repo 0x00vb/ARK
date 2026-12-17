@@ -30,3 +30,7 @@ The owner (2026-11-12): an agent that says "let me look into it" and answers lat
 - The phone (client protocol, ark-ios) draws a message post as a result card until P5.
 - The page has no reduced-motion rule for turns; a message arriving live rises like any turn.
 - Not verified: a live model calling the tool at the right moment and not for a quick question.
+
+## Amendment 2026-12-15: opened chats beside `work.later`
+
+`agents.open_chat` (0152) shares this ADR's hand-off path: `TaskSpec.opened` and `TaskRecord.opened` mark the first turn of a chat the agent opened on another model, next to `later`. The hand-offs at work for one agent, at most 3, count every task with `later`, so `work.later` and opened chats together. The filter read `reply` before; every `work.later` record since v0.47.0 has both, so its count is unchanged. An opened chat is listed and not background, and mails its result to the asking chat instead of posting it.

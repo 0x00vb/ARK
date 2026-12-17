@@ -8,7 +8,9 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use crate::host::agent_conversations::{task_display, task_sender, thread_of_chat, ClientAgent};
 use crate::host::Host;
 use crate::resource::{ResourceOperation, ResourceOperationKind};
-use ark_interact::ark_orchestrate::{agent_threads, AgentState, AgentThread, TaskState};
+use ark_interact::ark_orchestrate::{
+    agent_threads, AgentState, AgentThread, TaskRecord, TaskState,
+};
 
 pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
     let hello = host.call("hello", json!({})).await?;
@@ -165,19 +167,7 @@ async fn agent_conversation(
     let tasks = host.client_agent_tasks(&entry, thread)?;
     let schedules = host.client_agent_schedules(&entry)?;
     let model = host.client_agent_model(&entry).await;
-    let mut messages = Vec::new();
-    for task in tasks.iter().skip(tasks.len().saturating_sub(50)) {
-        let at = rfc3339(task.created_ms);
-        // A continuation is the agent going on: nobody wrote it (ADR 0126).
-        if task.continues.is_none() {
-            messages.push(json!({ "id": format!("{}-input", task.id), "role": "person", "author": task_sender(task),
-                "body": task.objective, "createdAt": at, "delivery": "sent" }));
-        }
-        if task.state.is_final() || task.state == TaskState::Suspended {
-            messages.push(json!({ "id": format!("{}-answer", task.id), "role": "teammate", "author": entry.agent.name,
-                "body": task_display(task), "createdAt": rfc3339(task.finished_ms.unwrap_or(task.created_ms)) }));
-        }
-    }
+    let messages = conversation_messages(&entry.agent.name, &tasks);
     let attention = host.call("attention_all", json!({})).await?;
     let task_ids: std::collections::HashSet<&str> =
         tasks.iter().map(|task| task.id.as_str()).collect();
@@ -641,6 +631,26 @@ fn text_id(value: &Value) -> String {
         .unwrap_or_else(|| value.to_string())
 }
 
+/// The last 50 tasks as messages: what each was asked and what it answered.
+fn conversation_messages(agent: &str, tasks: &[TaskRecord]) -> Vec<Value> {
+    let mut messages = Vec::new();
+    for task in tasks.iter().skip(tasks.len().saturating_sub(50)) {
+        let at = rfc3339(task.created_ms);
+        // A continuation is the agent going on: nobody wrote it (ADR 0126). The brief of a chat
+        // the agent opened on another model is the agent's own message (ADR 0152).
+        if task.continues.is_none() {
+            let role = if task.opened { "teammate" } else { "person" };
+            messages.push(json!({ "id": format!("{}-input", task.id), "role": role, "author": task_sender(task),
+                "body": task.objective, "createdAt": at, "delivery": "sent" }));
+        }
+        if task.state.is_final() || task.state == TaskState::Suspended {
+            messages.push(json!({ "id": format!("{}-answer", task.id), "role": "teammate", "author": agent,
+                "body": task_display(task), "createdAt": rfc3339(task.finished_ms.unwrap_or(task.created_ms)) }));
+        }
+    }
+    messages
+}
+
 fn rfc3339(milliseconds: u64) -> String {
     let nanos = i128::from(milliseconds) * 1_000_000;
     OffsetDateTime::from_unix_timestamp_nanos(nanos)
@@ -652,6 +662,33 @@ fn rfc3339(milliseconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn task(extra: Value) -> TaskRecord {
+        let mut base = json!({
+            "id": "t-1", "project": "p", "owner": "lead", "objective": "Build it",
+            "origin": { "by": "external" }, "state": "done", "result": "Built.",
+            "created_ms": 1, "finished_ms": 2
+        });
+        base.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(base).expect("a task record")
+    }
+
+    #[test]
+    fn a_chat_the_agent_opened_starts_with_the_agents_message_not_the_persons() {
+        let said = task(json!({}));
+        let opened = task(json!({ "id": "t-2", "opened": true }));
+        let continued = task(json!({ "id": "t-3", "continues": "t-1" }));
+        let messages = conversation_messages("lead", &[said, opened, continued]);
+        let input = |id: &str| messages.iter().find(|m| m["id"] == id).unwrap();
+        assert_eq!(input("t-1-input")["role"], "person");
+        assert_eq!(input("t-1-input")["author"], "You");
+        assert_eq!(input("t-2-input")["role"], "teammate");
+        assert_eq!(input("t-2-input")["author"], "lead");
+        assert_eq!(input("t-2-input")["body"], "Build it");
+        assert!(messages.iter().all(|m| m["id"] != "t-3-input"));
+    }
 
     #[test]
     fn chat_mapping_never_exposes_runtime_words() {

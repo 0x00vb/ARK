@@ -40,6 +40,7 @@ pub const ROLE_SET: &str = "role.set";
 pub const GROUPS_SET: &str = "groups.set";
 pub const WORK_LATER: &str = "work.later";
 pub const START: &str = "agents.start";
+pub const OPEN_CHAT: &str = "agents.open_chat";
 pub const SCHEDULE: &str = "agents.schedule";
 pub const UNSCHEDULE: &str = "agents.unschedule";
 pub const BOARD_LIST: &str = "board.list";
@@ -371,6 +372,9 @@ pub(crate) struct AgentTools {
     pub schedule: Option<ScheduleOffer>,
     /// Colleagues it starts continue its chat when they finish (ADR 0126).
     pub comes_back: bool,
+    /// It may open a chat of its own on another model, whose result comes back here
+    /// (ADR 0152).
+    pub opens_chat: bool,
 }
 
 /// The schedule tools a chat turn of a named agent has.
@@ -507,6 +511,26 @@ impl Adapter for AgentTools {
                 })),
             );
         }
+        if self.opens_chat {
+            v.push(
+                ActionDescriptor::new(
+                    OPEN_CHAT,
+                    "Open a new chat of yourself on another AI, for part of the work. Use it only when the person asked for another model or AI for part of the work, and only the one they named. Pass `model` in the words the person wrote. The brief is self-contained and names files in the folder (for example PLAN.md) instead of pasting them. The chat works on its own and its result comes back to this chat, where you continue. Then reply to the person in one short line and stop. Never use it for a quick question or when no AI was named.",
+                    RiskTier::Observe,
+                )
+                .volatile()
+                .ends_with_short_reply()
+                .with_input_schema(json!({
+                    "type": "object",
+                    "required": ["model", "title", "brief"],
+                    "properties": {
+                        "model": { "type": "string", "maxLength": 100, "description": "the AI the person named, in their words" },
+                        "title": { "type": "string", "maxLength": 60, "description": "the job in a few words" },
+                        "brief": { "type": "string", "maxLength": 8000, "description": "what to do, with everything it needs" }
+                    }
+                })),
+            );
+        }
         v.extend(
             self.scheduling(|view, offer| view.actions(offer.schedule, offer.unschedule))
                 .unwrap_or_default(),
@@ -573,6 +597,33 @@ impl Adapter for AgentTools {
                 Ok(ActionOutput::json(
                     json!({ "agent": a.name, "role": a.spec.role, "state": a.state }),
                 ))
+            }
+            OPEN_CHAT => {
+                if !self.opens_chat {
+                    return Err(AdapterError::UnknownAction(action.to_string()));
+                }
+                if s("model").is_empty()
+                    || s("model").chars().count() > 100
+                    || s("title").is_empty()
+                    || s("title").chars().count() > 60
+                    || s("brief").is_empty()
+                    || s("brief").chars().count() > 8000
+                {
+                    return Err(AdapterError::bad_input(
+                        action,
+                        "model: 1 to 100 characters; title: 1 to 60; brief: 1 to 8000",
+                    ));
+                }
+                let (model, already) = orch
+                    .open_chat(&self.agent, &self.task, s("model"), s("title"), s("brief"))
+                    .await
+                    .map_err(|e| AdapterError::Tool(e.to_string()))?;
+                Ok(ActionOutput::json(json!({
+                    "opened": true,
+                    "already": already,
+                    "model": model.name,
+                    "note": "Its result will come back to this chat and you continue then. Tell the person in one short line, and stop."
+                })))
             }
             START => {
                 if s("objective").is_empty()

@@ -97,6 +97,10 @@ pub struct TaskNode {
     /// agent goes on, the person wrote nothing (ADR 0126).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<String>,
+    /// The first turn of a chat the agent opened on another model: its brief is the agent's
+    /// own message, not the person's (ADR 0152).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opened: bool,
     pub origin: Origin,
     /// The schedule that started it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -245,6 +249,7 @@ pub(crate) fn build(inner: &Inner) -> Graph {
                 thread: r.thread.clone(),
                 images: r.images.iter().map(|i| i.path.clone()).collect(),
                 continues: r.continues.clone(),
+                opened: r.opened,
                 origin: r.origin.clone(),
                 schedule: r.schedule.clone(),
                 parent: r.parent.clone(),

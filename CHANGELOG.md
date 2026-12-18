@@ -55,6 +55,7 @@
   `ComputerService::permissions`. `ark-orchestrate`: `UnattendedComputerGrant`,
   `GrantWindow`, `Orchestrator::computer_unattended`, `set_computer_unattended`,
   `revoke_computer_unattended`.
+- The browser and the Computer refuse to type into a password field. ADR 0155, 0157.
 
 ### Fixed
 

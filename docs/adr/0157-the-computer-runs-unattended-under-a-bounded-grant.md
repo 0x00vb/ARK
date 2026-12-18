@@ -45,6 +45,14 @@ keeps its own check and also accepts the call when the agent's grant covers it.
 | Not a login tool | ARK never solves a captcha, enters a code or signs in. A challenge always stops the work and tells the person |
 | Local only | The window calls act on this computer's agents. A placed agent has no row |
 
+Review amendment (2026-12-18):
+
+| Rule | Detail |
+|---|---|
+| The grant is always asked | every unattended run carries the standing grant, which reads the grant and live counts at each call, so a grant given mid-run holds the same send and focus limits; the run guard alone never approves a changing `once_a_turn` call |
+| Counts in one transaction | a send is checked and counted in one store transaction, for the day and for the run; continuations of one slot share the run count |
+| No passwords | `computer.type` refuses a secure text field. `computer.keys` presses one key or shortcut and cannot see which field has focus, so it is not checked |
+
 ## Alternatives
 
 | Option | Result |

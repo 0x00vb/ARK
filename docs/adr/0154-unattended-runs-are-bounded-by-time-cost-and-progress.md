@@ -19,6 +19,14 @@ A scheduled run or an automation step stopped at 16 steps (`UNATTENDED_STEPS`), 
 | Continuation | A scheduled run that ends on a limit (time, tokens, model calls: `budget exceeded`) or on `ran_out` (step ceiling or stall), and made at least one successful call, queues one run that continues it: the same objective, the earlier run's final answer in its context, and its changes as `done_before`, so none is made again (0053). At most 3 per slot (`MAX_CONTINUATIONS`), then the schedule says why in `ScheduleRecord.partial` and in its chat. A run that went in circles is not continued. A partial run is not a failure of the schedule unless no continuation follows it |
 | Fields | `ScheduleRecord`: `continuations`, `continue_next`, `partial`. `TaskRecord`: `ran_out`, `looped`, `previous_run`. `TaskSpec.previous_run`. `AgentRecord`: `unattended_day`, `unattended_tokens`. All `#[serde(default)]`: old records load |
 
+Review amendment (2026-12-18):
+
+| Rule | Detail |
+|---|---|
+| Ceilings always hold | `Budget::resolve` clamps steps (200), model calls (250), tokens and time for unattended runs, whatever the task or the agent spec asks |
+| The day cap is checked per call | the agent's day count is stored on every unattended model call; a run that crosses the cap stops there with "Daily token limit reached", is not continued and is not a schedule failure |
+| Waits are bounded | more than six wait-only steps in a row count toward the stall guard again |
+
 ## Cost
 
 The worst case of one unattended run moves from 768,000 tokens (16 steps x 48,000) to the 4,000,000 token limit, and a slot with 3 continuations to 16,000,000. The daily cap is 20,000,000 per agent. The 250 model call limit and the 90 minute limit end a run before the step ceiling when steps are slow.

@@ -24,6 +24,8 @@ and nothing stops an agent that hits a login wall, a checkpoint or a block from 
 | Stop | After `open`, `click`, `type` and `upload` the page is read for a sign-in (address, a password field, WhatsApp Web's QR text), a checkpoint (address, or dialog text), a captcha frame, "action blocked" or "try again later" in a dialog, and for HTTP 403 or 429 on the site's main document, XHR or fetch (`Network.responseReceived`: status and address only). Words and addresses are in `signals.json`, English and Spanish. Text counts only in dialogs or addresses, so a post that says "try again later" is not a stop (the QR page, which is not a dialog, has its own fixed phrases) |
 | After a stop | The action fails with the reason. The account gets a cooldown: sign-in, checkpoint and captcha until the person clears it (`BrowserService::clear_pause`); a 403 or 429 for 24 hours, 72 if another came within 7 days. The lock is released. Any later action on it fails at once. The person is told: `BrowserService::attention()` carries the account and the reason, and the error starts with `needs the person` for what only they can fix |
 
+Review amendment (2026-12-18): `browser.type` refuses a password input (type `password`, or autocomplete `current-password` or `new-password`) before it focuses it. A stale lock is taken over by one taker at a time under a file lock, and a live lock moved by mistake goes back. Each `Locks` instance writes its own token (pid and uuid), so two processes with one agent name never both hold an account. A lost hold fails the next action on that account. An upload opens the file it checked (device and inode, no link followed).
+
 ## Alternatives
 
 | Option | Why not |

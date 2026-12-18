@@ -198,3 +198,4 @@ Local integration decisions:
 - [0151-the-person-makes-and-changes-schedules-from-the-window](0151-the-person-makes-and-changes-schedules-from-the-window.md)
 - [0152-an-agent-opens-another-chat-of-itself-on-another-model](0152-an-agent-opens-another-chat-of-itself-on-another-model.md)
 - [0153-a-document-the-chat-names-opens-in-a-reader-over-the-thread](0153-a-document-the-chat-names-opens-in-a-reader-over-the-thread.md)
+- [0154-unattended-runs-are-bounded-by-time-cost-and-progress](0154-unattended-runs-are-bounded-by-time-cost-and-progress.md)

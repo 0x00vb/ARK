@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Scheduled and automation runs are no longer cut at 16 steps. They are bounded by time (90
+  minutes), tokens (4,000,000), model calls (250) and a 200 step ceiling, filled where the task
+  and its agent set nothing (`Budget::unattended`, `Budget::resolve`). `UNATTENDED_STEPS` is
+  200. ADR 0154, amends ADR 0125.
+- A scheduled run that ends on a limit or on `ran_out` after making progress queues a
+  continuation with the earlier run's answer and `done_before`, up to 3 per slot. Daily token
+  cap per agent for unattended runs (20,000,000). Breaking: new public fields on `TaskSpec`
+  (`previous_run`), `TaskRecord`, `ScheduleRecord` and `AgentRecord`.
+
+### Added
+
+- `agents.schedule` takes a `budget {max_minutes, max_tokens}`, cut to the unattended ceilings.
+- `Harness::ending_loops`: the same call or error three times within ten steps ends the run
+  (`HarnessEvent::Looping`). On for unattended runs.
+- `ActionDescriptor::waits()`: a step whose calls all wait is not idle for the stall guard.
+
 ## [0.66.0] - 2026-12-17
 
 ### Added

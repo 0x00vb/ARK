@@ -997,6 +997,14 @@ impl Scheduling<'_> {
                     "once": { "type": "boolean" },
                     "if_missed": { "type": "string", "enum": ["once", "skip"], "description": "a run missed while off: run once when back (default) or skip" },
                     "overlap": { "type": "boolean", "description": "run even while the last one is going" },
+                    "budget": {
+                        "type": "object",
+                        "description": "limits of each run; leave out for the default (90 minutes, 4,000,000 tokens), which is also the most",
+                        "properties": {
+                            "max_minutes": { "type": "integer" },
+                            "max_tokens": { "type": "integer" }
+                        }
+                    },
                     "resume": { "type": "boolean" },
                     "run_now": { "type": "boolean" }
                 }
@@ -1163,6 +1171,8 @@ impl Scheduling<'_> {
                     // Each run answers as the agent's next message, not a result card.
                     task.reply = self.by.is_some();
                 }
+                let (budget, clamped) = budget_of(&input);
+                task.budget = budget;
                 let own = s("to").is_empty();
                 let mut rec = match self.orch.schedule_with(&to, task, when, opts) {
                     Ok(rec) => rec,
@@ -1180,7 +1190,13 @@ impl Scheduling<'_> {
                     self.orch.own_agent(&rec.id);
                     rec.own_agent = true;
                 }
-                Ok(ActionOutput::json(schedule_json(&rec)))
+                let mut v = schedule_json(&rec);
+                if clamped {
+                    v["budget_note"] = json!(
+                        "the budget was cut to the most a run may have: 90 minutes and 4,000,000 tokens"
+                    );
+                }
+                Ok(ActionOutput::json(v))
             }
             UNSCHEDULE => {
                 let id = s("schedule");
@@ -1936,6 +1952,29 @@ fn when_of(input: &Value, zone: Option<String>) -> Option<crate::When> {
     (w.every_minutes.is_some() || w.at.is_some() || w.cron.is_some()).then_some(w)
 }
 
+/// The budget an `agents.schedule` call asks for, cut to what an unattended run may have, and
+/// whether it was cut.
+fn budget_of(input: &Value) -> (Option<crate::Budget>, bool) {
+    let Some(b) = input.get("budget").filter(|b| b.is_object()) else {
+        return (None, false);
+    };
+    let asked = crate::Budget {
+        timeout_secs: b
+            .get("max_minutes")
+            .and_then(Value::as_u64)
+            .filter(|m| *m > 0)
+            .map(|m| m.saturating_mul(60)),
+        max_tokens: b
+            .get("max_tokens")
+            .and_then(Value::as_u64)
+            .filter(|t| *t > 0),
+        ..crate::Budget::default()
+    };
+    let cut = asked.clone().clamped();
+    let clamped = cut != asked;
+    (Some(cut), clamped)
+}
+
 fn result_json(t: &TaskRecord) -> Value {
     json!({
         "task": t.id,
@@ -2093,5 +2132,25 @@ mod tests {
         .unwrap();
         assert!(card.contains("path \"tasks.1.result\""), "{card}");
         assert!(!card.contains("tasks.0.result"));
+    }
+
+    #[test]
+    fn a_schedules_budget_is_read_and_cut_to_the_unattended_ceilings() {
+        assert_eq!(budget_of(&json!({ "objective": "x" })), (None, false));
+        let (b, cut) =
+            budget_of(&json!({ "budget": { "max_minutes": 30, "max_tokens": 500_000 } }));
+        let b = b.unwrap();
+        assert_eq!((b.timeout_secs, b.max_tokens), (Some(1_800), Some(500_000)));
+        assert!(!cut);
+        let (b, cut) =
+            budget_of(&json!({ "budget": { "max_minutes": 600, "max_tokens": 90_000_000 } }));
+        let b = b.unwrap();
+        assert_eq!(
+            (b.timeout_secs, b.max_tokens),
+            (Some(5_400), Some(4_000_000))
+        );
+        assert!(cut);
+        let (b, _) = budget_of(&json!({ "budget": { "max_minutes": 0 } }));
+        assert_eq!(b.unwrap().timeout_secs, None, "zero is not a limit");
     }
 }

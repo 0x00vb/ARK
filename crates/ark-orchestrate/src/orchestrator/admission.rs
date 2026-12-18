@@ -747,6 +747,7 @@ impl Inner {
                         if schedule.due && current.failures >= MAX_FAILURES { return Err(OrchError::NotAllowed("the previous executions failed repeatedly; review and resume this schedule".into())); }
                         current.admission_error = None; current.admission_retry_ms = None; current.admission_failures = 0;
                         if schedule.due { current.admission_slot_ms = None; }
+                        current.continue_next = false;
                         task.schedule = Some(current.id.clone()); task.slot = Some(schedule.slot);
                         current.runs = current.runs.saturating_add(1); current.last_ms = Some(schedule.now); current.last_task = Some(task.id.clone());
                         if schedule.due { current.advance(schedule.slot, admitted_at); }

@@ -364,6 +364,17 @@ pub fn local_label(ms: u64) -> String {
     label_in(ms, &TimeZone::system())
 }
 
+/// The machine's calendar day of a moment, `YYYY-MM-DD`.
+pub(crate) fn local_day(ms: u64) -> String {
+    Timestamp::from_millisecond(ms as i64)
+        .map(|t| {
+            t.to_zoned(TimeZone::system())
+                .strftime("%Y-%m-%d")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
 fn label_in(ms: u64, zone: &TimeZone) -> String {
     let Ok(t) = Timestamp::from_millisecond(ms as i64) else {
         return String::new();
@@ -561,7 +572,19 @@ pub struct ScheduleRecord {
     /// The last run counted in `failures`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub counted: Option<String>,
+    /// Continuations queued since the last run that ended on its own ([`MAX_CONTINUATIONS`]).
+    #[serde(default)]
+    pub continuations: u32,
+    /// A continuation is about to start: the schedule stays until it does.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub continue_next: bool,
+    /// Why the last run stopped before it finished, and what the schedule did about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub partial: Option<String>,
 }
+
+/// Runs queued one after another to finish the work of one slot that stopped on a limit.
+pub const MAX_CONTINUATIONS: u32 = 3;
 
 fn default_retries() -> u32 {
     DEFAULT_RETRIES
@@ -635,6 +658,9 @@ impl ScheduleRecord {
             failures: 0,
             counted: None,
             own_agent: false,
+            continuations: 0,
+            continue_next: false,
+            partial: None,
         }
     }
 
@@ -645,7 +671,7 @@ impl ScheduleRecord {
 
     /// Kept in the store: active or paused.
     pub fn kept(&self) -> bool {
-        self.active() || self.paused
+        self.active() || self.paused || self.continue_next
     }
 
     pub fn due(&self, now_ms: u64) -> bool {

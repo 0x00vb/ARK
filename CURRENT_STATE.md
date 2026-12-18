@@ -1,3 +1,14 @@
+# Agents made on a computer this window reaches, in its sidebar (2026-12-18, not released)
+
+| Item | State |
+|---|---|
+| Asked | The owner added the MacBook over SSH and saw none of its agents (de, engineer, engineer-2 live in its copy of a project of this Mac). Card 08547d95 |
+| Change | Branch `ssh-agents` in worktree `ark-alfred`: `adopt_computers` asks every link that answers, once per runtime, never itself; `hub_agents {copies: true}` lists copies with `copy_of`; the asker skips the agents it placed. ADR 0139 amendment |
+| Tests | `places.rs` `an_agent_made_on_the_server_is_listed_here_and_answers_from_there`, `a_computer_under_two_names_or_this_runtime_itself_lists_its_agents_once`; each part fails without its change (4 mutations). places 32 of 33 (the known machine-specific failure), hub 37 of 37, clippy clean |
+| Real daemon | `hub_agents` on the MacBook (0.33.0) lists de, engineer, engineer-2; it leaves copies out until it runs this version |
+| Gates | qa (haiku): 3 majors (local chat overwritten by a remote id, a link to itself, one computer under two names) fixed with tests; should-fix: field validation done |
+| Next | Release ARK 0.68.0 and Desktop 0.34.0 (owner OK needed); the MacBook updates when the app does |
+
 # Core 0.67.0: fixes from the lead-agent tests (2026-12-18)
 
 | Item | State |

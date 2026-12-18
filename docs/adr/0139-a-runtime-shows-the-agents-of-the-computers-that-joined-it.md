@@ -49,6 +49,9 @@ there from this Mac (ADR 0114) were listed.
 | Kept | The same mirrors: a held chat on the computer's anchor and a `placed_agent` record marked `mirror`. Nothing is spawned, ended or copied |
 | Copies | The owner's MacBook kept its agents in its copy of a project of this Mac (made when an agent moved there). `hub_agents {origin, copies: true}` lists such copies too, with `copy_of` (the project on `origin`). The asking runtime leaves out the agents it placed there itself (a `placed_agent` record for `copy_of` and that computer), so an agent moved there from here is listed once, as a placed agent. Without `copies` the answer is as before, so an older runtime asking sees what it saw |
 | Both sides | The computer must run this version to list its copies; an older one leaves them out |
+| One place per computer | Places are asked once per runtime id, joined ones first, so one computer under two names is kept under the first. A link that reaches this runtime itself is never asked |
+| What a computer gives | A project or chat id is used only when it is letters, digits, `-` and `_` (at most 64); an agent name only when it is one clean line of at most 64; look and model pass through `clean`. A chat of this runtime's own under the same id is never replaced by a mirror |
+| Cost | `agents {all}` waits for the computers it asks, at most 3 s each at once, not again within 2 s, as for joined computers |
 | Removed | Removing the computer forgets its mirrors (`forget_mirrors`), as for a joined computer |
 
 Test: `crates/ark-ui/tests/places.rs`

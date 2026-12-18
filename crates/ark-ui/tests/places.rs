@@ -2603,6 +2603,85 @@ async fn an_agent_made_on_the_server_is_listed_here_and_answers_from_there() {
     );
 }
 
+/// One computer reached under two names is listed once; a link back to this runtime lists
+/// nothing of its own again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_under_two_names_or_this_runtime_itself_lists_its_agents_once() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper"}}),
+    )
+    .await
+    .unwrap();
+    let url = format!("http://127.0.0.1:{port}");
+    let (a, _) = ArkUi::new(app(dir_a.path(), "A", Arc::new(AtomicUsize::new(0))))
+        .link("vps", &url, &token)
+        .link("vps-again", &url, &token)
+        .open()
+        .await
+        .unwrap();
+    until("both links to answer", async || {
+        ["vps", "vps-again"]
+            .iter()
+            .all(|n| a.links().state(n) == Some(ark_interact::links::State::Ok))
+    })
+    .await;
+    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    let keepers = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["name"] == "keeper")
+        .count();
+    assert_eq!(keepers, 1, "{all}");
+    assert_eq!(
+        row_of(&all, "keeper").unwrap()["place"],
+        "vps",
+        "one name, the first: {all}"
+    );
+
+    // A runtime whose link reaches itself.
+    let dir_c = tempfile::tempdir().unwrap();
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port_c = free.local_addr().unwrap().port();
+    drop(free);
+    let tokens = Tokens::in_store(dir_c.path());
+    let token_c = tokens.create("itself").unwrap();
+    let (c, _) = ArkUi::new(app(dir_c.path(), "C", Arc::new(AtomicUsize::new(0))))
+        .access(Access::Tokens(tokens))
+        .link("me", &format!("http://127.0.0.1:{port_c}"), &token_c)
+        .serve_background(&format!("127.0.0.1:{port_c}"))
+        .await
+        .unwrap();
+    resource_call(
+        &c,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"solo"}}),
+    )
+    .await
+    .unwrap();
+    until("the link to itself to answer", async || {
+        c.links().state("me") == Some(ark_interact::links::State::Ok)
+    })
+    .await;
+    let all = c.call("agents", json!({"all":true})).await.unwrap();
+    let solos: Vec<_> = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["name"] == "solo")
+        .collect();
+    assert_eq!(solos.len(), 1, "{all}");
+    assert!(solos[0]["place"].is_null(), "{all}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_does_not_move_to_a_server_that_does_not_answer() {
     let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

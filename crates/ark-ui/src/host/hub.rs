@@ -48,6 +48,16 @@ fn clean(text: &str, max: usize) -> String {
     }
 }
 
+/// Whether `id`, as a computer gave it, can name a project or a chat here: letters, digits,
+/// `-` and `_`, at most 64.
+fn is_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// How long a listing waits for a computer before showing what it remembers.
 const READ: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -297,7 +307,14 @@ impl Host {
             *last = Some(std::time::Instant::now());
         }
         let me = ark_interact::held::runtime_id(&self.engine);
-        let answers = futures::future::join_all(places.iter().map(|place| {
+        // One place per runtime, joined ones first; never this runtime itself.
+        let mut runtimes = std::collections::HashSet::new();
+        let places: Vec<(String, String)> = places
+            .into_iter()
+            .filter_map(|p| self.links.runtime_id(&p).map(|r| (p, r)))
+            .filter(|(_, r)| *r != me && runtimes.insert(r.clone()))
+            .collect();
+        let answers = futures::future::join_all(places.iter().map(|(place, _)| {
             tokio::time::timeout(
                 READ,
                 self.links
@@ -305,14 +322,11 @@ impl Host {
             )
         }))
         .await;
-        for (place, answer) in places.iter().zip(answers) {
+        for ((place, runtime), answer) in places.iter().zip(answers) {
             let Ok(Ok(v)) = answer else {
                 continue;
             };
-            let Some(runtime) = self.links.runtime_id(place) else {
-                continue;
-            };
-            if let Err(error) = self.adopt(place, &runtime, &v) {
+            if let Err(error) = self.adopt(place, runtime, &v) {
                 tracing::warn!(%error, %place, "could not keep a computer's agents");
             }
         }
@@ -325,12 +339,19 @@ impl Host {
             else {
                 continue;
             };
+            if !is_id(remote) || !is_id(session) {
+                continue;
+            }
             // Words a computer or the team gives are shown, never trusted: short, one line.
             let name = clean(p["project_name"].as_str().unwrap_or("project"), 80);
             let name = name.as_str();
             let project = ark_interact::held::mirror_project(&self.engine, runtime, remote, name)?;
             let kept = ark_interact::held::get(&self.engine, session);
-            if kept.as_ref().is_none_or(|c| !c.mirror || c.place != place) {
+            // A chat of this runtime's own under that id stays as it is.
+            if kept.as_ref().is_some_and(|c| !c.mirror) {
+                continue;
+            }
+            if kept.as_ref().is_none_or(|c| c.place != place) {
                 ark_interact::held::keep(
                     &self.engine,
                     &HeldChat {
@@ -356,8 +377,13 @@ impl Host {
                     .is_none_or(|placed| placed.mirror || placed.place != place)
             });
             for mut record in agents {
+                if record.name.is_empty() || clean(&record.name, 64) != record.name {
+                    continue;
+                }
                 record.spec.title = clean(&record.spec.title, 80);
                 record.spec.description = clean(&record.spec.description, 300);
+                record.spec.look = clean(&record.spec.look, 64);
+                record.spec.model = record.spec.model.as_deref().map(|m| clean(m, 200));
                 let key = (project.id.as_str().to_string(), record.name.clone());
                 if let Some(existing) = placed_read(&self.engine.store, &key.0, &key.1) {
                     if !existing.mirror {
@@ -1457,5 +1483,19 @@ impl ark_sdk::prelude::ark_connect::Secrets for StoreSecrets {
     }
     fn delete(&self, key: &str) -> Result<(), ark_sdk::prelude::ark_connect::ConnectError> {
         self.open()?.delete(key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_id;
+
+    #[test]
+    fn only_a_plain_id_from_a_computer_names_a_chat_here() {
+        assert!(is_id("88f75582-9b1c-4a0e-8d55-2f0e6b8c1a3d"));
+        assert!(is_id("hub_anchor-1"));
+        for bad in ["", "../x", "a b", "a/b", "a\n", &"x".repeat(65)] {
+            assert!(!is_id(bad), "{bad:?}");
+        }
     }
 }

@@ -190,18 +190,24 @@ impl Host {
         }
     }
 
-    /// `hub_agents {origin}` on a computer: its live agents per top project, with a chat of
-    /// that project that anchors them. Projects that are copies of `origin`'s own are left
-    /// out: `origin` placed those agents itself. So are projects that mirror another
-    /// computer's agents (a mirror is never listed on): it would loop back to its home.
-    pub(super) async fn hub_agents(self: &Arc<Self>, origin: &str) -> anyhow::Result<Value> {
+    /// `hub_agents {origin, copies}` on a computer: its live agents per top project, with a
+    /// chat of that project that anchors them. Projects that are copies of `origin`'s own are
+    /// left out, as `origin` placed agents there itself; with `copies` they are listed with
+    /// `copy_of` (the project on `origin`), so `origin` can leave out only the agents it
+    /// placed. Projects that mirror another computer's agents are never listed: they would
+    /// loop back to their home.
+    pub(super) async fn hub_agents(
+        self: &Arc<Self>,
+        origin: &str,
+        with_copies: bool,
+    ) -> anyhow::Result<Value> {
         let copies = ark_interact::held::copies_of(&self.engine, origin);
         let rows = self.all_agents()?;
         let mut by_project: Vec<(Project, Vec<AgentRecord>)> = Vec::new();
         for entry in self.client_agents()? {
             if entry.agent.state == AgentState::Terminated
                 || entry.project.parent.is_some()
-                || copies.contains(entry.project.id.as_str())
+                || (!with_copies && copies.contains_key(entry.project.id.as_str()))
                 || ark_interact::held::is_mirror(&self.engine, entry.project.id.as_str())
             {
                 continue;
@@ -235,6 +241,7 @@ impl Host {
                 "session": session,
                 "agents": agents,
                 "previews": previews,
+                "copy_of": copies.get(project.id.as_str()),
             }));
         }
         Ok(json!(out))
@@ -293,7 +300,8 @@ impl Host {
         let answers = futures::future::join_all(places.iter().map(|place| {
             tokio::time::timeout(
                 READ,
-                self.links.hub(place, "hub_agents", json!({ "origin": me })),
+                self.links
+                    .hub(place, "hub_agents", json!({ "origin": me, "copies": true })),
             )
         }))
         .await;
@@ -339,6 +347,14 @@ impl Host {
             }
             let mut agents: Vec<AgentRecord> = serde_json::from_value(p["agents"].clone())?;
             agents.truncate(LISTED);
+            // A copy of a project here: the agents this runtime placed there are listed as
+            // placed agents already.
+            let copy_of = p["copy_of"].as_str();
+            agents.retain(|a| {
+                copy_of
+                    .and_then(|here| placed_read(&self.engine.store, here, &a.name))
+                    .is_none_or(|placed| placed.mirror || placed.place != place)
+            });
             for mut record in agents {
                 record.spec.title = clean(&record.spec.title, 80);
                 record.spec.description = clean(&record.spec.description, 300);
@@ -1021,8 +1037,9 @@ impl Host {
             })),
             "attention" => Ok(serde_json::to_value(self.member_items(&place)?)?),
             "hub_agents" => {
-                self.team_agents(&place, params["origin"].as_str().unwrap_or(""))
-                    .await
+                let origin = params["origin"].as_str().unwrap_or("");
+                let copies = params["copies"].as_bool() == Some(true);
+                self.team_agents(&place, origin, copies).await
             }
             "chat_resource" => self.member_resource(computer, &place, params).await,
             "approve" => self.member_approve(computer, &place, &params).await,
@@ -1055,10 +1072,15 @@ impl Host {
     /// The team as one joined computer sees it (`hub_agents` from a member): this runtime's own
     /// agents, then the agents of the other computers it mirrors. Never the asking computer's
     /// own mirrors (it would list its own agents twice), and never a mirror of a mirror.
-    async fn team_agents(self: &Arc<Self>, place: &str, origin: &str) -> anyhow::Result<Value> {
+    async fn team_agents(
+        self: &Arc<Self>,
+        place: &str,
+        origin: &str,
+        with_copies: bool,
+    ) -> anyhow::Result<Value> {
         self.adopt_computers().await;
         let mut out = self
-            .hub_agents(origin)
+            .hub_agents(origin, with_copies)
             .await?
             .as_array()
             .cloned()

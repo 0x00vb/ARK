@@ -212,15 +212,20 @@ pub fn origin_project(
     Ok(p)
 }
 
-/// The projects here that are copies of `origin`'s own (made by [`origin_project`]).
-pub fn copies_of(engine: &Engine, origin: &str) -> std::collections::HashSet<String> {
+/// The projects here that are copies of `origin`'s own (made by [`origin_project`]), each with
+/// the project on `origin` it copies.
+pub fn copies_of(engine: &Engine, origin: &str) -> std::collections::HashMap<String, String> {
     engine
         .store
         .list_records(ORIGIN, Some(origin))
         .unwrap_or_default()
         .into_iter()
         .filter(|v| v["origin"].as_str() == Some(origin))
-        .filter_map(|v| v["project"].as_str().map(str::to_string))
+        .filter_map(|v| {
+            let here = v["project"].as_str()?.to_string();
+            let there = v["origin_project"].as_str()?.to_string();
+            Some((here, there))
+        })
         .collect()
 }
 

@@ -2530,8 +2530,28 @@ async fn an_agent_made_on_the_server_is_listed_here_and_answers_from_there() {
     )
     .await
     .unwrap();
+    // An agent made on B in B's copy of A's project, next to the one A moved there.
+    let moved = row_of(
+        &a.call("agents", json!({"all":true})).await.unwrap(),
+        "scout",
+    )
+    .unwrap();
+    b.call(
+        "resource",
+        json!({
+            "ref": { "location": moved["location"], "kind": "project", "id": "" },
+            "operation": { "kind": "spawn_agent", "input": {"spec":{"name":"helper"}} },
+        }),
+    )
+    .await
+    .unwrap();
+    // Listings within two seconds show what was read before.
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
 
     let all = a.call("agents", json!({"all":true})).await.unwrap();
+    let helper = row_of(&all, "helper").unwrap_or_else(|| panic!("listed: {all}"));
+    assert_eq!(helper["place"], "vps", "{helper}");
+    assert_eq!(helper["mirror"], true, "{helper}");
     let keeper = row_of(&all, "keeper").unwrap_or_else(|| panic!("B's agent is listed: {all}"));
     assert_eq!(keeper["place"], "vps", "{keeper}");
     assert_eq!(keeper["mirror"], true, "{keeper}");
@@ -2548,6 +2568,11 @@ async fn an_agent_made_on_the_server_is_listed_here_and_answers_from_there() {
         .filter(|r| r["name"] == "scout")
         .count();
     assert_eq!(scouts, 1, "the moved agent is listed once: {all}");
+    assert_eq!(
+        row_of(&all, "scout").unwrap()["mirror"],
+        false,
+        "it stays a placed agent: {all}"
+    );
 
     a.call("open_session", json!({"id": keeper["session"]}))
         .await

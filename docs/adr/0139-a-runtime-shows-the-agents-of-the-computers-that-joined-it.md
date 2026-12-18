@@ -47,8 +47,9 @@ there from this Mac (ADR 0114) were listed.
 |---|---|
 | Places asked | `adopt_computers` asks `hub_agents` of the joined computers, the team, and every link this runtime follows (SSH or address) that answers |
 | Kept | The same mirrors: a held chat on the computer's anchor and a `placed_agent` record marked `mirror`. Nothing is spawned, ended or copied |
-| Twice | `hub_agents` leaves out the computer's copies of this runtime's projects, so an agent moved there from here is listed once, as a placed agent |
+| Copies | The owner's MacBook kept its agents in its copy of a project of this Mac (made when an agent moved there). `hub_agents {origin, copies: true}` lists such copies too, with `copy_of` (the project on `origin`). The asking runtime leaves out the agents it placed there itself (a `placed_agent` record for `copy_of` and that computer), so an agent moved there from here is listed once, as a placed agent. Without `copies` the answer is as before, so an older runtime asking sees what it saw |
+| Both sides | The computer must run this version to list its copies; an older one leaves them out |
 | Removed | Removing the computer forgets its mirrors (`forget_mirrors`), as for a joined computer |
 
 Test: `crates/ark-ui/tests/places.rs`
-`an_agent_made_on_the_server_is_listed_here_and_answers_from_there` (failed before: no row).
+`an_agent_made_on_the_server_is_listed_here_and_answers_from_there`: an agent made on the server, one made in its copy of this runtime's project, and one moved there, listed once each (failed before: no row; with `copies: false` no row for the copy's agent; without the skip the moved agent twice).

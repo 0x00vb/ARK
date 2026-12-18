@@ -5464,7 +5464,10 @@ impl Host {
                 Ok(json!({}))
             }
             // The runtime this one joined asks for its agents (ADR 0139).
-            "hub_agents" => self.hub_agents(&s("origin")).await,
+            "hub_agents" => {
+                self.hub_agents(&s("origin"), params["copies"].as_bool() == Some(true))
+                    .await
+            }
             // Work this computer's agent handed to another computer ended there (ADR 0140).
             "hub_reached_done" => self.hub_reached_done(params).await,
             "computer_hosts" => match self.computers.get() {

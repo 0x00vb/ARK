@@ -298,13 +298,17 @@ impl Host {
             return;
         }
         // Not again within two seconds: the page and phones list agents often. A listing that
-        // comes meanwhile shows what is remembered; it never waits on a slow computer.
+        // comes meanwhile shows what is remembered; it never waits on a slow computer. A
+        // computer that came up since is read at once.
         {
             let mut last = self.adopted.lock().await;
-            if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(2)) {
+            if last.as_ref().is_some_and(|(at, asked)| {
+                at.elapsed() < std::time::Duration::from_secs(2)
+                    && places.iter().all(|p| asked.contains(p))
+            }) {
                 return;
             }
-            *last = Some(std::time::Instant::now());
+            *last = Some((std::time::Instant::now(), places.clone()));
         }
         let me = ark_interact::held::runtime_id(&self.engine);
         // One place per runtime, joined ones first; never this runtime itself.

@@ -2682,6 +2682,68 @@ async fn a_computer_under_two_names_or_this_runtime_itself_lists_its_agents_once
     assert!(solos[0]["place"].is_null(), "{all}");
 }
 
+/// A computer that answers within two seconds of the last listing is read at once: the pause
+/// between reads holds only for computers already read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_comes_up_right_after_a_listing_is_read_at_once() {
+    let (dir_a, dir_b, dir_c) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let (b, port_b, token_b) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper"}}),
+    )
+    .await
+    .unwrap();
+    let (c, port_c, token_c) = server(dir_c.path(), Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &c,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"scout"}}),
+    )
+    .await
+    .unwrap();
+    let a = linked(
+        dir_a.path(),
+        port_b,
+        &token_b,
+        Arc::new(AtomicUsize::new(0)),
+    )
+    .await;
+    until("vps to answer", async || {
+        a.links().state("vps") == Some(ark_interact::links::State::Ok)
+    })
+    .await;
+    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    assert!(row_of(&all, "keeper").is_some(), "{all}");
+
+    a.links().add(ark_interact::links::Link::new(
+        "laptop",
+        format!("http://127.0.0.1:{port_c}"),
+        token_c,
+    ));
+    until("laptop to answer", async || {
+        a.links().state("laptop") == Some(ark_interact::links::State::Ok)
+            && a.links().runtime_id("laptop").is_some()
+    })
+    .await;
+    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    assert_eq!(
+        row_of(&all, "scout").map(|r| r["place"].clone()),
+        Some(json!("laptop")),
+        "{all}"
+    );
+    assert!(row_of(&all, "keeper").is_some(), "{all}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_does_not_move_to_a_server_that_does_not_answer() {
     let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

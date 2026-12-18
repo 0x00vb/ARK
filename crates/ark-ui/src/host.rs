@@ -919,8 +919,9 @@ pub struct Host {
     dial_secrets: Mutex<Option<Arc<dyn ark_sdk::prelude::ark_connect::Secrets>>>,
     /// Conversations of mirrored agents a client was shown: id -> (project here, agent).
     mirror_threads: Mutex<HashMap<String, (String, String)>>,
-    /// When the agents of joined computers were last read (ADR 0139).
-    adopted: tokio::sync::Mutex<Option<std::time::Instant>>,
+    /// When the agents of joined and reached computers were last read, and which places
+    /// answered then (ADR 0139).
+    adopted: tokio::sync::Mutex<Option<(std::time::Instant, Vec<String>)>>,
     /// What this runtime knows of held chats while they run.
     held_live: Mutex<HashMap<String, held::HeldLive>>,
     /// One follower of events per place that holds chats here, and whether it is following.

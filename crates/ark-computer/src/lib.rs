@@ -254,6 +254,10 @@ pub trait Control: Send + Sync {
     fn frame(&self) -> Option<Frame> {
         None
     }
+    /// A secure text field: a password box. ARK never types into one.
+    fn is_secure(&self) -> bool {
+        false
+    }
 }
 
 /// A window as read: its text, its controls in order, and a handle to act on each.
@@ -2409,6 +2413,11 @@ impl Adapter for Computer {
             TYPE => {
                 let n = number(action, &input)?;
                 let c = self.control(action, &app, n, name_of(&input))?;
+                if c.is_secure() {
+                    return Err(tool(format!(
+                        "[{n}] is a password field: ARK does not type passwords. The person signs in"
+                    )));
+                }
                 self.svc
                     .activity(&app, action, ActivityPhase::Acting, c.frame());
                 let text = input["text"].as_str().unwrap_or("").to_string();

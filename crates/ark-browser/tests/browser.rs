@@ -184,6 +184,11 @@ async fn serve_site(mut stream: tokio::net::TcpStream) -> std::io::Result<()> {
             "",
             "<title>Login</title><form><input name=username><input type=password name=password><button>Log in</button></form>".to_string(),
         )
+    } else if path.starts_with("/signup") {
+        (
+            "",
+            "<title>Sign up</title><input aria-label=Email><input type=password aria-label=Secret><input aria-label=Pass autocomplete=\"current-password\"><input aria-label=Fresh autocomplete=\"off new-password\">".to_string(),
+        )
     } else if path.starts_with("/challenge/") {
         (
             "",
@@ -850,6 +855,37 @@ async fn a_checkpoint_stops_and_never_types() {
     assert!(typed.contains("is paused"), "{typed}");
     let id = ark_browser::accounts::AccountId::parse("ig:a").unwrap();
     assert_eq!(svc.accounts().get(&id).await.unwrap().counts.actions, 0);
+}
+
+#[tokio::test]
+async fn a_password_field_is_never_typed_into() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = BrowserService::new(dir.path()).allow_private(true);
+    if svc.browser().is_none() {
+        return;
+    }
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs);
+    let alice = svc.for_owner("alice");
+    let page = call(
+        &alice,
+        OPEN,
+        json!({ "url": format!("{}/signup", server.url) }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    for name in ["Secret", "Pass", "Fresh"] {
+        let r = element(&page, "textbox", name);
+        let error = call(&alice, TYPE, json!({ "ref": r, "text": "hunter2" }), &ctx)
+            .await
+            .unwrap_err();
+        assert!(error.contains("does not type passwords"), "{name}: {error}");
+    }
+    let email = element(&page, "textbox", "Email");
+    call(&alice, TYPE, json!({ "ref": email, "text": "a@b.c" }), &ctx)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

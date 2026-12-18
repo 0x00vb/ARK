@@ -728,6 +728,7 @@ fn project_with_aliases(
             epoch: desktop.epoch(),
             entry,
             bounds,
+            secure: node.presentation.states.iter().any(|s| s == "secure"),
         }));
     }
     for child in &node.children {
@@ -740,6 +741,7 @@ struct NativeControl {
     epoch: Epoch,
     entry: Option<Arc<ad::RefEntry>>,
     bounds: Option<Frame>,
+    secure: bool,
 }
 impl NativeControl {
     fn desktop(&self, permit: Option<OperationPermit>) -> Reply<Desktop> {
@@ -802,6 +804,9 @@ impl Control for NativeControl {
     }
     fn frame(&self) -> Option<Frame> {
         self.bounds
+    }
+    fn is_secure(&self) -> bool {
+        self.secure
     }
     fn click(&self, how: Pointer, screen: &dyn Screen, _app: &str) -> Reply<()> {
         let permit = screen

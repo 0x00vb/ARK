@@ -254,6 +254,13 @@ impl Control for FakeControl {
         self.screen.record(format!("press {}/{name}", self.app));
         Ok(())
     }
+    fn is_secure(&self) -> bool {
+        let i = self.screen.inner.lock().unwrap();
+        i.apps
+            .iter()
+            .find(|(a, _)| *a == self.app)
+            .is_some_and(|(_, controls)| controls[self.index].0 == "secure text field")
+    }
     fn frame(&self) -> Option<Frame> {
         Some(Frame {
             x: 10.0,

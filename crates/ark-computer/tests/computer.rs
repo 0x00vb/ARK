@@ -1341,6 +1341,19 @@ fn ambient_context_has_truthful_empty_failure_and_permission_states() {
     assert!(context.permission_help.is_some());
 }
 
+#[tokio::test]
+async fn a_secure_text_field_is_never_typed_into() {
+    let screen = FakeScreen::new().app("Vault", &[("secure text field", "Password")]);
+    let svc = service(&screen);
+    let a = svc.for_owner("p/a");
+    run(&a, LOOK, json!({ "app": "Vault" })).await.unwrap();
+    let typed = json!({ "app": "Vault", "ref": 1, "name": "Password", "text": "hunter2" });
+    let e = run(&a, TYPE, typed).await.unwrap_err();
+    assert!(e.contains("does not type passwords"), "{e}");
+    assert!(screen.log.lock().unwrap().is_empty());
+    assert_eq!(screen.value("Vault", "Password"), None);
+}
+
 /// Keys go to whatever is in front, so they are sent only once the approved app is there.
 #[tokio::test]
 async fn typed_keys_go_only_to_the_approved_app_in_front() {

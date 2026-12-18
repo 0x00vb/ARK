@@ -1021,6 +1021,15 @@ impl Page {
         Ok(v == json!(true))
     }
 
+    async fn is_password_field(&self, r: u64) -> std::result::Result<bool, String> {
+        let v = self
+            .eval(&format!(
+                "(() => {{ const el = document.querySelector('[data-ark-ref=\"{r}\"]'); if (!el || el.tagName !== 'INPUT') return false; const kind = (el.getAttribute('type') || '').toLowerCase(); const auto = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/); return kind === 'password' || auto.includes('current-password') || auto.includes('new-password'); }})()"
+            ))
+            .await?;
+        Ok(v == json!(true))
+    }
+
     /// A page object by expression, as a remote object id: what `DOM.setFileInputFiles` takes.
     async fn object(&self, expr: &str) -> std::result::Result<Option<String>, String> {
         let r = self
@@ -1658,6 +1667,11 @@ impl Browser {
                 let r = element_ref(action, input)?;
                 let text = input["text"].as_str().unwrap_or("");
                 let submit = input["submit"].as_bool().unwrap_or(false);
+                if page.is_password_field(r).await.map_err(tool)? {
+                    return Err(tool(format!(
+                        "[{r}] is a password field: ARK does not type passwords. The person signs in"
+                    )));
+                }
                 if submit {
                     self.pace(&page, Effect::Send).await?;
                 }

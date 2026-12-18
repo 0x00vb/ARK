@@ -20,6 +20,9 @@ tokio = { workspace = true, features = ["process", "net", "time", "sync", "fs", 
 tokio-tungstenite = "0.30"
 reqwest.workspace = true
 base64 = "0.22"
+ark-files.workspace = true
+sha2 = "0.10"
+uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

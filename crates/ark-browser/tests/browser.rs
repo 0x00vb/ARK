@@ -6,7 +6,10 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ark_browser::{distill, BrowserService, CLICK, OPEN, READ, SCREENSHOT, TYPE};
+use ark_browser::accounts::{Clock, FakeClock, SplitMix};
+use ark_browser::{
+    distill, BrowserService, CLICK, NEEDS_PERSON, OPEN, READ, SCREENSHOT, TYPE, UPLOAD, WAIT,
+};
 use ark_tools::{Adapter, BlobResolver, RunCtx};
 use serde_json::{json, Value};
 
@@ -150,7 +153,61 @@ async fn serve_site(mut stream: tokio::net::TcpStream) -> std::io::Result<()> {
                 .or_else(|| line.strip_prefix("cookie: "))
         })
         .unwrap_or("none");
-    let (extra, body) = if path.starts_with("/popup") {
+    let mut status = "200 OK";
+    let (extra, body) = if path.starts_with("/upload") {
+        let multiple = if path.contains("multiple") {
+            " multiple"
+        } else {
+            ""
+        };
+        (
+            "",
+            format!("<title>Upload</title><label for=f>Pick a photo</label><input id=f type=file accept=\"image/*\"{multiple} style=\"display:none\" onchange=\"document.getElementById('out').textContent = [...this.files].map(f => f.name + ':' + f.size).join(',')\"><p id=out>none</p>"),
+        )
+    } else if path.starts_with("/chooser") {
+        let multiple = if path.starts_with("/chooser-one") {
+            ""
+        } else {
+            " multiple"
+        };
+        (
+            "",
+            format!("<title>Chooser</title><button id=b style='width:160px;height:50px' onclick=\"document.getElementById('f').click()\">Add photos</button><input id=f type=file{multiple} style=\"display:none\" onchange=\"document.getElementById('out').textContent = [...this.files].map(f => f.name + ':' + f.size).join(',')\"><p id=out>none</p>"),
+        )
+    } else if path.starts_with("/two-inputs") {
+        (
+            "",
+            "<title>Two</title><label for=a>Front</label><input id=a type=file style=display:none><label for=b>Back</label><input id=b type=file style=display:none>".to_string(),
+        )
+    } else if path.starts_with("/accounts/login") {
+        (
+            "",
+            "<title>Login</title><form><input name=username><input type=password name=password><button>Log in</button></form>".to_string(),
+        )
+    } else if path.starts_with("/challenge/") {
+        (
+            "",
+            "<title>Check</title><div role=dialog><h2>Confirm it's you</h2><input id=code aria-label=Code></div>".to_string(),
+        )
+    } else if path.starts_with("/xhr") {
+        (
+            "",
+            "<title>Feed</title><p>Feed</p><script>fetch('/api/blocked').then(r => document.title = 'got ' + r.status)</script>".to_string(),
+        )
+    } else if path.starts_with("/api/blocked") {
+        status = "403 Forbidden";
+        ("", "{}".to_string())
+    } else if path.starts_with("/post") {
+        (
+            "",
+            "<title>Post</title><p>Enter the code to win. Try again later. Action blocked? no.</p><button>Like</button>".to_string(),
+        )
+    } else if let Some(v) = path.strip_prefix("/cookie?v=") {
+        (
+            "Set-Cookie: acct=",
+            format!("<title>Cookie</title><p>set {v}</p>"),
+        )
+    } else if path.starts_with("/popup") {
         (
             "",
             "<title>Opening</title><button style='width:180px;height:80px' onclick=\"window.open('/hello?name=Popup')\">Open popup</button>".to_string(),
@@ -171,8 +228,14 @@ async fn serve_site(mut stream: tokio::net::TcpStream) -> std::io::Result<()> {
             "<title>Greeter</title><main><h1>Greeter</h1><form action=\"/hello\"><label for=n>Your name</label><input autofocus oninput=\"document.title=this.value\" id=n name=name style=\"position:fixed;left:10px;top:10px;width:180px;height:32px\"><button>Greet me</button></form><a href=\"/whoami\">Who am I</a></main>".to_string(),
         )
     };
+    let extra = if extra == "Set-Cookie: acct=" {
+        let value = path.strip_prefix("/cookie?v=").unwrap_or("");
+        format!("Set-Cookie: acct={value}\r\n")
+    } else {
+        extra.to_string()
+    };
     let reply = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\ncontent-type: text/html\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(reply.as_bytes()).await
@@ -622,4 +685,732 @@ async fn a_screenshot_of_a_local_page_is_a_jpeg() {
     assert_eq!(out.pictures.len(), 1);
     assert_eq!(out.pictures[0].media_type, "image/jpeg");
     assert!(out.pictures[0].bytes.starts_with(b"\xff\xd8\xff"));
+}
+
+const T0: u64 = 1_800_000_000_000;
+
+async fn call(
+    browser: &ark_browser::Browser,
+    action: &str,
+    input: Value,
+    ctx: &RunCtx<'_>,
+) -> Result<Value, String> {
+    browser
+        .run(action, input, ctx)
+        .await
+        .map(|o| o.output)
+        .map_err(|e| e.to_string())
+}
+
+fn paced(root: &std::path::Path) -> (Arc<BrowserService>, Arc<FakeClock>) {
+    let clock = FakeClock::at(T0, 0);
+    let env = ark_browser::accounts::Env {
+        clock: clock.clone(),
+        rng: Arc::new(SplitMix::seeded(5)),
+    };
+    let svc = BrowserService::new(root)
+        .allow_private(true)
+        .signed_in_headless(true)
+        .with_env(env)
+        .account_wait(Duration::from_secs(2));
+    (svc, clock)
+}
+
+fn lock_file(root: &std::path::Path, id: &str) -> std::path::PathBuf {
+    root.join("locks").join(format!(
+        "{}.lock",
+        ark_browser::accounts::AccountId::parse(id)
+            .unwrap()
+            .file_name()
+    ))
+}
+
+#[tokio::test]
+async fn a_login_page_pauses_and_marks_the_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let (svc, _) = paced(dir.path());
+    if svc.browser().is_none() {
+        eprintln!("skipped: no Chrome, Edge or Brave on this machine");
+        return;
+    }
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs);
+    let alice = svc.for_owner("alice");
+    let seen = svc.attention();
+    let error = call(
+        &alice,
+        OPEN,
+        json!({ "url": format!("{}/accounts/login/", server.url), "account": "ig:redagro.ar" }),
+        &ctx,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error.contains(NEEDS_PERSON) && error.contains("sign in"),
+        "{error}"
+    );
+    let id = ark_browser::accounts::AccountId::parse("ig:redagro.ar").unwrap();
+    let account = svc.accounts().get(&id).await.unwrap();
+    let pause = account.cooldown.expect("the account is paused");
+    assert_eq!(pause.until_ms, None, "until the person clears it");
+    assert!(
+        !lock_file(dir.path(), "ig:redagro.ar").exists(),
+        "the lock is back"
+    );
+    let told = seen.borrow().clone().expect("the person is told");
+    assert!(told.needs_person && told.account == "ig:redagro.ar");
+    let again = call(
+        &alice,
+        OPEN,
+        json!({ "url": server.url.clone(), "account": "ig:redagro.ar" }),
+        &ctx,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        again.contains("is paused"),
+        "a later open fails at once: {again}"
+    );
+    svc.clear_pause("ig:redagro.ar").await.unwrap();
+    let page = call(
+        &alice,
+        OPEN,
+        json!({ "url": server.url.clone(), "account": "ig:redagro.ar" }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert_eq!(page["title"], "Greeter");
+}
+
+#[tokio::test]
+async fn a_403_starts_a_cooldown() {
+    let dir = tempfile::tempdir().unwrap();
+    let (svc, _) = paced(dir.path());
+    if svc.browser().is_none() {
+        return;
+    }
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs);
+    let alice = svc.for_owner("alice");
+    let error = call(
+        &alice,
+        OPEN,
+        json!({ "url": format!("{}/xhr", server.url), "account": "ig:a" }),
+        &ctx,
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("HTTP 403"), "{error}");
+    let id = ark_browser::accounts::AccountId::parse("ig:a").unwrap();
+    let pause = svc.accounts().get(&id).await.unwrap().cooldown.unwrap();
+    assert_eq!(pause.until_ms, Some(T0 + 24 * 3_600_000));
+    assert!(!lock_file(dir.path(), "ig:a").exists());
+    let again = call(
+        &alice,
+        OPEN,
+        json!({ "url": server.url.clone(), "account": "ig:a" }),
+        &ctx,
+    )
+    .await
+    .unwrap_err();
+    assert!(again.contains("paused for 24 more hours"), "{again}");
+}
+
+#[tokio::test]
+async fn a_checkpoint_stops_and_never_types() {
+    let dir = tempfile::tempdir().unwrap();
+    let (svc, _) = paced(dir.path());
+    if svc.browser().is_none() {
+        return;
+    }
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs);
+    let alice = svc.for_owner("alice");
+    let error = call(
+        &alice,
+        OPEN,
+        json!({ "url": format!("{}/challenge/abc/", server.url), "account": "ig:a" }),
+        &ctx,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error.contains(NEEDS_PERSON) && error.contains("verify"),
+        "{error}"
+    );
+    let typed = call(
+        &alice,
+        TYPE,
+        json!({ "ref": 1, "text": "123456", "submit": true }),
+        &ctx,
+    )
+    .await
+    .unwrap_err();
+    assert!(typed.contains("is paused"), "{typed}");
+    let id = ark_browser::accounts::AccountId::parse("ig:a").unwrap();
+    assert_eq!(svc.accounts().get(&id).await.unwrap().counts.actions, 0);
+}
+
+#[tokio::test]
+async fn a_post_that_says_try_again_later_is_not_a_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let (svc, _) = paced(dir.path());
+    if svc.browser().is_none() {
+        return;
+    }
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs);
+    let page = call(
+        &svc.for_owner("alice"),
+        OPEN,
+        json!({ "url": format!("{}/post", server.url), "account": "ig:a" }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert_eq!(page["title"], "Post");
+}
+
+#[tokio::test]
+async fn two_agents_never_hold_one_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let (svc, _) = paced(dir.path());
+    if svc.browser().is_none() {
+        return;
+    }
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs);
+    let (alice, bob) = (svc.for_owner("alice"), svc.for_owner("bob"));
+    let open = json!({ "url": server.url.clone(), "account": "ig:a" });
+    call(&alice, OPEN, open.clone(), &ctx).await.unwrap();
+    let busy = call(&bob, OPEN, open.clone(), &ctx).await.unwrap_err();
+    assert!(busy.contains("in use by alice"), "{busy}");
+    let other = call(
+        &bob,
+        OPEN,
+        json!({ "url": server.url.clone(), "account": "ig:b" }),
+        &ctx,
+    )
+    .await;
+    assert!(other.is_ok(), "another account is free: {other:?}");
+    svc.release("alice").await.unwrap();
+    call(&bob, OPEN, open, &ctx).await.unwrap();
+}
+
+#[tokio::test]
+async fn an_account_refuses_an_agent_off_its_list_and_another_system() {
+    let dir = tempfile::tempdir().unwrap();
+    let (svc, _) = paced(dir.path());
+    if svc.browser().is_none() {
+        return;
+    }
+    std::fs::write(
+        dir.path().join("accounts.json"),
+        r#"{"accounts":{"ig:a":{"agents":["cmo"]},"ig:b":{"owner_system":"grokbot"}}}"#,
+    )
+    .unwrap();
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs);
+    let ceo = call(
+        &svc.for_owner("proj/ceo"),
+        OPEN,
+        json!({ "url": server.url.clone(), "account": "ig:a" }),
+        &ctx,
+    )
+    .await
+    .unwrap_err();
+    assert!(ceo.contains("may not use"), "{ceo}");
+    let grok = call(
+        &svc.for_owner("proj/cmo"),
+        OPEN,
+        json!({ "url": server.url.clone(), "account": "ig:b" }),
+        &ctx,
+    )
+    .await
+    .unwrap_err();
+    assert!(grok.contains("grokbot"), "{grok}");
+    let bad = call(
+        &svc.for_owner("proj/cmo"),
+        OPEN,
+        json!({ "url": server.url.clone(), "account": "../x" }),
+        &ctx,
+    )
+    .await
+    .unwrap_err();
+    assert!(bad.contains("not an account name"), "{bad}");
+}
+
+#[tokio::test]
+async fn cookies_never_cross_accounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let (svc, _) = paced(dir.path());
+    if svc.browser().is_none() {
+        return;
+    }
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs);
+    let a = svc.for_owner("alice");
+    let b = svc.for_owner("bob");
+    call(
+        &a,
+        OPEN,
+        json!({ "url": format!("{}/cookie?v=alice", server.url), "account": "ig:a" }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let mine = call(
+        &a,
+        OPEN,
+        json!({ "url": format!("{}/whoami", server.url), "account": "ig:a" }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert!(
+        mine["text"].as_str().unwrap().contains("acct=alice"),
+        "{mine}"
+    );
+    let theirs = call(
+        &b,
+        OPEN,
+        json!({ "url": format!("{}/whoami", server.url), "account": "ig:b" }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert!(
+        theirs["text"].as_str().unwrap().contains("cookies: none"),
+        "{theirs}"
+    );
+    let profiles: Vec<String> = std::fs::read_dir(dir.path().join("accounts"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(profiles.contains(&"ig%3Aa".to_string()) && profiles.contains(&"ig%3Ab".to_string()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.path().join("accounts/ig%3Aa"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+    }
+}
+
+#[tokio::test]
+async fn a_pacing_wait_keeps_the_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let (svc, clock) = paced(dir.path());
+    if svc.browser().is_none() {
+        return;
+    }
+    std::fs::write(
+        dir.path().join("accounts.json"),
+        r#"{"accounts":{"ig:a":{"min_gap_secs":300,"max_gap_secs":300,"daily":{"actions":3,"sends":6}}}}"#,
+    )
+    .unwrap();
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs);
+    let alice = svc.for_owner("alice");
+    let page = call(
+        &alice,
+        OPEN,
+        json!({ "url": server.url.clone(), "account": "ig:a" }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let field = element(&page, "textbox", "Your name");
+    let sent = call(
+        &alice,
+        TYPE,
+        json!({ "ref": field, "text": "Ada", "submit": true }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let home = element(&sent, "link", "Home");
+    let before = clock.now_ms();
+    let back = call(&alice, CLICK, json!({ "ref": home }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(back["title"], "Greeter");
+    assert!(
+        clock.now_ms() - before >= 300_000,
+        "the click waited its gap inside the runtime"
+    );
+    let bob = call(
+        &svc.for_owner("bob"),
+        OPEN,
+        json!({ "url": server.url.clone(), "account": "ig:a" }),
+        &ctx,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        bob.contains("in use by alice"),
+        "five quiet minutes did not free it: {bob}"
+    );
+    // browser.wait: the model asks for the next gap, or for seconds.
+    let waited = call(&alice, WAIT, json!({}), &ctx).await.unwrap();
+    let secs = waited["waited_secs"].as_u64().unwrap();
+    assert!(
+        (297..=300).contains(&secs),
+        "the account's next gap, less bob's 2 s: {secs}"
+    );
+    assert_eq!(waited["account"], "ig:a");
+    let waited = call(&alice, WAIT, json!({ "seconds": 5000 }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(waited["waited_secs"], 900, "clamped");
+    // Two actions counted; the third passes, the fourth is over the day's cap of 3.
+    let field = element(&back, "textbox", "Your name");
+    call(
+        &alice,
+        TYPE,
+        json!({ "ref": field, "text": "B", "submit": true }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let id = ark_browser::accounts::AccountId::parse("ig:a").unwrap();
+    assert_eq!(svc.accounts().get(&id).await.unwrap().counts.actions, 3);
+    let over = call(&alice, CLICK, json!({ "ref": 1 }), &ctx)
+        .await
+        .unwrap_err();
+    assert!(over.contains("daily limit reached (3/3)"), "{over}");
+}
+
+fn project_with(files: &[(&str, Vec<u8>)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, bytes) in files {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    dir
+}
+
+fn png(extra: usize) -> Vec<u8> {
+    let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    bytes.resize(8 + extra, 7);
+    bytes
+}
+
+fn staging_is_empty(root: &std::path::Path) -> bool {
+    std::fs::read_dir(root.join("staging"))
+        .map(|mut d| d.next().is_none())
+        .unwrap_or(true)
+}
+
+async fn page_out(b: &ark_browser::Browser, ctx: &RunCtx<'_>) -> String {
+    let page = call(b, READ, json!({}), ctx).await.unwrap();
+    page["text"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn a_file_input_is_listed_with_role_file_even_hidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = BrowserService::new(dir.path()).allow_private(true);
+    if svc.browser().is_none() {
+        return;
+    }
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs);
+    let alice = svc.for_owner("alice");
+    let page = call(
+        &alice,
+        OPEN,
+        json!({ "url": format!("{}/upload-multiple", server.url) }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let file = page["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["role"] == "file")
+        .unwrap_or_else(|| panic!("no file element in {page}"));
+    assert_eq!(file["name"], "Pick a photo");
+    assert_eq!(file["accept"], "image/*");
+    assert_eq!(file["multiple"], true);
+    let (card, _) = distill(OPEN, &page).unwrap();
+    assert!(
+        card.contains("file \"Pick a photo\" (accepts image/*, several)"),
+        "{card}"
+    );
+    let click = call(&alice, CLICK, json!({ "ref": file["ref"] }), &ctx)
+        .await
+        .unwrap_err();
+    assert!(click.contains("use browser.upload"), "{click}");
+    // A hidden input with nothing to press is not listed.
+    let page = call(
+        &alice,
+        OPEN,
+        json!({ "url": format!("{}/chooser", server.url) }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert!(page["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["role"] != "file"));
+}
+
+#[tokio::test]
+async fn uploads_a_file_through_a_hidden_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = BrowserService::new(dir.path()).allow_private(true);
+    if svc.browser().is_none() {
+        return;
+    }
+    let project = project_with(&[("media/a.png", png(1000))]);
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs).with_workspace(project.path().to_path_buf());
+    let alice = svc.for_owner("alice");
+    call(
+        &alice,
+        OPEN,
+        json!({ "url": format!("{}/upload", server.url) }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let done = call(&alice, UPLOAD, json!({ "files": ["media/a.png"] }), &ctx)
+        .await
+        .unwrap();
+    assert!(
+        done["text"].as_str().unwrap().contains("a.png:1008"),
+        "{done}"
+    );
+    assert_eq!(done["upload"]["via"], "input");
+    let file = &done["upload"]["files"][0];
+    assert_eq!(
+        (file["name"].as_str(), file["bytes"].as_u64()),
+        (Some("a.png"), Some(1008))
+    );
+    assert_eq!(file["sha256"].as_str().unwrap().len(), 64);
+    assert!(
+        staging_is_empty(dir.path()),
+        "the copy is removed after the action"
+    );
+    let (card, _) = distill(UPLOAD, &done).unwrap();
+    assert!(
+        card.contains("Uploaded via input") && card.contains("sha256"),
+        "{card}"
+    );
+}
+
+#[tokio::test]
+async fn uploads_through_the_file_chooser_without_a_native_dialog() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = BrowserService::new(dir.path()).allow_private(true);
+    if svc.browser().is_none() {
+        return;
+    }
+    let project = project_with(&[("a.png", png(10)), ("b.png", png(20))]);
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs).with_workspace(project.path().to_path_buf());
+    let alice = svc.for_owner("alice");
+    let page = call(
+        &alice,
+        OPEN,
+        json!({ "url": format!("{}/chooser", server.url) }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let button = element(&page, "button", "Add photos");
+    let done = call(
+        &alice,
+        UPLOAD,
+        json!({ "ref": button, "files": ["a.png", "b.png"] }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert_eq!(done["upload"]["via"], "chooser");
+    assert!(
+        done["text"].as_str().unwrap().contains("a.png:18,b.png:28"),
+        "{done}"
+    );
+    assert!(staging_is_empty(dir.path()));
+    // A button that opens nothing says so.
+    let none = call(
+        &alice,
+        OPEN,
+        json!({ "url": format!("{}/", server.url) }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let greet = element(&none, "button", "Greet me");
+    let error = call(
+        &alice,
+        UPLOAD,
+        json!({ "ref": greet, "files": ["a.png"], "via": "chooser" }),
+        &ctx,
+    )
+    .await;
+    assert!(error.is_err());
+}
+
+#[tokio::test]
+async fn refuses_a_path_outside_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = BrowserService::new(dir.path()).allow_private(true);
+    if svc.browser().is_none() {
+        return;
+    }
+    let project = project_with(&[("a.png", png(10))]);
+    let outside = project_with(&[("secret.png", png(10))]);
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs).with_workspace(project.path().to_path_buf());
+    let alice = svc.for_owner("alice");
+    call(
+        &alice,
+        OPEN,
+        json!({ "url": format!("{}/upload", server.url) }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    for path in [
+        "../secret.png".to_string(),
+        outside
+            .path()
+            .join("secret.png")
+            .to_string_lossy()
+            .into_owned(),
+    ] {
+        let error = call(&alice, UPLOAD, json!({ "files": [path] }), &ctx)
+            .await
+            .unwrap_err();
+        assert!(error.contains("outside the project folder"), "{error}");
+    }
+    assert!(
+        page_out(&alice, &ctx).await.contains("none"),
+        "the page was not touched"
+    );
+    let bare = RunCtx::new(&NoBlobs);
+    let error = call(&alice, UPLOAD, json!({ "files": ["a.png"] }), &bare)
+        .await
+        .unwrap_err();
+    assert!(error.contains("no project folder"), "{error}");
+}
+
+#[tokio::test]
+async fn refuses_two_files_on_a_single_chooser() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = BrowserService::new(dir.path()).allow_private(true);
+    if svc.browser().is_none() {
+        return;
+    }
+    let project = project_with(&[("a.png", png(10)), ("b.png", png(20))]);
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs).with_workspace(project.path().to_path_buf());
+    let alice = svc.for_owner("alice");
+    let page = call(
+        &alice,
+        OPEN,
+        json!({ "url": format!("{}/chooser-one", server.url) }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let button = element(&page, "button", "Add photos");
+    let error = call(
+        &alice,
+        UPLOAD,
+        json!({ "ref": button, "files": ["a.png", "b.png"] }),
+        &ctx,
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("takes one file"), "{error}");
+    assert!(
+        page_out(&alice, &ctx).await.contains("none"),
+        "nothing was set"
+    );
+    assert!(staging_is_empty(dir.path()), "nothing was copied");
+    let one = call(
+        &alice,
+        UPLOAD,
+        json!({ "ref": button, "files": ["a.png"] }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert!(one["text"].as_str().unwrap().contains("a.png:18"), "{one}");
+}
+
+#[tokio::test]
+async fn upload_without_a_ref_needs_exactly_one_input_and_respects_accept() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = BrowserService::new(dir.path()).allow_private(true);
+    if svc.browser().is_none() {
+        return;
+    }
+    let project = project_with(&[("a.png", png(10)), ("c.pdf", b"%PDF-1.7 hello".to_vec())]);
+    let server = site();
+    let ctx = RunCtx::new(&NoBlobs).with_workspace(project.path().to_path_buf());
+    let alice = svc.for_owner("alice");
+    call(
+        &alice,
+        OPEN,
+        json!({ "url": format!("{}/two-inputs", server.url) }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let error = call(&alice, UPLOAD, json!({ "files": ["a.png"] }), &ctx)
+        .await
+        .unwrap_err();
+    assert!(
+        error.contains("2 file inputs") && error.contains("Front") && error.contains("Back"),
+        "{error}"
+    );
+    call(
+        &alice,
+        OPEN,
+        json!({ "url": format!("{}/upload", server.url) }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let error = call(&alice, UPLOAD, json!({ "files": ["c.pdf"] }), &ctx)
+        .await
+        .unwrap_err();
+    assert!(error.contains("not accepted"), "{error}");
+    call(&alice, UPLOAD, json!({ "files": ["a.png"] }), &ctx)
+        .await
+        .unwrap();
+    call(
+        &alice,
+        OPEN,
+        json!({ "url": format!("{}/post", server.url) }),
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let error = call(&alice, UPLOAD, json!({ "files": ["a.png"] }), &ctx)
+        .await
+        .unwrap_err();
+    assert!(error.contains("no file input"), "{error}");
+}
+
+#[test]
+fn upload_and_wait_are_listed_with_their_risk() {
+    let dir = tempfile::tempdir().unwrap();
+    let svc = BrowserService::new(dir.path());
+    let actions = svc.for_owner("alice").actions();
+    let by = |n: &str| actions.iter().find(|a| a.name == n).unwrap().risk;
+    assert_eq!(by(UPLOAD), ark_core::RiskTier::Mutate);
+    assert_eq!(by(WAIT), ark_core::RiskTier::Observe);
 }

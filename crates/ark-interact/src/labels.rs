@@ -163,6 +163,7 @@ impl Labels {
             .or_else(|| program_approval(&request.action, &request.input))
             .or_else(|| schedule_approval(&request.action, &request.input))
             .or_else(|| image_approval(&request.action, &request.input))
+            .or_else(|| browser_approval(&request.action, &request.input))
             .or_else(|| runtime_label(&request.action, &request.input))
             .unwrap_or_else(|| request.preview.clone())
     }
@@ -597,9 +598,42 @@ fn row_line(row: &Value) -> String {
 /// A readable label from an action name and its input: `continuity.search {"term":"locket"}`
 /// becomes `Searching "locket"`.
 /// ARK's own tools that an app may offer (delegation, messages, diagrams), in words.
+/// The files of a `browser.upload` by their names, and how many.
+fn upload_files(input: &Value) -> (usize, String) {
+    let names: Vec<String> = input
+        .get("files")
+        .and_then(Value::as_array)
+        .map(|files| {
+            files
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    (names.len(), clip(&names.join(", "), 160))
+}
+
+/// A browser upload, for its approval: how many files and which, given to the page.
+fn browser_approval(action: &str, input: &Value) -> Option<String> {
+    if action != ark_sdk::prelude::ark_browser::UPLOAD {
+        return None;
+    }
+    let (n, names) = upload_files(input);
+    Some(format!(
+        "Upload {n} file{} to the page in the browser: {names}",
+        if n == 1 { "" } else { "s" }
+    ))
+}
+
 fn runtime_label(action: &str, input: &Value) -> Option<String> {
     let s = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or("").trim();
     Some(match action {
+        ark_sdk::prelude::ark_browser::UPLOAD => {
+            let (n, _) = upload_files(input);
+            format!("Uploading {n} file{}", if n == 1 { "" } else { "s" })
+        }
+        ark_sdk::prelude::ark_browser::WAIT => "Waiting before the next step".into(),
         ark_orchestrate::DELEGATE => match s("objective") {
             "" => format!("Delegating to {}", s("to")),
             o => format!("Delegating to {}: {}", s("to"), clip(o, 60)),
@@ -1178,6 +1212,37 @@ mod tests {
         assert_eq!(
             l.call_label("diagram.create", &json!({ "title": "Themes" })),
             "Drawing \"Themes\""
+        );
+    }
+
+    #[test]
+    fn a_browser_upload_asks_with_the_names_of_its_files() {
+        let request = |files: Value| ApprovalRequest {
+            invocation: None,
+            project: None,
+            action: "browser.upload".into(),
+            summary: String::new(),
+            risk: ark_sdk::prelude::RiskTier::Mutate,
+            input: json!({ "files": files }),
+            class: "browser.upload".into(),
+            preview: "browser.upload(files=[...])".into(),
+            agent: None,
+            task: None,
+            ask_each_time: false,
+            cut_short: false,
+        };
+        let labels = Labels::new(Vec::new());
+        assert_eq!(
+            labels.approval_line(&request(json!(["media/out/a.jpg", "b.mp4"]))),
+            "Upload 2 files to the page in the browser: a.jpg, b.mp4"
+        );
+        assert_eq!(
+            labels.approval_line(&request(json!(["a.jpg"]))),
+            "Upload 1 file to the page in the browser: a.jpg"
+        );
+        assert_eq!(
+            labels.call_label("browser.upload", &json!({ "files": ["a.jpg", "b.jpg"] })),
+            "Uploading 2 files"
         );
     }
 

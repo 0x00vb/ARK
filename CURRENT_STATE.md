@@ -1,3 +1,15 @@
+# Core 0.67.0: fixes from the lead-agent tests (2026-12-18)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.67.0 (2026-12-18), over v0.66.0 (84b9a48). Worktree `ark-alfred` (branch `alfred`), owner OK 2026-12-17 ("arregla testea y release") |
+| Asked | The owner's 9 points from testing a lead agent's bots through ARK. Specs `../board/evidence/alfred-migration-20261217/` (`spec-cambios-ark.md`, `ARK-MANUAL-TEST-REPORT.md`, `PLAN.md`) |
+| Change | Model chain `a>b` and `ARK_MODEL_FALLBACK` (ADR 0158); DuckDuckGo HTML search by POST, `ARK_WEB_SEARCH`; OpenCode 1.x (no `--standalone`, 1.x config) and `deepseek-v4-pro`; `ArkCli::pick_default_model`; unattended budget, loop detector, daily cap, continuations (ADR 0154); browser accounts, lock, pacing, challenge stop (ADR 0155); `browser.upload` (ADR 0156); Computer unattended grant (ADR 0157); no typing into password fields |
+| Gates | qa (haiku): L0 pass after 2 majors and should-fix, fixed; lanes A, B, C fail (5 blockers, 2 majors), fixed; recheck pass after 4 items, fixed with tests (lock files written whole and gated, day count saved under the state lock, grant check only in runs that carry one) |
+| Live | Other MacBook, fresh stores: `ark-desktop -p` with `claude:sonnet`, OpenCode 1.19.5 `deepseek-v4.1-flash` and `deepseek-v4-pro`, a chain `no-such-model>claude:sonnet` answered by Sonnet; `-p` with no model on the default. DuckDuckGo POST 10 results. Not live: Instagram, WhatsApp, the real macOS screen with a grant |
+| Release gate | On the other MacBook (ulimit 10240): fmt, protocol, version, macOS 11, clippy pass; workspace tests `--no-fail-fast` pass but `places` `resources_keep_the_opening_chat_location_after_the_window_moves` (that shell, as on v0.65.0 and v0.66.0); node 45 of 45; WebKit 279 of 280 (1 skipped; here `agent-sidebar` "⌘N" fails in a full run and passes alone, known); page suite 66 of 69 (the 2 known plus `processes`, no Chrome there); notification pass; release build; simulated bench same success, about 56 more tokens in agent workloads (new tool text), baseline regenerated. `the_window_adds_a_computer` fails with page tests on (ci.sh runs it skipped; no change here touches it; card). Log `../board/evidence/alfred-migration-20261217/logs/ark-0.67.0-ci-remote.log` |
+| Known limits | `computer.keys` does not see the focused field; Windows upload has no inode check; browser challenges fail the run with "needs the person" (the attention list shows it), no screenshot push yet |
+
 # Core 0.66.0: a document the chat names opens in a reader, with the open_chat live fixes (2026-12-17)
 
 | Item | State |

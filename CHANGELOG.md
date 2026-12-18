@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.67.0] - 2026-12-18
+
 ### Changed
 
 - Scheduled and automation runs are no longer cut at 16 steps. They are bounded by time (90

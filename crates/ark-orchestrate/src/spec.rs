@@ -314,13 +314,16 @@ impl Budget {
     }
 
     /// The budget of an unattended run: the task's, else the agent's, else
-    /// [`unattended`](Self::unattended).
+    /// [`unattended`](Self::unattended), then cut to the ceilings whatever either one says.
     pub fn resolve(task: &Budget, agent: &Budget) -> Budget {
-        task.or(agent).or(&Budget::unattended())
+        task.or(agent).or(&Budget::unattended()).clamped()
     }
 
-    /// `self` with tokens and time cut to the most an unattended run may have.
+    /// `self` with steps, model calls, tokens and time cut to the most an unattended run may
+    /// have.
     pub fn clamped(mut self) -> Budget {
+        self.max_steps = self.max_steps.map(|n| n.min(ark_runtime::UNATTENDED_STEPS));
+        self.max_model_calls = self.max_model_calls.map(|n| n.min(UNATTENDED_MODEL_CALLS));
         self.max_tokens = self.max_tokens.map(|n| n.min(UNATTENDED_TOKENS));
         self.timeout_secs = self.timeout_secs.map(|n| n.min(UNATTENDED_MINUTES * 60));
         self
@@ -527,6 +530,22 @@ mod tests {
         assert_eq!(all.max_steps, Some(200));
         assert_eq!(all.max_tokens, Some(4_000_000));
         assert_eq!(all.timeout_secs, Some(90 * 60));
+    }
+
+    #[test]
+    fn an_agents_own_budget_cannot_lift_an_unattended_run_past_the_ceilings() {
+        let agent = Budget::default()
+            .steps(5_000)
+            .tokens(90_000_000)
+            .model_calls(10_000)
+            .timeout_secs(48 * 3600);
+        let b = Budget::resolve(&Budget::default(), &agent);
+        assert_eq!(b.max_steps, Some(ark_runtime::UNATTENDED_STEPS));
+        assert_eq!(b.max_tokens, Some(UNATTENDED_TOKENS));
+        assert_eq!(b.max_model_calls, Some(UNATTENDED_MODEL_CALLS));
+        assert_eq!(b.timeout_secs, Some(UNATTENDED_MINUTES * 60));
+        let b = Budget::resolve(&Budget::default().steps(7_000), &Budget::default());
+        assert_eq!(b.max_steps, Some(ark_runtime::UNATTENDED_STEPS));
     }
 
     #[test]

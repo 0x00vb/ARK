@@ -259,6 +259,16 @@ impl Continuation {
 
 /// Why a finished run of a schedule stopped before it finished, when it made progress and
 /// carrying on may help: a limit of time, tokens or model calls, or the step limit or a stall.
+/// A run that went over a limit fails with this error. The day's token cap is the agent's, not
+/// the run's: its error reads as the one a run that never started gets.
+fn limit_error(limit: &str) -> String {
+    if limit.starts_with(DAILY_LIMIT) {
+        limit.to_string()
+    } else {
+        format!("budget exceeded: {limit}")
+    }
+}
+
 /// Not a run that went in circles: it would do the same again.
 fn partial_stop(run: &TaskRecord) -> Option<String> {
     if run.looped
@@ -3598,7 +3608,7 @@ impl Inner {
                 }
                 Attempt::Stopped(Stop::Restart) => return Final::left().holding(guard),
                 Attempt::Stopped(Stop::Limit(l)) => {
-                    return Final::failed(format!("budget exceeded: {l}")).holding(guard)
+                    return Final::failed(limit_error(&l)).holding(guard)
                 }
                 Attempt::Fatal(e) => return Final::failed(e).holding(guard),
                 Attempt::Failed(e) => {
@@ -3879,7 +3889,7 @@ impl Inner {
 
     fn stopped_before_start(&self, id: &str) -> Final {
         match self.stop_reason(id) {
-            Some(Stop::Limit(l)) => Final::failed(format!("budget exceeded: {l}")),
+            Some(Stop::Limit(l)) => Final::failed(limit_error(&l)),
             _ => Final::cancelled("cancelled"),
         }
     }
@@ -4876,12 +4886,14 @@ impl Inner {
         } else {
             0
         };
-        (spent >= self.daily_tokens).then(|| {
-            format!(
-                "{DAILY_LIMIT}: {} used {spent} of {} tokens on scheduled work today. Its next run starts tomorrow.",
-                agent.name, self.daily_tokens
-            )
-        })
+        (spent >= self.daily_tokens).then(|| self.daily_limit_text(&agent.name, spent))
+    }
+
+    fn daily_limit_text(&self, agent: &str, spent: u64) -> String {
+        format!(
+            "{DAILY_LIMIT}: {agent} used {spent} of {} tokens on scheduled work today. Its next run starts tomorrow.",
+            self.daily_tokens
+        )
     }
 
     fn limit(&self, id: &str, what: String) {
@@ -4904,6 +4916,8 @@ impl Inner {
     fn on_agent_event(&self, task: &str, agent: &str, ev: HarnessEvent) {
         let mut over = None;
         let mut save = None;
+        let mut save_agent = None;
+        let mut over_today = None;
         let mut unattended_tokens = 0u64;
         {
             let mut st = self.state.lock().unwrap();
@@ -4995,6 +5009,14 @@ impl Inner {
                                 a.record.unattended_tokens = 0;
                             }
                             a.record.unattended_tokens += unattended_tokens;
+                            if a.record.unattended_tokens > self.daily_tokens {
+                                over_today =
+                                    Some(self.daily_limit_text(
+                                        &a.record.name,
+                                        a.record.unattended_tokens,
+                                    ));
+                            }
+                            save_agent = Some(a.record.clone());
                         }
                     }
                     HarnessEvent::Context { report } if report.role == "reason" => {
@@ -5017,12 +5039,15 @@ impl Inner {
         if let Some(r) = save {
             self.save_task(&r);
         }
+        if let Some(r) = save_agent {
+            self.save_agent(&r);
+        }
         self.emit(EventKind::Agent {
             task: task.to_string(),
             agent: agent.to_string(),
             event: ev,
         });
-        if let Some(limit) = over {
+        if let Some(limit) = over.or(over_today) {
             self.limit(task, limit);
         }
     }
@@ -5097,7 +5122,7 @@ impl Inner {
                     if matches!(task.stop, Some(Stop::Cancel)) {
                         f = Final::cancelled("cancelled");
                     } else if let Some(Stop::Limit(reason)) = &task.stop {
-                        f = Final::failed(format!("budget exceeded: {reason}"));
+                        f = Final::failed(limit_error(reason));
                     }
                     task.record.state = f.state;
                     task.record.result = f.result.clone();

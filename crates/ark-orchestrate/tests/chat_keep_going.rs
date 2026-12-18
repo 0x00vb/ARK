@@ -38,6 +38,8 @@ fn reply(text: &str, name: &str, args: Value) -> Completion {
 struct Model {
     seen: Mutex<Vec<usize>>,
     loops: Mutex<usize>,
+    /// Called at the start of each model call.
+    probe: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 #[async_trait::async_trait]
@@ -48,6 +50,9 @@ impl Provider for Model {
         messages: &[Message],
         tools: &[ToolDef],
     ) -> ark_model::Result<Completion> {
+        if let Some(probe) = &*self.probe.lock().unwrap() {
+            probe();
+        }
         let said = messages
             .iter()
             .filter(|m| m.role == Role::User && m.tool_name.is_none())
@@ -156,6 +161,7 @@ async fn world_with(daily_tokens: Option<u64>) -> World {
     let m = Arc::new(Model {
         seen: Mutex::new(vec![]),
         loops: Mutex::new(0),
+        probe: Mutex::new(None),
     });
     let dir = tempfile::tempdir().unwrap();
     let ark = Ark::builder()
@@ -422,8 +428,60 @@ async fn a_run_that_made_no_progress_is_not_continued() {
 }
 
 #[tokio::test]
+async fn a_run_that_crosses_the_daily_cap_stops_there_and_is_not_continued() {
+    let w = world_with(Some(100)).await;
+    let (sid, run) = scheduled(&w, "ceo", TaskSpec::new("zzwork scheduled")).await;
+    assert_eq!(run.state, TaskState::Failed);
+    assert!(
+        run.error
+            .as_deref()
+            .is_some_and(|e| e.starts_with("Daily token limit reached")),
+        "{:?}",
+        run.error
+    );
+    let calls = *w.m.loops.lock().unwrap();
+    assert!(
+        (7..=9).contains(&calls),
+        "stopped after {calls} model calls"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(w.o.schedule_runs(&sid, 20).len(), 1, "no continuation");
+    let schedule = w.o.schedules().remove(0);
+    assert_eq!(schedule.failures, 0, "not a failure of the schedule");
+}
+
+#[tokio::test]
+async fn the_days_tokens_are_stored_while_the_run_goes() {
+    let w = world().await;
+    let store = w.ark.engine().store.clone();
+    let project = store
+        .list_projects()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name == "team")
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (probe_store, probe_seen) = (store, seen.clone());
+    *w.m.probe.lock().unwrap() = Some(Box::new(move || {
+        let spent = probe_store
+            .get_record("orch_agent", &format!("{}/ceo", project.id))
+            .unwrap()
+            .and_then(|v| v["unattended_tokens"].as_u64())
+            .unwrap_or(0);
+        probe_seen.lock().unwrap().push(spent);
+    }));
+    let (_, run) = scheduled(&w, "ceo", TaskSpec::new("zzshort scheduled")).await;
+    assert_eq!(run.state, TaskState::Done, "{:?}", run.error);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [0, 15, 30],
+        "a crash before the run ends loses nothing already spent"
+    );
+}
+
+#[tokio::test]
 async fn the_daily_token_cap_stops_the_agents_next_scheduled_run() {
-    let w = world_with(Some(40)).await;
+    let w = world_with(Some(45)).await;
     let (sid, first) = scheduled(&w, "ceo", TaskSpec::new("zzshort scheduled")).await;
     assert_eq!(first.state, TaskState::Done, "{:?}", first.error);
     *w.m.loops.lock().unwrap() = 0;

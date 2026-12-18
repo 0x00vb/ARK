@@ -2031,7 +2031,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let service = BrowserService::new(dir.path());
         let id = crate::AccountId::parse("ig:a").unwrap();
-        service.locks.take(&id, "ceo", Duration::ZERO).await.unwrap();
+        service
+            .locks
+            .take(&id, "ceo", Duration::ZERO)
+            .await
+            .unwrap();
         let task = tokio::spawn(super::keep_fresh(
             service.locks.clone(),
             service.lost.clone(),

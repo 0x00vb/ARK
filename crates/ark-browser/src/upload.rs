@@ -34,6 +34,48 @@ pub struct Checked {
     pub bytes: u64,
     pub mime: &'static str,
     ext: &'static str,
+    /// Which file it was when checked (device and inode), so staging reads that file only.
+    identity: Option<(u64, u64)>,
+}
+
+fn identity_of(meta: &std::fs::Metadata) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
+}
+
+/// Open the file that was checked: never through a link, and only if it is still that file.
+fn open_checked(file: &Checked) -> Result<std::fs::File, String> {
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NOFOLLOW);
+    }
+    let from = open.open(&file.path).map_err(|e| {
+        format!(
+            "cannot read {}: {e}; it may have been replaced after it was checked",
+            file.name
+        )
+    })?;
+    let meta = from
+        .metadata()
+        .map_err(|e| format!("cannot read {}: {e}", file.name))?;
+    if !meta.is_file() || identity_of(&meta) != file.identity {
+        return Err(format!(
+            "{} was replaced after it was checked, so it is not uploaded",
+            file.name
+        ));
+    }
+    Ok(from)
 }
 
 fn kind_of(ext: &str) -> Option<(&'static str, &'static str, Family)> {
@@ -133,6 +175,7 @@ fn check_file(path: &Path, shown: &str) -> Result<Checked, String> {
         bytes: meta.len(),
         mime,
         ext,
+        identity: identity_of(&meta),
     })
 }
 
@@ -237,8 +280,7 @@ pub fn stage(root: &Path, files: &[Checked]) -> Result<Staged, String> {
         let sub = dir.join(i.to_string());
         crate::accounts::private_dir(&sub)?;
         let copy = sub.join(&file.name);
-        let mut from = std::fs::File::open(&file.path)
-            .map_err(|e| format!("cannot read {}: {e}", file.name))?;
+        let mut from = open_checked(file)?;
         let mut to = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -443,6 +485,32 @@ mod tests {
         let checked = check(&dir, &["a.png"]).unwrap();
         std::fs::write(dir.path().join("a.png"), b"#!/bin/sh secret").unwrap();
         assert!(stage(root.path(), &checked).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_replaced_by_a_link_or_another_file_after_the_check_is_not_copied() {
+        let dir = project(&[("a.png", PNG), ("b.png", PNG)]);
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.png"), PNG).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let checked = check(&dir, &["a.png", "b.png"]).unwrap();
+        std::fs::remove_file(dir.path().join("a.png")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("secret.png"), dir.path().join("a.png"))
+            .unwrap();
+        let Err(e) = stage(root.path(), &checked[..1]) else {
+            panic!("a link was copied");
+        };
+        assert!(e.contains("replaced after it was checked"), "{e}");
+        std::fs::remove_file(dir.path().join("b.png")).unwrap();
+        std::fs::write(dir.path().join("b.png"), PNG).unwrap();
+        let Err(e) = stage(root.path(), &checked[1..]) else {
+            panic!("another file was copied");
+        };
+        assert!(e.contains("replaced after it was checked"), "{e}");
+        assert!(std::fs::read_dir(root.path().join("staging"))
+            .map(|mut d| d.next().is_none())
+            .unwrap_or(true));
     }
 
     #[test]

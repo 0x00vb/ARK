@@ -856,7 +856,10 @@ mod tests {
             second.beat(&a, "ceo").is_err(),
             "a taker with another token cannot refresh"
         );
-        assert!(first.holder(&a).unwrap().is_some(), "only the holder releases");
+        assert!(
+            first.holder(&a).unwrap().is_some(),
+            "only the holder releases"
+        );
         first.beat(&a, "ceo").unwrap();
     }
 
@@ -873,8 +876,12 @@ mod tests {
             let start = Arc::new(std::sync::Barrier::new(8));
             let takers: Vec<_> = (0..8)
                 .map(|i| {
-                    let (root, clock, a, start) =
-                        (dir.path().to_path_buf(), clock.clone(), a.clone(), start.clone());
+                    let (root, clock, a, start) = (
+                        dir.path().to_path_buf(),
+                        clock.clone(),
+                        a.clone(),
+                        start.clone(),
+                    );
                     std::thread::spawn(move || {
                         let locks = Locks::new(&root, env(clock));
                         start.wait();
@@ -890,7 +897,10 @@ mod tests {
                 .collect();
             assert_eq!(winners.len(), 1, "round {round}: {results:?}");
             for (_, r) in &results {
-                assert!(matches!(r, Ok(Held::Yours) | Ok(Held::By(_))), "round {round}: {results:?}");
+                assert!(
+                    matches!(r, Ok(Held::Yours) | Ok(Held::By(_))),
+                    "round {round}: {results:?}"
+                );
             }
             let probe = Locks::new(dir.path(), env(clock.clone()));
             assert_eq!(probe.holder(&a).unwrap().unwrap().owner, winners[0].0);

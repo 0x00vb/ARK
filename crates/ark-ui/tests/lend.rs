@@ -415,6 +415,7 @@ impl FakeOpencode {
 d=$(dirname "$0")
 if [ "$1" = auth ]; then echo '[{"id":"anthropic","name":"Anthropic","connections":[{"type":"credential","label":"main"}]}]'; exit 0; fi
 if [ "$1" = models ]; then echo anthropic/claude-sonnet-4-5; exit 0; fi
+if [ "$1" = --version ]; then echo 2.1.2; exit 0; fi
 echo "--start--" >> "$d/log"
 printf '%s\n' "$@" >> "$d/log"
 env | grep '^OPENCODE_\|^PWD=' >> "$d/env"

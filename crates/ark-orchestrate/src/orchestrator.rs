@@ -4936,7 +4936,6 @@ impl Inner {
     fn on_agent_event(&self, task: &str, agent: &str, ev: HarnessEvent) {
         let mut over = None;
         let mut save = None;
-        let mut save_agent = None;
         let mut over_today = None;
         let mut unattended_tokens = 0u64;
         {
@@ -5036,7 +5035,9 @@ impl Inner {
                                         a.record.unattended_tokens,
                                     ));
                             }
-                            save_agent = Some(a.record.clone());
+                            // Written under the state lock, as `spawn_agent` writes, so an
+                            // older copy never lands after a newer one.
+                            self.save_agent(&a.record);
                         }
                     }
                     HarnessEvent::Context { report } if report.role == "reason" => {
@@ -5058,9 +5059,6 @@ impl Inner {
         }
         if let Some(r) = save {
             self.save_task(&r);
-        }
-        if let Some(r) = save_agent {
-            self.save_agent(&r);
         }
         self.emit(EventKind::Agent {
             task: task.to_string(),

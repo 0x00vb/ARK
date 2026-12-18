@@ -518,6 +518,22 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(|e| format!("cannot write {}: {e}", path.display()))
 }
 
+/// Create `path` with all of `bytes` at once: written to a private
+/// file beside it first, then linked, so a reader never sees a lock half written.
+/// `false` when it exists.
+fn create_whole(path: &Path, bytes: &[u8]) -> Result<bool, String> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let tmp = dir.join(format!(".new-{}", uuid::Uuid::new_v4().simple()));
+    write_private(&tmp, bytes)?;
+    let linked = std::fs::hard_link(&tmp, path);
+    let _ = std::fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(format!("cannot write {}: {e}", path.display())),
+    }
+}
+
 /// A folder only the person's user reads.
 pub fn private_dir(path: &Path) -> Result<(), String> {
     std::fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -610,10 +626,8 @@ impl Locks {
         for _ in 0..4 {
             let mine = self.mine(owner);
             let text = serde_json::to_string(&mine).map_err(|e| e.to_string())?;
-            match write_private(&path, text.as_bytes()) {
-                Ok(()) => return Ok(Held::Yours),
-                Err(_) if path.exists() => {}
-                Err(e) => return Err(e),
+            if create_whole(&path, text.as_bytes())? {
+                return Ok(Held::Yours);
             }
             let Some(held) = Self::read(&path)? else {
                 continue;
@@ -637,14 +651,20 @@ impl Locks {
     /// `None` when the lock changed under us: the caller looks again.
     fn take_over(&self, id: &AccountId, owner: &str, mine: &str) -> Result<Option<Held>, String> {
         let path = self.path(id);
-        let gate = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.dir.join(format!("{}.takeover", id.file_name())))
-            .map_err(|e| format!("cannot take over the lock of {id}: {e}"))?;
-        gate.lock()
-            .map_err(|e| format!("cannot take over the lock of {id}: {e}"))?;
+        let _gate = self.gate(id)?;
+        // Read again under the gate: only a lock still stale is moved, so no live lock leaves
+        // its place and no other taker slips into the gap.
+        match Self::read(&path) {
+            Ok(None) => return Ok(None),
+            Ok(Some(l)) if !self.stale(&l) => {
+                return Ok(Some(if self.is_mine(&l, owner) {
+                    Held::Yours
+                } else {
+                    Held::By(l)
+                }))
+            }
+            _ => {}
+        }
         let aside = self
             .dir
             .join(format!(".stale-{}", uuid::Uuid::new_v4().simple()));
@@ -667,17 +687,32 @@ impl Locks {
             }
             _ => {
                 let _ = std::fs::remove_file(&aside);
-                match write_private(&path, mine.as_bytes()) {
-                    Ok(()) => Ok(Some(Held::Yours)),
-                    Err(_) => Ok(None),
+                match create_whole(&path, mine.as_bytes()) {
+                    Ok(true) => Ok(Some(Held::Yours)),
+                    _ => Ok(None),
                 }
             }
         }
     }
 
+    /// The account's takeover gate, held while a lock file is read and then replaced or
+    /// removed, so a takeover, a refresh and a release never interleave.
+    fn gate(&self, id: &AccountId) -> Result<std::fs::File, String> {
+        let gate = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join(format!("{}.takeover", id.file_name())))
+            .map_err(|e| format!("cannot lock the account {id}: {e}"))?;
+        gate.lock()
+            .map_err(|e| format!("cannot lock the account {id}: {e}"))?;
+        Ok(gate)
+    }
+
     /// Refresh the lock `owner` holds. An error when it holds none (it was taken or removed).
     pub fn beat(&self, id: &AccountId, owner: &str) -> Result<(), String> {
         let path = self.path(id);
+        let _gate = self.gate(id)?;
         match Self::read(&path)? {
             Some(l) if self.is_mine(&l, owner) => {
                 let text = serde_json::to_string(&self.mine(owner)).map_err(|e| e.to_string())?;
@@ -698,6 +733,7 @@ impl Locks {
     /// Give the lock back, when `owner` holds it.
     pub fn release(&self, id: &AccountId, owner: &str) {
         let path = self.path(id);
+        let Ok(_gate) = self.gate(id) else { return };
         if Self::read(&path)
             .ok()
             .flatten()

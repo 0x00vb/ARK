@@ -1453,9 +1453,12 @@ impl Harness {
                 let mut pending_invocation = None;
                 let mut approved = match &guarded {
                     Some(verdict) => {
-                        // A guard that allows what asks once a turn does so for a person's
-                        // standing grant, which then has to say yes with its live counts.
-                        let grant_decides = desc.risk == RiskTier::Mutate && desc.once_a_turn;
+                        // In a run that carries a standing grant, a guard that allows what asks
+                        // once a turn does so for that grant, which then has to say yes with its
+                        // live counts. A turn without one keeps the guard's answer.
+                        let grant_decides = self.standing.is_some()
+                            && desc.risk == RiskTier::Mutate
+                            && desc.once_a_turn;
                         *verdict == crate::guard::Verdict::Allow
                             && !again
                             && !desc.person_only

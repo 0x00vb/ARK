@@ -32,3 +32,5 @@ Drop zones (`Input.dispatchDragEvent`) are not built.
 - A file input inside an iframe is not reached.
 - HEIC is accepted by ARK; a site may not accept it.
 - The SHA-256 in the result lets a flow tell that a piece was already uploaded.
+Review amendment (2026-12-18): the upload opens the file it checked. On macOS and Linux it opens with `O_NOFOLLOW` and refuses a file whose device and inode differ from the checked one. On Windows neither is read, so a file replaced between the check and the copy is not caught there; the path check (inside the project, no link out) still runs.
+

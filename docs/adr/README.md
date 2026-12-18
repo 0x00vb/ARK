@@ -198,3 +198,5 @@ Local integration decisions:
 - [0151-the-person-makes-and-changes-schedules-from-the-window](0151-the-person-makes-and-changes-schedules-from-the-window.md)
 - [0152-an-agent-opens-another-chat-of-itself-on-another-model](0152-an-agent-opens-another-chat-of-itself-on-another-model.md)
 - [0153-a-document-the-chat-names-opens-in-a-reader-over-the-thread](0153-a-document-the-chat-names-opens-in-a-reader-over-the-thread.md)
+- [0155-accounts-are-driven-by-browser-and-computer-one-actor-each](0155-accounts-are-driven-by-browser-and-computer-one-actor-each.md)
+- [0156-the-browser-uploads-files-from-the-project](0156-the-browser-uploads-files-from-the-project.md)

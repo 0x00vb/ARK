@@ -8,6 +8,14 @@
     const s = getComputedStyle(el);
     return s.visibility !== "hidden" && s.display !== "none" && s.opacity !== "0";
   };
+  const isFile = (el) => el.tagName === "INPUT" && (el.getAttribute("type") || "").toLowerCase() === "file";
+  // A file input is often hidden; it is listed when a label or a clickable parent shows.
+  const trigger = (el) => {
+    const labels = el.labels ? [...el.labels] : [];
+    const parent = el.closest("label, button, a[href], [role=button], [onclick]");
+    if (parent && parent !== el) labels.push(parent);
+    return labels.find(visible) || null;
+  };
   const clean = (s) => (s || "").replace(/\s+/g, " ").trim().slice(0, 80);
   const roleOf = (el) => {
     const r = el.getAttribute("role");
@@ -21,12 +29,17 @@
       const k = (el.getAttribute("type") || "text").toLowerCase();
       if (["button", "submit", "reset", "image"].includes(k)) return "button";
       if (["checkbox", "radio"].includes(k)) return k;
+      if (k === "file") return "file";
       return "textbox";
     }
     if (el.isContentEditable) return "textbox";
     return t === "button" ? "button" : "clickable";
   };
   const nameOf = (el) => {
+    if (isFile(el)) {
+      const t = trigger(el) || (el.labels && el.labels[0]);
+      return clean(el.getAttribute("aria-label") || (t && t.innerText) || el.getAttribute("title") || el.getAttribute("name") || "Choose file");
+    }
     const label = el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
     return clean(
       el.getAttribute("aria-label") ||
@@ -43,7 +56,8 @@
   const elements = [];
   for (const el of document.querySelectorAll(SEL)) {
     if (elements.length >= 200) break;
-    if (!visible(el) || el.disabled) continue;
+    if (el.disabled) continue;
+    if (!visible(el) && !(isFile(el) && trigger(el))) continue;
     let ref = el.getAttribute("data-ark-ref");
     if (!ref) {
       ref = String(window.__arkNext++);
@@ -56,6 +70,10 @@
       e.value = (el.getAttribute("type") || "").toLowerCase() === "password" ? (v ? "••••" : "") : clean(v);
     }
     if (e.role === "checkbox" || e.role === "radio") e.checked = !!el.checked;
+    if (isFile(el)) {
+      e.accept = el.getAttribute("accept") || "";
+      e.multiple = !!el.multiple;
+    }
     elements.push(e);
   }
   const text = (document.body ? document.body.innerText : "").replace(/\n{3,}/g, "\n\n").slice(0, 50000);

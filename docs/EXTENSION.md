@@ -219,6 +219,8 @@ driven over the DevTools protocol ([ADR 0015](adr/0015-a-native-browser-shared-s
 | `browser.open {url, signed_in}` | Open a page: its text and a numbered list of elements (links, buttons, fields). `signed_in: true` uses ARK's own signed-in profile |
 | `browser.read`, `browser.back` | The current page again; the previous page |
 | `browser.click {ref}`, `browser.type {ref, text, submit}` | Act on an element by its number. Mutate: they go through the approval gate |
+| `browser.upload {ref, files, via}` | Give files of the project to a file input, or to the chooser a button opens (ADR 0156). Mutate |
+| `browser.open {account}`, `browser.wait {account, seconds}` | A browser of one account, paced and stopped at a sign-in or a block (ADR 0155) |
 
 Each agent (and the conversation) has its own fresh browser context, so agents browse at once
 without sharing cookies. The signed-in browser is one at a time: an agent that wants it waits

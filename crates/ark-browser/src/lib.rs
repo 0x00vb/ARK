@@ -8,6 +8,7 @@
 //! |---|---|---|
 //! | Fresh (default) | one headless browser; each agent gets its own context: no cookies, no history, nothing shared between agents | many agents at once |
 //! | Signed in (`signed_in: true`) | a visible browser on ARK's own profile, where the person signs in to sites once | one agent at a time: the others wait until it has been idle for [`IDLE`] |
+//! | Account (`account: "ig:name"`) | a visible browser on a profile of that account alone, signed in by the person once (ADR 0155) | one agent at a time, held until its task ends; paced, capped, and stopped at a sign-in, checkpoint, captcha or block ([`accounts`], [`challenge`]) |
 //!
 //! Each agent (or conversation) gets its own [`Browser`] adapter from [`BrowserService::for_owner`];
 //! its pages stay open between its turns. Opening and reading pages only observes; clicking and
@@ -26,8 +27,12 @@ use ark_tools::{ActionOutput, Adapter, AdapterError, Result, RunCtx};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+pub mod accounts;
 pub mod cdp;
+pub mod challenge;
+pub mod upload;
 
+use accounts::{AccountId, Effect, Env, Locks, Pacing, Registry};
 use cdp::Chrome;
 
 pub const OPEN: &str = "browser.open";
@@ -36,7 +41,13 @@ pub const CLICK: &str = "browser.click";
 pub const TYPE: &str = "browser.type";
 pub const BACK: &str = "browser.back";
 pub const SCREENSHOT: &str = "browser.screenshot";
-pub const ACTIONS: [&str; 5] = [OPEN, READ, CLICK, TYPE, BACK];
+pub const UPLOAD: &str = "browser.upload";
+pub const WAIT: &str = "browser.wait";
+pub const ACTIONS: [&str; 6] = [OPEN, READ, CLICK, TYPE, BACK, UPLOAD];
+/// What an error starts with when only the person can go on (a sign-in, a checkpoint, a captcha).
+pub const NEEDS_PERSON: &str = "needs the person";
+/// The longest a `browser.wait` lasts.
+const WAIT_MAX: u64 = 900;
 
 /// How long the signed-in browser stays with an agent after its last use, while another waits.
 pub const IDLE: Duration = Duration::from_secs(60);
@@ -63,20 +74,81 @@ struct Page {
     session: String,
     target: String,
     context: Option<String>,
+    account: Option<AccountId>,
+}
+
+/// Which browser a page belongs to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+enum Kind {
+    #[default]
+    Fresh,
+    Signed,
+    Account(AccountId),
+}
+
+impl Kind {
+    /// A browser with the person's own sign-ins: public pages only, one agent at a time.
+    fn is_signed(&self) -> bool {
+        !matches!(self, Kind::Fresh)
+    }
 }
 
 #[derive(Default)]
 struct OwnerPages {
     fresh: Option<Page>,
     signed: Option<Page>,
-    /// The page its last `open` chose.
-    on_signed: bool,
+    accounts: HashMap<AccountId, Page>,
+    /// The browser its last `open` chose.
+    on: Kind,
+}
+
+impl OwnerPages {
+    fn page(&self, kind: &Kind) -> Option<Page> {
+        match kind {
+            Kind::Fresh => self.fresh.clone(),
+            Kind::Signed => self.signed.clone(),
+            Kind::Account(id) => self.accounts.get(id).cloned(),
+        }
+    }
+
+    fn set(&mut self, kind: &Kind, page: Page) {
+        match kind {
+            Kind::Fresh => self.fresh = Some(page),
+            Kind::Signed => self.signed = Some(page),
+            Kind::Account(id) => {
+                self.accounts.insert(id.clone(), page);
+            }
+        }
+    }
+
+    fn all(self) -> Vec<Page> {
+        self.fresh
+            .into_iter()
+            .chain(self.signed)
+            .chain(self.accounts.into_values())
+            .collect()
+    }
+}
+
+/// An account stopped on something only the person can deal with, or rested after a block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attention {
+    pub account: String,
+    pub owner: String,
+    pub reason: String,
+    /// A sign-in, checkpoint or captcha: the person must act. A block rests by itself.
+    pub needs_person: bool,
+    pub at_ms: u64,
 }
 
 #[derive(Default)]
 struct State {
     fresh: Option<Arc<Chrome>>,
     signed: Option<Arc<Chrome>>,
+    /// One browser process per active account.
+    accounts: HashMap<AccountId, Arc<Chrome>>,
+    /// The account locks each owner holds, with the task that keeps them fresh.
+    held: HashMap<(String, AccountId), tokio::task::JoinHandle<()>>,
     owners: HashMap<String, OwnerPages>,
     /// Person surfaces whose Chromium process ended. They stay ended until an explicit open;
     /// a poll or input must never silently replace the lost page with a blank context.
@@ -98,21 +170,72 @@ pub struct BrowserService {
     signed_headless: bool,
     idle: Duration,
     local_pages: OnceLock<LocalPages>,
+    env: Env,
+    registry: Registry,
+    locks: Arc<Locks>,
+    lock_wait: Duration,
+    attention: tokio::sync::watch::Sender<Option<Attention>>,
     state: tokio::sync::Mutex<State>,
 }
 
 impl BrowserService {
     /// Browsers with their profiles under `root` (an app's store root `browser` folder).
     pub fn new(root: impl Into<PathBuf>) -> Arc<Self> {
+        let root = root.into();
+        upload::sweep(&root, upload::STALE_COPY);
+        let env = Env::system();
         Arc::new(BrowserService {
             bin: cdp::find_browser(),
-            root: root.into(),
             private: false,
             signed_headless: std::env::var_os("ARK_BROWSER_HEADLESS").is_some(),
             idle: IDLE,
             local_pages: OnceLock::new(),
+            registry: Registry::new(&root),
+            locks: Arc::new(Locks::new(&root, env.clone())),
+            env,
+            lock_wait: LEASE_WAIT,
+            attention: tokio::sync::watch::channel(None).0,
             state: tokio::sync::Mutex::new(State::default()),
+            root,
         })
+    }
+
+    /// The clock and random numbers pacing and account locks use (tests run in no time).
+    pub fn with_env(self: Arc<Self>, env: Env) -> Arc<Self> {
+        let mut s = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("set before sharing"));
+        s.locks = Arc::new(Locks::new(&s.root, env.clone()));
+        s.env = env;
+        Arc::new(s)
+    }
+
+    /// How long an agent waits for an account another holds (tests).
+    pub fn account_wait(self: Arc<Self>, wait: Duration) -> Arc<Self> {
+        let mut s = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("set before sharing"));
+        s.lock_wait = wait;
+        Arc::new(s)
+    }
+
+    /// The accounts and their policies, for a window that lists them and lets the person
+    /// clear a pause.
+    pub fn accounts(&self) -> &Registry {
+        &self.registry
+    }
+
+    /// The person has dealt with what paused `account` (signed in, passed the check).
+    pub async fn clear_pause(&self, account: &str) -> std::result::Result<(), String> {
+        let id = AccountId::parse(account)?;
+        self.registry
+            .edit(&id, |a| {
+                a.cooldown = None;
+                Ok(())
+            })
+            .await
+    }
+
+    /// The last account that stopped on something that needs the person. A window or a push
+    /// reads it; each change is a new stop.
+    pub fn attention(&self) -> tokio::sync::watch::Receiver<Option<Attention>> {
+        self.attention.subscribe()
     }
 
     /// Allow pages on this machine and private networks (tests, an intranet app).
@@ -182,26 +305,32 @@ impl BrowserService {
         }
     }
 
-    async fn chrome(&self, signed: bool) -> std::result::Result<Arc<Chrome>, String> {
+    async fn chrome(&self, kind: &Kind) -> std::result::Result<Arc<Chrome>, String> {
         let bin = self.bin.clone().ok_or_else(|| {
             "no Chrome, Edge or Brave found on this computer (set ARK_BROWSER_BIN to one)"
                 .to_string()
         })?;
         let mut st = self.state.lock().await;
-        let slot = if signed {
-            &mut st.signed
-        } else {
-            &mut st.fresh
+        let running = match kind {
+            Kind::Fresh => st.fresh.clone(),
+            Kind::Signed => st.signed.clone(),
+            Kind::Account(id) => st.accounts.get(id).cloned(),
         };
-        if let Some(c) = slot.as_ref().filter(|c| c.alive()) {
-            return Ok(c.clone());
+        if let Some(c) = running.filter(|c| c.alive()) {
+            return Ok(c);
         }
-        let profile = if signed {
-            self.root.join("signed-in")
-        } else {
-            fresh_profile(&self.root).await
+        let profile = match kind {
+            Kind::Fresh => fresh_profile(&self.root).await,
+            Kind::Signed => self.root.join("signed-in"),
+            Kind::Account(id) => {
+                let accounts = self.root.join("accounts");
+                accounts::private_dir(&accounts)?;
+                let profile = accounts.join(id.file_name());
+                accounts::private_dir(&profile)?;
+                profile
+            }
         };
-        let headless = !signed || self.signed_headless;
+        let headless = !kind.is_signed() || self.signed_headless;
         let c = Arc::new(Chrome::launch(&bin, &profile, headless).await?);
         c.call(
             None,
@@ -209,23 +338,31 @@ impl BrowserService {
             json!({ "discover": true }),
         )
         .await?;
-        *slot = Some(c.clone());
+        match kind {
+            Kind::Fresh => st.fresh = Some(c.clone()),
+            Kind::Signed => st.signed = Some(c.clone()),
+            Kind::Account(id) => {
+                st.accounts.insert(id.clone(), c.clone());
+            }
+        }
         // Pages of a browser that stopped are gone. Person surfaces remain visibly ended until
         // the person explicitly opens an address again.
         let ended: Vec<String> = st
             .owners
             .iter()
             .filter(|(owner, pages)| {
-                owner.starts_with("person:") && !signed && pages.fresh.is_some()
+                owner.starts_with("person:") && *kind == Kind::Fresh && pages.fresh.is_some()
             })
             .map(|(owner, _)| owner.clone())
             .collect();
         st.ended_surfaces.extend(ended);
         for pages in st.owners.values_mut() {
-            if signed {
-                pages.signed = None;
-            } else {
-                pages.fresh = None;
+            match kind {
+                Kind::Fresh => pages.fresh = None,
+                Kind::Signed => pages.signed = None,
+                Kind::Account(id) => {
+                    pages.accounts.remove(id);
+                }
             }
         }
         Ok(c)
@@ -260,28 +397,78 @@ impl BrowserService {
         }
     }
 
-    /// The page `owner` drives now: its fresh one, or (holding the lease) its signed-in one.
-    async fn page(&self, owner: &str, signed: bool) -> std::result::Result<Page, String> {
-        if signed {
-            self.lease(owner).await?;
+    /// Let `owner` use `account`: its policy allows it, no pause is on it, and no other owner
+    /// holds it. The hold lasts until the owner's task ends ([`BrowserService::release`]),
+    /// however long it waits between actions.
+    async fn hold(&self, owner: &str, id: &AccountId) -> std::result::Result<(), String> {
+        let now = self.env.clock.now_ms();
+        let account = self.registry.edit(id, |a| Ok(a.clone())).await?;
+        if let Some(why) = account.refuses(id, owner, now) {
+            return Err(why);
         }
-        let chrome = self.chrome(signed).await?;
+        self.locks.take(id, owner, self.lock_wait).await?;
+        let mut st = self.state.lock().await;
+        let key = (owner.to_string(), id.clone());
+        if st.held.get(&key).is_some_and(|task| !task.is_finished()) {
+            return Ok(());
+        }
+        let (locks, id, owner) = (self.locks.clone(), id.clone(), owner.to_string());
+        st.held.insert(
+            key,
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(accounts::HEARTBEAT).await;
+                    if let Err(error) = locks.beat(&id, &owner) {
+                        tracing::warn!(account = %id, %owner, %error, "an account lock was lost");
+                        return;
+                    }
+                }
+            }),
+        );
+        Ok(())
+    }
+
+    /// Give back the lock of `account` that `owner` holds.
+    async fn unhold(&self, owner: &str, id: &AccountId) {
+        if let Some(task) = self
+            .state
+            .lock()
+            .await
+            .held
+            .remove(&(owner.to_string(), id.clone()))
+        {
+            task.abort();
+        }
+        self.locks.release(id, owner);
+    }
+
+    /// Whether `owner` holds `account` through this service.
+    async fn holds(&self, owner: &str, id: &AccountId) -> bool {
+        self.state
+            .lock()
+            .await
+            .held
+            .contains_key(&(owner.to_string(), id.clone()))
+    }
+
+    /// The page `owner` drives in browser `kind`: its fresh one, or (holding the lease or the
+    /// account) its signed-in one.
+    async fn page(&self, owner: &str, kind: &Kind) -> std::result::Result<Page, String> {
+        match kind {
+            Kind::Fresh => {}
+            Kind::Signed => self.lease(owner).await?,
+            Kind::Account(id) => self.hold(owner, id).await?,
+        }
+        let chrome = self.chrome(kind).await?;
         // Lookup, creation and publication must be one operation for a page owner.
         let mut st = self.state.lock().await;
-        let have = st.owners.get(owner).and_then(|p| {
-            if signed {
-                p.signed.clone()
-            } else {
-                p.fresh.clone()
-            }
-        });
-        if let Some(p) = have {
+        if let Some(p) = st.owners.get(owner).and_then(|p| p.page(kind)) {
             return Ok(p);
         }
-        // A context of its own in the fresh browser; a tab in the signed-in one.
+        // A context of its own in the fresh browser; a tab in the signed-in ones.
         let mut target = json!({ "url": "about:blank" });
         let mut context = None;
-        if !signed {
+        if *kind == Kind::Fresh {
             let ctx = chrome
                 .call(None, "Target.createBrowserContext", json!({}))
                 .await?;
@@ -307,27 +494,42 @@ impl BrowserService {
         chrome
             .call(Some(&session), "Page.enable", json!({}))
             .await?;
+        let account = match kind {
+            Kind::Account(id) => {
+                chrome
+                    .call(Some(&session), "Network.enable", json!({}))
+                    .await?;
+                Some(id.clone())
+            }
+            _ => None,
+        };
         let page = Page {
             chrome,
             session,
             target: target_id,
             context,
+            account,
         };
-        let pages = st.owners.entry(owner.to_string()).or_default();
-        if signed {
-            pages.signed = Some(page.clone());
-        } else {
-            pages.fresh = Some(page.clone());
-        }
+        st.owners
+            .entry(owner.to_string())
+            .or_default()
+            .set(kind, page.clone());
         Ok(page)
     }
 
+    async fn kind_of(&self, owner: &str) -> Kind {
+        self.state
+            .lock()
+            .await
+            .owners
+            .get(owner)
+            .map(|p| p.on.clone())
+            .unwrap_or_default()
+    }
+
     async fn current(&self, owner: &str) -> std::result::Result<Page, String> {
-        let signed = {
-            let st = self.state.lock().await;
-            st.owners.get(owner).is_some_and(|p| p.on_signed)
-        };
-        self.page(owner, signed).await
+        let kind = self.kind_of(owner).await;
+        self.page(owner, &kind).await
     }
 
     /// Mark the signed-in browser as just used by `owner`, when it holds it.
@@ -340,24 +542,38 @@ impl BrowserService {
         }
     }
 
-    async fn choose(&self, owner: &str, signed: bool) {
+    async fn choose(&self, owner: &str, kind: Kind) {
         let mut st = self.state.lock().await;
-        st.owners.entry(owner.to_string()).or_default().on_signed = signed;
+        st.owners.entry(owner.to_string()).or_default().on = kind;
     }
 
-    /// Close `owner`'s pages and give back the signed-in browser it holds. Its next call
-    /// opens new pages.
+    /// Close `owner`'s pages and give back the signed-in browser and the accounts it holds. Its
+    /// next call opens new pages.
     pub async fn release(&self, owner: &str) -> std::result::Result<(), String> {
-        let pages = {
+        let (pages, held) = {
             let mut st = self.state.lock().await;
             st.ended_surfaces.remove(owner);
             if st.lease.as_ref().is_some_and(|(o, _)| o == owner) {
                 st.lease = None;
             }
-            st.owners.remove(owner)
+            let keys: Vec<(String, AccountId)> = st
+                .held
+                .keys()
+                .filter(|(o, _)| o == owner)
+                .cloned()
+                .collect();
+            for key in &keys {
+                if let Some(task) = st.held.remove(key) {
+                    task.abort();
+                }
+            }
+            (st.owners.remove(owner), keys)
         };
+        for (_, id) in &held {
+            self.locks.release(id, owner);
+        }
         let Some(pages) = pages else { return Ok(()) };
-        for page in [pages.fresh, pages.signed].into_iter().flatten() {
+        for page in pages.all() {
             match &page.context {
                 Some(context) => {
                     page.chrome
@@ -415,7 +631,7 @@ impl Surface {
         {
             return Err("the browser page ended; open its address again".into());
         }
-        let page = self.svc.page(&self.owner, false).await?;
+        let page = self.svc.page(&self.owner, &Kind::Fresh).await?;
         let mut state = self.svc.state.lock().await;
         if reopen {
             state.ended_surfaces.remove(&self.owner);
@@ -461,6 +677,7 @@ impl Surface {
             session,
             target,
             context: page.context,
+            account: None,
         };
         self.svc
             .state
@@ -752,6 +969,103 @@ impl Page {
             .and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))))
     }
 
+    /// The file input numbered `r`, with what it accepts.
+    async fn input_target(&self, r: u64) -> Result<Target> {
+        let expr = format!("document.querySelector('[data-ark-ref=\"{r}\"]')");
+        let object = self.object(&expr).await.map_err(tool)?.ok_or_else(|| {
+            tool(format!(
+                "no element [{r}] on this page; browser.read lists them"
+            ))
+        })?;
+        let facts = self
+            .eval(&format!(
+                "(() => {{ const el = document.querySelector('[data-ark-ref=\"{r}\"]'); return {{ accept: el.getAttribute('accept') || '', multiple: !!el.multiple }}; }})()"
+            ))
+            .await
+            .map_err(tool)?;
+        Ok(Target::Input {
+            object,
+            accept: facts["accept"].as_str().unwrap_or("").to_string(),
+            multiple: facts["multiple"].as_bool().unwrap_or(false),
+        })
+    }
+
+    /// The `accept` value of the DOM node `backend`.
+    async fn node_accept(&self, backend: i64) -> std::result::Result<String, String> {
+        let node = self
+            .chrome
+            .call(
+                Some(&self.session),
+                "DOM.describeNode",
+                json!({ "backendNodeId": backend }),
+            )
+            .await?;
+        let attributes = node["node"]["attributes"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        Ok(attributes
+            .chunks(2)
+            .find(|pair| pair[0].as_str() == Some("accept"))
+            .and_then(|pair| pair.get(1)?.as_str().map(str::to_string))
+            .unwrap_or_default())
+    }
+
+    /// Whether element `r` is a file input.
+    async fn is_file_input(&self, r: u64) -> std::result::Result<bool, String> {
+        let v = self
+            .eval(&format!(
+                "(() => {{ const el = document.querySelector('[data-ark-ref=\"{r}\"]'); return !!el && el.tagName === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'file'; }})()"
+            ))
+            .await?;
+        Ok(v == json!(true))
+    }
+
+    /// A page object by expression, as a remote object id: what `DOM.setFileInputFiles` takes.
+    async fn object(&self, expr: &str) -> std::result::Result<Option<String>, String> {
+        let r = self
+            .chrome
+            .call(
+                Some(&self.session),
+                "Runtime.evaluate",
+                json!({ "expression": expr, "returnByValue": false }),
+            )
+            .await?;
+        Ok(r["result"]["objectId"].as_str().map(str::to_string))
+    }
+
+    /// Press element `r` as a person would: a click on it, or, when it has no box on the page
+    /// (a hidden input), a click made with a user gesture, which opens a file chooser.
+    async fn press(&self, r: u64) -> std::result::Result<bool, String> {
+        let v = self
+            .eval(&format!(
+                "(() => {{ const el = document.querySelector('[data-ark-ref=\"{r}\"]'); if (!el) return null; el.scrollIntoView({{block: 'center', inline: 'center'}}); const b = el.getBoundingClientRect(); return b.width < 1 || b.height < 1 ? 'hidden' : [b.left + b.width / 2, b.top + b.height / 2]; }})()"
+            ))
+            .await?;
+        match v {
+            Value::Null => Ok(false),
+            Value::String(_) => {
+                self.chrome
+                    .call(
+                        Some(&self.session),
+                        "Runtime.evaluate",
+                        json!({
+                            "expression": format!("document.querySelector('[data-ark-ref=\"{r}\"]').click()"),
+                            "userGesture": true,
+                        }),
+                    )
+                    .await?;
+                Ok(true)
+            }
+            other => {
+                let x = other[0].as_f64().unwrap_or(0.0);
+                let y = other[1].as_f64().unwrap_or(0.0);
+                self.click(x, y).await?;
+                Ok(true)
+            }
+        }
+    }
+
     async fn click(&self, x: f64, y: f64) -> std::result::Result<(), String> {
         for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
             self.chrome
@@ -784,6 +1098,56 @@ impl Page {
 pub struct Browser {
     svc: Arc<BrowserService>,
     owner: String,
+}
+
+/// How long a pressed button may take to open a file chooser.
+const CHOOSER_WAIT: Duration = Duration::from_secs(10);
+/// The file inputs of the page, hidden ones too, each with a number.
+const FILE_INPUTS_JS: &str = r#"(() => {
+  window.__arkNext = window.__arkNext || 1;
+  return [...document.querySelectorAll('input[type=file]')].filter((el) => !el.disabled).map((el) => {
+    let ref = el.getAttribute('data-ark-ref');
+    if (!ref) { ref = String(window.__arkNext++); el.setAttribute('data-ark-ref', ref); }
+    const label = (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('aria-label') || el.getAttribute('name') || '';
+    return { ref: Number(ref), name: label.replace(/\s+/g, ' ').trim().slice(0, 60), accept: el.getAttribute('accept') || '', multiple: !!el.multiple };
+  });
+})()"#;
+
+/// Where an upload's files go.
+enum Target {
+    /// A file input, by its remote object.
+    Input {
+        object: String,
+        accept: String,
+        multiple: bool,
+    },
+    /// An element that opens a chooser when pressed.
+    Trigger(u64),
+}
+
+/// Refuse the files an input cannot take, before the page is touched.
+fn refuse_files(files: &[upload::Checked], accept: &str, multiple: bool) -> Result<()> {
+    if files.len() > 1 && !multiple {
+        return Err(tool(format!(
+            "this file input takes one file; {} were given",
+            files.len()
+        )));
+    }
+    match files.iter().find(|f| !upload::accepted(accept, f)) {
+        Some(f) => Err(tool(format!(
+            "{} is not accepted by this input (it takes {accept})",
+            f.name
+        ))),
+        None => Ok(()),
+    }
+}
+
+async fn stage(root: &Path, files: &[upload::Checked]) -> Result<upload::Staged> {
+    let (root, files) = (root.to_path_buf(), files.to_vec());
+    tokio::task::spawn_blocking(move || upload::stage(&root, &files))
+        .await
+        .map_err(|e| tool(format!("the upload stopped: {e}")))?
+        .map_err(tool)
 }
 
 fn tool(e: String) -> AdapterError {
@@ -834,7 +1198,20 @@ impl Browser {
         if matches!(url.host_str(), Some("0.0.0.0" | "[::]")) {
             let _ = url.set_host(Some("localhost"));
         }
-        let signed = input["signed_in"].as_bool().unwrap_or(false);
+        let account = match input["account"]
+            .as_str()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+        {
+            Some(a) => Some(AccountId::parse(a).map_err(|e| AdapterError::bad_input(OPEN, e))?),
+            None => None,
+        };
+        let kind = match &account {
+            Some(id) => Kind::Account(id.clone()),
+            None if input["signed_in"].as_bool().unwrap_or(false) => Kind::Signed,
+            None => Kind::Fresh,
+        };
+        let signed = kind.is_signed();
         if !self.svc.private {
             if let Err(e) = ark_tools::web::check_public(&url).await {
                 if !self.serves(&url, signed, workspace).await {
@@ -842,10 +1219,138 @@ impl Browser {
                 }
             }
         }
-        let page = self.svc.page(&self.owner, signed).await.map_err(tool)?;
-        self.svc.choose(&self.owner, signed).await;
+        let page = self.svc.page(&self.owner, &kind).await.map_err(tool)?;
+        self.svc.choose(&self.owner, kind).await;
         page.navigate(url.as_str()).await.map_err(tool)?;
+        self.stop_on_challenge(&page).await?;
         self.done(&page, signed, workspace).await
+    }
+
+    /// After an action on an account: when the page needs the person (a sign-in, a checkpoint,
+    /// a captcha) or the site refused (403, 429), the action fails, the account rests, the
+    /// lock goes back and the person is told. ARK types into none of those pages.
+    async fn stop_on_challenge(&self, page: &Page) -> Result<()> {
+        let Some(id) = &page.account else {
+            return Ok(());
+        };
+        let probe = page.eval(challenge::PROBE_JS).await.map_err(tool)?;
+        let notes = page.chrome.take_responses(&page.session);
+        let Some(signal) = challenge::detect(&probe, &notes) else {
+            return Ok(());
+        };
+        let now = self.svc.env.clock.now_ms();
+        let block = signal.is_block();
+        self.svc
+            .registry
+            .edit(id, |a| {
+                a.pause(&signal.reason, block, now);
+                Ok(())
+            })
+            .await
+            .map_err(tool)?;
+        self.svc.unhold(&self.owner, id).await;
+        self.svc.attention.send_replace(Some(Attention {
+            account: id.to_string(),
+            owner: self.owner.clone(),
+            reason: signal.reason.clone(),
+            needs_person: !block,
+            at_ms: now,
+        }));
+        Err(tool(if block {
+            format!(
+                "stopped on {id}: {}. The account rests (24 hours, 72 after a repeat within a week); nothing more is done on it until then",
+                signal.reason
+            )
+        } else {
+            format!(
+                "{NEEDS_PERSON}: {id} stopped: {}. Nothing was typed. The person deals with it in the browser window and clears the pause; ARK does not sign in, confirm or solve a captcha",
+                signal.reason
+            )
+        }))
+    }
+
+    /// Before a change on an account: wait out the gap since its last change (inside the
+    /// runtime, the lock kept), refuse past the day's cap or outside its hours, and count it.
+    async fn pace(&self, page: &Page, effect: Effect) -> Result<()> {
+        let Some(id) = &page.account else {
+            return Ok(());
+        };
+        let env = &self.svc.env;
+        loop {
+            let now = env.clock.now_ms();
+            let verdict = self
+                .svc
+                .registry
+                .edit(id, |a| a.pace(env, effect, now))
+                .await
+                .map_err(tool)?;
+            match verdict {
+                Pacing::Go => break,
+                Pacing::Refused(why) => return Err(tool(format!("{id}: {why}"))),
+                Pacing::Wait(wait) => {
+                    accounts::wait_keeping(env, wait, || self.svc.locks.beat(id, &self.owner))
+                        .await
+                        .map_err(tool)?
+                }
+            }
+        }
+        let now = env.clock.now_ms();
+        self.svc
+            .registry
+            .edit(id, |a| {
+                a.record(env, effect, now);
+                Ok(())
+            })
+            .await
+            .map_err(tool)
+    }
+
+    /// `browser.wait`: the account's next gap, or the seconds given.
+    async fn wait(&self, input: &Value) -> Result<ActionOutput> {
+        let env = &self.svc.env;
+        let id = match input["account"]
+            .as_str()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+        {
+            Some(a) => Some(AccountId::parse(a).map_err(|e| AdapterError::bad_input(WAIT, e))?),
+            None => match self.svc.kind_of(&self.owner).await {
+                Kind::Account(id) => Some(id),
+                _ => None,
+            },
+        };
+        let wait = match (input["seconds"].as_f64(), &id) {
+            (Some(s), _) => Duration::from_secs_f64(s.clamp(1.0, WAIT_MAX as f64)),
+            (None, Some(id)) => {
+                let now = env.clock.now_ms();
+                self.svc
+                    .registry
+                    .edit(id, |a| Ok(a.gap_remaining(env, now)))
+                    .await
+                    .map_err(tool)?
+                    .min(Duration::from_secs(WAIT_MAX))
+            }
+            (None, None) => {
+                return Err(AdapterError::bad_input(
+                    WAIT,
+                    "give `seconds`, or an `account` to wait that account's next gap",
+                ))
+            }
+        };
+        let held = match &id {
+            Some(id) => self.svc.holds(&self.owner, id).await.then_some(id),
+            None => None,
+        };
+        accounts::wait_keeping(env, wait, || match held {
+            Some(id) => self.svc.locks.beat(id, &self.owner),
+            None => Ok(()),
+        })
+        .await
+        .map_err(tool)?;
+        Ok(ActionOutput::json(json!({
+            "waited_secs": wait.as_secs(),
+            "account": id.map(|i| i.to_string()),
+        })))
     }
 
     /// Whether `url` is a page on this computer that a process of the project in `workspace`
@@ -924,10 +1429,7 @@ impl Browser {
 
     async fn screenshot(&self, workspace: Option<&Path>) -> Result<ActionOutput> {
         use base64::Engine;
-        let signed = {
-            let st = self.svc.state.lock().await;
-            st.owners.get(&self.owner).is_some_and(|p| p.on_signed)
-        };
+        let signed = self.svc.kind_of(&self.owner).await.is_signed();
         let page = self.svc.current(&self.owner).await.map_err(tool)?;
         let state = page
             .eval("({url: location.href, title: document.title})")
@@ -956,16 +1458,178 @@ impl Browser {
         )
     }
 
+    /// `browser.upload`: files of the project into a page's file input, or the chooser a
+    /// button opens. No dialog of the computer ever opens.
+    async fn upload(&self, input: &Value, workspace: Option<&Path>) -> Result<ActionOutput> {
+        let files: Vec<String> = input["files"]
+            .as_array()
+            .ok_or_else(|| {
+                AdapterError::bad_input(UPLOAD, "`files` is a list of paths in the project")
+            })?
+            .iter()
+            .map(|f| f.as_str().map(str::to_string))
+            .collect::<Option<_>>()
+            .ok_or_else(|| AdapterError::bad_input(UPLOAD, "`files` holds paths as text"))?;
+        let via = input["via"].as_str().unwrap_or("auto");
+        if !matches!(via, "auto" | "input" | "chooser") {
+            return Err(AdapterError::bad_input(
+                UPLOAD,
+                "`via` is auto, input or chooser",
+            ));
+        }
+        let checked = upload::validate(workspace, &files).map_err(tool)?;
+        let signed = self.svc.kind_of(&self.owner).await.is_signed();
+        let page = self.svc.current(&self.owner).await.map_err(tool)?;
+        let target = self.file_target(&page, input, via).await?;
+        self.pace(&page, Effect::Action).await?;
+        let root = self.svc.root.clone();
+        let (staged, used) = match target {
+            Target::Input {
+                object,
+                accept,
+                multiple,
+            } => {
+                refuse_files(&checked, &accept, multiple)?;
+                let staged = stage(&root, &checked).await?;
+                page.chrome
+                    .call(
+                        Some(&page.session),
+                        "DOM.setFileInputFiles",
+                        json!({ "files": staged.paths(), "objectId": object }),
+                    )
+                    .await
+                    .map_err(tool)?;
+                (staged, "input")
+            }
+            Target::Trigger(r) => (
+                self.through_chooser(&page, r, &checked, &root).await?,
+                "chooser",
+            ),
+        };
+        page.settle().await;
+        self.stop_on_challenge(&page).await?;
+        let mut out = self.done(&page, signed, workspace).await?;
+        out.output["upload"] = json!({
+            "via": used,
+            "files": staged.files.iter().map(|f| json!({
+                "name": f.name, "bytes": f.bytes, "sha256": f.sha256,
+            })).collect::<Vec<_>>(),
+        });
+        Ok(out)
+    }
+
+    /// Where the files go: the input `ref` is, the single file input of the page, or the
+    /// element to press to open a chooser.
+    async fn file_target(&self, page: &Page, input: &Value, via: &str) -> Result<Target> {
+        if !input["ref"].is_null() {
+            let r = element_ref(UPLOAD, input)?;
+            let is_input = page.is_file_input(r).await.map_err(tool)?;
+            if via == "input" && !is_input {
+                return Err(tool(format!("[{r}] is not a file input")));
+            }
+            if is_input && via != "chooser" {
+                return page.input_target(r).await;
+            }
+            return Ok(Target::Trigger(r));
+        }
+        if via == "chooser" {
+            return Err(AdapterError::bad_input(
+                UPLOAD,
+                "`via: chooser` needs the `ref` of the element that opens the chooser",
+            ));
+        }
+        let listed = page.eval(FILE_INPUTS_JS).await.map_err(tool)?;
+        let inputs = listed.as_array().cloned().unwrap_or_default();
+        match inputs.as_slice() {
+            [one] => Ok(page
+                .input_target(one["ref"].as_u64().unwrap_or(0))
+                .await?),
+            [] => Err(tool(
+                "this page has no file input; press the element that opens the file chooser and give its `ref`".into(),
+            )),
+            many => Err(tool(format!(
+                "this page has {} file inputs; give the `ref` of one: {}",
+                many.len(),
+                many.iter()
+                    .map(|i| format!(
+                        "[{}] \"{}\"{}",
+                        i["ref"],
+                        i["name"].as_str().unwrap_or(""),
+                        if i["accept"].as_str().unwrap_or("").is_empty() {
+                            String::new()
+                        } else {
+                            format!(" accepts {}", i["accept"].as_str().unwrap_or(""))
+                        }
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))),
+        }
+    }
+
+    /// Press element `r`, take the file chooser it opens without showing it, and fill it.
+    async fn through_chooser(
+        &self,
+        page: &Page,
+        r: u64,
+        files: &[upload::Checked],
+        root: &Path,
+    ) -> Result<upload::Staged> {
+        let call = |method: &'static str, params: Value| {
+            let chrome = page.chrome.clone();
+            let session = page.session.clone();
+            async move { chrome.call(Some(&session), method, params).await }
+        };
+        page.chrome
+            .forget_events(&page.session, "Page.fileChooserOpened");
+        call(
+            "Page.setInterceptFileChooserDialog",
+            json!({ "enabled": true }),
+        )
+        .await
+        .map_err(tool)?;
+        let opened = async {
+            if !page.press(r).await? {
+                return Err(format!("no element [{r}] on this page; browser.read lists them"));
+            }
+            page.chrome
+                .next_event(&page.session, "Page.fileChooserOpened", CHOOSER_WAIT)
+                .await
+                .map_err(|_| {
+                    format!("pressing [{r}] did not open a file chooser; it may not be the upload button")
+                })
+        }
+        .await;
+        let ended = call(
+            "Page.setInterceptFileChooserDialog",
+            json!({ "enabled": false }),
+        )
+        .await;
+        let opened = opened.map_err(tool)?;
+        ended.map_err(tool)?;
+        let node = opened["backendNodeId"]
+            .as_i64()
+            .ok_or_else(|| tool("the file chooser named no input".into()))?;
+        let multiple = opened["mode"].as_str() == Some("selectMultiple");
+        let accept = page.node_accept(node).await.map_err(tool)?;
+        refuse_files(files, &accept, multiple)?;
+        let staged = stage(root, files).await?;
+        call(
+            "DOM.setFileInputFiles",
+            json!({ "files": staged.paths(), "backendNodeId": node }),
+        )
+        .await
+        .map_err(tool)?;
+        Ok(staged)
+    }
+
     async fn act(
         &self,
         action: &str,
         input: &Value,
         workspace: Option<&Path>,
     ) -> Result<ActionOutput> {
-        let signed = {
-            let st = self.svc.state.lock().await;
-            st.owners.get(&self.owner).is_some_and(|p| p.on_signed)
-        };
+        let signed = self.svc.kind_of(&self.owner).await.is_signed();
         let page = self.svc.current(&self.owner).await.map_err(tool)?;
         match action {
             READ => {}
@@ -975,6 +1639,12 @@ impl Browser {
             }
             CLICK => {
                 let r = element_ref(action, input)?;
+                if page.is_file_input(r).await.map_err(tool)? {
+                    return Err(tool(format!(
+                        "[{r}] is a file input: use browser.upload with `files`, not a click"
+                    )));
+                }
+                self.pace(&page, Effect::Action).await?;
                 let (x, y) = page.spot(r).await.map_err(tool)?.ok_or_else(|| {
                     tool(format!(
                         "no element [{r}] on this page; browser.read lists them"
@@ -982,10 +1652,15 @@ impl Browser {
                 })?;
                 page.click(x, y).await.map_err(tool)?;
                 page.settle().await;
+                self.stop_on_challenge(&page).await?;
             }
             TYPE => {
                 let r = element_ref(action, input)?;
                 let text = input["text"].as_str().unwrap_or("");
+                let submit = input["submit"].as_bool().unwrap_or(false);
+                if submit {
+                    self.pace(&page, Effect::Send).await?;
+                }
                 let found = page
                     .eval(&format!(
                         "(() => {{ const el = document.querySelector('[data-ark-ref=\"{r}\"]'); if (!el) return false; el.scrollIntoView({{block: 'center'}}); el.focus(); if (el.select) el.select(); else if (el.isContentEditable) document.execCommand('selectAll'); return true; }})()"
@@ -1005,10 +1680,11 @@ impl Browser {
                     )
                     .await
                     .map_err(tool)?;
-                if input["submit"].as_bool().unwrap_or(false) {
+                if submit {
                     page.key_enter().await.map_err(tool)?;
                     page.settle().await;
                 }
+                self.stop_on_challenge(&page).await?;
             }
             other => return Err(AdapterError::UnknownAction(other.into())),
         }
@@ -1039,7 +1715,8 @@ impl Adapter for Browser {
                 "type": "object", "required": ["url"],
                 "properties": {
                     "url": { "type": "string" },
-                    "signed_in": { "type": "boolean", "description": "use the person's signed-in browser (their accounts on sites); default: a fresh browser" }
+                    "signed_in": { "type": "boolean", "description": "use the person's signed-in browser (their accounts on sites); default: a fresh browser" },
+                    "account": { "type": "string", "description": "an account's name, such as ig:redagro.ar: its own signed-in browser, one agent at a time, paced; it stops and tells the person at a sign-in, a check or a block" }
                 }
             })),
             ActionDescriptor::new(READ, "see the current page again", RiskTier::Observe).volatile(),
@@ -1066,6 +1743,25 @@ impl Adapter for Browser {
                         "submit": { "type": "boolean" }
                     }
                 })),
+            ActionDescriptor::new(UPLOAD, "give files of the project (pictures, videos, PDFs) to the current page: into its file input, or into the chooser a button opens. A file role in the page's list is a file input", RiskTier::Mutate)
+                .volatile()
+                .with_input_schema(json!({
+                    "type": "object", "required": ["files"],
+                    "properties": {
+                        "ref": el("the file input's number, or the button that opens the file chooser; omit when the page has one file input"),
+                        "files": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 10, "description": "paths relative to the project folder" },
+                        "via": { "type": "string", "enum": ["auto", "input", "chooser"], "description": "default auto" }
+                    }
+                })),
+            ActionDescriptor::new(WAIT, "wait before the next action on an account: its next gap, or `seconds` (1 to 900). The runtime also waits by itself before a change", RiskTier::Observe)
+                .volatile()
+                .with_input_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "account": { "type": "string", "description": "default: the account this chat is on" },
+                        "seconds": { "type": "number" }
+                    }
+                })),
         ]
     }
 
@@ -1074,6 +1770,8 @@ impl Adapter for Browser {
         match action {
             OPEN => self.open(&input, workspace).await,
             SCREENSHOT => self.screenshot(workspace).await,
+            UPLOAD => self.upload(&input, workspace).await,
+            WAIT => self.wait(&input).await,
             READ | BACK | CLICK | TYPE => self.act(action, &input, workspace).await,
             other => Err(AdapterError::UnknownAction(other.into())),
         }
@@ -1144,6 +1842,20 @@ pub fn distill(action: &str, out: &Value) -> Option<(String, Vec<String>)> {
         if let Some(v) = e["value"].as_str() {
             line.push_str(&format!(" = \"{v}\""));
         }
+        if e["role"] == "file" {
+            line.push_str(&format!(
+                " (accepts {}{})",
+                e["accept"]
+                    .as_str()
+                    .filter(|a| !a.is_empty())
+                    .unwrap_or("anything"),
+                if e["multiple"] == json!(true) {
+                    ", several"
+                } else {
+                    ""
+                }
+            ));
+        }
         if let Some(c) = e["checked"].as_bool() {
             line.push_str(if c { " (checked)" } else { " (not checked)" });
         }
@@ -1151,6 +1863,20 @@ pub fn distill(action: &str, out: &Value) -> Option<(String, Vec<String>)> {
     }
     if elements.len() > CARD_ELEMENTS {
         card.push_str("\n(more elements: get_evidence on this result, path \"elements\")");
+    }
+    if let Some(files) = out["upload"]["files"].as_array() {
+        card.push_str(&format!(
+            "\nUploaded via {}:",
+            out["upload"]["via"].as_str().unwrap_or("")
+        ));
+        for f in files {
+            card.push_str(&format!(
+                "\n  {} ({} bytes) sha256 {}",
+                f["name"].as_str().unwrap_or(""),
+                f["bytes"],
+                f["sha256"].as_str().unwrap_or("")
+            ));
+        }
     }
     let text = s("text");
     let head: String = text.chars().take(CARD_TEXT).collect();
@@ -1206,10 +1932,9 @@ async fn fresh_profile(root: &std::path::Path) -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{private_by_host, surface_image, this_computer, Browser, BrowserService, State};
+    use super::{private_by_host, surface_image, this_computer, Browser, BrowserService, Kind};
     use ark_core::{Reuse, RiskTier};
     use ark_tools::Adapter;
-    use std::sync::OnceLock;
     use std::time::Duration;
 
     /// Each action returns the page as it is after it ran, so the harness counts it as a look
@@ -1241,7 +1966,7 @@ mod tests {
         {
             let mut st = service.state.lock().await;
             for owner in ["p/w/thread/s-1", "p/w"] {
-                st.owners.entry(owner.to_string()).or_default().on_signed = true;
+                st.owners.entry(owner.to_string()).or_default().on = Kind::Signed;
             }
             st.lease = Some(("p/w/thread/s-1".into(), std::time::Instant::now()));
         }
@@ -1264,9 +1989,10 @@ mod tests {
                 eprintln!("skipped: no installed Chromium-family browser");
                 return;
             }
+            let kind = if signed { Kind::Signed } else { Kind::Fresh };
             let (first, second) = tokio::join!(
-                service.page("same-owner", signed),
-                service.page("same-owner", signed),
+                service.page("same-owner", &kind),
+                service.page("same-owner", &kind),
             );
             let first = first.unwrap();
             let second = second.unwrap();
@@ -1274,7 +2000,7 @@ mod tests {
                 let retained = dir.keep();
                 panic!("same owner received different tabs: {} and {}; signed={signed}; fixture retained at {}", first.target, second.target, retained.display());
             }
-            let other = service.page("other-owner", false).await.unwrap();
+            let other = service.page("other-owner", &Kind::Fresh).await.unwrap();
             assert_ne!(
                 first.target, other.target,
                 "different owners keep separate pages"
@@ -1343,15 +2069,13 @@ mod tests {
     #[tokio::test]
     async fn a_missing_browser_is_unavailable_without_a_fallback() {
         let dir = tempfile::tempdir().unwrap();
-        let svc = std::sync::Arc::new(BrowserService {
-            bin: None,
-            root: dir.path().to_path_buf(),
-            private: true,
-            signed_headless: true,
-            idle: Duration::from_secs(1),
-            local_pages: OnceLock::new(),
-            state: tokio::sync::Mutex::new(State::default()),
-        });
+        let mut svc = std::sync::Arc::try_unwrap(BrowserService::new(dir.path()))
+            .unwrap_or_else(|_| panic!("fresh service"));
+        svc.bin = None;
+        svc.private = true;
+        svc.signed_headless = true;
+        svc.idle = Duration::from_secs(1);
+        let svc = std::sync::Arc::new(svc);
         let error = svc.surface("chat").snapshot(640, 480).await.unwrap_err();
         assert!(error.contains("no Chrome"), "{error}");
     }

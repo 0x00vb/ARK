@@ -265,6 +265,7 @@ name = "ark-browser"
 version = "0.66.0"
 dependencies = [
  "ark-core",
+ "ark-files",
  "ark-os",
  "ark-runtime",
  "ark-tools",
@@ -275,10 +276,12 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

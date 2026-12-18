@@ -24,6 +24,50 @@ struct EventContext<'a> {
     notify: &'a tokio::sync::Notify,
     subscriptions: &'a Mutex<Vec<(String, String)>>,
     inflight: &'a AtomicUsize,
+    responses: &'a Mutex<Vec<ResponseNote>>,
+}
+
+/// A response the browser reported with a blocking status, kept for the challenge check:
+/// its status and address only, never headers or bodies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResponseNote {
+    pub session: String,
+    pub status: u16,
+    pub url: String,
+    /// The resource type CDP names: `Document`, `XHR`, `Fetch`, `Image`.
+    pub kind: String,
+}
+
+const RESPONSE_NOTES: usize = 256;
+
+/// Whether `value` is a `Network.*` event, kept apart from the Target and Page events the
+/// rest of the client waits on so a busy page cannot push them out. Only 403 and 429 are kept.
+fn note_network(value: &Value, responses: &Mutex<Vec<ResponseNote>>) -> bool {
+    let Some(method) = value["method"]
+        .as_str()
+        .filter(|m| m.starts_with("Network."))
+    else {
+        return false;
+    };
+    if method == "Network.responseReceived" {
+        let status = value["params"]["response"]["status"].as_u64().unwrap_or(0);
+        if status == 403 || status == 429 {
+            let mut notes = responses.lock().unwrap();
+            notes.push(ResponseNote {
+                session: value["sessionId"].as_str().unwrap_or("").to_string(),
+                status: status as u16,
+                url: value["params"]["response"]["url"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string(),
+                kind: value["params"]["type"].as_str().unwrap_or("").to_string(),
+            });
+            if notes.len() > RESPONSE_NOTES {
+                notes.drain(..RESPONSE_NOTES / 2);
+            }
+        }
+    }
+    true
 }
 
 fn deliver(value: Value, context: &EventContext<'_>, bounded_event: bool, size: usize) -> bool {
@@ -33,8 +77,12 @@ fn deliver(value: Value, context: &EventContext<'_>, bounded_event: bool, size: 
         notify,
         subscriptions,
         inflight,
+        responses,
     } = context;
     let Some(id) = value["id"].as_u64() else {
+        if note_network(&value, responses) {
+            return true;
+        }
         if bounded_event {
             let session = value["sessionId"].as_str().unwrap_or("");
             let method = value["method"].as_str().unwrap_or("");
@@ -144,6 +192,7 @@ pub struct Chrome {
     events_notify: Arc<tokio::sync::Notify>,
     subscriptions: Arc<Mutex<Vec<(String, String)>>>,
     event_inflight: Arc<AtomicUsize>,
+    responses: Arc<Mutex<Vec<ResponseNote>>>,
     next: AtomicU64,
     pipe_closed: Option<Arc<AtomicBool>>,
     pipe_slots: Option<Arc<tokio::sync::Semaphore>>,
@@ -216,6 +265,8 @@ impl Chrome {
         let events_notify = Arc::new(tokio::sync::Notify::new());
         let subscriptions = Arc::new(Mutex::new(Vec::new()));
         let event_inflight = Arc::new(AtomicUsize::new(0));
+        let responses: Arc<Mutex<Vec<ResponseNote>>> = Arc::default();
+        let seen_responses = responses.clone();
         let seen_inflight = event_inflight.clone();
         let seen_subscriptions = subscriptions.clone();
         let seen_notify = events_notify.clone();
@@ -232,6 +283,7 @@ impl Chrome {
                     notify: &seen_notify,
                     subscriptions: &seen_subscriptions,
                     inflight: &seen_inflight,
+                    responses: &seen_responses,
                 };
                 deliver(v, &context, false, text.len());
             }
@@ -246,6 +298,7 @@ impl Chrome {
             events_notify,
             subscriptions,
             event_inflight,
+            responses,
             next: AtomicU64::new(1),
             pipe_closed: None,
             pipe_slots: None,
@@ -363,6 +416,8 @@ impl Chrome {
         let seen_notify = events_notify.clone();
         let seen_subscriptions = subscriptions.clone();
         let seen_inflight = event_inflight.clone();
+        let responses: Arc<Mutex<Vec<ResponseNote>>> = Arc::default();
+        let seen_responses = responses.clone();
         let seen = events.clone();
         tokio::spawn(async move {
             let mut frame = Vec::new();
@@ -381,6 +436,7 @@ impl Chrome {
                                 notify: &seen_notify,
                                 subscriptions: &seen_subscriptions,
                                 inflight: &seen_inflight,
+                                responses: &seen_responses,
                             };
                             if !deliver(value, &context, true, frame.len()) {
                                 break 'receive;
@@ -414,6 +470,7 @@ impl Chrome {
             events_notify,
             subscriptions,
             event_inflight,
+            responses,
             next: AtomicU64::new(1),
             pipe_closed: Some(closed),
             pipe_slots: Some(Arc::new(tokio::sync::Semaphore::new(2))),
@@ -566,6 +623,62 @@ impl Chrome {
             return Err("the browser closed".into());
         }
         Ok(events.is_empty() && self.event_inflight.load(Ordering::Acquire) == 0)
+    }
+
+    /// The 403 and 429 responses `session` saw since the last call, oldest first.
+    pub fn take_responses(&self, session: &str) -> Vec<ResponseNote> {
+        let mut notes = self.responses.lock().unwrap();
+        let (mine, rest): (Vec<_>, Vec<_>) = notes.drain(..).partition(|n| n.session == session);
+        *notes = rest;
+        mine
+    }
+
+    /// Forget the events of `method` that `session` has not consumed yet.
+    pub fn forget_events(&self, session: &str, method: &str) {
+        self.events.lock().unwrap().retain(|e| {
+            !(e["sessionId"].as_str() == Some(session) && e["method"].as_str() == Some(method))
+        });
+    }
+
+    /// Wait up to `within` for the next event `method` of `session` and return its parameters.
+    /// Works on both kinds of connection; the caller enabled the domain that sends it.
+    pub async fn next_event(
+        &self,
+        session: &str,
+        method: &str,
+        within: Duration,
+    ) -> Result<Value, String> {
+        #[cfg(unix)]
+        if self.pipe_closed.is_some() {
+            self.subscribe_event(session, method)?;
+        }
+        let deadline = tokio::time::Instant::now() + within;
+        loop {
+            let notified = self.events_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let mut events = self.events.lock().unwrap();
+                if let Some(at) = events.iter().position(|e| {
+                    e["sessionId"].as_str() == Some(session) && e["method"].as_str() == Some(method)
+                }) {
+                    return Ok(events.remove(at)["params"].clone());
+                }
+            }
+            if self
+                .pipe_closed
+                .as_ref()
+                .is_some_and(|c| c.load(Ordering::Acquire))
+            {
+                return Err("the browser closed".into());
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return Err(format!(
+                    "{method} did not arrive within {} s",
+                    within.as_secs()
+                ));
+            }
+        }
     }
 
     /// Whether the browser process is still running.
@@ -787,6 +900,7 @@ open(checked, 'w').close()
             notify: &browser.events_notify,
             subscriptions: &browser.subscriptions,
             inflight: &browser.event_inflight,
+            responses: &browser.responses,
         };
         assert!(deliver(event, &context, true, 100));
         let first = tokio::time::timeout(Duration::from_secs(5), first)

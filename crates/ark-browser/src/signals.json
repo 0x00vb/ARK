@@ -1,0 +1,55 @@
+{
+  "login": {
+    "url_contains": ["/accounts/login", "/login/", "/signin", "/sign_in", "/i/flow/login"],
+    "password_input": true,
+    "page_text": [
+      "use whatsapp on your phone",
+      "to use whatsapp on your computer",
+      "scan the qr code",
+      "usa whatsapp en tu teléfono",
+      "usá whatsapp en tu teléfono",
+      "para usar whatsapp en tu computadora",
+      "escanea el código qr",
+      "escaneá el código qr"
+    ]
+  },
+  "checkpoint": {
+    "url_contains": ["/challenge/", "/checkpoint/", "/two_factor", "/twofactor", "/auth_platform/"],
+    "dialog_text": [
+      "confirm it's you",
+      "confirm it’s you",
+      "enter the code",
+      "enter the 6-digit code",
+      "enter the security code",
+      "suspicious login",
+      "we detected unusual activity",
+      "we restrict certain activity",
+      "confirma que eres tú",
+      "confirmá que sos vos",
+      "ingresa el código",
+      "ingresá el código",
+      "ingresa el código de seguridad",
+      "actividad sospechosa",
+      "restringimos ciertas actividades"
+    ]
+  },
+  "blocked": {
+    "dialog_text": [
+      "action blocked",
+      "try again later",
+      "we limit how often",
+      "your account has been temporarily",
+      "acción bloqueada",
+      "accion bloqueada",
+      "inténtalo más tarde",
+      "intentalo mas tarde",
+      "intentá de nuevo más tarde",
+      "volvé a intentarlo más tarde",
+      "limitamos la frecuencia"
+    ]
+  },
+  "captcha": {
+    "iframe_src_contains": ["recaptcha", "hcaptcha", "arkoselabs", "funcaptcha", "challenges.cloudflare.com"]
+  },
+  "http_status": [403, 429]
+}

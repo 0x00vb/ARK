@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Added
+
+- `browser.upload {ref?, files, via?}`: files of the project into a page's file input, or the
+  file chooser a button opens, with no dialog of the computer. Paths inside the project, kind
+  checked by content, size limits, a private copy that is removed after, SHA-256 in the result.
+  A file input is listed with role `file` (hidden ones too, when a label shows). ADR 0156.
+- Accounts for the browser: `browser.open {account}` opens a profile of that account alone,
+  one agent at a time with a lock that waiting never frees, paced by the runtime between
+  changes, capped per local day and by hours (`accounts.json`), and stopped at a sign-in,
+  checkpoint, captcha or block with a cooldown and `BrowserService::attention()`.
+  `browser.wait {account?, seconds?}`. ADR 0155.
+- `ark_browser::NEEDS_PERSON`, `BrowserService::{with_env, account_wait, accounts, clear_pause,
+  attention}`; `ACTIONS` lists `browser.upload`.
+
 ## [0.66.0] - 2026-12-17
 
 ### Added

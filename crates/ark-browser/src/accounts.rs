@@ -537,6 +537,9 @@ pub struct LockFile {
     pub pid: u32,
     pub host: String,
     pub heartbeat_ms: u64,
+    /// Who took it, to the process: two runs of one agent name in two processes differ here.
+    #[serde(default)]
+    pub token: String,
 }
 
 /// What a taker of a lock is told when it is held.
@@ -553,6 +556,7 @@ pub struct Locks {
     dir: PathBuf,
     env: Env,
     host: String,
+    token: String,
 }
 
 impl Locks {
@@ -563,6 +567,7 @@ impl Locks {
             host: std::env::var("HOSTNAME")
                 .or_else(|_| std::env::var("COMPUTERNAME"))
                 .unwrap_or_else(|_| "this-computer".into()),
+            token: format!("{}-{}", std::process::id(), uuid::Uuid::new_v4().simple()),
         }
     }
 
@@ -576,7 +581,12 @@ impl Locks {
             pid: std::process::id(),
             host: self.host.clone(),
             heartbeat_ms: self.env.clock.now_ms(),
+            token: self.token.clone(),
         }
+    }
+
+    fn is_mine(&self, lock: &LockFile, owner: &str) -> bool {
+        lock.owner == owner && lock.token == self.token
     }
 
     fn read(path: &Path) -> Result<Option<LockFile>, String> {
@@ -608,34 +618,68 @@ impl Locks {
             let Some(held) = Self::read(&path)? else {
                 continue;
             };
-            if held.owner == owner {
+            if self.is_mine(&held, owner) {
                 self.beat(id, owner)?;
                 return Ok(Held::Yours);
             }
             if !self.stale(&held) {
                 return Ok(Held::By(held));
             }
-            // Move the stale file aside: only one taker's rename succeeds.
-            let aside = self
-                .dir
-                .join(format!(".stale-{}", uuid::Uuid::new_v4().simple()));
-            if std::fs::rename(&path, &aside).is_ok() {
-                let moved = Self::read(&aside).ok().flatten();
-                let _ = std::fs::remove_file(&aside);
-                if moved.is_some_and(|m| !self.stale(&m)) {
-                    // A live lock was moved by mistake: not ours to take.
-                    return Err(format!("the lock of {id} changed while it was taken over"));
-                }
+            if let Some(verdict) = self.take_over(id, owner, &text)? {
+                return Ok(verdict);
             }
         }
         Err(format!("could not take the lock of {id}"))
+    }
+
+    /// Replace a stale lock. Takers of one stale lock go one at a time (a file lock on a
+    /// sibling file), so a live lock written by the first is never moved by the second.
+    /// `None` when the lock changed under us: the caller looks again.
+    fn take_over(&self, id: &AccountId, owner: &str, mine: &str) -> Result<Option<Held>, String> {
+        let path = self.path(id);
+        let gate = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join(format!("{}.takeover", id.file_name())))
+            .map_err(|e| format!("cannot take over the lock of {id}: {e}"))?;
+        gate.lock()
+            .map_err(|e| format!("cannot take over the lock of {id}: {e}"))?;
+        let aside = self
+            .dir
+            .join(format!(".stale-{}", uuid::Uuid::new_v4().simple()));
+        match std::fs::rename(&path, &aside) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("cannot take over the lock of {id}: {e}")),
+        }
+        let moved = Self::read(&aside).ok().flatten();
+        match moved {
+            Some(m) if !self.stale(&m) => {
+                // A live lock was moved: put it back unless a newer one took its place.
+                let back = std::fs::hard_link(&aside, &path);
+                let _ = std::fs::remove_file(&aside);
+                match back {
+                    Ok(()) if self.is_mine(&m, owner) => Ok(Some(Held::Yours)),
+                    Ok(()) => Ok(Some(Held::By(m))),
+                    Err(_) => Ok(None),
+                }
+            }
+            _ => {
+                let _ = std::fs::remove_file(&aside);
+                match write_private(&path, mine.as_bytes()) {
+                    Ok(()) => Ok(Some(Held::Yours)),
+                    Err(_) => Ok(None),
+                }
+            }
+        }
     }
 
     /// Refresh the lock `owner` holds. An error when it holds none (it was taken or removed).
     pub fn beat(&self, id: &AccountId, owner: &str) -> Result<(), String> {
         let path = self.path(id);
         match Self::read(&path)? {
-            Some(l) if l.owner == owner => {
+            Some(l) if self.is_mine(&l, owner) => {
                 let text = serde_json::to_string(&self.mine(owner)).map_err(|e| e.to_string())?;
                 let tmp = self
                     .dir
@@ -657,7 +701,7 @@ impl Locks {
         if Self::read(&path)
             .ok()
             .flatten()
-            .is_some_and(|l| l.owner == owner)
+            .is_some_and(|l| self.is_mine(&l, owner))
         {
             let _ = std::fs::remove_file(&path);
         }
@@ -798,6 +842,61 @@ mod tests {
         assert_eq!(locks.try_take(&a, "cmo").unwrap(), Held::Yours);
     }
 
+    #[test]
+    fn one_agent_name_in_two_processes_does_not_hold_an_account_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let clock = FakeClock::at(T0, 0);
+        let first = Locks::new(dir.path(), env(clock.clone()));
+        let second = Locks::new(dir.path(), env(clock.clone()));
+        let a = id("ig:a");
+        assert_eq!(first.try_take(&a, "ceo").unwrap(), Held::Yours);
+        assert!(matches!(second.try_take(&a, "ceo").unwrap(), Held::By(h) if h.owner == "ceo"));
+        second.release(&a, "ceo");
+        assert!(
+            second.beat(&a, "ceo").is_err(),
+            "a taker with another token cannot refresh"
+        );
+        assert!(first.holder(&a).unwrap().is_some(), "only the holder releases");
+        first.beat(&a, "ceo").unwrap();
+    }
+
+    #[test]
+    fn many_takers_of_one_stale_lock_leave_exactly_one_holder() {
+        for round in 0..30 {
+            let dir = tempfile::tempdir().unwrap();
+            let clock = FakeClock::at(T0, 0);
+            let a = id("ig:a");
+            Locks::new(dir.path(), env(clock.clone()))
+                .try_take(&a, "dead")
+                .unwrap();
+            clock.advance(STALE);
+            let start = Arc::new(std::sync::Barrier::new(8));
+            let takers: Vec<_> = (0..8)
+                .map(|i| {
+                    let (root, clock, a, start) =
+                        (dir.path().to_path_buf(), clock.clone(), a.clone(), start.clone());
+                    std::thread::spawn(move || {
+                        let locks = Locks::new(&root, env(clock));
+                        start.wait();
+                        let owner = format!("agent{i}");
+                        (owner.clone(), locks.try_take(&a, &owner))
+                    })
+                })
+                .collect();
+            let results: Vec<_> = takers.into_iter().map(|t| t.join().unwrap()).collect();
+            let winners: Vec<_> = results
+                .iter()
+                .filter(|(_, r)| matches!(r, Ok(Held::Yours)))
+                .collect();
+            assert_eq!(winners.len(), 1, "round {round}: {results:?}");
+            for (_, r) in &results {
+                assert!(matches!(r, Ok(Held::Yours) | Ok(Held::By(_))), "round {round}: {results:?}");
+            }
+            let probe = Locks::new(dir.path(), env(clock.clone()));
+            assert_eq!(probe.holder(&a).unwrap().unwrap().owner, winners[0].0);
+        }
+    }
+
     #[tokio::test]
     async fn a_waiting_owner_fails_naming_the_holder() {
         let dir = tempfile::tempdir().unwrap();
@@ -849,6 +948,7 @@ mod tests {
                 pid: 1,
                 host: "other".into(),
                 heartbeat_ms: T0,
+                token: String::new(),
             })
             .unwrap(),
         )

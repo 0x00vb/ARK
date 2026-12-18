@@ -192,6 +192,11 @@ pub enum HarnessEvent {
         idle_steps: u32,
         stopped: bool,
     },
+    /// The run went in circles (the same call, or the same error, again and again) and ended:
+    /// a final answer is forced. `reason` says which.
+    Looping {
+        reason: String,
+    },
     /// Bound rules were selected for this turn: `applied` reached the model, `held_back`
     /// more are reachable with `rules.lookup`.
     Rules {
@@ -279,6 +284,8 @@ pub struct Harness {
     presentation: bool,
     /// Whether a one-line first reply to a task that is not trivial is sent back as a note.
     first_note: bool,
+    /// End the run when it goes in circles (see [`Harness::ending_loops`]).
+    ending_loops: bool,
     rules: Option<RuleSelection>,
     skills: Option<String>,
     /// State-changing calls that already succeeded in an earlier run of the same work, which
@@ -378,6 +385,7 @@ impl Harness {
             retry: ark_model::RetryPolicy::default(),
             presentation: false,
             first_note: true,
+            ending_loops: false,
             rules: None,
             skills: None,
             done_before: Vec::new(),
@@ -437,6 +445,14 @@ impl Harness {
     /// (ADR 0127).
     pub fn first_note(mut self, yes: bool) -> Self {
         self.first_note = yes;
+        self
+    }
+
+    /// End the run when the same call (or the same error) comes three times within ten steps,
+    /// and force the answer (default off: a chat has the stall guard). For unattended work,
+    /// which has no person to see it going in circles (ADR 0154).
+    pub fn ending_loops(mut self, yes: bool) -> Self {
+        self.ending_loops = yes;
         self
     }
 
@@ -783,6 +799,7 @@ impl Harness {
         const STALL_STEER: u32 = 3;
         const STALL_MAX: u32 = 5;
         let mut stall: u32 = 0;
+        let mut looping = crate::loop_watch::LoopWatch::default();
         // Identical calls that failed again this turn: cards, but not progress.
         let mut repeated_failures: u32 = 0;
         // Runtime-handled calls (retrievals, state edits, notes) seen this turn. Only a new one
@@ -882,6 +899,7 @@ impl Harness {
                 }
             }
             steps_taken += 1;
+            looping.begin(steps_taken);
             metrics.record_step();
             on_event(HarnessEvent::Step { index: steps_taken });
             let progress_before =
@@ -1194,6 +1212,7 @@ impl Harness {
                 observed: &mut last_observation,
                 changed: &mut last_mutation,
                 changes: &mut mutations,
+                looping: &mut looping,
             };
             macro_rules! flush {
                 () => {
@@ -1327,6 +1346,11 @@ impl Harness {
                 // the same call.
                 let canonical = engine.canonical_input(project, call.arguments.clone());
                 let digest = call_digest(&call.name, &canonical);
+                if desc.waits {
+                    tally.looping.fresh();
+                } else {
+                    tally.looping.call(&call.name, &digest);
+                }
                 // An identical call in this reply must finish before its failure count is read.
                 // Otherwise four copies in one reply could all pass the limit before the first
                 // result arrives.
@@ -1554,13 +1578,18 @@ impl Harness {
 
             let progress_after =
                 metrics.cards_created - repeated_failures + fresh_meta + loaded.len() as u32;
+            let only_waits = !completion.tool_calls.is_empty()
+                && completion.tool_calls.iter().all(|c| {
+                    !catalog::is_meta_tool(&c.name)
+                        && engine.registry.descriptor(&c.name).is_some_and(|d| d.waits)
+                });
             let late = steer::drain(&self.steer);
             if !late.is_empty() {
                 self.deliver_steering(late, &mut round, &mut steered, &mut on_event);
                 stall = 0;
             } else if progress_after > progress_before {
                 stall = 0;
-            } else {
+            } else if !only_waits {
                 stall += 1;
                 if stall == STALL_STEER {
                     tracing::info!(idle_steps = stall, "no progress; nudging the model");
@@ -1577,6 +1606,11 @@ impl Harness {
             }
             ws.push_round(round);
             retrieved.push(round_retrieved);
+            if let Some(reason) = looping.tripped().filter(|_| self.ending_loops) {
+                tracing::info!(%reason, "going in circles; forcing a final answer");
+                on_event(HarnessEvent::Looping { reason });
+                break;
+            }
             if stall >= STALL_MAX {
                 tracing::info!(idle_steps = stall, "no progress; forcing a final answer");
                 on_event(HarnessEvent::Stall {
@@ -1998,6 +2032,7 @@ impl Harness {
             if p.risk == RiskTier::Mutate && inv.status != InvocationStatus::PendingApproval {
                 // Something changed: earlier reads this turn may no longer hold.
                 *tally.changed_at = time::OffsetDateTime::now_utc();
+                tally.looping.fresh();
             }
             tally.metrics.record_tool_call();
             let ok = matches!(inv.status, InvocationStatus::Ok);
@@ -2034,6 +2069,7 @@ impl Harness {
                     .take(160)
                     .collect();
                 tracing::info!(action = %p.call.name, %error, "tool call failed");
+                tally.looping.error(&inv.error.clone().unwrap_or_default());
             }
             let mut model_text = card_for_model(&card);
             // A picture the call took goes with its result, to a model that reads pictures.
@@ -3055,6 +3091,7 @@ struct Tally<'a> {
     /// The place of the last checkable change that succeeded, and how many there were.
     changed: &'a mut Option<u32>,
     changes: &'a mut u32,
+    looping: &'a mut crate::loop_watch::LoopWatch,
 }
 
 /// Artifacts named in the first message. Older ones stay reachable through search.
@@ -3462,9 +3499,10 @@ pub fn reads_as_note(text: &str) -> bool {
 }
 
 /// The default step limit of a turn the person is present for, and of work started from a
-/// chat. Scheduled and automation runs use at most [`UNATTENDED_STEPS`].
+/// chat. Scheduled and automation runs have [`UNATTENDED_STEPS`] as a ceiling, beside limits on
+/// time, tokens and model calls (ADR 0154).
 pub const DEFAULT_STEPS: usize = 40;
-pub const UNATTENDED_STEPS: usize = 16;
+pub const UNATTENDED_STEPS: usize = 200;
 
 /// The longest one-line reply that reads as a note on the steps (ADR 0051 measured them at 39
 /// to 205 characters).

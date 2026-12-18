@@ -149,6 +149,7 @@ pub enum EntryKind {
     Steered,
     Retry,
     Stall,
+    Looping,
     Rules,
     Cancelled,
     Answer,
@@ -483,6 +484,12 @@ pub fn entry(ev: &HarnessEvent) -> Option<(EntryKind, String, Option<String>, To
                 format!("retry {role} #{attempt} after {}", millis(*delay_ms))
             },
             Some(clip(error, 160)),
+            Tone::Warning,
+        ),
+        HarnessEvent::Looping { reason } => (
+            E::Looping,
+            format!("loop: {reason}, answer forced"),
+            None,
             Tone::Warning,
         ),
         HarnessEvent::Stall {

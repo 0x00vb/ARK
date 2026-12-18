@@ -236,6 +236,11 @@ pub fn describe(
             },
         )
         .tone(Tone::Warning),
+        HarnessEvent::Looping { reason } => Activity::new(
+            K::Warning,
+            format!("Going in circles ({reason}); answering with what is known"),
+        )
+        .tone(Tone::Warning),
         HarnessEvent::Rules { applied, .. } if applied.is_empty() => return None,
         HarnessEvent::Rules { applied, held_back } => {
             let n = applied.len();

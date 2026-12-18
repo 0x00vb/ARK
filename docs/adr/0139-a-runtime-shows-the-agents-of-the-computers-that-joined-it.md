@@ -37,3 +37,18 @@ runtime that moved them, and the phone never listed them.
 computer's agent in the page's list and the phone's with `place` and `online`; a phone message
 runs on the computer once (a retry gets the same receipt) and its answer reads through the
 runtime; the agent's home stays the computer. `ark-interact` `links::hub_reads` (the read list).
+
+## Amendment (2026-12-18): computers this one reaches
+
+The owner added a MacBook over SSH and saw none of the agents made there: only agents moved
+there from this Mac (ADR 0114) were listed.
+
+| Part | Now |
+|---|---|
+| Places asked | `adopt_computers` asks `hub_agents` of the joined computers, the team, and every link this runtime follows (SSH or address) that answers |
+| Kept | The same mirrors: a held chat on the computer's anchor and a `placed_agent` record marked `mirror`. Nothing is spawned, ended or copied |
+| Twice | `hub_agents` leaves out the computer's copies of this runtime's projects, so an agent moved there from here is listed once, as a placed agent |
+| Removed | Removing the computer forgets its mirrors (`forget_mirrors`), as for a joined computer |
+
+Test: `crates/ark-ui/tests/places.rs`
+`an_agent_made_on_the_server_is_listed_here_and_answers_from_there` (failed before: no row).

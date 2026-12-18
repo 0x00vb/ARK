@@ -265,11 +265,19 @@ impl Host {
         Ok(session)
     }
 
-    /// Read what every joined computer that answers has, and keep its mirrors. A computer
-    /// that does not answer in time keeps what was remembered.
+    /// Read what every computer that answers has, and keep its mirrors: the computers that
+    /// joined this runtime, the runtime this one joined, and the computers this one reaches
+    /// (over SSH or by address). A computer that does not answer in time keeps what was
+    /// remembered.
     pub(super) async fn adopt_computers(self: &Arc<Self>) {
-        let team = self.team_place.lock().unwrap().clone();
-        if self.computers_handle().is_none() && team.is_none() {
+        let mut places = self.joined_places();
+        for link in self.links.shown() {
+            if !places.contains(&link.name) {
+                places.push(link.name);
+            }
+        }
+        places.retain(|p| self.links.state(p) == Some(State::Ok));
+        if places.is_empty() {
             return;
         }
         // Not again within two seconds: the page and phones list agents often. A listing that
@@ -282,15 +290,6 @@ impl Host {
             *last = Some(std::time::Instant::now());
         }
         let me = ark_interact::held::runtime_id(&self.engine);
-        // The computers that joined this runtime, and the runtime this one joined (its team).
-        let places: Vec<String> = self
-            .computers_handle()
-            .map(|c| c.dial_names())
-            .unwrap_or_default()
-            .into_iter()
-            .chain(team)
-            .filter(|p| self.links.state(p) == Some(State::Ok))
-            .collect();
         let answers = futures::future::join_all(places.iter().map(|place| {
             tokio::time::timeout(
                 READ,

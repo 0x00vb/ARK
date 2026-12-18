@@ -2498,6 +2498,86 @@ async fn an_agent_moved_to_the_server_runs_there_and_comes_back() {
     );
 }
 
+/// An agent made on the server is listed here with its computer and answers from there. One
+/// moved there from here is listed once.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_made_on_the_server_is_listed_here_and_answers_from_there() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper","title":"Keeper","look":"pebble-pink"}}),
+    )
+    .await
+    .unwrap();
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let project = project_of(&a).await;
+    resource_call(
+        &a,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"scout"}}),
+    )
+    .await
+    .unwrap();
+    a.call(
+        "agent_move",
+        json!({"agent":"scout","project":project,"place":"vps"}),
+    )
+    .await
+    .unwrap();
+
+    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    let keeper = row_of(&all, "keeper").unwrap_or_else(|| panic!("B's agent is listed: {all}"));
+    assert_eq!(keeper["place"], "vps", "{keeper}");
+    assert_eq!(keeper["mirror"], true, "{keeper}");
+    assert_eq!(keeper["title"], "Keeper");
+    assert_eq!(keeper["look"], "pebble-pink");
+    assert!(
+        keeper["location"]["runtime"].as_str().unwrap().len() > 8,
+        "{keeper}"
+    );
+    let scouts = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["name"] == "scout")
+        .count();
+    assert_eq!(scouts, 1, "the moved agent is listed once: {all}");
+
+    a.call("open_session", json!({"id": keeper["session"]}))
+        .await
+        .unwrap();
+    let sent = resource_call(
+        &a,
+        "project",
+        "submit_task",
+        "",
+        json!({"agent":"keeper","task":{"objective":"hi"}}),
+    )
+    .await
+    .unwrap();
+    let task = sent["task"].as_str().unwrap().to_string();
+    until("the task to finish on B", async || {
+        resource_call(&a, "project", "task", "", json!({"task": task}))
+            .await
+            .map(|d| d["task"]["state"] == "done")
+            .unwrap_or(false)
+    })
+    .await;
+    let detail = resource_call(&a, "project", "task", "", json!({"task": task}))
+        .await
+        .unwrap();
+    assert!(
+        detail.to_string().contains("Hello from B."),
+        "B's model answered: {detail}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_does_not_move_to_a_server_that_does_not_answer() {
     let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

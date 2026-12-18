@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A window lists the agents made on a computer it reaches (over SSH or by address), not only
+  the agents it moved there: `agents {all}` mirrors them as it mirrors a joined computer's
+  (`hub_agents`). Opening one reaches its chats there. Agents moved there from here are listed
+  once. ADR 0139 amendment.
+
 ## [0.67.0] - 2026-12-18
 
 ### Changed

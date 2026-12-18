@@ -1,0 +1,8 @@
+{
+  "app": "Chrome",
+  "window": "Check",
+  "text": "",
+  "elements": [
+    { "ref": 1, "role": "checkbox", "name": "I'm not a robot" }
+  ]
+}

@@ -87,6 +87,9 @@ pub struct Invocation {
     /// can be continued with it (ADR 0050).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub narration: Option<String>,
+    /// The person's standing grant that allowed the call without a question (ADR 0157).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granted_by: Option<String>,
 }
 
 impl Invocation {
@@ -115,6 +118,7 @@ impl Invocation {
             pid_start: None,
             work: None,
             narration: None,
+            granted_by: None,
         }
     }
 

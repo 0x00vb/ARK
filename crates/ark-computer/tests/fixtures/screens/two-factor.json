@@ -1,0 +1,9 @@
+{
+  "app": "Mail",
+  "window": "Mail",
+  "text": "",
+  "elements": [
+    { "ref": 1, "role": "static text", "name": "Enter the verification code we sent you" },
+    { "ref": 2, "role": "text field", "name": "Code" }
+  ]
+}

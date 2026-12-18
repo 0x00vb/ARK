@@ -270,6 +270,7 @@ pub struct Harness {
     conversation: Option<String>,
     approvals: Option<Arc<ApprovalGate>>,
     guard: Option<Arc<dyn crate::guard::CallGuard>>,
+    standing: Option<Arc<dyn crate::guard::StandingGrant>>,
     cancel: Option<CancelToken>,
     /// The process is stopping ([`Engine::stop_soon`]): like a cancel, except that a batch with
     /// a state-changing call runs to its end.
@@ -372,6 +373,7 @@ impl Harness {
             conversation: None,
             approvals: None,
             guard: None,
+            standing: None,
             cancel: None,
             stopping: None,
             steer: None,
@@ -577,6 +579,11 @@ impl Harness {
     }
     pub fn guard(mut self, guard: Arc<dyn crate::guard::CallGuard>) -> Self {
         self.guard = Some(guard);
+        self
+    }
+    /// Let a person's standing grant decide the calls that ask once a turn.
+    pub fn standing(mut self, grant: Arc<dyn crate::guard::StandingGrant>) -> Self {
+        self.standing = Some(grant);
         self
     }
 
@@ -1384,6 +1391,18 @@ impl Harness {
                     round.push(Message::tool_result(call, CUT_SHORT_NOTE));
                     continue;
                 }
+                let standing = match &self.standing {
+                    Some(grant) if desc.once_a_turn && !again => {
+                        grant.decide(&call.name, &canonical, &desc)
+                    }
+                    _ => crate::guard::Standing::Ask(None),
+                };
+                if let crate::guard::Standing::Refuse(reason) = &standing {
+                    flush!();
+                    refused_call = true;
+                    round.push(Message::tool_result(call, format!("refused: {reason}")));
+                    continue;
+                }
                 on_event(HarnessEvent::ToolCall {
                     id: call.id.clone(),
                     action: call.name.clone(),
@@ -1415,6 +1434,25 @@ impl Harness {
                         (alone || auto || allowed_before) && !again && !desc.person_only
                     }
                 };
+                let granted_by = match &standing {
+                    crate::guard::Standing::Allow { grant }
+                        if guarded
+                            .as_ref()
+                            .is_none_or(|verdict| *verdict == crate::guard::Verdict::Allow)
+                            && !desc.person_only =>
+                    {
+                        approved = true;
+                        Some(grant.clone())
+                    }
+                    _ => None,
+                };
+                let pause = match &standing {
+                    crate::guard::Standing::Ask(reason) => reason.clone(),
+                    _ => None,
+                };
+                if pause.is_some() {
+                    approved = false;
+                }
                 if desc.risk == RiskTier::Mutate && !approved {
                     match self
                         .request_approval(
@@ -1422,6 +1460,7 @@ impl Harness {
                                 engine: &narrated,
                                 project,
                                 profile,
+                                pause: pause.as_deref(),
                             },
                             &desc,
                             call,
@@ -1521,6 +1560,7 @@ impl Harness {
                     risk: desc.risk,
                     approved,
                     invocation: pending_invocation,
+                    granted_by,
                     failed_before,
                     digest,
                     seq: call_seq,
@@ -1994,7 +2034,16 @@ impl Harness {
             return Ok(false);
         };
         for (p, inv) in pending.iter().zip(results) {
-            let inv = inv?;
+            let mut inv = inv?;
+            if let Some(grant) = &p.granted_by {
+                inv.granted_by = Some(grant.clone());
+                engine.store.put_invocation(project, &inv)?;
+            }
+            if let Some(standing) = &self.standing {
+                if p.risk == RiskTier::Mutate {
+                    standing.observed(&inv);
+                }
+            }
             if p.risk == RiskTier::Mutate && inv.status != InvocationStatus::PendingApproval {
                 // Something changed: earlier reads this turn may no longer hold.
                 *tally.changed_at = time::OffsetDateTime::now_utc();
@@ -2338,7 +2387,9 @@ impl Harness {
             invocation: Some(invocation.id.clone()),
             project: Some(context.project.clone()),
             action: call.name.clone(),
-            summary: desc.summary.clone(),
+            summary: context
+                .pause
+                .map_or_else(|| desc.summary.clone(), str::to_string),
             risk: desc.risk,
             input: invocation.input.clone(),
             class: desc
@@ -2350,7 +2401,10 @@ impl Harness {
                         .profile
                         .approval_class(&call.name, &invocation.input)
                 }),
-            preview: preview_call(&call.name, &invocation.input),
+            preview: context.pause.map_or_else(
+                || preview_call(&call.name, &invocation.input),
+                str::to_string,
+            ),
             agent: None,
             task: None,
             ask_each_time: desc.ask_each_time || desc.once_a_turn || cut_short || every_time,
@@ -3015,6 +3069,8 @@ struct ApprovalContext<'a> {
     engine: &'a Engine,
     project: &'a ProjectId,
     profile: &'a AgentProfile,
+    /// Why the person is asked, when something on the screen needs them (ADR 0157).
+    pause: Option<&'a str>,
 }
 
 enum ApprovalReply {
@@ -3031,6 +3087,8 @@ struct Pending {
     risk: RiskTier,
     approved: bool,
     invocation: Option<Invocation>,
+    /// The standing grant that allowed it without a question.
+    granted_by: Option<String>,
     failed_before: bool,
     digest: String,
     /// The call's place in the turn's order of calls.

@@ -1,0 +1,9 @@
+{
+  "app": "Slack",
+  "window": "Slack",
+  "text": "Iniciá sesión",
+  "elements": [
+    { "ref": 1, "role": "static text", "name": "Tu sesión expiró" },
+    { "ref": 2, "role": "button", "name": "Continuar" }
+  ]
+}

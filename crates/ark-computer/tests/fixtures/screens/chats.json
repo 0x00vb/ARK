@@ -1,0 +1,11 @@
+{
+  "app": "WhatsApp",
+  "window": "WhatsApp",
+  "text": "Chats\nMe\nyou: ok, when you get to the shop scan the QR code on the invoice with the bank app and then send me the verification code it shows you, thanks",
+  "elements": [
+    { "ref": 1, "role": "text field", "name": "Search", "focused": true },
+    { "ref": 2, "role": "button", "name": "Me" },
+    { "ref": 3, "role": "text field", "name": "Type a message" },
+    { "ref": 4, "role": "button", "name": "Send" }
+  ]
+}

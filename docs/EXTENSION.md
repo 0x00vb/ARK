@@ -151,7 +151,7 @@ each orchestrated agent whose `tools` patterns allow them (`web.*`, `web.search`
 
 | Action | What |
 |---|---|
-| `web.search {query, limit}` | Up to 10 results (title, link, a sentence). Sources in order, the first that finds something: the turn's own model's search (Claude API, Claude Code, Codex), Brave's result page, Wikipedia. No key |
+| `web.search {query, limit}` | Up to 10 results (title, link, a sentence). Sources in order, the first that finds something: the turn's own model's search (Claude API, Claude Code, Codex), then DuckDuckGo's HTML results (by POST), Brave's result page, Wikipedia, in the order `ARK_WEB_SEARCH` gives (`duckduckgo,brave,wikipedia`). No key |
 | `web.fetch {url}` | The page as text (its `<main>` or `<article>` when marked), its title and up to 60 links. HTML and text only, at most 4 MB. Loopback and private addresses are refused, also after a redirect |
 | Card | Search results whole; a page's first 1,500 characters, the rest through `get_evidence` with `path: "text"` and `match` |
 | Own search API | `ArkBuilder::web_with(WebAdapter::new().search_with(backend))`, `backend` a `web::SearchBackend` |

@@ -398,6 +398,9 @@ mod tests {
             "agent_move",
             "agent_end",
             "folder_schedule",
+            "computer_unattended_get",
+            "computer_unattended_set",
+            "computer_unattended_revoke",
             "",
         ] {
             assert!(allowed(call, &json!({})).is_err(), "{call}");

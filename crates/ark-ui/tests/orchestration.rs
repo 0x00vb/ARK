@@ -1738,6 +1738,96 @@ async fn an_agent_in_another_folder_ends_and_comes_back_from_the_chat_in_view() 
     }
 }
 
+/// ADR 0157: the window gives, reads and ends the grant that lets an agent use apps in runs
+/// nobody watches. Bad input never reaches the store.
+#[tokio::test]
+async fn the_person_gives_reads_and_ends_an_agents_unattended_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
+    let project = host.call("summary", json!({})).await.unwrap()["project"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    host.call("spawn_agent", json!({"spec":{"name":"scout"}}))
+        .await
+        .unwrap();
+    let on = |extra: Value| {
+        let mut params = json!({"project": project, "agent": "scout"});
+        for (k, v) in extra.as_object().unwrap() {
+            params[k] = v.clone();
+        }
+        params
+    };
+    let none = host
+        .call("computer_unattended_get", on(json!({})))
+        .await
+        .unwrap();
+    assert!(none["grant"].is_null(), "off by default: {none}");
+
+    for bad in [
+        json!({"apps": ["Notes"], "days": 91}),
+        json!({"apps": ["Notes"], "days": 0}),
+        json!({"apps": [], "days": 7}),
+        json!({"apps": ["Notes"], "days": 7, "actions": ["menu"]}),
+    ] {
+        assert!(
+            host.call("computer_unattended_set", on(bad.clone()))
+                .await
+                .is_err(),
+            "{bad}"
+        );
+    }
+    assert!(host
+        .call("computer_unattended_get", on(json!({})))
+        .await
+        .unwrap()["grant"]
+        .is_null());
+
+    let set = host
+        .call(
+            "computer_unattended_set",
+            on(json!({"apps": ["Notes"], "days": 30, "sends_per_day": 3})),
+        )
+        .await
+        .unwrap();
+    assert_eq!(set["grant"]["apps"], json!(["Notes"]));
+    assert_eq!(set["grant"]["sends_per_day"], 3);
+    assert_eq!(set["grant"]["sends_per_run"], 8);
+    let days = (set["grant"]["expires_ms"].as_u64().unwrap()
+        - set["grant"]["created_ms"].as_u64().unwrap())
+        / 86_400_000;
+    assert_eq!(days, 30);
+    let read = host
+        .call("computer_unattended_get", on(json!({})))
+        .await
+        .unwrap();
+    assert_eq!(read["grant"], set["grant"]);
+
+    let revoked = host
+        .call("computer_unattended_revoke", on(json!({})))
+        .await
+        .unwrap();
+    assert_eq!(revoked["revoked"], true);
+    assert!(host
+        .call("computer_unattended_get", on(json!({})))
+        .await
+        .unwrap()["grant"]
+        .is_null());
+    for call in ["computer_unattended_get", "computer_unattended_revoke"] {
+        assert!(host
+            .call(call, json!({"project": "nowhere", "agent": "scout"}))
+            .await
+            .is_err());
+    }
+    assert!(host
+        .call(
+            "computer_unattended_set",
+            json!({"project": project, "agent": "nobody", "apps": ["Notes"], "days": 7}),
+        )
+        .await
+        .is_err());
+}
+
 #[tokio::test]
 async fn an_agent_gets_a_folder_of_its_own_and_gives_it_back() {
     let dir = tempfile::tempdir().unwrap();

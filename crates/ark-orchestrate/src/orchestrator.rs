@@ -60,6 +60,8 @@ pub use automation_attention::{
 mod automation_reports;
 mod automation_schedule;
 mod automations;
+mod computer_unattended;
+pub use computer_unattended::{GrantWindow, UnattendedComputerGrant};
 mod elsewhere;
 mod exchange;
 mod general;
@@ -193,6 +195,7 @@ impl<'a> OrchestratorBuilder<'a> {
             approvals: self.approvals,
             per_agent: self.ark.per_agent().to_vec(),
             workers: self.ark.workers().cloned(),
+            computer: self.ark.computer().cloned(),
             folders: Mutex::new(HashMap::new()),
             holding: Mutex::new(HashMap::new()),
             max_parallel: self.max_parallel,
@@ -1032,6 +1035,48 @@ impl Orchestrator {
         crate::ScheduleState::of(s, last)
     }
 
+    /// The grant that lets `agent` use apps in runs nobody watches (ADR 0157), if the person
+    /// gave one. An expired one is returned too: the person sees that it ended.
+    pub fn computer_unattended(
+        &self,
+        agent: &str,
+    ) -> Result<Option<UnattendedComputerGrant>, OrchError> {
+        computer_unattended::load(
+            &self.inner.engine.store,
+            self.inner.project.id.as_str(),
+            agent,
+        )
+    }
+
+    /// Give or replace `agent`'s grant. Only the person's methods call this; no tool does.
+    pub fn set_computer_unattended(
+        &self,
+        grant: UnattendedComputerGrant,
+    ) -> Result<UnattendedComputerGrant, OrchError> {
+        match self.agent(&grant.agent) {
+            None => return Err(OrchError::UnknownAgent(grant.agent)),
+            Some(a) if a.state == AgentState::Terminated => {
+                return Err(OrchError::Terminated(grant.agent))
+            }
+            Some(_) => {}
+        }
+        computer_unattended::save(
+            &self.inner.engine.store,
+            self.inner.project.id.as_str(),
+            grant,
+        )
+    }
+
+    /// Take `agent`'s grant away. Runs already going ask from their next call. False when
+    /// there was none.
+    pub fn revoke_computer_unattended(&self, agent: &str) -> Result<bool, OrchError> {
+        computer_unattended::revoke(
+            &self.inner.engine.store,
+            self.inner.project.id.as_str(),
+            agent,
+        )
+    }
+
     /// Stop a schedule. A run already working goes on (cancel its task to stop it); one only
     /// waiting to try again is cancelled. The runs it made stay, with their results.
     pub fn unschedule(&self, id: &str) -> Result<ScheduleRecord, OrchError> {
@@ -1442,6 +1487,8 @@ pub(crate) struct Inner {
     per_agent: Vec<Arc<dyn ark_runtime::per_agent::PerAgent>>,
     /// The agent programs an agent may run on (`agent:<name>`), when the app offers them.
     workers: Option<Arc<dyn ark_runtime::worker::Workers>>,
+    /// The Computer this app offers, for the checks a run nobody watches makes first (ADR 0157).
+    computer: Option<Arc<ark_sdk::prelude::ark_computer::ComputerService>>,
     /// One agent program at a time in a project folder: what changed there is that task's.
     folders: Mutex<HashMap<std::path::PathBuf, Arc<tokio::sync::Mutex<()>>>>,
     /// The folder each such task holds, from its first run until it ends (a pause included).
@@ -4381,11 +4428,32 @@ impl Inner {
             .skills(catalog)
             .done_before(done);
 
+        if task.schedule.is_some() || task.run.is_some() {
+            match computer_unattended::load(&self.engine.store, self.project.id.as_str(), owner) {
+                Ok(Some(grant)) => {
+                    if let Err(why) = self.computer_preflight(&spec.tools, &grant) {
+                        return Attempt::Fatal(why);
+                    }
+                    harness =
+                        harness.standing(Arc::new(computer_unattended::ComputerUnattended::new(
+                            self.engine.store.clone(),
+                            self.project.id.as_str(),
+                            owner,
+                            self.computer.clone(),
+                        )));
+                }
+                Ok(None) => {}
+                Err(error) => return Attempt::Fatal(error.to_string()),
+            }
+        }
         if let Some(run) = &task.run {
-            match self.run_guard(run, false).and_then(|guard| {
-                guard.ensure_current()?;
-                Ok(guard)
-            }) {
+            match self
+                .run_guard(run, false)
+                .map(|guard| guard.for_agent(owner))
+                .and_then(|guard| {
+                    guard.ensure_current()?;
+                    Ok(guard)
+                }) {
                 Ok(guard) => {
                     let Some(gate) = &approvals else {
                         return Attempt::Fatal("the execution has no approval route".into());

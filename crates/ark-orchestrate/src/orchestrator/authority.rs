@@ -65,6 +65,8 @@ pub(super) struct RunGuard {
     token: String,
     general: bool,
     live: Arc<Mutex<Live>>,
+    /// The agent whose own grant lets `once_a_turn` actions run unasked (ADR 0157).
+    computer_agent: Option<String>,
 }
 
 fn deny(reason: impl Into<String>) -> OrchError {
@@ -122,11 +124,45 @@ impl Inner {
             token: self.execution_token.clone(),
             general,
             live,
+            computer_agent: None,
         }))
     }
 }
 
 impl RunGuard {
+    /// This guard for the run of `agent`: its grant covers what asks once a turn.
+    pub(super) fn for_agent(&self, agent: &str) -> Arc<RunGuard> {
+        Arc::new(RunGuard {
+            engine: self.engine.clone(),
+            project: self.project.clone(),
+            run: self.run.clone(),
+            token: self.token.clone(),
+            general: self.general,
+            live: self.live.clone(),
+            computer_agent: Some(agent.to_string()),
+        })
+    }
+
+    /// Whether the agent's grant covers this call now. Read outside the record transaction.
+    fn grant_covers(&self, action: &str, input: &serde_json::Value) -> bool {
+        let Some(agent) = &self.computer_agent else {
+            return false;
+        };
+        let Ok(Some(grant)) =
+            super::computer_unattended::load(&self.engine.store, &self.project, agent)
+        else {
+            return false;
+        };
+        let now = crate::record::now_ms();
+        grant.check(
+            action,
+            input,
+            now,
+            ark_os::time::local_offset((now / 1000) as i64),
+            Default::default(),
+        ) == super::computer_unattended::Decision::Allow
+    }
+
     pub(super) fn ensure_current(&self) -> Result<(), OrchError> {
         let live = self.live.lock().unwrap();
         if let Some(error) = &live.error {
@@ -545,6 +581,7 @@ impl CallGuard for RunGuard {
         if let Some(error) = &live.error {
             return Verdict::Refuse(error.clone());
         }
+        let covered = self.grant_covers(action, input);
         let checked =
             self.engine
                 .store
@@ -635,7 +672,7 @@ impl CallGuard for RunGuard {
                             && (run.activation.is_none()
                                 || !allowed.unattended
                                 || descriptor.ask_each_time
-                                || descriptor.once_a_turn)
+                                || (descriptor.once_a_turn && !covered))
                         {
                             Verdict::Ask
                         } else {
@@ -794,6 +831,191 @@ mod tests {
         max_mutations: u32,
         allow_actions: bool,
     ) -> (tempfile::TempDir, Ark, Orchestrator, Run, Arc<AtomicUsize>) {
+        let actions = if allow_actions {
+            vec![unattended_action("count.write", "value")]
+        } else {
+            vec![]
+        };
+        fixture_for(max_calls, max_mutations, actions).await
+    }
+    fn unattended_action(action: &str, field: &str) -> automation::AllowedAction {
+        use automation::*;
+        AllowedAction {
+            action: action.into(),
+            inputs: std::collections::BTreeMap::from([(field.into(), Bound::Free)]),
+            unattended: true,
+            per_run: 10,
+            quota: Quota {
+                count: 2,
+                window_ms: 3_600_000,
+            },
+        }
+    }
+
+    struct Screen;
+    #[async_trait::async_trait]
+    impl Adapter for Screen {
+        fn name(&self) -> &str {
+            "computer"
+        }
+        fn actions(&self) -> Vec<ActionDescriptor> {
+            vec![
+                ActionDescriptor::new("computer.click", "press", RiskTier::Mutate)
+                    .grant_per("computer", &[])
+                    .ask_once_a_turn(),
+            ]
+        }
+        async fn run(
+            &self,
+            _: &str,
+            _: serde_json::Value,
+            _: &RunCtx<'_>,
+        ) -> ark_tools::Result<ActionOutput> {
+            Ok(ActionOutput::json(json!({})))
+        }
+    }
+
+    /// ADR 0157: what asks once a turn is allowed to an automation's agent only while the
+    /// person's grant for that agent is in force.
+    #[tokio::test]
+    async fn an_automation_runs_what_asks_once_a_turn_only_under_its_agents_grant() {
+        use automation::*;
+        let dir = tempfile::tempdir().unwrap();
+        let ark = Ark::builder()
+            .store_root(dir.path())
+            .tool(Arc::new(Screen))
+            .provider(Arc::new(ark_model::MockProvider::new("test", vec![])))
+            .build()
+            .unwrap();
+        let project = ark.create_project("p", "").unwrap();
+        let o = Orchestrator::builder(&ark, &project).build().unwrap();
+        o.spawn(AgentSpec::new("alfred").tools(["computer.*"]))
+            .await
+            .unwrap();
+        let draft = Draft {
+            name: "screen".into(),
+            trigger: Trigger::Webhook,
+            inputs: vec![],
+            steps: vec![
+                automation::Step {
+                    id: "work".into(),
+                    name: "Work".into(),
+                    action: StepAction::Agent {
+                        target: crate::WorkTarget::Agent {
+                            name: "alfred".into(),
+                        },
+                        prompt: "use the notes app".into(),
+                        inputs: vec![],
+                    },
+                },
+                automation::Step {
+                    id: "result".into(),
+                    name: "Result".into(),
+                    action: StepAction::Result { inputs: vec![] },
+                },
+            ],
+            authority: Authority {
+                max_calls: 10,
+                max_mutations: 10,
+                actions: vec![AllowedAction {
+                    action: "computer.click".into(),
+                    inputs: std::collections::BTreeMap::from([
+                        ("app".into(), Bound::Free),
+                        ("ref".into(), Bound::Free),
+                        ("name".into(), Bound::Free),
+                    ]),
+                    unattended: true,
+                    per_run: 10,
+                    quota: Quota {
+                        count: 5,
+                        window_ms: 3_600_000,
+                    },
+                }],
+            },
+        };
+        let saved = o.save_automation("new", None, None, draft).unwrap();
+        let setup = o
+            .configure_webhook(&saved.automation, 1, "c", "http://127.0.0.1:1/", 60)
+            .unwrap();
+        o.record_webhook_probe(&setup.endpoint, &setup.connection.id, true)
+            .unwrap();
+        let refused = o
+            .prepare_automation_activation(&saved.automation, 1)
+            .await
+            .expect_err("no grant, no unattended screen")
+            .to_string();
+        assert!(refused.contains("requires a live approval"), "{refused}");
+
+        let grant: UnattendedComputerGrant = serde_json::from_value(json!({
+            "agent": "alfred", "apps": ["Notes"], "expires_ms": now_ms() + 86_400_000,
+        }))
+        .unwrap();
+        o.set_computer_unattended(grant).unwrap();
+        let activation = o
+            .prepare_automation_activation(&saved.automation, 1)
+            .await
+            .unwrap();
+        o.activate_automation(&saved.automation, &activation.id, &activation.digest)
+            .unwrap();
+        let mut run = o
+            .admit_webhook_event(
+                &setup.endpoint,
+                &setup.connection.id,
+                "one",
+                now_ms().saturating_add(1),
+                Default::default(),
+            )
+            .unwrap()
+            .run;
+        run.owner = Some(RunOwner {
+            token: o.inner.execution_token.clone(),
+            pid: std::process::id(),
+            pid_start: process::own_start(),
+        });
+        run.phase = RunPhase::Running;
+        ark.engine()
+            .store
+            .transact_records::<_, OrchError>(project.id.as_str(), |tx| {
+                tx.put_record(RUN, &run.id, &serde_json::to_value(&run)?)?;
+                Ok(())
+            })
+            .unwrap();
+        let descriptor = o.inner.engine.tools().descriptor("computer.click").unwrap();
+        let notes = json!({ "app": "Notes", "ref": 1, "name": "Go" });
+        let mail = json!({ "app": "Mail", "ref": 1, "name": "Go" });
+        let own = o
+            .inner
+            .run_guard(&run.id, false)
+            .unwrap()
+            .for_agent("alfred");
+        assert_eq!(
+            own.check("computer.click", &notes, Some(&descriptor)),
+            Verdict::Allow
+        );
+        assert_eq!(
+            own.check("computer.click", &mail, Some(&descriptor)),
+            Verdict::Ask
+        );
+        let other = o
+            .inner
+            .run_guard(&run.id, false)
+            .unwrap()
+            .for_agent("someone");
+        assert_eq!(
+            other.check("computer.click", &notes, Some(&descriptor)),
+            Verdict::Ask
+        );
+        o.revoke_computer_unattended("alfred").unwrap();
+        assert_eq!(
+            own.check("computer.click", &notes, Some(&descriptor)),
+            Verdict::Ask
+        );
+    }
+    async fn fixture_for(
+        max_calls: u32,
+        max_mutations: u32,
+        actions: Vec<automation::AllowedAction>,
+    ) -> (tempfile::TempDir, Ark, Orchestrator, Run, Arc<AtomicUsize>) {
         use automation::*;
         let dir = tempfile::tempdir().unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -816,20 +1038,7 @@ mod tests {
             authority: Authority {
                 max_calls,
                 max_mutations,
-                actions: if allow_actions {
-                    vec![AllowedAction {
-                        action: "count.write".into(),
-                        inputs: std::collections::BTreeMap::from([("value".into(), Bound::Free)]),
-                        unattended: true,
-                        per_run: 10,
-                        quota: Quota {
-                            count: 2,
-                            window_ms: 3_600_000,
-                        },
-                    }]
-                } else {
-                    vec![]
-                },
+                actions,
             },
         };
         let saved = o.save_automation("new", None, None, draft).unwrap();

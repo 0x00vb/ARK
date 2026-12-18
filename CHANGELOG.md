@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- A model chain: `opencode-go:deepseek-v4-pro>claude:sonnet` asks the next model when a call
+  fails, and the failed one rests 5 minutes. `ARK_MODEL_FALLBACK` adds models to the end of
+  every chain. ADR 0158.
+- `web.search` asks DuckDuckGo's HTML results by POST (the way its own form does) before
+  Brave and Wikipedia. `ARK_WEB_SEARCH=duckduckgo,brave,wikipedia` picks the order.
+- OpenCode Go lists `deepseek-v4-pro`.
+
+### Fixed
+
+- OpenCode 1.x works as a model: ARK reads `opencode --version` once and, before 2.0, runs
+  without `--standalone` and with the 1.x configuration (agent `ark`, every tool off). Before,
+  every call failed with "no reply". The sign-in check reads 1.x's text listing.
+
 ## [0.66.0] - 2026-12-17
 
 ### Added

@@ -16,7 +16,12 @@ pub(crate) const NAME: &str = "opencode-go";
 pub(crate) const KEY: &str = "OPENCODE_GO_API_KEY";
 const BASE: &str = "https://opencode.ai/inference/go/openai/v1";
 const MODELS_URL: &str = "https://opencode.ai/inference/go/v1/models";
-const MODELS: &[&str] = &["glm-5.3-flash", "kimi-k2.7-code", "deepseek-v4.1-flash"];
+const MODELS: &[&str] = &[
+    "glm-5.3-flash",
+    "kimi-k2.7-code",
+    "deepseek-v4.1-flash",
+    "deepseek-v4-pro",
+];
 const USER_AGENT_VALUE: &str = concat!("ark/", env!("CARGO_PKG_VERSION"));
 
 /// A Go model. Bind it with [`Provider::for_conversation`] before calling it.

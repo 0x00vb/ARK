@@ -1,8 +1,9 @@
-//! Keyless search: no key and no account. Two sources, both used only when the model has no
+//! Keyless search: no key and no account. Three sources, used only when the model has no
 //! search of its own or its search failed:
 //!
 //! | Source | Gives | Limits |
 //! |---|---|---|
+//! | DuckDuckGo's HTML results by POST ([`DuckDuckGo`]) | general web results | a page meant for people; answers GET from automated clients with a challenge page, POST of its own form with results (seen 2026-12-17) |
 //! | Brave's public result page ([`ResultPage::brave`]) | general web results | a page meant for people: answers 429 after a few automated queries in a row, and its markup changes without notice |
 //! | Wikipedia's search API ([`Wikipedia`]) | encyclopedia articles | Wikipedia only; a documented API that allows automated use |
 //!
@@ -80,6 +81,122 @@ impl SearchBackend for ResultPage {
         hits.truncate(limit);
         Ok(hits)
     }
+}
+
+/// DuckDuckGo's HTML result page, asked the way its own form asks: a POST of `q`.
+pub struct DuckDuckGo {
+    url: String,
+    client: reqwest::Client,
+}
+
+impl DuckDuckGo {
+    pub fn new(client: reqwest::Client) -> Self {
+        DuckDuckGo::at(client, "https://html.duckduckgo.com/html/")
+    }
+
+    /// The same at another address (a test server).
+    pub fn at(client: reqwest::Client, url: impl Into<String>) -> Self {
+        DuckDuckGo {
+            url: url.into(),
+            client,
+        }
+    }
+}
+
+#[async_trait]
+impl SearchBackend for DuckDuckGo {
+    fn name(&self) -> String {
+        "duckduckgo".into()
+    }
+
+    async fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>> {
+        let resp = self
+            .client
+            .post(&self.url)
+            .form(&[("q", query), ("b", ""), ("kl", "")])
+            .header("user-agent", BROWSER_AGENT)
+            .header("accept-language", "en-US,en;q=0.9")
+            .header("referer", "https://html.duckduckgo.com/")
+            .send()
+            .await
+            .map_err(|e| AdapterError::Tool(format!("duckduckgo: {e}")))?;
+        if !resp.status().is_success() {
+            return Err(AdapterError::Tool(format!(
+                "duckduckgo answered {}",
+                resp.status()
+            )));
+        }
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| AdapterError::Tool(format!("duckduckgo: {e}")))?;
+        if body.contains("anomaly-modal") || body.contains("bots use DuckDuckGo too") {
+            return Err(AdapterError::Tool(
+                "duckduckgo answered with a challenge page".into(),
+            ));
+        }
+        let mut hits = parse_duckduckgo(&body);
+        hits.truncate(limit);
+        Ok(hits)
+    }
+}
+
+/// The address a DuckDuckGo result link leads to: its `uddg` parameter, or the link itself.
+fn duckduckgo_target(href: &str) -> Option<String> {
+    let href = super::html::decode(href);
+    let full = if href.starts_with("//") {
+        format!("https:{href}")
+    } else {
+        href
+    };
+    let url = reqwest::Url::parse(&full).ok()?;
+    let target = match url.host_str() {
+        Some(h) if h.ends_with("duckduckgo.com") => url
+            .query_pairs()
+            .find(|(k, _)| k == "uddg")
+            .map(|(_, v)| v.into_owned())?,
+        _ => full,
+    };
+    (target.starts_with("http://") || target.starts_with("https://")).then_some(target)
+}
+
+fn parse_duckduckgo(page: &str) -> Vec<Hit> {
+    let mut hits: Vec<Hit> = Vec::new();
+    for block in blocks(page, r#"class="result "#) {
+        let head = &block[..block.find('>').unwrap_or(0)];
+        if head.contains("result--ad") {
+            continue;
+        }
+        let Some(at) = block.find(r#"class="result__a""#) else {
+            continue;
+        };
+        let tag_start = block[..at].rfind('<').unwrap_or(0);
+        let Some(tag_end) = block[at..].find('>').map(|e| e + at) else {
+            continue;
+        };
+        let Some(url) = attr(&block[tag_start..tag_end], "href")
+            .as_deref()
+            .and_then(duckduckgo_target)
+        else {
+            continue;
+        };
+        let title = block[tag_end + 1..]
+            .find("</a>")
+            .map(|e| strip_tags(&block[tag_end + 1..tag_end + 1 + e]))
+            .unwrap_or_default();
+        let snippet = inner_after(block, r#"class="result__snippet"#, "</a>")
+            .map(strip_tags)
+            .unwrap_or_default();
+        if title.is_empty() || hits.iter().any(|h| h.url == url) {
+            continue;
+        }
+        hits.push(Hit {
+            title,
+            url,
+            snippet,
+        });
+    }
+    hits
 }
 
 /// Wikipedia's search API (English Wikipedia).
@@ -219,6 +336,62 @@ mod tests {
 
     // Trimmed from a real Brave result page (2026-10-03): wrappers and icons cut, the
     // elements the parser reads kept as served.
+    const DDG: &str = r#"<div class="serp__results"><div class="result results_links results_links_deep result--ad "><div class="links_main"><h2 class="result__title"><a rel="nofollow" class="result__a" href="https://duckduckgo.com/y.js?ad_domain=x">Ad</a></h2></div></div><div class="result results_links results_links_deep web-result "><div class="links_main links_deep result__body"><h2 class="result__title"><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.todotrenque.com.ar%2Frubros%2Fbarberias.php&amp;rut=abc">Barber&iacute;as en <b>Trenque Lauquen</b></a></h2><a class="result__snippet" href="//duckduckgo.com/l/?uddg=x">Gu&iacute;a de <b>barber&iacute;as</b> con tel&eacute;fono.</a></div></div><div class="result results_links web-result "><div class="links_main"><h2 class="result__title"><a class="result__a" href="https://example.com/direct">Direct</a></h2></div></div></div>"#;
+
+    #[test]
+    fn duckduckgo_results_are_read_without_ads_and_with_their_real_address() {
+        let hits = parse_duckduckgo(DDG);
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        assert_eq!(
+            hits[0].url,
+            "https://www.todotrenque.com.ar/rubros/barberias.php"
+        );
+        assert_eq!(hits[0].title, "Barberías en Trenque Lauquen");
+        assert_eq!(hits[0].snippet, "Guía de barberías con teléfono.");
+        assert_eq!(hits[1].url, "https://example.com/direct");
+    }
+
+    #[tokio::test]
+    async fn duckduckgo_is_asked_by_post_and_a_challenge_is_an_error() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut seen = Vec::new();
+            for page in [DDG, "<div class=\"anomaly-modal\">bots use DuckDuckGo too</div>"] {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 8192];
+                let mut got = String::new();
+                while !got.contains("q=") {
+                    let n = sock.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    got.push_str(&String::from_utf8_lossy(&buf[..n]));
+                }
+                seen.push(got);
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{page}",
+                    page.len()
+                );
+                sock.write_all(reply.as_bytes()).await.unwrap();
+            }
+            seen
+        });
+        let ddg = DuckDuckGo::at(reqwest::Client::new(), format!("http://{addr}/html/"));
+        let hits = ddg.search("barberías trenque lauquen", 5).await.unwrap();
+        assert_eq!(hits.len(), 2);
+        let e = ddg.search("again", 5).await.unwrap_err().to_string();
+        assert!(e.contains("challenge"), "{e}");
+        let seen = server.await.unwrap();
+        assert!(seen[0].starts_with("POST /html/ "), "{}", seen[0]);
+        assert!(
+            seen[0].contains("q=barber%C3%ADas+trenque+lauquen"),
+            "{}",
+            seen[0]
+        );
+    }
+
     const BRAVE: &str = r#"<main class="main-column"><div class="snippet svelte-jmfu5f" data-pos="0" data-type="web" data-keynav="true"><div class="result-body"><div class="result-content"><a href="https://docs.rs/tokio/latest/tokio/sync/struct.Semaphore.html" target="_self" class="svelte-14r20fy l1"><div class="site-name-wrapper"><img src="https://imgs.search.brave.com/x" alt=""/><div class="t-secondary">Docs.rs</div><cite class="snippet-url">docs.rs <span>› tokio</span></cite></div> <div class="title search-snippet-title line-clamp-1 svelte-14r20fy" title="Semaphore in tokio::sync - Rust">Semaphore in tokio::sync - Rust</div></a><div class="generic-snippet"><div class="content desktop-default-regular t-primary line-clamp-dynamic svelte-1cwdgg3"><!---->Each task spawned is given a reference to the semaphore by cloning the Arc&lt;Semaphore&gt;.<!----></div></div></div></div></div><div class="snippet" data-pos="1" data-type="web"><a href="https://search.brave.com/ad">ad</a><a href="https://dev.to/semaphores"><div class="title x">Mastering Tokio Semaphores</div></a><div class="content x">A tutorial.</div></div></main>"#;
 
     #[test]

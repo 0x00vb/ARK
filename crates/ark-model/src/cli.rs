@@ -315,9 +315,11 @@ pub(crate) async fn status_for(
         return st;
     };
     st.installed = true;
+    let v1 = cli == Cli::Opencode && opencode_v1(&bin).await;
     let args: &[&str] = match cli {
         Cli::Claude => &["auth", "status"],
         Cli::Codex => &["login", "status"],
+        Cli::Opencode if v1 => &["auth", "list"],
         Cli::Opencode => &["auth", "list", "--standalone", "--format", "json"],
     };
     let mut cmd = command(&bin);
@@ -404,10 +406,13 @@ fn parse_status(cli: Cli, ok: bool, text: &str) -> (bool, String) {
 }
 
 /// The providers `opencode auth list --format json` reports a connection for, by name. Never
-/// anything else of the listing: its connections name where a credential lives. `None` when
-/// the output is not that listing.
+/// anything else of the listing: its connections name where a credential lives. OpenCode 1.x
+/// prints the listing as text, one `●  Name  kind` line per credential. `None` when the output
+/// is neither.
 fn opencode_signed_in(text: &str) -> Option<Vec<String>> {
-    let listing: Vec<Value> = serde_json::from_str(text.trim()).ok()?;
+    let Ok(listing) = serde_json::from_str::<Vec<Value>>(text.trim()) else {
+        return opencode_v1_signed_in(text);
+    };
     Some(
         listing
             .iter()
@@ -1033,20 +1038,18 @@ impl CliModel {
                 if self.model.starts_with('-') {
                     return Err(self.api(format!("`{}` is not a model", self.model)));
                 }
+                let v1 = opencode_v1(&bin).await;
                 let mut c = self.command(&bin)?;
-                c.args([
-                    "run",
-                    "--standalone",
-                    "--format",
-                    "json",
-                    "--agent",
-                    OPENCODE_AGENT,
-                ]);
+                c.arg("run");
+                if !v1 {
+                    c.arg("--standalone");
+                }
+                c.args(["--format", "json", "--agent", OPENCODE_AGENT]);
                 if self.model != "default" {
                     c.args(["-m", &self.model]);
                 }
-                c.env("OPENCODE_CONFIG_CONTENT", OPENCODE_CONFIG)
-                    .env("PWD", &dir);
+                let config = if v1 { OPENCODE_V1_CONFIG } else { OPENCODE_CONFIG };
+                c.env("OPENCODE_CONFIG_CONTENT", config).env("PWD", &dir);
                 for name in OPENCODE_ENV_OFF {
                     c.env(name, "1");
                 }
@@ -1953,8 +1956,12 @@ async fn opencode_models_from(bin: &Path) -> Option<Vec<crate::ModelOption>> {
             return Some(models.clone());
         }
     }
-    let child = command(bin)
-        .args(["models", "--standalone"])
+    let mut cmd = command(bin);
+    cmd.arg("models");
+    if !opencode_v1(bin).await {
+        cmd.arg("--standalone");
+    }
+    let child = cmd
         .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -2069,6 +2076,70 @@ const OPENCODE_AGENT: &str = "ark";
 /// agent denies for every resource), and the policy removes every MCP server of the person's
 /// own configuration. ARK runs the tools.
 const OPENCODE_CONFIG: &str = r#"{"agents":{"ark":{"mode":"primary","system":"Follow the instructions in the message.","permissions":[{"action":"*","resource":"*","effect":"deny"}]}},"policies":[{"action":"integration.use","resource":"mcp:*","effect":"deny"}]}"#;
+
+/// [`OPENCODE_CONFIG`] for OpenCode 1.x, which refuses the 2.x `agents` and `permissions`
+/// keys: the same agent with every tool off and every permission denied.
+const OPENCODE_V1_CONFIG: &str = r#"{"agent":{"ark":{"mode":"primary","prompt":"Follow the instructions in the message.","tools":{"*":false},"permission":{"edit":"deny","bash":"deny","webfetch":"deny"}}}}"#;
+
+/// The major version each OpenCode binary reported, so `--version` runs once per binary.
+static OPENCODE_MAJOR: LazyLock<Mutex<HashMap<PathBuf, u32>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Whether `bin` is OpenCode 1.x, which has no `--standalone` and reads the 1.x configuration.
+/// A binary that does not say its version is taken as 2.x.
+async fn opencode_v1(bin: &Path) -> bool {
+    if let Some(major) = OPENCODE_MAJOR.lock().unwrap().get(bin) {
+        return *major < 2;
+    }
+    let major = opencode_major(bin).await.unwrap_or(2);
+    OPENCODE_MAJOR
+        .lock()
+        .unwrap()
+        .insert(bin.to_path_buf(), major);
+    major < 2
+}
+
+async fn opencode_major(bin: &Path) -> Option<u32> {
+    let child = command(bin)
+        .arg("--version")
+        .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let mut tree = ark_os::process::Tree::of(child.id());
+    let out = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output())
+        .await
+        .ok()?
+        .ok()?;
+    tree.disarm();
+    parse_major(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The major version in `--version` output such as `1.19.5` or `opencode 2.0.1`.
+fn parse_major(text: &str) -> Option<u32> {
+    text.split_whitespace()
+        .find_map(|w| w.trim_start_matches('v').split('.').next()?.parse().ok())
+}
+
+/// The credential names of OpenCode 1.x's text listing (`●  OpenCode Go <grey>api`): each
+/// name ends where its grey kind starts (or at two spaces without colour).
+fn opencode_v1_signed_in(text: &str) -> Option<Vec<String>> {
+    if !text.contains("Credentials") {
+        return None;
+    }
+    Some(
+        text.lines()
+            .filter_map(|l| l.split_once('●'))
+            .filter_map(|(_, rest)| {
+                let name = rest.split('\u{1b}').next()?.trim().split("  ").next()?.trim();
+                (!name.is_empty()).then(|| name.to_string())
+            })
+            .collect(),
+    )
+}
 
 /// Variables set to 1 for OpenCode: no project configuration (it runs in an empty folder
 /// anyway), none of the Claude Code skills it would find, no update check, no file watcher.
@@ -4111,7 +4182,7 @@ cat "$d/reply"
             &p,
             r#"#!/bin/sh
 d=$(dirname "$0")
-case "$1" in auth) printf '%s' "$(cat "$d/auth" 2>/dev/null || echo '[]')"; exit 0 ;; models) cat "$d/models"; exit 0 ;; esac
+case "$1" in auth) printf '%s' "$(cat "$d/auth" 2>/dev/null || echo '[]')"; exit 0 ;; models) printf '%s\n' "$@" > "$d/models-args"; cat "$d/models"; exit 0 ;; --version) cat "$d/version" 2>/dev/null || echo 2.1.2; exit 0 ;; esac
 printf '%s\n' "$@" > "$d/args"
 env | grep '^OPENCODE_\|^PWD=' | sort > "$d/env"
 pwd -P > "$d/cwd"
@@ -4128,6 +4199,56 @@ cat "$d/out"
     #[cfg(unix)]
     fn read_beside(bin: &Path, file: &str) -> String {
         std::fs::read_to_string(bin.with_file_name(file)).unwrap()
+    }
+
+    #[test]
+    fn an_opencode_version_says_its_major() {
+        assert_eq!(parse_major("1.19.5\n"), Some(1));
+        assert_eq!(parse_major("opencode 2.0.1"), Some(2));
+        assert_eq!(parse_major("v3.2"), Some(3));
+        assert_eq!(parse_major("no version here"), None);
+    }
+
+    #[test]
+    fn opencode_1_lists_its_credentials_as_text() {
+        let text = "\u{1b}[0m\n┌  Credentials \u{1b}[90m~/.local/share/opencode/auth.json\n│\n●  OpenCode \u{1b}[90mapi\n│\n●  OpenCode Go \u{1b}[90mapi\n│\n└  2 credentials\n";
+        assert_eq!(
+            opencode_signed_in(text),
+            Some(vec!["OpenCode".to_string(), "OpenCode Go".to_string()])
+        );
+        assert_eq!(opencode_signed_in("opencode auth list\n\nOptions:\n"), None);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn opencode_1_runs_without_standalone_and_with_its_own_config() {
+        let reply = r#"{"action":"reply","text":"OK","tool_calls":[]}"#;
+        let bin = fake_opencode("v1", &opencode_events(reply));
+        std::fs::write(bin.with_file_name("version"), "1.19.5\n").unwrap();
+        std::fs::write(bin.with_file_name("models"), "opencode-go/deepseek-v4-pro\n").unwrap();
+        let m = CliModel::new(Cli::Opencode, "opencode-go/deepseek-v4-pro").with_program(&bin);
+        let c = m
+            .complete("", &[Message::user("hi")], &tools())
+            .await
+            .unwrap();
+        assert_eq!(c.content, "OK");
+        assert_eq!(
+            read_beside(&bin, "args"),
+            "run\n--format\njson\n--agent\nark\n-m\nopencode-go/deepseek-v4-pro\n"
+        );
+        let env = read_beside(&bin, "env");
+        let config: Value = serde_json::from_str(
+            env.lines()
+                .find_map(|l| l.strip_prefix("OPENCODE_CONFIG_CONTENT="))
+                .expect("an inline configuration"),
+        )
+        .unwrap();
+        assert_eq!(config["agent"]["ark"]["tools"], json!({"*": false}));
+        assert_eq!(config["agent"]["ark"]["permission"]["bash"], "deny");
+        assert!(config.get("agents").is_none(), "{config}");
+        let models = opencode_models_from(&bin).await.expect("models");
+        assert!(models.iter().any(|m| m.id == "opencode-go/deepseek-v4-pro"));
+        assert_eq!(read_beside(&bin, "models-args"), "models\n");
     }
 
     #[cfg(unix)]

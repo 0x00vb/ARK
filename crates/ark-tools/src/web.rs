@@ -3,7 +3,8 @@
 //!
 //! Search keeps no index of its own. It asks [`SearchBackend`]s in order and takes the first
 //! that finds something: the model's own search when the app gives one
-//! ([`WebAdapter::search_with`]), then keyless sources ([`ResultPage`], [`Wikipedia`]; their
+//! ([`WebAdapter::search_with`]), then keyless sources ([`DuckDuckGo`], [`ResultPage`],
+//! [`Wikipedia`], ordered by [`SEARCH_ENV`]; their
 //! limits are in `web/pages.rs`). Every model
 //! sees the same tool, and its results are stored and cited like any other tool output.
 //!
@@ -27,7 +28,7 @@ mod html;
 mod pages;
 
 pub use html::{Link, Page};
-pub use pages::{ResultPage, Wikipedia};
+pub use pages::{DuckDuckGo, ResultPage, Wikipedia};
 
 pub const SEARCH: &str = "web.search";
 pub const FETCH: &str = "web.fetch";
@@ -60,6 +61,34 @@ pub trait SearchBackend: Send + Sync {
     async fn search(&self, query: &str, limit: usize) -> Result<Vec<Hit>>;
 }
 
+/// The variable that orders the keyless search sources ([`WebAdapter::new`]).
+pub const SEARCH_ENV: &str = "ARK_WEB_SEARCH";
+
+/// The keyless search sources named in `order` (comma-separated), or all three when it names
+/// none.
+fn keyless(client: &reqwest::Client, order: &str) -> Vec<Arc<dyn SearchBackend>> {
+    let picked: Vec<Arc<dyn SearchBackend>> = order
+        .split(',')
+        .map(|n| n.trim().to_ascii_lowercase())
+        .filter_map(|n| -> Option<Arc<dyn SearchBackend>> {
+            match n.as_str() {
+                "duckduckgo" | "ddg" => Some(Arc::new(DuckDuckGo::new(client.clone()))),
+                "brave" => Some(Arc::new(ResultPage::brave(client.clone()))),
+                "wikipedia" => Some(Arc::new(Wikipedia::new(client.clone()))),
+                _ => None,
+            }
+        })
+        .collect();
+    if !picked.is_empty() {
+        return picked;
+    }
+    vec![
+        Arc::new(DuckDuckGo::new(client.clone())),
+        Arc::new(ResultPage::brave(client.clone())),
+        Arc::new(Wikipedia::new(client.clone())),
+    ]
+}
+
 /// The `web` adapter: `web.search` and `web.fetch`.
 #[derive(Clone)]
 pub struct WebAdapter {
@@ -75,14 +104,14 @@ impl Default for WebAdapter {
 }
 
 impl WebAdapter {
-    /// Fetch, and search with the keyless sources: Brave's result page, then Wikipedia.
+    /// Fetch, and search with the keyless sources: DuckDuckGo, Brave's result page, then
+    /// Wikipedia. [`SEARCH_ENV`] (`duckduckgo,brave,wikipedia`, any order or subset) picks
+    /// them; an unknown name is skipped.
     pub fn new() -> Self {
         let client = client(false);
+        let order = std::env::var(SEARCH_ENV).unwrap_or_default();
         WebAdapter {
-            backends: vec![
-                Arc::new(ResultPage::brave(client.clone())),
-                Arc::new(Wikipedia::new(client.clone())),
-            ],
+            backends: keyless(&client, &order),
             client,
             private: false,
         }
@@ -604,6 +633,17 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(e.contains("application/pdf"), "{e}");
+    }
+
+    #[test]
+    fn the_keyless_order_follows_the_variable() {
+        let client = reqwest::Client::new();
+        let names = |order: &str| -> Vec<String> {
+            keyless(&client, order).iter().map(|b| b.name()).collect()
+        };
+        assert_eq!(names(""), ["duckduckgo", "brave", "wikipedia"]);
+        assert_eq!(names("brave, ddg"), ["brave", "duckduckgo"]);
+        assert_eq!(names("nope"), ["duckduckgo", "brave", "wikipedia"]);
     }
 
     #[tokio::test]

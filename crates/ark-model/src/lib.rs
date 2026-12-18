@@ -20,6 +20,7 @@ mod catalog;
 pub mod cli;
 mod codex_app;
 pub mod endpoints;
+pub mod fallback;
 pub mod keys;
 pub mod lent;
 mod live;
@@ -69,6 +70,7 @@ pub use catalog::{
 };
 pub use cli::{Cli, CliModel, CliStatus};
 pub use endpoints::{is_provider, Endpoint};
+pub use fallback::Fallback;
 pub use mock::MockProvider;
 pub use ollama::Ollama;
 pub use openai::OpenAi;
@@ -571,7 +573,47 @@ impl Provider for NoModel {
     }
 }
 
+/// A provider for `which` and `model`; a `>` chain in the model (`deepseek-v4-pro>claude:sonnet`)
+/// or [`fallback::ENV`] makes it a [`Fallback`] (ADR 0158). A model of the chain that cannot be
+/// built is left out; with none built, the first one's error.
 fn build_box(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
+    let (model, rest) = match model {
+        Some(m) => {
+            let (first, rest) = fallback::split(&m);
+            (Some(first), rest)
+        }
+        None => (None, fallback::split("").1),
+    };
+    let first = build_one(which, model);
+    if rest.is_empty() {
+        return first;
+    }
+    let mut links: Vec<Box<dyn Provider>> = Vec::new();
+    let mut error = None;
+    match first {
+        Ok(p) => links.push(p),
+        Err(e) => error = Some(e),
+    }
+    for spec in rest {
+        let (p, m) = match spec.split_once(':') {
+            Some((p, m)) => (p.to_string(), Some(m.to_string())),
+            None => (spec.clone(), None),
+        };
+        match build_one(&p, m) {
+            Ok(link) => links.push(link),
+            Err(e) => tracing::warn!(model = %spec, error = %e, "a model of the chain was left out"),
+        }
+    }
+    match links.len() {
+        0 => Err(error.unwrap_or(ProviderError::NoModel)),
+        1 => Ok(links.remove(0)),
+        _ => Ok(Box::new(Fallback::new(
+            links.into_iter().map(std::sync::Arc::from).collect(),
+        ))),
+    }
+}
+
+fn build_one(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
     if which.contains('~') {
         let account = accounts::get(which)?.ok_or_else(|| {
             ProviderError::MissingCredential("Choose an account in Models.".into())

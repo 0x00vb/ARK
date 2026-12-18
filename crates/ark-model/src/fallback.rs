@@ -26,13 +26,11 @@ pub const ENV: &str = "ARK_MODEL_FALLBACK";
 /// A chain of models asked in order.
 pub struct Fallback {
     links: Vec<Arc<dyn Provider>>,
-    state: Arc<Mutex<State>>,
-}
-
-struct State {
-    resting_until: Vec<Option<Instant>>,
-    /// The link that answered last: what the chain describes itself as.
-    current: usize,
+    /// When each link may be asked again. Shared by the chain's conversations: a model that is
+    /// down is down for all of them.
+    resting_until: Arc<Mutex<Vec<Option<Instant>>>>,
+    /// The link that answered last in this conversation: what the chain describes itself as.
+    current: Mutex<usize>,
 }
 
 impl Fallback {
@@ -41,10 +39,8 @@ impl Fallback {
         let n = links.len();
         Fallback {
             links,
-            state: Arc::new(Mutex::new(State {
-                resting_until: vec![None; n],
-                current: 0,
-            })),
+            resting_until: Arc::new(Mutex::new(vec![None; n])),
+            current: Mutex::new(0),
         }
     }
 
@@ -52,24 +48,23 @@ impl Fallback {
     /// whose every model rests still tries them all).
     fn order(&self) -> Vec<usize> {
         let now = Instant::now();
-        let st = self.state.lock().unwrap();
+        let resting_until = self.resting_until.lock().unwrap();
         let (ready, resting): (Vec<usize>, Vec<usize>) = (0..self.links.len())
-            .partition(|i| st.resting_until[*i].is_none_or(|t| t <= now));
+            .partition(|i| resting_until[*i].is_none_or(|t| t <= now));
         ready.into_iter().chain(resting).collect()
     }
 
     fn answered(&self, i: usize) {
-        let mut st = self.state.lock().unwrap();
-        st.resting_until[i] = None;
-        st.current = i;
+        self.resting_until.lock().unwrap()[i] = None;
+        *self.current.lock().unwrap() = i;
     }
 
     fn failed(&self, i: usize) {
-        self.state.lock().unwrap().resting_until[i] = Some(Instant::now() + REST);
+        self.resting_until.lock().unwrap()[i] = Some(Instant::now() + REST);
     }
 
     fn current(&self) -> &Arc<dyn Provider> {
-        &self.links[self.state.lock().unwrap().current]
+        &self.links[*self.current.lock().unwrap()]
     }
 
     async fn ask<'a, F, Fut>(&'a self, call: F) -> Result<Completion>
@@ -85,7 +80,11 @@ impl Fallback {
                     self.answered(i);
                     return Ok(c);
                 }
-                Err(e) if !moves_on(&e) || streamed => return Err(e),
+                Err(e) if !moves_on(&e) => return Err(e),
+                Err(e) if streamed => {
+                    self.failed(i);
+                    return Err(e);
+                }
                 Err(e) => {
                     tracing::warn!(model = %self.links[i].describe(), error = %e, "model failed; asking the next in its chain");
                     self.failed(i);
@@ -107,12 +106,19 @@ impl Fallback {
     }
 }
 
-/// Whether a failed call goes on to the next model. Not when no model was chosen, and not for
-/// the failures the harness sends again to the same model (a malformed reply, a refused form).
+/// Whether a failed call goes on to the next model. Not when no model was chosen, not for the
+/// failures the harness sends again to the same model (a malformed reply, a refused form), and
+/// not for a request the server found wrong (400, 413, 422): the next model would get the same.
 fn moves_on(e: &ProviderError) -> bool {
     !matches!(
         e,
-        ProviderError::NoModel | ProviderError::Malformed { .. } | ProviderError::Refused { .. }
+        ProviderError::NoModel
+            | ProviderError::Malformed { .. }
+            | ProviderError::Refused { .. }
+            | ProviderError::Status {
+                status: 400 | 413 | 422,
+                ..
+            }
     )
 }
 
@@ -153,7 +159,8 @@ impl Provider for Fallback {
         Ok(any.then(|| {
             Arc::new(Fallback {
                 links: bound,
-                state: self.state.clone(),
+                resting_until: self.resting_until.clone(),
+                current: Mutex::new(*self.current.lock().unwrap()),
             }) as Arc<dyn Provider>
         }))
     }
@@ -188,12 +195,15 @@ impl Provider for Fallback {
     }
 
     async fn web_search(&self, query: &str, limit: usize) -> Option<Result<Vec<WebHit>>> {
+        let mut last = None;
         for i in self.order() {
-            if let Some(Ok(hits)) = self.links[i].web_search(query, limit).await {
-                return Some(Ok(hits));
+            match self.links[i].web_search(query, limit).await {
+                Some(Ok(hits)) => return Some(Ok(hits)),
+                Some(Err(e)) => last = Some(Err(e)),
+                None => {}
             }
         }
-        None
+        last
     }
 
     fn generates_images(&self) -> bool {
@@ -284,7 +294,6 @@ mod tests {
         let c = chain.complete("", &[Message::user("hi")], &[]).await.unwrap();
         assert_eq!(c.content, "from claude:sonnet");
         assert_eq!(chain.describe(), "claude:sonnet");
-        // The failed model rests: the next call goes straight to the backup.
         assert_eq!(chain.order(), vec![1, 0]);
         chain.complete("", &[Message::user("again")], &[]).await.unwrap();
         assert_eq!(backup.1.load(std::sync::atomic::Ordering::SeqCst), 2);
@@ -318,6 +327,57 @@ mod tests {
         let e = chain.complete("", &[], &[]).await.unwrap_err().to_string();
         assert!(e.contains("a: opencode error: no reply"), "{e}");
         assert!(e.contains("b: opencode error: no reply"), "{e}");
+    }
+
+    #[tokio::test]
+    async fn conversations_share_rests_but_each_says_its_own_model() {
+        struct Bound(&'static str, bool);
+        #[async_trait]
+        impl Provider for Bound {
+            fn describe(&self) -> String {
+                self.0.into()
+            }
+            fn for_conversation(&self, _c: &str) -> Result<Option<Arc<dyn Provider>>> {
+                Ok(Some(Arc::new(Bound(self.0, self.1))))
+            }
+            async fn complete(&self, _s: &str, _m: &[Message], _t: &[ToolDef]) -> Result<Completion> {
+                if self.1 {
+                    Ok(Completion::default())
+                } else {
+                    Err(no_reply())
+                }
+            }
+        }
+        let chain = Fallback::new(vec![Arc::new(Bound("a", false)), Arc::new(Bound("b", true))]);
+        let one = chain.for_conversation("one").unwrap().unwrap();
+        let two = chain.for_conversation("two").unwrap().unwrap();
+        one.complete("", &[], &[]).await.unwrap();
+        assert_eq!(one.describe(), "b");
+        assert_eq!(two.describe(), "a", "another chat keeps its own last model");
+        assert_eq!(chain.order(), vec![1, 0], "the rest is shared");
+    }
+
+    #[tokio::test]
+    async fn every_model_resting_still_tries_them_all_and_a_bad_request_stays() {
+        let chain = Fallback::new(vec![
+            Arc::new(Failing("a", no_reply)),
+            Arc::new(Answering("b", Default::default())),
+        ]);
+        chain.failed(0);
+        chain.failed(1);
+        assert_eq!(chain.order(), vec![0, 1]);
+        assert_eq!(chain.complete("", &[], &[]).await.unwrap().content, "from b");
+        let chain = Fallback::new(vec![
+            Arc::new(Failing("a", || ProviderError::Status {
+                provider: "a".into(),
+                status: 400,
+                detail: "bad".into(),
+                retry_after: None,
+            })),
+            Arc::new(Answering("b", Default::default())),
+        ]);
+        assert!(chain.complete("", &[], &[]).await.is_err());
+        assert_eq!(chain.order(), vec![0, 1], "a bad request does not rest the model");
     }
 
     #[test]

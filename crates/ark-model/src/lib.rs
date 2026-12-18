@@ -592,7 +592,10 @@ fn build_box(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
     let mut error = None;
     match first {
         Ok(p) => links.push(p),
-        Err(e) => error = Some(e),
+        Err(e) => {
+            tracing::warn!(error = %e, "the first model of the chain was left out");
+            error = Some(e);
+        }
     }
     for spec in rest {
         let (p, m) = match spec.split_once(':') {

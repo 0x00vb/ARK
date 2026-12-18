@@ -151,7 +151,7 @@ fn duckduckgo_target(href: &str) -> Option<String> {
     };
     let url = reqwest::Url::parse(&full).ok()?;
     let target = match url.host_str() {
-        Some(h) if h.ends_with("duckduckgo.com") => url
+        Some(h) if h == "duckduckgo.com" || h.ends_with(".duckduckgo.com") => url
             .query_pairs()
             .find(|(k, _)| k == "uddg")
             .map(|(_, v)| v.into_owned())?,

@@ -2081,22 +2081,28 @@ const OPENCODE_CONFIG: &str = r#"{"agents":{"ark":{"mode":"primary","system":"Fo
 /// keys: the same agent with every tool off and every permission denied.
 const OPENCODE_V1_CONFIG: &str = r#"{"agent":{"ark":{"mode":"primary","prompt":"Follow the instructions in the message.","tools":{"*":false},"permission":{"edit":"deny","bash":"deny","webfetch":"deny"}}}}"#;
 
-/// The major version each OpenCode binary reported, so `--version` runs once per binary.
-static OPENCODE_MAJOR: LazyLock<Mutex<HashMap<PathBuf, u32>>> =
+/// The major version each OpenCode binary reported, by path and modification time, so
+/// `--version` runs once per installed binary and again after an upgrade.
+static OPENCODE_MAJOR: LazyLock<Mutex<HashMap<(PathBuf, Option<std::time::SystemTime>), u32>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Whether `bin` is OpenCode 1.x, which has no `--standalone` and reads the 1.x configuration.
-/// A binary that does not say its version is taken as 2.x.
+/// A binary that does not say its version is taken as 2.x for this call and asked again next.
 async fn opencode_v1(bin: &Path) -> bool {
-    if let Some(major) = OPENCODE_MAJOR.lock().unwrap().get(bin) {
+    let key = (
+        bin.to_path_buf(),
+        std::fs::metadata(bin).and_then(|m| m.modified()).ok(),
+    );
+    if let Some(major) = OPENCODE_MAJOR.lock().unwrap().get(&key) {
         return *major < 2;
     }
-    let major = opencode_major(bin).await.unwrap_or(2);
-    OPENCODE_MAJOR
-        .lock()
-        .unwrap()
-        .insert(bin.to_path_buf(), major);
-    major < 2
+    match opencode_major(bin).await {
+        Some(major) => {
+            OPENCODE_MAJOR.lock().unwrap().insert(key, major);
+            major < 2
+        }
+        None => false,
+    }
 }
 
 async fn opencode_major(bin: &Path) -> Option<u32> {
@@ -2118,11 +2124,19 @@ async fn opencode_major(bin: &Path) -> Option<u32> {
     parse_major(&String::from_utf8_lossy(&out.stdout))
 }
 
-/// The major version in `--version` output such as `1.19.5` or `opencode 2.0.1`.
+/// The major version in `--version` output such as `1.19.5` or `opencode 2.0.1`: the first
+/// word shaped `major.minor`.
 fn parse_major(text: &str) -> Option<u32> {
-    text.split_whitespace()
-        .find_map(|w| w.trim_start_matches('v').split('.').next()?.parse().ok())
+    text.split_whitespace().find_map(|w| {
+        let mut parts = w.trim_start_matches('v').split('.');
+        let major = parts.next()?.parse().ok()?;
+        parts.next()?.parse::<u32>().ok()?;
+        Some(major)
+    })
 }
+
+/// The kinds OpenCode 1.x prints after a credential's name.
+const OPENCODE_V1_KINDS: &[&str] = &[" api", " oauth", " wellknown"];
 
 /// The credential names of OpenCode 1.x's text listing (`●  OpenCode Go <grey>api`): each
 /// name ends where its grey kind starts (or at two spaces without colour).
@@ -2135,6 +2149,11 @@ fn opencode_v1_signed_in(text: &str) -> Option<Vec<String>> {
             .filter_map(|l| l.split_once('●'))
             .filter_map(|(_, rest)| {
                 let name = rest.split('\u{1b}').next()?.trim().split("  ").next()?.trim();
+                let name = OPENCODE_V1_KINDS
+                    .iter()
+                    .find_map(|kind| name.strip_suffix(kind))
+                    .unwrap_or(name)
+                    .trim();
                 (!name.is_empty()).then(|| name.to_string())
             })
             .collect(),
@@ -4207,6 +4226,7 @@ cat "$d/out"
         assert_eq!(parse_major("opencode 2.0.1"), Some(2));
         assert_eq!(parse_major("v3.2"), Some(3));
         assert_eq!(parse_major("no version here"), None);
+        assert_eq!(parse_major("3 updates\n1.19.5"), Some(1));
     }
 
     #[test]
@@ -4217,6 +4237,11 @@ cat "$d/out"
             Some(vec!["OpenCode".to_string(), "OpenCode Go".to_string()])
         );
         assert_eq!(opencode_signed_in("opencode auth list\n\nOptions:\n"), None);
+        let plain = "┌  Credentials ~/.local/share/opencode/auth.json\n●  OpenCode Go api\n●  Anthropic oauth\n└  2 credentials\n";
+        assert_eq!(
+            opencode_signed_in(plain),
+            Some(vec!["OpenCode Go".to_string(), "Anthropic".to_string()])
+        );
     }
 
     #[cfg(unix)]

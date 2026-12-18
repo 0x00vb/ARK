@@ -8,6 +8,7 @@
 //     rename?(name) -> Promise, pet?: { open(anchor) },
 //     computer?: { name, open?(anchor) }, folder?: { name, path?, open?(anchor) },
 //     apps?: { kind, value, open(anchor), revoke() } (an agent's use of apps on its own, unattended.js),
+//     appsFor?: () => apps (the same, read when the details pane draws),
 //     agent?: { name, project, conversation, program }, chats?: false }
 // `chats: false` (a group's one chat): no chats button. The capsule says `name`; `title` (the
 // chat's title) is the pane's Name row when there is no agent. The pane's Name row renames what
@@ -81,13 +82,15 @@ export class Identity {
     el.classList.add("identity-panel");
     let drawn = "";
     let latest = null;
+    let latestApps = null;
     const draw = (identity) => {
       latest = identity;
       // Same data, same pane: a redraw would drop the focus on a row and detach its open menu.
       const model = identity?.model;
       const folder = identity?.folder;
       const computer = identity?.computer;
-      const apps = identity?.apps;
+      const apps = identity?.apps || identity?.appsFor?.() || null;
+      latestApps = apps;
       const named = identity ? (identity.agent ? identity.name : identity.title || identity.name) : "";
       const sig = identity ? JSON.stringify([identity.name, identity.description, model?.label, model?.disabled, model?.disabledReason, !!model?.mark,
         named, !!identity.rename, !!identity.pet, computer?.name, !!computer?.open, folder?.name, folder?.path, !!folder?.open, identity.look, apps?.kind, apps?.value]) : "";
@@ -125,7 +128,7 @@ export class Identity {
         },
           h("span.identity-row-label", "Folder"),
           h("span.identity-row-value", h("span", folder.name), folder.open ? icon("chevron-down") : null)) : null,
-        apps ? appsRow({ ...apps, open: (anchor) => latest?.apps?.open(anchor), revoke: () => latest?.apps?.revoke() }) : null,
+        apps ? appsRow({ ...apps, open: (anchor) => latestApps?.open(anchor), revoke: () => latestApps?.revoke() }) : null,
         ].filter(Boolean)),
       ].filter(Boolean));
       if (focused) el.querySelector(`[data-row="${focused}"]`)?.focus({ preventScroll: true });

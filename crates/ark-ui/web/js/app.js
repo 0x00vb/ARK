@@ -1930,7 +1930,8 @@ function chatIdentity() {
       const project = activeSummary()?.project;
       if (project) identity.folder = { name: project.name, path: project.workspace || "", open: projectActions(project).length ? (anchor) => folderMenu(anchor, { agent: true }) : null };
     }
-    if (identity?.agent && !identity.apps) identity.apps = unattended?.row(identity.agent) || null;
+    // Read only when the details pane draws: opening an agent asks nothing more.
+    if (identity?.agent && !identity.apps && unattended) identity.appsFor = () => unattended.row(identity.agent);
     return identity;
   }
   const summary = activeSummary();

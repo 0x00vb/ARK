@@ -20,6 +20,7 @@ use crate::OrchError;
 
 pub(crate) const RECORD: &str = "computer_unattended";
 const SENDS: &str = "computer_sends";
+const RUN_SENDS: &str = "computer_run_sends";
 const DAY_MS: u64 = 86_400_000;
 const MAX_AHEAD_MS: u64 = 90 * DAY_MS;
 const MAX_SENDS: u32 = 1000;
@@ -343,13 +344,15 @@ pub(crate) struct ComputerUnattended {
     store: Arc<Store>,
     project: String,
     agent: String,
+    /// What the sends of a run are counted under: the first run of a schedule's slot, so the
+    /// runs that continue it share one count.
+    slot: String,
     computer: Option<Arc<ComputerService>>,
     run: Mutex<RunState>,
 }
 
 #[derive(Default)]
 struct RunState {
-    sends: u32,
     pause: Option<String>,
     destructive_focus: bool,
 }
@@ -359,12 +362,14 @@ impl ComputerUnattended {
         store: Arc<Store>,
         project: &str,
         agent: &str,
+        slot: &str,
         computer: Option<Arc<ComputerService>>,
     ) -> Self {
         Self {
             store,
             project: project.into(),
             agent: agent.into(),
+            slot: slot.into(),
             computer,
             run: Mutex::default(),
         }
@@ -380,24 +385,65 @@ impl ComputerUnattended {
         )
     }
 
-    fn sent_today(&self, app: &str, now_ms: u64) -> Result<u32, String> {
-        let value = self
+    fn run_key(&self) -> String {
+        format!("{}/{}/{}", self.project, self.agent, self.slot)
+    }
+
+    fn count_of(value: Option<Value>) -> u32 {
+        value
+            .and_then(|v| v["count"].as_u64())
+            .map_or(0, |n| n as u32)
+    }
+
+    /// The sends so far today to `app`, and in this run's slot.
+    fn sends_used(&self, app: &str, now_ms: u64) -> Result<(u32, u32), String> {
+        let day = self
             .store
             .get_record(SENDS, &self.day_key(app, now_ms))
             .map_err(|e| e.to_string())?;
-        Ok(value
-            .and_then(|v| v["count"].as_u64())
-            .map_or(0, |n| n as u32))
+        let run = self
+            .store
+            .get_record(RUN_SENDS, &self.run_key())
+            .map_err(|e| e.to_string())?;
+        Ok((Self::count_of(day), Self::count_of(run)))
     }
 
-    fn count_send(&self, app: &str, now_ms: u64, count: u32) -> Result<(), String> {
+    /// Check a send against the caps and count it in one store transaction, so two runs of
+    /// one agent cannot both take the last place.
+    fn reserve_send(
+        &self,
+        grant: &UnattendedComputerGrant,
+        input: &Value,
+        app: &str,
+        now_ms: u64,
+        destructive_focus: bool,
+    ) -> Result<Result<(), Decision>, String> {
+        let (day_key, run_key) = (self.day_key(app, now_ms), self.run_key());
         self.store
-            .put_record(
-                SENDS,
-                &self.day_key(app, now_ms),
-                &self.project,
-                &json!({ "count": count, "agent": self.agent, "app": app, "at_ms": now_ms }),
-            )
+            .transact_records::<_, ark_store::StoreError>(&self.project, |tx| {
+                let day = Self::count_of(tx.get_record(SENDS, &day_key)?);
+                let run = Self::count_of(tx.get_record(RUN_SENDS, &run_key)?);
+                let used = Use {
+                    run_sends: run,
+                    day_sends: day,
+                    destructive_focus,
+                };
+                match grant.check(computer::SEND, input, now_ms, local_offset(now_ms), used) {
+                    Decision::Allow => {}
+                    other => return Ok(Err(other)),
+                }
+                tx.put_record(
+                    SENDS,
+                    &day_key,
+                    &json!({ "count": day + 1, "agent": self.agent, "app": app, "at_ms": now_ms }),
+                )?;
+                tx.put_record(
+                    RUN_SENDS,
+                    &run_key,
+                    &json!({ "count": run + 1, "agent": self.agent, "at_ms": now_ms }),
+                )?;
+                Ok(Ok(()))
+            })
             .map_err(|e| e.to_string())
     }
 
@@ -432,18 +478,18 @@ impl StandingGrant for ComputerUnattended {
             Err(error) => return Standing::Refuse(error.to_string()),
         };
         let now = now_ms();
-        let mut run = self.run.lock().unwrap();
+        let run = self.run.lock().unwrap();
         let app = input["app"].as_str().unwrap_or("").trim().to_string();
-        let day_sends = if action == computer::SEND {
-            match self.sent_today(&app, now) {
-                Ok(n) => n,
+        let (day_sends, run_sends) = if action == computer::SEND {
+            match self.sends_used(&app, now) {
+                Ok(used) => used,
                 Err(error) => return Standing::Refuse(error),
             }
         } else {
-            0
+            (0, 0)
         };
         let used = Use {
-            run_sends: run.sends,
+            run_sends,
             day_sends,
             destructive_focus: run.destructive_focus,
         };
@@ -460,10 +506,12 @@ impl StandingGrant for ComputerUnattended {
                     }
                 }
                 if action == computer::SEND {
-                    if let Err(error) = self.count_send(&app, now, day_sends + 1) {
-                        return Standing::Refuse(error);
+                    match self.reserve_send(&grant, input, &app, now, run.destructive_focus) {
+                        Ok(Ok(())) => {}
+                        Ok(Err(Decision::Refuse(reason))) => return Standing::Refuse(reason),
+                        Ok(Err(_)) => return Standing::Ask(run.pause.clone()),
+                        Err(error) => return Standing::Refuse(error),
                     }
-                    run.sends += 1;
                 }
                 Standing::Allow { grant: grant.id() }
             }
@@ -785,6 +833,78 @@ mod tests {
         let mut ninety = grant();
         ninety.expires_ms = now + 90 * DAY_MS;
         assert_eq!(ninety.validate(now), Ok(()));
+    }
+
+    fn standing(store: &Arc<Store>, slot: &str) -> ComputerUnattended {
+        ComputerUnattended::new(store.clone(), "p", "alfred", slot, None)
+    }
+
+    fn live_grant(store: &Store, per_run: u32, per_day: u32) {
+        let mut g = UnattendedComputerGrant {
+            sends_per_run: per_run,
+            sends_per_day: per_day,
+            expires_ms: now_ms() + DAY_MS,
+            ..grant()
+        };
+        g.created_ms = now_ms();
+        store
+            .put_record(RECORD, "p/alfred", "p", &serde_json::to_value(&g).unwrap())
+            .unwrap();
+    }
+
+    fn send_to(who: &ComputerUnattended) -> Standing {
+        let d = ark_core::ActionDescriptor::new(computer::SEND, "send", ark_core::RiskTier::Mutate);
+        who.decide(
+            computer::SEND,
+            &json!({ "app": "WhatsApp", "recipient": "Me", "text": "hi" }),
+            &d,
+        )
+    }
+
+    #[test]
+    fn runs_that_continue_one_slot_share_its_send_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path()).unwrap());
+        live_grant(&store, 2, 50);
+        let first = standing(&store, "t-1");
+        assert!(matches!(send_to(&first), Standing::Allow { .. }));
+        let continued = standing(&store, "t-1");
+        assert!(matches!(send_to(&continued), Standing::Allow { .. }));
+        let more = standing(&store, "t-1");
+        assert!(
+            matches!(send_to(&more), Standing::Refuse(why) if why.contains("a run") || why.contains("this run")),
+            "a continuation does not get a fresh per-run count"
+        );
+        assert!(
+            matches!(send_to(&standing(&store, "t-9")), Standing::Allow { .. }),
+            "another slot counts apart"
+        );
+    }
+
+    #[test]
+    fn parallel_runs_never_send_past_the_day_cap() {
+        for round in 0..20 {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Arc::new(Store::open(dir.path()).unwrap());
+            live_grant(&store, 100, 5);
+            let start = Arc::new(std::sync::Barrier::new(8));
+            let runs: Vec<_> = (0..8)
+                .map(|i| {
+                    let (store, start) = (store.clone(), start.clone());
+                    std::thread::spawn(move || {
+                        let who = standing(&store, &format!("t-{i}"));
+                        start.wait();
+                        matches!(send_to(&who), Standing::Allow { .. })
+                    })
+                })
+                .collect();
+            let allowed = runs
+                .into_iter()
+                .map(|r| r.join().unwrap())
+                .filter(|a| *a)
+                .count();
+            assert_eq!(allowed, 5, "round {round}");
+        }
     }
 
     #[tokio::test]

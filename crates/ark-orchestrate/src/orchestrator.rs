@@ -4647,6 +4647,7 @@ impl Inner {
                 self.engine.store.clone(),
                 self.project.id.as_str(),
                 owner,
+                &self.slot_root(&task),
                 self.computer.clone(),
             )));
         }
@@ -4894,6 +4895,25 @@ impl Inner {
             "{DAILY_LIMIT}: {agent} used {spent} of {} tokens on scheduled work today. Its next run starts tomorrow.",
             self.daily_tokens
         )
+    }
+
+    /// The first run of the schedule slot `task` belongs to: the runs that continue one
+    /// another share it.
+    fn slot_root(&self, task: &TaskRecord) -> String {
+        let mut root = task.id.clone();
+        let mut earlier = task.previous_run.clone();
+        for _ in 0..crate::schedule::MAX_CONTINUATIONS + 1 {
+            let Some(run) = earlier else { break };
+            earlier = self
+                .state
+                .lock()
+                .unwrap()
+                .tasks
+                .get(&run)
+                .and_then(|t| t.record.previous_run.clone());
+            root = run;
+        }
+        root
     }
 
     fn limit(&self, id: &str, what: String) {

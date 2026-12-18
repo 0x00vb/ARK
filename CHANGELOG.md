@@ -10,6 +10,8 @@
 - `web.search` asks DuckDuckGo's HTML results by POST (the way its own form does) before
   Brave and Wikipedia. `ARK_WEB_SEARCH=duckduckgo,brave,wikipedia` picks the order.
 - OpenCode Go lists `deepseek-v4-pro`.
+- `ArkCli::pick_default_model(true)`: a one-shot or terminal run with no `--model` and none
+  saved starts on the first model a connected provider runs, as the window does (ADR 0142).
 - `browser.upload {ref?, files, via?}`: files of the project into a page's file input, or the
   file chooser a button opens, with no dialog of the computer. Paths inside the project, kind
   checked by content, size limits, a private copy that is removed after, SHA-256 in the result.

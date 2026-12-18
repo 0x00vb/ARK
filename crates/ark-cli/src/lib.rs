@@ -135,6 +135,7 @@ pub struct ArkCli {
     welcome: Option<app::WelcomeFn>,
     event_hook: Option<EventHook>,
     history_file: Option<PathBuf>,
+    pick_default_model: bool,
 }
 
 impl ArkCli {
@@ -147,6 +148,7 @@ impl ArkCli {
             welcome: None,
             event_hook: None,
             history_file: None,
+            pick_default_model: false,
         }
     }
     /// The executable name used in hints (`<bin> --resume`). Defaults to the running binary.
@@ -177,6 +179,12 @@ impl ArkCli {
         f: impl Fn(&HarnessEvent, &Theme) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
         self.event_hook = Some(Arc::new(f));
+        self
+    }
+    /// With no model named and none saved, start on the first one a connected provider can run
+    /// (ADR 0142), as `ArkUi::pick_default_model` does for the window. Default: off.
+    pub fn pick_default_model(mut self, on: bool) -> Self {
+        self.pick_default_model = on;
         self
     }
     /// Where input history is kept (default: `<store>/.history`).
@@ -255,6 +263,9 @@ impl ArkCli {
                 };
                 ark_interact::logging::init(target);
                 ix.set_detail(args.verbose);
+                if self.pick_default_model && args.model.is_none() {
+                    ix.settle_default_model(&ark_sdk::prelude::ark_model::catalog().await)?;
+                }
                 ix.set_keys(
                     KEYS.iter()
                         .map(|(k, v)| (k.to_string(), v.to_string()))

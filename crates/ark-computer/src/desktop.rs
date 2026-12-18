@@ -912,6 +912,9 @@ impl Screen for Desktop {
     fn access(&self) -> Access {
         crate::macos::access()
     }
+    fn screen_recording(&self) -> Access {
+        crate::macos::screen_recording()
+    }
     fn request_access(&self) {
         crate::macos::request_access()
     }

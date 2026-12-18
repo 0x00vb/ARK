@@ -30,6 +30,7 @@ extern "C" {
     fn CGEventGetLocation(event: CFTypeRef) -> PointerAt;
     fn CGWarpMouseCursorPosition(at: PointerAt) -> i32;
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CFTypeRef;
+    fn CGPreflightScreenCaptureAccess() -> bool;
 }
 const ON_SCREEN: u32 = (1 << 0) | (1 << 4);
 
@@ -154,6 +155,18 @@ pub(crate) fn access() -> Access {
         Access::Allowed
     } else {
         Access::NotYet("Allow ARK in System Settings › Privacy & Security › Accessibility.".into())
+    }
+}
+
+/// Whether ARK may capture windows. It never shows the system's prompt.
+pub(crate) fn screen_recording() -> Access {
+    // SAFETY: no arguments; it only reads the permission.
+    if unsafe { CGPreflightScreenCaptureAccess() } {
+        Access::Allowed
+    } else {
+        Access::NotYet(
+            "Allow ARK in System Settings › Privacy & Security › Screen Recording.".into(),
+        )
     }
 }
 

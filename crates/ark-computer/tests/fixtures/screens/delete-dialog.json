@@ -1,0 +1,9 @@
+{
+  "app": "WhatsApp",
+  "window": "WhatsApp",
+  "text": "Delete this chat?",
+  "elements": [
+    { "ref": 1, "role": "button", "name": "Cancel" },
+    { "ref": 2, "role": "button", "name": "Delete chat", "focused": true }
+  ]
+}

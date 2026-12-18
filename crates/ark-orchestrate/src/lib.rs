@@ -61,9 +61,9 @@ pub use orchestrator::{
     agent_chat_scope, agent_threads, agent_threads_with, automation_attention_runs,
     automation_projects_with_work, automation_question, known, latest_thread_preview, person_tasks,
     said, stored_automation_run, AgentThread, GeneralWorkResult, GeneralWorkStart,
-    GeneralWorkState, Known, NamedProfile, Orchestrator, OrchestratorBuilder, Said, WorkEntry,
-    WorkFailure, WorkPage, WorkReceipt, WorkRunRef, WorkTarget, WorkTemplate, EMPTY_ANSWER,
-    INTERRUPTED, RESTARTED, UNATTENDED_TOKENS_PER_DAY, WAITING_PERSON,
+    GeneralWorkState, GrantWindow, Known, NamedProfile, Orchestrator, OrchestratorBuilder, Said,
+    UnattendedComputerGrant, WorkEntry, WorkFailure, WorkPage, WorkReceipt, WorkRunRef, WorkTarget,
+    WorkTemplate, EMPTY_ANSWER, INTERRUPTED, RESTARTED, UNATTENDED_TOKENS_PER_DAY, WAITING_PERSON,
 };
 pub use participants::chat_participants;
 pub use record::{

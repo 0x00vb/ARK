@@ -38,6 +38,23 @@
 - `Harness::ending_loops`: the same call or error three times within ten steps ends the run
   (`HarnessEvent::Looping`). On for unattended runs.
 - `ActionDescriptor::waits()`: a step whose calls all wait is not idle for the stall guard.
+- An agent can use the Computer in scheduled and automation runs without asking, under a
+  grant the person gives it: apps, actions, sends per run and per day, an optional window and
+  an expiry of at most 90 days. Only the person's window makes, reads or revokes it
+  (`computer_unattended_get`, `computer_unattended_set`, `computer_unattended_revoke`); no tool
+  can. Without a grant, or outside it, the Computer asks as before. ADR 0157, amends 0128.
+- The Details pane of an agent has a "Use apps on its own" row: off by default, the apps, sends
+  a day and 7, 30 or 90 days to turn it on, "Until <date>" and a Revoke once it is on.
+- Before such a run, Accessibility is checked and never prompted; Screen Recording missing
+  refuses `see` and `point` for the run. After each `computer.look`, a QR, sign-in,
+  verification code or captcha (English and Spanish, `signals.json`) stops the run with the
+  reason, and a destructive button's action is refused. A send over the daily cap is refused.
+- `ark-runtime`: `StandingGrant` and `Standing`, and `Harness::standing`, a hook consulted only
+  for actions marked `once_a_turn`. `ark-core`: `Invocation.granted_by` (optional) names the
+  grant that allowed a call. `ark-computer`: `Screen::screen_recording`,
+  `ComputerService::permissions`. `ark-orchestrate`: `UnattendedComputerGrant`,
+  `GrantWindow`, `Orchestrator::computer_unattended`, `set_computer_unattended`,
+  `revoke_computer_unattended`.
 
 ### Fixed
 

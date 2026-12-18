@@ -41,6 +41,7 @@ mod desktop;
 pub mod fake;
 #[cfg(target_os = "macos")]
 mod macos;
+pub mod signals;
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
 pub use desktop::tree;
@@ -400,6 +401,15 @@ pub enum Access {
     NotYet(String),
 }
 
+/// The system permissions the Computer uses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Permissions {
+    /// Reading and acting on windows. Without it nothing works.
+    pub accessibility: Access,
+    /// Pictures of windows (`computer.see`, `computer.point`). Without it only they are refused.
+    pub screen_recording: Access,
+}
+
 /// One operation's revocable authority. A native dispatch already in flight cannot be recalled.
 #[derive(Clone)]
 pub struct OperationPermit {
@@ -444,6 +454,10 @@ pub trait Screen: Send + Sync {
         None
     }
     fn access(&self) -> Access;
+    /// Whether ARK may capture windows (`computer.see`). It never shows the system's prompt.
+    fn screen_recording(&self) -> Access {
+        Access::NotYet("Screen Recording is not supported on this computer.".into())
+    }
     /// Ask the system to show the person its permission prompt.
     fn request_access(&self);
     fn apps(&self) -> std::result::Result<Vec<App>, String>;
@@ -787,6 +801,15 @@ impl ComputerService {
     /// Whether ARK may use apps here.
     pub fn access(&self) -> Access {
         self.screen.access()
+    }
+
+    /// What the system lets ARK do, read without showing a prompt: a run nobody watches checks
+    /// this before it starts (ADR 0157).
+    pub fn permissions(&self) -> Permissions {
+        Permissions {
+            accessibility: self.screen.access(),
+            screen_recording: self.screen.screen_recording(),
+        }
     }
 
     /// A message draft or uncertain submission that still blocks Computer mutations.

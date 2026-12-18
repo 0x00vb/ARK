@@ -1048,7 +1048,11 @@ impl CliModel {
                 if self.model != "default" {
                     c.args(["-m", &self.model]);
                 }
-                let config = if v1 { OPENCODE_V1_CONFIG } else { OPENCODE_CONFIG };
+                let config = if v1 {
+                    OPENCODE_V1_CONFIG
+                } else {
+                    OPENCODE_CONFIG
+                };
                 c.env("OPENCODE_CONFIG_CONTENT", config).env("PWD", &dir);
                 for name in OPENCODE_ENV_OFF {
                     c.env(name, "1");
@@ -2083,7 +2087,10 @@ const OPENCODE_V1_CONFIG: &str = r#"{"agent":{"ark":{"mode":"primary","prompt":"
 
 /// The major version each OpenCode binary reported, by path and modification time, so
 /// `--version` runs once per installed binary and again after an upgrade.
-static OPENCODE_MAJOR: LazyLock<Mutex<HashMap<(PathBuf, Option<std::time::SystemTime>), u32>>> =
+/// An OpenCode binary as installed: its path and modification time.
+type OpencodeBinary = (PathBuf, Option<std::time::SystemTime>);
+
+static OPENCODE_MAJOR: LazyLock<Mutex<HashMap<OpencodeBinary, u32>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Whether `bin` is OpenCode 1.x, which has no `--standalone` and reads the 1.x configuration.
@@ -2148,7 +2155,13 @@ fn opencode_v1_signed_in(text: &str) -> Option<Vec<String>> {
         text.lines()
             .filter_map(|l| l.split_once('●'))
             .filter_map(|(_, rest)| {
-                let name = rest.split('\u{1b}').next()?.trim().split("  ").next()?.trim();
+                let name = rest
+                    .split('\u{1b}')
+                    .next()?
+                    .trim()
+                    .split("  ")
+                    .next()?
+                    .trim();
                 let name = OPENCODE_V1_KINDS
                     .iter()
                     .find_map(|kind| name.strip_suffix(kind))
@@ -4250,7 +4263,11 @@ cat "$d/out"
         let reply = r#"{"action":"reply","text":"OK","tool_calls":[]}"#;
         let bin = fake_opencode("v1", &opencode_events(reply));
         std::fs::write(bin.with_file_name("version"), "1.19.5\n").unwrap();
-        std::fs::write(bin.with_file_name("models"), "opencode-go/deepseek-v4-pro\n").unwrap();
+        std::fs::write(
+            bin.with_file_name("models"),
+            "opencode-go/deepseek-v4-pro\n",
+        )
+        .unwrap();
         let m = CliModel::new(Cli::Opencode, "opencode-go/deepseek-v4-pro").with_program(&bin);
         let c = m
             .complete("", &[Message::user("hi")], &tools())

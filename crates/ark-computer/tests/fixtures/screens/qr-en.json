@@ -1,0 +1,10 @@
+{
+  "app": "WhatsApp",
+  "window": "WhatsApp",
+  "text": "Use WhatsApp on your computer",
+  "elements": [
+    { "ref": 1, "role": "static text", "name": "Use WhatsApp on your computer" },
+    { "ref": 2, "role": "static text", "name": "Open WhatsApp on your phone, then scan the QR code" },
+    { "ref": 3, "role": "button", "name": "Link with phone number" }
+  ]
+}

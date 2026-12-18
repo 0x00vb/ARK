@@ -5813,6 +5813,59 @@ impl Host {
                 }
                 Ok(json!({}))
             }
+            // The grant that lets one agent use apps in runs nobody watches (ADR 0157). Only
+            // the person's window makes, changes or ends it; no tool reaches these calls, and
+            // the hub and members never do.
+            "computer_unattended_get"
+            | "computer_unattended_set"
+            | "computer_unattended_revoke" => {
+                let project = s("project");
+                let agent = s("agent");
+                let top = self
+                    .engine
+                    .store
+                    .get_project(&ProjectId(project.clone()))?
+                    .filter(|p| p.parent.is_none())
+                    .ok_or_else(|| anyhow::anyhow!("there is no project `{project}` here"))?;
+                let o = self.siblings.project_orchestrator(&top.id)?;
+                match method {
+                    "computer_unattended_get" => {
+                        let (apps, apps_error) = match &self.computer {
+                            None => (Vec::new(), None),
+                            Some(computer) => {
+                                let screen = computer.screen();
+                                match tokio::task::spawn_blocking(move || screen.apps()).await? {
+                                    Ok(apps) => (apps.into_iter().map(|a| a.name).collect(), None),
+                                    Err(error) => (Vec::new(), Some(error)),
+                                }
+                            }
+                        };
+                        Ok(json!({
+                            "grant": o.computer_unattended(&agent)?,
+                            "apps": apps,
+                            "apps_error": apps_error,
+                            "computer": self.computer.is_some(),
+                        }))
+                    }
+                    "computer_unattended_set" => {
+                        let days = params["days"].as_u64().unwrap_or(0);
+                        anyhow::ensure!((1..=90).contains(&days), "a grant lasts 1 to 90 days");
+                        let mut grant = json!({
+                            "agent": agent,
+                            "apps": params["apps"],
+                            "expires_ms": crate::notify::now_ms() + days * 86_400_000,
+                        });
+                        for key in ["actions", "sends_per_run", "sends_per_day", "window"] {
+                            if !params[key].is_null() {
+                                grant[key] = params[key].clone();
+                            }
+                        }
+                        let saved = o.set_computer_unattended(serde_json::from_value(grant)?)?;
+                        Ok(json!({ "grant": saved }))
+                    }
+                    _ => Ok(json!({ "revoked": o.revoke_computer_unattended(&agent)? })),
+                }
+            }
             // The schedules of one of this computer's top folders, from the window's Schedules
             // view, whichever chat is shown (ADR 0151). The hub and members never reach it.
             "folder_schedule" => {

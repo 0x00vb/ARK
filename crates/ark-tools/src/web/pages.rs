@@ -358,7 +358,10 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
             let mut seen = Vec::new();
-            for page in [DDG, "<div class=\"anomaly-modal\">bots use DuckDuckGo too</div>"] {
+            for page in [
+                DDG,
+                "<div class=\"anomaly-modal\">bots use DuckDuckGo too</div>",
+            ] {
                 let (mut sock, _) = listener.accept().await.unwrap();
                 let mut buf = vec![0u8; 8192];
                 let mut got = String::new();

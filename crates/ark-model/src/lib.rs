@@ -604,7 +604,9 @@ fn build_box(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
         };
         match build_one(&p, m) {
             Ok(link) => links.push(link),
-            Err(e) => tracing::warn!(model = %spec, error = %e, "a model of the chain was left out"),
+            Err(e) => {
+                tracing::warn!(model = %spec, error = %e, "a model of the chain was left out")
+            }
         }
     }
     match links.len() {

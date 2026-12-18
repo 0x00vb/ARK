@@ -201,4 +201,5 @@ Local integration decisions:
 - [0154-unattended-runs-are-bounded-by-time-cost-and-progress](0154-unattended-runs-are-bounded-by-time-cost-and-progress.md)
 - [0155-accounts-are-driven-by-browser-and-computer-one-actor-each](0155-accounts-are-driven-by-browser-and-computer-one-actor-each.md)
 - [0156-the-browser-uploads-files-from-the-project](0156-the-browser-uploads-files-from-the-project.md)
+- [0157-the-computer-runs-unattended-under-a-bounded-grant](0157-the-computer-runs-unattended-under-a-bounded-grant.md)
 - [0158-a-model-falls-back-to-the-next-one-in-its-chain](0158-a-model-falls-back-to-the-next-one-in-its-chain.md)

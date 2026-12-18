@@ -10,8 +10,7 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 
 use crate::{
-    Completion, GeneratedImage, Message, Provider, ProviderError, Result, TextSink, ToolDef,
-    WebHit,
+    Completion, GeneratedImage, Message, Provider, ProviderError, Result, TextSink, ToolDef, WebHit,
 };
 
 /// How long a model whose call failed is skipped before it is asked again.
@@ -49,8 +48,8 @@ impl Fallback {
     fn order(&self) -> Vec<usize> {
         let now = Instant::now();
         let resting_until = self.resting_until.lock().unwrap();
-        let (ready, resting): (Vec<usize>, Vec<usize>) = (0..self.links.len())
-            .partition(|i| resting_until[*i].is_none_or(|t| t <= now));
+        let (ready, resting): (Vec<usize>, Vec<usize>) =
+            (0..self.links.len()).partition(|i| resting_until[*i].is_none_or(|t| t <= now));
         ready.into_iter().chain(resting).collect()
     }
 
@@ -127,7 +126,10 @@ fn moves_on(e: &ProviderError) -> bool {
 pub fn split(spec: &str) -> (String, Vec<String>) {
     let mut parts = spec.split(SEPARATOR).map(str::trim);
     let first = parts.next().unwrap_or("").to_string();
-    let mut rest: Vec<String> = parts.filter(|p| !p.is_empty()).map(str::to_string).collect();
+    let mut rest: Vec<String> = parts
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect();
     if let Ok(env) = std::env::var(ENV) {
         for s in env.split([',', SEPARATOR]).map(str::trim) {
             if !s.is_empty() && s != first && !rest.iter().any(|r| r == s) {
@@ -291,11 +293,17 @@ mod tests {
             Arc::new(Failing("opencode-go:deepseek-v4-pro", no_reply)),
             backup.clone(),
         ]);
-        let c = chain.complete("", &[Message::user("hi")], &[]).await.unwrap();
+        let c = chain
+            .complete("", &[Message::user("hi")], &[])
+            .await
+            .unwrap();
         assert_eq!(c.content, "from claude:sonnet");
         assert_eq!(chain.describe(), "claude:sonnet");
         assert_eq!(chain.order(), vec![1, 0]);
-        chain.complete("", &[Message::user("again")], &[]).await.unwrap();
+        chain
+            .complete("", &[Message::user("again")], &[])
+            .await
+            .unwrap();
         assert_eq!(backup.1.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
@@ -304,7 +312,10 @@ mod tests {
         let first = Arc::new(Answering("a", Default::default()));
         let second = Arc::new(Answering("b", Default::default()));
         let chain = Fallback::new(vec![first.clone(), second.clone()]);
-        chain.complete("", &[Message::user("hi")], &[]).await.unwrap();
+        chain
+            .complete("", &[Message::user("hi")], &[])
+            .await
+            .unwrap();
         assert_eq!(first.1.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(second.1.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
@@ -340,7 +351,12 @@ mod tests {
             fn for_conversation(&self, _c: &str) -> Result<Option<Arc<dyn Provider>>> {
                 Ok(Some(Arc::new(Bound(self.0, self.1))))
             }
-            async fn complete(&self, _s: &str, _m: &[Message], _t: &[ToolDef]) -> Result<Completion> {
+            async fn complete(
+                &self,
+                _s: &str,
+                _m: &[Message],
+                _t: &[ToolDef],
+            ) -> Result<Completion> {
                 if self.1 {
                     Ok(Completion::default())
                 } else {
@@ -348,7 +364,10 @@ mod tests {
                 }
             }
         }
-        let chain = Fallback::new(vec![Arc::new(Bound("a", false)), Arc::new(Bound("b", true))]);
+        let chain = Fallback::new(vec![
+            Arc::new(Bound("a", false)),
+            Arc::new(Bound("b", true)),
+        ]);
         let one = chain.for_conversation("one").unwrap().unwrap();
         let two = chain.for_conversation("two").unwrap().unwrap();
         one.complete("", &[], &[]).await.unwrap();
@@ -366,7 +385,10 @@ mod tests {
         chain.failed(0);
         chain.failed(1);
         assert_eq!(chain.order(), vec![0, 1]);
-        assert_eq!(chain.complete("", &[], &[]).await.unwrap().content, "from b");
+        assert_eq!(
+            chain.complete("", &[], &[]).await.unwrap().content,
+            "from b"
+        );
         let chain = Fallback::new(vec![
             Arc::new(Failing("a", || ProviderError::Status {
                 provider: "a".into(),
@@ -377,7 +399,11 @@ mod tests {
             Arc::new(Answering("b", Default::default())),
         ]);
         assert!(chain.complete("", &[], &[]).await.is_err());
-        assert_eq!(chain.order(), vec![0, 1], "a bad request does not rest the model");
+        assert_eq!(
+            chain.order(),
+            vec![0, 1],
+            "a bad request does not rest the model"
+        );
     }
 
     #[test]

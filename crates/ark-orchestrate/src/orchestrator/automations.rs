@@ -879,9 +879,17 @@ impl Inner {
                     "a person-only action cannot be granted to an automation".into(),
                 ));
             }
+            let granted = descriptor.once_a_turn
+                && !descriptor.ask_each_time
+                && allowed.action.starts_with("computer.")
+                && frozen
+                    .keys()
+                    .any(|agent| self.has_live_computer_grant(agent));
             if allowed.unattended
                 && descriptor.risk == ark_core::RiskTier::Mutate
-                && (!descriptor.auto_eligible || descriptor.ask_each_time || descriptor.once_a_turn)
+                && ((!descriptor.auto_eligible && !granted)
+                    || descriptor.ask_each_time
+                    || (descriptor.once_a_turn && !granted))
             {
                 return Err(OrchError::NotAllowed(format!(
                     "{} requires a live approval",

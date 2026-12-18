@@ -24,6 +24,7 @@ struct Inner {
     apps: Vec<(String, Vec<Ctl>)>,
     front: Option<String>,
     allowed: bool,
+    no_screen_recording: bool,
     asked: bool,
     apps_error: bool,
     apps_started: Option<Arc<Barrier>>,
@@ -91,6 +92,11 @@ impl FakeScreen {
                 values: Vec::new(),
                 known: false,
             });
+    }
+    /// The system has not allowed pictures of windows.
+    pub fn without_screen_recording(self) -> Self {
+        self.inner.lock().unwrap().no_screen_recording = true;
+        self
     }
     /// Refuse a native press without promising whether the app received it.
     pub fn presses_fail(self) -> Self {
@@ -309,6 +315,13 @@ impl Screen for FakeScreen {
             Access::Allowed
         } else {
             Access::NotYet("Allow it in the test's settings.".into())
+        }
+    }
+    fn screen_recording(&self) -> Access {
+        if self.inner.lock().unwrap().no_screen_recording {
+            Access::NotYet("Allow it in the test's settings.".into())
+        } else {
+            Access::Allowed
         }
     }
     fn request_access(&self) {

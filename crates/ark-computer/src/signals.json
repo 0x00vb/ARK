@@ -1,0 +1,70 @@
+{
+  "stop": {
+    "qr": [
+      "scan the qr",
+      "scan this qr",
+      "scan qr",
+      "scan the code",
+      "qr code to log in",
+      "link with phone",
+      "link a device",
+      "escanea el codigo",
+      "escanear el codigo",
+      "escanea este codigo",
+      "vincular con el telefono",
+      "vincular un dispositivo"
+    ],
+    "login": [
+      "log in to continue",
+      "sign in to continue",
+      "you have been logged out",
+      "you've been logged out",
+      "you were logged out",
+      "session expired",
+      "log in to your account",
+      "inicia sesion para continuar",
+      "iniciar sesion para continuar",
+      "tu sesion ha expirado",
+      "tu sesion expiro",
+      "se cerro tu sesion"
+    ],
+    "two_factor": [
+      "verification code",
+      "two-factor",
+      "two factor",
+      "2-step verification",
+      "confirm it's you",
+      "confirm its you",
+      "enter the code",
+      "codigo de verificacion",
+      "verificacion en dos pasos",
+      "confirma que eres tu",
+      "confirma que sos vos",
+      "ingresa el codigo",
+      "introduce el codigo"
+    ],
+    "captcha": [
+      "captcha",
+      "i'm not a robot",
+      "i am not a robot",
+      "verify you are human",
+      "verify you're human",
+      "no soy un robot",
+      "verifica que eres humano",
+      "verifica que sos humano"
+    ]
+  },
+  "destructive": [
+    "delete",
+    "eliminar",
+    "remove",
+    "log out",
+    "logout",
+    "sign out",
+    "cerrar sesion",
+    "vaciar chat",
+    "borrar",
+    "clear chat",
+    "empty trash"
+  ]
+}

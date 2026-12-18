@@ -4,6 +4,10 @@ Status: Accepted. Date: 2026-11-19. Amends 0018 (every action asked), 0042 (the 
 with a ring on the spot), 0045 (the turn-on question's second line) and 0123 (the Computer
 asks in Auto).
 
+Amended by 0157: an agent with a bounded, revocable grant from the person uses the Computer
+in its scheduled and automation runs without asking, inside the grant. Without a grant, or
+outside it, this ADR applies unchanged.
+
 ## Context
 
 ADR 0018 made every Computer action `ask_each_time`: no answer covered a later call, and

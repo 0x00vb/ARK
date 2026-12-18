@@ -142,6 +142,7 @@ fn queued_job_retains_entry_after_original_control_is_dropped() {
         epoch: desktop.epoch(),
         entry: Some(entry.clone()),
         bounds: None,
+        secure: false,
     };
     let retained = control.entry.clone().unwrap();
     let (receive, _) = desktop

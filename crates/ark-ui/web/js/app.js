@@ -1701,8 +1701,11 @@ function onEvent(msg) {
       break;
     case "attention":
       waiting.refresh();
-      // A link came, went, or changed state: the places offered follow.
-      if (msg.linked) places.load();
+      // A link came, went, or changed state: the places offered and the agents listed follow.
+      if (msg.linked) {
+        places.load();
+        refreshAgentsSoon();
+      }
       break;
     case "place_changes":
       places.changed(msg);

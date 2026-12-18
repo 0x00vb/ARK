@@ -320,7 +320,19 @@ test("same name in two folders shows the folder; rows show the latest chat; hidd
   await page.getByRole("option", { name: /Show Garden again/ }).click();
 }, { agents: agentRows(8, { projects: ["a", "b", "c", "d", "e"], asking: ["Writer"], working: ["Scout"] }), hidden: [{ id: "c", name: "Garden" }] }));
 
-test("an agent in another folder opens its latest chat there; latest click wins", () => fixture(async (page, { calls }) => {
+{
+  const rows = agentRows(2, { twin: false });
+  test("a computer that answers after the window opened brings its agents in without a reload", () => fixture(async (page, { emit, control }) => {
+    assert.equal(await page.locator('#agents .agent-btn[aria-label^="Keeper"]').count(), 0);
+    const before = control.agentsCalls;
+    rows.push({ ...rows[0], name: "Keeper", project: "m", project_name: "Copy", place: "macbook", preview: "" });
+    await emit({ kind: "attention", linked: true });
+    await page.locator('#agents .agent-btn[aria-label^="Keeper"]').waitFor({ timeout: 3000 });
+    assert.ok(control.agentsCalls > before, "the agents were asked again");
+  }, { agents: rows }));
+}
+
+test("an agent in another folder opens its latest chat there; latest click wins",() => fixture(async (page, { calls }) => {
   await agent(page, "b", "Writer").click();
   await page.getByText("Chat with Writer conv-2", { exact: true }).waitFor();
   const conversationsCall = calls.find((call) => call.method === "resource" && call.params.operation.kind === "agent_conversations");

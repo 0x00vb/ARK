@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.68.1] - 2026-12-18
+
+### Fixed
+
+- A window that opens before its computers answer lists their agents once a link comes up,
+  without a reload: the page asks for the agents again on each link change (`attention` with
+  `linked`). Found on the owner's Desktop 0.34.0: the sidebar stayed empty until a reload.
+- A computer that answers within two seconds of the last read of computers' agents is read at
+  once; the pause between reads holds only for computers already read.
+- The page refreshes the agents at most 250 ms after the first event of a burst, so events
+  that keep coming no longer hold the refresh back.
+
 ## [0.68.0] - 2026-12-18
 
 ### Changed

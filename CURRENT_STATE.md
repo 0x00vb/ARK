@@ -1,3 +1,14 @@
+# Core 0.68.1 patch: a computer's agents listed without a reload (2026-12-18)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.68.1 (2026-12-18), over v0.68.0 (50d27fc). Worktree `ark-alfred` (branch `relist-on-link`), owner OK 2026-12-18 ("hce lo q falte") |
+| Found | The owner's ARK.app updated to 0.34.0 and the MacBook to 0.34.0: the sidebar stayed empty; after a reload it listed censu-ceo, engineer, engineer-2, de. The page lists agents at start, before the SSH tunnel answers, and never again on a link change |
+| Change | `app.js`: an `attention` event with `linked` (a link came, went or changed state) also asks for the agents again (debounced 250 ms; the host asks computers at most every 2 s). Listing agents emits no `linked` event, so no loop |
+| qa (haiku) | Pass after 1 major: a computer that answers within the 2 s pause after another was read was skipped (fixed: the pause holds only for computers already read); should-fix: a pure debounce starved under a stream of events (fixed: at most 250 ms after the first). Carded: rows of a link that goes down or is removed are not tested here |
+| Tests | Page: "a computer that answers after the window opened brings its agents in without a reload" (timeout without the change), "link events every 100 ms still refresh the agents" (0 refreshes without), "an attention event that is not about a link leaves the agents alone". Rust: `places.rs` `a_computer_that_comes_up_right_after_a_listing_is_read_at_once` |
+| Also | Desktop does not update a computer on start, only on Add: the MacBook got 0.34.0 by hand (the app's program, signed ad hoc as `dev.aiark.desktop.computer`, launchd restart) |
+
 # Core 0.68.0: agents made on a computer this window reaches, in its sidebar (2026-12-18)
 
 | Item | State |

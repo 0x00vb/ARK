@@ -332,6 +332,22 @@ test("same name in two folders shows the folder; rows show the latest chat; hidd
   }, { agents: rows }));
 }
 
+test("link events every 100 ms still refresh the agents while they keep coming", () => fixture(async (page, { emit, control }) => {
+  const before = control.agentsCalls;
+  for (let i = 0; i < 10; i++) {
+    await emit({ kind: "attention", linked: true });
+    await page.waitForTimeout(100);
+  }
+  assert.ok(control.agentsCalls - before >= 2, `asked ${control.agentsCalls - before} times during the burst`);
+}));
+
+test("an attention event that is not about a link leaves the agents alone", () => fixture(async (page, { emit, control }) => {
+  const before = control.agentsCalls;
+  await emit({ kind: "attention" });
+  await page.waitForTimeout(500);
+  assert.equal(control.agentsCalls, before);
+}));
+
 test("an agent in another folder opens its latest chat there; latest click wins",() => fixture(async (page, { calls }) => {
   await agent(page, "b", "Writer").click();
   await page.getByText("Chat with Writer conv-2", { exact: true }).waitFor();

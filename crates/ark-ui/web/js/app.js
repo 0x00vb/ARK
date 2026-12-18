@@ -1722,9 +1722,13 @@ function onEvent(msg) {
 
 // Agents' marks follow their tasks; a burst of events reads them once.
 let agentsTimer = 0;
+// Once within 250 ms of the first event of a burst: a steady stream of events still refreshes.
 function refreshAgentsSoon() {
-  clearTimeout(agentsTimer);
-  agentsTimer = setTimeout(() => sidebar.refresh(), 250);
+  if (agentsTimer) return;
+  agentsTimer = setTimeout(() => {
+    agentsTimer = 0;
+    sidebar.refresh();
+  }, 250);
 }
 
 function ask(msg) {

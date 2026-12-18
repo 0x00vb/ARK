@@ -161,6 +161,24 @@ struct State {
 /// the agent's browser may open (ADR 0046). Called off the async threads.
 pub type LocalPages = Arc<dyn Fn(&Path) -> Vec<u16> + Send + Sync>;
 
+/// Refresh an account lock every `every`; when it cannot be refreshed, mark it lost and stop.
+async fn keep_fresh(
+    locks: Arc<Locks>,
+    lost: Arc<std::sync::Mutex<HashSet<(String, AccountId)>>>,
+    id: AccountId,
+    owner: String,
+    every: Duration,
+) {
+    loop {
+        tokio::time::sleep(every).await;
+        if let Err(error) = locks.beat(&id, &owner) {
+            tracing::warn!(account = %id, %owner, %error, "an account lock was lost");
+            lost.lock().unwrap().insert((owner, id));
+            return;
+        }
+    }
+}
+
 /// The browsers of one ARK process. Cheap to share; browsers start on first use.
 pub struct BrowserService {
     bin: Option<PathBuf>,
@@ -175,6 +193,8 @@ pub struct BrowserService {
     locks: Arc<Locks>,
     lock_wait: Duration,
     attention: tokio::sync::watch::Sender<Option<Attention>>,
+    /// Account locks an owner lost while it held them (taken over or removed).
+    lost: Arc<std::sync::Mutex<HashSet<(String, AccountId)>>>,
     state: tokio::sync::Mutex<State>,
 }
 
@@ -195,6 +215,7 @@ impl BrowserService {
             env,
             lock_wait: LEASE_WAIT,
             attention: tokio::sync::watch::channel(None).0,
+            lost: Arc::default(),
             state: tokio::sync::Mutex::new(State::default()),
             root,
         })
@@ -406,24 +427,26 @@ impl BrowserService {
         if let Some(why) = account.refuses(id, owner, now) {
             return Err(why);
         }
+        let key = (owner.to_string(), id.clone());
+        if self.lost.lock().unwrap().contains(&key) {
+            return Err(format!(
+                "the hold on {id} was lost while this task ran: another run may have used the account. Nothing more is done on it in this task"
+            ));
+        }
         self.locks.take(id, owner, self.lock_wait).await?;
         let mut st = self.state.lock().await;
-        let key = (owner.to_string(), id.clone());
         if st.held.get(&key).is_some_and(|task| !task.is_finished()) {
             return Ok(());
         }
-        let (locks, id, owner) = (self.locks.clone(), id.clone(), owner.to_string());
         st.held.insert(
             key,
-            tokio::spawn(async move {
-                loop {
-                    tokio::time::sleep(accounts::HEARTBEAT).await;
-                    if let Err(error) = locks.beat(&id, &owner) {
-                        tracing::warn!(account = %id, %owner, %error, "an account lock was lost");
-                        return;
-                    }
-                }
-            }),
+            tokio::spawn(keep_fresh(
+                self.locks.clone(),
+                self.lost.clone(),
+                id.clone(),
+                owner.to_string(),
+                accounts::HEARTBEAT,
+            )),
         );
         Ok(())
     }
@@ -439,6 +462,10 @@ impl BrowserService {
         {
             task.abort();
         }
+        self.lost
+            .lock()
+            .unwrap()
+            .remove(&(owner.to_string(), id.clone()));
         self.locks.release(id, owner);
     }
 
@@ -570,6 +597,10 @@ impl BrowserService {
             (st.owners.remove(owner), keys)
         };
         for (_, id) in &held {
+            self.lost
+                .lock()
+                .unwrap()
+                .remove(&(owner.to_string(), id.clone()));
             self.locks.release(id, owner);
         }
         let Some(pages) = pages else { return Ok(()) };
@@ -1993,6 +2024,27 @@ mod tests {
             st.owners.contains_key("p/w"),
             "another owner keeps its pages"
         );
+    }
+
+    #[tokio::test]
+    async fn a_lost_account_lock_fails_the_next_action_on_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = BrowserService::new(dir.path());
+        let id = crate::AccountId::parse("ig:a").unwrap();
+        service.locks.take(&id, "ceo", Duration::ZERO).await.unwrap();
+        let task = tokio::spawn(super::keep_fresh(
+            service.locks.clone(),
+            service.lost.clone(),
+            id.clone(),
+            "ceo".into(),
+            Duration::from_millis(10),
+        ));
+        service.locks.release(&id, "ceo");
+        task.await.unwrap();
+        let error = service.hold("ceo", &id).await.unwrap_err();
+        assert!(error.contains("was lost"), "{error}");
+        service.unhold("ceo", &id).await;
+        service.hold("ceo", &id).await.unwrap();
     }
 
     #[tokio::test]

@@ -4627,17 +4627,18 @@ impl Inner {
                     if let Err(why) = self.computer_preflight(&spec.tools, &grant) {
                         return Attempt::Fatal(why);
                     }
-                    harness =
-                        harness.standing(Arc::new(computer_unattended::ComputerUnattended::new(
-                            self.engine.store.clone(),
-                            self.project.id.as_str(),
-                            owner,
-                            self.computer.clone(),
-                        )));
                 }
                 Ok(None) => {}
                 Err(error) => return Attempt::Fatal(error.to_string()),
             }
+            // Always in place: a grant the person gives while the run goes is read at the next
+            // call and held to the same limits.
+            harness = harness.standing(Arc::new(computer_unattended::ComputerUnattended::new(
+                self.engine.store.clone(),
+                self.project.id.as_str(),
+                owner,
+                self.computer.clone(),
+            )));
         }
         if let Some(run) = &task.run {
             match self

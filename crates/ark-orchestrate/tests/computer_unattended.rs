@@ -16,6 +16,8 @@ use serde_json::{json, Value};
 struct Script {
     replies: Mutex<VecDeque<Completion>>,
     results: Mutex<Vec<String>>,
+    /// Runs once, inside the first model call: the person acts while the run goes.
+    during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 fn calls(plan: Vec<(&str, Value)>) -> Completion {
@@ -50,6 +52,9 @@ impl Provider for Script {
         messages: &[Message],
         _: &[ToolDef],
     ) -> ark_model::Result<Completion> {
+        if let Some(during) = self.during.lock().unwrap().take() {
+            during();
+        }
         if let Some(last) = messages.iter().rev().find(|m| m.tool_name.is_some()) {
             self.results.lock().unwrap().push(last.content.clone());
         }
@@ -99,6 +104,7 @@ fn world(screen: FakeScreen, plan: Vec<Completion>) -> World {
     let script = Arc::new(Script {
         replies: Mutex::new(plan.into()),
         results: Mutex::new(Vec::new()),
+        during: Mutex::new(None),
     });
     let asked = Arc::new(Mutex::new(Vec::new()));
     let (s, a) = (script.clone(), asked.clone());
@@ -218,6 +224,45 @@ async fn a_scheduled_run_with_a_grant_drives_the_screen_unasked() {
         by.iter()
             .all(|g| g.as_deref().is_some_and(|g| g.starts_with("alfred@"))),
         "{by:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_grant_given_while_the_run_goes_holds_the_same_send_cap() {
+    let screen = FakeScreen::new().app("WhatsApp", &[("button", "Chats")]);
+    let send = |text: &str| {
+        calls(vec![(
+            "computer.send",
+            json!({ "app": "WhatsApp", "recipient": "Me", "text": text }),
+        )])
+    };
+    let w = world(
+        screen,
+        vec![send("one"), send("two"), answer("sent one, not two")],
+    );
+    w.agent().await;
+    let o = w.o.clone();
+    *w.script.during.lock().unwrap() = Some(Box::new(move || {
+        let grant: UnattendedComputerGrant = serde_json::from_value(json!({
+            "agent": "alfred",
+            "apps": ["WhatsApp"],
+            "sends_per_run": 1,
+            "expires_ms": now_ms() + 30 * 86_400_000u64,
+        }))
+        .unwrap();
+        o.set_computer_unattended(grant).unwrap();
+    }));
+    let run = w.scheduled_run().await;
+    assert_eq!(run.state, TaskState::Done, "{:?}", run.error);
+    assert!(w.asked().is_empty(), "{:?}", w.asked());
+    let results = w.script.results.lock().unwrap().clone();
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert!(!results[0].contains("refused"), "{results:?}");
+    assert!(
+        results
+            .last()
+            .is_some_and(|r| r.contains("refused") && r.contains("this run")),
+        "{results:?}"
     );
 }
 

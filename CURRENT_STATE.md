@@ -1,13 +1,16 @@
-# Agents made on a computer this window reaches, in its sidebar (2026-12-18, not released)
+# Core 0.68.0: agents made on a computer this window reaches, in its sidebar (2026-12-18)
 
 | Item | State |
 |---|---|
+| Latest tag | v0.68.0 (2026-12-18), over v0.67.0 (9cace79). Worktree `ark-alfred` (branch `ssh-agents`), owner OK 2026-12-18 ("dale release y recpera") |
 | Asked | The owner added the MacBook over SSH and saw none of its agents (de, engineer, engineer-2 live in its copy of a project of this Mac). Card 08547d95 |
 | Change | Branch `ssh-agents` in worktree `ark-alfred`: `adopt_computers` asks every link that answers, once per runtime, never itself; `hub_agents {copies: true}` lists copies with `copy_of`; the asker skips the agents it placed. ADR 0139 amendment |
 | Tests | `places.rs` `an_agent_made_on_the_server_is_listed_here_and_answers_from_there`, `a_computer_under_two_names_or_this_runtime_itself_lists_its_agents_once`; each part fails without its change (4 mutations). places 32 of 33 (the known machine-specific failure), hub 37 of 37, clippy clean |
 | Real daemon | `hub_agents` on the MacBook (0.33.0) lists de, engineer, engineer-2; it leaves copies out until it runs this version |
 | Gates | qa (haiku): 3 majors (local chat overwritten by a remote id, a link to itself, one computer under two names) fixed with tests; should-fix: field validation done |
-| Next | Release ARK 0.68.0 and Desktop 0.34.0 (owner OK needed); the MacBook updates when the app does |
+| Release gate | On the other MacBook (ulimit 10240): fmt, protocol, version, macOS 11, clippy pass; workspace tests `--no-fail-fast` pass but `places` `resources_keep_the_opening_chat_location_after_the_window_moves` (that machine, as since v0.65.0); node 45 of 45; WebKit 278 of 280 (1 skipped; `agent-sidebar` "each agent ... opens its own Terminal": a ResizeObserver page error, 2 of 3 alone, as in v0.66.0; no page change here); page suite 66 of 69 (the 2 known plus `processes`, no Chrome there); notification 3 of 3; release build; simulated bench no delta. Logs `../board/evidence/ssh-agents-20261218/ark-0.68.0-ci-*.log` |
+| Live | `agent_restore` brought back censu-ceo on the MacBook (claude:opus), owner OK |
+| Next | Desktop 0.34.0 pins this tag; the MacBook updates when the app does |
 
 # Core 0.67.0: fixes from the lead-agent tests (2026-12-18)
 

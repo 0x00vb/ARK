@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.68.0] - 2026-12-18
+
 ### Changed
 
 - A window lists the agents made on a computer it reaches (over SSH or by address), not only
@@ -10,6 +12,12 @@
   list the computer's copies of the asker's projects with `copy_of`; the asker leaves out the
   agents it moved there, so those are listed once. The computer needs this version too. ADR
   0139 amendment.
+
+### Breaking
+
+- `ark_interact::held::copies_of` returns a map from each copy here to the project it copies
+  on the origin (`HashMap<String, String>`), not a set. Use `.keys()` or `contains_key` where
+  a set was used.
 
 ## [0.67.0] - 2026-12-18
 

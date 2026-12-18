@@ -289,6 +289,15 @@ async fn steps_that_only_wait_are_not_idle() {
 }
 
 #[tokio::test]
+async fn waiting_without_end_is_a_stall_after_six_steps() {
+    let r = run(waiting("svc.wait", 40)).await;
+    assert_eq!(r.stops, 1, "endless waiting is stopped");
+    assert_eq!(r.nudges, 1);
+    assert!(r.steps <= 12, "ran {} steps", r.steps);
+    assert!(r.steps > 6, "the first waits are free: {} steps", r.steps);
+}
+
+#[tokio::test]
 async fn the_same_steps_that_do_not_wait_are_a_stall() {
     let r = run(waiting("svc.nap", 8)).await;
     assert_eq!(r.stops, 1);

@@ -805,7 +805,10 @@ impl Harness {
         // force a final answer instead of burning the whole budget.
         const STALL_STEER: u32 = 3;
         const STALL_MAX: u32 = 5;
+        // A run may wait this many steps in a row before waiting counts as no progress.
+        const WAIT_STEPS_FREE: u32 = 6;
         let mut stall: u32 = 0;
+        let mut waiting_steps: u32 = 0;
         let mut looping = crate::loop_watch::LoopWatch::default();
         // Identical calls that failed again this turn: cards, but not progress.
         let mut repeated_failures: u32 = 0;
@@ -1630,13 +1633,14 @@ impl Harness {
                     !catalog::is_meta_tool(&c.name)
                         && engine.registry.descriptor(&c.name).is_some_and(|d| d.waits)
                 });
+            waiting_steps = if only_waits { waiting_steps + 1 } else { 0 };
             let late = steer::drain(&self.steer);
             if !late.is_empty() {
                 self.deliver_steering(late, &mut round, &mut steered, &mut on_event);
                 stall = 0;
             } else if progress_after > progress_before {
                 stall = 0;
-            } else if !only_waits {
+            } else if !only_waits || waiting_steps > WAIT_STEPS_FREE {
                 stall += 1;
                 if stall == STALL_STEER {
                     tracing::info!(idle_steps = stall, "no progress; nudging the model");

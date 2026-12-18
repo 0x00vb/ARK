@@ -47,6 +47,7 @@ pub mod web;
 pub mod worker;
 
 mod blobs;
+mod loop_watch;
 
 pub use acquire::{AcquisitionProvider, AcquisitionResult, Sources};
 pub use agent::{Agent, AgentEvent, AgentOutcome};

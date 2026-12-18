@@ -1,6 +1,6 @@
 # 0125. A chat turn is nudged on a note and has 40 steps
 
-Status: Accepted. Date: 2026-11-16. Amends 0122 (the note rule was for brief tasks only). Found in the owner's traces of a CEO agent in Auto (workspace `board/evidence/chat-keep-going-20261116/PLAN.md`). Amended by 0127 (nudges after each step, a first-reply note).
+Status: Accepted. Date: 2026-11-16. Amends 0122 (the note rule was for brief tasks only). Found in the owner's traces of a CEO agent in Auto (workspace `board/evidence/chat-keep-going-20261116/PLAN.md`). Amended by 0127 (nudges after each step, a first-reply note) and by 0154 (the Steps row for unattended runs).
 
 ## Context
 
@@ -15,13 +15,13 @@ Status: Accepted. Date: 2026-11-16. Amends 0122 (the note rule was for brief tas
 |---|---|
 | Note rule | Every turn, the person's own and group chat turns included: after narrated calls, a final reply of one line of at most 240 characters is sent back once with its own text (`NOTE_NUDGE`: finished, give the result; if not, continue). `ANNOUNCED_NOTE` stays for `announces_work`. One nudge of either kind per turn |
 | Not a note | A reply ending in `?`; any turn where a call was refused or denied; any turn that called an action with `ActionDescriptor::ends_with_short_reply` (set on `role.set`, `groups.set`, `work.later`, `agents.schedule`, `agents.unschedule`, `mode.set`, whose text tells the model to close with one short line) |
-| Steps | `DEFAULT_STEPS` 40 (harness and `Ark`). Attended work (chat turns, delegated, started and `work.later` work) uses it. Scheduled runs and automation steps use `min(configured, UNATTENDED_STEPS = 16)`. `Budget::max_steps` of a brief or spec still wins. The stall guard is unchanged (3 idle steps nudge, 5 stop) |
+| Steps | `DEFAULT_STEPS` 40 (harness and `Ark`). Attended work (chat turns, delegated, started and `work.later` work) uses it. Scheduled runs and automation steps use `min(configured, UNATTENDED_STEPS = 16)`. `Budget::max_steps` of a brief or spec still wins. The stall guard is unchanged (3 idle steps nudge, 5 stop). **Amended by [0154](0154-unattended-runs-are-bounded-by-time-cost-and-progress.md): `UNATTENDED_STEPS` is 200, a ceiling beside limits on time, tokens and model calls** |
 | Forced answer | `DEFAULT_FORCE_ANSWER` asks for what was done and what is left, forbids asking whether to continue and offering options, and allows naming one decision only the person can make that blocks the rest. `ran_out` stays true, so the next turn continues |
 | `Harness::brief_task` | Kept as a `#[deprecated]` no-op |
 
 ## Cost
 
-Worst case per attended turn: 40 steps x `MAX_BUDGET` 48,000 prompt tokens = 1.92M input tokens (was 16 x 48,000 = 768,000). Unattended work stays at 768,000. A turn that makes no new progress still stops after 5 idle steps. A real one-line result after narrated calls costs one extra model call, once per turn.
+Worst case per attended turn: 40 steps x `MAX_BUDGET` 48,000 prompt tokens = 1.92M input tokens (was 16 x 48,000 = 768,000). Unattended work stays at 768,000 (0154 raises it to the 4,000,000 token limit). A turn that makes no new progress still stops after 5 idle steps. A real one-line result after narrated calls costs one extra model call, once per turn.
 
 ## Not proven
 

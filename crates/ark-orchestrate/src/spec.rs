@@ -255,6 +255,11 @@ impl AgentSpec {
     }
 }
 
+/// Tokens, model calls and minutes an unattended run has by default.
+pub const UNATTENDED_TOKENS: u64 = 4_000_000;
+pub const UNATTENDED_MODEL_CALLS: u32 = 250;
+pub const UNATTENDED_MINUTES: u64 = 90;
+
 /// Limits on one task. Unset limits are not enforced.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Budget {
@@ -294,6 +299,30 @@ impl Budget {
     }
     pub fn delegations(mut self, n: u32) -> Self {
         self.max_delegations = Some(n);
+        self
+    }
+    /// What a scheduled or automation run has where its task and agent set nothing (ADR 0154).
+    /// The step limit is a ceiling; time, tokens and model calls are what bound the run.
+    pub fn unattended() -> Budget {
+        Budget {
+            max_steps: Some(ark_runtime::UNATTENDED_STEPS),
+            max_tokens: Some(UNATTENDED_TOKENS),
+            max_model_calls: Some(UNATTENDED_MODEL_CALLS),
+            timeout_secs: Some(UNATTENDED_MINUTES * 60),
+            max_delegations: None,
+        }
+    }
+
+    /// The budget of an unattended run: the task's, else the agent's, else
+    /// [`unattended`](Self::unattended).
+    pub fn resolve(task: &Budget, agent: &Budget) -> Budget {
+        task.or(agent).or(&Budget::unattended())
+    }
+
+    /// `self` with tokens and time cut to the most an unattended run may have.
+    pub fn clamped(mut self) -> Budget {
+        self.max_tokens = self.max_tokens.map(|n| n.min(UNATTENDED_TOKENS));
+        self.timeout_secs = self.timeout_secs.map(|n| n.min(UNATTENDED_MINUTES * 60));
         self
     }
     /// `self` where set, else `fallback`.
@@ -373,6 +402,10 @@ pub struct TaskSpec {
     /// from the person's own message (ADR 0121): every other path refuses them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
+    /// The earlier run of a schedule this one continues (ADR 0154): the changes that run made
+    /// are not made again. Set by the schedule, never by a client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_run: Option<Box<str>>,
 }
 
 impl TaskSpec {
@@ -474,5 +507,37 @@ mod tests {
         let b = task.or(&agent);
         assert_eq!(b.max_tokens, Some(100));
         assert_eq!(b.max_steps, Some(3));
+    }
+
+    #[test]
+    fn an_unattended_budget_fills_only_what_task_and_agent_leave_unset() {
+        let task = Budget::default().tokens(1_000);
+        let agent = Budget::default().tokens(5).steps(30).timeout_secs(60);
+        let b = Budget::resolve(&task, &agent);
+        assert_eq!(b.max_tokens, Some(1_000), "the task wins");
+        assert_eq!(b.max_steps, Some(30), "then the agent");
+        assert_eq!(b.timeout_secs, Some(60));
+        assert_eq!(
+            b.max_model_calls,
+            Some(UNATTENDED_MODEL_CALLS),
+            "then the defaults"
+        );
+        let all = Budget::resolve(&Budget::default(), &Budget::default());
+        assert_eq!(all, Budget::unattended());
+        assert_eq!(all.max_steps, Some(200));
+        assert_eq!(all.max_tokens, Some(4_000_000));
+        assert_eq!(all.timeout_secs, Some(90 * 60));
+    }
+
+    #[test]
+    fn a_requested_budget_is_cut_to_the_unattended_ceilings() {
+        let cut = Budget::default()
+            .tokens(9_000_000)
+            .timeout_secs(10 * 3600)
+            .clamped();
+        assert_eq!(cut.max_tokens, Some(UNATTENDED_TOKENS));
+        assert_eq!(cut.timeout_secs, Some(UNATTENDED_MINUTES * 60));
+        let small = Budget::default().tokens(10).timeout_secs(60).clamped();
+        assert_eq!((small.max_tokens, small.timeout_secs), (Some(10), Some(60)));
     }
 }

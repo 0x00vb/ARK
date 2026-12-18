@@ -1755,6 +1755,7 @@ impl Adapter for Browser {
                 })),
             ActionDescriptor::new(WAIT, "wait before the next action on an account: its next gap, or `seconds` (1 to 900). The runtime also waits by itself before a change", RiskTier::Observe)
                 .volatile()
+                .waits()
                 .with_input_schema(json!({
                     "type": "object",
                     "properties": {

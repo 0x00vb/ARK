@@ -20,6 +20,8 @@ impl Adapter for Svc {
         vec![
             ActionDescriptor::new("svc.read", "read a key", RiskTier::Read),
             ActionDescriptor::new("svc.down", "always fails", RiskTier::Read),
+            ActionDescriptor::new("svc.wait", "wait a moment", RiskTier::Read).waits(),
+            ActionDescriptor::new("svc.nap", "wait a moment too", RiskTier::Read),
         ]
     }
     async fn run(
@@ -65,6 +67,7 @@ fn looping(
 }
 
 struct Run {
+    looping: Vec<String>,
     steps: usize,
     answered: bool,
     ran_out: bool,
@@ -73,35 +76,44 @@ struct Run {
 }
 
 async fn run(model: Arc<MockProvider>) -> Run {
+    run_with(model, false).await
+}
+
+async fn run_with(model: Arc<MockProvider>, ending_loops: bool) -> Run {
     let dir = tempfile::tempdir().unwrap();
     let engine = Engine::open_with(dir.path(), Registry::new().with(Arc::new(Svc))).unwrap();
     let project = engine.create_project("t", "").unwrap();
     let provider: Arc<dyn Provider> = model;
     let profile = AgentProfile::builder()
-        .core_actions(["svc.read", "svc.down"])
+        .core_actions(["svc.read", "svc.down", "svc.wait", "svc.nap"])
         .build();
     let (mut nudges, mut stops) = (0, 0);
+    let mut looping = Vec::new();
     let out = Harness::new(ModelRouter::single(provider))
         .planner(false)
         .critic(false)
+        .ending_loops(ending_loops)
         .ask(
             &engine,
             &profile,
             &project.id,
             "investigate why the service is slow and explain",
-            |e| {
-                if let HarnessEvent::Stall { stopped, .. } = e {
+            |e| match e {
+                HarnessEvent::Stall { stopped, .. } => {
                     if stopped {
                         stops += 1;
                     } else {
                         nudges += 1;
                     }
                 }
+                HarnessEvent::Looping { reason } => looping.push(reason),
+                _ => {}
             },
         )
         .await
         .unwrap();
     Run {
+        looping,
         steps: out.steps,
         answered: !out.answer.is_empty(),
         ran_out: out.ran_out,
@@ -238,4 +250,98 @@ async fn the_text_call_correction_happens_once() {
         "the second reply is accepted: {answer}"
     );
     assert_eq!(model.call_count(), 2);
+}
+
+/// `waits` calls, then the model's own answer.
+fn waiting(action: &'static str, waits: usize) -> Arc<MockProvider> {
+    let n = std::sync::atomic::AtomicUsize::new(0);
+    Arc::new(MockProvider::new("wait", vec![]).with_fallback(move |req| {
+        let i = n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if req.tools.is_empty() || i >= waits {
+            return say("done waiting");
+        }
+        Completion {
+            content: String::new(),
+            tool_calls: vec![ToolCall {
+                id: format!("c{i}"),
+                name: action.into(),
+                arguments: json!({}),
+            }],
+            usage: Usage::measured(10, 5),
+        }
+    }))
+}
+
+#[tokio::test]
+async fn steps_that_only_wait_are_not_idle() {
+    let r = run(waiting("svc.wait", 8)).await;
+    assert_eq!(r.stops, 0, "a wait is not a stall");
+    assert_eq!(r.nudges, 0);
+    assert_eq!(r.steps, 9, "8 waits, then the model's answer");
+    assert!(!r.ran_out);
+    let r = run_with(waiting("svc.wait", 8), true).await;
+    assert!(
+        r.looping.is_empty(),
+        "a repeated wait is not a loop: {:?}",
+        r.looping
+    );
+    assert_eq!(r.steps, 9);
+}
+
+#[tokio::test]
+async fn the_same_steps_that_do_not_wait_are_a_stall() {
+    let r = run(waiting("svc.nap", 8)).await;
+    assert_eq!(r.stops, 1);
+    assert!(r.steps <= 6, "ran {} steps", r.steps);
+}
+
+#[tokio::test]
+async fn the_same_call_three_times_ends_the_run_when_loops_end_runs() {
+    let r = run_with(
+        looping(|_| ("svc.read".into(), json!({ "key": "a" }))),
+        true,
+    )
+    .await;
+    assert_eq!(r.steps, 3);
+    assert!(r.answered, "a final answer is still forced");
+    assert!(r.ran_out);
+    assert_eq!(r.looping.len(), 1);
+    assert!(
+        r.looping[0].contains("the same call to svc.read 3 times"),
+        "{:?}",
+        r.looping
+    );
+    assert_eq!(r.stops, 0, "the loop ended it, not the stall guard");
+}
+
+#[tokio::test]
+async fn the_same_error_three_times_ends_the_run_whatever_the_input() {
+    let r = run_with(
+        looping(|i| ("svc.down".into(), json!({ "key": format!("k{i}") }))),
+        true,
+    )
+    .await;
+    assert_eq!(r.steps, 3);
+    assert!(
+        r.looping[0].contains("connection refused"),
+        "{:?}",
+        r.looping
+    );
+}
+
+#[tokio::test]
+async fn varied_calls_are_not_a_loop() {
+    let r = run_with(
+        looping(|i| ("svc.read".into(), json!({ "key": format!("k{}", i % 5) }))),
+        true,
+    )
+    .await;
+    assert!(r.looping.is_empty(), "{:?} at step {}", r.looping, r.steps);
+}
+
+#[tokio::test]
+async fn a_loop_is_left_to_the_stall_guard_by_default() {
+    let r = run(looping(|_| ("svc.read".into(), json!({ "key": "a" })))).await;
+    assert!(r.looping.is_empty());
+    assert_eq!(r.stops, 1);
 }

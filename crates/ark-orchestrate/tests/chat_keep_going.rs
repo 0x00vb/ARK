@@ -1,4 +1,6 @@
-//! A chat turn is nudged once on a one-line note and has 40 steps (ADR 0125). Scripted model.
+//! A chat turn is nudged once on a one-line note and has 40 steps (ADR 0125). Scheduled work is
+//! bounded by time, tokens, model calls, progress and loops, not by a step count (ADR 0154).
+//! Scripted model.
 
 use std::sync::{Arc, Mutex};
 
@@ -30,7 +32,9 @@ fn reply(text: &str, name: &str, args: Value) -> Completion {
 }
 
 /// "zzkeep": note, nudge, call, answer. "zzclose <tool>": a call with text, then a short line.
-/// "zzloop": varied reads without end. Any other request is background work.
+/// "zzloop": varied reads without end. "zzwork": 30 varied reads, then the answer. "zzshort": 2
+/// reads, then the answer. "zzsame": the same read without end. "zzwait": 8 identical waits, then
+/// the answer. Any other request is background work.
 struct Model {
     seen: Mutex<Vec<usize>>,
     loops: Mutex<usize>,
@@ -53,6 +57,28 @@ impl Provider for Model {
         let results = messages.iter().filter(|m| m.tool_name.is_some()).count();
         let nudged = said.contains(NUDGE);
         self.seen.lock().unwrap().push(messages.len());
+        if said.contains("zzsame") {
+            if tools.is_empty() {
+                return Ok(reply("where I got to", "", json!({})));
+            }
+            *self.loops.lock().unwrap() += 1;
+            return Ok(reply("", "look.read", json!({ "path": "same" })));
+        }
+        for (word, limit, tool) in [
+            ("zzwork", 30, "look.read"),
+            ("zzshort", 2, "look.read"),
+            ("zzwait", 8, "look.pause"),
+        ] {
+            if said.contains(word) {
+                let mut n = self.loops.lock().unwrap();
+                *n += 1;
+                return Ok(if *n > limit || tools.is_empty() {
+                    reply("work done", "", json!({}))
+                } else {
+                    reply("", tool, json!({ "path": format!("p{}", *n) }))
+                });
+            }
+        }
         if said.contains("zzloop") {
             if tools.is_empty() {
                 return Ok(reply("where I got to", "", json!({})));
@@ -105,7 +131,10 @@ impl Adapter for Look {
         "look"
     }
     fn actions(&self) -> Vec<ActionDescriptor> {
-        vec![ActionDescriptor::new("look.read", "read", RiskTier::Read)]
+        vec![
+            ActionDescriptor::new("look.read", "read", RiskTier::Read),
+            ActionDescriptor::new("look.pause", "wait a moment", RiskTier::Read).waits(),
+        ]
     }
     async fn run(&self, _: &str, _: Value, _: &RunCtx<'_>) -> ark_tools::Result<ActionOutput> {
         Ok(ActionOutput::json(json!({ "text": "x" })))
@@ -120,6 +149,10 @@ struct World {
 }
 
 async fn world() -> World {
+    world_with(None).await
+}
+
+async fn world_with(daily_tokens: Option<u64>) -> World {
     let m = Arc::new(Model {
         seen: Mutex::new(vec![]),
         loops: Mutex::new(0),
@@ -135,10 +168,12 @@ async fn world() -> World {
         .unwrap();
     let project = ark.create_project("team", "a test").unwrap();
     let mm = m.clone();
-    let o = Orchestrator::builder(&ark, &project)
-        .configure_models(move |b| b.provider("m", mm as Arc<dyn Provider>))
-        .build()
-        .unwrap();
+    let mut builder = Orchestrator::builder(&ark, &project)
+        .configure_models(move |b| b.provider("m", mm as Arc<dyn Provider>));
+    if let Some(n) = daily_tokens {
+        builder = builder.unattended_tokens_per_day(n);
+    }
+    let o = builder.build().unwrap();
     o.spawn(AgentSpec::new("ceo").model("m")).await.unwrap();
     World {
         _dir: dir,
@@ -214,7 +249,7 @@ async fn the_tools_that_ask_for_a_short_closing_line_are_not_nudged() {
 }
 
 #[tokio::test]
-async fn chat_and_started_work_have_40_steps_and_scheduled_work_16() {
+async fn chat_and_started_work_have_40_steps_and_an_explicit_limit_wins() {
     let w = world().await;
     let chat = w.o.start_thread("ceo").unwrap();
     w.o.run("ceo", said("zzloop chat").thread(&chat))
@@ -234,15 +269,203 @@ async fn chat_and_started_work_have_40_steps_and_scheduled_work_16() {
     .await
     .unwrap();
     assert_eq!(*w.m.loops.lock().unwrap(), 5, "an explicit limit wins");
-    *w.m.loops.lock().unwrap() = 0;
-    let s =
-        w.o.schedule(
-            "ceo",
-            TaskSpec::new("zzloop scheduled"),
-            When::every_minutes(10),
-        )
-        .unwrap();
+}
+
+async fn scheduled(w: &World, agent: &str, spec: TaskSpec) -> (String, TaskRecord) {
+    let s = w.o.schedule(agent, spec, When::every_minutes(10)).unwrap();
     let id = w.o.tick_schedules(s.next_ms.unwrap()).await.remove(0);
-    w.o.wait(&id).await.unwrap();
-    assert_eq!(*w.m.loops.lock().unwrap(), 16, "a scheduled run");
+    (s.id, w.o.wait(&id).await.unwrap())
+}
+
+async fn runs_of(w: &World, schedule: &str, n: usize) -> Vec<TaskRecord> {
+    for _ in 0..400 {
+        let runs = w.o.schedule_runs(schedule, 20);
+        if runs.len() >= n && runs.iter().all(|r| r.state.is_final()) {
+            return runs;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the schedule did not reach {n} finished runs");
+}
+
+#[tokio::test]
+async fn scheduled_work_runs_past_16_steps_with_the_unattended_budget() {
+    let w = world().await;
+    let (_, run) = scheduled(&w, "ceo", TaskSpec::new("zzwork scheduled")).await;
+    assert_eq!(run.state, TaskState::Done, "{:?}", run.error);
+    assert_eq!(run.result.as_deref(), Some("work done"));
+    assert_eq!(
+        *w.m.loops.lock().unwrap(),
+        31,
+        "30 steps of work, then the answer"
+    );
+    assert!(!run.ran_out);
+    assert_eq!(run.budget, Budget::unattended());
+    assert_eq!(run.budget.max_steps, Some(ark_runtime::UNATTENDED_STEPS));
+    assert_eq!(run.budget.max_tokens, Some(4_000_000));
+    assert_eq!(run.budget.max_model_calls, Some(250));
+    assert_eq!(run.budget.timeout_secs, Some(90 * 60));
+}
+
+#[tokio::test]
+async fn a_tasks_budget_beats_its_agents_and_the_agents_beats_the_defaults() {
+    let w = world().await;
+    let mut spec = AgentSpec::new("ops").model("m");
+    spec = spec.budget(Budget::default().steps(7).timeout_secs(60));
+    w.o.spawn(spec).await.unwrap();
+    let (_, run) = scheduled(&w, "ops", TaskSpec::new("zzloop agent")).await;
+    assert_eq!(run.usage.steps, 7, "the agent's step limit");
+    assert_eq!(run.budget.max_steps, Some(7));
+    assert_eq!(run.budget.timeout_secs, Some(60));
+    assert_eq!(
+        run.budget.max_tokens,
+        Some(4_000_000),
+        "the default fills the rest"
+    );
+    let (_, run) = scheduled(
+        &w,
+        "ops",
+        TaskSpec::new("zzloop task").budget(Budget::default().steps(5)),
+    )
+    .await;
+    assert_eq!(run.usage.steps, 5, "the task's step limit");
+    assert_eq!(run.budget.max_steps, Some(5));
+    assert_eq!(run.budget.timeout_secs, Some(60));
+}
+
+#[tokio::test]
+async fn the_same_call_again_and_again_ends_a_scheduled_run_with_a_reason() {
+    let w = world().await;
+    *w.m.loops.lock().unwrap() = 0;
+    let (_, run) = scheduled(&w, "ceo", TaskSpec::new("zzsame scheduled")).await;
+    assert_eq!(*w.m.loops.lock().unwrap(), 3, "a scheduled run");
+    assert!(run.looped);
+    assert_eq!(run.result.as_deref(), Some("where I got to"));
+    let events: Vec<_> = w.o.task_trace(&run.id).unwrap();
+    assert!(
+        events
+            .iter()
+            .any(|e| format!("{e:?}").contains("the same call to look.read 3 times")),
+        "the trace says why: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn waiting_steps_are_not_a_stall() {
+    let w = world().await;
+    let run =
+        w.o.run("ceo", TaskSpec::new("zzwait started"))
+            .await
+            .unwrap();
+    assert_eq!(run.result.as_deref(), Some("work done"));
+    assert_eq!(*w.m.loops.lock().unwrap(), 9, "8 waits, then the answer");
+    assert!(!run.ran_out && !run.looped);
+}
+
+#[tokio::test]
+async fn a_run_that_stops_on_its_limit_continues_up_to_three_times() {
+    let w = world().await;
+    let (sid, first) = scheduled(
+        &w,
+        "ceo",
+        TaskSpec::new("zzloop scheduled").budget(Budget::default().steps(4)),
+    )
+    .await;
+    assert!(first.ran_out, "the step limit ended it before an answer");
+    assert_eq!(first.state, TaskState::Done);
+    let runs = runs_of(&w, &sid, 4).await;
+    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    let runs_after = w.o.schedule_runs(&sid, 20);
+    assert_eq!(runs.len(), 4, "the run and 3 continuations");
+    assert_eq!(runs_after.len(), 4, "then it stops");
+    let mut ordered = runs_after;
+    ordered.sort_by_key(|r| r.created_ms);
+    assert_eq!(ordered[0].previous_run, None);
+    for pair in ordered.windows(2) {
+        assert_eq!(pair[1].previous_run.as_deref(), Some(pair[0].id.as_str()));
+    }
+    assert!(
+        ordered[1].context.contains("continues the one"),
+        "{}",
+        ordered[1].context
+    );
+    let schedule = w.o.schedules().remove(0);
+    assert!(
+        schedule
+            .partial
+            .as_deref()
+            .is_some_and(|p| p.contains("not continued")),
+        "{:?}",
+        schedule.partial
+    );
+    assert_eq!(schedule.continuations, 3);
+    assert_eq!(schedule.failures, 0, "a partial run is not a failure");
+    assert!(!schedule.paused);
+}
+
+#[tokio::test]
+async fn a_run_that_made_no_progress_is_not_continued() {
+    let w = world().await;
+    let (sid, first) = scheduled(
+        &w,
+        "ceo",
+        TaskSpec::new("zzsame scheduled").budget(Budget::default().steps(4)),
+    )
+    .await;
+    assert!(first.looped);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(
+        w.o.schedule_runs(&sid, 20).len(),
+        1,
+        "a loop is not carried on"
+    );
+}
+
+#[tokio::test]
+async fn the_daily_token_cap_stops_the_agents_next_scheduled_run() {
+    let w = world_with(Some(40)).await;
+    let (sid, first) = scheduled(&w, "ceo", TaskSpec::new("zzshort scheduled")).await;
+    assert_eq!(first.state, TaskState::Done, "{:?}", first.error);
+    *w.m.loops.lock().unwrap() = 0;
+    let id = w.o.run_schedule_now(&sid).await.unwrap();
+    let second = w.o.wait(&id).await.unwrap();
+    assert_eq!(second.state, TaskState::Failed);
+    assert!(
+        second
+            .error
+            .as_deref()
+            .is_some_and(|e| e.starts_with("Daily token limit reached")),
+        "{:?}",
+        second.error
+    );
+    assert_eq!(*w.m.loops.lock().unwrap(), 0, "the model was not called");
+    let schedule = w.o.schedules().remove(0);
+    assert_eq!(schedule.failures, 0, "not a failure of the schedule");
+    assert!(!schedule.paused);
+    let chat =
+        w.o.run("ceo", TaskSpec::new("zzshort started"))
+            .await
+            .unwrap();
+    assert_eq!(
+        chat.state,
+        TaskState::Done,
+        "work that is not scheduled is not capped"
+    );
+}
+
+#[tokio::test]
+async fn a_schedule_saved_before_continuations_loads() {
+    let w = world().await;
+    let s =
+        w.o.schedule("ceo", TaskSpec::new("check"), When::every_minutes(10))
+            .unwrap();
+    let mut old = serde_json::to_value(&s).unwrap();
+    for key in ["continuations", "continue_next", "partial"] {
+        old.as_object_mut().unwrap().remove(key);
+    }
+    let loaded: ScheduleRecord = serde_json::from_value(old).unwrap();
+    assert_eq!(loaded.continuations, 0);
+    assert!(!loaded.continue_next);
+    assert_eq!(loaded.partial, None);
+    assert_eq!(loaded.id, s.id);
 }

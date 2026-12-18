@@ -279,6 +279,12 @@ pub struct AgentRecord {
     pub created_ms: u64,
     #[serde(default)]
     pub updated_ms: u64,
+    /// The local day (`YYYY-MM-DD`) `unattended_tokens` counts, and the tokens its scheduled and
+    /// automation runs spent that day (ADR 0154).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unattended_day: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unattended_tokens: u64,
 }
 
 impl AgentRecord {
@@ -483,6 +489,16 @@ pub struct TaskRecord {
     /// The answers given in this task, for its later runs ([`Decision`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decisions: Vec<Decision>,
+    /// The run ended on its step limit or a stall before the agent answered on its own: the
+    /// work may not be done ([`ark_runtime::HarnessOutcome::ran_out`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ran_out: bool,
+    /// The run was ended for going in circles (ADR 0154).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub looped: bool,
+    /// The run of its schedule this one continues ([`TaskSpec::previous_run`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_run: Option<String>,
 }
 
 fn one() -> u32 {
@@ -635,6 +651,9 @@ impl TaskRecord {
             reported: false,
             question: None,
             decisions: Vec::new(),
+            ran_out: false,
+            looped: false,
+            previous_run: spec.previous_run.as_deref().map(str::to_string),
         }
     }
 

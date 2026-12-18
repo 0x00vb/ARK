@@ -124,6 +124,10 @@ pub struct ActionDescriptor {
     /// on a one-line reply.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ends_with_short_reply: bool,
+    /// The action only waits (a pause for a page to load, a pacing delay). A step whose calls
+    /// all wait is not counted as idle by the stall guard, and a repeat of it is not a loop.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waits: bool,
 }
 
 /// Splits approval answers by input: a grant covers the calls of `group` whose `fields` have
@@ -191,7 +195,14 @@ impl ActionDescriptor {
             auto_eligible: false,
             stays_in_plan: false,
             ends_with_short_reply: false,
+            waits: false,
         }
+    }
+
+    /// See [`ActionDescriptor::waits`].
+    pub fn waits(mut self) -> Self {
+        self.waits = true;
+        self
     }
 
     /// See [`ActionDescriptor::ends_with_short_reply`].
@@ -289,6 +300,24 @@ impl ActionDescriptor {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_action_that_waits_says_so_and_an_old_descriptor_does_not() {
+        let plain = ActionDescriptor::new("page.look", "look", RiskTier::Read);
+        assert!(!plain.waits);
+        let wait = ActionDescriptor::new("page.wait", "wait", RiskTier::Read).waits();
+        assert!(wait.waits);
+        let back: ActionDescriptor =
+            serde_json::from_value(serde_json::to_value(&wait).unwrap()).unwrap();
+        assert!(back.waits);
+        let mut old = serde_json::to_value(&plain).unwrap();
+        old.as_object_mut().unwrap().remove("waits");
+        assert!(
+            !serde_json::from_value::<ActionDescriptor>(old)
+                .unwrap()
+                .waits
+        );
+    }
 
     #[test]
     fn a_grant_key_splits_answers_by_input_and_never_widens() {

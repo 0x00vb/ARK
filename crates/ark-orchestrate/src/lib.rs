@@ -63,7 +63,7 @@ pub use orchestrator::{
     said, stored_automation_run, AgentThread, GeneralWorkResult, GeneralWorkStart,
     GeneralWorkState, Known, NamedProfile, Orchestrator, OrchestratorBuilder, Said, WorkEntry,
     WorkFailure, WorkPage, WorkReceipt, WorkRunRef, WorkTarget, WorkTemplate, EMPTY_ANSWER,
-    INTERRUPTED, RESTARTED, WAITING_PERSON,
+    INTERRUPTED, RESTARTED, UNATTENDED_TOKENS_PER_DAY, WAITING_PERSON,
 };
 pub use participants::chat_participants;
 pub use record::{
@@ -73,9 +73,11 @@ pub use record::{
 pub use schedule::{
     all_tasks, projects_with_work, scheduled_projects, stored_turn_chat, tasks_where,
     try_projects_with_work, try_scheduled_projects, try_tasks_where, IfMissed, ScheduleChange,
-    ScheduleRecord, ScheduleState, When,
+    ScheduleRecord, ScheduleState, When, MAX_CONTINUATIONS,
 };
-pub use spec::{AgentSpec, Budget, TaskSpec};
+pub use spec::{
+    AgentSpec, Budget, TaskSpec, UNATTENDED_MINUTES, UNATTENDED_MODEL_CALLS, UNATTENDED_TOKENS,
+};
 pub use tools::{
     BOARD_ADD, BOARD_LIST, BOARD_UPDATE, CHAT, CREATE, DELEGATE, GROUPS_SET, MESSAGE, OPEN_CHAT,
     SCHEDULE, START, UNSCHEDULE, WAIT, WORK_LATER,

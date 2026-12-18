@@ -102,6 +102,7 @@ pub struct OrchestratorBuilder<'a> {
     configure: Option<Box<dyn FnOnce(ModelsBuilder) -> ModelsBuilder + 'a>>,
     approvals: Option<Arc<ApprovalGate>>,
     max_parallel: usize,
+    daily_tokens: u64,
     profiles: Vec<NamedProfile>,
 }
 
@@ -155,6 +156,12 @@ impl<'a> OrchestratorBuilder<'a> {
         self.max_parallel = n.max(1);
         self
     }
+    /// Tokens one agent's scheduled and automation runs may spend in a local day (default
+    /// [`UNATTENDED_TOKENS_PER_DAY`]). Once spent, the agent's next such run does not start.
+    pub fn unattended_tokens_per_day(mut self, n: u64) -> Self {
+        self.daily_tokens = n;
+        self
+    }
 
     /// Open the orchestrator: agents and tasks stored for the project are loaded, and tasks a
     /// stopped process left running are marked failed (see [`Orchestrator::retry`]).
@@ -196,6 +203,7 @@ impl<'a> OrchestratorBuilder<'a> {
             folders: Mutex::new(HashMap::new()),
             holding: Mutex::new(HashMap::new()),
             max_parallel: self.max_parallel,
+            daily_tokens: self.daily_tokens,
             global: Arc::new(Semaphore::new(self.max_parallel)),
             accounts: Mutex::new(HashMap::new()),
             chat_waits: Mutex::new(Vec::new()),
@@ -219,6 +227,58 @@ impl<'a> OrchestratorBuilder<'a> {
     }
 }
 
+/// What a continuation is given of the run it carries on.
+struct Continuation {
+    /// The run it continues.
+    run: String,
+    /// The first line of its brief.
+    line: String,
+}
+
+impl Continuation {
+    fn of(run: &TaskRecord, why: &str, s: &ScheduleRecord) -> Self {
+        let mut line = format!(
+            "This run continues the one for the time {}, which stopped before it finished ({why}). Its changes are kept, and a change it already made is not made again: do not start over, carry on from where it stopped.",
+            s.when.label(run.slot.unwrap_or(s.created_ms))
+        );
+        if let Some(answer) = run.result.as_deref().filter(|r| !r.trim().is_empty()) {
+            line.push_str(&format!(
+                "\nWhat it reported when it stopped:\n{}",
+                clip(answer, 2000)
+            ));
+        }
+        Continuation {
+            run: run.id.clone(),
+            line,
+        }
+    }
+}
+
+/// Why a finished run of a schedule stopped before it finished, when it made progress and
+/// carrying on may help: a limit of time, tokens or model calls, or the step limit or a stall.
+/// Not a run that went in circles: it would do the same again.
+fn partial_stop(run: &TaskRecord) -> Option<String> {
+    if run.looped
+        || !run
+            .tool_calls
+            .iter()
+            .any(|c| c.ok == Some(true) && !c.reused)
+    {
+        return None;
+    }
+    match run.state {
+        TaskState::Failed => run
+            .error
+            .as_deref()
+            .and_then(|e| e.strip_prefix("budget exceeded: "))
+            .map(str::to_string),
+        TaskState::Done if run.ran_out => {
+            Some("it ran out of steps or stopped making progress".into())
+        }
+        _ => None,
+    }
+}
+
 /// How often the timer looks for schedules that are due.
 const SCHEDULE_TICK: Duration = Duration::from_secs(20);
 
@@ -230,6 +290,13 @@ const RUNS_KEPT: usize = 50;
 
 /// Runs in a row that did not finish before a schedule pauses itself.
 const MAX_FAILURES: u32 = 3;
+
+/// Tokens one agent's scheduled and automation runs may spend in a local day (ADR 0154).
+pub const UNATTENDED_TOKENS_PER_DAY: u64 = 20_000_000;
+
+/// How a run that did not start for the daily limit begins its error. It is not a failure of
+/// the schedule.
+const DAILY_LIMIT: &str = "Daily token limit reached";
 
 impl Orchestrator {
     /// An orchestrator over `ark`'s store, tools and settings, working in `project`. Agents
@@ -243,6 +310,7 @@ impl Orchestrator {
             configure: None,
             approvals: None,
             max_parallel: 8,
+            daily_tokens: UNATTENDED_TOKENS_PER_DAY,
             profiles: Vec::new(),
         }
     }
@@ -1447,6 +1515,8 @@ pub(crate) struct Inner {
     /// The folder each such task holds, from its first run until it ends (a pause included).
     holding: Mutex<HashMap<String, tokio::sync::OwnedMutexGuard<()>>>,
     pub max_parallel: usize,
+    /// See [`OrchestratorBuilder::unattended_tokens_per_day`].
+    daily_tokens: u64,
     global: Arc<Semaphore>,
     accounts: Mutex<HashMap<String, Arc<Semaphore>>>,
     pub state: Mutex<State>,
@@ -1934,6 +2004,20 @@ impl Inner {
         due: bool,
         request: Option<&str>,
     ) -> Result<String, OrchError> {
+        self.start_run_with(s, slot, now, due, request, None).await
+    }
+
+    /// [`start_run`](Self::start_run), as the continuation of `earlier` (a finished run that
+    /// stopped on a limit) when given.
+    async fn start_run_with(
+        &self,
+        s: &mut ScheduleRecord,
+        slot: u64,
+        now: u64,
+        due: bool,
+        request: Option<&str>,
+        earlier: Option<&Continuation>,
+    ) -> Result<String, OrchError> {
         let mut spec = s.task.clone();
         let mut line = format!("This is the run scheduled for {}", s.when.label(slot));
         if let Some(tz) = s
@@ -1945,7 +2029,11 @@ impl Inner {
             line.push_str(&format!(" ({tz})"));
         }
         line.push('.');
-        if now.saturating_sub(slot) > crate::schedule::LATE_MS {
+        if let Some(c) = earlier {
+            line = c.line.clone();
+            spec.previous_run = Some(c.run.as_str().into());
+        }
+        if now.saturating_sub(slot) > crate::schedule::LATE_MS && earlier.is_none() {
             line.push_str(&format!(
                 " It starts late, at {}: nothing ran at that time.",
                 s.when.label(now)
@@ -2052,19 +2140,111 @@ impl Inner {
         if s.last_task.as_deref() != Some(run.id.as_str()) {
             return;
         }
+        if run.previous_run.is_none() {
+            s.continuations = 0;
+        }
+        let partial = partial_stop(run);
+        let continuing =
+            partial.is_some() && s.continuations < crate::schedule::MAX_CONTINUATIONS && !s.paused;
         if s.counted.as_deref() != Some(run.id.as_str()) {
             s.counted = Some(run.id.clone());
+            let daily = run
+                .error
+                .as_deref()
+                .is_some_and(|e| e.starts_with(DAILY_LIMIT));
             match run.state {
+                TaskState::Failed if daily || continuing => {}
                 TaskState::Failed => s.failures += 1,
                 TaskState::Done => s.failures = 0,
                 _ => {}
             }
         }
+        let mut next = None;
+        match &partial {
+            Some(why) if continuing => {
+                s.continuations += 1;
+                s.continue_next = true;
+                s.partial = Some(format!(
+                    "stopped ({why}); continuing, {} of {}",
+                    s.continuations,
+                    crate::schedule::MAX_CONTINUATIONS
+                ));
+                self.note(
+                    &s,
+                    format!(
+                        "Stopped before it finished ({why}). It continues now, {} of {}.",
+                        s.continuations,
+                        crate::schedule::MAX_CONTINUATIONS
+                    ),
+                );
+                next = Some(Continuation::of(run, why, &s));
+            }
+            Some(why) => {
+                s.partial = Some(format!(
+                    "stopped ({why}); not continued after {} tries",
+                    s.continuations
+                ));
+                self.note(
+                    &s,
+                    format!(
+                        "Stopped before it finished ({why}), and it is not continued again. Ask to run it again to carry on."
+                    ),
+                );
+            }
+            None if run.state == TaskState::Done => s.partial = None,
+            None => {}
+        }
         let pause = s.failures >= MAX_FAILURES && !s.paused && s.active();
         if pause {
             self.pause_failing(&mut s);
         }
+        let id = s.id.clone();
         self.keep_schedule(s);
+        if let Some(next) = next {
+            let me = self.arc();
+            tokio::spawn(async move { me.continue_schedule(&id, next).await });
+        }
+    }
+
+    /// Start the run that carries on from one that stopped on a limit. When it cannot start, the
+    /// schedule says so and goes on with its times.
+    async fn continue_schedule(self: &Arc<Self>, id: &str, next: Continuation) {
+        let durable =
+            self.engine
+                .store
+                .transact_records::<_, OrchError>(self.project.id.as_str(), |tx| {
+                    tx.get_record(SCHEDULE, id)?
+                        .map(serde_json::from_value::<ScheduleRecord>)
+                        .transpose()
+                        .map_err(Into::into)
+                });
+        let mut s = match durable {
+            Ok(Some(s)) if !s.paused => s,
+            Ok(_) => {
+                self.end_continuation(id, "its schedule was stopped".into());
+                return;
+            }
+            Err(error) => {
+                tracing::error!(schedule = %id, %error, "could not read the schedule to continue it");
+                return;
+            }
+        };
+        let now = now_ms();
+        if let Err(error) = self
+            .start_run_with(&mut s, now, now, false, None, Some(&next))
+            .await
+        {
+            tracing::warn!(schedule = %id, %error, "a continuation could not start");
+            self.end_continuation(id, format!("could not continue: {error}"));
+        }
+    }
+
+    fn end_continuation(&self, id: &str, why: String) {
+        let _ = self.change(id, |s| {
+            s.continue_next = false;
+            s.partial = Some(why);
+            Ok(())
+        });
     }
 
     /// Pause a schedule whose runs keep failing, and say so in its chat.
@@ -2673,6 +2853,8 @@ impl Inner {
                     inbox: Vec::new(),
                     created_ms: now_ms(),
                     updated_ms: now_ms(),
+                    unattended_day: String::new(),
+                    unattended_tokens: 0,
                 }
             }
         };
@@ -3894,6 +4076,16 @@ impl Inner {
                 item,
             )
         };
+        let unattended = task.schedule.is_some() || task.run.is_some();
+        let mut task = task;
+        if unattended {
+            if let Some(error) = self.daily_limit_reached(&agent) {
+                return Attempt::Fatal(error);
+            }
+            task.budget = crate::Budget::resolve(&task.budget, &agent.spec.budget);
+            let resolved = task.budget.clone();
+            self.update_task(id, |t| t.budget = resolved);
+        }
         if task.submission.is_some() {
             let durable = self
                 .engine
@@ -4227,7 +4419,7 @@ impl Inner {
         profile.core_actions.extend(per_agent_actions);
         // A run that continues an interrupted one gets the changes it already made, so it does
         // not make them twice.
-        let done = if resumed && task.submission.is_some() {
+        let mut done = if resumed && task.submission.is_some() {
             match self.engine.work_calls(&scope, id) {
                 Ok(calls) => calls,
                 Err(error) => return Attempt::Fatal(error.to_string()),
@@ -4237,6 +4429,12 @@ impl Inner {
         } else {
             Vec::new()
         };
+        // A run that continues the schedule's earlier one does not make its changes again.
+        if let Some(previous) = &task.previous_run {
+            let earlier = self.done_before(previous, &scope);
+            let known: std::collections::HashSet<_> = done.iter().map(|i| i.id.clone()).collect();
+            done.extend(earlier.into_iter().filter(|i| !known.contains(&i.id)));
+        }
         let done_lines: Vec<String> = done
             .iter()
             .filter(|i| {
@@ -4355,13 +4553,8 @@ impl Inner {
         let mut harness = Harness::new(models.router.clone_view())
             .pictures(pictures)
             .first_note(person_turn)
-            .max_steps(budget.max_steps.unwrap_or_else(|| {
-                if task.schedule.is_some() || task.run.is_some() {
-                    self.max_steps.min(ark_runtime::UNATTENDED_STEPS)
-                } else {
-                    self.max_steps
-                }
-            }))
+            .max_steps(budget.max_steps.unwrap_or(self.max_steps))
+            .ending_loops(unattended)
             .budget_or_auto(self.context_budget)
             .planner(spec.planner.unwrap_or(self.planner))
             .critic(spec.critic.unwrap_or(self.critic))
@@ -4519,6 +4712,8 @@ impl Inner {
         self.collect_outputs(id, owner, &scope);
         match result {
             Ok(outcome) if !outcome.cancelled => {
+                let ran_out = outcome.ran_out;
+                self.update_task(id, |t| t.ran_out = ran_out);
                 if task.submission.is_some() {
                     if let Err(error) =
                         self.save_work_result(id, &mut session, &conversation_input, &outcome)
@@ -4604,6 +4799,22 @@ impl Inner {
         }
     }
 
+    /// Why an agent's scheduled and automation runs may not start today, when it has spent its
+    /// daily tokens on them.
+    fn daily_limit_reached(&self, agent: &AgentRecord) -> Option<String> {
+        let spent = if agent.unattended_day == crate::schedule::local_day(now_ms()) {
+            agent.unattended_tokens
+        } else {
+            0
+        };
+        (spent >= self.daily_tokens).then(|| {
+            format!(
+                "{DAILY_LIMIT}: {} used {spent} of {} tokens on scheduled work today. Its next run starts tomorrow.",
+                agent.name, self.daily_tokens
+            )
+        })
+    }
+
     fn limit(&self, id: &str, what: String) {
         let open = {
             let st = self.state.lock().unwrap();
@@ -4624,13 +4835,19 @@ impl Inner {
     fn on_agent_event(&self, task: &str, agent: &str, ev: HarnessEvent) {
         let mut over = None;
         let mut save = None;
+        let mut unattended_tokens = 0u64;
         {
             let mut st = self.state.lock().unwrap();
             if let Some(t) = st.tasks.get_mut(task) {
                 let r = &mut t.record;
                 match &ev {
                     HarnessEvent::Step { .. } => r.usage.steps += 1,
+                    HarnessEvent::Looping { .. } => r.looped = true,
                     HarnessEvent::ModelCall { usage, .. } => {
+                        if r.schedule.is_some() || r.run.is_some() {
+                            unattended_tokens =
+                                usage.prompt_tokens as u64 + usage.completion_tokens as u64;
+                        }
                         r.usage.prompt_tokens += usage.prompt_tokens as u64;
                         r.usage.completion_tokens += usage.completion_tokens as u64;
                         r.usage.cached_tokens += usage.cached_tokens as u64;
@@ -4702,6 +4919,14 @@ impl Inner {
                         a.record.usage.cached_tokens += usage.cached_tokens as u64;
                         a.record.usage.model_calls += 1;
                         a.record.usage.measured &= usage.measured;
+                        if unattended_tokens > 0 {
+                            let today = crate::schedule::local_day(now_ms());
+                            if a.record.unattended_day != today {
+                                a.record.unattended_day = today;
+                                a.record.unattended_tokens = 0;
+                            }
+                            a.record.unattended_tokens += unattended_tokens;
+                        }
                     }
                     HarnessEvent::Context { report } if report.role == "reason" => {
                         a.record.last_context = Some(report.clone());

@@ -1578,9 +1578,12 @@ impl Inner {
         let done = self
             .resume_automation_actions(&engine, &scope, &key, &gate, &guard, &cancel)
             .await?;
+        let limits = crate::Budget::unattended();
+        let watch = cancel.clone();
         let harness = Harness::new(models.router.clone_view())
             .first_note(false)
-            .max_steps(self.max_steps.min(ark_runtime::UNATTENDED_STEPS))
+            .ending_loops(true)
+            .max_steps(limits.max_steps.unwrap_or(self.max_steps))
             .budget_or_auto(self.context_budget)
             .planner(self.planner)
             .critic(self.critic)
@@ -1591,9 +1594,31 @@ impl Inner {
             .cancel(Some(cancel))
             .stopping(Some(engine.stopping()));
         guard.ensure_current()?;
+        let timer = limits.timeout_secs.map(|secs| {
+            let watch = watch.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(secs)).await;
+                watch.cancel();
+            })
+        });
+        let (mut tokens, mut calls) = (0u64, 0u32);
         let outcome = harness
-            .ask(&engine, &profile, &scope, message, |_| {})
-            .await?;
+            .ask(&engine, &profile, &scope, message, |event| {
+                if let ark_runtime::HarnessEvent::ModelCall { usage, .. } = event {
+                    tokens += usage.prompt_tokens as u64 + usage.completion_tokens as u64;
+                    calls += 1;
+                    if limits.max_tokens.is_some_and(|max| tokens > max)
+                        || limits.max_model_calls.is_some_and(|max| calls > max)
+                    {
+                        watch.cancel();
+                    }
+                }
+            })
+            .await;
+        if let Some(timer) = timer {
+            timer.abort();
+        }
+        let outcome = outcome?;
         let saved = results::SavedResult::capture(session, message, &outcome);
         self.automation_change(&run.id, |current, tx| {
             tx.insert_record(TURN_RESULT, &key, &serde_json::to_value(&saved)?)?;

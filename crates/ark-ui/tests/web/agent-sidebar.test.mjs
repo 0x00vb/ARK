@@ -148,6 +148,11 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     // An agent's chats in a folder of this computer, asked as a window call (no chat needed).
     agent_chats: ({ project, agent }) => {
       control.agentChatsCalls = (control.agentChatsCalls || 0) + 1;
+      // An agent placed on another computer: this computer asks that computer, whichever chat is shown.
+      if (agents.some((row) => row.place && row.name === agent && row.project === project)) {
+        control.placedChatsCalls = (control.placedChatsCalls || 0) + 1;
+        return structuredClone(conversations[`far:${agent}`] || [{ id: `default-${agent}`, title: agent, updated_at: iso(HOUR), turns: 0, running: null, asking: false, default: true }]);
+      }
       return resource({ ref: { kind: "project", location: { runtime: "fixture", project, session: "window-call" } }, operation: { kind: "agent_conversations", input: { agent, project } } });
     },
     // The Schedules view's window call: the same stand-in as a folder's schedule operations.
@@ -358,8 +363,8 @@ test("an attention event that is not about a link leaves the agents alone", () =
 test("an agent in another folder opens its latest chat there; latest click wins",() => fixture(async (page, { calls }) => {
   await agent(page, "b", "Writer").click();
   await page.getByText("Chat with Writer conv-2", { exact: true }).waitFor();
-  const conversationsCall = calls.find((call) => call.method === "resource" && call.params.operation.kind === "agent_conversations");
-  assert.deepEqual(conversationsCall.params.operation.input, { agent: "Writer", project: "b" });
+  const conversationsCall = calls.find((call) => call.method === "agent_chats");
+  assert.deepEqual(conversationsCall.params, { agent: "Writer", project: "b" });
   assert.deepEqual(calls.filter((call) => call.method === "open_project").map((call) => call.params.id), ["b"]);
   assert.deepEqual(await page.evaluate(() => window.opened.at(-1)), { name: "Writer", project: "b", conversation: "conv-2" });
   assert.equal(await agent(page, "b", "Writer").getAttribute("aria-current"), "true");
@@ -550,20 +555,26 @@ test("Search lists agents' chats, a running one too, and nothing from a hidden f
   await page.getByText("Chat with Writer conv-2", { exact: true }).waitFor();
 }, { conversations: searchConversations, general: searchGeneral, hidden: [{ id: "c", name: "Garden" }] }));
 
-// An agent on another computer keeps its chat there, and this computer has no record of it. Search
-// lists it by name and opens its chat there; it said "Some results are not available" before.
-test("Search lists an agent on another computer and opens its chat there", () => fixture(async (page) => {
+// An agent on another computer keeps its chats there, and this computer has no record of them. Search
+// lists them by name and opens one there; it said "Some results are not available" before.
+test("Search lists an agent on another computer and opens its chat there", () => fixture(async (page, { control }) => {
   const titles = await searchRows(page);
   assert.equal(await page.locator(".palette-note").count(), 0, "no warning for an agent of another computer");
-  assert.ok(titles.includes("Scout"), `${titles}`);
-  assert.match(await page.locator(".palette-item", { hasText: "Scout" }).innerText(), /laptop/);
-  await page.locator(".palette-input").fill("scout");
+  assert.ok(titles.includes("Scout notes") && titles.includes("Scout plan"), `${titles}`);
+  assert.match(await page.locator(".palette-item", { hasText: "Scout plan" }).innerText(), /laptop|Scout/);
+  assert.equal(control.placedChatsCalls, 1, "asked the agent's computer through this one");
+  await page.locator(".palette-input").fill("scout notes");
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => window.openedAt);
   assert.deepEqual(await page.evaluate(() => window.openedAt), { runtime: "laptop", project: "remote-p", session: "held-1" });
+  assert.deepEqual(await page.evaluate(() => window.opened.at(-1)), { name: "Scout", project: "a", conversation: "far-2" });
 }, {
   agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: true, session: "held-1" }],
   held: { "held-1": { runtime: "laptop", project: "remote-p" } },
+  conversations: { "far:Scout": [
+    { id: "far-2", title: "Scout notes", updated_at: iso(HOUR), turns: 3, running: null, asking: false, default: false },
+    { id: "default-Scout", title: "Scout plan", updated_at: iso(5 * HOUR), turns: 2, running: null, asking: false, default: true },
+  ] },
 }));
 
 // With a chat of another computer on screen, this computer's agents are still asked here. Search
@@ -575,27 +586,39 @@ test("Search with another computer's chat on screen lists this computer's agents
   const titles = await searchRows(page);
   assert.equal(await page.locator(".palette-note").count(), 0, "no warning");
   assert.ok(titles.includes("Chapter one"), `${titles}`);
-  assert.ok(titles.includes("Scout"), `${titles}`);
+  assert.ok(titles.includes("Scout notes"), `${titles}`);
   assert.ok(control.agentChatsCalls > 0, "asked this computer");
 }, {
-  conversations: searchConversations,
+  conversations: { ...searchConversations, "far:Scout": [{ id: "far-2", title: "Scout notes", updated_at: iso(HOUR), turns: 3, running: null, asking: false, default: false }] },
   agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: true, session: "held-1" }],
   held: { "held-1": { runtime: "laptop", project: "remote-p" } },
 }));
 
-// An agent placed on another computer keeps its chats there: its Chats menu asks where its chat
-// is shown, not this computer (which has no folder of it).
-test("the Chats menu of an agent on another computer is not asked of this computer", () => fixture(async (page, { control }) => {
-  await page.locator('#agents .agent-btn[data-name="scout"]').first().click();
-  await page.waitForFunction(() => window.openedAt);
-  await page.locator(".identity-chats-btn").click();
-  await page.locator(".recent-menu").waitFor({ state: "attached" });
-  await page.waitForTimeout(200);
-  assert.equal(control.agentChatsCalls || 0, 0);
-}, {
-  agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: true, session: "held-1" }],
-  held: { "held-1": { runtime: "laptop", project: "remote-p" } },
-}));
+// An agent placed on another computer keeps its chats there. Its Chats menu lists them, asked of that
+// computer through this one, while its own chat is shown (Search covers a chat of this computer
+// shown); a past chat opens on that computer. It said "Could not load" before.
+{
+  test("the Chats menu of an agent on another computer lists its chats there", () => fixture(async (page, { control }) => {
+    await page.locator('#agents .agent-btn[data-name="scout"]').first().click();
+    await page.waitForFunction(() => window.openedAt);
+    await page.locator(".identity-chats-btn").click();
+    await page.locator(".recent-menu").waitFor({ state: "attached" });
+    await page.locator(".recent-row", { hasText: "Scout notes" }).waitFor();
+    assert.equal(await page.locator(".recent-error").count(), 0, "no Could not load");
+    assert.ok(control.placedChatsCalls >= 1, "asked the agent's computer through this one");
+    await page.locator(".recent-row", { hasText: "Scout notes" }).click();
+    await page.waitForFunction(() => window.opened.at(-1)?.conversation === "far-2");
+    assert.deepEqual(await page.evaluate(() => window.opened.at(-1)), { name: "Scout", project: "a", conversation: "far-2" });
+    assert.deepEqual(await page.evaluate(() => window.openedAt), { runtime: "laptop", project: "remote-p", session: "held-1" });
+  }, {
+    agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: true, session: "held-1" }],
+    held: { "held-1": { runtime: "laptop", project: "remote-p" } },
+    conversations: { "far:Scout": [
+      { id: "far-2", title: "Scout notes", updated_at: iso(HOUR), turns: 3, running: null, asking: false, default: false },
+      { id: "default-Scout", title: "Scout plan", updated_at: iso(5 * HOUR), turns: 2, running: null, asking: false, default: true },
+    ] },
+  }));
+}
 
 test("Search in an app with only its agents lists their chats and no ARK chats", () => fixture(async (page) => {
   await page.evaluate(() => { window.ark.newAgent({ assistant: false, open() {} }); window.ark.refreshSidebar(); });

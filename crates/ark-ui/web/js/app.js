@@ -1222,17 +1222,21 @@ async function arkChats() {
 const RANK = { asking: 0, working: 1 };
 const waitingFirst = (chats) => [...chats].sort((a, b) => (RANK[a.mark] ?? 2) - (RANK[b.mark] ?? 2));
 
-/// An agent's chats: a tile opens the first, the Chats menu lists them in this order.
+/// An agent's chats: a tile opens the first, the Chats menu lists them in this order. The window
+/// call answers for every agent, whichever chat is shown: an agent on another computer is asked there.
 async function agentChats(entry) {
-  // This computer's agent while the window shows a chat of another computer: a resource call
-  // goes there, so ask this computer. An agent placed elsewhere is asked where its chat is.
-  const shown = activeSummary()?.location?.runtime;
-  const rows = !entry.place && shown && shown !== state.runtime
-    ? await transport.call("agent_chats", { agent: entry.name, project: entry.project })
-    : await api.call("agent_conversations", { agent: entry.name, project: entry.project });
+  const rows = await transport.call("agent_chats", { agent: entry.name, project: entry.project });
   return waitingFirst((Array.isArray(rows) ? rows : []).map(row => ({ id: row.id, title: row.title || "Untitled chat", updated_at: row.updated_at, default: !!row.default, turns: row.turns || 0,
     mark: row.asking ? "asking" : row.running ? "working" : null })));
 }
+
+/// Opens one of `entry`'s chats (a row of `agentChats`). An agent on another computer opens through
+/// its chat held there, then the view shows the chosen conversation on that computer.
+const openAgentRow = (entry, row) => api.openAgentChat(entry.name, {
+  project: entry.project,
+  ...(entry.place && entry.session ? { session: entry.session } : {}),
+  ...(row.default ? {} : { conversation: row.id }),
+});
 
 /// A tile or row: the agent's latest chat in its own folder. ARK: its newest chat of any folder.
 /// An agent with no chat yet opens its first one, which becomes its default chat.
@@ -1307,7 +1311,7 @@ function recentMenu(anchor, { keyboard, onClose }) {
     load: () => entry.ark ? arkChats() : agentChats(entry),
     current: row => entry.ark ? !state.view && row.id === state.sessionId : row.id === conversation || (!conversation && row.default),
     newChat: program ? null : () => newChatWith(entry),
-    open: row => entry.ark ? api.openSession(row.id) : api.openAgentChat(entry.name, { project: entry.project, conversation: row.default ? undefined : row.id }),
+    open: row => entry.ark ? api.openSession(row.id) : openAgentRow(entry, row),
     more: () => openHistory(entry),
   });
 }
@@ -2214,7 +2218,7 @@ async function searchChats({ scope = null, words = "" } = {}) {
         items = rows.map(row => ({
           title: row.title, updated_at: row.updated_at, mark: row.mark,
           project: scope.ark ? { id: row.project, name: row.folder } : null,
-          open: () => scope.ark ? api.openSession(row.id) : api.openAgentChat(scope.name, { project: scope.project, conversation: row.id }),
+          open: () => scope.ark ? api.openSession(row.id) : openAgentRow(scope, row),
         }));
         loadState = "ready";
         paint();
@@ -2247,21 +2251,11 @@ async function searchChats({ scope = null, words = "" } = {}) {
       // Each agent the sidebar shows, with its chats; one whose first turn runs counts.
       const agents = hasAgentView() ? (sidebar?.entries() || []).filter(entry => !entry.ark && !entry.group && entry.online !== false) : [];
       const chatsOf = async (entry) => {
-        // An agent on another computer: its one chat is there, and this computer has no record of it.
-        if (entry.place && entry.session) {
-          return [{
-            title: entry.label, description: entry.place, updated_at: entry.updated_ms ? new Date(entry.updated_ms).toISOString() : undefined,
-            face: (size) => sidebar.face(entry, size),
-            open: () => api.openAgentChat(entry.name, { project: entry.project, session: entry.session }),
-          }];
-        }
         let chats;
         try { chats = await agentChats(entry); } catch { failedProjects++; return []; }
         return chats.filter(row => row.turns > 0 || row.mark).map(row => ({
           title: row.title, description: entry.label, updated_at: row.updated_at, mark: row.mark, face: (size) => sidebar.face(entry, size),
-          open: () => entry.program ? api.openAgentChat(entry.name, { project: entry.project })
-            : entry.session ? api.openAgentChat(entry.name, { project: entry.project, session: entry.session })
-              : api.openAgentChat(entry.name, { project: entry.project, conversation: row.default ? undefined : row.id }),
+          open: () => entry.program ? api.openAgentChat(entry.name, { project: entry.project }) : openAgentRow(entry, row),
         }));
       };
       // Four at a time: an agent on another computer answers over the network.

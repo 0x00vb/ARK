@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The Chats menu and Search list the chats of an agent that lives on another computer (moved
+  there, or made there on a computer linked over SSH or by address), and a chat chosen opens on
+  that computer. The menu said "Could not load": the page asked that computer with this
+  computer's folder id ("there is no project ... here"), or this computer, which has no such
+  chats. The window call `agent_chats` now answers for every agent and asks the agent's
+  computer through the chat held there; the far computer needs only the `agent_conversations`
+  operation of 0.68.0.
+
 ## [0.69.0] - 2026-12-21
 
 ### Added

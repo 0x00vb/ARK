@@ -2421,6 +2421,116 @@ async fn the_sidebars_own_calls_answer_here_while_a_held_chat_is_shown() {
     assert!(stop.contains("is not routed"), "{stop}");
 }
 
+/// The Chats menu and Search ask `agent_chats` for any agent. One that lives on the linked
+/// computer (moved there, or made there) lists its chats from there, whichever chat the window
+/// shows. Found live: the title's Recent chats menu said "Could not load" for such an agent.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chats_of_an_agent_on_the_linked_computer_are_listed_from_there() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper"}}),
+    )
+    .await
+    .unwrap();
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let project = project_of(&a).await;
+    resource_call(
+        &a,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"scout"}}),
+    )
+    .await
+    .unwrap();
+    a.call(
+        "agent_move",
+        json!({"agent":"scout","project":project,"place":"vps"}),
+    )
+    .await
+    .unwrap();
+    // Listings within two seconds show what was read before.
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    let scout = row_of(&all, "scout").unwrap();
+    let keeper = row_of(&all, "keeper").unwrap_or_else(|| panic!("listed: {all}"));
+    assert_eq!(scout["mirror"], false, "{scout}");
+    assert_eq!(keeper["mirror"], true, "{keeper}");
+
+    // Each agent answers a first message on the linked computer, as a chat of its own.
+    for (row, name) in [(&scout, "scout"), (&keeper, "keeper")] {
+        a.call("open_session", json!({"id": row["session"]}))
+            .await
+            .unwrap();
+        let sent = resource_call(
+            &a,
+            "project",
+            "submit_task",
+            "",
+            json!({"agent":name,"task":{"objective":"hi"}}),
+        )
+        .await
+        .unwrap();
+        let task = sent["task"].as_str().unwrap().to_string();
+        until("the task to finish on B", async || {
+            resource_call(&a, "project", "task", "", json!({"task": task}))
+                .await
+                .map(|d| d["task"]["state"] == "done")
+                .unwrap_or(false)
+        })
+        .await;
+    }
+
+    // While the agent's own chat is shown, and while a chat of this computer is.
+    for shown in ["its own chat", "a chat here"] {
+        for (name, row) in [("scout", &scout), ("keeper", &keeper)] {
+            if shown == "its own chat" {
+                a.call("open_session", json!({"id": row["session"]}))
+                    .await
+                    .unwrap();
+            } else {
+                a.call("new_session", json!({})).await.unwrap();
+            }
+            let chats = a
+                .call(
+                    "agent_chats",
+                    json!({"project": row["project"], "agent": name}),
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{name} while {shown} is shown: {e}"));
+            // The rows are the ones its own computer lists, in its own folder.
+            let there = b
+                .call(
+                    "agent_chats",
+                    json!({"project": row["location"]["project"], "agent": name}),
+                )
+                .await
+                .unwrap();
+            assert!(
+                there.as_array().is_some_and(|rows| !rows.is_empty()),
+                "{name} has chats on B: {there}"
+            );
+            assert_eq!(chats, there, "{name} while {shown} is shown");
+        }
+    }
+    // An agent that is nowhere still says so.
+    let said = a
+        .call(
+            "agent_chats",
+            json!({"project": project, "agent": "nobody"}),
+        )
+        .await
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(said.contains("no agent named `nobody`"), "{said}");
+}
+
 /// Opening a moved agent's chat waits on a server that does not answer. A window that goes
 /// back to a folder here meanwhile stays there: the late open does not pull it to the server.
 #[tokio::test(flavor = "multi_thread")]

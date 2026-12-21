@@ -144,6 +144,31 @@ impl Host {
         Ok(Some(json!({ "folder": folder, "own_folder": own })))
     }
 
+    /// `agent_chats` for an agent that runs on another computer (moved there, or made there):
+    /// its chats are on that computer, listed through the chat held there. `None` when the
+    /// agent runs here.
+    pub(super) async fn placed_chats(
+        &self,
+        project: &str,
+        agent: &str,
+    ) -> anyhow::Result<Option<Value>> {
+        let Some(placed) = self.placed_get(project, agent) else {
+            return Ok(None);
+        };
+        let chat = self
+            .held_chat(&placed.session)
+            .ok_or_else(|| anyhow::anyhow!("{} no longer holds `{agent}`", placed.place))?;
+        let asked = self.place_op(
+            &chat,
+            ResourceOperationKind::AgentConversations,
+            json!({ "agent": agent }),
+        );
+        match tokio::time::timeout(READ, asked).await {
+            Ok(rows) => Ok(Some(rows?)),
+            Err(_) => anyhow::bail!("{} did not answer in time", placed.place),
+        }
+    }
+
     /// Whether the computer offers the model an agent runs with. When it does not answer in
     /// time the model stays: the move is not the place to guess.
     async fn place_offers(&self, chat: &HeldChat, model: Option<&str>) -> bool {

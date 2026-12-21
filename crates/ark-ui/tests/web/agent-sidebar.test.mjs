@@ -145,6 +145,11 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     context: () => ({ total: 0, budget: 64000 }),
     dictation_status: () => ({ status: "unavailable" }),
     resource,
+    // An agent's chats in a folder of this computer, asked as a window call (no chat needed).
+    agent_chats: ({ project, agent }) => {
+      control.agentChatsCalls = (control.agentChatsCalls || 0) + 1;
+      return resource({ ref: { kind: "project", location: { runtime: "fixture", project, session: "window-call" } }, operation: { kind: "agent_conversations", input: { agent, project } } });
+    },
     // The Schedules view's window call: the same stand-in as a folder's schedule operations.
     folder_schedule: ({ project, op, input }) => resource({
       ref: { kind: "project", location: { runtime: "fixture", project, session: "folder-call", missing: !scheds?.[project] && !agents.some((a) => a.project === project) } },
@@ -557,6 +562,22 @@ test("Search lists an agent on another computer and opens its chat there", () =>
   await page.waitForFunction(() => window.openedAt);
   assert.deepEqual(await page.evaluate(() => window.openedAt), { runtime: "laptop", project: "remote-p", session: "held-1" });
 }, {
+  agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: true, session: "held-1" }],
+  held: { "held-1": { runtime: "laptop", project: "remote-p" } },
+}));
+
+// With a chat of another computer on screen, this computer's agents are still asked here. Search
+// asked the other computer, which knows no folder of this one ("Some results are not available"),
+// found live with an agent of a second Mac open.
+test("Search with another computer's chat on screen lists this computer's agents' chats", () => fixture(async (page) => {
+  await page.locator('#agents .agent-btn[data-name="scout"]').first().click();
+  await page.waitForFunction(() => window.openedAt);
+  const titles = await searchRows(page);
+  assert.equal(await page.locator(".palette-note").count(), 0, "no warning");
+  assert.ok(titles.includes("Chapter one"), `${titles}`);
+  assert.ok(titles.includes("Scout"), `${titles}`);
+}, {
+  conversations: searchConversations,
   agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: true, session: "held-1" }],
   held: { "held-1": { runtime: "laptop", project: "remote-p" } },
 }));

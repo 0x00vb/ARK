@@ -1224,7 +1224,10 @@ const waitingFirst = (chats) => [...chats].sort((a, b) => (RANK[a.mark] ?? 2) - 
 
 /// An agent's chats: a tile opens the first, the Chats menu lists them in this order.
 async function agentChats(entry) {
-  const rows = await api.call("agent_conversations", { agent: entry.name, project: entry.project });
+  // With a chat of another computer on screen, a resource call goes there: ask this computer.
+  const rows = currentLocation().runtime !== state.runtime
+    ? await transport.call("agent_chats", { agent: entry.name, project: entry.project })
+    : await api.call("agent_conversations", { agent: entry.name, project: entry.project });
   return waitingFirst((Array.isArray(rows) ? rows : []).map(row => ({ id: row.id, title: row.title || "Untitled chat", updated_at: row.updated_at, default: !!row.default, turns: row.turns || 0,
     mark: row.asking ? "asking" : row.running ? "working" : null })));
 }

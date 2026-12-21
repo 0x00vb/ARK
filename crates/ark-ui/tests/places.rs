@@ -2386,6 +2386,14 @@ async fn the_sidebars_own_calls_answer_here_while_a_held_chat_is_shown() {
         let v = a.call(method, params).await;
         assert!(v.is_ok(), "{method}: {:?}", v.err());
     }
+    // This computer answers for its own folder: it has no `scout`, the server is not asked.
+    let said = a
+        .call("agent_chats", json!({ "project": here, "agent": "scout" }))
+        .await
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(said.contains("no agent named `scout`"), "{said}");
 }
 
 /// Opening a moved agent's chat waits on a server that does not answer. A window that goes

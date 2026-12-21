@@ -985,6 +985,7 @@ impl Host {
             | "exchange_lines"
             | "exchange_talk"
             | "agent_contacts"
+            | "agent_chats"
             | "folder_schedule"
             | "attention_clear"
             | "attention_open"

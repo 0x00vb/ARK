@@ -5757,6 +5757,9 @@ impl Host {
                     ark_interact::ark_orchestrate::agent_contacts(&self.engine.store, &project)?,
                 )?)
             }
+            // An agent's chats in a top folder of this computer, for a window that shows a chat
+            // of another computer (Search, the Chats menu): the resource call goes by that chat.
+            "agent_chats" => self.project_agent_conversations(&s("project"), &s("agent")),
             // What agents said to each other (ADR 0119), read from the store like the contacts:
             // a chat's lines, and the messages between two agents.
             "exchange_lines" | "exchange_talk" => {

@@ -87,6 +87,7 @@ const base = {
 };
 state.orch = {};
 window.emitOrch = () => (state.orch["ark:orch"] || []).forEach((fn) => fn({}));
+window.base = base;
 window.mount = (options = {}) => {
   const host = document.getElementById("host");
   host.replaceChildren();
@@ -356,6 +357,19 @@ test("no exchange: no line, and an empty exchange says so", async () => {
   await empty.locator(".xline").first().click();
   await empty.getByText("No messages yet.").waitFor();
   await empty.close();
+});
+
+// A chat that runs on another computer: its agents' exchanges are kept there, and the window call
+// answers from this computer, which knows no folder of it. It failed every 2 to 3 seconds (found
+// live with an agent of a second Mac open). No read, no line.
+test("a chat on another computer reads no exchanges", async () => {
+  const page = await open({ mount: false, wait: false });
+  await page.evaluate(() => { window.state.reads.length = 0; window.base.remoteResource = true; window.mount(); });
+  await page.waitForSelector(".turn");
+  await page.waitForTimeout(300);
+  assert.deepEqual(await page.evaluate(() => window.state.reads.filter((r) => r[0] === "exchange_lines").length), 0);
+  assert.equal(await page.locator(".xline").count(), 0);
+  await page.close();
 });
 
 test("a turn that gets its line later fades it in, the first read does not", async () => {

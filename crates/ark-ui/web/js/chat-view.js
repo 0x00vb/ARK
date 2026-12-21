@@ -259,7 +259,8 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
 
   async function loadLines() {
     const t = target();
-    if (!exchanges || disposed || !t) return;
+    // A chat on another computer: its agents' exchanges are kept there, out of this call's reach.
+    if (!exchanges || disposed || !t || base.remoteResource) return;
     let rows;
     try {
       rows = await base.call("exchange_lines", { project: t.project, agent: t.agent, session: t.session || "" });

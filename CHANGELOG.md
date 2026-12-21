@@ -17,6 +17,9 @@
 - Search and an agent's Chats menu, with a chat of another computer on screen, list this
   computer's agents' chats again. They asked the other computer, which knows no folder here
   ("Some results are not available"). New window call `agent_chats {project, agent}`.
+- A chat that runs on another computer no longer asks for its agents' exchanges every 2 to 3
+  seconds: they are kept on that computer, and the call answered from this one with "there is
+  no project here". The quiet line under a turn is not shown for such a chat.
 - DeepSeek V4.1 Flash on OpenCode Go writes its tool calls as `<｜DSML｜ calls>` with a space
   after each tag. ARK read only `tool_calls` without the space, so the markup showed as the
   answer and nothing ran (a file it was asked to write, a schedule). Found in the live check

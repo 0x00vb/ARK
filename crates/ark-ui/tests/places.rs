@@ -1203,6 +1203,8 @@ async fn an_app_job_on_the_chats_computer_reports_to_this_window() {
         .project_handler("job.run", |ctx, _| async move {
             let emitter = ctx.emitter();
             tokio::spawn(async move {
+                // An install takes time: the window's stream of this computer is up by then.
+                tokio::time::sleep(Duration::from_millis(500)).await;
                 emitter.emit(
                     "job:state",
                     json!({ "id": 7, "state": "running", "text": "npm" }),

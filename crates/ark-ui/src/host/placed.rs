@@ -16,6 +16,9 @@ use ark_interact::links::State;
 
 const PLACED: &str = "placed_agent";
 
+/// A placed agent that was deleted, kept so that Undo can bring it back on its computer.
+const ENDED: &str = "placed_agent_ended";
+
 /// How long a sidebar read waits for a computer's answer before showing what is remembered.
 const READ: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -233,14 +236,16 @@ impl Host {
         // Each computer is asked at once: a slow one costs its bound once, not once per agent.
         // A mirror was just read from its computer.
         let fresh = futures::future::join_all(self.placed_all().into_iter().map(|p| async {
-            if p.mirror {
-                Some(p)
+            let p = if p.mirror {
+                p
             } else {
-                self.placed_fresh(p).await
-            }
+                self.placed_fresh(p).await?
+            };
+            let work = self.placed_work(&p).await;
+            Some((p, work))
         }))
         .await;
-        for placed in fresh.into_iter().flatten() {
+        for (placed, work) in fresh.into_iter().flatten() {
             let Some(project) = self
                 .engine
                 .store
@@ -264,7 +269,7 @@ impl Host {
                 "look": agent.spec.look,
                 "role": agent.spec.role,
                 "state": agent.state,
-                "asking": false,
+                "asking": work.as_ref().is_some_and(|w| w.0),
                 "running": agent.running,
                 "updated_ms": agent.updated_ms,
                 "preview": placed.preview,
@@ -273,6 +278,9 @@ impl Host {
                 "description": agent.spec.description,
                 "folder": placed.folder,
                 "own_folder": placed.own_folder,
+                // Its chats at work, as its computer says: none when it was not asked or did not
+                // answer, so the sidebar shows no more than "Working".
+                "live": work.map(|w| w.1),
                 "place": placed.place,
                 // Its computer answers: an agent of one that does not is shown dimmed.
                 "online": self.links.state(&placed.place) == Some(State::Ok),
@@ -287,6 +295,20 @@ impl Host {
         }
         list.sort_by_key(|row| std::cmp::Reverse(row["updated_ms"].as_u64().unwrap_or(0)));
         Ok(rows)
+    }
+
+    /// The work of a placed agent that its record says has some, from its computer: an idle
+    /// agent has none and an away computer is not asked.
+    async fn placed_work(&self, placed: &Placed) -> Option<(bool, Vec<Value>)> {
+        let agent = &placed.record;
+        if agent.running.is_empty() {
+            return Some((false, Vec::new()));
+        }
+        let chat = self.held_chat(&placed.session)?;
+        if self.links.state(&chat.place) != Some(State::Ok) {
+            return None;
+        }
+        self.place_work(&chat, &agent.name).await
     }
 
     /// `placed` as its computer says it is now; as remembered when it does not answer. `None`
@@ -498,8 +520,123 @@ impl Host {
             json!({ "agent": agent }),
         )
         .await?;
+        ended_keep(&self.engine.store, &placed)?;
         self.placed_forget(project, agent)?;
         Ok(true)
+    }
+
+    /// Undo of a delete for an agent that ran on another computer: it starts there again as it
+    /// was and is placed here as before. `false` when no such agent was deleted.
+    pub(super) async fn placed_restore(&self, project: &str, agent: &str) -> anyhow::Result<bool> {
+        if self.placed_get(project, agent).is_some() {
+            return Ok(true);
+        }
+        let Some(ended) = ended_read(&self.engine.store, project, agent) else {
+            return Ok(false);
+        };
+        let chat = self
+            .held_chat(&ended.session)
+            .ok_or_else(|| anyhow::anyhow!("{} no longer holds `{agent}`", ended.place))?;
+        let spawned = self
+            .place_op(
+                &chat,
+                ResourceOperationKind::SpawnAgent,
+                json!({ "spec": ended.record.spec }),
+            )
+            .await?;
+        self.placed_keep(&Placed {
+            record: serde_json::from_value(spawned)?,
+            ..ended
+        })?;
+        ended_delete(&self.engine.store, project, agent)?;
+        Ok(true)
+    }
+
+    /// What an agent on another computer is doing now, from the chats it lists: whether one
+    /// asks the person, and the chats at work or waiting, waiting first. `None` when its
+    /// computer did not answer in time.
+    async fn place_work(&self, chat: &HeldChat, agent: &str) -> Option<(bool, Vec<Value>)> {
+        let asked = self.place_op(
+            chat,
+            ResourceOperationKind::AgentConversations,
+            json!({ "agent": agent }),
+        );
+        let rows = tokio::time::timeout(READ, asked).await.ok()?.ok()?;
+        let mut live: Vec<Value> = rows
+            .as_array()?
+            .iter()
+            .filter(|t| t["asking"] == true || !t["running"].is_null())
+            .map(|t| {
+                json!({
+                    "id": t["id"],
+                    "title": t["title"],
+                    "asking": t["asking"] == true,
+                    "default": t["default"] == true,
+                })
+            })
+            .collect();
+        live.sort_by_key(|t| t["asking"] != true);
+        Some((live.iter().any(|t| t["asking"] == true), live))
+    }
+
+    /// The chat held on `place` for the agents `project` placed there.
+    fn place_chat_of(&self, project: &str, place: &str) -> anyhow::Result<(HeldChat, Vec<String>)> {
+        let here: Vec<Placed> = self
+            .placed_all()
+            .into_iter()
+            .filter(|p| {
+                p.project == project && p.place == place && p.record.state != AgentState::Terminated
+            })
+            .collect();
+        let first = here
+            .first()
+            .ok_or_else(|| anyhow::anyhow!("no agent of this folder runs on {place}"))?;
+        let chat = self
+            .held_chat(&first.session)
+            .ok_or_else(|| anyhow::anyhow!("{place} no longer holds this folder"))?;
+        Ok((chat, here.iter().map(|p| p.record.name.clone()).collect()))
+    }
+
+    /// `folder_schedule` for the agents of a folder that run on `place`: read and changed
+    /// through the chat held there. The schedules are that computer's; only the folder's
+    /// agents placed there are listed.
+    pub(super) async fn placed_schedule(
+        &self,
+        project: &str,
+        place: &str,
+        op: &str,
+        input: &Value,
+    ) -> anyhow::Result<Value> {
+        let (chat, names) = self.place_chat_of(project, place)?;
+        let schedule = json!({ "schedule": input["schedule"] });
+        let (kind, input) = match op {
+            "list" => (ResourceOperationKind::Schedules, json!({})),
+            "pause" => (ResourceOperationKind::SchedulePause, schedule),
+            "resume" => (ResourceOperationKind::ScheduleResume, schedule),
+            "run" => (ResourceOperationKind::ScheduleRun, schedule),
+            "delete" => (ResourceOperationKind::Unschedule, schedule),
+            _ => anyhow::bail!("a schedule of an agent on {place} is changed on {place}"),
+        };
+        let asked = self.place_op(&chat, kind, input);
+        let answer = match tokio::time::timeout(READ, asked).await {
+            Ok(answer) => answer?,
+            Err(_) => anyhow::bail!("{place} did not answer in time"),
+        };
+        if op != "list" {
+            return Ok(answer);
+        }
+        let rows = answer
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|s| names.iter().any(|n| s["agent"] == n.as_str()))
+            .cloned()
+            .map(|mut s| {
+                s["place"] = json!(place);
+                s
+            })
+            .collect::<Vec<_>>();
+        Ok(Value::Array(rows))
     }
 }
 
@@ -530,6 +667,29 @@ pub(super) fn placed_write(store: &ark_store::Store, placed: &Placed) -> anyhow:
         &placed.project,
         &serde_json::to_value(placed)?,
     )?;
+    Ok(())
+}
+
+fn ended_keep(store: &ark_store::Store, placed: &Placed) -> anyhow::Result<()> {
+    store.put_record(
+        ENDED,
+        &Placed::key(&placed.project, &placed.record.name),
+        &placed.project,
+        &serde_json::to_value(placed)?,
+    )?;
+    Ok(())
+}
+
+fn ended_read(store: &ark_store::Store, project: &str, agent: &str) -> Option<Placed> {
+    store
+        .get_record(ENDED, &Placed::key(project, agent))
+        .ok()
+        .flatten()
+        .and_then(|v| serde_json::from_value(v).ok())
+}
+
+fn ended_delete(store: &ark_store::Store, project: &str, agent: &str) -> anyhow::Result<()> {
+    store.delete_record(ENDED, &Placed::key(project, agent))?;
     Ok(())
 }
 

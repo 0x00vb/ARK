@@ -248,7 +248,7 @@ const api = {
       : row ? row.place || ""
       : state.summary?.place?.name || "";
     const location = p.projectScoped ? { ...current, session: "" } : current;
-    if (p.projectScoped) params = { ...(params || {}), project, place, ...(row && !row.place ? { agent: row.name } : {}) };
+    if (p.projectScoped) params = { ...(params || {}), project, place, ...(row ? { agent: row.name } : {}) };
     const ark = scopedApi(location);
     const where = place || api.hereName() || "This computer";
     const title = p.projectScoped ? `${p.title} · ${project?.name || "Project"} · ${where}` : p.title;
@@ -411,7 +411,7 @@ function shownAgent() {
 /// agent of the project opens its own.
 function panelKey(panel, location, id) {
   const row = panel?.projectScoped ? shownAgent() : null;
-  return resourceKey("panel", location, row && !row.place ? `${id}:${row.name}` : id);
+  return resourceKey("panel", location, row ? `${id}:${row.name}` : id);
 }
 
 function openFileTab(path, params, location, ark) {
@@ -1257,6 +1257,7 @@ async function openEntry(entry) {
   if (entry.session) return api.openAgentChat(entry.name, { project: entry.project, session: entry.session });
   // One of an agent's chats at work (a row under it): that chat. The default opens without an id.
   if (entry.chat) {
+    if (entry.agent.session) return openAgentRow(entry.agent, entry.chat);
     if (!await homeFor(entry.agent, mine)) return false;
     return api.openAgentChat(entry.agent.name, { project: entry.agent.project, conversation: entry.chat.default ? undefined : entry.chat.id });
   }
@@ -1274,13 +1275,14 @@ async function newChatWith(entry) {
   if ((!entry || entry.ark) && !assistant()) return newAgent();
   if (!entry || entry.ark) return arkNewChat();
   if (entry.program) return api.openAgentChat(entry.name, { project: entry.project });
-  if (entry.session) return api.openAgentChat(entry.name, { project: entry.project, session: entry.session });
   const mine = ++opens;
-  if (!await homeFor(entry, mine)) return false;
+  // An agent on another computer starts its new chat there, through its chat held here.
+  const away = !!entry.session;
+  if (!away && !await homeFor(entry, mine)) return false;
   let chats;
   try { chats = await agentChats(entry); } catch (error) { if (mine === opens) toast(error.message); return false; }
   if (mine !== opens) return false;
-  return api.openAgentChat(entry.name, { project: entry.project, ...(chats.some(chat => chat.default) ? { conversation: "new" } : {}) });
+  return api.openAgentChat(entry.name, { project: entry.project, ...(away ? { session: entry.session } : {}), ...(chats.some(chat => chat.default) ? { conversation: "new" } : {}) });
 }
 
 /// The window back on this computer, at the folder of `entry` (an agent of this computer), when
@@ -2254,7 +2256,7 @@ async function searchChats({ scope = null, words = "" } = {}) {
         let chats;
         try { chats = await agentChats(entry); } catch { failedProjects++; return []; }
         return chats.filter(row => row.turns > 0 || row.mark).map(row => ({
-          title: row.title, description: entry.label, updated_at: row.updated_at, mark: row.mark, face: (size) => sidebar.face(entry, size),
+          title: row.title, description: entry.place ? `${entry.label} · ${entry.place}` : entry.label, updated_at: row.updated_at, mark: row.mark, face: (size) => sidebar.face(entry, size),
           open: () => entry.program ? api.openAgentChat(entry.name, { project: entry.project }) : openAgentRow(entry, row),
         }));
       };
@@ -2492,7 +2494,7 @@ async function bootOnce(again) {
     registerCalendar(window.ark);
     // One list of every schedule, when the app runs agents.
     registerSchedules(window.ark, { runtime: () => state.runtime, hasAgents: hasAgentView, loadAgents: () => transport.call("agents", { all: true }),
-    folder: (project, op, input) => transport.call("folder_schedule", { project, op, input }), scopeFilter: () => sidebar ? sidebar.scopeFilter() : () => true });
+    folder: (project, op, input, place) => transport.call("folder_schedule", { project, op, input, ...(place ? { place } : {}) }), scopeFilter: () => sidebar ? sidebar.scopeFilter() : () => true });
   }
   if (detachedWindow) {
     secondaryChats.get(detachedSession)?.dispose();

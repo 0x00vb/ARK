@@ -11,6 +11,27 @@
   chats. The window call `agent_chats` now answers for every agent and asks the agent's
   computer through the chat held there; the far computer needs only the `agent_conversations`
   operation of 0.68.0.
+- Search lists one row per chat of an agent on another computer (it listed one row for the
+  agent) and each row says its computer ("Scout · laptop"). A computer that went away since the
+  sidebar read it counts as unavailable: Search says "Some results are not available" and keeps
+  the rest. A moved agent whose held chat is gone now says "<computer> no longer holds
+  <agent>" instead of listing its old chats from this computer.
+- The Chats menu says why it could not load ("laptop did not answer in time") above Try again.
+- New chat with an agent on another computer starts a new conversation there. It opened the
+  agent's existing chat.
+- Undo after Delete brings an agent that lived on another computer back on that computer. A
+  moved agent came back on this one, a made-there agent said "no agent". The delete keeps the
+  agent's record (`placed_agent_ended`) so that Undo knows where it ran.
+- The Schedules view lists the schedules of agents on other computers, read through the chat
+  held there (`folder_schedule` takes `place`), and pauses, resumes, runs and deletes them
+  there. Their words and time are not changed from here (the far computer has no call to set a
+  schedule), and New offers only agents of this computer.
+- A tile of an agent on another computer shows Needs you, and its chats at work list under it
+  as they do for an agent of this computer. The row's `asking` and `live` come from the far
+  computer's `agent_conversations`, read only for an agent its record says has work.
+- The Terminal of an agent on another computer opens in the agent's own folder there. The
+  `terminal_open` resource operation takes `agent`; a computer older than this version ignores
+  it and opens the project's folder.
 
 ## [0.69.0] - 2026-12-21
 

@@ -151,15 +151,24 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
       // An agent placed on another computer: this computer asks that computer, whichever chat is shown.
       if (agents.some((row) => row.place && row.name === agent && row.project === project)) {
         control.placedChatsCalls = (control.placedChatsCalls || 0) + 1;
+        if (control.failPlaced) throw Error(control.failPlaced);
         return structuredClone(conversations[`far:${agent}`] || [{ id: `default-${agent}`, title: agent, updated_at: iso(HOUR), turns: 0, running: null, asking: false, default: true }]);
       }
       return resource({ ref: { kind: "project", location: { runtime: "fixture", project, session: "window-call" } }, operation: { kind: "agent_conversations", input: { agent, project } } });
     },
     // The Schedules view's window call: the same stand-in as a folder's schedule operations.
-    folder_schedule: ({ project, op, input }) => resource({
+    folder_schedule: ({ project, op, input, place }) => {
+      // An agent on another computer: its schedules are that computer's, and are not made or edited from here.
+      if (place) {
+        control.placedScheduleCalls = [...(control.placedScheduleCalls || []), { project, place, op }];
+        if (op === "set") throw Error(`a schedule of an agent on ${place} is changed on ${place}`);
+        if (control.failPlaced) throw Error(control.failPlaced);
+        project = `${place}/${project}`;
+      }
+      return resource({
       ref: { kind: "project", location: { runtime: "fixture", project, session: "folder-call", missing: !scheds?.[project] && !agents.some((a) => a.project === project) } },
       operation: { kind: { list: "schedules", set: "schedule_set", pause: "schedule_pause", resume: "schedule_resume", run: "schedule_run", delete: "unschedule" }[op], input },
-    }),
+    }); },
     open_project: (params) => { switchTo(params.id, generalChats.find((chat) => chat.project === params.id)?.id || `empty-${params.id}`); return null; },
     open_session: async (params) => {
       // A chat held for another computer (ADR 0114, 0139): its summary names that runtime. One
@@ -561,7 +570,7 @@ test("Search lists an agent on another computer and opens its chat there", () =>
   const titles = await searchRows(page);
   assert.equal(await page.locator(".palette-note").count(), 0, "no warning for an agent of another computer");
   assert.ok(titles.includes("Scout notes") && titles.includes("Scout plan"), `${titles}`);
-  assert.match(await page.locator(".palette-item", { hasText: "Scout plan" }).innerText(), /laptop|Scout/);
+  assert.equal(await page.locator(".palette-item", { hasText: "Scout plan" }).locator(".palette-item-main .palette-hint").textContent(), "Scout · laptop", "the row says whose chat it is and where it runs");
   assert.equal(control.placedChatsCalls, 1, "asked the agent's computer through this one");
   await page.locator(".palette-input").fill("scout notes");
   await page.keyboard.press("Enter");
@@ -619,6 +628,117 @@ test("Search with another computer's chat on screen lists this computer's agents
     ] },
   }));
 }
+
+// An agent on another computer in the fixture: `extra` changes its row.
+const farScout = (extra = {}) => ({ project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: true, session: "held-1", ...extra });
+const farHeld = { "held-1": { runtime: "laptop", project: "remote-p" } };
+
+test("the Chats menu of an agent on a computer that does not answer says why, with Try again", () => fixture(async (page, { control }) => {
+  control.failPlaced = "laptop did not answer in time";
+  await page.locator('#agents .agent-btn[data-name="scout"]').first().click();
+  await page.waitForFunction(() => window.openedAt);
+  await page.locator(".identity-chats-btn").click();
+  await page.locator(".recent-error").waitFor();
+  assert.equal(await page.locator(".recent-error .recent-reason").textContent(), "laptop did not answer in time");
+  assert.equal(await page.locator(".recent-error").getByText("Could not load", { exact: true }).count(), 1);
+  control.failPlaced = null;
+  await page.getByRole("menuitem", { name: "Try again" }).click();
+  await page.locator(".recent-row").first().waitFor();
+  assert.equal(await page.locator(".recent-error").count(), 0);
+}, { agents: [...agentRows(3), farScout()], held: farHeld }));
+
+test("a raw failure in the Chats menu is worded plainly, never shown as it came", () => fixture(async (page, { control }) => {
+  control.failPlaced = "provider: anthropic returned 500: {\"error\":\"x\"}";
+  await page.locator('#agents .agent-btn[data-name="scout"]').first().click();
+  await page.waitForFunction(() => window.openedAt);
+  await page.locator(".identity-chats-btn").click();
+  await page.locator(".recent-error").waitFor();
+  const reason = await page.locator(".recent-reason").textContent();
+  assert.doesNotMatch(reason, /provider|\{|returned/);
+}, { agents: [...agentRows(3), farScout()], held: farHeld }));
+
+// A computer that went away since the sidebar read it counts as a source that is not available:
+// Search says so, and still lists what it could read.
+test("Search with a far computer that does not answer says some results are not available and keeps the rest", () => fixture(async (page, { control }) => {
+  control.failPlaced = "laptop is not answering";
+  const titles = await searchRows(page);
+  assert.equal(await page.locator(".palette-note").count(), 1);
+  assert.match(await page.locator(".palette-note").innerText(), /Some results are not available/);
+  assert.ok(titles.includes("Chapter one"), `this computer's chats stay: ${titles}`);
+  assert.ok(!titles.some((t) => t.startsWith("Scout")), `${titles}`);
+  control.failPlaced = null;
+  await page.locator(".palette-note").getByRole("button", { name: "Try again" }).click();
+  await page.locator(".palette-item", { hasText: "Scout notes" }).waitFor();
+  assert.equal(await page.locator(".palette-note").count(), 0);
+}, {
+  conversations: { ...searchConversations, "far:Scout": [{ id: "far-2", title: "Scout notes", updated_at: iso(HOUR), turns: 3, running: null, asking: false, default: false }] },
+  agents: [...agentRows(3), farScout()], held: farHeld,
+}));
+
+// New chat starts a conversation, as it does for an agent of this computer: it opened the agent's
+// held chat (its existing conversation) before.
+test("New chat with an agent on another computer starts a new conversation there", () => fixture(async (page) => {
+  await agent(page, "a", "Scout").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "New chat", exact: true }).click();
+  await page.waitForFunction(() => window.opened.at(-1)?.conversation === "new");
+  assert.deepEqual(await page.evaluate(() => window.opened.at(-1)), { name: "Scout", project: "a", conversation: "new" });
+  assert.deepEqual(await page.evaluate(() => window.openedAt), { runtime: "laptop", project: "remote-p", session: "held-1" });
+  // ⌘N does the same with the agent in view.
+  await page.keyboard.press("Meta+n");
+  await page.waitForFunction(() => window.opened.filter((open) => open.conversation === "new").length === 2);
+  assert.equal(await page.evaluate(() => window.ark.summary().location.runtime), "laptop", "the window stays on that computer");
+}, { agents: [...agentRows(3), farScout()], held: farHeld }));
+
+test("New chat with an agent on another computer that has no default chat yet opens that one", () => fixture(async (page) => {
+  await agent(page, "a", "Scout").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "New chat", exact: true }).click();
+  await page.waitForFunction(() => window.opened.at(-1)?.name === "Scout");
+  assert.deepEqual(await page.evaluate(() => window.opened.at(-1)), { name: "Scout", project: "a" });
+}, { agents: [...agentRows(3), farScout()], held: farHeld, conversations: { "far:Scout": [{ id: "far-2", title: "Scout notes", updated_at: iso(HOUR), turns: 3, running: null, asking: false, default: false }] } }));
+
+test("New chat with an agent on a computer that does not answer says so and opens nothing", () => fixture(async (page, { control }) => {
+  control.failPlaced = "laptop did not answer in time";
+  await agent(page, "a", "Scout").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "New chat", exact: true }).click();
+  await page.locator(".toast", { hasText: "laptop did not answer in time" }).waitFor();
+  assert.equal(await page.evaluate(() => window.opened.length), 0);
+}, { agents: [...agentRows(3), farScout()], held: farHeld }));
+
+// An agent on another computer shows what it does there: the mark, its line and its chats at work.
+test("an agent on another computer shows Needs you and its chats at work under it, and a click opens that chat there", () => fixture(async (page) => {
+  const scout = page.locator('#agents .agent-item[data-key="a/Scout"]');
+  await scout.locator(".agent-sub").waitFor();
+  assert.equal(await scout.locator(".agent-sub").textContent(), "Needs you");
+  const live = page.locator('#agents .agent-item[data-agent="a/Scout"] .agent-live-row');
+  assert.deepEqual(await live.evaluateAll((rows) => rows.map((row) => row.textContent.trim())), ["Fix the pay button", "Release notes"]);
+  assert.equal(await live.nth(0).getAttribute("data-mark"), "asking");
+  await live.nth(1).click();
+  await page.waitForFunction(() => window.opened.at(-1)?.conversation === "c2");
+  assert.deepEqual(await page.evaluate(() => window.opened.at(-1)), { name: "Scout", project: "a", conversation: "c2" });
+  assert.deepEqual(await page.evaluate(() => window.openedAt), { runtime: "laptop", project: "remote-p", session: "held-1" }, "opened on its computer");
+}, {
+  agents: [...agentRows(3), farScout({ state: "running", asking: true, running: ["t1", "t2"], live: [
+    { id: "c1", title: "Fix the pay button", asking: true, default: false },
+    { id: "c2", title: "Release notes", asking: false, default: false },
+  ] })],
+  held: farHeld,
+}));
+
+test("an agent on another computer whose work was not read still shows Working, and none listed under it", () => fixture(async (page) => {
+  const scout = page.locator('#agents .agent-item[data-key="a/Scout"]');
+  await scout.locator(".agent-sub").waitFor();
+  assert.equal(await scout.locator(".agent-sub").textContent(), "Working");
+  assert.equal(await page.locator("#agents .agent-live-row").count(), 0);
+}, { agents: [...agentRows(3), farScout({ state: "running", running: ["t1"], live: null })], held: farHeld }));
+
+// An agent's Terminal opens in its own folder on the computer it runs on.
+test("the Terminal of an agent on another computer names the agent and that computer", () => fixture(async (page, { control }) => {
+  await agent(page, "a", "Scout").click();
+  await page.waitForFunction(() => window.openedAt);
+  await page.evaluate(() => window.ark.openPanel("terminal"));
+  for (let i = 0; i < 100 && !control.terminals?.length; i++) await page.waitForTimeout(20);
+  assert.deepEqual(control.terminals.map(({ place, agent }) => ({ place, agent })), [{ place: "laptop", agent: "Scout" }]);
+}, { agents: [...agentRows(3), farScout()], held: farHeld }));
 
 test("Search in an app with only its agents lists their chats and no ARK chats", () => fixture(async (page) => {
   await page.evaluate(() => { window.ark.newAgent({ assistant: false, open() {} }); window.ark.refreshSidebar(); });
@@ -1334,6 +1454,59 @@ test("a delete left for a folder that is gone is dropped, not sent forever", () 
   await page.waitForFunction(() => JSON.parse(localStorage.getItem("ark.schedules.deleting") || "[]").length === 0);
   assert.equal(control.scheduleCalls.some((c) => c.folder === "gone"), false);
 }, { scheds: twoFolders() }));
+
+// An agent on another computer keeps its schedules there. The view reads them through this computer, lists
+// them with the others, and pauses, runs and deletes them there; their words and time are not changed from
+// here (the far computer has no call for it), and New offers only agents of this computer.
+test("Schedules lists an agent's schedules on another computer, and pauses, runs and deletes them there", () => fixture(async (page, { control }) => {
+  await openSchedules(page);
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 2);
+  assert.deepEqual((await rowTexts(page)).sort(), ["Check the far build", "Sum up the week"]);
+  assert.deepEqual(control.placedScheduleCalls, [{ project: "a", place: "laptop", op: "list" }], "asked once, through this computer");
+  await page.locator(".sched-row", { hasText: "Check the far build" }).click();
+  const form = page.locator(".sched-form");
+  await form.waitFor();
+  assert.equal(await form.locator("textarea").evaluate((el) => el.readOnly), true, "the words are not changed from here");
+  assert.equal(await form.getByRole("button", { name: "Save" }).count(), 0);
+  assert.equal(await form.getByRole("button", { name: "Change time" }).count(), 0);
+  await form.getByRole("button", { name: "Pause" }).click();
+  await page.locator(".sched-row.dim", { hasText: "Check the far build" }).waitFor();
+  assert.ok(control.scheduleCalls.some((c) => c.folder === "laptop/a" && c.kind === "schedule_pause" && c.input.schedule === "s-9"));
+  assert.ok(control.placedScheduleCalls.some((c) => c.op === "pause" && c.place === "laptop" && c.project === "a"));
+  await page.locator(".sched-row", { hasText: "Check the far build" }).click();
+  await page.locator(".sched-form").getByRole("button", { name: "Delete" }).click();
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("ark.schedules.deleting"))), [{ runtime: "fixture", project: "a", id: "s-9", place: "laptop" }], "a delete left for later knows its computer");
+  assert.equal(control.placedScheduleCalls.some((c) => c.op === "set"), false, "nothing is written to the far computer's schedule words");
+}, {
+  scheds: { a: [sched("s-1", "Mia", "Sum up the week")], b: [], c: [], "laptop/a": [sched("s-9", "Scout", "Check the far build", { place: "laptop" })] },
+  agents: [...agentRows(3), farScout()], held: farHeld,
+}));
+
+test("New schedule offers only agents of this computer", () => fixture(async (page) => {
+  await openSchedules(page);
+  await page.locator(".sched-row").first().waitFor();
+  await page.locator(".sched-head .btn").click();
+  const names = await page.locator(".sched-agent").allTextContents();
+  assert.ok(names.length >= 2, `${names}`);
+  assert.ok(!names.some((n) => /Scout/.test(n)), `${names}`);
+}, { scheds: { a: [sched("s-1", "Mia", "Sum up the week")], b: [], c: [], "laptop/a": [sched("s-9", "Scout", "Check the far build", { place: "laptop" })] }, agents: [...agentRows(3), farScout()], held: farHeld }));
+
+test("Schedules say a far computer did not answer, never that its agent has none", () => fixture(async (page, { control }) => {
+  await openSchedules(page);
+  await page.locator(".sched-down").waitFor();
+  assert.match(await page.locator(".sched-down").innerText(), /laptop did not answer/);
+  assert.deepEqual(await rowTexts(page), ["Sum up the week"]);
+  assert.equal(control.placedScheduleCalls, undefined, "an away computer is not asked");
+  assert.equal(await page.locator(".sched-none", { hasText: "No schedules" }).count(), 0);
+}, { scheds: { a: [sched("s-1", "Mia", "Sum up the week")], b: [], c: [] }, agents: [...agentRows(3), farScout({ online: false })], held: farHeld }));
+
+test("Schedules say a far computer that fails to answer a read did not answer", () => fixture(async (page, { control }) => {
+  control.failPlaced = "laptop did not answer in time";
+  await openSchedules(page);
+  await page.locator(".sched-down").waitFor();
+  assert.match(await page.locator(".sched-down").innerText(), /laptop did not answer/);
+  assert.deepEqual(await rowTexts(page), ["Sum up the week"]);
+}, { scheds: { a: [sched("s-1", "Mia", "Sum up the week")], b: [], c: [] }, agents: [...agentRows(3), farScout()], held: farHeld }));
 
 test("Schedules has no button without an app that draws agents' chats, and says No schedules when empty", async () => {
   await fixture(async (page) => {

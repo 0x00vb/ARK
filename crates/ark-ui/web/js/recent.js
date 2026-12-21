@@ -3,6 +3,7 @@
 // place; the first time, three placeholder rows hold its place.
 
 import { h, icon, ago } from "./dom.js";
+import { plainFailure } from "./failure.js";
 
 const SHOWN = 8;
 const lists = new Map();
@@ -37,7 +38,7 @@ export function openRecent(anchor, { keyboard, key, load, current, newChat, open
     const focused = menu.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     list.setAttribute("aria-busy", String(state.loading));
     if (state.error) {
-      list.replaceChildren(h("div.recent-error", h("span", "Could not load"),
+      list.replaceChildren(h("div.recent-error", h("span.recent-error-text", h("span", "Could not load"), state.reason ? h("span.recent-reason", state.reason) : null),
         h("button.menu-item.recent-retry", { type: "button", role: "menuitem", onclick: () => void refresh() }, "Try again")));
       return;
     }
@@ -67,8 +68,11 @@ export function openRecent(anchor, { keyboard, key, load, current, newChat, open
     let rows;
     try {
       rows = await load();
-    } catch {
-      if (mine === generation && menu.isConnected) draw({ error: true });
+    } catch (error) {
+      // The reason shows as the host worded it (a computer that does not answer is named); a raw failure is worded plainly.
+      const raw = String(error?.message || "").trim();
+      const reason = raw.length > 120 ? "" : plainFailure(raw)?.text || raw;
+      if (mine === generation && menu.isConnected) draw({ error: true, reason });
       return;
     }
     lists.set(key, rows);

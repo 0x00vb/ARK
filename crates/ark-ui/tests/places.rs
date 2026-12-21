@@ -3539,3 +3539,551 @@ async fn the_agent_folder_operation_stays_within_its_chats_project() {
     let e = call(location, "project").await.unwrap_err().to_string();
     assert!(e.contains("no linked chat owns that resource"), "{e}");
 }
+
+/// A stand-in for the network between two computers: it passes bytes until frozen, then holds
+/// them, so a computer seems to take a call and never answer it.
+async fn stalling_proxy(to: u16) -> (u16, Arc<std::sync::atomic::AtomicBool>) {
+    use std::sync::atomic::AtomicBool;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let frozen = Arc::new(AtomicBool::new(false));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let flag = frozen.clone();
+    tokio::spawn(async move {
+        while let Ok((client, _)) = listener.accept().await {
+            let Ok(server) = tokio::net::TcpStream::connect(("127.0.0.1", to)).await else {
+                continue;
+            };
+            let (client_read, client_write) = client.into_split();
+            let (server_read, server_write) = server.into_split();
+            for (mut from, mut into) in [
+                (
+                    Box::new(client_read) as Box<dyn tokio::io::AsyncRead + Unpin + Send>,
+                    Box::new(server_write) as Box<dyn tokio::io::AsyncWrite + Unpin + Send>,
+                ),
+                (Box::new(server_read), Box::new(client_write)),
+            ] {
+                let flag = flag.clone();
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 16 * 1024];
+                    while let Ok(n) = from.read(&mut buf).await {
+                        if n == 0 {
+                            break;
+                        }
+                        while flag.load(Ordering::SeqCst) {
+                            tokio::time::sleep(Duration::from_millis(20)).await;
+                        }
+                        if into.write_all(&buf[..n]).await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        }
+    });
+    (port, frozen)
+}
+
+fn said(error: anyhow::Result<Value>) -> String {
+    error.err().map(|e| e.to_string()).unwrap_or_default()
+}
+
+/// The Chats menu asks the agent's computer. One that takes the call and never answers gives an
+/// error within the sidebar's bound, not a menu that waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_far_computer_that_does_not_answer_gives_an_error_within_the_bound() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let (through, frozen) = stalling_proxy(port).await;
+    let a = linked(dir_a.path(), through, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (project, _) = moved_scout(&a, json!({"name":"scout"})).await;
+    frozen.store(true, Ordering::SeqCst);
+    let began = std::time::Instant::now();
+    let error = said(
+        a.call("agent_chats", json!({"project": project, "agent": "scout"}))
+            .await,
+    );
+    assert!(error.contains("vps did not answer in time"), "{error}");
+    assert!(
+        began.elapsed() < Duration::from_secs(6),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+/// A computer that answers with a refusal (its token no longer works there): the window gets an
+/// error at once, never a menu that waits out the bound.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_far_computer_that_refuses_gives_an_error_at_once() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (project, _) = moved_scout(&a, json!({"name":"scout"})).await;
+    assert!(Tokens::in_store(dir_b.path()).revoke("laptop").unwrap());
+    let began = std::time::Instant::now();
+    let error = said(
+        a.call("agent_chats", json!({"project": project, "agent": "scout"}))
+            .await,
+    );
+    assert!(!error.is_empty(), "a refusal is an error");
+    assert!(!error.contains("did not answer in time"), "{error}");
+    assert!(
+        began.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+/// The record of a moved agent outlives its computer's link: nothing there is asked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_taken_away_no_longer_holds_its_agents_chats() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let (a, _) = ArkUi::new(app(dir_a.path(), "A", Arc::new(AtomicUsize::new(0))))
+        .computers(ark_ui::computers::ComputerSetup {
+            contract: Arc::new(NoProgram),
+            build: Arc::new(|_| anyhow::bail!("no build")),
+            secrets: Arc::new(ark_sdk::prelude::ark_connect::MemorySecrets::default()),
+            ssh_config: None,
+        })
+        .keep_computer("vps", &format!("http://127.0.0.1:{port}"), &token)
+        .open()
+        .await
+        .unwrap();
+    until("the link to answer", async || {
+        a.links().state("vps") == Some(ark_interact::links::State::Ok)
+    })
+    .await;
+    let (project, _) = moved_scout(&a, json!({"name":"scout"})).await;
+    a.call("computer_remove", json!({ "name": "vps" }))
+        .await
+        .unwrap();
+    let error = said(
+        a.call("agent_chats", json!({"project": project, "agent": "scout"}))
+            .await,
+    );
+    assert_eq!(error, "vps no longer holds `scout`");
+}
+
+/// Delete and Undo on an agent that lives on the linked computer: Undo starts it there again as
+/// it was, whether it was moved there or made there. It came back on this computer (moved) or
+/// said "no agent" (made there) before.
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_a_delete_brings_an_agent_back_on_its_computer() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper","title":"Keeper","look":"pebble-pink"}}),
+    )
+    .await
+    .unwrap();
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &a,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"scout","title":"Scout","look":"pebble-blue"}}),
+    )
+    .await
+    .unwrap();
+    let project = project_of(&a).await;
+    a.call(
+        "agent_move",
+        json!({"agent":"scout","project":project,"place":"vps"}),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    for name in ["scout", "keeper"] {
+        let all = a.call("agents", json!({"all":true})).await.unwrap();
+        let row = row_of(&all, name).unwrap_or_else(|| panic!("{name} listed: {all}"));
+        let (here, there) = (row["project"].clone(), row["location"]["project"].clone());
+        a.call("agent_end", json!({"project": here, "agent": name}))
+            .await
+            .unwrap();
+        let all = a.call("agents", json!({"all":true})).await.unwrap();
+        assert!(row_of(&all, name).is_none(), "{name} ended: {all}");
+        assert!(
+            row_of(&b.call("agents", json!({"all":true})).await.unwrap(), name).is_none(),
+            "{name} ended on B"
+        );
+
+        a.call("agent_restore", json!({"project": here, "agent": name}))
+            .await
+            .unwrap_or_else(|e| panic!("{name} restored: {e}"));
+        let all = a.call("agents", json!({"all":true})).await.unwrap();
+        let back = row_of(&all, name).unwrap_or_else(|| panic!("{name} back: {all}"));
+        assert_eq!(back["place"], "vps", "{back}");
+        assert_eq!(back["mirror"], row["mirror"], "{back}");
+        assert_eq!(back["title"], row["title"], "{back}");
+        assert_eq!(back["look"], row["look"], "{back}");
+        let on_b = b.call("agents", json!({"all":true})).await.unwrap();
+        assert_eq!(
+            row_of(&on_b, name).unwrap_or_else(|| panic!("{name} on B: {on_b}"))["project"],
+            there
+        );
+        // Asking again changes nothing.
+        a.call("agent_restore", json!({"project": here, "agent": name}))
+            .await
+            .unwrap();
+    }
+    // Nothing of the moved agent started on this computer.
+    let here = resource_call(&a, "project", "agents", "", json!({}))
+        .await
+        .unwrap();
+    assert!(
+        here.as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["name"] != "scout" || a["state"] == "terminated"),
+        "{here}"
+    );
+}
+
+/// The Schedules view lists the schedules of an agent that lives on the linked computer, read
+/// there, and pauses, resumes, runs and deletes them there. Changing the words or the time is
+/// not offered: the far computer has no call for it. They were not listed at all before.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_schedules_of_agents_on_the_linked_computer_are_listed_and_kept_there() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper"}}),
+    )
+    .await
+    .unwrap();
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let project = project_of(&a).await;
+    resource_call(
+        &a,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"scout"}}),
+    )
+    .await
+    .unwrap();
+    a.call(
+        "agent_move",
+        json!({"agent":"scout","project":project,"place":"vps"}),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    let there = row_of(&all, "scout").unwrap()["location"]["project"].clone();
+    let keeper = row_of(&all, "keeper").unwrap();
+    let weekdays = json!({ "at": "09:00", "days": ["weekdays"], "tz": "UTC" });
+    let mut made = std::collections::HashMap::new();
+    for (agent, project) in [
+        ("scout", there.clone()),
+        ("keeper", keeper["location"]["project"].clone()),
+    ] {
+        let set = b
+            .call(
+                "folder_schedule",
+                json!({"project": project, "op": "set", "input": {"agent": agent, "objective": format!("{agent} reports"), "when": weekdays}}),
+            )
+            .await
+            .unwrap();
+        made.insert(agent, set["id"].as_str().unwrap().to_string());
+    }
+    // An agent of B that this computer does not list has no row here.
+    let session = row_of(&all, "scout").unwrap()["session"].clone();
+    a.call("open_session", json!({"id": session}))
+        .await
+        .unwrap();
+    resource_call(
+        &a,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"loner"}}),
+    )
+    .await
+    .unwrap();
+    b.call(
+        "folder_schedule",
+        json!({"project": there, "op": "set", "input": {"agent": "loner", "objective": "loner reports", "when": weekdays}}),
+    )
+    .await
+    .unwrap();
+
+    let ask = |op: &'static str, project: Value, schedule: Option<String>| {
+        let a = a.clone();
+        async move {
+            a.call(
+                "folder_schedule",
+                json!({"project": project, "place": "vps", "op": op, "input": {"schedule": schedule}}),
+            )
+            .await
+        }
+    };
+    let here = row_of(
+        &a.call("agents", json!({"all":true})).await.unwrap(),
+        "scout",
+    )
+    .unwrap()["project"]
+        .clone();
+    let rows = ask("list", here.clone(), None).await.unwrap();
+    let agents: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["agent"].as_str().unwrap())
+        .collect();
+    assert_eq!(agents, ["scout"], "{rows}");
+    assert_eq!(rows[0]["place"], "vps");
+    assert_eq!(rows[0]["objective"], "scout reports");
+    // This computer's own list of the folder has none of them.
+    let own = a
+        .call(
+            "folder_schedule",
+            json!({"project": here, "op": "list", "input": {}}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(own, json!([]));
+
+    let id = made["scout"].clone();
+    ask("pause", here.clone(), Some(id.clone())).await.unwrap();
+    assert_eq!(
+        ask("list", here.clone(), None).await.unwrap()[0]["paused"],
+        true
+    );
+    ask("resume", here.clone(), Some(id.clone())).await.unwrap();
+    assert_eq!(
+        ask("list", here.clone(), None).await.unwrap()[0]["paused"],
+        false
+    );
+    let changed = a
+        .call(
+            "folder_schedule",
+            json!({"project": here, "place": "vps", "op": "set", "input": {"schedule": id, "objective": "other"}}),
+        )
+        .await;
+    assert_eq!(
+        said(changed),
+        "a schedule of an agent on vps is changed on vps"
+    );
+    ask("delete", here.clone(), Some(id)).await.unwrap();
+    assert_eq!(ask("list", here, None).await.unwrap(), json!([]));
+    // A made-there agent's schedule is listed the same way, from its own folder.
+    let theirs = ask("list", keeper["project"].clone(), None).await.unwrap();
+    assert_eq!(theirs[0]["agent"], "keeper", "{theirs}");
+    // B still has the one of the agent this computer does not list.
+    let left = b
+        .call(
+            "folder_schedule",
+            json!({"project": there, "op": "list", "input": {}}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(left[0]["agent"], "loner", "{left}");
+}
+
+/// An agent on the linked computer shows what it does there: its chats at work (under its tile)
+/// and a question for the person (the "Needs you" mark). Both were empty before: its row said
+/// `asking: false` and carried no `live`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_on_the_linked_computer_shows_its_work_and_its_question() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper"}}),
+    )
+    .await
+    .unwrap();
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let _ = moved_scout(&a, json!({"name":"scout","tools":["notes.*"]})).await;
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+
+    let idle = row_of(
+        &a.call("agents", json!({"all":true})).await.unwrap(),
+        "scout",
+    )
+    .unwrap();
+    assert_eq!(idle["live"], json!([]), "{idle}");
+    assert_eq!(idle["asking"], false);
+
+    // Slow work, as a chat that has not finished: one chat at work.
+    resource_call(
+        &a,
+        "project",
+        "submit_task",
+        "",
+        json!({"agent":"scout","task":{"objective":"read slowly"}}),
+    )
+    .await
+    .unwrap();
+    let mut working = Value::Null;
+    until("the row to show the chat at work", async || {
+        let row = row_of(
+            &a.call("agents", json!({"all":true})).await.unwrap(),
+            "scout",
+        )
+        .unwrap();
+        let on = row["live"].as_array().is_some_and(|l| l.len() == 1);
+        if on {
+            working = row;
+        }
+        on
+    })
+    .await;
+    assert_eq!(working["live"][0]["default"], true, "{working}");
+    assert_eq!(working["live"][0]["asking"], false, "{working}");
+    assert_eq!(working["asking"], false);
+
+    // A task in a chat set to ask before it changes anything: the row says it needs the person.
+    until("the slow work to end", async || {
+        row_of(
+            &a.call("agents", json!({"all":true})).await.unwrap(),
+            "scout",
+        )
+        .unwrap()["live"]
+            == json!([])
+    })
+    .await;
+    let started = resource_call(
+        &a,
+        "project",
+        "agent_conversation_start",
+        "",
+        json!({"agent":"scout"}),
+    )
+    .await
+    .unwrap();
+    let chat = started["conversation"].as_str().unwrap().to_string();
+    b.call(
+        "chat_execution_mode",
+        json!({ "session": chat, "mode": "manual", "revision": 0 }),
+    )
+    .await
+    .unwrap();
+    resource_call(
+        &a,
+        "project",
+        "submit_task",
+        "",
+        json!({"agent":"scout","task":{"objective":"file the notes","thread":chat}}),
+    )
+    .await
+    .unwrap();
+    until("the row to say it needs the person", async || {
+        row_of(
+            &a.call("agents", json!({"all":true})).await.unwrap(),
+            "scout",
+        )
+        .unwrap()["asking"]
+            == true
+    })
+    .await;
+}
+
+/// The Terminal of an agent on the linked computer opens in that agent's own folder there, as
+/// an agent of this computer's does here. It opened the project's folder before.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_terminal_of_an_agent_on_the_linked_computer_opens_in_its_folder_there() {
+    let (dir_a, dir_b, work) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let summary = a
+        .call(
+            "add_project",
+            json!({ "name": "terminal", "path": work.path() }),
+        )
+        .await
+        .unwrap();
+    let project = summary["project"]["id"].as_str().unwrap().to_string();
+    resource_call(
+        &a,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"scout"}}),
+    )
+    .await
+    .unwrap();
+    a.call(
+        "agent_move",
+        json!({"agent":"scout","project":project,"place":"vps"}),
+    )
+    .await
+    .unwrap();
+    let own = std::fs::canonicalize(dir_b.path().join("scout-folder")).unwrap_or_else(|_| {
+        std::fs::create_dir(dir_b.path().join("scout-folder")).unwrap();
+        std::fs::canonicalize(dir_b.path().join("scout-folder")).unwrap()
+    });
+    a.call(
+        "agent_folder",
+        json!({"agent":"scout","project":project,"path":own}),
+    )
+    .await
+    .unwrap();
+
+    let shell_folder = |agent: &'static str| {
+        let (a, project) = (a.clone(), project.clone());
+        async move {
+            let opened = a
+                .call(
+                    "project_terminal_open",
+                    json!({ "project": project, "agent": agent, "place": "vps", "cols": 80, "rows": 24, "big": true }),
+                )
+                .await
+                .unwrap();
+            a.call(
+                "resource",
+                json!({ "ref": opened["ref"], "operation": { "kind": "terminal_write",
+                        "input": { "data": "pwd -P\n", "sequence": 1 } } }),
+            )
+            .await
+            .unwrap();
+            let mut seen = String::new();
+            until("the shell to print its folder", async || {
+                let read = a
+                    .call(
+                        "resource",
+                        json!({ "ref": opened["ref"], "operation": { "kind": "terminal_read",
+                                "input": { "generation": opened["generation"], "after": 0 } } }),
+                    )
+                    .await
+                    .unwrap();
+                seen = read["data"].as_str().unwrap_or("").to_string();
+                seen.rsplit("pwd -P")
+                    .next()
+                    .is_some_and(|after| after.contains('/'))
+            })
+            .await;
+            a.call(
+                "resource",
+                json!({ "ref": opened["ref"], "operation": { "kind": "terminal_close", "input": {} } }),
+            )
+            .await
+            .unwrap();
+            seen
+        }
+    };
+    let seen = shell_folder("scout").await;
+    assert!(seen.contains(own.to_str().unwrap()), "{seen}");
+    // Without the agent, the project's folder there, as before.
+    let seen = shell_folder("").await;
+    assert!(!seen.contains(own.to_str().unwrap()), "{seen}");
+}

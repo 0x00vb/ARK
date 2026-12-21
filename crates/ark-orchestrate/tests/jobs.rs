@@ -774,3 +774,94 @@ async fn a_schedule_made_with_limits_and_files_has_them_and_a_bad_path_makes_non
     assert!(e.to_string().contains("expected output refused"), "{e}");
     assert_eq!(o.schedules().len(), 1, "the refused one was not made");
 }
+
+#[tokio::test]
+async fn a_run_already_started_keeps_its_limit_when_the_schedules_limit_changes() {
+    let app = App::new();
+    let gate = Arc::new(Notify::new());
+    let o = app
+        .agent(Script::gated(
+            vec![answer("one"), answer("two")],
+            gate.clone(),
+        ))
+        .await;
+    let s = o
+        .schedule("w", TaskSpec::new("check"), When::every_minutes(60))
+        .unwrap();
+    o.change_schedule(&s.id, minutes_and_tokens(Some(45), None))
+        .unwrap();
+    let first = o.run_schedule_now(&s.id).await.unwrap();
+    o.change_schedule(&s.id, minutes_and_tokens(Some(15), None))
+        .unwrap();
+    gate.notify_one();
+    let run = o.wait(&first).await.unwrap();
+    assert_eq!(run.state, TaskState::Done, "{:?}", run.error);
+    assert_eq!(
+        run.budget.timeout_secs,
+        Some(45 * 60),
+        "the run that had started keeps the limit it started with"
+    );
+
+    let next = o.run_schedule_now(&s.id).await.unwrap();
+    gate.notify_one();
+    let run = o.wait(&next).await.unwrap();
+    assert_eq!(
+        run.budget.timeout_secs,
+        Some(15 * 60),
+        "the next run has the new one"
+    );
+}
+
+#[tokio::test]
+async fn a_schedule_saved_before_limits_and_files_loads_and_runs_as_before() {
+    let app = App::new();
+    let o = app.agent(Script::new("script", vec![answer("hi")])).await;
+    let s = o
+        .schedule("w", TaskSpec::new("check"), When::every_minutes(60))
+        .unwrap();
+    let mut old = serde_json::to_value(&s).unwrap();
+    let task = old["task"].as_object_mut().unwrap();
+    task.remove("budget");
+    task.remove("expect");
+    app.ark
+        .engine()
+        .store
+        .put_record("orch_schedule", &s.id, app.project.id.as_str(), &old)
+        .unwrap();
+    drop(o);
+
+    let o = app.agent(Script::new("script", vec![answer("hi")])).await;
+    let loaded = o.schedule_record(&s.id).expect("the old record loads");
+    assert!(loaded.task.expect.is_empty());
+    assert_eq!(loaded.task.budget, None);
+    let id = o.run_schedule_now(&s.id).await.unwrap();
+    let run = o.wait(&id).await.unwrap();
+    assert_eq!(run.state, TaskState::Done, "{:?}", run.error);
+    assert_eq!(run.end(), Some(End::Completed));
+    assert_eq!(
+        run.budget.timeout_secs,
+        Some(UNATTENDED_MINUTES * 60),
+        "it has the unattended default, as it did"
+    );
+}
+
+#[tokio::test]
+async fn a_schedule_made_with_no_files_is_made_as_before_and_one_with_a_bad_file_is_refused() {
+    let app = App::new();
+    let o = app.agent(Script::new("script", vec![])).await;
+    let plain = o
+        .schedule("w", TaskSpec::new("check"), When::every_minutes(60))
+        .unwrap();
+    assert!(plain.task.expect.is_empty(), "no files: nothing to admit");
+    let e = o
+        .schedule(
+            "w",
+            TaskSpec::new("check").expect(["../x"]),
+            When::every_minutes(60),
+        )
+        .unwrap_err();
+    assert!(
+        e.to_string().contains("expected output refused"),
+        "a caller that sets `expect` on its task is checked now, as a job is: {e}"
+    );
+}

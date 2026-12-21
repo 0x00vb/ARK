@@ -44,6 +44,9 @@
   its limit", "Missing report.md" (`ark_interact::orchestration::end_says`). `ScheduleView`
   also carries `max_minutes`, `max_tokens` and `expect`.
 - `/schedules set {json}` makes or changes a schedule with the fields of the window's `set`.
+- `Orchestrator::schedule` and `schedule_with` now check the files a task declares in `expect`
+  when the schedule is made, as a job's are: a path outside the folder is refused then, not at
+  the first run. A task with no `expect` is made as before.
 
 ### Changed
 

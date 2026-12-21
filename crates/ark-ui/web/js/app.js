@@ -2104,6 +2104,9 @@ async function searchChats({ scope = null, words = "" } = {}) {
   const input = h("input.palette-input", { placeholder, "aria-label": placeholder, role: "combobox", "aria-autocomplete": "list", "aria-controls": "chat-search-results", "aria-expanded": "true" });
   input.value = words;
   const list = h("div.palette-list", { id: "chat-search-results", role: "listbox", "aria-busy": "true" }, h("div.palette-empty", "Searching…"));
+  // One live region for the whole search, changed in place: a fresh node per keystroke is announced again each time.
+  const said = h("div.sr-only", { role: "status" });
+  const say = (text) => { if (said.textContent !== text) said.textContent = text; };
   let items = [];
   let failedProjects = 0;
   let loadState = "loading";
@@ -2156,23 +2159,27 @@ async function searchChats({ scope = null, words = "" } = {}) {
     clear(list);
     list.setAttribute("aria-busy", String(loadState === "loading"));
     if (loadState === "loading") {
+      say("");
       list.append(h("div.palette-empty", "Searching…"));
       input.removeAttribute("aria-activedescendant");
       return [];
     }
     if (loadState === "error") {
+      say("");
       list.append(h("div.palette-empty", { role: "status" }, loadError || "Search is not available", h("button.dk-btn", { type: "button", onclick: () => void loadResults() }, "Try again")));
       input.removeAttribute("aria-activedescendant");
       return [];
     }
     if (failedProjects) list.append(h("div.palette-note", "Some results are not available", h("button.dk-btn.ghost", { type: "button", onclick: () => void loadResults() }, "Try again")));
+    let message = "";
     if (!shown.length) {
       const noun = scope ? "chats" : "chats or agents";
-      const message = items.length ? `No match for ${echo(input.value)}`
+      message = items.length ? `No match for ${echo(input.value)}`
         : failedProjects ? "Some results could not be searched"
         : `No ${noun}`;
-      list.append(h("div.palette-empty", { role: "status" }, message));
+      list.append(h("div.palette-empty", message));
     }
+    say(message);
     shown.forEach((item, index) => {
       const face = item.face ? item.face(28) : item.source ? item.source.face?.(item.entry, 28) || null : arkFace(28);
       const row = h("div.palette-item", { id: `chat-search-${index}`, role: "option", "aria-selected": String(index === selected) },
@@ -2199,7 +2206,7 @@ async function searchChats({ scope = null, words = "" } = {}) {
     if (event.key === "Enter" && shown[selected]) { event.preventDefault(); void open(shown[selected]); }
     if (event.key === "Escape") { event.stopPropagation(); close(); }
   });
-  clear(overlay).append(h("div.palette-box", input, list));
+  clear(overlay).append(h("div.palette-box", input, list, said));
   overlay.hidden = false;
   overlay.onmousedown = (event) => event.target === overlay && close();
   input.focus();
@@ -2436,7 +2443,7 @@ function signInScreen() {
     go.disabled = false;
     input.select();
   } }, input, go);
-  clear($("#thread")).append(emptyState({ pose: "friendly", title: "Sign in", line: "Type the code from Settings › Devices on a signed-in device.", children: [form, why] }));
+  clear($("#thread")).append(emptyState({ pose: "friendly", title: "Sign in", detail: "Type the code from Settings\u00a0›\u00a0Devices.", children: [form, why] }));
   input.focus();
 }
 

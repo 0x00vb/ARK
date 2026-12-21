@@ -91,10 +91,16 @@ test("pose files: budget, display at most half the pixel width, and equal to the
     assert.equal(bytes.subarray(8, 12).toString(), "WEBP");
     const wide = 1 + bytes.readUIntLE(24, 3);
     assert.ok(96 <= (HALF[name] ?? Math.floor(wide / 2)) && wide <= 288, `${name} is ${wide} px wide`);
-    if (existsSync(site)) assert.equal(createHash("sha256").update(bytes).digest("hex"), createHash("sha256").update(await readFile(resolve(site, name))).digest("hex"), `${name} differs from ark-site`);
   }
   assert.ok(total <= 60 * 1024, `all poses are ${total} bytes`);
   assert.ok((await stat(resolve(root, "js/empty.js"))).size > 0);
+});
+
+test("pose files equal the brand's export in ark-site", { skip: existsSync(site) ? false : `SKIPPED: ark-site is not beside the repo (${site})` }, async () => {
+  for (const name of ["friendly.webp", "organizes.webp"]) {
+    const hash = async file => createHash("sha256").update(await readFile(file)).digest("hex");
+    assert.equal(await hash(resolve(root, "mascot", name)), await hash(resolve(site, name)), `${name} differs from ark-site`);
+  }
 });
 
 test("a stage arrives with the page's own motion, with no blur or tilt, and stops; a quiet state never moves", async () => fixture(async page => {
@@ -187,6 +193,20 @@ test("a skills catalog says what is empty: no match with Clear search, none inst
   await page.evaluate(() => window.control.dispose());
 }));
 
+test("a catalog with nothing in it says so with no live role: only outcomes that change under the person carry one", async () => fixture(async page => {
+  await page.evaluate(async () => {
+    const call = async () => [];
+    const api = { summary: () => ({ location: { runtime: "mac", project: "p", session: "c" }, place: { name: "Mac" } }), at: () => ({ call }), call, on: () => () => {}, ext: async () => ({}), project: () => ({ id: "p" }), view() {} };
+    const { skillsMarketplace } = await import("/js/marketplace-skills.js");
+    window.control = skillsMarketplace(document.querySelector("#stage"), api);
+  });
+  const none = page.locator(".empty[data-kind=quiet]");
+  await none.waitFor();
+  assert.equal(await none.innerText(), "No skills available.");
+  assert.equal(await none.getAttribute("role"), null);
+  await page.evaluate(() => window.control.dispose());
+}));
+
 test("a board with no item shows the pet over the input; the first item brings the columns", async () => fixture(async page => {
   await page.evaluate(async () => {
     const calls = [];
@@ -224,4 +244,28 @@ test("Schedules with no agent to schedule says so, shows the blocks pet, and New
   assert.equal(await page.locator(".sched-head button").isVisible(), false);
   await stage.getByRole("button", { name: "New agent" }).click();
   assert.match(await page.evaluate(() => window.madeFrom), /empty-action/);
+}));
+
+test("Schedules redraws the right stage when the scope changes, both ways", async () => fixture(async page => {
+  await page.evaluate(async () => {
+    const { registerSchedules } = await import("/js/schedules.js");
+    const ark = { view: view => { window.view = view; }, hiddenFolders: () => [], toast() {} };
+    window.scoped = true;
+    registerSchedules(ark, {
+      runtime: () => "fixture", hasAgents: () => true, folder: async () => [], newAgent() {},
+      loadAgents: async () => [{ name: "Ada", project: "p", project_name: "Folder" }],
+      scopeFilter: () => () => window.scoped,
+    });
+    window.view.render(document.querySelector("#stage"));
+  });
+  const line = () => page.locator(".sched-list > .empty .empty-line").innerText();
+  const action = () => page.locator(".sched-list > .empty .empty-action").innerText();
+  await page.locator(".sched-list > .empty").waitFor();
+  assert.deepEqual([await line(), await action()], ["Nothing scheduled", "New schedule"]);
+  for (const [scoped, expected] of [[false, ["Make an agent first.", "New agent"]], [true, ["Nothing scheduled", "New schedule"]]]) {
+    await page.evaluate(scoped => { window.scoped = scoped; document.dispatchEvent(new CustomEvent("ark:scope")); }, scoped);
+    await page.waitForFunction(text => document.querySelector(".sched-list > .empty .empty-line")?.textContent === text, expected[0]);
+    assert.deepEqual([await line(), await action()], expected);
+    assert.equal(await page.locator(".sched-list > .empty").count(), 1);
+  }
 }));

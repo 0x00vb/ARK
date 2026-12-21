@@ -4,7 +4,11 @@
 
 ### Changed
 
-- Empty states follow one look (`js/empty.js`, internal to the page, not on `window.ark`): one line, one action, and the ARK mascot only where a whole view is empty. The start with no agent and the sign-in screen show the hello pose, a Schedules list with nothing in it and a board with no item show the blocks pose, and utility panes (Files, Processes, Calendar, Search, Settings lists) keep text only, in `--text-2` so it reads in light and dark. Schedules holds New schedule in its empty state and keeps the header button when a folder does not answer. "Not connected" has Try again. Permissions, Processes and the browser's blank tab lost their explainers; search and plugin or skill lists echo the words typed and offer Clear search. Poses ship in `web/mascot/` and are served as `image/webp`.
+- Empty states follow one look (`js/empty.js`, internal to the page, not on `window.ark`): one line, one action, and the ARK mascot only where a whole view is empty. The start with no agent and the sign-in screen show the hello pose, a board with no item and Schedules with no agent to schedule show the blocks pose, and a Schedules list with nothing in it keeps text only, and utility panes (Files, Processes, Calendar, Search, Settings lists) keep text only, in `--text-2` so it reads in light and dark. Schedules holds New schedule in its empty state and keeps the header button when a folder does not answer. "Not connected" has Try again. Permissions, Processes and the browser's blank tab lost their explainers; search and plugin or skill lists echo the words typed and offer Clear search. Poses ship in `web/mascot/` and are served as `image/webp`.
+
+### Fixed
+
+- The sign-in screen (the code field a browser or phone shows with no session) was blank in a window under 760 px wide, because the side pane covered it, and sat at the top of the window at any width. It is now centered and visible.
 
 ## [0.69.0] - 2026-12-21
 

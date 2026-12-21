@@ -33,7 +33,7 @@ export function agentRows(count, { projects = ["a", "b", "c", "d", "e", "f"], tw
   return rows;
 }
 
-async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {}, scheds = null, scope = null, desktop = false, settle = true, failHello = false } = {}) {
+async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {}, scheds = null, scope = null, desktop = false, settle = true, failHello = false, signedOut = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: coarse, reducedMotion });
   if (scope) await context.addInitScript((scope) => localStorage.setItem("ark-project:fixture", JSON.stringify(scope)), scope);
   if (pins || hidden) await context.addInitScript(([pins, hidden]) => {
@@ -181,12 +181,13 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     try {
       const url = new URL(req.url, "http://fixture");
       if (url.pathname === "/events") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": ready\n\n"); stream = res; return; }
-      if (url.pathname === "/session") { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ signed_in: true, pairing: false })); return; }
+      if (url.pathname === "/session") { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ signed_in: !signedOut, pairing: signedOut })); return; }
       if (url.pathname === "/manifest.webmanifest") { res.setHeader("content-type", "application/manifest+json"); res.end(JSON.stringify({ name: "fixture", start_url: "/index.html" })); return; }
       if (url.pathname === "/rpc") {
         let raw = ""; for await (const chunk of req) raw += chunk;
         const { method, params } = JSON.parse(raw);
         calls.push({ method, params });
+        if (signedOut) { res.writeHead(401).end(); return; }
         res.setHeader("content-type", "application/json");
         if (!Object.hasOwn(rpc, method)) { unexpected.push(`RPC ${method}`); res.end(JSON.stringify({ ok: false, error: `Unknown fixture RPC ${method}` })); return; }
         try { res.end(JSON.stringify({ ok: true, result: await rpc[method](params || {}) })); }
@@ -202,8 +203,8 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
-    if (!failHello) await page.locator("#agents .agent-btn").first().waitFor({ state: "attached" });
-    if (agentView && !failHello) await page.evaluate(() => {
+    if (!failHello && !signedOut) await page.locator("#agents .agent-btn").first().waitFor({ state: "attached" });
+    if (agentView && !failHello && !signedOut) await page.evaluate(() => {
       window.opened = [];
       window.ark.agentIdentity((name) => ["white", "blue", "pearl", "ink"][name.length % 4]);
       window.ark.view({ id: "agent-chat", title: "Chat", agentConversation: true, resourceScoped: true, render(el, params, scoped) {
@@ -219,7 +220,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
         };
       } });
     });
-    if (settle && agentView && !failHello && !failAgents && !holdAgents) await page.waitForFunction((n) => document.querySelectorAll("#agents .agent-item:not(.placeholder):not([data-kind=\"live\"])").length === n, 1 + agents.filter((a) => !(hidden || []).some((h) => h.id === a.project)).length);
+    if (settle && agentView && !failHello && !signedOut && !failAgents && !holdAgents) await page.waitForFunction((n) => document.querySelectorAll("#agents .agent-item:not(.placeholder):not([data-kind=\"live\"])").length === n, 1 + agents.filter((a) => !(hidden || []).some((h) => h.id === a.project)).length);
     await run(page, { calls, emit, control, summary });
     assert.deepEqual(errors, [], "uncaught page errors");
     assert.deepEqual(unexpected, [], "unexpected fixture requests");
@@ -1377,6 +1378,24 @@ test("a runtime that does not answer says Not connected with a Try again that re
   await reloaded;
 }, { failHello: true }));
 
+test("the sign-in screen is one quiet line that keeps Settings › Devices together, at 1180 and 700 px", () => fixture(async (page) => {
+  const empty = page.locator("#thread .empty");
+  await empty.waitFor();
+  assert.equal(await page.locator("h1.sr-only").innerText(), "Sign in");
+  assert.equal(await empty.locator(".empty-line").count(), 0, "no heading-sized line");
+  const line = empty.locator(".empty-detail");
+  assert.match(await line.innerText(), /Settings\u00a0›\u00a0Devices/);
+  for (const width of [1180, 700]) {
+    await page.setViewportSize({ width, height: 800 });
+    const look = await line.evaluate((node) => ({ size: getComputedStyle(node).fontSize, weight: getComputedStyle(node).fontWeight, lines: Math.round(node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight)) }));
+    assert.deepEqual(look, { size: "13.5px", weight: "400", lines: 1 }, `at ${width}`);
+    const box = await empty.boundingBox();
+    assert.ok(box.width >= 300 && Math.abs(box.x + box.width / 2 - width / 2) <= 2, `centered and not squeezed at ${width}: ${JSON.stringify(box)}`);
+    assert.ok(box.y > 120 && box.y + box.height < 700, `in the middle of the window, not at the top at ${width}`);
+    assert.equal(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest("#thread .empty"), [box.x + box.width / 2, box.y + 40]), true, `nothing covers the screen at ${width}`);
+  }
+}, { signedOut: true }));
+
 test("Search with no match echoes the words and says it as a status; with no chats it says so plainly", () => fixture(async (page) => {
   await page.locator("#search-chats").click();
   const input = page.locator(".palette-input");
@@ -1384,7 +1403,15 @@ test("Search with no match echoes the words and says it as a status; with no cha
   const line = page.locator(".palette-empty");
   await page.waitForFunction(() => document.querySelector(".palette-empty")?.textContent !== "Searching…");
   assert.equal(await line.innerText(), "No match for \"zzz\"");
-  assert.equal(await line.getAttribute("role"), "status");
+  const live = page.locator(".palette-box > [role=status]");
+  assert.equal(await line.getAttribute("role"), null, "the visible line is not a fresh live node");
+  assert.equal(await live.textContent(), "No match for \"zzz\"");
+  await page.evaluate(() => { document.querySelector(".palette-box > [role=status]").dataset.same = "yes"; });
+  await input.fill("zzzz");
+  await page.waitForFunction(() => document.querySelector(".palette-empty")?.textContent === 'No match for "zzzz"');
+  assert.equal(await live.getAttribute("data-same"), "yes", "one live region, updated in place");
+  assert.equal(await live.textContent(), "No match for \"zzzz\"");
+  assert.equal(await page.locator(".palette-box > [role=status]").count(), 1);
   assert.equal(await page.locator(".palette-empty img").count(), 0, "no pet in a utility list");
 }));
 

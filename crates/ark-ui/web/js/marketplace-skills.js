@@ -171,7 +171,7 @@ export function skillsMarketplace(el, ark) {
       if (loading) el.append(h("p.settings-none", { role: "status" }, "Loading skills…"));
       else if (query) el.append(emptyState({ kind: "quiet", status: true, line: `No skills match ${echo(query)}`, action: { label: "Clear search", ghost: true, run: clearSearch } }));
       else if (installedOnly) el.append(emptyState({ kind: "quiet", status: true, line: "No skills installed.", action: { label: "Browse skills", ghost: true, run: () => { installedOnly = false; draw(); } } }));
-      else if (!(packageError || skillError)) el.append(emptyState({ kind: "quiet", status: true, line: "No skills available." }));
+      else if (!(packageError || skillError)) el.append(emptyState({ kind: "quiet", line: "No skills available." }));
     }
     el.append(...status());
     if (focused) { search.focus(); search.setSelectionRange(...range); }

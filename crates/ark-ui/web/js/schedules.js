@@ -98,7 +98,9 @@ function schedules(el, ark, deps) {
     const bare = loaded && !note && !rows.length && !open?.isNew && !down.size;
     add.hidden = bare;
     if (bare) {
-      if (!list.querySelector(":scope > .empty")) { clear(list); list.append(stage()); }
+      const shown = list.querySelector(":scope > .empty");
+      const pose = agents.length ? null : "organizes";
+      if (!shown || shown.getAttribute("data-pose") !== pose || list.children.length > 1) { clear(list); list.append(stage()); }
       return;
     }
     clear(list);

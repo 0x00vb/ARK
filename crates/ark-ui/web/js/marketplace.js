@@ -184,10 +184,10 @@ function marketplace(el, ark) {
     if (loading) return h("p.settings-none", { role: "status" }, "Loading plugins…");
     if (query) return emptyBlock({ kind: "quiet", status: true, line: `No plugins match ${echo(query)}`, action: { label: "Clear search", ghost: true, run: clearSearch } });
     if (catalogError && account?.state === "signed_out") {
-      return emptyBlock({ kind: "quiet", status: true, line: "Sign in to see managed plugins.", action: { label: "Open Account", run: () => ark.openSettings("account") } });
+      return emptyBlock({ kind: "quiet", line: "Sign in to see managed plugins.", action: { label: "Open Account", run: () => ark.openSettings("account") } });
     }
     if (catalogError) return emptyBlock({ kind: "quiet", status: true, line: "Managed plugins could not be loaded.", action: { label: "Retry", ghost: true, run: load } });
-    return emptyBlock({ kind: "quiet", status: true, line: "No plugins available." });
+    return emptyBlock({ kind: "quiet", line: "No plugins available." });
   };
 
   const catalogStatus = () => {

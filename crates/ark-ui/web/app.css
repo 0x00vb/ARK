@@ -2276,9 +2276,14 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .app[data-signed-out] .sidebar,
 .app[data-signed-out] .dock,
 .app[data-signed-out] .asks,
+.app[data-signed-out] .pane,
 .app[data-signed-out] .top-actions,
 .app[data-signed-out] .reveal-sidebar { display: none; }
 .app[data-signed-out] { grid-template-columns: 0 minmax(0, 1fr) 0 !important; grid-template-rows: minmax(0, 1fr); }
+.app[data-signed-out] .main { grid-area: 1 / 2; }
+.app[data-signed-out] .chat-surface { height: 100%; }
+.app[data-signed-out] .scroller { display: flex; flex-direction: column; justify-content: center; }
+.app[data-signed-out] .thread { width: 100%; box-sizing: border-box; }
 /* Empty states (js/empty.js): one line and one action; a pet only where a whole view is empty.
    A stage arrives once with the page's own motion; a quiet one never moves (it is redrawn as
    the person types). */

@@ -2394,6 +2394,14 @@ async fn the_sidebars_own_calls_answer_here_while_a_held_chat_is_shown() {
         .map(|e| e.to_string())
         .unwrap_or_default();
     assert!(said.contains("no agent named `scout`"), "{said}");
+    // The Computer banner's Stop stays refused: the screen in use may be the shown chat's.
+    let stop = a
+        .call("computer_stop", json!({}))
+        .await
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(stop.contains("is not routed"), "{stop}");
 }
 
 /// Opening a moved agent's chat waits on a server that does not answer. A window that goes

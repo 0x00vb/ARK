@@ -2622,7 +2622,8 @@ fn reply_in(text: &str) -> std::result::Result<(Value, bool), String> {
 }
 
 /// DeepSeek's markup without its `｜DSML｜` (or `|DSML|`) tags and the spaces a tag leaves
-/// before the name: `<｜DSML｜ invoke name=` reads `<invoke name=`.
+/// before the name: `<｜DSML｜ invoke name=` reads `<invoke name=`. Only a tag that opens
+/// markup (right after `<` or `</`) goes; one inside a value is kept as written.
 fn dsml_bare(text: &str) -> String {
     let mut out = text.to_string();
     for tag in ["｜DSML｜", "|DSML|"] {
@@ -2630,7 +2631,12 @@ fn dsml_bare(text: &str) -> String {
         let mut rest = out.as_str();
         while let Some(at) = rest.find(tag) {
             kept.push_str(&rest[..at]);
-            rest = rest[at + tag.len()..].trim_start_matches([' ', '\t']);
+            rest = &rest[at + tag.len()..];
+            if kept.ends_with('<') || kept.ends_with("</") {
+                rest = rest.trim_start_matches([' ', '\t']);
+            } else {
+                kept.push_str(tag);
+            }
         }
         kept.push_str(rest);
         out = kept;
@@ -4428,6 +4434,11 @@ cat "$d/out"
                 "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"fs.read\">\n<｜DSML｜ parameter name=\"path\" string=\"true\">hello-b.txt</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"limit\" string=\"false\">60</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>",
                 "",
                 json!({"path": "hello-b.txt", "limit": 60}),
+            ),
+            (
+                "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"fs.read\">\n<｜DSML｜ parameter name=\"path\" string=\"true\">a ｜DSML｜  b.txt</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>",
+                "",
+                json!({"path": "a ｜DSML｜  b.txt"}),
             ),
         ] {
             let bin = fake_opencode("markup", &opencode_events(reply));

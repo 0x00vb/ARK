@@ -974,8 +974,9 @@ impl Host {
             | "ext" => None,
             // Calls that name their project, their item's runtime or their own place, or are
             // the whole runtime's: the sidebar's groups, agents' exchanges and contacts, the
-            // Schedules view, attention items, this Mac's Computer, lending, a project
-            // Terminal, a detached window's new chat.
+            // Schedules view, attention items, this Mac's Computer settings, lending, a project
+            // Terminal, a detached window's new chat. The Computer banner's Stop, Check again
+            // and Review stay refused: the screen in use may be the shown chat's computer.
             "groups"
             | "group_create"
             | "group_update"
@@ -989,10 +990,6 @@ impl Host {
             | "folder_schedule"
             | "attention_clear"
             | "attention_open"
-            | "computer_acknowledge"
-            | "computer_check"
-            | "computer_review"
-            | "computer_stop"
             | "computer_unattended_get"
             | "computer_unattended_set"
             | "computer_unattended_revoke"

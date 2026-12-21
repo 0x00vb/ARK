@@ -569,15 +569,30 @@ test("Search lists an agent on another computer and opens its chat there", () =>
 // With a chat of another computer on screen, this computer's agents are still asked here. Search
 // asked the other computer, which knows no folder of this one ("Some results are not available"),
 // found live with an agent of a second Mac open.
-test("Search with another computer's chat on screen lists this computer's agents' chats", () => fixture(async (page) => {
+test("Search with another computer's chat on screen lists this computer's agents' chats", () => fixture(async (page, { control }) => {
   await page.locator('#agents .agent-btn[data-name="scout"]').first().click();
   await page.waitForFunction(() => window.openedAt);
   const titles = await searchRows(page);
   assert.equal(await page.locator(".palette-note").count(), 0, "no warning");
   assert.ok(titles.includes("Chapter one"), `${titles}`);
   assert.ok(titles.includes("Scout"), `${titles}`);
+  assert.ok(control.agentChatsCalls > 0, "asked this computer");
 }, {
   conversations: searchConversations,
+  agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: true, session: "held-1" }],
+  held: { "held-1": { runtime: "laptop", project: "remote-p" } },
+}));
+
+// An agent placed on another computer keeps its chats there: its Chats menu asks where its chat
+// is shown, not this computer (which has no folder of it).
+test("the Chats menu of an agent on another computer is not asked of this computer", () => fixture(async (page, { control }) => {
+  await page.locator('#agents .agent-btn[data-name="scout"]').first().click();
+  await page.waitForFunction(() => window.openedAt);
+  await page.locator(".identity-chats-btn").click();
+  await page.locator(".recent-menu").waitFor({ state: "attached" });
+  await page.waitForTimeout(200);
+  assert.equal(control.agentChatsCalls || 0, 0);
+}, {
   agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: true, session: "held-1" }],
   held: { "held-1": { runtime: "laptop", project: "remote-p" } },
 }));

@@ -250,9 +250,20 @@ function size(bytes) {
 /// A program's install or sign-in on another computer, in a terminal of its own: the link and
 /// the code it prints show here, and what the person types goes there. Nothing of it is kept.
 export function programSheet(api, backend, place, done) {
-  const verb = backend.step === "install" ? "Install" : "Sign in to";
+  const install = backend.step === "install";
+  const verb = install ? "Install" : "Sign in to";
+  // The program ending is not the step working: the computer's own state says whether it did.
+  const check = async () => {
+    const now = (await (api.summary()?.place ? api.call("models") : api.call("place_models", { place })))
+      .find((b) => b.provider === backend.provider);
+    return !!now && now.step !== backend.step;
+  };
   return terminalSheet(api, `${verb} ${backend.label}`, `on ${place}`,
-    (cols, rows) => api.call("place_setup", { place, program: backend.provider, step: backend.step, cols, rows }), done);
+    (cols, rows) => api.call("place_setup", { place, program: backend.provider, step: backend.step, cols, rows }), done, {
+      working: install ? "Installing…" : "Signing in…",
+      unconfirmed: install ? `Could not confirm ${backend.label} was installed` : "Could not confirm the sign-in",
+      check,
+    });
 }
 
 /// A terminal over the page for one program: `open(cols, rows)` starts it and answers its

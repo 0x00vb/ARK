@@ -254,21 +254,13 @@ impl Cli {
     /// Why the install cannot run on this computer, in words a person can act on; `None` when
     /// what it needs is there.
     pub fn install_blocker(self) -> Option<String> {
-        self.blocker(|tool| ark_os::find::program(tool).is_some())
+        self.install_blocker_where(|tool| ark_os::find::program(tool).is_some())
     }
 
-    fn blocker(self, has: impl Fn(&str) -> bool) -> Option<String> {
+    /// [`Cli::install_blocker`] with `has` answering whether a tool is on this computer.
+    pub fn install_blocker_where(self, has: impl Fn(&str) -> bool) -> Option<String> {
         let needs = self.installer_needs();
-        (!has(needs)).then(|| match needs {
-            "npm" => format!(
-                "Node.js is not installed on the computer that runs this ARK, so {} cannot be installed there. Install Node.js (nodejs.org) on that computer, then try again.",
-                self.label()
-            ),
-            tool => format!(
-                "{tool} is not installed on the computer that runs this ARK, so {} cannot be installed there.",
-                self.label()
-            ),
-        })
+        (!has(needs)).then(|| ark_os::find::missing_installer(needs, self.label(), "installed"))
     }
 }
 
@@ -2839,16 +2831,26 @@ mod tests {
 
     #[test]
     fn an_install_that_needs_a_missing_tool_says_so_in_words() {
-        let words = Cli::Opencode.blocker(|_| false).expect("npm is missing");
+        let words = Cli::Opencode
+            .install_blocker_where(|_| false)
+            .expect("npm is missing");
         assert!(
             words.contains("Node.js") && words.contains("OpenCode"),
             "{words}"
         );
         assert!(!words.contains("npm") && !words.contains("PATH"), "{words}");
-        let curl = Cli::Claude.blocker(|_| false).expect("curl is missing");
+        let curl = Cli::Claude
+            .install_blocker_where(|_| false)
+            .expect("curl is missing");
         assert!(curl.contains("curl"), "{curl}");
-        assert_eq!(Cli::Opencode.blocker(|tool| tool == "npm"), None);
-        assert_eq!(Cli::Claude.blocker(|tool| tool == "curl"), None);
+        assert_eq!(
+            Cli::Opencode.install_blocker_where(|tool| tool == "npm"),
+            None
+        );
+        assert_eq!(
+            Cli::Claude.install_blocker_where(|tool| tool == "curl"),
+            None
+        );
     }
 
     /// A fake CLI that reads all of stdin, then runs `script`.

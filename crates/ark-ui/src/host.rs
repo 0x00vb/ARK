@@ -897,6 +897,9 @@ pub struct Host {
     held: Mutex<Option<String>>,
     /// The person's computers over SSH, when the app offers them (ADR 0052).
     computers: std::sync::OnceLock<Arc<crate::computers::Computers>>,
+    /// Event names the app declared for its jobs: the only `ext` events a far computer's link
+    /// may deliver to this window (`held_event`).
+    job_events: std::sync::OnceLock<std::collections::HashSet<String>>,
     /// The app asked the runtime to pick a model when none is chosen (ADR 0142).
     pick_default: AtomicBool,
     /// How this runtime's dial to the one it joined is (ADR 0138).
@@ -1455,6 +1458,7 @@ impl Host {
             worker_setup_owners: Mutex::new(Default::default()),
             copy_locks: Mutex::new(Default::default()),
             computers: Default::default(),
+            job_events: Default::default(),
             pick_default: AtomicBool::new(false),
             dial_state: Arc::new(Mutex::new(crate::dial::DialState::None)),
             account_hubs: std::sync::atomic::AtomicUsize::new(0),
@@ -2427,6 +2431,10 @@ impl Host {
 
     /// Offer the person's own computers over SSH (`ArkUi::computers`): the ones added before are
     /// reached again.
+    pub(crate) fn use_job_events(&self, names: Vec<String>) {
+        let _ = self.job_events.set(names.into_iter().collect());
+    }
+
     pub(crate) fn use_computers(
         self: &Arc<Self>,
         setup: crate::computers::ComputerSetup,
@@ -7248,23 +7256,9 @@ impl Host {
                 use ark_interact::ark_sdk::prelude::ark_model::cli::Cli;
                 let program = Cli::of(&s("program"))
                     .ok_or_else(|| anyhow::anyhow!("no program `{}` here", s("program")))?;
-                let argv: Vec<String> = match s("step").as_str() {
-                    "install" => {
-                        if let Some(why) = program.install_blocker() {
-                            anyhow::bail!(why);
-                        }
-                        vec!["sh".into(), "-c".into(), program.install_line().into()]
-                    }
-                    "sign_in" => {
-                        let bin = program.locate().ok_or_else(|| {
-                            anyhow::anyhow!("{} is not installed here", program.label())
-                        })?;
-                        std::iter::once(bin.display().to_string())
-                            .chain(program.sign_in_args().iter().map(|a| a.to_string()))
-                            .collect()
-                    }
-                    other => anyhow::bail!("no step `{other}`"),
-                };
+                let argv = setup_argv(program, &s("step"), |tool| {
+                    ark_os::find::program(tool).is_some()
+                })?;
                 let home = ark_os::dirs::home().unwrap_or_else(std::env::temp_dir);
                 let size = |k: &str, d: u64| params[k].as_u64().unwrap_or(d).clamp(2, 1000) as u16;
                 let record = self
@@ -7886,6 +7880,53 @@ mod model_list_tests {
             let specs: Vec<&str> = listed[0].models.iter().map(|m| m.spec.as_str()).collect();
             assert_eq!(specs, vec!["ollama:tiny:1b"], "options: {options}");
         }
+    }
+}
+
+/// The command of one setup step of a program, from the steps the catalog names. An install that
+/// needs a tool this computer lacks stops here, with words, before a terminal opens.
+fn setup_argv(
+    program: ark_interact::ark_sdk::prelude::ark_model::cli::Cli,
+    step: &str,
+    has: impl Fn(&str) -> bool,
+) -> anyhow::Result<Vec<String>> {
+    match step {
+        "install" => {
+            if let Some(why) = program.install_blocker_where(has) {
+                anyhow::bail!(why);
+            }
+            Ok(vec![
+                "sh".into(),
+                "-c".into(),
+                program.install_line().into(),
+            ])
+        }
+        "sign_in" => {
+            let bin = program
+                .locate()
+                .ok_or_else(|| anyhow::anyhow!("{} is not installed here", program.label()))?;
+            Ok(std::iter::once(bin.display().to_string())
+                .chain(program.sign_in_args().iter().map(|a| a.to_string()))
+                .collect())
+        }
+        other => anyhow::bail!("no step `{other}`"),
+    }
+}
+
+#[cfg(test)]
+mod setup_tests {
+    use super::*;
+    use ark_interact::ark_sdk::prelude::ark_model::cli::Cli;
+
+    #[test]
+    fn an_install_without_its_tool_stops_with_words_and_opens_nothing() {
+        let why = setup_argv(Cli::Opencode, "install", |_| false).unwrap_err();
+        assert!(why.to_string().contains("Node.js"), "{why}");
+        let why = setup_argv(Cli::Claude, "install", |_| false).unwrap_err();
+        assert!(why.to_string().contains("curl"), "{why}");
+        let argv = setup_argv(Cli::Opencode, "install", |tool| tool == "npm").unwrap();
+        assert_eq!(argv[..2], ["sh", "-c"]);
+        assert!(setup_argv(Cli::Opencode, "rm", |_| true).is_err());
     }
 }
 

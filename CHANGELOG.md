@@ -5,10 +5,15 @@
 ### Fixed
 
 - Connecting OpenCode (or any app job) for a chat that runs on another computer no longer
-  stays on "Installing..." for ever. A job the window asked for there reported its progress
-  and its end as that computer's own events, and the link dropped them. They now reach the
-  window that asked, tagged with that chat's resource (`Emitter` of a project handler);
-  events nobody asked for there stay there.
+  stays on "Installing..." forever. A job the window asked for there reported its progress
+  and its end as that computer's own events, and the link dropped them. The events the app
+  declared as job events (`ArkUi::job_event`) now reach the job waiter of the window that
+  asked, tagged with that chat's `location`; no other event name or payload of another
+  computer crosses, and events nobody asked for there stay there. The far computer needs this
+  version for the end to arrive: an older one still drops them (ADR 0052 amendment).
+- A setup terminal for a program on another computer (Install, Sign in) no longer shows
+  "Finished" and Done when the step did not take: it reads the computer's state again and
+  offers Retry with "Could not confirm ..." instead.
 - OpenCode installed by its own installer (`~/.opencode/bin`) is found by a runtime started
   by launchd or systemd. It read "not installed", so the person was offered the install again.
   The agent programs (`ark-acp`) are found in the same usual places, not on `PATH` alone.
@@ -18,7 +23,8 @@
   found". This covers programs started through `ark_os::process`, setup terminals and agent
   programs.
 - An install that needs Node.js or `curl` on a computer that has none says so in plain words
-  (`Cli::install_blocker`) instead of printing a shell error in a terminal.
+  (`Cli::install_blocker`) instead of printing a shell error in a terminal. A setup
+  terminal keeps the `PATH` its caller passes and adds the usual places after it.
 
 ## [0.69.0] - 2026-12-21
 

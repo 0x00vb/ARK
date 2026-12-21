@@ -471,14 +471,14 @@ impl Catalog {
         }
     }
 
-    /// Why an npm install cannot run on this computer, in words a person can act on.
-    fn npm_blocker(e: &Entry, has: impl Fn(&str) -> bool) -> Option<String> {
-        (!has("npm")).then(|| {
-            format!(
-                "Node.js is not installed on the computer that runs this ARK, so {} cannot be installed there. Install Node.js (nodejs.org) on that computer, then try again.",
-                e.title
-            )
-        })
+    /// Why an npm install or update cannot run on this computer, in words a person can act on.
+    fn npm_blocker(e: &Entry, kind: &str, has: impl Fn(&str) -> bool) -> Option<String> {
+        let action = if kind == "update" {
+            "updated"
+        } else {
+            "installed"
+        };
+        (!has("npm")).then(|| ark_os::find::missing_installer("npm", e.title, action))
     }
 
     fn shell(line: String) -> Vec<String> {
@@ -604,6 +604,17 @@ impl Workers for Catalog {
     }
 
     fn setup(&self, spec: &str, action: &str) -> Option<Result<WorkerSetup, String>> {
+        self.setup_with(spec, action, |tool| ark_os::find::program(tool).is_some())
+    }
+}
+
+impl Catalog {
+    fn setup_with(
+        &self,
+        spec: &str,
+        action: &str,
+        has: impl Fn(&str) -> bool,
+    ) -> Option<Result<WorkerSetup, String>> {
         let (name, _) = ark_runtime::worker::parse_spec(spec)?;
         let entry = self.entries.iter().find(|entry| entry.name == name)?;
         if entry.name != "grok" {
@@ -623,9 +634,7 @@ impl Workers for Catalog {
             offered.kind.as_str(),
             "install" | "update" | "install_connector"
         ) {
-            if let Some(why) =
-                Self::npm_blocker(entry, |tool| ark_os::find::program(tool).is_some())
-            {
+            if let Some(why) = Self::npm_blocker(entry, &offered.kind, has) {
                 return Some(Err(why));
             }
         }
@@ -759,13 +768,41 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let catalog = Catalog::at(dir.path());
         let grok = &catalog.entries[2];
-        let words = Catalog::npm_blocker(grok, |_| false).expect("no npm");
+        let words = Catalog::npm_blocker(grok, "install", |_| false).expect("no npm");
         assert!(
             words.contains("Node.js") && words.contains("Grok"),
             "{words}"
         );
         assert!(!words.contains("npm"), "{words}");
-        assert_eq!(Catalog::npm_blocker(grok, |tool| tool == "npm"), None);
+        let update = Catalog::npm_blocker(grok, "update", |_| false).expect("no npm");
+        assert!(update.contains("cannot be updated"), "{update}");
+        assert_eq!(
+            Catalog::npm_blocker(grok, "install", |tool| tool == "npm"),
+            None
+        );
+    }
+
+    /// The worker setup a window asks for stops at the blocker before anything runs.
+    #[test]
+    fn a_worker_install_without_node_stops_with_the_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut grok = Catalog::at(dir.path()).entries[2].clone();
+        grok.program = "ark-no-such-program";
+        grok.provider_program = "ark-no-such-program";
+        grok.path_var = "ARK_TEST_NO_SUCH_PROGRAM";
+        let catalog = Catalog::of(vec![grok]);
+        let offered = Catalog::offer(&catalog.entries[0])
+            .action
+            .expect("install offered");
+        assert_eq!(offered.kind, "install");
+        let refused = catalog.setup_with("agent:grok", &offered.id, |_| false);
+        let words = refused.expect("a setup").expect_err("no Node.js");
+        assert!(
+            words.contains("Node.js") && words.contains("installed"),
+            "{words}"
+        );
+        let allowed = catalog.setup_with("agent:grok", &offered.id, |tool| tool == "npm");
+        assert!(allowed.expect("a setup").is_ok());
     }
 
     #[test]

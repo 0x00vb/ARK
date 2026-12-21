@@ -269,7 +269,22 @@ async fn linked(
     token: &str,
     saves: Arc<AtomicUsize>,
 ) -> Arc<Host> {
-    let (a, _) = ArkUi::new(app(dir, "A", saves))
+    linked_jobs(dir, port, token, saves, &[]).await
+}
+
+/// A linked window whose app declared these job event names.
+async fn linked_jobs(
+    dir: &std::path::Path,
+    port: u16,
+    token: &str,
+    saves: Arc<AtomicUsize>,
+    jobs: &[&str],
+) -> Arc<Host> {
+    let mut ui = ArkUi::new(app(dir, "A", saves));
+    for name in jobs {
+        ui = ui.job_event(*name);
+    }
+    let (a, _) = ui
         .link("vps", &format!("http://127.0.0.1:{port}"), token)
         .open()
         .await
@@ -1190,9 +1205,10 @@ async fn worker_setup_runs_only_on_the_chats_runtime() {
 }
 
 /// A program's install on the other computer runs as an app job (`ark.at(location).ext`): the
-/// job's progress and its end are events of that computer. They reach this window, tagged with
-/// the chat that asked, or the window waits for ever on "Installing…". A chat on this computer
-/// does not hear another computer's job, and a job nobody asked for there stays there.
+/// job's progress and its end are events of that computer. The ones the app declared as job
+/// events reach this window, tagged with the chat that asked, or the window waits forever on
+/// "Installing…". Nothing else a far computer emits crosses: not another event name, not a
+/// payload that is not a job, not an event of a chat this window does not hold.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_app_job_on_the_chats_computer_reports_to_this_window() {
     let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -1200,27 +1216,26 @@ async fn an_app_job_on_the_chats_computer_reports_to_this_window() {
     let token = tokens.create("laptop").unwrap();
     let (b, served) = ArkUi::new(app(dir_b.path(), "B", Arc::new(AtomicUsize::new(0))))
         .access(Access::Tokens(tokens))
-        .project_handler("job.run", |ctx, _| async move {
+        .project_handler("job.run", |ctx, params| async move {
             let emitter = ctx.emitter();
             tokio::spawn(async move {
                 // An install takes time: the window's stream of this computer is up by then.
                 tokio::time::sleep(Duration::from_millis(500)).await;
-                emitter.emit(
-                    "job:state",
-                    json!({ "id": 7, "state": "running", "text": "npm" }),
-                );
-                emitter.emit("job:state", json!({ "id": 7, "state": "done", "text": "" }));
+                for event in params["events"].as_array().cloned().unwrap_or_default() {
+                    emitter.emit(event["name"].as_str().unwrap(), event["payload"].clone());
+                }
             });
             Ok(json!({ "id": 7 }))
         })
         .serve_background("127.0.0.1:0")
         .await
         .unwrap();
-    let a = linked(
+    let a = linked_jobs(
         dir_a.path(),
         served.port,
         &token,
         Arc::new(AtomicUsize::new(0)),
+        &["job:state"],
     )
     .await;
     let seen = record(&a);
@@ -1233,7 +1248,15 @@ async fn an_app_job_on_the_chats_computer_reports_to_this_window() {
             "resource",
             json!({
                 "ref": { "location": location, "kind": "extension", "id": "job.run" },
-                "operation": { "kind": "extension", "input": { "name": "job.run", "params": {} } },
+                "operation": { "kind": "extension", "input": { "name": "job.run", "params": { "events": [
+                    { "name": "ark:summary", "payload": { "id": 7, "state": "done" } },
+                    { "name": "job:other", "payload": { "id": 7, "state": "done" } },
+                    { "name": "job:state", "payload": { "state": "done" } },
+                    { "name": "job:state", "payload": { "id": 7, "state": "exploded" } },
+                    { "name": "job:state", "payload": "done" },
+                    { "name": "job:state", "payload": { "id": 7, "state": "running", "text": "npm", "html": "<b>" } },
+                    { "name": "job:state", "payload": { "id": 7, "state": "done", "text": "" } },
+                ] } } },
             }),
         )
         .await
@@ -1245,25 +1268,51 @@ async fn an_app_job_on_the_chats_computer_reports_to_this_window() {
         })
     })
     .await;
-    let events: Vec<Value> = seen
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let ext: Vec<Value> = seen
         .lock()
         .unwrap()
         .iter()
-        .filter(|v| v["kind"] == "ext" && v["name"] == "job:state")
+        .filter(|v| v["kind"] == "ext")
         .cloned()
         .collect();
-    assert_eq!(events.len(), 2, "{events:?}");
-    assert!(
-        events.iter().all(|v| v["ref"]["location"] == location),
-        "tagged with the chat that asked: {events:?}"
+    assert_eq!(
+        ext.iter().map(|v| v["payload"].clone()).collect::<Vec<_>>(),
+        vec![
+            json!({ "id": 7, "state": "running", "text": "npm" }),
+            json!({ "id": 7, "state": "done", "text": "" }),
+        ],
+        "only the job events, rebuilt from the job fields: {ext:?}"
     );
-    // Something that runs there on its own account is not this window's.
+    assert!(
+        ext.iter()
+            .all(|v| v["name"] == "job:state" && v["ref"]["location"] == location),
+        "tagged with the chat that asked: {ext:?}"
+    );
+    // A job that runs there for no window's chat has no chat to report to.
     b.emitter()
         .emit("job:state", json!({ "id": 9, "state": "done" }));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // A job a chat of that computer's own asked is not a chat this window holds.
+    let there = b.call("summary", json!({})).await.unwrap()["location"].clone();
+    b.call(
+        "resource",
+        json!({
+            "ref": { "location": there, "kind": "extension", "id": "job.run" },
+            "operation": { "kind": "extension", "input": { "name": "job.run", "params": { "events": [
+                { "name": "job:state", "payload": { "id": 11, "state": "done" } },
+            ] } } },
+        }),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(900)).await;
     assert!(
-        !seen.lock().unwrap().iter().any(|v| v["payload"]["id"] == 9),
-        "an event nobody asked for stays on its computer"
+        !seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|v| matches!(v["payload"]["id"].as_u64(), Some(9 | 11))),
+        "an event of a chat this window does not hold stays on its computer"
     );
     drop(b);
 }

@@ -1,3 +1,12 @@
+# Remote setup fix: an install on another computer reports to the window (2026-12-21)
+
+| Item | State |
+|---|---|
+| Tree | Worktree `ark-remote-setup`, branch `remote-setup` (not pushed, not released) |
+| Change | App job events cross the link only by declared name and job shape, tagged with the chat's `location` (`ArkUi::job_event`, `held.rs` `job_event_of`, ADR 0052 amendment); the setup sheet checks the computer's state (`programSheet`); OpenCode found in its own folder; children get the usual `PATH`; installs without Node.js or `curl` say so |
+| Waits | Desktop declares `job_event("desktop:job")` after it bumps this version; the far computer needs this version too |
+| Tests | `places.rs` `an_app_job_on_the_chats_computer_reports_to_this_window`, `held.rs` `a_far_job_event_needs_its_chat_runtime_project_and_declared_name`, page `setup-sheet-checks` (times out without the fix), `locate.rs`, `setup_tests`, `terminal.rs` PATH tests |
+
 # Core 0.69.0: an agent hands work to an agent on a linked computer (2026-12-21)
 
 | Item | State |

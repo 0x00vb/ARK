@@ -1716,7 +1716,9 @@ function onEvent(msg) {
       places.changed(msg);
       break;
     case "ext":
-      dispatchExt(msg.name, msg.payload);
+      // An event the host tagged with the chat that asked says where it came from, so a job's
+      // waiter takes only its own location's events.
+      dispatchExt(msg.name, msg.ref && msg.payload && typeof msg.payload === "object" ? { ...msg.payload, location: msg.ref.location } : msg.payload);
       if (msg.name === "ark:group") refreshAgentsSoon();
       break;
     case "resync":

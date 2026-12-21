@@ -115,9 +115,26 @@ fn path_dirs() -> Vec<PathBuf> {
 /// A runtime a service manager started (launchd, systemd) has the system's short `PATH`; a
 /// program started without the usual places cannot find `node` or `npm` where a Terminal can.
 pub fn path_for_children() -> Option<OsString> {
-    let own = std::env::var_os("PATH");
-    let dirs = search_dirs(own.as_deref(), crate::dirs::home().as_deref());
-    std::env::join_paths(dirs).ok()
+    path_with_usual_places(std::env::var_os("PATH").as_deref())
+}
+
+/// `path` (a `PATH` a caller chose), then the usual places that exist and it does not name.
+pub fn path_with_usual_places(path: Option<&OsStr>) -> Option<OsString> {
+    std::env::join_paths(search_dirs(path, crate::dirs::home().as_deref())).ok()
+}
+
+/// Why `label` cannot be installed (`action` `installed`) or updated (`updated`) when `tool`,
+/// which its installer runs, is missing, in words a person can act on. One wording for every
+/// installer. Node.js stands for `npm`.
+pub fn missing_installer(tool: &str, label: &str, action: &str) -> String {
+    match tool {
+        "npm" => format!(
+            "Node.js is not installed on the computer that runs this ARK, so {label} cannot be {action} there. Install Node.js (nodejs.org) on that computer, then try again."
+        ),
+        tool => format!(
+            "{tool} is not installed on the computer that runs this ARK, so {label} cannot be {action} there."
+        ),
+    }
 }
 
 /// `path`'s folders in order, then each of the usual places for `home` that is a folder and
@@ -245,6 +262,21 @@ mod tests {
         let again = std::env::join_paths(&dirs).unwrap();
         assert_eq!(search_dirs(Some(&again), Some(home.path())), dirs);
         assert_eq!(search_dirs(None, Some(home.path())).first(), Some(&local));
+    }
+
+    #[test]
+    fn a_missing_installer_tool_is_named_in_words() {
+        let node = missing_installer("npm", "Grok", "updated");
+        assert!(
+            node.contains("Node.js") && node.contains("cannot be updated"),
+            "{node}"
+        );
+        assert!(!node.contains("npm"), "{node}");
+        let curl = missing_installer("curl", "Claude Code", "installed");
+        assert!(
+            curl.starts_with("curl is not installed") && curl.contains("cannot be installed"),
+            "{curl}"
+        );
     }
 
     #[cfg(windows)]

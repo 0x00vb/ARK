@@ -1011,6 +1011,15 @@ async fn a_program_signs_in_on_the_server_from_here() {
         out().contains("signed in with abc-123")
     })
     .await;
+    // The program ends there: the window hears it end, with the ref it opened, or its sheet
+    // waits for ever.
+    until("the end", async || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|v| v["kind"] == "term" && v["ref"] == terminal_ref && v["exit"] == true)
+    })
+    .await;
     a.call(
         "resource",
         json!({
@@ -1177,6 +1186,85 @@ async fn worker_setup_runs_only_on_the_chats_runtime() {
     )
     .await
     .unwrap();
+    drop(b);
+}
+
+/// A program's install on the other computer runs as an app job (`ark.at(location).ext`): the
+/// job's progress and its end are events of that computer. They reach this window, tagged with
+/// the chat that asked, or the window waits for ever on "Installing…". A chat on this computer
+/// does not hear another computer's job, and a job nobody asked for there stays there.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_job_on_the_chats_computer_reports_to_this_window() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let tokens = Tokens::in_store(dir_b.path());
+    let token = tokens.create("laptop").unwrap();
+    let (b, served) = ArkUi::new(app(dir_b.path(), "B", Arc::new(AtomicUsize::new(0))))
+        .access(Access::Tokens(tokens))
+        .project_handler("job.run", |ctx, _| async move {
+            let emitter = ctx.emitter();
+            tokio::spawn(async move {
+                // An install takes time: the window's stream of this computer is up by then.
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                emitter.emit(
+                    "job:state",
+                    json!({ "id": 7, "state": "running", "text": "npm" }),
+                );
+                emitter.emit("job:state", json!({ "id": 7, "state": "done", "text": "" }));
+            });
+            Ok(json!({ "id": 7 }))
+        })
+        .serve_background("127.0.0.1:0")
+        .await
+        .unwrap();
+    let a = linked(
+        dir_a.path(),
+        served.port,
+        &token,
+        Arc::new(AtomicUsize::new(0)),
+    )
+    .await;
+    let seen = record(&a);
+    a.call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+    let location = a.call("summary", json!({})).await.unwrap()["location"].clone();
+    let started = a
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": location, "kind": "extension", "id": "job.run" },
+                "operation": { "kind": "extension", "input": { "name": "job.run", "params": {} } },
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(started["id"], 7);
+    until("the job's end", async || {
+        seen.lock().unwrap().iter().any(|v| {
+            v["kind"] == "ext" && v["name"] == "job:state" && v["payload"]["state"] == "done"
+        })
+    })
+    .await;
+    let events: Vec<Value> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|v| v["kind"] == "ext" && v["name"] == "job:state")
+        .cloned()
+        .collect();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(
+        events.iter().all(|v| v["ref"]["location"] == location),
+        "tagged with the chat that asked: {events:?}"
+    );
+    // Something that runs there on its own account is not this window's.
+    b.emitter()
+        .emit("job:state", json!({ "id": 9, "state": "done" }));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !seen.lock().unwrap().iter().any(|v| v["payload"]["id"] == 9),
+        "an event nobody asked for stays on its computer"
+    );
     drop(b);
 }
 

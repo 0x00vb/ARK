@@ -109,6 +109,23 @@
   picks from: Grok Light and Grok Dark (monochrome, the primary action in the text colour),
   Solarized Light and Dark, Nord, Tokyo Night, Catppuccin Latte and Mocha, Gruvbox Light and
   Dark, One Dark. Code, charts and the terminal follow them like the classic palettes.
+### Fixed
+
+- Connecting OpenCode (or any app job) for a chat that runs on another computer no longer
+  stays on "Installing..." for ever. A job the window asked for there reported its progress
+  and its end as that computer's own events, and the link dropped them. They now reach the
+  window that asked, tagged with that chat's resource (`Emitter` of a project handler);
+  events nobody asked for there stay there.
+- OpenCode installed by its own installer (`~/.opencode/bin`) is found by a runtime started
+  by launchd or systemd. It read "not installed", so the person was offered the install again.
+  The agent programs (`ark-acp`) are found in the same usual places, not on `PATH` alone.
+- Programs a runtime starts get the runtime's `PATH` and the usual places after it
+  (`ark_os::find::path_for_children`: Homebrew, `/usr/local/bin`, `~/.local/bin`, nvm, bun,
+  volta). An install ran `npm` from a service's short `PATH` and failed with "command not
+  found". This covers programs started through `ark_os::process`, setup terminals and agent
+  programs.
+- An install that needs Node.js or `curl` on a computer that has none says so in plain words
+  (`Cli::install_blocker`) instead of printing a shell error in a terminal.
 
 ## [0.69.0] - 2026-12-21
 

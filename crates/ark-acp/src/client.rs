@@ -63,6 +63,9 @@ impl Worker for Acp {
                 cmd.env(k, v);
             }
         }
+        if let Some(path) = ark_os::find::path_for_children() {
+            cmd.env("PATH", path);
+        }
         if let Some(home) = &self.entry.isolated_home {
             cmd.env("HOME", home)
                 .env("GROK_HOME", home)

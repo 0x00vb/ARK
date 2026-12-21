@@ -260,6 +260,10 @@ impl Terminals {
         for (name, value) in env {
             cmd.env(name, value);
         }
+        // The usual places after the runtime's `PATH`, so `npm` is found as in a Terminal.
+        if let Some(path) = ark_os::find::path_for_children() {
+            cmd.env("PATH", path);
+        }
         let mut child = pair.slave.spawn_command(cmd)?;
         let mut reader = pair.master.try_clone_reader()?;
         let writer = pair.master.take_writer()?;
@@ -603,5 +607,68 @@ mod tests {
         let history = shows(&terminals, &opened.session);
         assert!(history.contains("K=gone|gone|O=mine"), "{history}");
         terminals.close(&opened.session);
+    }
+
+    #[cfg(unix)]
+    fn program(
+        terminals: &Terminals,
+        feed: &std::sync::Arc<crate::host::Feed>,
+        script: &str,
+    ) -> super::Opened {
+        use crate::resource::{ResourceKind, ResourceLocation, ResourceRef};
+        let argv = vec!["/bin/sh".to_string(), "-c".into(), script.to_string()];
+        terminals
+            .open_program(
+                feed,
+                Program {
+                    argv: &argv,
+                    clear_env: false,
+                    env: &[],
+                    cwd: std::env::temp_dir(),
+                    cols: 100,
+                    rows: 24,
+                    reference: ResourceRef {
+                        location: ResourceLocation {
+                            runtime: "r".into(),
+                            project: "p".into(),
+                            session: "s".into(),
+                        },
+                        kind: ResourceKind::Terminal,
+                        id: String::new(),
+                        authority: Default::default(),
+                    },
+                },
+            )
+            .unwrap()
+    }
+
+    /// A runtime a service started has the system's short `PATH`: the program still finds what
+    /// a Terminal finds.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_gets_the_usual_places_on_its_path() {
+        let _env = lock();
+        let saved = std::env::var_os("PATH");
+        std::env::set_var("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+        let expected = ark_os::find::path_for_children().unwrap();
+        let (terminals, feed) = (terminals(), crate::host::Feed::new());
+        let opened = program(&terminals, &feed, "printf 'P=%s|\\n' \"$PATH\"; sleep 1");
+        let mut history = String::new();
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            history = terminals.opened(&opened.session).unwrap().history;
+            if history.contains('|') {
+                break;
+            }
+        }
+        match saved {
+            Some(p) => std::env::set_var("PATH", p),
+            None => std::env::remove_var("PATH"),
+        }
+        terminals.close(&opened.session);
+        assert!(
+            history.contains(&format!("P={}|", expected.to_string_lossy())),
+            "{history}"
+        );
     }
 }

@@ -111,13 +111,39 @@ fn path_dirs() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+/// The `PATH` for a program this runtime starts: its own, then the usual places that exist.
+/// A runtime a service manager started (launchd, systemd) has the system's short `PATH`; a
+/// program started without the usual places cannot find `node` or `npm` where a Terminal can.
+pub fn path_for_children() -> Option<OsString> {
+    let own = std::env::var_os("PATH");
+    let dirs = search_dirs(own.as_deref(), crate::dirs::home().as_deref());
+    std::env::join_paths(dirs).ok()
+}
+
+/// `path`'s folders in order, then each of the usual places for `home` that is a folder and
+/// not named yet.
+fn search_dirs(path: Option<&OsStr>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = path
+        .map(|p| std::env::split_paths(p).collect())
+        .unwrap_or_default();
+    for place in usual_places_in(home) {
+        if place.is_dir() && !dirs.contains(&place) {
+            dirs.push(place);
+        }
+    }
+    dirs
+}
+
 /// Where installers put programs that a short `PATH` misses.
 fn usual_places() -> Vec<PathBuf> {
-    let home = crate::dirs::home();
+    usual_places_in(crate::dirs::home().as_deref())
+}
+
+fn usual_places_in(home: Option<&Path>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if cfg!(windows) {
         let env = |v: &str| std::env::var_os(v).map(PathBuf::from);
-        if let Some(h) = &home {
+        if let Some(h) = home {
             // Claude Code's native installer, then scoop, bun and cargo.
             for d in [".local/bin", "scoop/shims", ".bun/bin", ".cargo/bin"] {
                 dirs.push(h.join(d));
@@ -131,7 +157,7 @@ fn usual_places() -> Vec<PathBuf> {
         dirs.extend(env("NVM_SYMLINK"));
         dirs.extend(env("ProgramFiles").map(|p| p.join("nodejs")));
     } else {
-        if let Some(h) = &home {
+        if let Some(h) = home {
             for d in [
                 ".local/bin",
                 ".npm-global/bin",
@@ -197,6 +223,28 @@ mod tests {
         assert_eq!(program_in(&name, vec![dir.path().into()]), Some(p.clone()));
         assert_eq!(program(p.to_str().unwrap()), Some(p));
         assert!(program("sh").is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_short_path_gets_the_usual_places_that_exist_after_it_and_once() {
+        let home = tempfile::tempdir().unwrap();
+        let local = home.path().join(".local/bin");
+        std::fs::create_dir_all(&local).unwrap();
+        let short = OsString::from("/usr/bin:/bin:/usr/sbin:/sbin");
+        let dirs = search_dirs(Some(&short), Some(home.path()));
+        assert_eq!(
+            dirs[..4],
+            ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from)
+        );
+        assert!(dirs.contains(&local), "{dirs:?}");
+        assert!(
+            !dirs.contains(&home.path().join(".npm-global/bin")),
+            "a place that does not exist stays out: {dirs:?}"
+        );
+        let again = std::env::join_paths(&dirs).unwrap();
+        assert_eq!(search_dirs(Some(&again), Some(home.path())), dirs);
+        assert_eq!(search_dirs(None, Some(home.path())).first(), Some(&local));
     }
 
     #[cfg(windows)]

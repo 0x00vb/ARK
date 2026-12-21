@@ -1140,6 +1140,9 @@ impl Host {
             ],
             "proc" => &["kind", "session", "ref", "event", "here"],
             "files_changed" => &["kind", "session", "ref", "project", "paths"],
+            // An app job on that computer (an install) reports to the window whose call
+            // started it: only an event that names such a chat's resource passes.
+            "ext" => &["kind", "session", "ref", "name", "payload"],
             "orch" => &[
                 "kind", "session", "ref", "event", "line", "tone", "activity",
             ],
@@ -1162,8 +1165,13 @@ impl Host {
             return;
         };
         // A project resource event already carries its validated, session-bound alias.
-        if matches!(kind.as_str(), "term" | "proc" | "orch" | "files_changed")
-            && ev.get("ref").is_some()
+        if kind == "ext" && ev.get("ref").is_none() {
+            return;
+        }
+        if matches!(
+            kind.as_str(),
+            "term" | "proc" | "orch" | "files_changed" | "ext"
+        ) && ev.get("ref").is_some()
         {
             let Ok(reference) =
                 serde_json::from_value::<crate::resource::ResourceRef>(ev["ref"].clone())

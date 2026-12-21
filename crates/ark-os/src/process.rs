@@ -4,6 +4,8 @@
 //! - it starts in its own process group, so [`Tree`] can stop it and its children together
 //!   (a Job Object on Windows, a process group on Unix);
 //! - on Windows no console window opens for it, even from a windowed app;
+//! - it gets the runtime's `PATH` and the usual places after it ([`crate::find::path_for_children`]),
+//!   so a runtime a service manager started runs `node` scripts as a Terminal does;
 //! - it never inherits the runtime's own credentials ([`scrub_runtime_credentials`]); a caller that
 //!   wants one in the child sets it with `.env` afterwards;
 //! - on Windows an npm `.cmd` launcher runs its target directly. Through `cmd.exe` a command
@@ -23,6 +25,9 @@ pub fn std_command(program: &Path) -> std::process::Command {
     let (exe, first) = launcher(program);
     let mut c = std::process::Command::new(exe);
     c.args(first);
+    if let Some(path) = crate::find::path_for_children() {
+        c.env("PATH", path);
+    }
     scrub_runtime_credentials(&mut c);
     sys::own_group(&mut c);
     c
@@ -499,6 +504,20 @@ mod tests {
         let exe = "@ECHO off\r\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*\r\n";
         assert!(shim_target(exe).unwrap().ends_with("claude.exe"));
         assert_eq!(shim_target("@echo off\r\nnode x.js %*\r\n"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_started_program_gets_the_runtimes_path_and_the_usual_places() {
+        let out = std_command(Path::new("/bin/sh"))
+            .args(["-c", "printf %s \"$PATH\""])
+            .output()
+            .unwrap();
+        let seen = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(
+            Some(std::ffi::OsString::from(seen)),
+            crate::find::path_for_children()
+        );
     }
 
     #[test]

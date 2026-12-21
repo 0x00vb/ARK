@@ -214,7 +214,21 @@ impl Cli {
         }
     }
 
-    /// Find the executable: `PATH`, Claude Code's older own folder (`~/.claude/local`), then
+    /// Where its own installer puts it, besides `PATH` and the places every installer uses
+    /// (`ark_os::find`): Claude Code's older own folder, and `~/.local/bin`, where the steps
+    /// below install on a server, which a service's short `PATH` does not name.
+    pub fn install_dirs(self, home: &Path) -> Vec<PathBuf> {
+        let mut dirs = vec![
+            home.join(".claude").join("local"),
+            home.join(".local").join("bin"),
+        ];
+        if self == Cli::Opencode {
+            dirs.insert(0, home.join(".opencode").join("bin"));
+        }
+        dirs
+    }
+
+    /// Find the executable: `PATH`, its own installer's folders ([`Cli::install_dirs`]), then
     /// where installers put programs that a GUI app's short `PATH` misses
     /// (`ark_os::find::program_in`; npm's `claude.cmd` on Windows).
     pub fn locate(self) -> Option<PathBuf> {
@@ -222,17 +236,39 @@ impl Cli {
             let p = PathBuf::from(p);
             return p.is_file().then_some(p);
         }
-        // `~/.local/bin`: where the steps below install on a server, which a service's short
-        // PATH does not name.
         let extra = ark_os::dirs::home()
-            .map(|h| {
-                vec![
-                    h.join(".claude").join("local"),
-                    h.join(".local").join("bin"),
-                ]
-            })
+            .map(|h| self.install_dirs(&h))
             .unwrap_or_default();
         ark_os::find::program_in(self.program(), extra)
+    }
+
+    /// The program [`Cli::install_line`] needs on the computer: Claude Code's installer is a
+    /// `curl` script, the others are npm packages.
+    fn installer_needs(self) -> &'static str {
+        match self {
+            Cli::Claude => "curl",
+            Cli::Codex | Cli::Opencode => "npm",
+        }
+    }
+
+    /// Why the install cannot run on this computer, in words a person can act on; `None` when
+    /// what it needs is there.
+    pub fn install_blocker(self) -> Option<String> {
+        self.blocker(|tool| ark_os::find::program(tool).is_some())
+    }
+
+    fn blocker(self, has: impl Fn(&str) -> bool) -> Option<String> {
+        let needs = self.installer_needs();
+        (!has(needs)).then(|| match needs {
+            "npm" => format!(
+                "Node.js is not installed on the computer that runs this ARK, so {} cannot be installed there. Install Node.js (nodejs.org) on that computer, then try again.",
+                self.label()
+            ),
+            tool => format!(
+                "{tool} is not installed on the computer that runs this ARK, so {} cannot be installed there.",
+                self.label()
+            ),
+        })
     }
 }
 
@@ -2024,7 +2060,7 @@ pub(crate) fn command(bin: &Path) -> tokio::process::Command {
     let mut c = ark_os::process::command(bin);
     if let Some(dir) = bin.parent() {
         let mut paths = vec![dir.to_path_buf()];
-        if let Some(p) = std::env::var_os("PATH") {
+        if let Some(p) = ark_os::find::path_for_children() {
             paths.extend(std::env::split_paths(&p));
         }
         if let Ok(joined) = std::env::join_paths(paths) {
@@ -2787,6 +2823,33 @@ pub async fn refresh_codex_usage(account: Option<&crate::accounts::ModelAccount>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// OpenCode's own installer puts it in `~/.opencode/bin`, which no `PATH` of a service
+    /// names: looked for there first, with the folders the other installers use.
+    #[test]
+    fn opencode_is_looked_for_where_its_own_installer_puts_it() {
+        let home = Path::new("/home/p");
+        let dirs = Cli::Opencode.install_dirs(home);
+        assert_eq!(dirs[0], home.join(".opencode").join("bin"));
+        assert!(dirs.contains(&home.join(".local").join("bin")));
+        assert!(!Cli::Codex
+            .install_dirs(home)
+            .contains(&home.join(".opencode").join("bin")));
+    }
+
+    #[test]
+    fn an_install_that_needs_a_missing_tool_says_so_in_words() {
+        let words = Cli::Opencode.blocker(|_| false).expect("npm is missing");
+        assert!(
+            words.contains("Node.js") && words.contains("OpenCode"),
+            "{words}"
+        );
+        assert!(!words.contains("npm") && !words.contains("PATH"), "{words}");
+        let curl = Cli::Claude.blocker(|_| false).expect("curl is missing");
+        assert!(curl.contains("curl"), "{curl}");
+        assert_eq!(Cli::Opencode.blocker(|tool| tool == "npm"), None);
+        assert_eq!(Cli::Claude.blocker(|tool| tool == "curl"), None);
+    }
 
     /// A fake CLI that reads all of stdin, then runs `script`.
     #[cfg(unix)]

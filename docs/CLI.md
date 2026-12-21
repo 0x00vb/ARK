@@ -44,7 +44,7 @@ Captured from a real run with a local 4B model and the planner on (it is off by 
 | `app --session <id>` | Continue a specific session (id or unique prefix) |
 | `app --project <name>` | Work in another project (created if missing) |
 | `app --model <m>` | Use another model: `qwen3:4b`, `anthropic:claude-sonnet-5-5`, or a subscription with optional effort: `claude:sonnet@high`, `codex:gpt-5.6-terra@medium` |
-| `app --connect <url>` | Use the same app running elsewhere (see [On another machine](#on-another-machine)) |
+| `app --connect <url>` | Use the same app running elsewhere (see [On another machine](#on-another-machine)); `app --connect <url> job ...` starts work that outlives the terminal (see [Jobs](#jobs)) |
 | `app -v` | Start with the debug view on |
 | `app -p "prompt"` | Run one prompt and exit (see [Headless](#headless-runs)) |
 | `echo "prompt" \| app` | Same, prompt from stdin |
@@ -216,7 +216,7 @@ scripted run can be continued interactively later with `--resume`.
 | Flags | Output |
 |---|---|
 | `-p "..."` | Answer on stdout (streamed), activity on stderr |
-| `-p "..." --json` | One JSON object: answer, cited, steps, metrics, findings, session, context |
+| `-p "..." --json` | One JSON object: answer, cited, steps, metrics, findings, session, context, and since ADR 0159 `ran_out` (a local run), `written` (files its calls wrote) and `used_model` |
 | `-p "..." --events` | Every runtime event as a JSON line, then a `{"type":"result",...}` line |
 | `--yes` | Allow state-changing actions. Without it they are refused and the model is told, and any other question (an agent's) is denied |
 
@@ -259,7 +259,26 @@ Captured from a real run against `writer --serve 127.0.0.1:8431 --tokens` on the
 | Not with | `--resume`, `--session`, `--project`, `--model` (use the commands) |
 
 The token comes from `--token` or `ARK_TOKEN`; prefer the variable, since a flag shows in the
-process list.
+process list. The address is `https://…`, `http://…` or `unix:/path/to.sock` for a runtime
+served on a socket ([`REMOTE.md`](REMOTE.md), ADR 0052).
+
+### Jobs
+
+`-p` keeps its process until the turn ends, so a dropped SSH session ends it. A job is a task
+on the served runtime (ADR 0159): it goes on without the terminal. `ark_cli::Verb` adds the
+verb to the app's parser (`ArkCli::run` does); an app with its own parser takes `JobCommand` and
+calls `ark_cli::run_job(&command, connect, token)`.
+
+| Command | What it does |
+|---|---|
+| `app --connect URL job start <agent> "<objective>" [--expect PATH]... [--minutes N] [--tokens N]` | Make the task and print `{"task": "<id>"}` at once. `--expect` is a file the job must leave in the project folder (a path, or a glob with `*`, `?`, `**`); it fails with `expected output missing` when one is not there at the end, and a file that was there before it started does not count. `--minutes` and `--tokens` are cut to the unattended ceilings (ADR 0154) |
+| `app --connect URL job get <id> [--wait]` | Print `{task, end}`. `end` is `completed`, `ran_out`, `looped`, `budget`, `cancelled`, `failed` or `incomplete`, `null` while it runs. With `--wait`, read until it ends |
+| `app --connect URL job cancel <id>` | Stop it |
+
+`get --wait` exits 0 for `completed`, 2 for `incomplete`, `ran_out` or `looped`, 1 for `failed`
+or `budget`, 130 for `cancelled`. `job` needs `--connect`: a job on this machine's own process
+would end with it. The task's `used_model`, `written` and `usage` (with `measured`) are in the
+printed record.
 
 ## Logs
 

@@ -2,6 +2,47 @@
 
 ## [Unreleased]
 
+### Added
+
+- A job is a task with declared outputs (ADR 0159). `TaskSpec.expect` lists the files a task
+  must leave (relative paths or simple globs: `*`, `?`, `**`); a path outside the project is
+  refused when the task is admitted. A run that closes without one of them written since the
+  task started (a file that was there before does not count, nor an empty one) is `Failed`
+  with `expected output missing: ...` and the new `TaskRecord.missing`. A run that already
+  failed on a limit keeps its `budget exceeded:` error. A schedule's run that is missing a
+  file and made progress continues as one over its budget does.
+- `TaskRecord.used_model` (the model that answered the last reasoning call, so the one of a
+  chain that did), `TaskRecord.written` (files its calls wrote, at most 200) and
+  `TaskRecord.expect`. `TaskRecord::end()` and the `task` call's `end` give why it ended in one
+  word: `completed`, `ran_out`, `looped`, `budget`, `cancelled`, `failed` or `incomplete`;
+  `null` while it runs.
+- `submit_task` takes `expect` and `budget` (cut to the unattended ceilings) outside the
+  chat-turn path.
+- `ark job start|get [--wait]|cancel` (`ark_cli::Verb`, `JobCommand`, `run_job`) start, read
+  and stop a task on a served runtime, which goes on when the terminal or the SSH session that
+  started it ends. `get --wait` exits 0 completed, 2 incomplete, ran_out or looped, 1 failed
+  or budget, 130 cancelled. `--connect` also takes `unix:/path`.
+- `-p --json` and `--events` results carry `written` and `used_model`; a local one carries
+  `ran_out`. Exit codes of `-p` do not change.
+
+### Changed
+
+- A schedule's continuation that does not start (its admission is refused) counts as a failure of the run it was to carry on, which
+  was not counted while it was to continue. Three in a row pause the schedule.
+
+### Fixed
+
+- `TaskRecord.usage.measured` was `false` on every task, measured or not: a task began with
+  a derived `Usage::default()` and each call only cleared the flag further. It starts `true`
+  and turns `false` once a call's usage was estimated.
+
+### Breaking
+
+- `TaskSpec` and `TaskRecord` gain public fields (`expect`; `expect`, `missing`, `used_model`,
+  `written`). Code that builds either with a struct literal adds them, or builds from
+  `TaskSpec::new` and `..Default::default()`. `ark_interact::orchestration::Control::Submit`
+  holds its `task` in a `Box`: write `Box::new(spec)`.
+
 ## [0.69.0] - 2026-12-21
 
 ### Added

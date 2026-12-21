@@ -45,6 +45,10 @@ export function openRecent(anchor, { keyboard, key, load, current, newChat, open
       list.replaceChildren(...Array.from({ length: 3 }, () => h("div.recent-ghost", { "aria-hidden": "true" }, h("span"), h("span"))));
       return;
     }
+    if (!state.rows.length) {
+      list.replaceChildren(h("div.recent-none", "No chats"));
+      return;
+    }
     const rows = state.rows.slice(0, SHOWN).map((row) => {
       const mine = current(row);
       const end = row.mark === "asking" ? h("span.recent-end", { "data-mark": "asking" }, "Needs you")

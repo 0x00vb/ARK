@@ -2236,7 +2236,7 @@ async function plugins(page) {
   await page.locator("#open-settings:not([hidden])").waitFor();
   await page.evaluate(() => window.ark.openSettings("plugins"));
   await page.locator(".settings-title", { hasText: "Tool servers" }).waitFor();
-  assert.equal(await page.locator(".plugin-list").innerText(), "No servers yet.");
+  assert.equal(await page.locator(".plugin-list").innerText(), "No tool servers.");
 
   const input = page.locator(".plugin-input");
   await input.fill(`echo python3 "${process.env.ARK_TEST_MCP}"`);
@@ -2258,7 +2258,7 @@ async function plugins(page) {
   assert.equal(await remove.innerText(), "Remove?");
   await remove.click();
   await row.waitFor({ state: "detached" });
-  assert.equal(await page.locator(".plugin-list").innerText(), "No servers yet.");
+  assert.equal(await page.locator(".plugin-list").innerText(), "No tool servers.");
 }
 scenarios.plugins = plugins;
 

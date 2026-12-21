@@ -26,6 +26,7 @@ import { registerSkills } from "./skills.js";
 import { registerBoard, boardWaiting } from "./board.js";
 import { registerCalendar } from "./calendar.js";
 import { registerSchedules } from "./schedules.js";
+import { emptyState, echo } from "./empty.js";
 import { Waiting } from "./waiting.js";
 import { registerDevices, keepInStep, openItems, deviceName } from "./devices.js";
 import { os, label, relabel } from "./keys.js";
@@ -1174,7 +1175,7 @@ async function agentsSettled(entries) {
   if (none) {
     let start = $("#no-agents");
     if (!start) {
-      start = h("div.no-agents", { id: "no-agents" }, h("button.btn.primary.no-agents-new", { type: "button", onclick: (e) => void newAgent(e.currentTarget) }, icon("plus"), "New agent"));
+      start = h("div.no-agents", { id: "no-agents" }, emptyState({ pose: "friendly", line: "Ready when you are.", action: { label: "New agent", run: (e) => void newAgent(e.currentTarget) } }));
       $(".main").append(start);
     }
     return;
@@ -2160,17 +2161,17 @@ async function searchChats({ scope = null, words = "" } = {}) {
       return [];
     }
     if (loadState === "error") {
-      list.append(h("div.palette-empty", loadError || "Search is not available", h("button.dk-btn", { type: "button", onclick: () => void loadResults() }, "Try again")));
+      list.append(h("div.palette-empty", { role: "status" }, loadError || "Search is not available", h("button.dk-btn", { type: "button", onclick: () => void loadResults() }, "Try again")));
       input.removeAttribute("aria-activedescendant");
       return [];
     }
     if (failedProjects) list.append(h("div.palette-note", "Some results are not available", h("button.dk-btn.ghost", { type: "button", onclick: () => void loadResults() }, "Try again")));
     if (!shown.length) {
-      const message = failedProjects
-        ? (items.length ? "No matching available results" : "Some results could not be searched")
-        : scope ? (items.length ? "No matching chats" : "No chats yet")
-        : (items.length ? "No matching chats or agents" : "No chats or agents yet");
-      list.append(h("div.palette-empty", message));
+      const noun = scope ? "chats" : "chats or agents";
+      const message = items.length ? `No match for ${echo(input.value)}`
+        : failedProjects ? "Some results could not be searched"
+        : `No ${noun}`;
+      list.append(h("div.palette-empty", { role: "status" }, message));
     }
     shown.forEach((item, index) => {
       const face = item.face ? item.face(28) : item.source ? item.source.face?.(item.entry, 28) || null : arkFace(28);
@@ -2435,10 +2436,7 @@ function signInScreen() {
     go.disabled = false;
     input.select();
   } }, input, go);
-  clear($("#thread")).append(h("div.welcome.pair",
-    h("h1", "Sign in"),
-    h("p", "Type the code from Settings › Devices on a device that is signed in."),
-    form, why));
+  clear($("#thread")).append(emptyState({ pose: "friendly", title: "Sign in", line: "Type the code from Settings › Devices on a signed-in device.", children: [form, why] }));
   input.focus();
 }
 
@@ -2456,7 +2454,7 @@ async function bootOnce(again) {
     }
   } catch (e) {
     if (e.signIn) return signInScreen();
-    clear($("#thread")).append(h("div.welcome", h("h1", "Not connected"), h("p", e.message)));
+    clear($("#thread")).append(emptyState({ line: "Not connected", detail: e.message, status: true, action: { label: "Try again", run: () => location.reload() } }));
     return;
   }
   feed.seq = Math.max(hello.seq || 0, detachedRead?.seq || 0);
@@ -2497,7 +2495,7 @@ async function bootOnce(again) {
     boardWaiting((count) => sidebar.setBoardWaiting(count));
     registerCalendar(window.ark);
     // One list of every schedule, when the app runs agents.
-    registerSchedules(window.ark, { runtime: () => state.runtime, hasAgents: hasAgentView, loadAgents: () => transport.call("agents", { all: true }),
+    registerSchedules(window.ark, { runtime: () => state.runtime, newAgent: (anchor) => void newAgent(anchor), hasAgents: hasAgentView, loadAgents: () => transport.call("agents", { all: true }),
     folder: (project, op, input) => transport.call("folder_schedule", { project, op, input }), scopeFilter: () => sidebar ? sidebar.scopeFilter() : () => true });
   }
   if (detachedWindow) {

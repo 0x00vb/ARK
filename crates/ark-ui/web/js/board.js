@@ -17,6 +17,7 @@ import { bindContextMenu } from "./context-menu.js";
 import { markdown } from "./md.js";
 import { registry } from "./ext.js";
 import { ticketShell, ticketProperty, ticketMenu } from "./ticket.js";
+import { emptyState } from "./empty.js";
 
 const COLUMNS = [
   { state: "todo", label: "To do" },
@@ -319,7 +320,10 @@ export function boardView(el, params, context = null) {
   const cols = h("div.bd-cols");
   const undo = h("div.bd-undo", { role: "status" });
   undo.hidden = true;
-  const main = h("div.bd-main", head, cols, undo);
+  // No item yet: the pet over the input, in place of three mostly blank columns.
+  const stage = emptyState({ pose: "organizes" });
+  stage.hidden = true;
+  const main = h("div.bd-main", head, stage, cols, undo);
   const detail = h("div.bd-detail");
   detail.hidden = true;
   el.append(main, detail);
@@ -431,6 +435,9 @@ export function boardView(el, params, context = null) {
     if (!aggregate && b) ark.setPanelTitle("board", clip(b.goal, 28));
     const visible = store.items.filter((w) => (aggregate || w.board === v.board) && !store.removing.has(w.id));
     const mine = visible.filter(needsYou);
+    const blank = !visible.length && !v.filter && !store.archived;
+    main.dataset.blank = String(blank);
+    stage.hidden = !blank;
     needsChip.hidden = !mine.length;
     if (!mine.length) v.filter = false;
     needsChip.textContent = `Needs you · ${mine.length}`;

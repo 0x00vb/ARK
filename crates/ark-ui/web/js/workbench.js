@@ -307,7 +307,7 @@ function browser(el, params, ark) {
   const s = { url: "", shown: "" };
   const address = h("input.wb-input", { placeholder: "Search or enter an address", spellcheck: "false", "aria-label": "Address" });
   const host = h("div.wb-frame-host");
-  const blank = h("div.wb-empty", "Search or enter an address");
+  const blank = h("div.wb-empty", { "aria-hidden": "true" });
   const out = () => s.url && openOutside(s.url);
   const back = h("button.icon-btn", { type: "button", title: "Back", "aria-label": "Back", onclick: () => nav.back() }, icon("arrow-left"));
   const reload = h("button.icon-btn", { type: "button", title: "Reload", "aria-label": "Reload", onclick: () => s.url && nav.reload() }, icon("reload"));
@@ -683,7 +683,7 @@ function files(el, params, ark) {
         ? h("div.wb-list", r.entries.map((e) =>
           h("button.wb-entry", { type: "button", "data-kind": e.kind || null, onclick: () => (e.dir ? list(e.path) : ark.openFile(e.path)) },
             icon(e.dir ? "folder" : KIND_ICON[e.kind] || "file"), h("span.wb-name", e.name), e.dir ? null : h("span.wb-size", size(e.size)))))
-        : h("div.wb-empty", "This folder is empty."),
+        : h("div.wb-empty", "Empty folder"),
       // `append` prints null as text: an empty string adds nothing.
       r.more ? h("div.wb-note", `${r.more} more not shown`) : "",
     );

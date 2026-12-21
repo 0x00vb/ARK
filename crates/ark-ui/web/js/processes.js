@@ -48,7 +48,7 @@ export function processes(el, params, ark) {
   const drawRows = () => {
     clear(rows);
     if (!s.list.length) {
-      rows.append(h("div.wb-empty", "Nothing runs. When an agent needs to run the project, it asks first and its output shows here."));
+      rows.append(h("div.wb-empty", "Nothing running."));
       return;
     }
     for (const p of s.list) {

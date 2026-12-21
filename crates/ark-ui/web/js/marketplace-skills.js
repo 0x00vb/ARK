@@ -1,4 +1,5 @@
 import { h, clear, icon } from "./dom.js";
+import { emptyState, echo } from "./empty.js";
 
 const key = (location) => location ? JSON.stringify([location.runtime, location.project, location.session]) : "";
 
@@ -165,7 +166,13 @@ export function skillsMarketplace(el, ark) {
       el.append(h("h2.market-heading", category), h("div.market-grid", filtered.filter(row => row.category === category).map(row => h("div.market-row", { "data-id": row.id },
         h("button.market-open", { type: "button", "aria-label": `View ${row.name}`, onclick: () => select(row) }, h("span.market-skill-mark", icon("layers")), h("span.market-copy", h("strong", row.name), h("small", row.summary))), action(row)))));
     }
-    if (!filtered.length) el.append(h("p.settings-none", { role: "status" }, loading ? "Loading skills…" : query ? "No skills match that search." : installedOnly ? "No installed skills." : packageError || skillError ? "" : "No skills are available yet."));
+    if (!filtered.length) {
+      const clearSearch = () => { query = ""; draw(); el.querySelector(".market-search")?.focus(); };
+      if (loading) el.append(h("p.settings-none", { role: "status" }, "Loading skills…"));
+      else if (query) el.append(emptyState({ kind: "quiet", status: true, line: `No skills match ${echo(query)}`, action: { label: "Clear search", ghost: true, run: clearSearch } }));
+      else if (installedOnly) el.append(emptyState({ kind: "quiet", status: true, line: "No skills installed.", action: { label: "Browse skills", ghost: true, run: () => { installedOnly = false; draw(); } } }));
+      else if (!(packageError || skillError)) el.append(emptyState({ kind: "quiet", status: true, line: "No skills available." }));
+    }
     el.append(...status());
     if (focused) { search.focus(); search.setSelectionRange(...range); }
   }

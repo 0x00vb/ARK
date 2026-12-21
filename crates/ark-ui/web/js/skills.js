@@ -24,7 +24,7 @@ function section(el, ark) {
     const all = (await ark.call("skills").catch(() => [])) || [];
     clear(list);
     if (!all.length) {
-      list.append(h("p.settings-none", "No skills yet."));
+      list.append(h("p.settings-none", "No skills installed."));
       return;
     }
     for (const s of all) {

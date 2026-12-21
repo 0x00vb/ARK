@@ -3,6 +3,7 @@
 // one for an agent. Runs post into the agent's chat as its next message.
 
 import { h, clear, agentFace } from "./dom.js";
+import { emptyState } from "./empty.js";
 
 const DAYS = [["mon", "M"], ["tue", "T"], ["wed", "W"], ["thu", "T"], ["fri", "F"], ["sat", "S"], ["sun", "S"]];
 const EVERY = [[15, "15 minutes"], [30, "30 minutes"], [60, "hour"], [120, "2 hours"], [180, "3 hours"], [360, "6 hours"], [720, "12 hours"]];
@@ -51,6 +52,12 @@ function schedules(el, ark, deps) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const list = h("div.sched-list", { role: "list", "aria-label": "Schedules" });
   const add = h("button.btn.primary.small", { type: "button" }, "New");
+  // With nothing to list, the action lives in the empty state and the header has none. A folder
+  // that did not answer is not "nothing": the header stays, so a person can still create.
+  const stage = () => agents.length
+    ? emptyState({ line: "Nothing scheduled", action: { label: "New schedule", run: () => create() } })
+    : emptyState({ pose: "organizes", line: "Make an agent first.", action: { label: "New agent", run: (e) => deps.newAgent?.(e.currentTarget) } });
+  const actionNow = () => list.querySelector(".empty-action") || add;
   el.append(h("div.sched-head", add), list);
   let rows = [], agents = [], down = new Set(), open = null, loaded = false, alive = true, gen = 0;
 
@@ -84,14 +91,19 @@ function schedules(el, ark, deps) {
   }
 
   function focusRow(id) {
-    requestAnimationFrame(() => (list.querySelector(`.sched-row[data-id="${CSS.escape(id || "")}"]`) || list.querySelector(".sched-row") || add).focus());
+    requestAnimationFrame(() => (list.querySelector(`.sched-row[data-id="${CSS.escape(id || "")}"]`) || list.querySelector(".sched-row") || actionNow()).focus());
   }
 
   function draw(note) {
+    const bare = loaded && !note && !rows.length && !open?.isNew && !down.size;
+    add.hidden = bare;
+    if (bare) {
+      if (!list.querySelector(":scope > .empty")) { clear(list); list.append(stage()); }
+      return;
+    }
     clear(list);
     if (open?.isNew) list.append(form(open));
     if (note) { list.append(h("p.sched-none", { role: "status" }, note)); return; }
-    if (!rows.length && !open?.isNew && !down.size) list.append(h("p.sched-none", "No schedules"));
     for (const r of rows) list.append(open?.row && sameRow(open.row, { ...r, runtime: deps.runtime() }) ? form(open) : row(r));
     // A folder that did not answer is said, never shown as having no schedules.
     if (down.size) {
@@ -129,7 +141,7 @@ function schedules(el, ark, deps) {
     words.oninput = () => { f.words = words.value; save.disabled = !ready(); };
     const head = [];
     if (f.isNew) {
-      if (!agents.length) return h("div.sched-form", h("p.sched-none", "Make an agent first."));
+      if (!agents.length) return h("div.sched-form", stage());
       const pick = h("div.sched-agents", { role: "radiogroup", "aria-label": "Agent" });
       for (const a of agents) {
         const on = f.agent && f.agent.name === a.name && f.agent.project === a.project;
@@ -147,7 +159,7 @@ function schedules(el, ark, deps) {
     const ready = () => !f.saving && words.value.trim() && (f.isNew ? f.agent && f.time : true);
     save.disabled = !ready();
     save.onclick = () => void submit(f, save, why);
-    const close = () => { open = null; draw(); list.querySelector(`[data-id="${CSS.escape(r?.id || "")}"]`)?.focus(); };
+    const close = () => { open = null; draw(); (list.querySelector(`[data-id="${CSS.escape(r?.id || "")}"]`) || actionNow()).focus(); };
     box.onkeydown = (e) => {
       if (e.key === "Escape") { e.preventDefault(); close(); }
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); if (ready()) void submit(f, save, why); }
@@ -277,7 +289,7 @@ function schedules(el, ark, deps) {
     savePending([...pending().filter((p) => !sameRow(p, entry)), entry]);
     undoing.add(r.id);
     rows = rows.filter((x) => x.id !== r.id); open = null; draw();
-    list.querySelectorAll(".sched-row")[Math.min(index, rows.length - 1)]?.focus();
+    (list.querySelectorAll(".sched-row")[Math.min(index, rows.length - 1)] ?? list.querySelector(".empty-action"))?.focus();
     let undone = false;
     const undo = async () => {
       if (undone) return;
@@ -325,7 +337,8 @@ function schedules(el, ark, deps) {
     e.preventDefault();
     items[Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]?.focus();
   };
-  add.onclick = () => { open = { isNew: true, words: "", time: { kind: "daily", at: "09:00", days: [] }, agent: agents.length === 1 ? agents[0] : null }; draw(); focusWords(); };
+  function create() { open = { isNew: true, words: "", time: { kind: "daily", at: "09:00", days: [] }, agent: agents.length === 1 ? agents[0] : null }; draw(); focusWords(); }
+  add.onclick = create;
 
   const refresh = () => flushPending(ark, deps).then(load).catch(() => { if (alive) draw("Schedules could not be read. Try again."); });
   void refresh();

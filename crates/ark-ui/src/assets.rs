@@ -371,6 +371,7 @@ fn mime(path: &str) -> &'static str {
         "svg" => "image/svg+xml",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
         "woff2" => "font/woff2",
         "ico" => "image/x-icon",
         _ => "application/octet-stream",
@@ -380,6 +381,23 @@ fn mime(path: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pet_poses_are_served_as_webp() {
+        assert_eq!(mime("mascot/friendly.webp"), "image/webp");
+        let assets = Assets::new(
+            "Test".into(),
+            HashMap::new(),
+            vec![],
+            vec![],
+            vec![],
+            Theme::Light,
+            None,
+        );
+        let (bytes, kind) = assets.get("mascot/friendly.webp").unwrap();
+        assert_eq!(kind, "image/webp");
+        assert_eq!(&bytes[8..12], b"WEBP");
+    }
 
     #[test]
     fn wasm_worker_registration_is_exact_across_asset_roots() {

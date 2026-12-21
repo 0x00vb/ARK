@@ -31,9 +31,17 @@ pub const CHAT_CALLS: &[&str] = &[
     "chat_resource",
     "project_resource_open",
     "project_resource",
-    // Who answers there (ADR 0052, Who answers): its models, a program's install or sign-in in
-    // a terminal the person answers, a key the person agreed to send.
+    // Who answers there (ADR 0052, Who answers): its models and model accounts, a program's
+    // install or sign-in in a terminal the person answers, a key the person agreed to send.
     "chat_models",
+    "chat_model_accounts",
+    "chat_model_account_key",
+    "chat_model_account_add",
+    "chat_model_account_rename",
+    "chat_model_account_reconnect",
+    "chat_model_account_remove",
+    "chat_model_account_usage",
+    "chat_subscription_usage",
     "chat_setup",
     "chat_key",
     "chat_worker_offers",

@@ -1041,6 +1041,47 @@ async fn a_program_signs_in_on_the_server_from_here() {
     assert!(e.contains("no openai key is saved here"), "{e}");
 }
 
+/// The model picker of a chat held on another computer reads that computer's accounts. Only
+/// the server keeps accounts here, so a list can only be its answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_model_picker_of_a_held_chat_reads_the_accounts_of_its_computer() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let tokens = Tokens::in_store(dir_b.path());
+    let token = tokens.create("laptop").unwrap();
+    let provider: Arc<dyn ark_model::Provider> = model("B");
+    let ark = Ark::builder()
+        .store_root(dir_b.path())
+        .provider(provider)
+        .connections(true)
+        .secrets(Arc::new(ark_connect::MemorySecrets::default()))
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let (_b, served) = ArkUi::new(App::new("Test").ark(ark))
+        .access(Access::Tokens(tokens))
+        .serve_background("127.0.0.1:0")
+        .await
+        .unwrap();
+    let a = linked(
+        dir_a.path(),
+        served.port,
+        &token,
+        Arc::new(AtomicUsize::new(0)),
+    )
+    .await;
+    let here = a.call("model_accounts", json!({})).await.unwrap_err();
+    assert!(here.to_string().contains("cannot save accounts"), "{here}");
+
+    a.call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+    let accounts = a.call("model_accounts", json!({})).await.unwrap();
+    assert_eq!(accounts, json!([]), "the server's accounts");
+    let usage = a.call("subscription_usage", json!({})).await.unwrap();
+    assert!(usage.is_array(), "{usage}");
+}
+
 /// Worker offers and their opaque setup actions come from the chat's runtime. A remote chat
 /// never falls back to a similarly configured worker on this computer.
 #[cfg(unix)]

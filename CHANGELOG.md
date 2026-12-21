@@ -5,6 +5,10 @@
 ### Fixed
 
 - Search lists an agent on another computer by name and opens its chat there. It asked this computer for that agent's chats, failed, and said "Some results are not available".
+- Choosing a model in a chat that runs on another computer works again. The picker reads that
+  computer's model accounts and plan usage (`chat_model_accounts`, `chat_model_account_*`,
+  `chat_subscription_usage`), and the link refused them with "does not cross to another
+  computer": they were never in the calls a held chat may make.
 
 ## [0.68.1] - 2026-12-18
 

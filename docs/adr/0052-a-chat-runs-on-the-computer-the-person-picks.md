@@ -433,6 +433,16 @@ downloaded, so no SHA-256 is compiled in; the hash is the signed copy's.
 | ARK's models (the Account) | A key per computer from the account | Later, with Cloud: the computer signs in itself |
 | A local model on This Mac (Ollama) | | Greyed there: "Only on This Mac" |
 
+Amendment (2026-12-21): the model picker of a chat on a computer manages that computer's model
+accounts, as it does This Mac's. `chat_model_accounts`, `chat_model_account_key`, `_add`,
+`_rename`, `_reconnect`, `_remove`, `_usage` and `chat_subscription_usage` are in
+`held::CHAT_CALLS`. Remove signs the program out there and stops its processes; reconnect
+stops them too. The link's token is the person's own, made on that computer, and `chat_key`
+and `chat_setup` already send keys and run sign-ins there, so these add no new authority. The
+host answered them since v0.28.0, but the link refused them ("does not cross to another
+computer"), found on the owner's Desktop 0.34.1. A hub never gets them: they stay out of
+`hub_scope::CALLS`, and `owner_calls_are_refused` lists them.
+
 ## Options not chosen
 
 | Option | Why not |

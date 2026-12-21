@@ -7,6 +7,7 @@ import { h, clear, agentFace } from "./dom.js";
 const DAYS = [["mon", "M"], ["tue", "T"], ["wed", "W"], ["thu", "T"], ["fri", "F"], ["sat", "S"], ["sun", "S"]];
 // Minutes a run may work: up to what an unattended run may have (ADR 0154).
 const LIMITS = [15, 30, 60, 90];
+// Same as UNATTENDED_MINUTES in crates/ark-orchestrate/src/spec.rs: keep the two equal.
 const CEILING = 90;
 const EVERY = [[15, "15 minutes"], [30, "30 minutes"], [60, "hour"], [120, "2 hours"], [180, "3 hours"], [360, "6 hours"], [720, "12 hours"]];
 // Deletes still in their Undo time, or whose window closed before the host heard: sent again at
@@ -113,7 +114,7 @@ function schedules(el, ark, deps) {
       agentFace(r.agent, 32, r.look),
       h("span.sched-main",
         h("span.sched-what", r.objective),
-        h(`span.sched-when${tone ? `.${tone}` : ""}`, [r.says, state, known && !away && r.state !== "failed" ? r.last_run?.says : ""].filter(Boolean).join(" · "))));
+        h(`span.sched-when${tone ? `.${tone}` : ""}`, [r.says, state, known && !away && r.last_run?.says !== state ? r.last_run?.says : ""].filter(Boolean).join(" · "))));
     b.onclick = () => { if (!away) { open = { row: { ...r, runtime: deps.runtime() }, words: r.objective, time: formWhen(r.when), known }; draw(); focusWords(); } };
     b.onkeydown = (e) => {
       if ((e.key === "Delete" || e.key === "Backspace") && !away) { e.preventDefault(); void remove(r); }

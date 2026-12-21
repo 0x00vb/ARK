@@ -264,10 +264,12 @@ mod tests {
         })
     }
 
-    /// ADR 0154: a schedule's limits and files are the person's: the window call that sets
-    /// them is refused to a hub, directly or through a resource.
+    /// Guards the refusal that already holds: `folder_schedule` is not a call a hub may make,
+    /// so a schedule's limits (`budget`) and files (`expect`), ADR 0154, are not either. No
+    /// resource sets a schedule: the project resource's `schedule` operation only reads one,
+    /// and a hub's chat resource does not open it.
     #[test]
-    fn a_schedules_limits_and_files_are_not_open_to_a_hub() {
+    fn a_schedule_call_is_refused_to_a_hub_whatever_limits_or_files_it_carries() {
         let set = json!({ "project": "p", "op": "set", "input": {
             "schedule": "s1", "budget": { "max_minutes": 999 }, "expect": ["a.md"]
         } });

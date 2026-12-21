@@ -1258,15 +1258,17 @@ test("Schedules: a limit the list does not offer is still shown, and a new sched
 
 test("Schedules: the run line says in words how the last run ended, only when it did not complete", () => fixture(async (page) => {
   await openSchedules(page);
-  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 3);
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 4);
   const line = (what) => page.locator(".sched-row", { hasText: what }).locator(".sched-when").textContent();
   assert.match(await line("Sum up the week"), /next Fri 09:00 · Stopped at its limit$/);
   assert.match(await line("Check the site"), /next 14:30 · Missing report\.md$/);
   assert.doesNotMatch(await line("Weekly invoices"), /Stopped|Missing/, "a run that completed adds nothing");
+  assert.match(await line("Fetch the report"), /did not finish Mon 09:00 · Missing report\.md$/, "a failed schedule says why its last run did not finish");
   await shot(page, "schedules-run-line-light");
 }, { scheds: {
   a: [sched("s-1", "Mia", "Sum up the week", { next_ms: now + 5 * HOUR, status: "next Fri 09:00", last_run: { end: "budget", says: "Stopped at its limit", tokens: 10, used_model: "m", missing: [] } }), sched("s-2", "Mia", "Weekly invoices", { last_run: { end: "completed", says: null, tokens: 10, used_model: "m", missing: [] } })],
-  b: [sched("s-3", "Writer", "Check the site is up", { says: "every 30 minutes", when: { every_minutes: 30 }, next_ms: now + HOUR / 2, status: "next 14:30", last_run: { end: "incomplete", says: "Missing report.md", tokens: 10, used_model: "m", missing: ["report.md"] } })],
+  b: [sched("s-3", "Writer", "Check the site is up", { says: "every 30 minutes", when: { every_minutes: 30 }, next_ms: now + HOUR / 2, status: "next 14:30", last_run: { end: "incomplete", says: "Missing report.md", tokens: 10, used_model: "m", missing: ["report.md"] } }),
+    sched("s-5", "Writer", "Fetch the report", { next_ms: null, state: "failed", status: "did not finish Mon 09:00", last_run: { end: "incomplete", says: "Missing report.md", tokens: 10, used_model: "m", missing: ["report.md"] } })],
 } }));
 
 test("New: pick an agent, say what, Every on weekdays; Save once even when pressed twice; a refusal stays under Save", () => fixture(async (page, { control }) => {

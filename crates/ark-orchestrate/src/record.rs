@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::spec::{AgentSpec, Budget, TaskSpec};
 
+/// How a run that hit the agent's daily token cap begins its error. It is not a failure of
+/// the schedule, and it is not continued.
+pub(crate) const DAILY_LIMIT: &str = "Daily token limit reached";
+
 /// Unix time in milliseconds.
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -726,6 +730,15 @@ impl TaskRecord {
         }
     }
 
+    /// Whether it stopped for the agent's daily token cap.
+    pub(crate) fn daily_capped(&self) -> bool {
+        self.state == TaskState::Failed
+            && self
+                .error
+                .as_deref()
+                .is_some_and(|e| e.starts_with(DAILY_LIMIT))
+    }
+
     /// Why a final task ended, in one word (ADR 0159); `None` while it is not final.
     pub fn end(&self) -> Option<End> {
         if !self.state.is_final() {
@@ -734,6 +747,8 @@ impl TaskRecord {
         let failed = self.state == TaskState::Failed;
         Some(if self.state == TaskState::Cancelled {
             End::Cancelled
+        } else if self.daily_capped() {
+            End::Failed
         } else if !self.missing.is_empty() {
             End::Incomplete
         } else if failed

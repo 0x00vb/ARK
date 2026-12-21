@@ -42,7 +42,7 @@ use crate::group;
 use crate::models::{AgentModels, ModelResolver, Models, ModelsBuilder};
 use crate::record::{
     now_ms, AgentKind, AgentRecord, AgentState, ArtifactRef, Mail, Origin, Question, Step,
-    TaskRecord, TaskState, ToolCallRecord, Usage, TOOL_CALLS_KEPT,
+    TaskRecord, TaskState, ToolCallRecord, Usage, DAILY_LIMIT, TOOL_CALLS_KEPT,
 };
 use crate::schedule::{IfMissed, ScheduleChange, ScheduleRecord, When, SCHEDULE};
 use crate::spec::{AgentSpec, TaskSpec};
@@ -272,6 +272,7 @@ fn limit_error(limit: &str) -> String {
 /// Not a run that went in circles: it would do the same again.
 fn partial_stop(run: &TaskRecord) -> Option<String> {
     if run.looped
+        || run.daily_capped()
         || !run
             .tool_calls
             .iter()
@@ -310,10 +311,6 @@ const MAX_FAILURES: u32 = 3;
 
 /// Tokens one agent's scheduled and automation runs may spend in a local day (ADR 0154).
 pub const UNATTENDED_TOKENS_PER_DAY: u64 = 20_000_000;
-
-/// How a run that did not start for the daily limit begins its error. It is not a failure of
-/// the schedule.
-const DAILY_LIMIT: &str = "Daily token limit reached";
 
 impl Orchestrator {
     /// An orchestrator over `ark`'s store, tools and settings, working in `project`. Agents
@@ -2209,12 +2206,10 @@ impl Inner {
             partial.is_some() && s.continuations < crate::schedule::MAX_CONTINUATIONS && !s.paused;
         if s.counted.as_deref() != Some(run.id.as_str()) {
             s.counted = Some(run.id.clone());
-            let daily = run
-                .error
-                .as_deref()
-                .is_some_and(|e| e.starts_with(DAILY_LIMIT));
             match run.state {
-                TaskState::Failed if daily || continuing => {}
+                TaskState::Failed if run.daily_capped() || continuing => {}
+                // Paused by the person while it ran: their choice, not a failure of the run.
+                TaskState::Failed if s.paused && partial.is_some() => {}
                 TaskState::Failed => s.failures += 1,
                 TaskState::Done => s.failures = 0,
                 _ => {}

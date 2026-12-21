@@ -184,8 +184,13 @@ impl App {
     }
 
     async fn agent(&self, model: Arc<dyn Provider>) -> Orchestrator {
+        self.agent_capped(model, UNATTENDED_TOKENS_PER_DAY).await
+    }
+
+    async fn agent_capped(&self, model: Arc<dyn Provider>, daily: u64) -> Orchestrator {
         let o = Orchestrator::builder(&self.ark, &self.project)
             .configure_models(move |b| b.provider("m", model))
+            .unattended_tokens_per_day(daily)
             .build()
             .unwrap();
         o.spawn(
@@ -450,6 +455,107 @@ async fn a_run_missing_its_file_that_made_progress_continues_and_is_not_a_failur
     let after = &o.schedules()[0];
     assert_eq!(after.failures, 0);
     assert!(!after.paused);
+}
+
+#[tokio::test]
+async fn a_run_stopped_by_the_daily_cap_with_a_file_missing_is_not_continued_and_does_not_count() {
+    let app = App::new();
+    let m = Script::new(
+        "script",
+        vec![put("draft.md"), put("more.md"), answer("finished")],
+    );
+    let o = app.agent_capped(m, 100).await;
+    let s = o
+        .schedule(
+            "w",
+            TaskSpec::new("write out.md").expect(["out.md"]),
+            When::every_minutes(60),
+        )
+        .unwrap();
+    let id = o.run_schedule_now(&s.id).await.unwrap();
+    let run = o.wait(&id).await.unwrap();
+    assert_eq!(run.state, TaskState::Failed);
+    assert!(
+        run.error
+            .as_deref()
+            .is_some_and(|e| e.starts_with("Daily token limit reached")),
+        "{:?}",
+        run.error
+    );
+    assert_eq!(run.missing, vec!["out.md"]);
+    assert_eq!(
+        run.end(),
+        Some(End::Failed),
+        "the cap is the agent's, not an incomplete job"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(o.schedule_runs(&s.id, 10).len(), 1, "no continuation");
+    let after = &o.schedules()[0];
+    assert_eq!(after.failures, 0, "not a failure of the schedule");
+    assert!(!after.paused);
+    assert_eq!(after.continuations, 0);
+}
+
+#[tokio::test]
+async fn a_run_that_stops_short_every_time_counts_when_its_third_continuation_stops() {
+    let app = App::new();
+    let replies = (0..8)
+        .flat_map(|n| [put(&format!("draft{n}.md")), answer("drafted")])
+        .collect();
+    let o = app.agent(Script::new("script", replies)).await;
+    let s = o
+        .schedule(
+            "w",
+            TaskSpec::new("write out.md").expect(["out.md"]),
+            When::every_minutes(60),
+        )
+        .unwrap();
+    o.run_schedule_now(&s.id).await.unwrap();
+    until("the fourth run ends and counts", || {
+        let runs = o.schedule_runs(&s.id, 10);
+        runs.len() == 4 && runs.iter().all(|r| r.state.is_final()) && o.schedules()[0].failures == 1
+    })
+    .await;
+    let after = &o.schedules()[0];
+    assert_eq!(after.continuations, 3);
+    assert!(
+        after
+            .partial
+            .as_deref()
+            .is_some_and(|p| p.contains("not continued after 3 tries")),
+        "{:?}",
+        after.partial
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(o.schedule_runs(&s.id, 10).len(), 4, "no fifth run");
+}
+
+#[tokio::test]
+async fn a_run_that_stops_short_after_the_person_paused_the_schedule_is_not_counted() {
+    let app = App::new();
+    let gate = Arc::new(Notify::new());
+    let m = Script::gated(vec![put("draft.md"), answer("drafted")], gate.clone());
+    let o = app.agent(m).await;
+    let s = o
+        .schedule(
+            "w",
+            TaskSpec::new("write out.md").expect(["out.md"]),
+            When::every_minutes(60),
+        )
+        .unwrap();
+    let id = o.run_schedule_now(&s.id).await.unwrap();
+    o.pause_schedule(&s.id).unwrap();
+    for _ in 0..2 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        gate.notify_one();
+    }
+    let run = o.wait(&id).await.unwrap();
+    assert_eq!(run.end(), Some(End::Incomplete));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let after = &o.schedules()[0];
+    assert_eq!(after.failures, 0, "their choice, not a failure");
+    assert!(after.paused);
+    assert_eq!(o.schedule_runs(&s.id, 10).len(), 1, "not continued");
 }
 
 #[cfg(unix)]

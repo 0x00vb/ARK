@@ -409,6 +409,11 @@ pub struct TaskSpec {
     /// are not made again. Set by the schedule, never by a client.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_run: Option<Box<str>>,
+    /// Files the task must leave in the project folder (ADR 0159): relative paths or simple
+    /// globs (`*`, `?`, `**`). A run that closes without one of them written since the task
+    /// started fails and says which.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expect: Vec<String>,
 }
 
 impl TaskSpec {
@@ -465,6 +470,11 @@ impl TaskSpec {
     /// Run in the agent's conversation `session` ([`TaskSpec::thread`]).
     pub fn thread(mut self, session: impl Into<String>) -> Self {
         self.thread = Some(session.into());
+        self
+    }
+    /// The files the task must leave ([`TaskSpec::expect`]).
+    pub fn expect<S: Into<String>>(mut self, paths: impl IntoIterator<Item = S>) -> Self {
+        self.expect = paths.into_iter().map(Into::into).collect();
         self
     }
     /// The pictures the person attached ([`TaskSpec::images`]).

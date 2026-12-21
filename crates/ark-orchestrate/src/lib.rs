@@ -39,6 +39,7 @@ mod contacts;
 mod cron;
 mod event;
 mod execution;
+mod expect;
 mod graph;
 pub mod group;
 pub mod models;
@@ -67,7 +68,7 @@ pub use orchestrator::{
 };
 pub use participants::chat_participants;
 pub use record::{
-    AgentKind, AgentRecord, AgentState, ArtifactRef, Mail, Origin, Question, Step, TaskImage,
+    AgentKind, AgentRecord, AgentState, ArtifactRef, End, Mail, Origin, Question, Step, TaskImage,
     TaskRecord, TaskState, ToolCallRecord, Usage,
 };
 pub use schedule::{

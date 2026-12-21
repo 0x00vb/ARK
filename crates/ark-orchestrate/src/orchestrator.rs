@@ -284,7 +284,11 @@ fn partial_stop(run: &TaskRecord) -> Option<String> {
             .error
             .as_deref()
             .and_then(|e| e.strip_prefix("budget exceeded: "))
-            .map(str::to_string),
+            .map(str::to_string)
+            .or_else(|| {
+                (!run.missing.is_empty())
+                    .then(|| format!("it did not write {}", run.missing.join(", ")))
+            }),
         TaskState::Done if run.ran_out => {
             Some("it ran out of steps or stopped making progress".into())
         }
@@ -2278,7 +2282,7 @@ impl Inner {
         let mut s = match durable {
             Ok(Some(s)) if !s.paused => s,
             Ok(_) => {
-                self.end_continuation(id, "its schedule was stopped".into());
+                self.end_continuation(id, "its schedule was stopped".into(), false);
                 return;
             }
             Err(error) => {
@@ -2292,16 +2296,32 @@ impl Inner {
             .await
         {
             tracing::warn!(schedule = %id, %error, "a continuation could not start");
-            self.end_continuation(id, format!("could not continue: {error}"));
+            self.end_continuation(id, format!("could not continue: {error}"), true);
         }
     }
 
-    fn end_continuation(&self, id: &str, why: String) {
-        let _ = self.change(id, |s| {
+    /// A continuation that will not run. `failed`: the run it was to carry on was not counted
+    /// as a failure because it was to continue, so it counts now (ADR 0159).
+    fn end_continuation(&self, id: &str, why: String, failed: bool) {
+        let Ok(changed) = self.change(id, |s| {
             s.continue_next = false;
             s.partial = Some(why);
+            if failed {
+                s.failures += 1;
+            }
             Ok(())
-        });
+        }) else {
+            return;
+        };
+        if !failed || changed.failures < MAX_FAILURES {
+            return;
+        }
+        let _one = self.ticks.lock().unwrap();
+        let found = self.state.lock().unwrap().schedules.get(id).cloned();
+        if let Some(mut s) = found.filter(|s| !s.paused && s.active()) {
+            self.pause_failing(&mut s);
+            self.keep_schedule(s);
+        }
     }
 
     /// Pause a schedule whose runs keep failing, and say so in its chat.
@@ -3183,6 +3203,7 @@ impl Inner {
             .scope_of(owner)
             .ok_or_else(|| OrchError::UnknownAgent(owner.into()))?;
         let images = self.admit_images(&spec, &origin, &dest)?;
+        let expect = self.admit_expect(&spec, &dest)?;
         let id = format!("t-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
         let source = match &origin {
             Origin::Agent { agent, .. } => self.scope_of(agent).unwrap_or(self.project.id.clone()),
@@ -3209,6 +3230,7 @@ impl Inner {
         record.handoff_key = handoff_key.map(str::to_string);
         record.parent = parent.map(str::to_string);
         record.images = images;
+        record.expect = expect;
         {
             let mut st = self.state.lock().unwrap();
             let card = card_goal(&st, &spec, &origin, owner);
@@ -4945,7 +4967,12 @@ impl Inner {
                 match &ev {
                     HarnessEvent::Step { .. } => r.usage.steps += 1,
                     HarnessEvent::Looping { .. } => r.looped = true,
-                    HarnessEvent::ModelCall { usage, .. } => {
+                    HarnessEvent::ModelCall {
+                        role, model, usage, ..
+                    } => {
+                        if role == "reason" {
+                            r.used_model = model.clone();
+                        }
                         if r.schedule.is_some() || r.run.is_some() {
                             unattended_tokens =
                                 usage.prompt_tokens as u64 + usage.completion_tokens as u64;
@@ -4988,8 +5015,16 @@ impl Inner {
                         summary,
                         invocation,
                         duration_ms,
+                        files,
                         ..
                     } => {
+                        for file in files {
+                            if r.written.len() < crate::record::WRITTEN_KEPT
+                                && !r.written.contains(file)
+                            {
+                                r.written.push(file.clone());
+                            }
+                        }
                         if let Some(c) = r.tool_calls.iter_mut().rev().find(|c| &c.id == id) {
                             c.ok = Some(*ok);
                             c.summary = clip(summary, 300);
@@ -5120,12 +5155,57 @@ impl Inner {
         }
     }
 
+    /// The files `spec` declares, checked at admission in the folder `scope` works in.
+    fn admit_expect(&self, spec: &TaskSpec, scope: &ProjectId) -> Result<Vec<String>, OrchError> {
+        if spec.expect.is_empty() {
+            return Ok(Vec::new());
+        }
+        let root = self.engine.workspace_dir(scope)?;
+        crate::expect::admit(&root, &spec.expect)
+    }
+
+    /// The patterns of a task's `expect` that no file written since its chain started matched
+    /// (ADR 0159). Nothing when it declares none, or when it ends in a way that is not a
+    /// finished run or a limit.
+    async fn missing_outputs(&self, id: &str, done: bool) -> Vec<String> {
+        let record = {
+            let st = self.state.lock().unwrap();
+            let Some(t) = st.tasks.get(id) else {
+                return Vec::new();
+            };
+            if t.record.expect.is_empty() || !(done || matches!(t.stop, Some(Stop::Limit(_)))) {
+                return Vec::new();
+            }
+            t.record.clone()
+        };
+        let first = self.slot_root(&record);
+        let since = {
+            let st = self.state.lock().unwrap();
+            let start = |t: &TaskRecord| t.started_ms.unwrap_or(t.created_ms);
+            st.tasks
+                .get(&first)
+                .map_or_else(|| start(&record), |t| start(&t.record))
+        };
+        let expect = record.expect.clone();
+        let root = self
+            .scope_of(&record.owner)
+            .and_then(|scope| self.engine.workspace_dir(&scope).ok());
+        let Some(root) = root else {
+            return expect;
+        };
+        let patterns = expect.clone();
+        tokio::task::spawn_blocking(move || crate::expect::missing(&root, &patterns, since))
+            .await
+            .unwrap_or(expect)
+    }
+
     async fn finish(&self, id: &str, mut f: Final) {
         if !f.state.is_final() {
             return self.leave(id);
         }
         // Before the turn reads as ended, so the person's next message finds it kept.
         self.keep_person_said(id);
+        let missing = self.missing_outputs(id, f.state == TaskState::Done).await;
         let mut drained = false;
         let mut cleanup_delay = Duration::from_millis(250);
         let (rec, token) = loop {
@@ -5141,6 +5221,14 @@ impl Inner {
                         f = Final::cancelled("cancelled");
                     } else if let Some(Stop::Limit(reason)) = &task.stop {
                         f = Final::failed(limit_error(reason));
+                    }
+                    if f.state != TaskState::Cancelled && !missing.is_empty() {
+                        task.record.missing = missing.clone();
+                        if f.state == TaskState::Done {
+                            f.state = TaskState::Failed;
+                            f.error =
+                                Some(format!("expected output missing: {}", missing.join(", ")));
+                        }
                     }
                     task.record.state = f.state;
                     task.record.result = f.result.clone();

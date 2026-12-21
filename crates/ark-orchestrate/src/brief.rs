@@ -256,6 +256,10 @@ mod tests {
             ran_out: false,
             looped: false,
             previous_run: None,
+            expect: vec![],
+            missing: vec![],
+            used_model: String::new(),
+            written: vec![],
         }
     }
 

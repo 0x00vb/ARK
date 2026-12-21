@@ -313,6 +313,38 @@ const scenarios = {
     assert.equal(await page.locator(".program-overlay").count(), 0);
   },
 
+  // A setup program that ends is not a setup that worked: the sheet reads the computer's state
+  // again, and offers Done only when the step is no longer pending there.
+  async "setup-sheet-checks"(page) {
+    const run = (after) => page.evaluate(async (after) => {
+      const { programSheet } = await import("/js/places.js");
+      const api = {
+        summary: () => ({ place: null }),
+        resource: async () => ({}),
+        call: async (method) => method === "place_setup"
+          ? { session: "s1", ref: { location: { runtime: "far", project: "p", session: "c" }, kind: "terminal", id: "s1" }, ended: true, history: "" }
+          : [{ provider: "grok", label: "Grok", ...after }],
+      };
+      window.__ended = [];
+      programSheet(api, { provider: "grok", label: "Grok", step: "install" }, "vps", (ok) => window.__ended.push(ok));
+    }, after);
+    const sheet = page.locator(".program-sheet");
+    await run({ step: "install" });
+    await sheet.waitFor();
+    await sheet.getByText("Could not confirm Grok was installed").waitFor();
+    assert.equal(await sheet.getByRole("button", { name: "Retry", exact: true }).isVisible(), true);
+    assert.equal(await sheet.getByRole("button", { name: "Done", exact: true }).isVisible(), false);
+    await sheet.getByRole("button", { name: "Close", exact: true }).last().click();
+    await sheet.waitFor({ state: "detached" });
+    assert.deepEqual(await page.evaluate(() => window.__ended), [false]);
+    await run({ step: "sign_in" });
+    await sheet.waitFor();
+    await sheet.getByRole("button", { name: "Done", exact: true }).waitFor();
+    assert.equal(await sheet.getByRole("button", { name: "Retry", exact: true }).isVisible(), false);
+    await sheet.getByRole("button", { name: "Done", exact: true }).click();
+    assert.deepEqual(await page.evaluate(() => window.__ended), [true]);
+  },
+
   // The existing Terminal panel opens a project shell. No project action or main-column view is
   // added, and opening it does not create, select or read a chat.
   async "project-terminal"(page) {

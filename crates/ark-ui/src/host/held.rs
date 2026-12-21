@@ -1165,7 +1165,7 @@ impl Host {
             return;
         };
         // A project resource event already carries its validated, session-bound alias.
-        if kind == "ext" && ev.get("ref").is_none() {
+        if kind == "ext" && (ev.get("ref").is_none() || !self.job_event_of(&mut ev)) {
             return;
         }
         if matches!(
@@ -1403,6 +1403,34 @@ async fn relay(host: Weak<Host>, place: String, ready: tokio::sync::watch::Sende
     }
 }
 
+impl Host {
+    /// Whether `ev` (an `ext` event of another computer) is a job event the app declared, in
+    /// the job shape. Its payload is rebuilt from the job fields: nothing else crosses.
+    fn job_event_of(&self, ev: &mut Value) -> bool {
+        let named = ev["name"].as_str().is_some_and(|name| {
+            self.job_events
+                .get()
+                .is_some_and(|names| names.contains(name))
+        });
+        let payload = &ev["payload"];
+        let (Some(id), Some(state)) = (payload["id"].as_u64(), payload["state"].as_str()) else {
+            return false;
+        };
+        if !named || !matches!(state, "running" | "done" | "failed") {
+            return false;
+        }
+        let mut job = json!({ "id": id, "state": state });
+        if let Some(text) = payload["text"].as_str() {
+            job["text"] = json!(text.chars().take(2000).collect::<String>());
+        }
+        if let Some(percent) = payload["percent"].as_i64() {
+            job["percent"] = json!(percent);
+        }
+        ev["payload"] = job;
+        true
+    }
+}
+
 /// `v` with only these fields.
 fn only(v: &Value, fields: &[&str]) -> Value {
     let mut out = serde_json::Map::new();
@@ -1425,5 +1453,73 @@ mod tests {
             only(&v, &["kind", "text"]),
             json!({ "kind": "text", "text": "hi" })
         );
+    }
+
+    async fn window_holding_a_chat() -> (Arc<Host>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let ark = ark_sdk::prelude::Ark::builder()
+            .store_root(dir.path())
+            .provider(Arc::new(ark_model::MockProvider::new("m", vec![])))
+            .planner(false)
+            .critic(false)
+            .build()
+            .unwrap();
+        let (host, _) = crate::ArkUi::new(crate::App::new("Test").ark(ark))
+            .job_event("job:state")
+            .open()
+            .await
+            .unwrap();
+        held::keep(
+            &host.engine,
+            &HeldChat {
+                session: "chat_a".into(),
+                place: "vps".into(),
+                runtime: "R".into(),
+                project: "mine".into(),
+                remote_project: "P".into(),
+                ..HeldChat::default()
+            },
+        )
+        .unwrap();
+        (host, dir)
+    }
+
+    fn job_from(session: &str, runtime: &str, project: &str, name: &str) -> Value {
+        json!({
+            "kind": "ext",
+            "session": session,
+            "name": name,
+            "payload": { "id": 1, "state": "done" },
+            "ref": {
+                "location": { "runtime": runtime, "project": project, "session": session },
+                "kind": "extension",
+                "id": "job.run",
+            },
+        })
+    }
+
+    /// A far computer's job event reaches the window only for a chat held from that place, on
+    /// that runtime and project, under a name the app declared.
+    #[tokio::test]
+    async fn a_far_job_event_needs_its_chat_runtime_project_and_declared_name() {
+        let (host, _dir) = window_holding_a_chat().await;
+        let mut seen = host.subscribe();
+        let drain = |seen: &mut tokio::sync::broadcast::Receiver<Value>| {
+            std::iter::from_fn(|| seen.try_recv().ok())
+                .filter(|v| v["kind"] == "ext")
+                .count()
+        };
+        for (place, ev) in [
+            ("vps", job_from("chat_b", "R", "P", "job:state")),
+            ("vps", job_from("chat_a", "R", "other", "job:state")),
+            ("vps", job_from("chat_a", "elsewhere", "P", "job:state")),
+            ("vps", job_from("chat_a", "R", "P", "ark:summary")),
+            ("laptop", job_from("chat_a", "R", "P", "job:state")),
+        ] {
+            host.held_event(place, ev);
+        }
+        assert_eq!(drain(&mut seen), 0, "every one of them is dropped");
+        host.held_event("vps", job_from("chat_a", "R", "P", "job:state"));
+        assert_eq!(drain(&mut seen), 1);
     }
 }

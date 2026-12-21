@@ -257,11 +257,20 @@ impl Terminals {
             keep_credentials_out(&mut cmd);
         }
         cmd.env("TERM", "xterm-256color");
+        let mut chosen = None;
         for (name, value) in env {
+            if name == "PATH" {
+                chosen = Some(std::ffi::OsString::from(value));
+            }
             cmd.env(name, value);
         }
-        // The usual places after the runtime's `PATH`, so `npm` is found as in a Terminal.
-        if let Some(path) = ark_os::find::path_for_children() {
+        // The usual places after the caller's `PATH` (else the runtime's), so `npm` is found
+        // as in a Terminal.
+        let path = match chosen {
+            Some(own) => ark_os::find::path_with_usual_places(Some(&own)),
+            None => ark_os::find::path_for_children(),
+        };
+        if let Some(path) = path {
             cmd.env("PATH", path);
         }
         let mut child = pair.slave.spawn_command(cmd)?;
@@ -614,6 +623,7 @@ mod tests {
         terminals: &Terminals,
         feed: &std::sync::Arc<crate::host::Feed>,
         script: &str,
+        env: &[(String, String)],
     ) -> super::Opened {
         use crate::resource::{ResourceKind, ResourceLocation, ResourceRef};
         let argv = vec!["/bin/sh".to_string(), "-c".into(), script.to_string()];
@@ -623,7 +633,7 @@ mod tests {
                 Program {
                     argv: &argv,
                     clear_env: false,
-                    env: &[],
+                    env,
                     cwd: std::env::temp_dir(),
                     cols: 100,
                     rows: 24,
@@ -642,6 +652,43 @@ mod tests {
             .unwrap()
     }
 
+    #[cfg(unix)]
+    fn printed(terminals: &Terminals, session: &str) -> String {
+        let mut history = String::new();
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            history = terminals.opened(session).unwrap().history;
+            if history.contains('|') {
+                break;
+            }
+        }
+        history
+    }
+
+    /// A `PATH` the caller passes is kept: the usual places come after it, never instead.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_the_caller_passes_is_kept_with_the_usual_places_after_it() {
+        let _env = lock();
+        let chosen = "/usr/bin:/bin:/opt/caller/choice".to_string();
+        let expected =
+            ark_os::find::path_with_usual_places(Some(std::ffi::OsStr::new(&chosen))).unwrap();
+        let (terminals, feed) = (terminals(), crate::host::Feed::new());
+        let opened = program(
+            &terminals,
+            &feed,
+            "printf 'P=%s|\\n' \"$PATH\"; sleep 1",
+            &[("PATH".to_string(), chosen.clone())],
+        );
+        let history = printed(&terminals, &opened.session);
+        terminals.close(&opened.session);
+        assert!(
+            history.contains(&format!("P={}|", expected.to_string_lossy())),
+            "{history}"
+        );
+        assert!(history.contains("/opt/caller/choice"), "{history}");
+    }
+
     /// A runtime a service started has the system's short `PATH`: the program still finds what
     /// a Terminal finds.
     #[cfg(unix)]
@@ -652,15 +699,13 @@ mod tests {
         std::env::set_var("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
         let expected = ark_os::find::path_for_children().unwrap();
         let (terminals, feed) = (terminals(), crate::host::Feed::new());
-        let opened = program(&terminals, &feed, "printf 'P=%s|\\n' \"$PATH\"; sleep 1");
-        let mut history = String::new();
-        for _ in 0..100 {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            history = terminals.opened(&opened.session).unwrap().history;
-            if history.contains('|') {
-                break;
-            }
-        }
+        let opened = program(
+            &terminals,
+            &feed,
+            "printf 'P=%s|\\n' \"$PATH\"; sleep 1",
+            &[],
+        );
+        let history = printed(&terminals, &opened.session);
         match saved {
             Some(p) => std::env::set_var("PATH", p),
             None => std::env::remove_var("PATH"),

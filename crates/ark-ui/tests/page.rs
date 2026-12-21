@@ -512,6 +512,11 @@ async fn closing_a_setup_sheet_while_it_opens_closes_the_late_terminal() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_setup_that_did_not_take_offers_retry_not_done() {
+    drive("setup-sheet-checks", vec![], Duration::ZERO).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_apps_conversation_draws_exactly_as_the_chat() {
     let script = vec![
         say("", true),

@@ -443,6 +443,21 @@ host answered them since v0.28.0, but the link refused them ("does not cross to 
 computer"), found on the owner's Desktop 0.34.1. A hub never gets them: they stay out of
 `hub_scope::CALLS`, and `owner_calls_are_refused` lists them.
 
+Amendment (2026-12-21): one more kind of event crosses the link, the app's job events. A
+program's install on a computer runs as an app job (`ark.at(location).ext`); its progress and
+its end were that computer's own events, which the link dropped, so the window stayed on
+"Installing". The trust boundary of "the computer is trusted with its chats, not with this
+computer's windows" holds, so the crossing is narrow:
+
+| Rule | Why |
+|---|---|
+| Only an `ext` event whose name the app declared (`ArkUi::job_event`) and whose payload is a job (`id`, `state` of `running`, `done` or `failed`, optional `text` up to 2000 characters, `percent`) crosses; the payload is rebuilt from those fields | The page dispatches an event by name to every app listener. A computer must not push `ark:*` or any other named event into this window's scripts, or an extra field |
+| It crosses only when it carries the resource of the call that started it (`Emitter` of a project handler), and that resource is a chat held from that place, on that runtime and project | A job nobody here asked for, or a chat of that computer's own, stays there |
+| The page adds the chat's `location` to the payload, so a job's waiter takes only its own location's events | A far job id cannot reach a local waiter with the same id |
+
+A computer older than this version does not tag its job events, so they are still dropped
+there: the far computer needs this version for the end to arrive.
+
 ## Options not chosen
 
 | Option | Why not |

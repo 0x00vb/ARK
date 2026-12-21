@@ -86,6 +86,7 @@ pub struct ArkUi {
     frame_assets: std::collections::HashSet<String>,
     wasm_workers: std::collections::HashSet<String>,
     handlers: HashMap<String, Handler>,
+    job_events: Vec<String>,
     start: Start,
     access: Access,
     entry: Option<String>,
@@ -164,6 +165,7 @@ impl ArkUi {
             frame_assets: std::collections::HashSet::new(),
             wasm_workers: std::collections::HashSet::new(),
             handlers: HashMap::new(),
+            job_events: Vec::new(),
             start: Start::default(),
             access: Access::default(),
             entry: None,
@@ -308,6 +310,16 @@ impl ArkUi {
         self
     }
 
+    /// Name an event the app's project handlers emit for a job they started: progress
+    /// (`{ id, state: "running", text, percent }`) and its end (`state` `done` or `failed`).
+    /// When the handler ran on another computer for a chat shown here, that computer's link
+    /// delivers only events with these names, in this shape, to the window that asked. No
+    /// other event of another computer reaches the page's listeners (ADR 0052).
+    pub fn job_event(mut self, name: impl Into<String>) -> Self {
+        self.job_events.push(name.into());
+        self
+    }
+
     /// A backend method owned by the origin window. It receives no project and never follows a
     /// remote chat.
     pub fn window_handler<F, Fut>(mut self, name: impl Into<String>, f: F) -> Self
@@ -432,6 +444,7 @@ impl ArkUi {
             host.links().set(self.links);
         }
         // Its agents reach the person's agents on linked computers (ADR 0140).
+        host.use_job_events(self.job_events);
         host.others();
         host.resume_link_handoffs();
         if let Some(setup) = self.computers {

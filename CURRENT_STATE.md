@@ -1,3 +1,14 @@
+# Core 0.70.0: jobs, schedule limits, remote agents like local, empty states, palettes (2026-12-21)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.70.0 (2026-12-21), over v0.69.0 (d51f563). Worktree `ark-release` (branch `release-0.70.0`), owner OK 2026-12-21 ("pushea y release") |
+| Asked | The owner: unattended jobs M1 and M2 (brief, `../board/evidence/unattended-jobs-20261221/PHASE0.md`); an agent's chat history from another computer said "Could not load", and a linked computer must feel local; empty states with the pets; more palettes (Grok, Solarized and others); OpenCode setup for an agent on the MacBook stuck on "Installing" |
+| Branches | `unattended-jobs` (ADR 0159, ADR 0154 and 0151 amendments), `remote-native` (`../board/evidence/remote-native-20261221/PARITY.md`), `empty-states` (`../board/evidence/empty-states-20261221/`), `more-themes` (`../board/evidence/themes-20261221/`), `remote-setup` (ADR 0052 amendment) |
+| Gates | qa (haiku) on each branch: plan and design gates for jobs and empty states; implementation gates failed then passed after fixes: jobs (daily cap blocker; "Missing" line blocker), remote parity (stale Undo, schedule ids of other agents), remote setup (far events limited to declared job events), empty states (real-app dogfood, stale Schedules stage), palettes (should-fix only) |
+| Release gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` here: fmt, protocol, version, macOS 11, clippy pass; tests stopped at `ark-model` `invalid_url_hits_the_start_deadline_and_reaps_descendants` and `failed_cancel_delivery_cannot_release_an_unverified_process` (crate unchanged since v0.69.0; card 6cc8e9b5). The rest with `--no-fail-fast`: workspace tests pass but `places` `a_move_drops_a_model_the_computer_does_not_offer` (2 of 2 alone, known timing); node 45 of 45; WebKit 333 of 333; page suite 68 of 70 (the 2 known); notification 3 of 3; release build; simulated bench no delta. Logs `../board/evidence/unattended-jobs-20261221/ark-0.70.0-ci*.log` |
+| Needs | Desktop must call `ArkUi::job_event("desktop:job")` so a far install reports its end; the far computer needs this version too (an older one still drops the events). M3 to M5 of the jobs brief are next |
+
 # Remote setup fix: an install on another computer reports to the window (2026-12-21)
 
 | Item | State |

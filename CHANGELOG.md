@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.70.0] - 2026-12-21
+
+### Breaking
+
+- `TaskSpec` and `TaskRecord` gain public fields (`expect`; `expect`, `missing`, `used_model`,
+  `written`). Code that builds either with a struct literal adds them, or builds from
+  `TaskSpec::new` and `..Default::default()`. `ark_interact::orchestration::Control::Submit`
+  holds its `task` in a `Box`: write `Box::new(spec)`. `ScheduleChange` gains `budget` and
+  `expect`, `ScheduleSet` gains `budget` and `expect`, `ScheduleView` gains `last_run`,
+  `max_minutes`, `max_tokens` and `expect`, `RunView` gains the fields of `RunEnd`: build
+  them with `..Default::default()` where they have it.
+
 ### Added
 
 - A job is a task with declared outputs (ADR 0159). `TaskSpec.expect` lists the files a task
@@ -56,22 +68,13 @@
   agent's daily token cap stopped is not continued and not counted. Three failures in a row
   pause the schedule.
 
+- Empty states follow one look (`js/empty.js`, internal to the page, not on `window.ark`): one line, one action, and the ARK mascot only where a whole view is empty. The start with no agent and the sign-in screen show the hello pose, a board with no item and Schedules with no agent to schedule show the blocks pose, and a Schedules list with nothing in it keeps text only, and utility panes (Files, Processes, Calendar, Search, Settings lists) keep text only, in `--text-2` so it reads in light and dark. Schedules holds New schedule in its empty state and keeps the header button when a folder does not answer. "Not connected" has Try again. Permissions, Processes and the browser's blank tab lost their explainers; search and plugin or skill lists echo the words typed and offer Clear search. Poses ship in `web/mascot/` and are served as `image/webp`.
+
 ### Fixed
 
 - `TaskRecord.usage.measured` was `false` on every task, measured or not: a task began with
   a derived `Usage::default()` and each call only cleared the flag further. It starts `true`
   and turns `false` once a call's usage was estimated.
-
-### Breaking
-
-- `TaskSpec` and `TaskRecord` gain public fields (`expect`; `expect`, `missing`, `used_model`,
-  `written`). Code that builds either with a struct literal adds them, or builds from
-  `TaskSpec::new` and `..Default::default()`. `ark_interact::orchestration::Control::Submit`
-  holds its `task` in a `Box`: write `Box::new(spec)`. `ScheduleChange` gains `budget` and
-  `expect`, `ScheduleSet` gains `budget` and `expect`, `ScheduleView` gains `last_run`,
-  `max_minutes`, `max_tokens` and `expect`, `RunView` gains the fields of `RunEnd`: build
-  them with `..Default::default()` where they have it.
-### Fixed
 
 - The Chats menu and Search list the chats of an agent that lives on another computer (moved
   there, or made there on a computer linked over SSH or by address), and a chat chosen opens on
@@ -101,18 +104,12 @@
 - The Terminal of an agent on another computer opens in the agent's own folder there. The
   `terminal_open` resource operation takes `agent`; a computer older than this version ignores
   it and opens the project's folder.
-### Changed
-
-- Empty states follow one look (`js/empty.js`, internal to the page, not on `window.ark`): one line, one action, and the ARK mascot only where a whole view is empty. The start with no agent and the sign-in screen show the hello pose, a board with no item and Schedules with no agent to schedule show the blocks pose, and a Schedules list with nothing in it keeps text only, and utility panes (Files, Processes, Calendar, Search, Settings lists) keep text only, in `--text-2` so it reads in light and dark. Schedules holds New schedule in its empty state and keeps the header button when a folder does not answer. "Not connected" has Try again. Permissions, Processes and the browser's blank tab lost their explainers; search and plugin or skill lists echo the words typed and offer Clear search. Poses ship in `web/mascot/` and are served as `image/webp`.
-
-### Fixed
 
 - The sign-in screen (the code field a browser or phone shows with no session) was blank in a window under 760 px wide, because the side pane covered it, and sat at the top of the window at any width. It is now centered and visible.
 - Eleven more palettes in Settings › Appearance, each in the light or dark set that system mode
   picks from: Grok Light and Grok Dark (monochrome, the primary action in the text colour),
   Solarized Light and Dark, Nord, Tokyo Night, Catppuccin Latte and Mocha, Gruvbox Light and
   Dark, One Dark. Code, charts and the terminal follow them like the classic palettes.
-### Fixed
 
 - Connecting OpenCode (or any app job) for a chat that runs on another computer no longer
   stays on "Installing..." forever. A job the window asked for there reported its progress

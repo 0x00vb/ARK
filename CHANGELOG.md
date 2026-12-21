@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- Eleven more palettes in Settings › Appearance, each in the light or dark set that system mode
+  picks from: Grok Light and Grok Dark (monochrome, the primary action in the text colour),
+  Solarized Light and Dark, Nord, Tokyo Night, Catppuccin Latte and Mocha, Gruvbox Light and
+  Dark, One Dark. Code, charts and the terminal follow them like the classic palettes.
+
 ## [0.69.0] - 2026-12-21
 
 ### Added

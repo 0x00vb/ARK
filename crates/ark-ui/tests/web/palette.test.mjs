@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { createServer } from 'node:http';
+import { extname, resolve } from 'node:path';
 import test from 'node:test';
+
+const WEB = resolve(import.meta.dirname, '../../web');
+const LIGHT = ['light', 'grok-light', 'github', 'xcode', 'solarized-light', 'catppuccin-latte', 'gruvbox-light'];
+const DARK = ['dark', 'grok-dark', 'monokai', 'dracula', 'solarized-dark', 'nord', 'tokyo-night', 'catppuccin-mocha', 'gruvbox-dark', 'one-dark'];
+const NAMES = {
+  light: 'Light', dark: 'Dark', 'grok-light': 'Grok Light', 'grok-dark': 'Grok Dark', monokai: 'Monokai', dracula: 'Dracula',
+  github: 'GitHub', xcode: 'Xcode', 'solarized-light': 'Solarized Light', 'solarized-dark': 'Solarized Dark', nord: 'Nord',
+  'tokyo-night': 'Tokyo Night', 'catppuccin-latte': 'Catppuccin Latte', 'catppuccin-mocha': 'Catppuccin Mocha',
+  'gruvbox-light': 'Gruvbox Light', 'gruvbox-dark': 'Gruvbox Dark', 'one-dark': 'One Dark',
+};
+const block = (css, theme) => css.match(new RegExp(`:root\\[data-theme="${theme}"\\]\\s*\\{([^}]*)\\}`))?.[1];
 
 function hsl(r, g, b) {
   [r, g, b] = [r, g, b].map(v => v / 255);
@@ -15,7 +27,10 @@ function hsl(r, g, b) {
 test('no palette uses a cyan colour', async () => {
   const css = await readFile(resolve(import.meta.dirname, '../../web/app.css'), 'utf8');
   const cyan = [];
-  for (const [, name, value] of css.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
+  // Solarized's published base colours are teal: its two blocks and their previews are the one exception.
+  const scanned = css.replace(/:root\[data-theme="solarized-(?:dark|light)"\]\s*\{[^}]*\}/g, '')
+    .replace(/^\.appearance-choice\[data-palette="solarized-[^\n]*$/gm, '');
+  for (const [, name, value] of scanned.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
     const colours = [...value.matchAll(/#([0-9a-f]{6})\b/gi)].map(([, x]) => [0, 2, 4].map(i => parseInt(x.slice(i, i + 2), 16)));
     colours.push(...[...value.matchAll(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/g)].map(m => m.slice(1, 4).map(Number)));
     for (const rgb of colours) {
@@ -35,7 +50,7 @@ test('selected text is visible on every palette and stays readable', async () =>
   try {
     const page = await browser.newPage();
     const seen = {};
-    for (const [theme, floor] of [['light', 1.5], ['dark', 2], ['monokai', 2], ['dracula', 2], ['github', 1.5], ['xcode', 1.5]]) {
+    for (const [theme, floor] of [...LIGHT.map(t => [t, 1.5]), ...DARK.map(t => [t, 2])]) {
       await page.setContent(`<html data-theme="${theme}"><style>${css}</style><body><p>Selected words</p></body></html>`);
       const { bg, selection, text } = await page.evaluate(() => {
         const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
@@ -49,4 +64,137 @@ test('selected text is visible on every palette and stays readable', async () =>
       assert.ok(seen[theme].text >= 4.5, `${theme}: ${JSON.stringify(seen[theme])}`);
     }
   } finally { await browser.close(); }
+});
+
+const lumOf = ([r, g, b]) => { const f = v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+const ratio = (a, b) => { const [x, y] = [lumOf(a), lumOf(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+test('every palette sets the variables the classic palettes set', async () => {
+  const css = await readFile(resolve(WEB, 'app.css'), 'utf8');
+  const names = (theme) => [...block(css, theme).matchAll(/(--[\w-]+)\s*:/g)].map(m => m[1]);
+  const expected = names('monokai').filter(n => n !== '--selection');
+  for (const theme of [...LIGHT, ...DARK].filter(t => !['light', 'dark'].includes(t))) {
+    assert.ok(block(css, theme), `${theme} has a block`);
+    const set = names(theme);
+    assert.deepEqual(expected.filter(n => !set.includes(n)), [], `${theme} leaves variables unset`);
+    const scheme = block(css, theme).match(/color-scheme:\s*(\w+)/)?.[1];
+    assert.equal(scheme, DARK.includes(theme) ? 'dark' : 'light', `${theme} color-scheme`);
+  }
+});
+
+test('body text and secondary text read on every palette', async () => {
+  const { webkit } = await import('playwright-core');
+  const css = await readFile(resolve(WEB, 'app.css'), 'utf8');
+  const browser = await webkit.launch();
+  try {
+    const page = await browser.newPage();
+    const seen = {};
+    for (const theme of [...LIGHT, ...DARK]) {
+      if (!['light', 'dark'].includes(theme)) assert.ok(block(css, theme), `${theme} has a block`);
+      await page.setContent(`<html data-theme="${theme}"><style>${css}</style><body></body></html>`);
+      const [bg, text, text2, accent, fg] = await page.evaluate(() => {
+        const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const read = (name) => {
+          const probe = document.body.appendChild(document.createElement('i'));
+          probe.style.color = `var(${name})`;
+          const c = getComputedStyle(probe).color;
+          probe.remove();
+          ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1);
+          return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
+        };
+        return ['--bg', '--text', '--text-2', '--accent', '--accent-fg'].map(read);
+      });
+      seen[theme] = { text: +ratio(text, bg).toFixed(2), text2: +ratio(text2, bg).toFixed(2), button: +ratio(fg, accent).toFixed(2) };
+      assert.ok(seen[theme].text >= 4.5, `${theme} --text on --bg: ${JSON.stringify(seen[theme])}`);
+      assert.ok(seen[theme].text2 >= 3, `${theme} --text-2 on --bg: ${JSON.stringify(seen[theme])}`);
+    }
+    console.log(JSON.stringify(seen));
+  } finally { await browser.close(); }
+});
+
+async function serve() {
+  const types = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html' };
+  const server = createServer(async (req, res) => {
+    const path = req.url.split('?')[0];
+    if (path === '/') {
+      res.setHeader('content-type', 'text/html');
+      res.end(`<!doctype html><html data-theme-default=""><head><link rel="stylesheet" href="/app.css"><script src="/js/theme.js"></script></head><body><div id="host"></div>
+<script type="module">
+import { registerAppearance } from "/js/settings.js";
+let section; registerAppearance({ setting: (s) => { section = s; } });
+section.render(document.getElementById("host"));
+</script></body></html>`);
+      return;
+    }
+    try {
+      const body = await readFile(resolve(WEB, '.' + path));
+      res.setHeader('content-type', types[extname(path)] || 'application/octet-stream');
+      res.end(body);
+    } catch { res.statusCode = 404; res.end(); }
+  });
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+  return { server, url: `http://127.0.0.1:${server.address().port}/` };
+}
+
+test('Settings lists every palette, applies it, keeps it and sorts it into light or dark', async () => {
+  const { webkit } = await import('playwright-core');
+  const { server, url } = await serve();
+  const browser = await webkit.launch();
+  try {
+    const page = await browser.newPage({ colorScheme: 'light' });
+    await page.goto(url);
+    const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+    const open = () => page.evaluate(() => { document.querySelector('.settings-options').open = true; });
+    await open();
+    const labels = () => page.locator('.appearance-palette-grid .appearance-choice-name').evaluateAll(els => els.map(e => e.textContent));
+    assert.deepEqual(await labels(), LIGHT.map(id => NAMES[id]));
+    assert.deepEqual(await page.evaluate(() => arkTheme.palettes()), LIGHT);
+    assert.equal(await page.locator('.appearance-palette-grid .appearance-preview').count(), LIGHT.length);
+
+    for (const id of LIGHT.slice(1)) {
+      await page.locator('.appearance-palette-grid .appearance-choice', { hasText: new RegExp(`^${NAMES[id]}$`) }).click();
+      assert.equal(await theme(), id);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.colorScheme), 'light');
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'light');
+      await page.reload();
+      await open();
+      assert.equal(await theme(), id, `${id} persists`);
+    }
+
+    await page.evaluate(() => arkTheme.setMode('dark'));
+    assert.deepEqual(await labels(), DARK.map(id => NAMES[id]));
+    assert.deepEqual(await page.evaluate(() => arkTheme.palettes()), DARK);
+    for (const id of DARK.slice(1)) {
+      await page.locator('.appearance-palette-grid .appearance-choice', { hasText: new RegExp(`^${NAMES[id]}$`) }).click();
+      assert.equal(await theme(), id);
+      assert.equal(await page.evaluate(() => document.documentElement.dataset.colorScheme), 'dark');
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'dark');
+      await page.reload();
+      await open();
+      assert.equal(await theme(), id, `${id} persists`);
+    }
+
+    // A dark palette is never offered as a light one: system mode recalls one per scheme.
+    await page.evaluate(() => arkTheme.setPalette('nord'));
+    await page.evaluate(() => arkTheme.setPalette('solarized-light'));
+    await page.evaluate(() => arkTheme.setMode('system'));
+    assert.equal(await theme(), 'solarized-light');
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'nord');
+    await page.evaluate(() => arkTheme.set('grok-dark'));
+    assert.equal(await page.evaluate(() => arkTheme.mode()), 'dark');
+    await page.evaluate(() => arkTheme.set('grok-light'));
+    assert.equal(await page.evaluate(() => arkTheme.mode()), 'light');
+    await page.evaluate(() => arkTheme.setMode('dark'));
+    await page.evaluate(() => arkTheme.setPalette('grok-light'));
+    assert.equal(await theme(), 'grok-dark', 'a light palette does not apply in dark mode');
+
+    // The grid keeps four columns on a wide window and two on a narrow one.
+    await page.setViewportSize({ width: 1100, height: 800 });
+    const columns = () => page.locator('.appearance-palette-grid').evaluate(g => getComputedStyle(g).gridTemplateColumns.split(' ').length);
+    assert.equal(await columns(), 4);
+    await page.setViewportSize({ width: 360, height: 700 });
+    assert.equal(await columns(), 2);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  } finally { await browser.close(); server.close(); }
 });

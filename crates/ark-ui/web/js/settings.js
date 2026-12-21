@@ -104,7 +104,12 @@ export function registerAppearance(ark) {
     builtin: true,
     render(el) {
       const modes = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
-      const names = { light: "Light", dark: "Dark", monokai: "Monokai", dracula: "Dracula", github: "GitHub", xcode: "Xcode" };
+      const names = {
+        light: "Light", dark: "Dark", "grok-light": "Grok Light", "grok-dark": "Grok Dark", monokai: "Monokai", dracula: "Dracula",
+        github: "GitHub", xcode: "Xcode", "solarized-light": "Solarized Light", "solarized-dark": "Solarized Dark", nord: "Nord",
+        "tokyo-night": "Tokyo Night", "catppuccin-latte": "Catppuccin Latte", "catppuccin-mocha": "Catppuccin Mocha",
+        "gruvbox-light": "Gruvbox Light", "gruvbox-dark": "Gruvbox Dark", "one-dark": "One Dark",
+      };
       const group = (name, className) => h(`div.${className}`, { role: "radiogroup", "aria-label": name });
       const themeGroup = h("div.appearance-theme-group");
       const modeGroup = group("Mode", "appearance-mode-grid");

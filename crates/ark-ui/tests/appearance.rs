@@ -4,7 +4,24 @@ fn appearance_offers_modes_palettes_and_a_window_style() {
     let theme = include_str!("../web/js/theme.js");
 
     for choice in [
-        "System", "Light", "Dark", "Monokai", "Dracula", "GitHub", "Xcode",
+        "System",
+        "Light",
+        "Dark",
+        "Grok Light",
+        "Grok Dark",
+        "Monokai",
+        "Dracula",
+        "GitHub",
+        "Xcode",
+        "Solarized Light",
+        "Solarized Dark",
+        "Nord",
+        "Tokyo Night",
+        "Catppuccin Latte",
+        "Catppuccin Mocha",
+        "Gruvbox Light",
+        "Gruvbox Dark",
+        "One Dark",
     ] {
         assert!(
             settings.contains(choice),

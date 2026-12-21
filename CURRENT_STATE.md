@@ -1,3 +1,15 @@
+# Core 0.68.2 patch: fixes from a live check across two computers (2026-12-21)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.68.2 (2026-12-21), over v0.68.1 (05ee294). Worktree `ark-search-placed` (branch `search-placed`), owner OK 2026-12-21 ("saca el fix con el nuevo release", then "proba de todo ... con varios pcs") |
+| Found | The owner: changing the model of a MacBook agent said "`chat_model_accounts` does not cross to another computer"; Search said "Some results are not available". A live bench (`../board/evidence/multi-pc-20261221/`: this Mac's Desktop plus a scratch Desktop on the MacBook over an SSH tunnel, Haiku and DeepSeek V4.1 Flash) found the rest |
+| Change | cbe0f07 account calls cross for a held chat (ADR 0052 amendment); 5d89c73 and 6fb816d the window's own calls (groups, exchanges, contacts, Schedules, attention, lending) answer here while a held chat is shown, the Computer banner stays refused; ed9d9da, 5b9158c Search and the Chats menu (`agent_chats` window call); fdd80ba no exchanges read for a chat on another computer; edbf99a DeepSeek's `<｜DSML｜ calls>` markup |
+| Tests | Each fails without its change: `places.rs` `the_model_picker_of_a_held_chat_reads_the_accounts_of_its_computer`, `the_sidebars_own_calls_answer_here_while_a_held_chat_is_shown`; `cli.rs` `opencode_calls_in_deepseeks_markup_come_back_as_ark_calls`; `agent-sidebar.test.mjs` 3 Search and Chats tests; `exchange.test.mjs` |
+| Gates | qa (haiku): 1 blocker (Computer banner Stop ran on this computer), 1 major (a placed agent's chats asked here), should-fixes; all fixed with tests (6fb816d) |
+| Live | Round 6: link, listing, Haiku chat on B, model picker, model change to DeepSeek, Search, a file and a schedule written on B by DeepSeek, Stop in 1 s, move to B and back, link cut and back: all pass. Not offered yet: an agent here handing work to an agent on a computer linked over SSH or address (only through a team's runtime, ADR 0140) |
+| Release gate | pending |
+
 # Core 0.68.1 patch: a computer's agents listed without a reload (2026-12-18)
 
 | Item | State |

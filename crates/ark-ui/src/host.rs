@@ -657,12 +657,19 @@ impl Feed {
 #[derive(Clone)]
 pub struct Emitter {
     feed: Arc<Feed>,
+    /// The resource whose call started the work that emits: the window that asked hears the
+    /// event even when this runtime is another computer's (`Host::held_event`).
+    asked: Option<Box<ResourceRef>>,
 }
 
 impl Emitter {
     pub fn emit(&self, name: &str, payload: Value) {
-        self.feed
-            .send(json!({ "kind": "ext", "name": name, "payload": payload }));
+        let mut event = json!({ "kind": "ext", "name": name, "payload": payload });
+        if let Some(asked) = &self.asked {
+            event["session"] = json!(asked.location.session);
+            event["ref"] = json!(asked);
+        }
+        self.feed.send(event);
     }
 }
 
@@ -2337,6 +2344,15 @@ impl Host {
     pub fn emitter(&self) -> Emitter {
         Emitter {
             feed: self.feed.clone(),
+            asked: None,
+        }
+    }
+
+    /// An emitter for work a call on `reference` starts: its events name that resource.
+    fn emitter_for(&self, reference: &ResourceRef) -> Emitter {
+        Emitter {
+            asked: Some(Box::new(reference.clone())),
+            ..self.emitter()
         }
     }
 
@@ -5046,7 +5062,7 @@ impl Host {
                     ProjectHandlerCtx {
                         engine: self.engine.clone(),
                         project,
-                        emitter: self.emitter(),
+                        emitter: self.emitter_for(&r),
                         links: self.links(),
                     },
                     input.get("params").cloned().unwrap_or(Value::Null),
@@ -7233,7 +7249,12 @@ impl Host {
                 let program = Cli::of(&s("program"))
                     .ok_or_else(|| anyhow::anyhow!("no program `{}` here", s("program")))?;
                 let argv: Vec<String> = match s("step").as_str() {
-                    "install" => vec!["sh".into(), "-c".into(), program.install_line().into()],
+                    "install" => {
+                        if let Some(why) = program.install_blocker() {
+                            anyhow::bail!(why);
+                        }
+                        vec!["sh".into(), "-c".into(), program.install_line().into()]
+                    }
                     "sign_in" => {
                         let bin = program.locate().ok_or_else(|| {
                             anyhow::anyhow!("{} is not installed here", program.label())

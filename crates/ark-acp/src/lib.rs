@@ -238,7 +238,8 @@ impl Catalog {
         Catalog { entries }
     }
 
-    /// The path of an entry's program: its variable, else `PATH`.
+    /// The path of an entry's program: its variable, its private folder, else `PATH` and where
+    /// installers put programs that a service's short `PATH` misses (`ark_os::find`).
     pub fn find(e: &Entry) -> Option<PathBuf> {
         if let Some(p) = std::env::var_os(e.path_var).map(PathBuf::from) {
             return p.is_file().then_some(p);
@@ -253,17 +254,11 @@ impl Catalog {
                 return Some(local);
             }
         }
-        let path = std::env::var_os("PATH")?;
-        std::env::split_paths(&path)
-            .map(|d| d.join(e.program))
-            .find(|p| p.is_file())
+        ark_os::find::program(e.program)
     }
 
     fn find_named(program: &str) -> Option<PathBuf> {
-        let path = std::env::var_os("PATH")?;
-        std::env::split_paths(&path)
-            .map(|d| d.join(format!("{program}{}", std::env::consts::EXE_SUFFIX)))
-            .find(|p| p.is_file())
+        ark_os::find::program(program)
     }
 
     fn prepare(e: &Entry) -> Result<(), String> {
@@ -301,6 +296,9 @@ impl Catalog {
             if let Some(value) = std::env::var_os(name) {
                 command.env(name, value);
             }
+        }
+        if let Some(path) = ark_os::find::path_for_children() {
+            command.env("PATH", path);
         }
         if let Some(home) = &e.isolated_home {
             command
@@ -473,6 +471,16 @@ impl Catalog {
         }
     }
 
+    /// Why an npm install cannot run on this computer, in words a person can act on.
+    fn npm_blocker(e: &Entry, has: impl Fn(&str) -> bool) -> Option<String> {
+        (!has("npm")).then(|| {
+            format!(
+                "Node.js is not installed on the computer that runs this ARK, so {} cannot be installed there. Install Node.js (nodejs.org) on that computer, then try again.",
+                e.title
+            )
+        })
+    }
+
     fn shell(line: String) -> Vec<String> {
         if cfg!(windows) {
             vec!["cmd".into(), "/C".into(), line]
@@ -546,6 +554,10 @@ impl Catalog {
                             .map(|value| ((*name).into(), value))
                     })
                     .collect::<Vec<_>>();
+                if let Some(path) = ark_os::find::path_for_children() {
+                    env.retain(|(name, _)| name != "PATH");
+                    env.push(("PATH".into(), path.to_string_lossy().into_owned()));
+                }
                 env.extend([
                     ("HOME".into(), home.clone()),
                     ("GROK_HOME".into(), home),
@@ -606,6 +618,16 @@ impl Workers for Catalog {
                 "{} setup changed; check it again before continuing",
                 entry.title
             )));
+        }
+        if matches!(
+            offered.kind.as_str(),
+            "install" | "update" | "install_connector"
+        ) {
+            if let Some(why) =
+                Self::npm_blocker(entry, |tool| ark_os::find::program(tool).is_some())
+            {
+                return Some(Err(why));
+            }
         }
         Some(self.setup_for(entry, &offered.kind))
     }
@@ -730,6 +752,37 @@ mod tests {
         assert!(config.contains("permission_mode = \"ask\""));
         assert!(config.contains("ask = [\"Bash(*)\", \"Edit(*)\"]"));
         assert!(config.contains("enabled = false"));
+    }
+
+    #[test]
+    fn an_install_without_node_says_so_in_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog::at(dir.path());
+        let grok = &catalog.entries[2];
+        let words = Catalog::npm_blocker(grok, |_| false).expect("no npm");
+        assert!(
+            words.contains("Node.js") && words.contains("Grok"),
+            "{words}"
+        );
+        assert!(!words.contains("npm"), "{words}");
+        assert_eq!(Catalog::npm_blocker(grok, |tool| tool == "npm"), None);
+    }
+
+    #[test]
+    fn a_worker_setup_gets_the_usual_places_on_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = Catalog::at(dir.path());
+        let grok = catalog.entries.iter().find(|e| e.name == "grok").unwrap();
+        let setup = catalog.setup_for(grok, "install").unwrap();
+        let path = setup
+            .env
+            .iter()
+            .find(|(name, _)| name == "PATH")
+            .map(|(_, value)| value.clone());
+        assert_eq!(
+            path.map(std::ffi::OsString::from),
+            ark_os::find::path_for_children()
+        );
     }
 
     #[test]

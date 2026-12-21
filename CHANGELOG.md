@@ -9,6 +9,11 @@
   computer's model accounts and plan usage (`chat_model_accounts`, `chat_model_account_*`,
   `chat_subscription_usage`), and the link refused them with "does not cross to another
   computer": they were never in the calls a held chat may make.
+- With a chat of another computer on screen, the sidebar's groups, agents' exchanges and
+  contacts, the Schedules view, attention items, this Mac's Computer settings, lending, a
+  project Terminal and a detached window's new chat answer from this computer. The window
+  refused them ("is not routed for resources on ..."): found live with an agent of the
+  MacBook open, where `groups` and `exchange_lines` failed every 2 to 3 seconds.
 
 ## [0.68.1] - 2026-12-18
 

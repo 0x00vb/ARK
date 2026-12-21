@@ -972,6 +972,34 @@ impl Host {
             | "upload_project_finish"
             | "upload_project_cancel"
             | "ext" => None,
+            // Calls that name their project, their item's runtime or their own place, or are
+            // the whole runtime's: the sidebar's groups, agents' exchanges and contacts, the
+            // Schedules view, attention items, this Mac's Computer, lending, a project
+            // Terminal, a detached window's new chat.
+            "groups"
+            | "group_create"
+            | "group_update"
+            | "group_delete"
+            | "group_messages"
+            | "group_send"
+            | "exchange_lines"
+            | "exchange_talk"
+            | "agent_contacts"
+            | "folder_schedule"
+            | "attention_clear"
+            | "attention_open"
+            | "computer_acknowledge"
+            | "computer_check"
+            | "computer_review"
+            | "computer_stop"
+            | "computer_unattended_get"
+            | "computer_unattended_set"
+            | "computer_unattended_revoke"
+            | "lend_offers"
+            | "lend_sign_ins"
+            | "frame_check"
+            | "project_terminal_open"
+            | "window_new_session" => None,
             other => self.shown_held().map(|chat| {
                 Err(anyhow::anyhow!(
                     "`{other}` is not routed for resources on {}; nothing ran on this computer",

@@ -2359,6 +2359,35 @@ async fn project_of(host: &Arc<Host>) -> String {
         .to_string()
 }
 
+/// The sidebar's own calls answer here while the window shows a chat held on the server:
+/// groups, agents' exchanges and contacts name this runtime's projects. Found live: with an
+/// agent of the MacBook on screen the page's `groups` and `exchange_lines` failed every 2 s.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sidebars_own_calls_answer_here_while_a_held_chat_is_shown() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let here = project_of(&a).await;
+    a.call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+
+    for (method, params) in [
+        ("groups", json!({})),
+        (
+            "exchange_lines",
+            json!({ "project": here, "agent": "scout", "session": "" }),
+        ),
+        (
+            "agent_contacts",
+            json!({ "project": here, "agent": "scout" }),
+        ),
+    ] {
+        let v = a.call(method, params).await;
+        assert!(v.is_ok(), "{method}: {:?}", v.err());
+    }
+}
+
 /// Opening a moved agent's chat waits on a server that does not answer. A window that goes
 /// back to a folder here meanwhile stays there: the late open does not pull it to the server.
 #[tokio::test(flavor = "multi_thread")]

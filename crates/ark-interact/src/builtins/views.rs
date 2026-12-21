@@ -86,7 +86,7 @@ pub struct Schedules;
 impl Command for Schedules {
     meta!("schedules", "Tasks agents run on their own at set times");
     fn usage(&self) -> &str {
-        "[run|pause|resume|stop <schedule>]"
+        "[run|pause|resume|stop <schedule> | set {json}]"
     }
     async fn run(&self, ix: &mut Interaction, args: &str) -> anyhow::Result<Reply> {
         let Some(o) = ix.orchestrator() else {
@@ -95,6 +95,12 @@ impl Command for Schedules {
         let args = args.trim();
         if args.is_empty() {
             return Ok(crate::orchestration::schedules_report(o).into());
+        }
+        if let Some(json) = args
+            .strip_prefix("set")
+            .filter(|r| r.starts_with(char::is_whitespace))
+        {
+            return set_schedule_cmd(o, json.trim());
         }
         use crate::orchestration::Control as C;
         let parsed = match args.split_once(char::is_whitespace) {
@@ -110,9 +116,26 @@ impl Command for Schedules {
             }
             _ => Err(String::new()),
         }
-        .map_err(|_| "usage: /schedules [run|pause|resume|stop <schedule>]".to_string());
+        .map_err(|_| {
+            "usage: /schedules [run|pause|resume|stop <schedule> | set {json}]".to_string()
+        });
         control_cmd(ix, parsed).await
     }
+}
+
+/// `/schedules set {json}`: the fields of the window's `folder_schedule` set (`schedule` or
+/// `agent`, `objective`, `when`, `chat`, `budget`, `expect`), through the same
+/// [`set_schedule`](crate::orchestration::set_schedule).
+fn set_schedule_cmd(o: &ark_orchestrate::Orchestrator, json: &str) -> anyhow::Result<Reply> {
+    let set: crate::orchestration::ScheduleSet = serde_json::from_str(json).map_err(|e| {
+        anyhow::anyhow!(
+            "usage: /schedules set {{\"agent\": \"name\", \"objective\": \"…\", \"when\": {{\"at\": \"09:00\"}}, \"budget\": {{\"max_minutes\": 30}}, \"expect\": [\"out.md\"]}} ({e})"
+        )
+    })?;
+    let view = crate::orchestration::set_schedule(o, set)?;
+    Ok(Report::new()
+        .note(format!("{} · {} · {}", view.id, view.says, view.status))
+        .into())
 }
 
 /// `/board`: the project's boards, their work by column, and changing it.

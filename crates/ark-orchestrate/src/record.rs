@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::spec::{AgentSpec, Budget, TaskSpec};
 
+/// How a run that hit the agent's daily token cap begins its error. It is not a failure of
+/// the schedule, and it is not continued.
+pub(crate) const DAILY_LIMIT: &str = "Daily token limit reached";
+
 /// Unix time in milliseconds.
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -88,6 +92,37 @@ impl TaskState {
     }
 }
 
+/// Why a task ended (ADR 0159): one word a client does not have to work out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum End {
+    Completed,
+    /// Ended on its step limit or a stall before the agent answered on its own.
+    RanOut,
+    /// Ended for going in circles.
+    Looped,
+    /// A limit of time, tokens or model calls.
+    Budget,
+    Cancelled,
+    Failed,
+    /// A file it was to leave is missing ([`TaskRecord::missing`]).
+    Incomplete,
+}
+
+impl End {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            End::Completed => "completed",
+            End::RanOut => "ran_out",
+            End::Looped => "looped",
+            End::Budget => "budget",
+            End::Cancelled => "cancelled",
+            End::Failed => "failed",
+            End::Incomplete => "incomplete",
+        }
+    }
+}
+
 /// Who created a task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "by", rename_all = "snake_case")]
@@ -99,7 +134,7 @@ pub enum Origin {
 }
 
 /// Token and call counts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
@@ -125,6 +160,24 @@ fn is_zero(n: &u64) -> bool {
 
 fn is_zero32(n: &u32) -> bool {
     *n == 0
+}
+
+/// Nothing counted yet, so nothing estimated: `measured` only turns false when a call's usage
+/// was estimated. (A derived default started false and no task ever read as measured.)
+impl Default for Usage {
+    fn default() -> Self {
+        Usage {
+            prompt_tokens: 0,
+            completion_tokens: 0,
+            cached_tokens: 0,
+            model_calls: 0,
+            tool_calls: 0,
+            steps: 0,
+            measured: true,
+            cost_micro_usd: 0,
+            asked: 0,
+        }
+    }
 }
 
 impl Usage {
@@ -499,6 +552,32 @@ pub struct TaskRecord {
     /// The run of its schedule this one continues ([`TaskSpec::previous_run`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_run: Option<String>,
+    /// The files it must leave ([`TaskSpec::expect`]), as admitted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expect: Vec<String>,
+    /// The patterns of `expect` no file written since the task started matched when it ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
+    /// The model that answered its last reasoning call (with a chain, ADR 0158, the one that
+    /// answered), where [`model`](Self::model) is the one asked for.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub used_model: String,
+    /// Files its tool calls wrote (relative paths), without repeats, at most [`WRITTEN_KEPT`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub written: Vec<String>,
+}
+
+/// Paths [`TaskRecord::written`] keeps.
+pub const WRITTEN_KEPT: usize = 200;
+
+/// Add the `files` a tool call wrote to `written`: no repeats, at most [`WRITTEN_KEPT`]. One
+/// rule for a task's record and for `-p --json` (ADR 0159).
+pub fn keep_written(written: &mut Vec<String>, files: &[String]) {
+    for file in files {
+        if written.len() < WRITTEN_KEPT && !written.contains(file) {
+            written.push(file.clone());
+        }
+    }
 }
 
 fn one() -> u32 {
@@ -654,7 +733,50 @@ impl TaskRecord {
             ran_out: false,
             looped: false,
             previous_run: spec.previous_run.as_deref().map(str::to_string),
+            expect: spec.expect.clone(),
+            missing: Vec::new(),
+            used_model: String::new(),
+            written: Vec::new(),
         }
+    }
+
+    /// Whether it stopped for the agent's daily token cap.
+    pub(crate) fn daily_capped(&self) -> bool {
+        self.state == TaskState::Failed
+            && self
+                .error
+                .as_deref()
+                .is_some_and(|e| e.starts_with(DAILY_LIMIT))
+    }
+
+    /// Why a final task ended, in one word (ADR 0159); `None` while it is not final.
+    pub fn end(&self) -> Option<End> {
+        if !self.state.is_final() {
+            return None;
+        }
+        let failed = self.state == TaskState::Failed;
+        Some(if self.state == TaskState::Cancelled {
+            End::Cancelled
+        } else if self.daily_capped() {
+            End::Failed
+        } else if !self.missing.is_empty() {
+            End::Incomplete
+        } else if failed
+            && self
+                .error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("budget exceeded: "))
+        {
+            End::Budget
+        } else if failed {
+            End::Failed
+        } else if self.looped {
+            End::Looped
+        } else if self.ran_out {
+            End::RanOut
+        } else {
+            End::Completed
+        })
     }
 
     /// Milliseconds from start to finish (or to now, while it runs).

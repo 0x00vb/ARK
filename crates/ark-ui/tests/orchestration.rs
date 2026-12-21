@@ -2027,3 +2027,189 @@ async fn an_agent_row_lists_its_chats_at_work_and_drops_them_when_they_end() {
     let left = live(&host.call("agents", json!({ "all": true })).await.unwrap());
     assert_eq!(left.len(), 1, "a finished chat leaves the list: {left:?}");
 }
+
+/// A job (ADR 0159): `submit_task` takes the files it must leave and a budget cut to the
+/// unattended ceilings, and `task` says why it ended in one word.
+#[tokio::test]
+async fn a_job_declares_its_files_and_the_task_call_says_why_it_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open_with(
+        dir.path(),
+        Arc::new(AtomicUsize::new(0)),
+        model("notes.read", json!({})),
+    )
+    .await;
+    host.call(
+        "spawn_agent",
+        json!({ "spec": { "name": "scribe", "tools": ["notes.*"] } }),
+    )
+    .await
+    .unwrap();
+
+    let made = host
+        .call(
+            "submit_task",
+            json!({ "agent": "scribe", "task": {
+                "objective": "write the report",
+                "expect": ["out/report.md"],
+                "budget": { "timeout_secs": 999_999, "max_tokens": 99_000_000_000u64 },
+            } }),
+        )
+        .await
+        .unwrap();
+    let id = made["task"].as_str().unwrap().to_string();
+    let read = loop {
+        let read = host.call("task", json!({ "task": id })).await.unwrap();
+        if !read["end"].is_null() {
+            break read;
+        }
+        assert_ne!(read["task"]["state"], "done", "{read}");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    assert_eq!(read["end"], "incomplete", "no file was written");
+    assert_eq!(read["task"]["state"], "failed");
+    assert_eq!(read["task"]["missing"], json!(["out/report.md"]));
+    assert_eq!(read["task"]["usage"]["measured"], true);
+    assert_eq!(
+        read["task"]["budget"]["timeout_secs"],
+        90 * 60,
+        "cut to the ceiling"
+    );
+    assert_eq!(read["task"]["budget"]["max_tokens"], 4_000_000);
+
+    let refused = host
+        .call(
+            "submit_task",
+            json!({ "agent": "scribe", "task": { "objective": "x", "expect": ["../x"] } }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("expected output refused"),
+        "{refused}"
+    );
+}
+
+/// A job that sets no budget has the unattended one, as a scheduled run does (ADR 0154).
+#[tokio::test]
+async fn a_job_without_a_budget_has_the_unattended_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open_with(
+        dir.path(),
+        Arc::new(AtomicUsize::new(0)),
+        model("notes.read", json!({})),
+    )
+    .await;
+    host.call(
+        "spawn_agent",
+        json!({ "spec": { "name": "scribe", "tools": ["notes.*"] } }),
+    )
+    .await
+    .unwrap();
+    let made = host
+        .call(
+            "submit_task",
+            json!({ "agent": "scribe", "task": { "objective": "write the report" } }),
+        )
+        .await
+        .unwrap();
+    let id = made["task"].as_str().unwrap().to_string();
+    let read = host.call("task", json!({ "task": id })).await.unwrap();
+    let budget = &read["task"]["budget"];
+    assert_eq!(budget["max_tokens"], 4_000_000, "{read}");
+    assert_eq!(budget["timeout_secs"], 90 * 60);
+    assert_eq!(budget["max_model_calls"], 250);
+    assert!(budget["max_steps"].is_u64());
+}
+
+/// A schedule's limits and files (ADR 0154, 0159): the window call takes them, cuts the limits to
+/// the ceilings, refuses a path outside the folder, and the list says in words how the last run
+/// ended when it did not complete.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schedule_takes_limits_and_files_and_the_list_says_how_its_last_run_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(
+        MockProvider::new("m", vec![]).with_fallback(|_| Completion {
+            content: "Done.".into(),
+            tool_calls: vec![],
+            usage: Usage::default(),
+        }),
+    );
+    let provider: Arc<dyn ark_model::Provider> = model;
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .provider(provider)
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let app = App::new("Test").ark(ark).orchestrate(|ark, project, gate| {
+        Ok(Orchestrator::builder(ark, project)
+            .approvals(gate)
+            .build()?)
+    });
+    let host = Client(ArkUi::new(app).open().await.unwrap().0);
+    host.call("spawn_agent", json!({ "spec": { "name": "helper" } }))
+        .await
+        .unwrap();
+    let project = host.0.call("summary", json!({})).await.unwrap()["location"]["project"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let folder = |op: &str, input: Value| {
+        let call = json!({ "project": project, "op": op, "input": input });
+        let host = &host.0;
+        async move { host.call("folder_schedule", call).await }
+    };
+    let when = json!({ "every_minutes": 60, "tz": "UTC" });
+    let made = folder(
+        "set",
+        json!({
+            "agent": "helper", "objective": "write out.md", "when": when,
+            "budget": { "max_minutes": 999, "max_tokens": 99_000_000_000u64 },
+            "expect": ["out.md"],
+        }),
+    )
+    .await
+    .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    assert_eq!(made["max_minutes"], 90, "cut to the ceiling: {made}");
+    assert_eq!(made["max_tokens"], 4_000_000);
+    assert_eq!(made["expect"], json!(["out.md"]));
+    assert!(made["last_run"].is_null(), "no run yet");
+
+    let kept = folder(
+        "set",
+        json!({ "schedule": id, "budget": { "max_minutes": 30 } }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept["max_minutes"], 30);
+    assert_eq!(
+        kept["expect"],
+        json!(["out.md"]),
+        "a field left out is kept"
+    );
+
+    let refused = folder("set", json!({ "schedule": id, "expect": ["../x"] }))
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("expected output refused"),
+        "{refused}"
+    );
+
+    folder("run", json!({ "schedule": id })).await.unwrap();
+    let last = loop {
+        let listed = folder("list", json!({})).await.unwrap();
+        if !listed[0]["last_run"].is_null() {
+            break listed[0]["last_run"].clone();
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    assert_eq!(last["end"], "incomplete", "{last}");
+    assert_eq!(last["says"], "Missing out.md");
+    assert_eq!(last["missing"], json!(["out.md"]));
+    assert_eq!(last["used_model"], "m");
+    assert!(last["tokens"].as_u64().unwrap() > 0);
+}

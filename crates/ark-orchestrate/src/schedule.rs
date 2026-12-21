@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cron::Cron;
 use crate::record::now_ms;
-use crate::spec::TaskSpec;
+use crate::spec::{Budget, TaskSpec};
 
 /// The record kind schedules are stored under, per project.
 pub(crate) const SCHEDULE: &str = "orch_schedule";
@@ -596,8 +596,34 @@ pub struct CalendarSnapshot {
     pub runs: Vec<crate::automation::Run>,
 }
 
+/// The limits a person sets on each run of a schedule: minutes of work and tokens. A field left
+/// out keeps what the schedule has; `0` clears it, so the run has the unattended default. Both
+/// are cut to the ceilings of an unattended run (ADR 0154).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScheduleBudget {
+    pub max_minutes: Option<u64>,
+    pub max_tokens: Option<u64>,
+}
+
+impl ScheduleBudget {
+    /// Onto the budget of a schedule's task. Steps, model calls and delegations stay as they are.
+    pub(crate) fn apply(&self, task: &mut TaskSpec) {
+        let mut budget = task.budget.take().unwrap_or_default();
+        if let Some(minutes) = self.max_minutes {
+            budget.timeout_secs = (minutes > 0).then(|| minutes.saturating_mul(60));
+        }
+        if let Some(tokens) = self.max_tokens {
+            budget.max_tokens = (tokens > 0).then_some(tokens);
+        }
+        let budget = budget.clamped();
+        task.budget = (budget != Budget::default()).then_some(budget);
+    }
+}
+
 /// What [`Orchestrator::change_schedule`](crate::Orchestrator::change_schedule) changes; `None`
-/// keeps it.
+/// keeps it. `budget` and `expect` go to every run's task: `expect` is the files a run must
+/// leave (ADR 0159), checked like a job's, and an empty list clears it.
 #[derive(Clone, Debug, Default)]
 pub struct ScheduleChange {
     pub objective: Option<String>,
@@ -606,6 +632,8 @@ pub struct ScheduleChange {
     pub if_missed: Option<IfMissed>,
     pub overlap: Option<bool>,
     pub retries: Option<u32>,
+    pub budget: Option<ScheduleBudget>,
+    pub expect: Option<Vec<String>>,
 }
 
 impl ScheduleChange {

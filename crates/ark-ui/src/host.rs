@@ -3865,7 +3865,7 @@ impl Host {
                     .filter(|m| !m["line"].is_null() || !m["activity"].is_null())
                     .collect();
                 feed.drain(..feed.len().saturating_sub(TASK_FEED));
-                Ok(json!({ "task": task, "timeline": timeline, "feed": feed }))
+                Ok(json!({ "task": task, "end": task.end(), "timeline": timeline, "feed": feed }))
             }
             O::TaskCall => {
                 let o = self.resource_orchestrator(&r).await?;
@@ -4580,13 +4580,24 @@ impl Host {
                         json!({ "task": o.submit_once(&s("agent"), task, &request).await? }),
                     );
                 }
-                let task: TaskSpec = serde_json::from_value(input["task"].clone())?;
+                let mut task: TaskSpec = serde_json::from_value(input["task"].clone())?;
+                // A job's limits stay inside what an unattended run may have (ADR 0154), and
+                // only a schedule continues a run.
+                let agent_budget = o
+                    .agent(&s("agent"))
+                    .map(|a| a.spec.budget)
+                    .unwrap_or_default();
+                task.budget = Some(ark_interact::ark_orchestrate::Budget::resolve(
+                    &task.budget.unwrap_or_default(),
+                    &agent_budget,
+                ));
+                task.previous_run = None;
                 match self
                     .control_on(
                         &o,
                         Control::Submit {
                             agent: s("agent"),
-                            task,
+                            task: Box::new(task),
                         },
                     )
                     .await?

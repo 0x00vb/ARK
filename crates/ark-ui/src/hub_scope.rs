@@ -228,6 +228,17 @@ pub(crate) fn resource_allowed(params: &Value) -> Result<(), String> {
         ResourceOperationKind::SubmitTask if operation.input.get("request_id").is_none() => {
             refused("A task without a request id")
         }
+        // The words of a chat turn only: no files to leave (`expect`), no limits (`budget`),
+        // nothing a job sets (ADR 0159).
+        ResourceOperationKind::SubmitTask
+            if operation.input["task"].as_object().is_some_and(|task| {
+                task.keys().any(|key| {
+                    !matches!(key.as_str(), "objective" | "context" | "thread" | "images")
+                })
+            }) =>
+        {
+            refused("A task that sets more than its words")
+        }
         // Reading an agent's folder; choosing another one is this computer's.
         ResourceOperationKind::AgentFolder if operation.input.get("path").is_some() => {
             refused("Changing an agent's folder")
@@ -251,6 +262,17 @@ mod tests {
             },
             "operation": { "kind": operation, "input": input },
         })
+    }
+
+    /// ADR 0154: a schedule's limits and files are the person's: the window call that sets
+    /// them is refused to a hub, directly or through a resource.
+    #[test]
+    fn a_schedules_limits_and_files_are_not_open_to_a_hub() {
+        let set = json!({ "project": "p", "op": "set", "input": {
+            "schedule": "s1", "budget": { "max_minutes": 999 }, "expect": ["a.md"]
+        } });
+        assert!(allowed("folder_schedule", &set).is_err());
+        assert!(resource_allowed(&resource("project", "schedule", set["input"].clone())).is_err());
     }
 
     #[test]
@@ -427,6 +449,20 @@ mod tests {
                 "project",
                 "submit_task",
                 json!({ "agent": "a", "task": { "objective": "o" } }),
+            ),
+            (
+                "project",
+                "submit_task",
+                json!({ "agent": "a", "task": {
+                    "objective": "o", "expect": ["a.md"], "budget": { "max_tokens": 999_999_999 }
+                } }),
+            ),
+            (
+                "project",
+                "submit_task",
+                json!({ "agent": "a", "request_id": "x", "task": {
+                    "objective": "o", "expect": ["a.md"], "budget": { "max_tokens": 999_999_999 }
+                } }),
             ),
             (
                 "project",

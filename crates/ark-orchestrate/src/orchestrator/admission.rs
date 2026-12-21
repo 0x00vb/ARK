@@ -487,6 +487,7 @@ impl Inner {
             .as_ref()
             .map_or_else(|| self.project.id.clone(), |a| ProjectId(a.scope.clone()));
         let images = self.admit_images(&spec, &Origin::External, &scope)?;
+        let expect = self.admit_expect(&spec, &scope)?;
         if matches!(target, WorkTarget::General { .. })
             && (!spec.after.is_empty()
                 || !spec.rules.is_empty()
@@ -719,6 +720,7 @@ impl Inner {
                     );
                     task.item = Some(item.id.clone());
                     task.images = images.clone();
+                    task.expect = expect.clone();
                     task.conversation = Some(conversation.clone());
                     task.execution_scope = header.execution_scope.as_ref().map(|scope| scope.to_string());
                     task.submission = Some(id.clone());

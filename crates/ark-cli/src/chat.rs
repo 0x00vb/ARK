@@ -166,6 +166,7 @@ impl Ended {
                 "ok": true,
                 "answer": o.answer,
                 "cancelled": o.cancelled,
+                "ran_out": o.ran_out,
                 "grounded": o.grounded(),
                 "cited": o.cited.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
                 "steps": o.steps,

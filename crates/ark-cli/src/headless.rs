@@ -7,7 +7,8 @@
 //!
 //! State-changing actions are refused unless `--yes` is given; nothing can prompt here.
 //! With `--connect` the turn runs on that runtime and the result has `ok`, `answer`,
-//! `cancelled`, `steps`, `session` and `project` (ADR 0024).
+//! `cancelled`, `steps`, `session` and `project` (ADR 0024). Every result also has `written`
+//! (files the run's calls wrote) and `used_model` (ADR 0159); a local one has `ran_out`.
 
 use std::io::{IsTerminal, Write};
 
@@ -69,6 +70,7 @@ pub(crate) async fn run(
     let mut err_out = Out::sink(Box::new(std::io::stderr()));
     let mut view = TurnView::new(&theme, cfg.event_hook.as_ref(), st.chat.detail());
     let mut text_out = StdoutText::default();
+    let mut seen = Seen::default();
 
     // Nobody can answer a question here. With `--yes` state-changing actions are allowed
     // once each; without it they are refused (a turn here is not even asked).
@@ -90,6 +92,7 @@ pub(crate) async fn run(
             Update::Ask(q) => return q.answer(decision),
             Update::Closed(_) => return,
         };
+        seen.event(&ev);
         match mode {
             Mode::Events => {
                 if let Ok(line) = serde_json::to_string(&ev) {
@@ -139,6 +142,8 @@ pub(crate) async fn run(
         }
         Mode::Json | Mode::Events => {
             let mut v = end.result.clone();
+            v["written"] = serde_json::json!(seen.written);
+            v["used_model"] = serde_json::json!(seen.used_model);
             if mode == Mode::Events {
                 v["type"] = serde_json::json!("result");
             }
@@ -146,6 +151,29 @@ pub(crate) async fn run(
         }
     }
     std::process::ExitCode::from(end.code())
+}
+
+/// What a run's events say about the work, for the `--json` result: the files its calls wrote
+/// and the model that answered its last reasoning call (with a chain, ADR 0158, the one that
+/// answered).
+#[derive(Default)]
+struct Seen {
+    written: Vec<String>,
+    used_model: String,
+}
+
+impl Seen {
+    fn event(&mut self, ev: &HarnessEvent) {
+        match ev {
+            HarnessEvent::ModelCall { role, model, .. } if role == "reason" => {
+                self.used_model = model.clone();
+            }
+            HarnessEvent::ToolResult { files, .. } => {
+                ark_interact::ark_orchestrate::keep_written(&mut self.written, files);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// What text mode writes to stdout. Each step's streamed text is its own segment: narration
@@ -214,6 +242,46 @@ mod tests {
             text: s.into(),
             streamed,
         }
+    }
+
+    #[test]
+    fn the_result_names_the_files_written_and_the_model_that_answered() {
+        let mut seen = Seen::default();
+        let result = |files: &[&str]| HarnessEvent::ToolResult {
+            id: "c".into(),
+            action: "files.write".into(),
+            ok: true,
+            summary: String::new(),
+            invocation: String::new(),
+            duration_ms: None,
+            error: None,
+            context_tokens: 0,
+            raw_tokens: 0,
+            files: files.iter().map(|f| f.to_string()).collect(),
+            before: vec![],
+        };
+        let call = |role: &str, model: &str| HarnessEvent::ModelCall {
+            role: role.into(),
+            model: model.into(),
+            usage: Default::default(),
+            elapsed_ms: 0,
+            first_token_ms: None,
+            retries: 0,
+        };
+        for ev in [
+            call("reason", "a"),
+            result(&["out/a.md"]),
+            call("summarize", "cheap"),
+            result(&["out/a.md", "b.md"]),
+            call("reason", "b"),
+        ] {
+            seen.event(&ev);
+        }
+        assert_eq!(seen.written, vec!["out/a.md", "b.md"]);
+        assert_eq!(
+            seen.used_model, "b",
+            "the last reasoning call, not the summary"
+        );
     }
 
     #[test]

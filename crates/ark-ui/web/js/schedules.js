@@ -5,6 +5,9 @@
 import { h, clear, agentFace } from "./dom.js";
 
 const DAYS = [["mon", "M"], ["tue", "T"], ["wed", "W"], ["thu", "T"], ["fri", "F"], ["sat", "S"], ["sun", "S"]];
+// Minutes a run may work: up to what an unattended run may have (ADR 0154).
+const LIMITS = [15, 30, 60, 90];
+const CEILING = 90;
 const EVERY = [[15, "15 minutes"], [30, "30 minutes"], [60, "hour"], [120, "2 hours"], [180, "3 hours"], [360, "6 hours"], [720, "12 hours"]];
 // Deletes still in their Undo time, or whose window closed before the host heard: sent again at
 // the next load so a deleted schedule never comes back paused.
@@ -110,7 +113,7 @@ function schedules(el, ark, deps) {
       agentFace(r.agent, 32, r.look),
       h("span.sched-main",
         h("span.sched-what", r.objective),
-        h(`span.sched-when${tone ? `.${tone}` : ""}`, [r.says, state].filter(Boolean).join(" · "))));
+        h(`span.sched-when${tone ? `.${tone}` : ""}`, [r.says, state, known && !away && r.state !== "failed" ? r.last_run?.says : ""].filter(Boolean).join(" · "))));
     b.onclick = () => { if (!away) { open = { row: { ...r, runtime: deps.runtime() }, words: r.objective, time: formWhen(r.when), known }; draw(); focusWords(); } };
     b.onkeydown = (e) => {
       if ((e.key === "Delete" || e.key === "Backspace") && !away) { e.preventDefault(); void remove(r); }
@@ -170,8 +173,18 @@ function schedules(el, ark, deps) {
     }
     const cancel = h("button.btn.ghost.small", { type: "button" }, "Cancel");
     cancel.onclick = close;
-    box.append(...head, words, time(f), why, h("div.sched-actions", h("div.sched-left", ...actions), h("div.sched-right", cancel, save)));
+    box.append(...head, words, time(f), limit(f), why, h("div.sched-actions", h("div.sched-left", ...actions), h("div.sched-right", cancel, save)));
     return box;
+  }
+
+  /// How long one run may work. Left at the ceiling it sends nothing: the schedule keeps what it had.
+  function limit(f) {
+    if (f.minutes0 === undefined) f.minutes0 = f.minutes = f.row?.max_minutes ?? CEILING;
+    const sizes = [...new Set([...LIMITS, f.minutes])].sort((a, b) => a - b);
+    const label = (m) => `Up to ${m === 60 ? "1 hour" : `${m} minutes`}`;
+    const pick = h("select.sched-input", { "aria-label": "Time limit" }, ...sizes.map((m) => h("option", { value: String(m), selected: m === f.minutes }, label(m))));
+    pick.onchange = () => { f.minutes = Number(pick.value); };
+    return h("div.sched-time", pick);
   }
 
   function time(f) {
@@ -234,9 +247,10 @@ function schedules(el, ark, deps) {
 
   async function submit(f, save, why) {
     f.saving = true; save.disabled = true; why.textContent = ""; f.why = "";
+    const budget = f.minutes !== f.minutes0 ? { budget: { max_minutes: f.minutes } } : {};
     const input = f.isNew
-      ? { agent: f.agent.name, objective: f.words.trim(), when: writeWhen(f.time, tz) }
-      : { schedule: f.row.id, objective: f.words.trim(), ...(retimed(f) ? { when: writeWhen(f.time, f.row.when?.tz || tz) } : {}) };
+      ? { agent: f.agent.name, objective: f.words.trim(), when: writeWhen(f.time, tz), ...budget }
+      : { schedule: f.row.id, objective: f.words.trim(), ...(retimed(f) ? { when: writeWhen(f.time, f.row.when?.tz || tz) } : {}), ...budget };
     const before = new Set(rows.map((r) => r.id));
     let made;
     try {

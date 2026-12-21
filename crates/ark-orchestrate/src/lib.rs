@@ -39,6 +39,7 @@ mod contacts;
 mod cron;
 mod event;
 mod execution;
+mod expect;
 mod graph;
 pub mod group;
 pub mod models;
@@ -67,13 +68,13 @@ pub use orchestrator::{
 };
 pub use participants::chat_participants;
 pub use record::{
-    AgentKind, AgentRecord, AgentState, ArtifactRef, Mail, Origin, Question, Step, TaskImage,
-    TaskRecord, TaskState, ToolCallRecord, Usage,
+    keep_written, AgentKind, AgentRecord, AgentState, ArtifactRef, End, Mail, Origin, Question,
+    Step, TaskImage, TaskRecord, TaskState, ToolCallRecord, Usage,
 };
 pub use schedule::{
     all_tasks, projects_with_work, scheduled_projects, stored_turn_chat, tasks_where,
-    try_projects_with_work, try_scheduled_projects, try_tasks_where, IfMissed, ScheduleChange,
-    ScheduleRecord, ScheduleState, When, MAX_CONTINUATIONS,
+    try_projects_with_work, try_scheduled_projects, try_tasks_where, IfMissed, ScheduleBudget,
+    ScheduleChange, ScheduleRecord, ScheduleState, When, MAX_CONTINUATIONS,
 };
 pub use spec::{
     AgentSpec, Budget, TaskSpec, UNATTENDED_MINUTES, UNATTENDED_MODEL_CALLS, UNATTENDED_TOKENS,

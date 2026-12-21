@@ -168,7 +168,7 @@ orch.unschedule(&s.id)?;
 | A run that fails for a reason that may pass tries again after 5, then 10 minutes (`retries`, default 2), continuing what it did; out of credit does not. Stop and Pause cancel a run that only waits to try again | a network gone at 02:00 does not lose the night's work |
 | 3 runs in a row that did not finish pause the schedule when the third ends, and say why in its chat | money is not spent on a run that keeps failing |
 | A scheduled run (and an automation step) is bounded by time (90 minutes), tokens (4,000,000), model calls (250) and a 200 step ceiling, filled where its task and then its agent set nothing; `agents.schedule` takes `budget {max_minutes, max_tokens}`, cut to those. The same call or error three times within ten steps ends it. An agent's scheduled work stops starting after 20,000,000 tokens in a local day (ADR 0154) | a step count is a poor limit; time, cost and loops are not |
-| A run that ends on a limit or on `ran_out` after making progress queues one continuation with its answer and the changes it made (`done_before`), up to 3 per slot; then `ScheduleRecord.partial` says why. A partial run is not a failure | a long job finishes across runs without repeating anything |
+| A run that ends on a limit or on `ran_out` after making progress queues one continuation with its answer and the changes it made (`done_before`), up to 3 per slot; then `ScheduleRecord.partial` says why. A partial run is not a failure unless its continuation does not start (the limit of 3, or a refused admission); a schedule the person paused or stopped is not counted, nor is a run the daily token cap stopped | a long job finishes across runs without repeating anything |
 | A schedule keeps its newest 50 finished task records (their events stay, as for any task) | a schedule every few minutes does not fill the store with tasks |
 | Ending an agent (`terminate`) ends its schedules | an ended agent runs nothing |
 | An app with `App::orchestrate` opens the orchestrator of every project with active schedules when it starts (`scheduled_projects`) | scheduled work runs in projects nobody has open |
@@ -180,7 +180,7 @@ says today's date in the person's zone and lists the schedules with their state.
 schedule ends the agent made for it when nothing else uses it. A named agent gets
 them on its own chat turns, never on a scheduled, started or delegated task (ADR 0120): the chat's mode decides the
 approval (Auto asks nothing, ask mode asks each time), each run answers in that chat as the
-agent's message, it sees only the schedules it made (10 at most, one run an hour at most). The terminal has `/schedules` and `/schedules run|pause|resume|stop <id>`;
+agent's message, it sees only the schedules it made (10 at most, one run an hour at most). The terminal has `/schedules`, `/schedules run|pause|resume|stop <id>` and `/schedules set {json}` (the fields of the window's `set`: `schedule` or `agent`, `objective`, `when`, `chat`, `budget {max_minutes, max_tokens}`, `expect`; ADR 0151, 0154);
 `/agents` lists them. The window shows a line per schedule above the composer of the chat that
 asked, and the schedule with its runs in the side pane.
 
@@ -440,6 +440,7 @@ To follow a run: load `graph()`, then apply events after its `seq`.
 | Both | `/agent new <name> [provider:model]`, `/agent pause|resume|end <name>`, `/agent message <name> <text>`, `/task <agent> <objective>`, `/task cancel|retry <task>`. Each is an `ark_interact::orchestration::Control` run by `control`; the window's methods (`spawn_agent`, `submit_task`, ...) build the same `Control`s, so a change means the same in both |
 | Terminal, headless | `app -p "/agents"` prints the same report; any slash command runs this way (`app -p "/task lead summarize notes.md"`) |
 | Window | read: `graph`, `agents`, `tools`, `task`, `task_trace`, `orch_events {after, limit}`. Control: `spawn_agent`, `submit_task`, `cancel_task`, `retry_task`, `suspend_agent`, `resume_agent`, `terminate_agent`, `message_agent`. Live: `{kind: "orch", event, line, tone, activity}`, which page scripts receive as `ark:orch`. With `App::orchestrate` each project has its own orchestrator. Details: [`UI.md`](UI.md#protocol) |
+| Jobs | `TaskSpec.expect` (ADR 0159): files the task must leave. A run that closes without one written since the task started fails with `expected output missing`, `TaskRecord.missing`. `TaskRecord::end()` says why a final task ended in one word; `used_model` and `written` say which model answered and which files its calls wrote. `ark job` (see [`CLI.md`](CLI.md#jobs)) starts, reads and stops one on a served runtime |
 | Pictures | `TaskSpec.images` (the person's, ADR 0121): read and fingerprinted at admission (`TaskRecord.images`: path, sha256, size), read again and compared when the turn starts, shown to the model with the task message, stored with the turn, listed on `TaskNode.images`. Refused for delegation, `agents.start`, schedules, automations, group turns and posted results. A program's brief lists their paths (`ATTACHED IMAGES`) and gets no picture |
 
 ## Limits

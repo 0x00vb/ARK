@@ -2,6 +2,73 @@
 
 ## [Unreleased]
 
+### Added
+
+- A job is a task with declared outputs (ADR 0159). `TaskSpec.expect` lists the files a task
+  must leave (relative paths or simple globs: `*`, `?`, `**`); a path outside the project is
+  refused when the task is admitted. A run that closes without one of them written since the
+  task started (a file that was there before does not count, nor an empty one) is `Failed`
+  with `expected output missing: ...` and the new `TaskRecord.missing`. A run that already
+  failed on a limit keeps its `budget exceeded:` error. A schedule's run that is missing a
+  file and made progress continues as one over its budget does.
+- `TaskRecord.used_model` (the model that answered the last reasoning call, so the one of a
+  chain that did), `TaskRecord.written` (files its calls wrote, at most 200) and
+  `TaskRecord.expect`. `TaskRecord::end()` and the `task` call's `end` give why it ended in one
+  word: `completed`, `ran_out`, `looped`, `budget`, `cancelled`, `failed` or `incomplete`;
+  `null` while it runs.
+- `submit_task` takes `expect` and `budget` outside the chat-turn path. A job with no `budget`
+  has the unattended one, as a scheduled run does; one with a budget is cut to its ceilings.
+  The chat-turn form (`request_id`) takes neither, and a hub or a joined computer is refused
+  a task that sets either.
+- A pattern with an empty path segment (`out/`, `out//a.md`) is refused at admission. When the
+  search for a file stopped at its limit of entries or folder levels, `expected output missing`
+  says so.
+- `ark job start|get [--wait]|cancel` (`ark_cli::Verb`, `JobCommand`, `run_job`) start, read
+  and stop a task on a served runtime, which goes on when the terminal or the SSH session that
+  started it ends. `get --wait` exits 0 completed, 2 incomplete, ran_out or looped, 1 failed
+  or budget, 130 cancelled, 3 when the job waits for an approval or a question (the task is
+  printed with `waiting`), 124 at `--timeout SECS` (the job keeps running). `--connect` also
+  takes `unix:/path`, for `-p --connect` too.
+- `-p --json` and `--events` results carry `written` and `used_model`; a local one carries
+  `ran_out`. Exit codes of `-p` do not change.
+
+- A schedule takes limits and files (ADR 0154, 0151, 0159). `ScheduleSet` and `ScheduleChange`
+  gain `budget {max_minutes, max_tokens}` (`ScheduleBudget`, cut to the unattended ceilings; a
+  field left out keeps the schedule's, `0` clears it) and `expect` (checked like a job's; an
+  empty list clears it). They are kept on the schedule's task, so every run has them. The
+  window's Schedules editor has one row for the time limit; tokens and `expect` are for the
+  `folder_schedule` call and `/schedules set {json}` only. Hubs and joined computers are
+  refused them.
+- `ScheduleView.last_run` and `RunView` carry how the run ended (`end`, `says`, `tokens`,
+  `used_model`, `missing`), and the list says in words when it did not complete: "Stopped at
+  its limit", "Missing report.md" (`ark_interact::orchestration::end_says`). `ScheduleView`
+  also carries `max_minutes`, `max_tokens` and `expect`.
+- `/schedules set {json}` makes or changes a schedule with the fields of the window's `set`.
+
+### Changed
+
+- A schedule's continuation that does not start counts as a failure of the run it was to carry
+  on, which was not counted while it was to continue. That is the limit of 3 continuations and
+  a refused admission. A schedule the person paused or stopped does not count. A run the
+  agent's daily token cap stopped is not continued and not counted. Three failures in a row
+  pause the schedule.
+
+### Fixed
+
+- `TaskRecord.usage.measured` was `false` on every task, measured or not: a task began with
+  a derived `Usage::default()` and each call only cleared the flag further. It starts `true`
+  and turns `false` once a call's usage was estimated.
+
+### Breaking
+
+- `TaskSpec` and `TaskRecord` gain public fields (`expect`; `expect`, `missing`, `used_model`,
+  `written`). Code that builds either with a struct literal adds them, or builds from
+  `TaskSpec::new` and `..Default::default()`. `ark_interact::orchestration::Control::Submit`
+  holds its `task` in a `Box`: write `Box::new(spec)`. `ScheduleChange` gains `budget` and
+  `expect`, `ScheduleSet` gains `budget` and `expect`, `ScheduleView` gains `last_run`,
+  `max_minutes`, `max_tokens` and `expect`, `RunView` gains the fields of `RunEnd`: build
+  them with `..Default::default()` where they have it.
+
 ## [0.69.0] - 2026-12-21
 
 ### Added

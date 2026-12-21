@@ -2604,8 +2604,8 @@ fn reply_in(text: &str) -> std::result::Result<(Value, bool), String> {
     if let Some(calls) = invoke_calls(body) {
         return Ok((calls, true));
     }
-    let bare = body.replace("｜DSML｜", "");
-    if ["<tool_calls", "<function_calls", "<invoke name="]
+    let bare = dsml_bare(body);
+    if ["<tool_calls", "<function_calls", "<calls>", "<invoke name="]
         .iter()
         .any(|m| bare.starts_with(m))
     {
@@ -2621,20 +2621,39 @@ fn reply_in(text: &str) -> std::result::Result<(Value, bool), String> {
     }
 }
 
+/// DeepSeek's markup without its `｜DSML｜` (or `|DSML|`) tags and the spaces a tag leaves
+/// before the name: `<｜DSML｜ invoke name=` reads `<invoke name=`.
+fn dsml_bare(text: &str) -> String {
+    let mut out = text.to_string();
+    for tag in ["｜DSML｜", "|DSML|"] {
+        let mut kept = String::with_capacity(out.len());
+        let mut rest = out.as_str();
+        while let Some(at) = rest.find(tag) {
+            kept.push_str(&rest[..at]);
+            rest = rest[at + tag.len()..].trim_start_matches([' ', '\t']);
+        }
+        kept.push_str(rest);
+        out = kept;
+    }
+    out
+}
+
 /// Calls a model wrote in its own markup instead of the reply object: DeepSeek's
 /// `<tool_calls><invoke name="files.read"><parameter name="path">PLAN.md</parameter></invoke>`,
-/// also with its `｜DSML｜` tags. The text before the first call is the reply's text. A value
+/// also with its `｜DSML｜` tags (`<｜DSML｜ calls>`, a space after the tag, from DeepSeek V4.1
+/// Flash on OpenCode Go, 2026-12-21). The text before the first call is the reply's text. A value
 /// marked `string="false"` is JSON, any other a string, kept as written ([`markup_arguments`]
 /// reads it as the tool's schema says). `None` when the text holds no call or is not only calls
 /// after its text.
 fn invoke_calls(text: &str) -> Option<Value> {
-    let text = text.replace("｜DSML｜", "").replace("<|DSML|", "<");
+    let text = dsml_bare(text);
     let start = text.find("<invoke name=\"")?;
     let (before, mut rest) = text.split_at(start);
     let before = before.trim();
     let lead = before
         .strip_suffix("<tool_calls>")
         .or_else(|| before.strip_suffix("<function_calls>"))
+        .or_else(|| before.strip_suffix("<calls>"))
         .unwrap_or(before)
         .trim();
     let mut calls = Vec::new();
@@ -2665,6 +2684,7 @@ fn invoke_calls(text: &str) -> Option<Value> {
     let rest = rest
         .strip_prefix("</tool_calls>")
         .or_else(|| rest.strip_prefix("</function_calls>"))
+        .or_else(|| rest.strip_prefix("</calls>"))
         .unwrap_or(rest)
         .trim();
     (rest.is_empty() && !calls.is_empty())
@@ -4402,6 +4422,12 @@ cat "$d/out"
                 "Reading it.\n<｜DSML｜tool_calls>\n<｜DSML｜invoke name=\"fs.read\">\n<｜DSML｜parameter name=\"path\" string=\"true\">{\"a\": 1}</｜DSML｜parameter>\n<｜DSML｜parameter name=\"limit\" string=\"false\">10</｜DSML｜parameter>\n<｜DSML｜parameter name=\"all\">true</｜DSML｜parameter>\n</｜DSML｜invoke>\n</｜DSML｜tool_calls>",
                 "Reading it.",
                 json!({"path": "{\"a\": 1}", "limit": 10, "all": true}),
+            ),
+            // DeepSeek V4.1 Flash on OpenCode Go, its whole reply in a live run (2026-12-21).
+            (
+                "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"fs.read\">\n<｜DSML｜ parameter name=\"path\" string=\"true\">hello-b.txt</｜DSML｜ parameter>\n<｜DSML｜ parameter name=\"limit\" string=\"false\">60</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>",
+                "",
+                json!({"path": "hello-b.txt", "limit": 60}),
             ),
         ] {
             let bin = fake_opencode("markup", &opencode_events(reply));

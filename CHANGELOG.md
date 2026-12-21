@@ -14,6 +14,10 @@
   project Terminal and a detached window's new chat answer from this computer. The window
   refused them ("is not routed for resources on ..."): found live with an agent of the
   MacBook open, where `groups` and `exchange_lines` failed every 2 to 3 seconds.
+- DeepSeek V4.1 Flash on OpenCode Go writes its tool calls as `<｜DSML｜ calls>` with a space
+  after each tag. ARK read only `tool_calls` without the space, so the markup showed as the
+  answer and nothing ran (a file it was asked to write, a schedule). Found in the live check
+  between two computers.
 
 ## [0.68.1] - 2026-12-18
 

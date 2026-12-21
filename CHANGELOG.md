@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Search lists an agent on another computer by name and opens its chat there. It asked this computer for that agent's chats, failed, and said "Some results are not available".
+
 ## [0.68.1] - 2026-12-18
 
 ### Fixed

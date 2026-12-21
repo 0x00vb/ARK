@@ -2242,6 +2242,14 @@ async function searchChats({ scope = null, words = "" } = {}) {
       // Each agent the sidebar shows, with its chats; one whose first turn runs counts.
       const agents = hasAgentView() ? (sidebar?.entries() || []).filter(entry => !entry.ark && !entry.group && entry.online !== false) : [];
       const chatsOf = async (entry) => {
+        // An agent on another computer: its one chat is there, and this computer has no record of it.
+        if (entry.place && entry.session) {
+          return [{
+            title: entry.label, description: entry.place, updated_at: entry.updated_ms ? new Date(entry.updated_ms).toISOString() : undefined,
+            face: (size) => sidebar.face(entry, size),
+            open: () => api.openAgentChat(entry.name, { project: entry.project, session: entry.session }),
+          }];
+        }
         let chats;
         try { chats = await agentChats(entry); } catch { failedProjects++; return []; }
         return chats.filter(row => row.turns > 0 || row.mark).map(row => ({

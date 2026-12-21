@@ -11,9 +11,11 @@
   const LIGHT_KEY = "ark-theme-light";
   const DARK_KEY = "ark-theme-dark";
   const MATERIAL_KEY = "ark-window-style";
-  const CHOICES = ["system", "light", "dark", "monokai", "dracula", "github", "xcode"];
+  const LIGHT_PALETTES = ["light", "grok-light", "github", "xcode", "solarized-light", "catppuccin-latte", "gruvbox-light"];
+  const DARK_PALETTES = ["dark", "grok-dark", "monokai", "dracula", "solarized-dark", "nord", "tokyo-night", "catppuccin-mocha", "gruvbox-dark", "one-dark"];
+  const CHOICES = ["system", ...LIGHT_PALETTES, ...DARK_PALETTES];
   const MATERIALS = ["solid", "translucent"];
-  const DARK = new Set(["dark", "monokai", "dracula"]);
+  const DARK = new Set(DARK_PALETTES);
   const dark = matchMedia("(prefers-color-scheme: dark)");
   const reducedTransparency = matchMedia("(prefers-reduced-transparency: reduce)");
 
@@ -29,7 +31,7 @@
   const mode = () => [read(MODE_KEY), oldMode(), root.dataset.themeDefault].find((c) => ["system", "light", "dark"].includes(c)) || "system";
   const scheme = () => mode() === "system" ? (dark.matches ? "dark" : "light") : mode();
   const palette = (kind = scheme()) => {
-    const choices = kind === "dark" ? ["dark", "monokai", "dracula"] : ["light", "github", "xcode"];
+    const choices = kind === "dark" ? DARK_PALETTES : LIGHT_PALETTES;
     const legacy = old();
     return [read(kind === "dark" ? DARK_KEY : LIGHT_KEY), legacy, kind].find((c) => choices.includes(c)) || kind;
   };
@@ -105,14 +107,14 @@
     choice,
     mode,
     palette,
-    palettes: () => scheme() === "dark" ? ["dark", "monokai", "dracula"] : ["light", "github", "xcode"],
+    palettes: () => scheme() === "dark" ? [...DARK_PALETTES] : [...LIGHT_PALETTES],
     setMode(value) {
       if (!["system", "light", "dark"].includes(value)) return;
       try { localStorage.setItem(MODE_KEY, value); } catch {}
       apply(true);
     },
     setPalette(value) {
-      const kind = DARK.has(value) ? "dark" : ["light", "github", "xcode"].includes(value) ? "light" : null;
+      const kind = DARK.has(value) ? "dark" : LIGHT_PALETTES.includes(value) ? "light" : null;
       if (!kind) return;
       try { localStorage.setItem(kind === "dark" ? DARK_KEY : LIGHT_KEY, value); } catch {}
       apply(true);

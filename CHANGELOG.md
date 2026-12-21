@@ -105,6 +105,10 @@
 ### Fixed
 
 - The sign-in screen (the code field a browser or phone shows with no session) was blank in a window under 760 px wide, because the side pane covered it, and sat at the top of the window at any width. It is now centered and visible.
+- Eleven more palettes in Settings › Appearance, each in the light or dark set that system mode
+  picks from: Grok Light and Grok Dark (monochrome, the primary action in the text colour),
+  Solarized Light and Dark, Nord, Tokyo Night, Catppuccin Latte and Mocha, Gruvbox Light and
+  Dark, One Dark. Code, charts and the terminal follow them like the classic palettes.
 
 ## [0.69.0] - 2026-12-21
 

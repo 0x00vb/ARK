@@ -2049,11 +2049,11 @@ async function settings(page) {
   await page.locator(".settings-list .nav-row", { hasText: "Appearance" }).click();
   assert.equal(await page.locator(".appearance-palette-grid").isVisible(), false);
   await page.locator(".settings-options > summary").click();
-  assert.equal(await page.locator(".settings-section .appearance-choice").count(), 8);
+  assert.equal(await page.locator(".settings-section .appearance-choice").count(), 12);
   assert.equal(await page.locator('.appearance-settings [role="radiogroup"]').count(), 3);
   assert.equal(await page.locator(".appearance-settings :is(.appearance-mode-grid, .appearance-palette-grid) input:checked").count(), 2);
   assert.equal(await page.locator(".appearance-mode-grid .appearance-preview").count(), 3);
-  assert.equal(await page.locator(".appearance-palette-grid .appearance-preview").count(), 3);
+  assert.equal(await page.locator(".appearance-palette-grid .appearance-preview").count(), 7);
   assert.equal(await page.locator(".appearance-material-grid .appearance-preview").count(), 2);
   const brandedLight = await page.locator('.appearance-palette-grid .appearance-choice[data-palette="light"]').evaluate((choice) => ({
     background: getComputedStyle(choice.querySelector(".appearance-preview")).backgroundColor,
@@ -2085,20 +2085,20 @@ async function settings(page) {
   assert.equal(themeLayout.targets.every((height) => height >= 40), true, "theme targets stay at least 40px tall");
   await page.locator('.appearance-palette-grid input[value="github"]').focus();
   await page.keyboard.press("End");
-  assert.equal(await page.evaluate(() => window.arkTheme.choice()), "xcode");
+  assert.equal(await page.evaluate(() => window.arkTheme.choice()), "gruvbox-light");
   await page.setViewportSize({ width: 1100, height: 800 });
   await page.locator(".appearance-mode-grid .appearance-choice", { hasText: "Dark" }).click();
   await page.reload();
   await page.locator("#open-settings:not([hidden])").waitFor();
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dracula");
   await page.evaluate(() => window.arkTheme.setMode("system"));
-  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "xcode");
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "gruvbox-light");
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dracula");
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "dracula", "system mode recalls the dark palette");
   await page.emulateMedia({ colorScheme: "light" });
-  await page.waitForFunction(() => document.documentElement.dataset.theme === "xcode");
-  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "xcode", "system mode recalls the light palette");
+  await page.waitForFunction(() => document.documentElement.dataset.theme === "gruvbox-light");
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "gruvbox-light", "system mode recalls the light palette");
   await page.evaluate(() => window.ark.setting({ id: "look", title: "Look", render: (el) => el.append("the look") }));
   await page.evaluate(() => window.ark.openSettings("look"));
   await page.locator(".settings-list .nav-row", { hasText: "Look" }).click();

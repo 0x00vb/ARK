@@ -104,7 +104,12 @@ export function registerAppearance(ark) {
     builtin: true,
     render(el) {
       const modes = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
-      const names = { light: "Light", dark: "Dark", monokai: "Monokai", dracula: "Dracula", github: "GitHub", xcode: "Xcode" };
+      const names = {
+        light: "Light", dark: "Dark", "grok-light": "Grok Light", "grok-dark": "Grok Dark", monokai: "Monokai", dracula: "Dracula",
+        github: "GitHub", xcode: "Xcode", "solarized-light": "Solarized Light", "solarized-dark": "Solarized Dark", nord: "Nord",
+        "tokyo-night": "Tokyo Night", "catppuccin-latte": "Catppuccin Latte", "catppuccin-mocha": "Catppuccin Mocha",
+        "gruvbox-light": "Gruvbox Light", "gruvbox-dark": "Gruvbox Dark", "one-dark": "One Dark",
+      };
       const group = (name, className) => h(`div.${className}`, { role: "radiogroup", "aria-label": name });
       const themeGroup = h("div.appearance-theme-group");
       const modeGroup = group("Mode", "appearance-mode-grid");
@@ -127,7 +132,7 @@ export function registerAppearance(ark) {
         clear(modeGroup).append(...modes.map(([id, label]) =>
           option(id, label, "ark-theme-mode", now === id, () => { pendingFocus = { name: "ark-theme-mode", value: id }; window.arkTheme?.setMode(id); })));
         const currentPalette = window.arkTheme?.palette?.() || document.documentElement.dataset.theme;
-        const palettes = window.arkTheme?.palettes?.() || ["light", "github", "xcode"];
+        const palettes = window.arkTheme?.palettes?.() || ["light", "grok-light", "github", "xcode", "solarized-light", "catppuccin-latte", "gruvbox-light"];
         clear(paletteGroup).append(...palettes.map((id) =>
           option(id, names[id], "ark-theme-palette", currentPalette === id, () => { pendingFocus = { name: "ark-theme-palette", value: id }; window.arkTheme?.setPalette(id); })));
         const material = window.arkMaterial?.choice() || "solid";

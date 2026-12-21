@@ -166,6 +166,171 @@
   --term-bg: #fbfbfd; --term-fg: #17181a; --term-cursor: #0068d9; --term-selection: rgba(0,104,217,.2);
 }
 
+/* Named palettes from published colour schemes (Solarized, Nord, Tokyo Night, Catppuccin, Gruvbox,
+   One Dark) and the monochrome Grok look: near black or white, the primary action in the text
+   colour. Each sets the same variables as the classic ones above. */
+:root[data-theme="grok-dark"] {
+  color-scheme: dark;
+  --selection: rgba(255,255,255,.26);
+  --bg: #0f0f0f; --sidebar: #0a0a0a; --pane: #0f0f0f; --card: #1a1a1a; --seg-on: #2a2a2a;
+  --sunken: #141414; --code-bg: #151515; --bubble: #1f1f1f;
+  --text: #fafafa; --text-2: #a3a3a3; --text-3: #707070;
+  --hover: rgba(255,255,255,.06); --active: rgba(255,255,255,.1); --hair: rgba(255,255,255,.09);
+  --accent: #fafafa; --accent-fg: #0a0a0a; --ok: #5fb383; --warn: #d6a24e; --err: #e5736f;
+  --sheet: #5fb383; --doc: #a3a3a3; --grid-head: #1a1a1a; --grid-line: rgba(255,255,255,.08);
+  --tok-key: #d4d4d4; --tok-str: #9fbfa8; --tok-num: #cdb184; --tok-lit: #b5a9d6; --tok-com: #8a8a8a;
+  --seg-0: #d4d4d4; --seg-1: #b8a07e; --seg-2: #86a68c; --seg-3: #8f9fc0; --seg-4: #b98bb3;
+  --seg-5: #c9a24a; --seg-6: #9aa66b; --seg-7: #d08770; --seg-8: #8a8a8a;
+  --term-bg: #0f0f0f; --term-fg: #fafafa; --term-cursor: #fafafa; --term-selection: rgba(255,255,255,.24);
+}
+:root[data-theme="grok-light"] {
+  color-scheme: light;
+  --selection: rgba(0,0,0,.2);
+  --bg: #ffffff; --sidebar: #f7f7f7; --pane: #ffffff; --card: #f5f5f5; --seg-on: #ffffff;
+  --sunken: #f7f7f7; --code-bg: #f5f5f5; --bubble: #f1f1f1;
+  --text: #0a0a0a; --text-2: #666666; --text-3: #8f8f8f;
+  --hover: rgba(0,0,0,.05); --active: rgba(0,0,0,.08); --hair: rgba(0,0,0,.08);
+  --accent: #0a0a0a; --accent-fg: #ffffff; --ok: #2f855a; --warn: #a56a12; --err: #c53030;
+  --sheet: #2f855a; --doc: #666666; --grid-head: #f7f7f7; --grid-line: rgba(0,0,0,.07);
+  --tok-key: #333333; --tok-str: #4f7a60; --tok-num: #8a683c; --tok-lit: #6f5ea3; --tok-com: #707070;
+  --seg-0: #404040; --seg-1: #b8a07e; --seg-2: #86a68c; --seg-3: #7a8bb0; --seg-4: #b98bb3;
+  --seg-5: #c9a24a; --seg-6: #9aa66b; --seg-7: #d08770; --seg-8: #8f8f8f;
+  --term-bg: #ffffff; --term-fg: #0a0a0a; --term-cursor: #0a0a0a; --term-selection: rgba(0,0,0,.16);
+}
+/* Solarized: Ethan Schoonover's published values. Its base surfaces and neutral greys are teal, so the
+   cyan check in tests/web/palette.test.mjs skips those tokens. The blue accent, --warn and the button
+   label are adjusted from the published values so labels and warnings read. */
+:root[data-theme="solarized-dark"] {
+  color-scheme: dark;
+  --selection: rgba(47,142,224,.55);
+  --bg: #002b36; --sidebar: #00212b; --pane: #00262f; --card: #073642; --seg-on: #0d4352;
+  --sunken: #00212b; --code-bg: #00212b; --bubble: #073642;
+  --text: #eee8d5; --text-2: #93a1a1; --text-3: #657b83;
+  --hover: rgba(147,161,161,.08); --active: rgba(147,161,161,.14); --hair: rgba(147,161,161,.16);
+  --accent: #2f8ee0; --accent-fg: #101418; --ok: #859900; --warn: #b58900; --err: #dc322f;
+  --sheet: #859900; --doc: #2f8ee0; --grid-head: #073642; --grid-line: rgba(147,161,161,.14);
+  --tok-key: #859900; --tok-str: #b58900; --tok-num: #d33682; --tok-lit: #6c71c4; --tok-com: #657b83;
+  --seg-0: #2f8ee0; --seg-1: #dc322f; --seg-2: #859900; --seg-3: #6c71c4; --seg-4: #cb4b16;
+  --seg-5: #b58900; --seg-6: #839496; --seg-7: #d33682; --seg-8: #93a1a1;
+  --term-bg: #00262f; --term-fg: #eee8d5; --term-cursor: #2f8ee0; --term-selection: rgba(47,142,224,.3);
+}
+:root[data-theme="solarized-light"] {
+  color-scheme: light;
+  --selection: rgba(33,114,192,.36);
+  --bg: #fdf6e3; --sidebar: #eee8d5; --pane: #fbf3df; --card: #fffbee; --seg-on: #fffbee;
+  --sunken: #f5eedb; --code-bg: #f5eedb; --bubble: #eee8d5;
+  --text: #073642; --text-2: #586e75; --text-3: #839496;
+  --hover: rgba(88,110,117,.08); --active: rgba(88,110,117,.14); --hair: rgba(88,110,117,.2);
+  --accent: #2172c0; --accent-fg: #fdf6e3; --ok: #859900; --warn: #a07a00; --err: #dc322f;
+  --sheet: #859900; --doc: #2172c0; --grid-head: #eee8d5; --grid-line: rgba(88,110,117,.16);
+  --tok-key: #859900; --tok-str: #b58900; --tok-num: #d33682; --tok-lit: #6c71c4; --tok-com: #7a8c8f;
+  --seg-0: #2172c0; --seg-1: #dc322f; --seg-2: #859900; --seg-3: #6c71c4; --seg-4: #cb4b16;
+  --seg-5: #b58900; --seg-6: #93a1a1; --seg-7: #d33682; --seg-8: #586e75;
+  --term-bg: #fbf3df; --term-fg: #073642; --term-cursor: #2172c0; --term-selection: rgba(33,114,192,.22);
+}
+:root[data-theme="nord"] {
+  color-scheme: dark;
+  --selection: color-mix(in srgb, var(--accent) 44%, transparent);
+  --bg: #2e3440; --sidebar: #272c36; --pane: #2b303b; --card: #3b4252; --seg-on: #434c5e;
+  --sunken: #292e39; --code-bg: #292e39; --bubble: #3b4252;
+  --text: #e5e9f0; --text-2: #b4bdcc; --text-3: #7b88a1;
+  --hover: rgba(216,222,233,.07); --active: rgba(216,222,233,.12); --hair: rgba(216,222,233,.12);
+  --accent: #81a1c1; --accent-fg: #2e3440; --ok: #a3be8c; --warn: #ebcb8b; --err: #bf616a;
+  --sheet: #a3be8c; --doc: #81a1c1; --grid-head: #3b4252; --grid-line: rgba(216,222,233,.1);
+  --tok-key: #81a1c1; --tok-str: #a3be8c; --tok-num: #b48ead; --tok-lit: #d08770; --tok-com: #8f9bb3;
+  --seg-0: #81a1c1; --seg-1: #bf616a; --seg-2: #a3be8c; --seg-3: #b48ead; --seg-4: #d08770;
+  --seg-5: #ebcb8b; --seg-6: #5e81ac; --seg-7: #c58b8e; --seg-8: #d8dee9;
+  --term-bg: #2b303b; --term-fg: #e5e9f0; --term-cursor: #81a1c1; --term-selection: rgba(129,161,193,.28);
+}
+:root[data-theme="tokyo-night"] {
+  color-scheme: dark;
+  --selection: color-mix(in srgb, var(--accent) 38%, transparent);
+  --bg: #1a1b26; --sidebar: #16161e; --pane: #181924; --card: #24283b; --seg-on: #2f334d;
+  --sunken: #16161e; --code-bg: #16161e; --bubble: #292e42;
+  --text: #c0caf5; --text-2: #a0a9cf; --text-3: #6a73a3;
+  --hover: rgba(192,202,245,.07); --active: rgba(192,202,245,.12); --hair: rgba(192,202,245,.11);
+  --accent: #7aa2f7; --accent-fg: #1a1b26; --ok: #9ece6a; --warn: #e0af68; --err: #f7768e;
+  --sheet: #9ece6a; --doc: #7aa2f7; --grid-head: #24283b; --grid-line: rgba(192,202,245,.09);
+  --tok-key: #bb9af7; --tok-str: #9ece6a; --tok-num: #ff9e64; --tok-lit: #e0af68; --tok-com: #7a84b8;
+  --seg-0: #7aa2f7; --seg-1: #f7768e; --seg-2: #9ece6a; --seg-3: #bb9af7; --seg-4: #ff9e64;
+  --seg-5: #e0af68; --seg-6: #7a84b8; --seg-7: #db4b4b; --seg-8: #c0caf5;
+  --term-bg: #181924; --term-fg: #c0caf5; --term-cursor: #7aa2f7; --term-selection: rgba(122,162,247,.28);
+}
+:root[data-theme="catppuccin-mocha"] {
+  color-scheme: dark;
+  --selection: color-mix(in srgb, var(--accent) 34%, transparent);
+  --bg: #1e1e2e; --sidebar: #181825; --pane: #1b1b2a; --card: #313244; --seg-on: #45475a;
+  --sunken: #181825; --code-bg: #181825; --bubble: #313244;
+  --text: #cdd6f4; --text-2: #a6adc8; --text-3: #7f849c;
+  --hover: rgba(205,214,244,.07); --active: rgba(205,214,244,.12); --hair: rgba(205,214,244,.11);
+  --accent: #cba6f7; --accent-fg: #1e1e2e; --ok: #a6e3a1; --warn: #f9e2af; --err: #f38ba8;
+  --sheet: #a6e3a1; --doc: #89b4fa; --grid-head: #313244; --grid-line: rgba(205,214,244,.09);
+  --tok-key: #cba6f7; --tok-str: #a6e3a1; --tok-num: #fab387; --tok-lit: #f9e2af; --tok-com: #9399b2;
+  --seg-0: #89b4fa; --seg-1: #f38ba8; --seg-2: #a6e3a1; --seg-3: #cba6f7; --seg-4: #fab387;
+  --seg-5: #f9e2af; --seg-6: #b4befe; --seg-7: #eba0ac; --seg-8: #bac2de;
+  --term-bg: #1b1b2a; --term-fg: #cdd6f4; --term-cursor: #cba6f7; --term-selection: rgba(203,166,247,.28);
+}
+:root[data-theme="catppuccin-latte"] {
+  color-scheme: light;
+  --selection: rgba(136,57,239,.3);
+  --bg: #eff1f5; --sidebar: #e6e9ef; --pane: #eceef3; --card: #f7f8fb; --seg-on: #ffffff;
+  --sunken: #e6e9ef; --code-bg: #e6e9ef; --bubble: #e1e5ec;
+  --text: #454860; --text-2: #5c5f77; --text-3: #7c7f93;
+  --hover: rgba(76,79,105,.07); --active: rgba(76,79,105,.12); --hair: rgba(76,79,105,.16);
+  --accent: #8839ef; --accent-fg: #ffffff; --ok: #3b8f28; --warn: #b9761a; --err: #d20f39;
+  --sheet: #3b8f28; --doc: #1e66f5; --grid-head: #e6e9ef; --grid-line: rgba(76,79,105,.13);
+  --tok-key: #8839ef; --tok-str: #3b8f28; --tok-num: #e5560a; --tok-lit: #b9761a; --tok-com: #7c7f93;
+  --seg-0: #1e66f5; --seg-1: #d20f39; --seg-2: #3b8f28; --seg-3: #8839ef; --seg-4: #e5560a;
+  --seg-5: #df8e1d; --seg-6: #7287fd; --seg-7: #ea76cb; --seg-8: #6c6f85;
+  --term-bg: #eceef3; --term-fg: #454860; --term-cursor: #8839ef; --term-selection: rgba(136,57,239,.2);
+}
+:root[data-theme="gruvbox-dark"] {
+  color-scheme: dark;
+  --selection: color-mix(in srgb, var(--accent) 42%, transparent);
+  --bg: #282828; --sidebar: #1d2021; --pane: #242424; --card: #3c3836; --seg-on: #504945;
+  --sunken: #1d2021; --code-bg: #1d2021; --bubble: #32302f;
+  --text: #ebdbb2; --text-2: #bdae93; --text-3: #928374;
+  --hover: rgba(235,219,178,.07); --active: rgba(235,219,178,.12); --hair: rgba(235,219,178,.12);
+  --accent: #fe8019; --accent-fg: #1d2021; --ok: #b8bb26; --warn: #fabd2f; --err: #fb4934;
+  --sheet: #b8bb26; --doc: #d3869b; --grid-head: #3c3836; --grid-line: rgba(235,219,178,.1);
+  --tok-key: #fb4934; --tok-str: #b8bb26; --tok-num: #d3869b; --tok-lit: #fe8019; --tok-com: #a89984;
+  --seg-0: #fe8019; --seg-1: #fb4934; --seg-2: #b8bb26; --seg-3: #d3869b; --seg-4: #fabd2f;
+  --seg-5: #8ec07c; --seg-6: #83a598; --seg-7: #d65d0e; --seg-8: #a89984;
+  --term-bg: #242424; --term-fg: #ebdbb2; --term-cursor: #fe8019; --term-selection: rgba(254,128,25,.26);
+}
+:root[data-theme="gruvbox-light"] {
+  color-scheme: light;
+  --bg: #fbf1c7; --sidebar: #f2e5bc; --pane: #f9f5d7; --card: #fdf8d9; --seg-on: #fdf8d9;
+  --sunken: #f2e5bc; --code-bg: #f2e5bc; --bubble: #ebdbb2;
+  --text: #3c3836; --text-2: #665c54; --text-3: #928374;
+  --hover: rgba(60,56,54,.07); --active: rgba(60,56,54,.12); --hair: rgba(60,56,54,.18);
+  --accent: #af3a03; --accent-fg: #fbf1c7; --ok: #79740e; --warn: #b57614; --err: #9d0006;
+  --sheet: #79740e; --doc: #8f3f71; --grid-head: #f2e5bc; --grid-line: rgba(60,56,54,.14);
+  --tok-key: #9d0006; --tok-str: #79740e; --tok-num: #8f3f71; --tok-lit: #af3a03; --tok-com: #7c6f64;
+  --seg-0: #af3a03; --seg-1: #9d0006; --seg-2: #79740e; --seg-3: #8f3f71; --seg-4: #b57614;
+  --seg-5: #427b58; --seg-6: #7c6f64; --seg-7: #d65d0e; --seg-8: #665c54;
+  --term-bg: #f9f5d7; --term-fg: #3c3836; --term-cursor: #af3a03; --term-selection: rgba(175,58,3,.2);
+}
+:root[data-theme="one-dark"] {
+  color-scheme: dark;
+  --selection: color-mix(in srgb, var(--accent) 38%, transparent);
+  --bg: #282c34; --sidebar: #21252b; --pane: #262a31; --card: #2c313a; --seg-on: #3a3f4b;
+  --sunken: #21252b; --code-bg: #21252b; --bubble: #2f343e;
+  --text: #d2d7df; --text-2: #a5adba; --text-3: #6f798c;
+  --hover: rgba(171,178,191,.07); --active: rgba(171,178,191,.12); --hair: rgba(171,178,191,.12);
+  --accent: #61afef; --accent-fg: #21252b; --ok: #98c379; --warn: #e5c07b; --err: #e06c75;
+  --sheet: #98c379; --doc: #61afef; --grid-head: #2c313a; --grid-line: rgba(171,178,191,.1);
+  --tok-key: #c678dd; --tok-str: #98c379; --tok-num: #d19a66; --tok-lit: #e5c07b; --tok-com: #7f8798;
+  --seg-0: #61afef; --seg-1: #e06c75; --seg-2: #98c379; --seg-3: #c678dd; --seg-4: #d19a66;
+  --seg-5: #e5c07b; --seg-6: #7f8798; --seg-7: #be5046; --seg-8: #d2d7df;
+  --term-bg: #262a31; --term-fg: #d2d7df; --term-cursor: #61afef; --term-selection: rgba(97,175,239,.28);
+}
+:root:is([data-theme="monokai"], [data-theme="dracula"], [data-theme="grok-dark"], [data-theme="solarized-dark"], [data-theme="nord"], [data-theme="tokyo-night"],
+  [data-theme="catppuccin-mocha"], [data-theme="gruvbox-dark"], [data-theme="one-dark"]) {
+  --shadow-float: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 10px 30px rgba(0, 0, 0, 0.35);
+  --shadow-menu: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 10px 34px rgba(0, 0, 0, 0.5);
+}
+
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
@@ -1513,7 +1678,8 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .appearance-section { display: flex; flex-direction: column; gap: 10px; }
 .appearance-section h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
 .appearance-mode-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.appearance-palette-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+/* At most four columns, and never narrower than the longest palette name: Settings sits beside a list, so the grid is narrower than the window. */
+.appearance-palette-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(136px, calc((100% - 24px) / 4)), 1fr)); gap: 8px; }
 .appearance-material-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 180px)); gap: 10px; }
 .appearance-choice {
   min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px;
@@ -1525,7 +1691,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .appearance-choice:has(input:checked) { border-color: var(--accent); color: var(--text); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
 .appearance-choice:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .appearance-choice input { position: absolute; opacity: 0; pointer-events: none; }
-.appearance-choice-name { font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.appearance-choice-name { font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .appearance-preview {
   --preview-bg: #fafaf7; --preview-rail: #f0f0ee; --preview-card: #fff; --preview-line: #73736f; --preview-accent: #335eb7;
   height: 72px; overflow: hidden; display: grid; grid-template-columns: 29% 1fr;
@@ -1544,6 +1710,17 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .appearance-choice[data-palette="monokai"] .appearance-preview { --preview-bg: #272822; --preview-rail: #20211c; --preview-line: #f8f8f2; --preview-accent: #fd971f; }
 .appearance-choice[data-palette="dracula"] .appearance-preview { --preview-bg: #282a36; --preview-rail: #21222c; --preview-line: #f8f8f2; --preview-accent: #bd93f9; }
 .appearance-choice[data-palette="xcode"] .appearance-preview { --preview-bg: #fbfbfd; --preview-rail: #f2f4f7; --preview-accent: #0068d9; }
+.appearance-choice[data-palette="grok-dark"] .appearance-preview { --preview-bg: #0f0f0f; --preview-rail: #0a0a0a; --preview-line: #fafafa; --preview-accent: #fafafa; }
+.appearance-choice[data-palette="grok-light"] .appearance-preview { --preview-bg: #ffffff; --preview-rail: #f7f7f7; --preview-accent: #0a0a0a; }
+.appearance-choice[data-palette="solarized-dark"] .appearance-preview { --preview-bg: #002b36; --preview-rail: #00212b; --preview-line: #93a1a1; --preview-accent: #2f8ee0; }
+.appearance-choice[data-palette="solarized-light"] .appearance-preview { --preview-bg: #fdf6e3; --preview-rail: #eee8d5; --preview-accent: #2172c0; }
+.appearance-choice[data-palette="nord"] .appearance-preview { --preview-bg: #2e3440; --preview-rail: #272c36; --preview-line: #e5e9f0; --preview-accent: #81a1c1; }
+.appearance-choice[data-palette="tokyo-night"] .appearance-preview { --preview-bg: #1a1b26; --preview-rail: #16161e; --preview-line: #c0caf5; --preview-accent: #7aa2f7; }
+.appearance-choice[data-palette="catppuccin-mocha"] .appearance-preview { --preview-bg: #1e1e2e; --preview-rail: #181825; --preview-line: #cdd6f4; --preview-accent: #cba6f7; }
+.appearance-choice[data-palette="catppuccin-latte"] .appearance-preview { --preview-bg: #eff1f5; --preview-rail: #e6e9ef; --preview-accent: #8839ef; }
+.appearance-choice[data-palette="gruvbox-dark"] .appearance-preview { --preview-bg: #282828; --preview-rail: #1d2021; --preview-line: #ebdbb2; --preview-accent: #fe8019; }
+.appearance-choice[data-palette="gruvbox-light"] .appearance-preview { --preview-bg: #fbf1c7; --preview-rail: #f2e5bc; --preview-accent: #af3a03; }
+.appearance-choice[data-palette="one-dark"] .appearance-preview { --preview-bg: #282c34; --preview-rail: #21252b; --preview-line: #abb2bf; --preview-accent: #61afef; }
 .appearance-choice[data-palette="solid"] .appearance-preview { --preview-bg: var(--bg); --preview-rail: var(--sidebar); --preview-line: var(--text); --preview-accent: var(--accent); }
 .appearance-choice[data-palette="translucent"] .appearance-preview {
   --preview-rail: color-mix(in srgb, var(--sidebar) 82%, transparent);

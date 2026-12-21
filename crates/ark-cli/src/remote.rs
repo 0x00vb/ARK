@@ -19,6 +19,18 @@ use crate::chat::{Control, Ended, Question, Turn, Update, RETRY};
 /// What to do after the connection drops mid-turn.
 const LOST: &str = "The turn goes on there. Connect again to follow it.";
 
+/// An `https://` or `http://` address, or `unix:/path` for a runtime served on a socket
+/// (ADR 0052).
+pub(crate) fn check_address(url: &str) -> anyhow::Result<()> {
+    let socket = url
+        .strip_prefix("unix:")
+        .is_some_and(|path| !path.is_empty());
+    if !(socket || url.starts_with("https://") || url.starts_with("http://")) {
+        anyhow::bail!("`{url}` is not an address (https://… or unix:/path)");
+    }
+    Ok(())
+}
+
 pub(crate) struct Remote {
     client: Client,
     detail: bool,
@@ -32,9 +44,7 @@ pub(crate) struct Remote {
 impl Remote {
     /// Check the address and the token, and read what the shell needs up front.
     pub(crate) async fn connect(url: &str, token: &str, detail: bool) -> anyhow::Result<Remote> {
-        if !(url.starts_with("https://") || url.starts_with("http://")) {
-            anyhow::bail!("`{url}` is not an address (https://…)");
-        }
+        check_address(url)?;
         let client = Client::new(url, token);
         let hello = client.hello().await?;
         Ok(Remote {

@@ -34,6 +34,7 @@ mod approval;
 mod chat;
 mod driver;
 mod headless;
+mod job;
 mod markdown;
 mod remote;
 mod render;
@@ -52,6 +53,7 @@ use ark_sdk::prelude::*;
 use chat::{Chat, Local};
 
 pub use app::{EventHook, Welcome};
+pub use job::{run_job, JobCommand, Verb};
 pub use markdown::MdStream;
 pub use render::render;
 pub use term::Out;
@@ -104,7 +106,7 @@ pub struct ArkArgs {
     /// Use this model: `<model>` or `<provider>:<model>` (e.g. anthropic:claude-sonnet-5-5)
     #[arg(long, value_name = "MODEL")]
     pub model: Option<String>,
-    /// Use the ARK runtime served at this address (https://…) instead of this machine's
+    /// Use the ARK runtime served at this address (https://… or unix:/path) instead of this machine's
     #[arg(long, value_name = "URL", conflicts_with_all = ["resume", "session", "project", "model"])]
     pub connect: Option<String>,
     /// With --connect: the access token (default: the ARK_TOKEN environment variable)
@@ -195,19 +197,28 @@ impl ArkCli {
 
     /// Parse the generic flags from the command line and run.
     pub async fn run(self) -> std::process::ExitCode {
-        use clap::{Args, FromArgMatches};
+        use clap::{Args, FromArgMatches, Subcommand};
         let name = self.app.name().to_string();
-        let cmd = ArkArgs::augment_args(
+        let cmd = Verb::augment_subcommands(ArkArgs::augment_args(
             clap::Command::new(clap::builder::Str::from(
                 bin_name(&self.bin).leak() as &'static str
             ))
             .about(format!("{name} · an ARK agent")),
-        );
+        ));
         let matches = cmd.get_matches();
-        match ArkArgs::from_arg_matches(&matches) {
-            Ok(args) => self.run_with(args).await,
+        let args = match ArkArgs::from_arg_matches(&matches) {
+            Ok(args) => args,
             Err(e) => e.exit(),
+        };
+        if matches.subcommand_name().is_some() {
+            return match Verb::from_arg_matches(&matches) {
+                Ok(Verb::Job { command }) => {
+                    run_job(&command, args.connect.as_deref(), args.token.as_deref()).await
+                }
+                Err(e) => e.exit(),
+            };
         }
+        self.run_with(args).await
     }
 
     /// Run with flags parsed by the caller (when the app has its own subcommands).

@@ -132,7 +132,7 @@ export function registerAppearance(ark) {
         clear(modeGroup).append(...modes.map(([id, label]) =>
           option(id, label, "ark-theme-mode", now === id, () => { pendingFocus = { name: "ark-theme-mode", value: id }; window.arkTheme?.setMode(id); })));
         const currentPalette = window.arkTheme?.palette?.() || document.documentElement.dataset.theme;
-        const palettes = window.arkTheme?.palettes?.() || ["light", "github", "xcode"];
+        const palettes = window.arkTheme?.palettes?.() || ["light", "grok-light", "github", "xcode", "solarized-light", "catppuccin-latte", "gruvbox-light"];
         clear(paletteGroup).append(...palettes.map((id) =>
           option(id, names[id], "ark-theme-palette", currentPalette === id, () => { pendingFocus = { name: "ark-theme-palette", value: id }; window.arkTheme?.setPalette(id); })));
         const material = window.arkMaterial?.choice() || "solid";

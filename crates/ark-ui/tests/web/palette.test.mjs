@@ -25,17 +25,23 @@ function hsl(r, g, b) {
 }
 
 test('no palette uses a cyan colour', async () => {
-  const css = await readFile(resolve(import.meta.dirname, '../../web/app.css'), 'utf8');
+  const css = (await readFile(resolve(import.meta.dirname, '../../web/app.css'), 'utf8')).replace(/\/\*[\s\S]*?\*\//g, '');
+  // Solarized's published base colours are teal: only its base surfaces, its neutral greys and their preview swatches are exempt.
+  // Accents, status colours and syntax tokens stay checked.
+  const SURFACES = ['--bg', '--sidebar', '--pane', '--card', '--sunken', '--code-bg', '--term-bg', '--bubble', '--seg-on', '--grid-head',
+    '--text', '--text-2', '--text-3', '--term-fg', '--tok-com', '--seg-6', '--seg-8', '--hover', '--active', '--hair', '--grid-line'];
+  const exempt = (selector, name) => /solarized-(?:dark|light)/.test(selector) && SURFACES.includes(name);
+  const previewExempt = (selector, name) => /data-palette="solarized-/.test(selector) && ['--preview-bg', '--preview-rail'].includes(name);
   const cyan = [];
-  // Solarized's published base colours are teal: its two blocks and their previews are the one exception.
-  const scanned = css.replace(/:root\[data-theme="solarized-(?:dark|light)"\]\s*\{[^}]*\}/g, '')
-    .replace(/^\.appearance-choice\[data-palette="solarized-[^\n]*$/gm, '');
-  for (const [, name, value] of scanned.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
-    const colours = [...value.matchAll(/#([0-9a-f]{6})\b/gi)].map(([, x]) => [0, 2, 4].map(i => parseInt(x.slice(i, i + 2), 16)));
-    colours.push(...[...value.matchAll(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/g)].map(m => m.slice(1, 4).map(Number)));
-    for (const rgb of colours) {
-      const { h, s } = hsl(...rgb);
-      if (h >= 160 && h <= 205 && s > 0.12) cyan.push(`${name}: ${value.trim()}`);
+  for (const [, selector, body] of css.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+    for (const [, name, value] of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
+      if (exempt(selector, name) || previewExempt(selector, name)) continue;
+      const colours = [...value.matchAll(/#([0-9a-f]{6})\b/gi)].map(([, x]) => [0, 2, 4].map(i => parseInt(x.slice(i, i + 2), 16)));
+      colours.push(...[...value.matchAll(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/g)].map(m => m.slice(1, 4).map(Number)));
+      for (const rgb of colours) {
+        const { h, s } = hsl(...rgb);
+        if (h >= 160 && h <= 205 && s > 0.12) cyan.push(`${selector.trim().slice(-60)} ${name}: ${value.trim()}`);
+      }
     }
   }
   assert.deepEqual(cyan, []);
@@ -82,17 +88,17 @@ test('every palette sets the variables the classic palettes set', async () => {
   }
 });
 
-test('body text and secondary text read on every palette', async () => {
+test('text, secondary text, status colours and button labels read on every palette', async () => {
   const { webkit } = await import('playwright-core');
   const css = await readFile(resolve(WEB, 'app.css'), 'utf8');
   const browser = await webkit.launch();
   try {
     const page = await browser.newPage();
-    const seen = {};
+    const seen = {}, failures = [];
     for (const theme of [...LIGHT, ...DARK]) {
       if (!['light', 'dark'].includes(theme)) assert.ok(block(css, theme), `${theme} has a block`);
       await page.setContent(`<html data-theme="${theme}"><style>${css}</style><body></body></html>`);
-      const [bg, text, text2, accent, fg] = await page.evaluate(() => {
+      const [bg, text, text2, accent, fg, sidebar, err, warn] = await page.evaluate(() => {
         const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
         const read = (name) => {
           const probe = document.body.appendChild(document.createElement('i'));
@@ -102,14 +108,28 @@ test('body text and secondary text read on every palette', async () => {
           ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1);
           return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3);
         };
-        return ['--bg', '--text', '--text-2', '--accent', '--accent-fg'].map(read);
+        return ['--bg', '--text', '--text-2', '--accent', '--accent-fg', '--sidebar', '--err', '--warn'].map(read);
       });
-      seen[theme] = { text: +ratio(text, bg).toFixed(2), text2: +ratio(text2, bg).toFixed(2), button: +ratio(fg, accent).toFixed(2) };
-      assert.ok(seen[theme].text >= 4.5, `${theme} --text on --bg: ${JSON.stringify(seen[theme])}`);
-      assert.ok(seen[theme].text2 >= 3, `${theme} --text-2 on --bg: ${JSON.stringify(seen[theme])}`);
+      seen[theme] = { text: +ratio(text, bg).toFixed(2), text2: +ratio(text2, bg).toFixed(2), button: +ratio(fg, accent).toFixed(2), text2Sidebar: +ratio(text2, sidebar).toFixed(2), err: +ratio(err, bg).toFixed(2), warn: +ratio(warn, bg).toFixed(2) };
+      const r = seen[theme];
+      for (const [label, value, floor] of [['--text on --bg', r.text, 4.5], ['--text-2 on --bg', r.text2, 3], ['--text-2 on --sidebar', r.text2Sidebar, 3],
+        ['--err on --bg', r.err, 3], ['--warn on --bg', r.warn, 3], ['--accent-fg on --accent', r.button, 4.5]]) {
+        // The classic Dark and Light accents are user-set (--app-accent-*), so their label colour is not held to the button floor.
+        if (label === '--accent-fg on --accent' && ['light', 'dark'].includes(theme)) continue;
+        if (value < floor) failures.push(`${theme} ${label}: ${value} < ${floor}`);
+      }
     }
+    assert.deepEqual(failures, []);
     console.log(JSON.stringify(seen));
   } finally { await browser.close(); }
+});
+
+test('every dark palette sets the dark shadows', async () => {
+  const css = await readFile(resolve(WEB, 'app.css'), 'utf8');
+  const rule = css.match(/:root:is\(([^)]*)\)\s*\{[^}]*--shadow-float:[^}]*\}/)?.[1] ?? '';
+  const listed = [...rule.matchAll(/data-theme="([\w-]+)"/g)].map(m => m[1]);
+  const own = DARK.filter(t => t === 'dark' || /--shadow-float/.test(block(css, t) ?? ''));
+  assert.deepEqual(DARK.filter(t => !listed.includes(t) && !own.includes(t)), []);
 });
 
 async function serve() {
@@ -118,7 +138,7 @@ async function serve() {
     const path = req.url.split('?')[0];
     if (path === '/') {
       res.setHeader('content-type', 'text/html');
-      res.end(`<!doctype html><html data-theme-default=""><head><link rel="stylesheet" href="/app.css"><script src="/js/theme.js"></script></head><body><div id="host"></div>
+      res.end(`<!doctype html><html data-theme-default=""><head><link rel="stylesheet" href="/app.css">${req.url.includes('notheme') ? '' : '<script src="/js/theme.js"></script>'}</head><body><div id="host" style="${new URL(req.url, 'http://x').searchParams.has('width') ? `width:${new URL(req.url, 'http://x').searchParams.get('width')}px` : ''}"></div>
 <script type="module">
 import { registerAppearance } from "/js/settings.js";
 let section; registerAppearance({ setting: (s) => { section = s; } });
@@ -196,5 +216,41 @@ test('Settings lists every palette, applies it, keeps it and sorts it into light
     await page.setViewportSize({ width: 360, height: 700 });
     assert.equal(await columns(), 2);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  } finally { await browser.close(); server.close(); }
+});
+
+test('Settings still lists every light palette when the theme script is missing', async () => {
+  const { webkit } = await import('playwright-core');
+  const { server, url } = await serve();
+  const browser = await webkit.launch();
+  try {
+    const page = await browser.newPage({ colorScheme: 'light' });
+    await page.goto(`${url}?notheme`);
+    await page.evaluate(() => { document.querySelector('.settings-options').open = true; });
+    const labels = await page.locator('.appearance-palette-grid .appearance-choice-name').evaluateAll(els => els.map(e => e.textContent));
+    assert.deepEqual(labels, LIGHT.map(id => NAMES[id]));
+  } finally { await browser.close(); server.close(); }
+});
+
+test('no palette name is clipped in the grid at the widths Settings gives it', async () => {
+  const { webkit } = await import('playwright-core');
+  const { server, url } = await serve();
+  const browser = await webkit.launch();
+  try {
+    const page = await browser.newPage({ colorScheme: 'light' });
+    const clipped = [];
+    // Settings is a list beside a body: a 700 px window leaves the grid about 430 px.
+    for (const width of [400, 428, 448, 488, 560, 708, 900]) {
+      for (const mode of ['light', 'dark']) {
+        await page.goto(`${url}?width=${width}`);
+        await page.evaluate((m) => { arkTheme.setMode(m); document.querySelector('.settings-options').open = true; }, mode);
+        const names = await page.locator('.appearance-palette-grid .appearance-choice-name').evaluateAll(els => els.filter(e => e.scrollWidth > e.clientWidth).map(e => e.textContent));
+        clipped.push(...names.map(n => `${width} ${mode} ${n}`));
+      }
+    }
+    assert.deepEqual(clipped, []);
+    await page.goto(`${url}?width=900`);
+    const columns = await page.locator('.appearance-palette-grid').evaluate(g => getComputedStyle(g).gridTemplateColumns.split(' ').length);
+    assert.equal(columns, 4);
   } finally { await browser.close(); server.close(); }
 });

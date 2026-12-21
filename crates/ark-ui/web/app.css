@@ -197,35 +197,36 @@
   --seg-5: #c9a24a; --seg-6: #9aa66b; --seg-7: #d08770; --seg-8: #8f8f8f;
   --term-bg: #ffffff; --term-fg: #0a0a0a; --term-cursor: #0a0a0a; --term-selection: rgba(0,0,0,.16);
 }
-/* Solarized: Ethan Schoonover's published values. Its base colours are teal, so the cyan check in
-   tests/web/palette.test.mjs skips these two blocks. */
+/* Solarized: Ethan Schoonover's published values. Its base surfaces and neutral greys are teal, so the
+   cyan check in tests/web/palette.test.mjs skips those tokens. The blue accent, --warn and the button
+   label are adjusted from the published values so labels and warnings read. */
 :root[data-theme="solarized-dark"] {
   color-scheme: dark;
-  --selection: rgba(38,139,210,.55);
+  --selection: rgba(47,142,224,.55);
   --bg: #002b36; --sidebar: #00212b; --pane: #00262f; --card: #073642; --seg-on: #0d4352;
   --sunken: #00212b; --code-bg: #00212b; --bubble: #073642;
   --text: #eee8d5; --text-2: #93a1a1; --text-3: #657b83;
   --hover: rgba(147,161,161,.08); --active: rgba(147,161,161,.14); --hair: rgba(147,161,161,.16);
-  --accent: #268bd2; --accent-fg: #002b36; --ok: #859900; --warn: #b58900; --err: #dc322f;
-  --sheet: #859900; --doc: #268bd2; --grid-head: #073642; --grid-line: rgba(147,161,161,.14);
+  --accent: #2f8ee0; --accent-fg: #101418; --ok: #859900; --warn: #b58900; --err: #dc322f;
+  --sheet: #859900; --doc: #2f8ee0; --grid-head: #073642; --grid-line: rgba(147,161,161,.14);
   --tok-key: #859900; --tok-str: #b58900; --tok-num: #d33682; --tok-lit: #6c71c4; --tok-com: #657b83;
-  --seg-0: #268bd2; --seg-1: #dc322f; --seg-2: #859900; --seg-3: #6c71c4; --seg-4: #cb4b16;
+  --seg-0: #2f8ee0; --seg-1: #dc322f; --seg-2: #859900; --seg-3: #6c71c4; --seg-4: #cb4b16;
   --seg-5: #b58900; --seg-6: #839496; --seg-7: #d33682; --seg-8: #93a1a1;
-  --term-bg: #00262f; --term-fg: #eee8d5; --term-cursor: #268bd2; --term-selection: rgba(38,139,210,.3);
+  --term-bg: #00262f; --term-fg: #eee8d5; --term-cursor: #2f8ee0; --term-selection: rgba(47,142,224,.3);
 }
 :root[data-theme="solarized-light"] {
   color-scheme: light;
-  --selection: rgba(38,139,210,.36);
+  --selection: rgba(33,114,192,.36);
   --bg: #fdf6e3; --sidebar: #eee8d5; --pane: #fbf3df; --card: #fffbee; --seg-on: #fffbee;
   --sunken: #f5eedb; --code-bg: #f5eedb; --bubble: #eee8d5;
   --text: #073642; --text-2: #586e75; --text-3: #839496;
   --hover: rgba(88,110,117,.08); --active: rgba(88,110,117,.14); --hair: rgba(88,110,117,.2);
-  --accent: #268bd2; --accent-fg: #fdf6e3; --ok: #859900; --warn: #b58900; --err: #dc322f;
-  --sheet: #859900; --doc: #268bd2; --grid-head: #eee8d5; --grid-line: rgba(88,110,117,.16);
+  --accent: #2172c0; --accent-fg: #fdf6e3; --ok: #859900; --warn: #a07a00; --err: #dc322f;
+  --sheet: #859900; --doc: #2172c0; --grid-head: #eee8d5; --grid-line: rgba(88,110,117,.16);
   --tok-key: #859900; --tok-str: #b58900; --tok-num: #d33682; --tok-lit: #6c71c4; --tok-com: #7a8c8f;
-  --seg-0: #268bd2; --seg-1: #dc322f; --seg-2: #859900; --seg-3: #6c71c4; --seg-4: #cb4b16;
+  --seg-0: #2172c0; --seg-1: #dc322f; --seg-2: #859900; --seg-3: #6c71c4; --seg-4: #cb4b16;
   --seg-5: #b58900; --seg-6: #93a1a1; --seg-7: #d33682; --seg-8: #586e75;
-  --term-bg: #fbf3df; --term-fg: #073642; --term-cursor: #268bd2; --term-selection: rgba(38,139,210,.22);
+  --term-bg: #fbf3df; --term-fg: #073642; --term-cursor: #2172c0; --term-selection: rgba(33,114,192,.22);
 }
 :root[data-theme="nord"] {
   color-scheme: dark;
@@ -324,7 +325,7 @@
   --seg-5: #e5c07b; --seg-6: #7f8798; --seg-7: #be5046; --seg-8: #d2d7df;
   --term-bg: #262a31; --term-fg: #d2d7df; --term-cursor: #61afef; --term-selection: rgba(97,175,239,.28);
 }
-:root:is([data-theme="grok-dark"], [data-theme="solarized-dark"], [data-theme="nord"], [data-theme="tokyo-night"],
+:root:is([data-theme="monokai"], [data-theme="dracula"], [data-theme="grok-dark"], [data-theme="solarized-dark"], [data-theme="nord"], [data-theme="tokyo-night"],
   [data-theme="catppuccin-mocha"], [data-theme="gruvbox-dark"], [data-theme="one-dark"]) {
   --shadow-float: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 10px 30px rgba(0, 0, 0, 0.35);
   --shadow-menu: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 10px 34px rgba(0, 0, 0, 0.5);
@@ -1681,7 +1682,8 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .appearance-section { display: flex; flex-direction: column; gap: 10px; }
 .appearance-section h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
 .appearance-mode-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.appearance-palette-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+/* At most four columns, and never narrower than the longest palette name: Settings sits beside a list, so the grid is narrower than the window. */
+.appearance-palette-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(136px, calc((100% - 24px) / 4)), 1fr)); gap: 8px; }
 .appearance-material-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 180px)); gap: 10px; }
 .appearance-choice {
   min-width: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px;
@@ -1714,8 +1716,8 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .appearance-choice[data-palette="xcode"] .appearance-preview { --preview-bg: #fbfbfd; --preview-rail: #f2f4f7; --preview-accent: #0068d9; }
 .appearance-choice[data-palette="grok-dark"] .appearance-preview { --preview-bg: #0f0f0f; --preview-rail: #0a0a0a; --preview-line: #fafafa; --preview-accent: #fafafa; }
 .appearance-choice[data-palette="grok-light"] .appearance-preview { --preview-bg: #ffffff; --preview-rail: #f7f7f7; --preview-accent: #0a0a0a; }
-.appearance-choice[data-palette="solarized-dark"] .appearance-preview { --preview-bg: #002b36; --preview-rail: #00212b; --preview-line: #93a1a1; --preview-accent: #268bd2; }
-.appearance-choice[data-palette="solarized-light"] .appearance-preview { --preview-bg: #fdf6e3; --preview-rail: #eee8d5; --preview-accent: #268bd2; }
+.appearance-choice[data-palette="solarized-dark"] .appearance-preview { --preview-bg: #002b36; --preview-rail: #00212b; --preview-line: #93a1a1; --preview-accent: #2f8ee0; }
+.appearance-choice[data-palette="solarized-light"] .appearance-preview { --preview-bg: #fdf6e3; --preview-rail: #eee8d5; --preview-accent: #2172c0; }
 .appearance-choice[data-palette="nord"] .appearance-preview { --preview-bg: #2e3440; --preview-rail: #272c36; --preview-line: #e5e9f0; --preview-accent: #81a1c1; }
 .appearance-choice[data-palette="tokyo-night"] .appearance-preview { --preview-bg: #1a1b26; --preview-rail: #16161e; --preview-line: #c0caf5; --preview-accent: #7aa2f7; }
 .appearance-choice[data-palette="catppuccin-mocha"] .appearance-preview { --preview-bg: #1e1e2e; --preview-rail: #181825; --preview-line: #cdd6f4; --preview-accent: #cba6f7; }

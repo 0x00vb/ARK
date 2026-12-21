@@ -55,9 +55,11 @@ function schedules(el, ark, deps) {
   const list = h("div.sched-list", { role: "list", "aria-label": "Schedules" });
   const add = h("button.btn.primary.small", { type: "button" }, "New");
   el.append(h("div.sched-head", add), list);
-  let rows = [], agents = [], down = new Set(), open = null, loaded = false, alive = true, gen = 0;
+  let rows = [], agents = [], down = new Set(), downPlaces = new Set(), open = null, loaded = false, alive = true, gen = 0;
 
-  const call = (project, kind, input) => deps.folder(project, OPS[kind], input);
+  // New makes a schedule for an agent of this computer: the far computer has no call to make one.
+  const own = () => agents.filter((a) => !a.place);
+  const call = (project, kind, input, place) => deps.folder(project, OPS[kind], input, place);
 
   /// The latest load wins; on the first one, rows appear as each folder answers.
   async function load() {
@@ -65,24 +67,37 @@ function schedules(el, ark, deps) {
     const hidden = new Set(ark.hiddenFolders());
     const all = await deps.loadAgents();
     if (mine !== gen) return;
-    const everyone = all.filter((a) => !a.place && !a.program && !hidden.has(a.project));
+    const everyone = all.filter((a) => !a.program && !hidden.has(a.project));
     agents = everyone.filter(deps.scopeFilter ? deps.scopeFilter() : () => true);
-    const folders = [...new Set(agents.map((a) => a.project))];
-    const next = [], gone = new Set();
+    const folders = [...new Set(agents.filter((a) => !a.place).map((a) => a.project))];
+    // An agent on another computer keeps its schedules there: read through this computer, one ask per folder and computer.
+    const far = [...new Map(agents.filter((a) => a.place && a.session).map((a) => [`${a.project}\n${a.place}`, a])).values()];
+    const next = [], gone = new Set(), goneFar = new Set();
     const slow = setTimeout(() => { if (alive && !loaded && mine === gen) draw("Loading"); }, 300);
     // A top folder holds agents of other projects too (their own folders): theirs stay out.
     const elsewhere = (s) => everyone.some((a) => a.project === s.project && a.name === s.agent) && !agents.some((a) => a.project === s.project && a.name === s.agent);
     const kept = (s) => !undoing.has(s.id) && !pending().some((p) => p.id === s.id) && !elsewhere(s);
-    await Promise.all(folders.map(async (project) => {
-      try {
-        const got = await call(project, "schedules", {});
-        for (const s of got) next.push({ ...s, project, look: agents.find((a) => a.project === project && a.name === s.agent)?.look || "" });
-      } catch { gone.add(project); }
-      if (alive && !loaded && mine === gen && !open && next.length) { clearTimeout(slow); rows = order(next.filter(kept)); draw(); }
-    }));
+    const shown = () => { if (alive && !loaded && mine === gen && !open && next.length) { clearTimeout(slow); rows = order(next.filter(kept)); draw(); } };
+    await Promise.all([
+      ...folders.map(async (project) => {
+        try {
+          const got = await call(project, "schedules", {});
+          for (const s of got) next.push({ ...s, project, look: agents.find((a) => a.project === project && a.name === s.agent)?.look || "" });
+        } catch { gone.add(project); }
+        shown();
+      }),
+      ...far.map(async (a) => {
+        if (a.online === false) { goneFar.add(a.place); return; }
+        try {
+          const got = await call(a.project, "schedules", {}, a.place);
+          for (const s of got) next.push({ ...s, project: a.project, place: a.place, look: agents.find((x) => x.project === a.project && x.name === s.agent)?.look || "" });
+        } catch { goneFar.add(a.place); }
+        shown();
+      }),
+    ]);
     clearTimeout(slow);
     if (!alive || mine !== gen) return;
-    rows = order(next.filter(kept)); down = gone; loaded = true;
+    rows = order(next.filter(kept)); down = gone; downPlaces = goneFar; loaded = true;
     draw();
   }
 
@@ -94,18 +109,18 @@ function schedules(el, ark, deps) {
     clear(list);
     if (open?.isNew) list.append(form(open));
     if (note) { list.append(h("p.sched-none", { role: "status" }, note)); return; }
-    if (!rows.length && !open?.isNew && !down.size) list.append(h("p.sched-none", "No schedules"));
+    if (!rows.length && !open?.isNew && !down.size && !downPlaces.size) list.append(h("p.sched-none", "No schedules"));
     for (const r of rows) list.append(open?.row && sameRow(open.row, { ...r, runtime: deps.runtime() }) ? form(open) : row(r));
     // A folder that did not answer is said, never shown as having no schedules.
-    if (down.size) {
-      const names = [...down].map((p) => agents.find((a) => a.project === p)?.project_name || "A project");
+    if (down.size || downPlaces.size) {
+      const names = [...[...down].map((p) => agents.find((a) => a.project === p)?.project_name || "A project"), ...downPlaces];
       const retry = h("button.btn.ghost.small", { type: "button", onclick: () => void refresh() }, "Try again");
       list.append(h("p.sched-none.sched-down", { role: "status" }, `${names.join(", ")} did not answer.`, retry));
     }
   }
 
   function row(r) {
-    const away = down.has(r.project);
+    const away = down.has(r.project) && !r.place;
     const known = agents.some((a) => a.project === r.project && a.name === r.agent);
     const state = !known ? "its agent was deleted" : away ? "Not answering" : r.paused ? "paused" : r.status;
     const tone = r.state === "failed" ? "err" : r.state === "asking" ? "warn" : "";
@@ -114,7 +129,7 @@ function schedules(el, ark, deps) {
       h("span.sched-main",
         h("span.sched-what", r.objective),
         h(`span.sched-when${tone ? `.${tone}` : ""}`, [r.says, state, known && !away && r.state !== "failed" ? r.last_run?.says : ""].filter(Boolean).join(" · "))));
-    b.onclick = () => { if (!away) { open = { row: { ...r, runtime: deps.runtime() }, words: r.objective, time: formWhen(r.when), known }; draw(); focusWords(); } };
+    b.onclick = () => { if (!away) { open = { row: { ...r, runtime: deps.runtime() }, words: r.objective, time: r.place ? null : formWhen(r.when), known }; draw(); if (!r.place) focusWords(); } };
     b.onkeydown = (e) => {
       if ((e.key === "Delete" || e.key === "Backspace") && !away) { e.preventDefault(); void remove(r); }
     };
@@ -129,16 +144,19 @@ function schedules(el, ark, deps) {
     const why = h("p.sched-why", { role: "status" }, f.why || "");
     const words = h("textarea.sched-words", { rows: 2, placeholder: "What should it do?", "aria-label": "What it does" });
     words.value = f.words || "";
+    // A schedule of an agent on another computer is not changed from here: it pauses, runs and deletes.
+    const far = !!r?.place;
+    words.readOnly = far;
     words.oninput = () => { f.words = words.value; save.disabled = !ready(); };
     const head = [];
     if (f.isNew) {
-      if (!agents.length) return h("div.sched-form", h("p.sched-none", "Make an agent first."));
+      if (!own().length) return h("div.sched-form", h("p.sched-none", "Make an agent first."));
       const pick = h("div.sched-agents", { role: "radiogroup", "aria-label": "Agent" });
-      for (const a of agents) {
+      for (const a of own()) {
         const on = f.agent && f.agent.name === a.name && f.agent.project === a.project;
         const label = a.title || a.name;
         // Two agents of one name: each says its folder.
-        const twin = agents.some((b) => b !== a && (b.title || b.name) === label);
+        const twin = own().some((b) => b !== a && (b.title || b.name) === label);
         const choice = h("button.sched-agent", { type: "button", role: "radio", "aria-checked": String(!!on), title: twin ? `${label}, ${a.project_name || ""}` : label },
           agentFace(a.name, 28, a.look), h("span", label), twin && a.project_name ? h("span.sched-folder", a.project_name) : null);
         choice.onclick = () => { f.agent = a; draw(); };
@@ -166,14 +184,15 @@ function schedules(el, ark, deps) {
       actions.push(pause, run);
       if (r.chat && f.known) {
         const chat = h("button.btn.ghost.small", { type: "button" }, "Open chat");
-        chat.onclick = () => void ark.openAgentChat(r.agent, { project: r.project, conversation: r.chat });
+        const session = r.place ? agents.find((a) => a.project === r.project && a.name === r.agent)?.session : null;
+        chat.onclick = () => void ark.openAgentChat(r.agent, { project: r.project, conversation: r.chat, ...(session ? { session } : {}) });
         actions.push(chat);
       }
       actions.push(del);
     }
-    const cancel = h("button.btn.ghost.small", { type: "button" }, "Cancel");
+    const cancel = h("button.btn.ghost.small", { type: "button" }, far ? "Close" : "Cancel");
     cancel.onclick = close;
-    box.append(...head, words, time(f), limit(f), why, h("div.sched-actions", h("div.sched-left", ...actions), h("div.sched-right", cancel, save)));
+    box.append(...head, words, time(f), far ? null : limit(f), why, h("div.sched-actions", h("div.sched-left", ...actions), h("div.sched-right", cancel, far ? null : save)));
     return box;
   }
 
@@ -188,6 +207,7 @@ function schedules(el, ark, deps) {
   }
 
   function time(f) {
+    if (f.row?.place) return h("div.sched-time", h("span.sched-says", f.row.says));
     if (!f.time) {
       const change = h("button.link", { type: "button" }, "Change time");
       change.onclick = () => { f.time = { kind: "daily", at: "09:00", days: [] }; draw(); };
@@ -276,7 +296,7 @@ function schedules(el, ark, deps) {
 
   const FAILED = { schedule_pause: "It could not be paused.", schedule_resume: "It could not be resumed.", schedule_run: "It could not be started." };
   async function act(r, kind) {
-    try { await call(r.project, kind, { schedule: r.id }); }
+    try { await call(r.project, kind, { schedule: r.id }, r.place); }
     catch { ark.toast(`${FAILED[kind]} Try again.`); return; }
     open = null;
     await refresh();
@@ -284,9 +304,9 @@ function schedules(el, ark, deps) {
   }
 
   async function remove(r) {
-    const entry = { runtime: deps.runtime(), project: r.project, id: r.id };
+    const entry = { runtime: deps.runtime(), project: r.project, id: r.id, ...(r.place ? { place: r.place } : {}) };
     const index = rows.findIndex((x) => x.id === r.id);
-    try { if (!r.paused) await call(r.project, "schedule_pause", { schedule: r.id }); }
+    try { if (!r.paused) await call(r.project, "schedule_pause", { schedule: r.id }, r.place); }
     catch { ark.toast("It could not be deleted. Try again."); return; }
     savePending([...pending().filter((p) => !sameRow(p, entry)), entry]);
     undoing.add(r.id);
@@ -298,7 +318,7 @@ function schedules(el, ark, deps) {
       undone = true;
       undoing.delete(r.id);
       savePending(pending().filter((p) => !sameRow(p, entry)));
-      if (!r.paused) { try { await call(r.project, "schedule_resume", { schedule: r.id }); } catch { ark.toast("It is back, but paused. Open it to resume."); } }
+      if (!r.paused) { try { await call(r.project, "schedule_resume", { schedule: r.id }, r.place); } catch { ark.toast("It is back, but paused. Open it to resume."); } }
       await load();
       focusRow(r.id);
     };
@@ -309,7 +329,7 @@ function schedules(el, ark, deps) {
       undone = true;
       undoing.delete(r.id);
       if (lastUndo === undo) lastUndo = null;
-      try { await call(r.project, "unschedule", { schedule: r.id }); savePending(pending().filter((p) => !sameRow(p, entry))); }
+      try { await call(r.project, "unschedule", { schedule: r.id }, r.place); savePending(pending().filter((p) => !sameRow(p, entry))); }
       catch { /* kept in the pending list: sent again at the next load */ }
     }, UNDO_MS);
   }
@@ -322,7 +342,7 @@ function schedules(el, ark, deps) {
   const onHide = () => {
     for (const p of pending()) {
       if (p.runtime !== deps.runtime()) continue;
-      void call(p.project, "unschedule", { schedule: p.id }).catch(() => {});
+      void call(p.project, "unschedule", { schedule: p.id }, p.place).catch(() => {});
     }
   };
   document.addEventListener("keydown", onKey);
@@ -339,7 +359,7 @@ function schedules(el, ark, deps) {
     e.preventDefault();
     items[Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]?.focus();
   };
-  add.onclick = () => { open = { isNew: true, words: "", time: { kind: "daily", at: "09:00", days: [] }, agent: agents.length === 1 ? agents[0] : null }; draw(); focusWords(); };
+  add.onclick = () => { open = { isNew: true, words: "", time: { kind: "daily", at: "09:00", days: [] }, agent: own().length === 1 ? own()[0] : null }; draw(); focusWords(); };
 
   const refresh = () => flushPending(ark, deps).then(load).catch(() => { if (alive) draw("Schedules could not be read. Try again."); });
   void refresh();
@@ -366,7 +386,7 @@ async function flushPending(ark, deps) {
   for (const p of pending()) {
     if (p.runtime !== deps.runtime() || undoing.has(p.id)) continue;
     try {
-      await deps.folder(p.project, "delete", { schedule: p.id });
+      await deps.folder(p.project, "delete", { schedule: p.id }, p.place);
       savePending(pending().filter((q) => !sameRow(q, p)));
     } catch (error) {
       // Gone already, or its folder is: nothing is left to delete.

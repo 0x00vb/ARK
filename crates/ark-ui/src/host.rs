@@ -3134,6 +3134,9 @@ impl Host {
         };
         let here_agent = agent.is_some();
         let project = agent.filter(|p| p.workspace.is_some()).unwrap_or(project);
+        // An agent of another computer: that computer opens the shell in the agent's own
+        // folder. One that does not know the field opens the project's.
+        let far_agent = if place.is_empty() { "" } else { name };
         // A project that mirrors a joined computer's has its folder there: the shell opens on
         // that computer through its anchor chat, never a copy here and never a shell on this
         // runtime.
@@ -3168,6 +3171,7 @@ impl Host {
             input: json!({
                 "cols": params["cols"],
                 "rows": params["rows"],
+                "agent": far_agent,
             }),
         };
 
@@ -3301,7 +3305,7 @@ impl Host {
                 ResourceKind::Terminal,
                 "",
                 ResourceOperationKind::TerminalOpen,
-                json!({ "cols": params["cols"], "rows": params["rows"] }),
+                json!({ "cols": params["cols"], "rows": params["rows"], "agent": params["agent"] }),
             )
             .await?;
         let terminal = value["ref"]["id"]
@@ -3528,6 +3532,11 @@ impl Host {
             }
             O::TerminalOpen => {
                 let size = |k: &str, d: u64| n(k).unwrap_or(d).clamp(2, 1000) as u16;
+                // An agent with a folder of its own opens its shell there, as on this computer.
+                let workspace = match self.local_agent_project(&project, &s("agent"))? {
+                    Some(own) if own.workspace.is_some() => self.engine.workspace_dir(&own.id)?,
+                    _ => workspace,
+                };
                 let opened = self.terminals.open(
                     &self.feed,
                     project.id.as_str(),
@@ -5777,9 +5786,13 @@ impl Host {
                     ark_interact::ark_orchestrate::agent_contacts(&self.engine.store, &project)?,
                 )?)
             }
-            // An agent's chats in a top folder of this computer, for a window that shows a chat
-            // of another computer (Search, the Chats menu): the resource call goes by that chat.
-            "agent_chats" => self.project_agent_conversations(&s("project"), &s("agent")),
+            // An agent's chats (Search, the Chats menu), whichever chat the window shows: a
+            // resource call goes by the shown chat's computer, this one is answered here.
+            // An agent that lives on another computer lists its chats from there.
+            "agent_chats" => match self.placed_chats(&s("project"), &s("agent")).await? {
+                Some(rows) => Ok(rows),
+                None => self.project_agent_conversations(&s("project"), &s("agent")),
+            },
             // What agents said to each other (ADR 0119), read from the store like the contacts:
             // a chat's lines, and the messages between two agents.
             "exchange_lines" | "exchange_talk" => {
@@ -5818,6 +5831,9 @@ impl Host {
                 let project = s("project");
                 let agent = s("agent");
                 if method == "agent_end" && self.placed_end(&project, &agent).await? {
+                    return Ok(Some(json!({})));
+                }
+                if method == "agent_restore" && self.placed_restore(&project, &agent).await? {
                     return Ok(Some(json!({})));
                 }
                 let top = self
@@ -5897,6 +5913,15 @@ impl Host {
             // view, whichever chat is shown (ADR 0151). The hub and members never reach it.
             "folder_schedule" => {
                 let project = s("project");
+                // An agent that runs on another computer: its schedules are read and changed
+                // there, through the chat held on it.
+                if !s("place").is_empty() {
+                    let input = params.get("input").cloned().unwrap_or_else(|| json!({}));
+                    return Ok(Some(
+                        self.placed_schedule(&project, &s("place"), &s("op"), &input)
+                            .await?,
+                    ));
+                }
                 let top = self
                     .engine
                     .store

@@ -94,10 +94,10 @@ const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").match
 
 /// An agent's chats at work or waiting, as entries of the list: only when there are two or
 /// more, as with one the agent itself opens it (`openEntry` opens the waiting or working chat
-/// first). An agent placed elsewhere lists none (its computer answers for it).
+/// first). An agent placed elsewhere lists the ones its computer said.
 function liveOf(entry, underTile) {
   const live = Array.isArray(entry.live) ? entry.live : [];
-  if (entry.ark || entry.group || entry.place || live.length < 2) return [];
+  if (entry.ark || entry.group || live.length < 2) return [];
   return live.map((chat) => ({ key: `live:${entry.key}:${chat.id}`, agent: entry, chat, label: chat.title || "Chat", underTile }));
 }
 

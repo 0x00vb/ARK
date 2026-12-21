@@ -102,8 +102,8 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
           mine.push({ id: `s-${++control.made}`, agent: input.agent, objective: input.objective, says: "every day at 09:00", when: input.when, next_ms: now + HOUR, next: "Mon 09:00", paused: false, state: "scheduled", status: "next Mon 09:00", chat: `default-${input.agent}` });
           throw Error("Load failed");
         }
-        if (found) { if (input.objective) found.objective = input.objective; if (input.when) found.when = input.when; return structuredClone(found); }
-        const made = { id: `s-${++control.made}`, agent: input.agent, objective: input.objective, says: "every weekday at 09:00", when: input.when, next_ms: now + HOUR, next: "Mon 09:00", paused: false, state: "scheduled", status: "next Mon 09:00", chat: `default-${input.agent}` };
+        if (found) { if (input.objective) found.objective = input.objective; if (input.when) found.when = input.when; if (input.budget) found.max_minutes = input.budget.max_minutes; return structuredClone(found); }
+        const made = { id: `s-${++control.made}`, agent: input.agent, objective: input.objective, says: "every weekday at 09:00", when: input.when, max_minutes: input.budget?.max_minutes ?? null, next_ms: now + HOUR, next: "Mon 09:00", paused: false, state: "scheduled", status: "next Mon 09:00", chat: `default-${input.agent}` };
         mine.push(made);
         return structuredClone(made);
       }
@@ -1211,6 +1211,63 @@ test("a row opens in place: change the words, pause, run now; Esc closes and kee
   assert.equal(await page.locator(".sched-form").count(), 0);
   assert.equal(await page.evaluate(() => document.activeElement?.textContent?.includes("Draft the newsletter")), true);
 }, { scheds: twoFolders() }));
+
+test("Schedules: one time-limit row, at the ceiling by default, sent only when changed, kept when the schedule is opened again", () => fixture(async (page, { control }) => {
+  await openSchedules(page);
+  await page.locator(".sched-row", { hasText: "Sum up the week" }).click();
+  const limit = page.locator(".sched-form select[aria-label='Time limit']");
+  assert.equal(await limit.count(), 1, "one row");
+  assert.equal(await limit.inputValue(), "90", "the ceiling by default");
+  assert.deepEqual(await limit.locator("option").allTextContents(), ["Up to 15 minutes", "Up to 30 minutes", "Up to 1 hour", "Up to 90 minutes"]);
+  await page.waitForFunction(() => document.activeElement?.matches(".sched-form textarea"), null, { timeout: 1000 });
+  await page.keyboard.press("Escape");
+  // Words alone leave the limit out of the call.
+  await page.locator(".sched-row", { hasText: "Sum up the week" }).click();
+  await page.locator(".sched-form textarea").fill("Sum up the month");
+  await page.keyboard.press("Meta+Enter");
+  await page.locator(".sched-form").waitFor({ state: "detached" });
+  assert.deepEqual(control.scheduleCalls.find((c) => c.kind === "schedule_set").input, { schedule: "s-1", objective: "Sum up the month" });
+  await page.locator(".sched-row", { hasText: "Sum up the month" }).click();
+  await page.waitForFunction(() => document.activeElement?.matches(".sched-form textarea"), null, { timeout: 1000 });
+  await page.locator(".sched-form select[aria-label='Time limit']").selectOption("30");
+  await shot(page, "schedules-limit-light");
+  await page.locator(".sched-form").getByRole("button", { name: "Save" }).click();
+  await page.locator(".sched-form").waitFor({ state: "detached" });
+  assert.deepEqual(control.scheduleCalls.filter((c) => c.kind === "schedule_set").at(-1).input, { schedule: "s-1", objective: "Sum up the month", budget: { max_minutes: 30 } });
+  await page.locator(".sched-row", { hasText: "Sum up the month" }).click();
+  assert.equal(await page.locator(".sched-form select[aria-label='Time limit']").inputValue(), "30", "the kept limit");
+}, { scheds: twoFolders() }));
+
+test("Schedules: a limit the list does not offer is still shown, and a new schedule sends its limit only when one is picked", () => fixture(async (page, { control }) => {
+  await openSchedules(page);
+  await page.locator(".sched-row", { hasText: "Check the site" }).click();
+  const limit = page.locator(".sched-form select[aria-label='Time limit']");
+  assert.equal(await limit.inputValue(), "45");
+  assert.ok((await limit.locator("option").allTextContents()).includes("Up to 45 minutes"));
+  await page.keyboard.press("Escape");
+  await page.locator(".sched-head").getByRole("button", { name: "New" }).click();
+  await page.locator(".sched-agent", { hasText: "Writer" }).click();
+  await page.locator(".sched-form textarea").fill("Post the weekly update");
+  assert.equal(await page.locator(".sched-form select[aria-label='Time limit']").inputValue(), "90");
+  await page.locator(".sched-form select[aria-label='Time limit']").selectOption("15");
+  await page.keyboard.press("Meta+Enter");
+  await page.locator(".sched-row", { hasText: "Post the weekly update" }).waitFor();
+  const made = control.scheduleCalls.filter((c) => c.kind === "schedule_set" && !c.input.schedule);
+  assert.deepEqual(made.at(-1).input.budget, { max_minutes: 15 });
+}, { scheds: (() => { const rows = twoFolders(); rows.b[0].max_minutes = 45; return rows; })() }));
+
+test("Schedules: the run line says in words how the last run ended, only when it did not complete", () => fixture(async (page) => {
+  await openSchedules(page);
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 3);
+  const line = (what) => page.locator(".sched-row", { hasText: what }).locator(".sched-when").textContent();
+  assert.match(await line("Sum up the week"), /next Fri 09:00 · Stopped at its limit$/);
+  assert.match(await line("Check the site"), /next 14:30 · Missing report\.md$/);
+  assert.doesNotMatch(await line("Weekly invoices"), /Stopped|Missing/, "a run that completed adds nothing");
+  await shot(page, "schedules-run-line-light");
+}, { scheds: {
+  a: [sched("s-1", "Mia", "Sum up the week", { next_ms: now + 5 * HOUR, status: "next Fri 09:00", last_run: { end: "budget", says: "Stopped at its limit", tokens: 10, used_model: "m", missing: [] } }), sched("s-2", "Mia", "Weekly invoices", { last_run: { end: "completed", says: null, tokens: 10, used_model: "m", missing: [] } })],
+  b: [sched("s-3", "Writer", "Check the site is up", { says: "every 30 minutes", when: { every_minutes: 30 }, next_ms: now + HOUR / 2, status: "next 14:30", last_run: { end: "incomplete", says: "Missing report.md", tokens: 10, used_model: "m", missing: ["report.md"] } })],
+} }));
 
 test("New: pick an agent, say what, Every on weekdays; Save once even when pressed twice; a refusal stays under Save", () => fixture(async (page, { control }) => {
   await openSchedules(page);

@@ -32,6 +32,19 @@
 - `-p --json` and `--events` results carry `written` and `used_model`; a local one carries
   `ran_out`. Exit codes of `-p` do not change.
 
+- A schedule takes limits and files (ADR 0154, 0151, 0159). `ScheduleSet` and `ScheduleChange`
+  gain `budget {max_minutes, max_tokens}` (`ScheduleBudget`, cut to the unattended ceilings; a
+  field left out keeps the schedule's, `0` clears it) and `expect` (checked like a job's; an
+  empty list clears it). They are kept on the schedule's task, so every run has them. The
+  window's Schedules editor has one row for the time limit; tokens and `expect` are for the
+  `folder_schedule` call and `/schedules set {json}` only. Hubs and joined computers are
+  refused them.
+- `ScheduleView.last_run` and `RunView` carry how the run ended (`end`, `says`, `tokens`,
+  `used_model`, `missing`), and the list says in words when it did not complete: "Stopped at
+  its limit", "Missing report.md" (`ark_interact::orchestration::end_says`). `ScheduleView`
+  also carries `max_minutes`, `max_tokens` and `expect`.
+- `/schedules set {json}` makes or changes a schedule with the fields of the window's `set`.
+
 ### Changed
 
 - A schedule's continuation that does not start counts as a failure of the run it was to carry
@@ -51,7 +64,10 @@
 - `TaskSpec` and `TaskRecord` gain public fields (`expect`; `expect`, `missing`, `used_model`,
   `written`). Code that builds either with a struct literal adds them, or builds from
   `TaskSpec::new` and `..Default::default()`. `ark_interact::orchestration::Control::Submit`
-  holds its `task` in a `Box`: write `Box::new(spec)`.
+  holds its `task` in a `Box`: write `Box::new(spec)`. `ScheduleChange` gains `budget` and
+  `expect`, `ScheduleSet` gains `budget` and `expect`, `ScheduleView` gains `last_run`,
+  `max_minutes`, `max_tokens` and `expect`, `RunView` gains the fields of `RunEnd`: build
+  them with `..Default::default()` where they have it.
 
 ## [0.69.0] - 2026-12-21
 

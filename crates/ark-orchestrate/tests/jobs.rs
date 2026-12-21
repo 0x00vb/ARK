@@ -653,3 +653,124 @@ fn the_written_list_has_no_repeats_and_stops_at_its_limit() {
     assert_eq!(written[0], "f0.md");
     assert_eq!(written.iter().filter(|f| *f == "f0.md").count(), 1);
 }
+
+fn minutes_and_tokens(minutes: Option<u64>, tokens: Option<u64>) -> ScheduleChange {
+    ScheduleChange {
+        budget: Some(ScheduleBudget {
+            max_minutes: minutes,
+            max_tokens: tokens,
+        }),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn a_schedules_limits_and_files_are_cut_checked_and_carried_into_each_run() {
+    let app = App::new();
+    let o = app
+        .agent(Script::new("script", vec![answer("hi"), answer("hi")]))
+        .await;
+    let s = o
+        .schedule("w", TaskSpec::new("write out.md"), When::every_minutes(60))
+        .unwrap();
+    let kept = o
+        .change_schedule(
+            &s.id,
+            ScheduleChange {
+                expect: Some(vec!["out.md".into()]),
+                ..minutes_and_tokens(Some(999), Some(99_000_000_000))
+            },
+        )
+        .unwrap();
+    let budget = kept.task.budget.clone().unwrap();
+    assert_eq!(budget.timeout_secs, Some(90 * 60), "cut to the ceiling");
+    assert_eq!(budget.max_tokens, Some(4_000_000));
+    assert_eq!(kept.task.expect, ["out.md"]);
+
+    let kept = o
+        .change_schedule(&s.id, minutes_and_tokens(Some(30), None))
+        .unwrap();
+    let budget = kept.task.budget.clone().unwrap();
+    assert_eq!(budget.timeout_secs, Some(30 * 60));
+    assert_eq!(
+        budget.max_tokens,
+        Some(4_000_000),
+        "a field left out is kept"
+    );
+
+    let id = o.run_schedule_now(&s.id).await.unwrap();
+    let run = o.wait(&id).await.unwrap();
+    assert_eq!(run.budget.timeout_secs, Some(30 * 60), "the run has it");
+    assert_eq!(run.expect, ["out.md"]);
+    assert_eq!(
+        run.end(),
+        Some(End::Incomplete),
+        "and its files are checked"
+    );
+
+    let before = o.schedule_record(&s.id).unwrap().version;
+    for bad in [vec!["../x"], vec!["out/"], vec!["/etc/x"]] {
+        let e = o
+            .change_schedule(
+                &s.id,
+                ScheduleChange {
+                    expect: Some(bad.iter().map(|p| p.to_string()).collect()),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+        assert!(
+            e.to_string().contains("expected output refused"),
+            "{bad:?}: {e}"
+        );
+    }
+    assert_eq!(
+        o.schedule_record(&s.id).unwrap().version,
+        before,
+        "nothing changed"
+    );
+
+    let cleared = o
+        .change_schedule(
+            &s.id,
+            ScheduleChange {
+                expect: Some(vec![]),
+                ..minutes_and_tokens(Some(0), Some(0))
+            },
+        )
+        .unwrap();
+    assert_eq!(cleared.task.budget, None, "0 clears a limit");
+    assert!(cleared.task.expect.is_empty());
+}
+
+#[tokio::test]
+async fn a_schedule_made_with_limits_and_files_has_them_and_a_bad_path_makes_none() {
+    let app = App::new();
+    let o = app.agent(Script::new("script", vec![])).await;
+    let made = o
+        .schedule_with(
+            "w",
+            TaskSpec::new("write out.md"),
+            When::every_minutes(60),
+            ScheduleChange {
+                expect: Some(vec!["out.md".into()]),
+                ..minutes_and_tokens(Some(20), None)
+            },
+        )
+        .unwrap();
+    assert_eq!(made.task.budget.unwrap().timeout_secs, Some(20 * 60));
+    assert_eq!(made.task.expect, ["out.md"]);
+    let e = o
+        .schedule_with(
+            "w",
+            TaskSpec::new("x"),
+            When::every_minutes(60),
+            ScheduleChange {
+                expect: Some(vec!["a//b".into()]),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+    assert!(e.to_string().contains("expected output refused"), "{e}");
+    assert_eq!(o.schedules().len(), 1, "the refused one was not made");
+}

@@ -264,6 +264,17 @@ mod tests {
         })
     }
 
+    /// ADR 0154: a schedule's limits and files are the person's: the window call that sets
+    /// them is refused to a hub, directly or through a resource.
+    #[test]
+    fn a_schedules_limits_and_files_are_not_open_to_a_hub() {
+        let set = json!({ "project": "p", "op": "set", "input": {
+            "schedule": "s1", "budget": { "max_minutes": 999 }, "expect": ["a.md"]
+        } });
+        assert!(allowed("folder_schedule", &set).is_err());
+        assert!(resource_allowed(&resource("project", "schedule", set["input"].clone())).is_err());
+    }
+
     #[test]
     fn the_hubs_own_calls_are_open() {
         for call in ark_interact::links::HUB_CALLS {

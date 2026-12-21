@@ -38,7 +38,7 @@ The worst case of one unattended run moves from 768,000 tokens (16 steps x 48,00
 | A wait for an approval | The timer counts it, as before (it runs while the task runs) |
 | A checkpoint after each external effect | Not built: `done_before` already carries the effects |
 | The Computer or browser wait action | Another change adds it with `waits()` |
-| Per-schedule budget after creation | `agents.schedule` sets it when the schedule is made; changing it later is not offered |
+| Per-schedule budget after creation | `agents.schedule` sets it when the schedule is made. Since 0159 the window call `folder_schedule` set and `/schedules set` (`ScheduleSet.budget {max_minutes, max_tokens}`, `ScheduleChange.budget`) set and change it, cut to the same ceilings; a field left out keeps the schedule's, `0` clears it. It is the task's budget, so each run gets it through `Budget::resolve`. The window offers the time only (one row); tokens and `expect` are RPC and CLI only. Hubs and joined computers are refused the call |
 
 ## Consequences
 

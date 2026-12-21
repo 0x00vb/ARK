@@ -6,8 +6,8 @@
 
 use ark_orchestrate::board::{Board, PERSON};
 use ark_orchestrate::{
-    AgentState, EventKind, Graph, OrchEvent, Origin, TaskNode, TaskState, WorkChange, WorkItem,
-    WorkState,
+    AgentState, EventKind, Graph, OrchEvent, Origin, TaskNode, TaskRecord, TaskState, WorkChange,
+    WorkItem, WorkState,
 };
 use ark_sdk::prelude::ark_model::SessionState;
 use ark_sdk::prelude::ApprovalDecision;
@@ -138,6 +138,66 @@ pub struct ScheduleView {
     pub missed: u32,
     pub skipped: u32,
     pub last_task: Option<String>,
+    /// How the last finished run ended; `None` before the first one.
+    pub last_run: Option<RunEnd>,
+    /// Each run's time limit in minutes, when the schedule sets one.
+    pub max_minutes: Option<u64>,
+    /// Each run's token limit, when the schedule sets one.
+    pub max_tokens: Option<u64>,
+    /// The files each run must leave (ADR 0159).
+    pub expect: Vec<String>,
+}
+
+/// How a run ended, for both front-ends: the word the runtime keeps, the same in plain words,
+/// and what it used and left out.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct RunEnd {
+    pub end: Option<ark_orchestrate::End>,
+    /// In plain words, `None` when it completed or has not ended: "Stopped at its limit",
+    /// "Missing report.md".
+    pub says: Option<String>,
+    pub tokens: u64,
+    pub used_model: String,
+    pub missing: Vec<String>,
+}
+
+impl RunEnd {
+    pub fn of(t: &TaskRecord) -> RunEnd {
+        let end = t.end();
+        RunEnd {
+            end,
+            says: end.and_then(|e| end_says(e, &t.missing)),
+            tokens: t.usage.tokens(),
+            used_model: t.used_model.clone(),
+            missing: t.missing.clone(),
+        }
+    }
+}
+
+/// Why a run did not complete, in words a person reads in a list. One place for the terminal
+/// and the window.
+pub fn end_says(end: ark_orchestrate::End, missing: &[String]) -> Option<String> {
+    use ark_orchestrate::End as E;
+    Some(match end {
+        E::Completed => return None,
+        E::RanOut => "Ran out of steps".into(),
+        E::Looped => "Went in circles".into(),
+        E::Budget => "Stopped at its limit".into(),
+        E::Cancelled => "Stopped".into(),
+        E::Failed => "Failed".into(),
+        E::Incomplete => {
+            let shown = missing
+                .iter()
+                .take(2)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            match missing.len().saturating_sub(2) {
+                0 => format!("Missing {shown}"),
+                more => format!("Missing {shown} and {more} more"),
+            }
+        }
+    })
 }
 
 /// The most schedules a folder keeps when a person makes one from a window.
@@ -156,6 +216,12 @@ pub struct ScheduleSet {
     pub objective: Option<String>,
     pub when: Option<ark_orchestrate::When>,
     pub chat: String,
+    /// Each run's time and token limits, cut to the unattended ceilings (ADR 0154). A field left
+    /// out keeps what the schedule has; `0` clears it.
+    pub budget: Option<ark_orchestrate::ScheduleBudget>,
+    /// The files each run must leave, checked like a job's (ADR 0159); an empty list clears
+    /// them.
+    pub expect: Option<Vec<String>>,
 }
 
 /// Make or change the schedule `set` names. A window's time is a time of day (on days or a
@@ -179,6 +245,8 @@ pub fn set_schedule(
         let change = ark_orchestrate::ScheduleChange {
             objective: objective.map(str::to_string),
             when: set.when,
+            budget: set.budget,
+            expect: set.expect,
             ..Default::default()
         };
         let rec = o.change_schedule(&set.schedule, change)?;
@@ -205,7 +273,11 @@ pub fn set_schedule(
         &set.agent,
         task,
         when,
-        ark_orchestrate::ScheduleChange::default(),
+        ark_orchestrate::ScheduleChange {
+            budget: set.budget,
+            expect: set.expect,
+            ..Default::default()
+        },
         PERSON_SCHEDULES,
     )?;
     Ok(schedule_view(o, &rec))
@@ -226,6 +298,9 @@ pub struct RunView {
     pub attempts: u32,
     /// Why it is not running, while it waits: "trying again at 02:10", "your answer".
     pub waiting_on: Option<String>,
+    /// How it ended, tokens, the model that answered and what it left out.
+    #[serde(flatten)]
+    pub ended: RunEnd,
 }
 
 /// The schedules of `o`, soonest first, paused last; only those reporting to `chat` when given.
@@ -464,6 +539,15 @@ pub fn schedule_view(
         missed: s.missed,
         skipped: s.skipped,
         last_task: s.last_task.clone(),
+        last_run: last.as_ref().filter(|t| t.state.is_final()).map(RunEnd::of),
+        max_minutes: s
+            .task
+            .budget
+            .as_ref()
+            .and_then(|b| b.timeout_secs)
+            .map(|secs| secs.div_ceil(60)),
+        max_tokens: s.task.budget.as_ref().and_then(|b| b.max_tokens),
+        expect: s.task.expect.clone(),
     }
 }
 
@@ -477,6 +561,7 @@ pub fn schedule_runs(o: &ark_orchestrate::Orchestrator, id: &str, limit: usize) 
         .map(|t| {
             let at_ms = t.started_ms.unwrap_or(t.created_ms);
             RunView {
+                ended: RunEnd::of(&t),
                 at: s.when.label(at_ms),
                 at_ms,
                 task: t.id,
@@ -510,13 +595,22 @@ pub fn schedules_report(o: &ark_orchestrate::Orchestrator) -> Report {
         t = t.row([
             v.id.clone(),
             v.says.clone(),
-            v.status.clone(),
+            [
+                Some(v.status.clone()),
+                v.last_run.as_ref().and_then(|r| r.says.clone()),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · "),
             v.runs.to_string(),
             clip(&v.objective, 60),
         ]);
     }
-    r.table(t)
-        .note("/schedules run|pause|resume|stop <schedule>, or ask in words.")
+    r.table(t).note(
+        "/schedules run|pause|resume|stop <schedule>, /schedules set {json}, or ask in words.",
+    )
 }
 
 /// The whole graph: tasks as a tree (who delegated what to whom), agents with their model,
@@ -1379,4 +1473,36 @@ pub(crate) fn decision(word: &str) -> Result<ApprovalDecision, String> {
         "deny" | "no" => ApprovalDecision::Deny,
         _ => return Err(format!("`{word}`: answer allow, always or no")),
     })
+}
+
+#[cfg(test)]
+mod end_tests {
+    use super::*;
+    use ark_orchestrate::End;
+
+    #[test]
+    fn a_run_that_did_not_complete_says_why_in_plain_words() {
+        let none: [String; 0] = [];
+        let some = |n: usize| (0..n).map(|i| format!("f{i}.md")).collect::<Vec<_>>();
+        assert_eq!(end_says(End::Completed, &none), None);
+        assert_eq!(
+            end_says(End::Budget, &none).as_deref(),
+            Some("Stopped at its limit")
+        );
+        assert_eq!(
+            end_says(End::Incomplete, &some(1)).as_deref(),
+            Some("Missing f0.md")
+        );
+        assert_eq!(
+            end_says(End::Incomplete, &some(2)).as_deref(),
+            Some("Missing f0.md, f1.md")
+        );
+        assert_eq!(
+            end_says(End::Incomplete, &some(5)).as_deref(),
+            Some("Missing f0.md, f1.md and 3 more")
+        );
+        for end in [End::RanOut, End::Looped, End::Cancelled, End::Failed] {
+            assert!(end_says(end, &none).is_some(), "{end:?}");
+        }
+    }
 }

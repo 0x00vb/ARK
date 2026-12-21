@@ -994,8 +994,8 @@ impl Orchestrator {
         self.schedule_with(agent, task, when, ScheduleChange::default())
     }
 
-    /// [`schedule`](Self::schedule) with its policies set (`if_missed`, `overlap`, `retries`;
-    /// the other fields of `opts` are ignored).
+    /// [`schedule`](Self::schedule) with its policies set (`if_missed`, `overlap`, `retries`),
+    /// its `budget` and its `expect`; the other fields of `opts` are ignored.
     pub fn schedule_with(
         &self,
         agent: &str,
@@ -1033,6 +1033,14 @@ impl Orchestrator {
                 "a schedule cannot carry pictures".into(),
             ));
         }
+        let mut task = task;
+        if let Some(budget) = &opts.budget {
+            budget.apply(&mut task);
+        }
+        if let Some(expect) = &opts.expect {
+            task.expect = expect.clone();
+        }
+        task.expect = self.inner.admit_schedule_expect(agent, &task.expect)?;
         let mut rec = ScheduleRecord::new(self.inner.project.id.as_str(), agent, task, when);
         if rec.next_ms.is_none() {
             return Err(OrchError::NotAllowed(format!(
@@ -1238,7 +1246,30 @@ impl Orchestrator {
             Some(w) => Some(w.normalized().map_err(OrchError::NotAllowed)?),
             None => None,
         };
+        let expect = match &change.expect {
+            Some(patterns) => {
+                let agent = self
+                    .inner
+                    .state
+                    .lock()
+                    .unwrap()
+                    .schedules
+                    .get(id)
+                    .map(|s| s.agent.clone());
+                match agent {
+                    Some(agent) => Some(self.inner.admit_schedule_expect(&agent, patterns)?),
+                    None => None,
+                }
+            }
+            None => None,
+        };
         self.inner.change(id, |s| {
+            if let Some(patterns) = &expect {
+                s.task.expect = patterns.clone();
+            }
+            if let Some(budget) = &change.budget {
+                budget.apply(&mut s.task);
+            }
             if let Some(o) = change.objective.as_deref().map(str::trim) {
                 if o.is_empty() {
                     return Err(OrchError::NotAllowed("a task needs an objective".into()));
@@ -5142,6 +5173,24 @@ impl Inner {
                 artifact: a,
             });
         }
+    }
+
+    /// The files a schedule's runs must leave, checked in the folder `agent` works in, as a
+    /// job's are (ADR 0159).
+    fn admit_schedule_expect(
+        &self,
+        agent: &str,
+        patterns: &[String],
+    ) -> Result<Vec<String>, OrchError> {
+        if patterns.is_empty() {
+            return Ok(Vec::new());
+        }
+        let scope = self
+            .scope_of(agent)
+            .ok_or_else(|| OrchError::UnknownAgent(agent.into()))?;
+        let mut spec = TaskSpec::new("x");
+        spec.expect = patterns.to_vec();
+        self.admit_expect(&spec, &scope)
     }
 
     /// The files `spec` declares, checked at admission in the folder `scope` works in.

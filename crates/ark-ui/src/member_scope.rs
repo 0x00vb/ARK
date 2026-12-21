@@ -135,6 +135,21 @@ mod tests {
         }
     }
 
+    /// ADR 0154: a schedule's limits and files are the person's: the window call that sets
+    /// them is not a call a computer that joined may make, directly or through a resource.
+    #[test]
+    fn a_schedules_limits_and_files_are_not_open_to_a_member() {
+        let set = json!({ "project": "p", "op": "set", "input": {
+            "schedule": "s1", "budget": { "max_minutes": 999 }, "expect": ["a.md"]
+        } });
+        assert!(allowed("folder_schedule", &set).is_err());
+        assert!(allowed(
+            "chat_resource",
+            &resource("project", "schedule", set["input"].clone())
+        )
+        .is_err());
+    }
+
     #[test]
     fn a_member_cannot_reach_a_screen_a_grant_or_an_agent_through_a_resource() {
         for (class, kind, op, input) in [

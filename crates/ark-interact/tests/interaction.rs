@@ -1150,6 +1150,31 @@ async fn sibling_conversations_share_the_agents_and_scheduled_work_wakes_at_open
     .unwrap();
     let report = b.execute("/schedules").await.report.plain_text();
     assert!(report.contains("every day at 18:00"), "{report}");
+    // `/schedules set` takes the fields of the window's set: limits and files included.
+    let set = b
+        .execute(
+            r#"/schedules set {"agent":"digest","objective":"write out.md","when":{"every_minutes":60},"budget":{"max_minutes":20},"expect":["out.md"]}"#,
+        )
+        .await;
+    let made = o
+        .schedules()
+        .into_iter()
+        .find(|s| s.task.objective == "write out.md")
+        .unwrap_or_else(|| panic!("not made: {}", set.report.plain_text()));
+    assert_eq!(made.task.budget.unwrap().timeout_secs, Some(20 * 60));
+    assert_eq!(made.task.expect, ["out.md"]);
+    let refused = b
+        .execute(r#"/schedules set {"schedule":"nope","expect":["../x"]}"#)
+        .await
+        .report
+        .plain_text();
+    assert!(refused.contains("no schedule"), "{refused}");
+    let usage = b
+        .execute("/schedules set nonsense")
+        .await
+        .report
+        .plain_text();
+    assert!(usage.contains("usage: /schedules set"), "{usage}");
     drop((a, b, o));
     built.lock().unwrap().clear();
     let (approver, _rx) = ChannelApprover::channel();

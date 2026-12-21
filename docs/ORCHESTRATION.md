@@ -180,7 +180,7 @@ says today's date in the person's zone and lists the schedules with their state.
 schedule ends the agent made for it when nothing else uses it. A named agent gets
 them on its own chat turns, never on a scheduled, started or delegated task (ADR 0120): the chat's mode decides the
 approval (Auto asks nothing, ask mode asks each time), each run answers in that chat as the
-agent's message, it sees only the schedules it made (10 at most, one run an hour at most). The terminal has `/schedules` and `/schedules run|pause|resume|stop <id>`;
+agent's message, it sees only the schedules it made (10 at most, one run an hour at most). The terminal has `/schedules`, `/schedules run|pause|resume|stop <id>` and `/schedules set {json}` (the fields of the window's `set`: `schedule` or `agent`, `objective`, `when`, `chat`, `budget {max_minutes, max_tokens}`, `expect`; ADR 0151, 0154);
 `/agents` lists them. The window shows a line per schedule above the composer of the chat that
 asked, and the schedule with its runs in the side pane.
 

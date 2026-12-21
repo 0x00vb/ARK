@@ -2027,3 +2027,65 @@ async fn an_agent_row_lists_its_chats_at_work_and_drops_them_when_they_end() {
     let left = live(&host.call("agents", json!({ "all": true })).await.unwrap());
     assert_eq!(left.len(), 1, "a finished chat leaves the list: {left:?}");
 }
+
+/// A job (ADR 0159): `submit_task` takes the files it must leave and a budget cut to the
+/// unattended ceilings, and `task` says why it ended in one word.
+#[tokio::test]
+async fn a_job_declares_its_files_and_the_task_call_says_why_it_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open_with(
+        dir.path(),
+        Arc::new(AtomicUsize::new(0)),
+        model("notes.read", json!({})),
+    )
+    .await;
+    host.call(
+        "spawn_agent",
+        json!({ "spec": { "name": "scribe", "tools": ["notes.*"] } }),
+    )
+    .await
+    .unwrap();
+
+    let made = host
+        .call(
+            "submit_task",
+            json!({ "agent": "scribe", "task": {
+                "objective": "write the report",
+                "expect": ["out/report.md"],
+                "budget": { "timeout_secs": 999_999, "max_tokens": 99_000_000_000u64 },
+            } }),
+        )
+        .await
+        .unwrap();
+    let id = made["task"].as_str().unwrap().to_string();
+    let read = loop {
+        let read = host.call("task", json!({ "task": id })).await.unwrap();
+        if !read["end"].is_null() {
+            break read;
+        }
+        assert_ne!(read["task"]["state"], "done", "{read}");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    };
+    assert_eq!(read["end"], "incomplete", "no file was written");
+    assert_eq!(read["task"]["state"], "failed");
+    assert_eq!(read["task"]["missing"], json!(["out/report.md"]));
+    assert_eq!(read["task"]["usage"]["measured"], true);
+    assert_eq!(
+        read["task"]["budget"]["timeout_secs"],
+        90 * 60,
+        "cut to the ceiling"
+    );
+    assert_eq!(read["task"]["budget"]["max_tokens"], 4_000_000);
+
+    let refused = host
+        .call(
+            "submit_task",
+            json!({ "agent": "scribe", "task": { "objective": "x", "expect": ["../x"] } }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("expected output refused"),
+        "{refused}"
+    );
+}

@@ -1009,7 +1009,7 @@ pub enum Control {
     /// Hand an agent a task.
     Submit {
         agent: String,
-        task: ark_orchestrate::TaskSpec,
+        task: Box<ark_orchestrate::TaskSpec>,
     },
     /// Stop a task and what it delegated.
     Cancel {
@@ -1150,7 +1150,7 @@ pub async fn control(
                 anyhow::bail!("a task needs an objective");
             }
             ControlOutcome::Submitted {
-                task: o.submit(&agent, task)?,
+                task: o.submit(&agent, *task)?,
             }
         }
         Control::Cancel { task } => {
@@ -1365,7 +1365,7 @@ pub fn parse_task(args: &str) -> Result<Control, String> {
         "retry" if !rest.is_empty() => Control::Retry { task: rest.into() },
         agent => Control::Submit {
             agent: agent.into(),
-            task: ark_orchestrate::TaskSpec::new(rest),
+            task: Box::new(ark_orchestrate::TaskSpec::new(rest)),
         },
     })
 }

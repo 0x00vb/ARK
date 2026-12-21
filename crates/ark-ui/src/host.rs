@@ -835,6 +835,11 @@ pub struct Host {
     /// One live setup terminal per worker spec. A reload reconnects to it instead of starting
     /// another install or sign-in process.
     worker_setup_terms: Mutex<HashMap<String, String>>,
+    /// What a listing last read from a computer about each agent placed there, and when
+    /// (`placed.rs`): reused for a moment.
+    placed_reads: Mutex<HashMap<String, (std::time::Instant, Option<placed::Work>)>>,
+    /// One listing of placed agents asks their computers at a time; another waits and reuses it.
+    placed_listing: tokio::sync::Mutex<()>,
     /// Chats currently allowed to operate each worker setup terminal. Several windows may
     /// reconnect to the same live process.
     worker_setup_owners: Mutex<HashMap<String, std::collections::HashSet<String>>>,
@@ -1452,6 +1457,8 @@ impl Host {
             addressed: Mutex::new(HashMap::new()),
             setup_terms: Mutex::new(Default::default()),
             worker_setup_terms: Mutex::new(Default::default()),
+            placed_reads: Mutex::new(Default::default()),
+            placed_listing: tokio::sync::Mutex::new(()),
             worker_setup_owners: Mutex::new(Default::default()),
             copy_locks: Mutex::new(Default::default()),
             computers: Default::default(),
@@ -5860,7 +5867,14 @@ impl Host {
                     .ok_or_else(|| anyhow::anyhow!("there is no project `{project}` here"))?;
                 let o = self.siblings.project_orchestrator(&top.id)?;
                 if method == "agent_end" {
-                    self.control_on(&o, Control::Terminate { agent }).await?;
+                    self.control_on(
+                        &o,
+                        Control::Terminate {
+                            agent: agent.clone(),
+                        },
+                    )
+                    .await?;
+                    self.placed_ended_clear(&project, &agent);
                 } else {
                     let record = o
                         .agents()

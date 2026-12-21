@@ -658,6 +658,15 @@ test("a raw failure in the Chats menu is worded plainly, never shown as it came"
   assert.doesNotMatch(reason, /provider|\{|returned/);
 }, { agents: [...agentRows(3), farScout()], held: farHeld }));
 
+test("a computer's raw failure in the Chats menu is worded plainly and keeps the computer's name", () => fixture(async (page, { control }) => {
+  control.failPlaced = "laptop: serde: expected value at line 1 column 1";
+  await page.locator('#agents .agent-btn[data-name="scout"]').first().click();
+  await page.waitForFunction(() => window.openedAt);
+  await page.locator(".identity-chats-btn").click();
+  await page.locator(".recent-error").waitFor();
+  assert.equal(await page.locator(".recent-reason").textContent(), "laptop sent a reply ARK could not read. Try again.");
+}, { agents: [...agentRows(3), farScout()], held: farHeld }));
+
 // A computer that went away since the sidebar read it counts as a source that is not available:
 // Search says so, and still lists what it could read.
 test("Search with a far computer that does not answer says some results are not available and keeps the rest", () => fixture(async (page, { control }) => {

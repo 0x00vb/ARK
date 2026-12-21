@@ -287,6 +287,19 @@ impl Host {
     /// (over SSH or by address). A computer that does not answer in time keeps what was
     /// remembered.
     pub(super) async fn adopt_computers(self: &Arc<Self>) {
+        let deadline = tokio::time::Instant::now() + READ;
+        let targets = self.adoption_targets().await;
+        futures::future::join_all(
+            targets
+                .iter()
+                .map(|(place, runtime)| self.adopt_from(place, runtime, deadline)),
+        )
+        .await;
+    }
+
+    /// The computers to read now, each with its runtime: one per runtime, joined ones first,
+    /// never this runtime itself, and none that was read in the last two seconds.
+    pub(super) async fn adoption_targets(&self) -> Vec<(String, String)> {
         let mut places = self.joined_places();
         for link in self.links.shown() {
             if !places.contains(&link.name) {
@@ -295,7 +308,7 @@ impl Host {
         }
         places.retain(|p| self.links.state(p) == Some(State::Ok));
         if places.is_empty() {
-            return;
+            return Vec::new();
         }
         // Not again within two seconds: the page and phones list agents often. A listing that
         // comes meanwhile shows what is remembered; it never waits on a slow computer. A
@@ -306,33 +319,35 @@ impl Host {
                 at.elapsed() < std::time::Duration::from_secs(2)
                     && places.iter().all(|p| asked.contains(p))
             }) {
-                return;
+                return Vec::new();
             }
             *last = Some((std::time::Instant::now(), places.clone()));
         }
         let me = ark_interact::held::runtime_id(&self.engine);
-        // One place per runtime, joined ones first; never this runtime itself.
         let mut runtimes = std::collections::HashSet::new();
-        let places: Vec<(String, String)> = places
+        places
             .into_iter()
             .filter_map(|p| self.links.runtime_id(&p).map(|r| (p, r)))
             .filter(|(_, r)| *r != me && runtimes.insert(r.clone()))
-            .collect();
-        let answers = futures::future::join_all(places.iter().map(|(place, _)| {
-            tokio::time::timeout(
-                READ,
-                self.links
-                    .hub(place, "hub_agents", json!({ "origin": me, "copies": true })),
-            )
-        }))
-        .await;
-        for ((place, runtime), answer) in places.iter().zip(answers) {
-            let Ok(Ok(v)) = answer else {
-                continue;
-            };
-            if let Err(error) = self.adopt(place, runtime, &v) {
-                tracing::warn!(%error, %place, "could not keep a computer's agents");
-            }
+            .collect()
+    }
+
+    /// Keep the mirrors of one computer, from what it says before `deadline`.
+    pub(super) async fn adopt_from(
+        &self,
+        place: &str,
+        runtime: &str,
+        deadline: tokio::time::Instant,
+    ) {
+        let me = ark_interact::held::runtime_id(&self.engine);
+        let asked = self
+            .links
+            .hub(place, "hub_agents", json!({ "origin": me, "copies": true }));
+        let Ok(Ok(v)) = tokio::time::timeout_at(deadline, asked).await else {
+            return;
+        };
+        if let Err(error) = self.adopt(place, runtime, &v) {
+            tracing::warn!(%error, %place, "could not keep a computer's agents");
         }
     }
 

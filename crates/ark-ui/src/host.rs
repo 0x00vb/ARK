@@ -78,6 +78,7 @@ mod held;
 mod hub;
 mod lend;
 pub(crate) mod placed;
+mod reach;
 mod send;
 
 const DICTATION_CHUNK: usize = 256 * 1024;
@@ -905,6 +906,8 @@ pub struct Host {
     lending: lend::Lending,
     /// What this runtime uses of the sign-ins the computers that joined it lend (ADR 0149).
     lender: std::sync::OnceLock<Arc<lend::HubLender>>,
+    /// The person's agents on other computers, for this runtime's agents (ADR 0140).
+    others: std::sync::OnceLock<Arc<reach::Others>>,
     /// Event streams each joined computer holds open now.
     member_events: Arc<Mutex<HashMap<String, usize>>>,
     /// What each joined computer opened through this runtime, as `(chat, kind, id)`: its
@@ -1452,6 +1455,7 @@ impl Host {
             busy_on: Mutex::new(false),
             lending: lend::Lending::default(),
             lender: Default::default(),
+            others: Default::default(),
             member_events: Arc::new(Mutex::new(HashMap::new())),
             member_opens: Mutex::new(HashMap::new()),
             hub_opens: Mutex::new(HashSet::new()),
@@ -2427,13 +2431,13 @@ impl Host {
         let _ = self.computers.set(c);
     }
 
-    /// This runtime's agents reach the person's agents on other computers through the runtime
-    /// it joined, when it joined one (ADR 0140).
-    pub(crate) fn use_others(&self, store: &std::path::Path) {
-        self.orchs.set_others(Arc::new(crate::dial::HubOthers {
+    /// This runtime's agents reach the person's agents on other computers also through the
+    /// runtime it joined, when it joined one (ADR 0140).
+    pub(crate) fn use_others(self: &Arc<Self>, store: &std::path::Path) {
+        self.others().set_hub(crate::dial::HubOthers {
             store: store.to_path_buf(),
             secrets: self.dial_secrets(),
-        }));
+        });
     }
 
     /// A place for one more event stream of the joined computer `computer`: at most

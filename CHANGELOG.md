@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- An agent hands work to one of the person's agents on a computer linked over SSH or by
+  address, as it does through a team's runtime (ADR 0140 amendment): on the person's own turn
+  its name reaches the agent there, the work runs there once, and the chat here goes on with
+  the answer. It said "there are no other agents you can reach".
+
 ## [0.68.2] - 2026-12-21
 
 ### Fixed

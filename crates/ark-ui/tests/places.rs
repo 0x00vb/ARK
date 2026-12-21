@@ -60,7 +60,8 @@ impl Adapter for Notes {
 }
 
 /// `who` answers "Hello from <who>."; asked to file the notes it calls `notes.save`; asked to
-/// read slowly it calls `notes.read` and then says what it heard in between.
+/// read slowly it calls `notes.read` and then says what it heard in between. "zzhand" starts
+/// Keeper; a brief from another agent answers "Built."; the continuation says "All done.".
 fn model(who: &'static str) -> Arc<MockProvider> {
     Arc::new(MockProvider::new("m", vec![]).with_fallback(move |req| {
         let said = |t: &str| req.messages.iter().any(|m| m.content.contains(t));
@@ -70,7 +71,15 @@ fn model(who: &'static str) -> Arc<MockProvider> {
             name: name.into(),
             arguments: json!({}),
         };
-        let (content, tool_calls) = if said("file the notes") && !called {
+        let (content, tool_calls) = if said("colleagues you started from this chat have finished") {
+            ("All done.".to_string(), vec![])
+        } else if said("asks: Run the build") {
+            ("Built.".to_string(), vec![])
+        } else if said("zzhand") && !called {
+            let mut start = call("agents.start");
+            start.arguments = json!({ "to": "Keeper", "objective": "Run the build" });
+            (String::new(), vec![start])
+        } else if said("file the notes") && !called {
             (String::new(), vec![call("notes.save")])
         } else if said("jot it down") && !called {
             (String::new(), vec![call("notes.jot")])
@@ -2586,6 +2595,87 @@ async fn an_agent_moved_to_the_server_runs_there_and_comes_back() {
 
 /// An agent made on the server is listed here with its computer and answers from there. One
 /// moved there from here is listed once.
+/// An agent here hands work to an agent made on the linked computer (ADR 0140 amendment): on
+/// the person's own turn its name reaches it there, the work runs there once, and the chat here
+/// goes on with its answer. It said "there are no other agents you can reach" before.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_here_hands_work_to_an_agent_on_the_linked_computer() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper","title":"Keeper"}}),
+    )
+    .await
+    .unwrap();
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &a,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"lead"}}),
+    )
+    .await
+    .unwrap();
+    until("Keeper is listed here", async || {
+        row_of(
+            &a.call("agents", json!({"all":true})).await.unwrap(),
+            "keeper",
+        )
+        .is_some()
+    })
+    .await;
+
+    resource_call(
+        &a,
+        "project",
+        "submit_task",
+        "",
+        json!({"agent":"lead","task":{"objective":"zzhand build the app"}}),
+    )
+    .await
+    .unwrap();
+    let mut graph = Value::Null;
+    for _ in 0..60 {
+        graph = resource_call(&a, "project", "graph", "", json!({}))
+            .await
+            .unwrap();
+        if graph.to_string().contains("All done.") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let tasks = graph["tasks"].as_array().cloned().unwrap_or_default();
+    let stand_in = tasks
+        .iter()
+        .find(|t| {
+            t["owner"]
+                .as_str()
+                .is_some_and(|o| o.starts_with("keeper on"))
+        })
+        .unwrap_or_else(|| panic!("a task here stands for the work there: {graph}"));
+    assert_eq!(stand_in["result"], "Built.", "{stand_in}");
+    assert!(
+        graph.to_string().contains("All done."),
+        "the chat goes on: {graph}"
+    );
+    // The work ran there once.
+    let b_graph = resource_call(&b, "project", "graph", "", json!({}))
+        .await
+        .unwrap();
+    let runs = b_graph["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["owner"] == "keeper")
+        .count();
+    assert_eq!(runs, 1, "{b_graph}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_made_on_the_server_is_listed_here_and_answers_from_there() {
     let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

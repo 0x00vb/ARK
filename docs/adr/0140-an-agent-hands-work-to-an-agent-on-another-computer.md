@@ -1,6 +1,6 @@
 # 0140. An agent hands work to an agent on another computer
 
-Status: Accepted. Date: 2026-11-28. Builds on 0130, 0134, 0135, 0138, 0139. Amended 2026-11-30 (0147: a joined computer shows the team).
+Status: Accepted. Date: 2026-11-28. Builds on 0130, 0134, 0135, 0138, 0139. Amended 2026-11-30 (0147: a joined computer shows the team), 2026-12-21 (computers linked over SSH or by address).
 
 ## Context
 
@@ -38,3 +38,19 @@ matches a local agent never reach another computer. `crates/ark-ui/tests/hub.rs`
 `a_handoff_across_computers_ends_with_one_notice` (three runtimes: a phone message on the hub
 to the laptop's lead, handed to the desk's builder, the lead's chat continues, one finished
 item on the hub) and `reach_needs_a_running_turn_the_hub_started_there`.
+
+## Amendment (2026-12-21): computers linked over SSH or by address
+
+A live check across two Macs linked by address found that an agent here could not reach an agent
+on the other computer ("there are no other agents you can reach"): only a team's runtime gave
+`OtherAgents`.
+
+| Part | Decision |
+|---|---|
+| Seam | Every host sets one `Others` (`crates/ark-ui/src/host/reach.rs`) on its orchestrators: the agents of its linked computers, plus the team's through the runtime it joined when it joined one. Names on both lists count once |
+| Which agents | Agents placed on or made on a linked computer (`placed_all`), alive, with a chat held here. Not the team's place, not a computer that dialed into this runtime (those reach through the runtime, as above) |
+| Who may | Unchanged: the person's own chat turn, a name that matches no agent here (`Orchestrator::other_named`) |
+| Start | The work is submitted on that computer through the agent's held chat (`SubmitTask`, request id from the stand-in, so a retry finds the same task), as the hub does for its computers. No new authority: this computer already holds a token for that one and sends the person's chat messages there |
+| Back | This computer reads the task there every 3 s and ends the stand-in with its answer or error (`finish_elsewhere`); an away computer is waited for; a stand-in already ended here stops the watch. Open hand-offs (`link_handoff` records) are followed again after a restart |
+
+Check: `crates/ark-ui/tests/places.rs` `an_agent_here_hands_work_to_an_agent_on_the_linked_computer` (fails without the seam with the live error).

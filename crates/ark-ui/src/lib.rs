@@ -431,6 +431,9 @@ impl ArkUi {
         if !self.links.is_empty() {
             host.links().set(self.links);
         }
+        // Its agents reach the person's agents on linked computers (ADR 0140).
+        host.others();
+        host.resume_link_handoffs();
         if let Some(setup) = self.computers {
             host.use_computers(setup, self.keep_computers);
             if let (Some(c), Some(line)) = (host.computers_handle(), self.join_command) {

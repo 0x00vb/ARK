@@ -9,8 +9,12 @@ use ark_interact::ark_orchestrate::AgentState;
 
 /// Work an agent here handed to an agent on a linked computer: `<project>:<stand-in task>`.
 const LINK_HANDOFF: &str = "link_handoff";
+/// A turn here that an agent on another computer handed on: `<project>:<task>`.
+const HANDED_TURN: &str = "handed_turn";
 /// How often a hand-off's work there is read.
 const WATCH: std::time::Duration = std::time::Duration::from_secs(3);
+/// Reads in a row a computer that answers may refuse before the hand-off ends (a minute).
+const REFUSALS: u32 = 20;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct LinkHanded {
@@ -18,8 +22,33 @@ struct LinkHanded {
     stand_in: String,
     to_place: String,
     to_session: String,
+    to_agent: String,
+    request: String,
+    objective: String,
+    context: String,
+    /// Empty until the computer took the work.
     remote_task: String,
     done: bool,
+}
+
+/// Keep that `task` was handed on from another computer, so it reaches no further.
+pub(crate) fn note_handed(engine: &Engine, project: &str, task: &str) -> anyhow::Result<()> {
+    engine.store.put_record(
+        HANDED_TURN,
+        &format!("{project}:{task}"),
+        project,
+        &json!({}),
+    )?;
+    Ok(())
+}
+
+fn handed(engine: &Engine, project: &str, task: &str) -> bool {
+    !matches!(
+        engine
+            .store
+            .get_record(HANDED_TURN, &format!("{project}:{task}")),
+        Ok(None)
+    )
 }
 
 /// The person's agents on their other computers, as one list for this runtime's orchestrators.
@@ -41,11 +70,13 @@ impl Others {
 #[async_trait::async_trait]
 impl OtherAgents for Others {
     async fn listed(&self, project: &str, from: &str, task: &str) -> Vec<OtherAgent> {
-        let mut all = self
-            .host
-            .upgrade()
-            .map(|h| h.linked_agents())
-            .unwrap_or_default();
+        let Some(host) = self.host.upgrade() else {
+            return Vec::new();
+        };
+        if handed(&host.engine, project, task) {
+            return Vec::new();
+        }
+        let mut all = host.linked_agents();
         if let Some(hub) = self.hub() {
             for a in hub.listed(project, from, task).await {
                 if !all.iter().any(|b| b.name == a.name && b.place == a.place) {
@@ -58,6 +89,9 @@ impl OtherAgents for Others {
 
     async fn start(&self, h: Handoff) -> Result<(), String> {
         let host = self.host.upgrade().ok_or("this app is closing")?;
+        if handed(&host.engine, &h.project, &h.task) {
+            return Err("work handed on from another computer reaches no further".into());
+        }
         if host
             .linked_agents()
             .iter()
@@ -126,7 +160,9 @@ impl Host {
             .collect()
     }
 
-    /// Start the work on the linked computer, once per stand-in, and follow it there.
+    /// Start the work on the linked computer, once per stand-in, and follow it there. The
+    /// record is kept before the work is sent, with a request id from the hand-off's own key,
+    /// so a send cut short is sent again as the same request and runs there once.
     async fn link_start(self: &Arc<Self>, h: Handoff) -> Result<(), String> {
         let key = format!("{}:{}", h.project, h.stand_in);
         if let Ok(Some(_)) = self.engine.store.get_record(LINK_HANDOFF, &key) {
@@ -137,76 +173,132 @@ impl Host {
             .into_iter()
             .find(|p| p.place == h.to.place && p.record.name == h.to.name)
             .ok_or_else(|| format!("there is no agent `{}` on {}", h.to.name, h.to.place))?;
+        let request = self
+            .siblings
+            .project_orchestrator(&ProjectId(h.project.clone()))
+            .ok()
+            .and_then(|o| o.task(&h.stand_in))
+            .and_then(|t| t.handoff_key)
+            .unwrap_or_else(|| key.clone());
+        let mut handed = LinkHanded {
+            project: h.project,
+            stand_in: h.stand_in,
+            to_place: target.place,
+            to_session: target.session,
+            to_agent: target.record.name,
+            request: format!("{:x}", sha2::Sha256::digest(request.as_bytes())),
+            objective: format!("{} asks: {}", h.from, h.objective),
+            context: h.context,
+            remote_task: String::new(),
+            done: false,
+        };
+        self.keep_link_handoff(&key, &handed)
+            .map_err(|e| format!("{e:#}"))?;
+        match self.link_send(&handed).await {
+            Ok(remote) => handed.remote_task = remote,
+            Err(e) => {
+                if let Err(gone) = self.engine.store.delete_record(LINK_HANDOFF, &key) {
+                    tracing::warn!("hand-off {key}: {gone:#}");
+                }
+                return Err(e);
+            }
+        }
+        if let Err(e) = self.keep_link_handoff(&key, &handed) {
+            // The watch below has it; after a restart the same request finds the same task.
+            tracing::warn!("hand-off {key}: {e:#}");
+        }
+        self.watch_link_handoff(key, handed);
+        Ok(())
+    }
+
+    /// Submit the work on its computer as the person's turn there (ADR 0140, Approvals),
+    /// marked as handed on so it reaches no further. The task's id there.
+    async fn link_send(&self, h: &LinkHanded) -> Result<String, String> {
         let chat = self
-            .held_chat(&target.session)
-            .ok_or_else(|| format!("{} is not kept here", h.to.place))?;
-        let mut task = json!({ "objective": format!("{} asks: {}", h.from, h.objective) });
+            .held_chat(&h.to_session)
+            .ok_or_else(|| format!("{} is not kept here", h.to_place))?;
+        let mut task = json!({ "objective": h.objective });
         if !h.context.is_empty() {
             task["context"] = json!(h.context);
         }
-        let request = format!("{:x}", sha2::Sha256::digest(key.as_bytes()));
         let v = self
             .mirror_resource(
                 &chat,
                 ResourceKind::Project,
                 "",
                 ResourceOperationKind::SubmitTask,
-                json!({ "agent": target.record.name, "request_id": request, "task": task }),
+                json!({ "agent": h.to_agent, "request_id": h.request, "task": task, "handed": true }),
             )
             .await
             .map_err(|e| e.to_string())?;
-        let remote = v["task"]
+        v["task"]
             .as_str()
             .or_else(|| v["task"]["id"].as_str())
-            .ok_or_else(|| format!("{} did not start it", h.to.place))?
-            .to_string();
-        let handed = LinkHanded {
-            project: h.project,
-            stand_in: h.stand_in,
-            to_place: target.place,
-            to_session: target.session,
-            remote_task: remote,
-            done: false,
-        };
+            .map(str::to_string)
+            .ok_or_else(|| format!("{} did not start it", h.to_place))
+    }
+
+    fn keep_link_handoff(&self, key: &str, h: &LinkHanded) -> anyhow::Result<()> {
         self.engine
             .store
-            .put_record(
-                LINK_HANDOFF,
-                &key,
-                &handed.project,
-                &serde_json::to_value(&handed).map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?;
-        self.watch_link_handoff(key, handed);
+            .put_record(LINK_HANDOFF, key, &h.project, &serde_json::to_value(h)?)?;
         Ok(())
     }
 
     /// Read the work there every few seconds until it ends, then end the stand-in here with its
-    /// answer. A computer that is away is waited for.
-    fn watch_link_handoff(self: &Arc<Self>, key: String, handed: LinkHanded) {
+    /// answer. A computer that is away is waited for; one that answers but keeps refusing the
+    /// read ends the hand-off with its error.
+    fn watch_link_handoff(self: &Arc<Self>, key: String, mut handed: LinkHanded) {
         let me = Arc::downgrade(self);
         tokio::spawn(async move {
+            let mut refused = 0;
             let answer = loop {
                 tokio::time::sleep(WATCH).await;
                 let Some(host) = me.upgrade() else { return };
-                let Ok(o) = host
+                let o = match host
                     .siblings
                     .project_orchestrator(&ProjectId(handed.project.clone()))
-                else {
-                    return;
+                {
+                    Ok(o) => o,
+                    Err(e) => {
+                        tracing::warn!("hand-off {key}: {e:#}");
+                        host.link_handoff_done(&key, &handed);
+                        return;
+                    }
                 };
-                // Stopped here (or the project went): nobody waits for the answer.
-                let open = o
+                // Stopped here: nobody waits for the answer.
+                if !o
                     .task(&handed.stand_in)
-                    .is_some_and(|t| !t.state.is_final());
-                if !open {
+                    .is_some_and(|t| !t.state.is_final())
+                {
                     host.link_handoff_done(&key, &handed);
                     return;
                 }
                 let Some(chat) = host.held_chat(&handed.to_session) else {
                     break Err(format!("{} was removed", handed.to_place));
                 };
-                let Ok(v) = host
+                if host.unreachable(&chat).is_some() {
+                    continue;
+                }
+                // Cut short before the computer took it: the same request again.
+                if handed.remote_task.is_empty() {
+                    match host.link_send(&handed).await {
+                        Ok(remote) => {
+                            handed.remote_task = remote;
+                            if let Err(e) = host.keep_link_handoff(&key, &handed) {
+                                tracing::warn!("hand-off {key}: {e:#}");
+                            }
+                        }
+                        Err(e) => {
+                            refused += 1;
+                            if refused >= REFUSALS {
+                                break Err(e);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let read = host
                     .mirror_resource(
                         &chat,
                         ResourceKind::Project,
@@ -214,9 +306,19 @@ impl Host {
                         ResourceOperationKind::Task,
                         json!({ "task": handed.remote_task }),
                     )
-                    .await
-                else {
-                    continue;
+                    .await;
+                let v = match read {
+                    Ok(v) => {
+                        refused = 0;
+                        v
+                    }
+                    Err(e) => {
+                        refused += 1;
+                        if refused >= REFUSALS {
+                            break Err(format!("{}: {e}", handed.to_place));
+                        }
+                        continue;
+                    }
                 };
                 let t = &v["task"];
                 match t["state"].as_str() {
@@ -242,15 +344,7 @@ impl Host {
     fn link_handoff_done(&self, key: &str, handed: &LinkHanded) {
         let mut done = handed.clone();
         done.done = true;
-        let kept = serde_json::to_value(&done)
-            .map_err(anyhow::Error::from)
-            .and_then(|v| {
-                self.engine
-                    .store
-                    .put_record(LINK_HANDOFF, key, &handed.project, &v)
-                    .map_err(anyhow::Error::from)
-            });
-        if let Err(e) = kept {
+        if let Err(e) = self.keep_link_handoff(key, &done) {
             tracing::warn!("hand-off {key}: {e:#}");
         }
     }

@@ -4571,9 +4571,12 @@ impl Host {
                     );
                     let original = serde_json::to_vec(&(&r.location, request_id, &task.thread))?;
                     let request = format!("chat-turn:{:x}", Sha256::digest(original));
-                    return Ok(
-                        json!({ "task": o.submit_once(&s("agent"), task, &request).await? }),
-                    );
+                    let id = o.submit_once(&s("agent"), task, &request).await?;
+                    // An agent on another computer handed it on: it reaches no further (ADR 0140).
+                    if input["handed"].as_bool() == Some(true) {
+                        reach::note_handed(&self.engine, project.id.as_str(), &id)?;
+                    }
+                    return Ok(json!({ "task": id }));
                 }
                 let task: TaskSpec = serde_json::from_value(input["task"].clone())?;
                 match self

@@ -1,3 +1,14 @@
+# Unreleased: an agent hands work to an agent on a linked computer (2026-12-21)
+
+| Item | State |
+|---|---|
+| Branch | `search-placed` (worktree `ark-search-placed`), over v0.68.2 |
+| Found | Live round 6: an agent here said "there are no other agents you can reach" for an agent on the MacBook linked by address. Only a team's runtime gave `OtherAgents` |
+| Change | `host/reach.rs` `Others` on every host: linked computers' agents plus the hub's; hand-off through the held chat, record first, request id from the hand-off key, watched every 3 s, resumed after a restart; a handed turn reaches no further (`handed_turn`, also for the hub's hand-offs). ADR 0140 amendment |
+| Tests | `places.rs` `an_agent_here_hands_work_to_an_agent_on_the_linked_computer` (fails without `Others` with the live error), `work_handed_on_from_another_computer_reaches_no_further` (fails without the rule: B's agent started work on C). hub 37 of 37, serve 33 of 33, places 37 of 38 (the known one), clippy clean |
+| Gates | qa (haiku) on 2d2ce63: fail (handed turns reach further, request id per stand-in, watch never gives up); fixed with the second test, the record first and a refusal cap. Recheck pending |
+| Next | Live round 7 with the hand-off, then release with the owner's OK of 2026-12-21 |
+
 # Core 0.68.2 patch: fixes from a live check across two computers (2026-12-21)
 
 | Item | State |
@@ -8,7 +19,8 @@
 | Tests | Each fails without its change: `places.rs` `the_model_picker_of_a_held_chat_reads_the_accounts_of_its_computer`, `the_sidebars_own_calls_answer_here_while_a_held_chat_is_shown`; `cli.rs` `opencode_calls_in_deepseeks_markup_come_back_as_ark_calls`; `agent-sidebar.test.mjs` 3 Search and Chats tests; `exchange.test.mjs` |
 | Gates | qa (haiku): 1 blocker (Computer banner Stop ran on this computer), 1 major (a placed agent's chats asked here), should-fixes; all fixed with tests (6fb816d) |
 | Live | Round 6: link, listing, Haiku chat on B, model picker, model change to DeepSeek, Search, a file and a schedule written on B by DeepSeek, Stop in 1 s, move to B and back, link cut and back: all pass. Not offered yet: an agent here handing work to an agent on a computer linked over SSH or address (only through a team's runtime, ADR 0140) |
-| Release gate | pending |
+| Release gate | Other MacBook (ulimit 10240): fmt, protocol, version 0.68.2, macOS 11, clippy pass; workspace tests pass but `ark-bench` `record_replay_and_faults_are_reproducible` (alone pass, card 54902b5d) and `places` `a_move_keeps_a_model_the_computer_offers` (alone pass), `resources_keep_the_opening_chat_location_after_the_window_moves` (that machine since v0.65.0); page suite 66 of 69 (the 3 known); notification 3 of 3; release build; simulated bench no delta. Here: node 45 of 45, WebKit 286 of 287 (1 skipped) |
+| Fresh clone | `verify-release.sh v0.68.2` from GitHub on the other MacBook: fmt, protocol, version, macOS 11, clippy pass; tests stop at `places` `resources_keep_the_opening_chat_location_after_the_window_moves` (as since v0.65.0). Log `../board/evidence/multi-pc-20261221/ark-0.68.2-verify.log` |
 
 # Core 0.68.1 patch: a computer's agents listed without a reload (2026-12-18)
 

@@ -75,6 +75,14 @@ fn model(who: &'static str) -> Arc<MockProvider> {
             ("All done.".to_string(), vec![])
         } else if said("asks: Run the build") {
             ("Built.".to_string(), vec![])
+        } else if said("asks: zzonward") && !called {
+            let mut start = call("agents.start");
+            start.arguments = json!({ "to": "Far", "objective": "Run the build" });
+            (String::new(), vec![start])
+        } else if said("zzrelay go") && !called {
+            let mut start = call("agents.start");
+            start.arguments = json!({ "to": "Keeper", "objective": "zzonward" });
+            (String::new(), vec![start])
         } else if said("zzhand") && !called {
             let mut start = call("agents.start");
             start.arguments = json!({ "to": "Keeper", "objective": "Run the build" });
@@ -2593,8 +2601,6 @@ async fn an_agent_moved_to_the_server_runs_there_and_comes_back() {
     );
 }
 
-/// An agent made on the server is listed here with its computer and answers from there. One
-/// moved there from here is listed once.
 /// An agent here hands work to an agent made on the linked computer (ADR 0140 amendment): on
 /// the person's own turn its name reaches it there, the work runs there once, and the chat here
 /// goes on with its answer. It said "there are no other agents you can reach" before.
@@ -2676,6 +2682,117 @@ async fn an_agent_here_hands_work_to_an_agent_on_the_linked_computer() {
     assert_eq!(runs, 1, "{b_graph}");
 }
 
+/// Work handed on from another computer reaches no further (ADR 0140): B's agent, asked by A's,
+/// cannot hand it to an agent on C, a computer B is linked to. Its own turn there could.
+#[tokio::test(flavor = "multi_thread")]
+async fn work_handed_on_from_another_computer_reaches_no_further() {
+    let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+    let (c, c_port, c_token) = server(dirs[2].path(), Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &c,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"far","title":"Far"}}),
+    )
+    .await
+    .unwrap();
+    let tokens = Tokens::in_store(dirs[1].path());
+    let b_token = tokens.create("laptop").unwrap();
+    let (b, served) = ArkUi::new(app(dirs[1].path(), "B", Arc::new(AtomicUsize::new(0))))
+        .link("c", &format!("http://127.0.0.1:{c_port}"), &c_token)
+        .access(Access::Tokens(tokens))
+        .serve_background("127.0.0.1:0")
+        .await
+        .unwrap();
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper","title":"Keeper"}}),
+    )
+    .await
+    .unwrap();
+    until("Far is listed on B", async || {
+        row_of(&b.call("agents", json!({"all":true})).await.unwrap(), "far").is_some()
+    })
+    .await;
+    let a = linked(
+        dirs[0].path(),
+        served.port,
+        &b_token,
+        Arc::new(AtomicUsize::new(0)),
+    )
+    .await;
+    resource_call(
+        &a,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"lead"}}),
+    )
+    .await
+    .unwrap();
+    until("Keeper is listed on A", async || {
+        row_of(
+            &a.call("agents", json!({"all":true})).await.unwrap(),
+            "keeper",
+        )
+        .is_some()
+    })
+    .await;
+
+    resource_call(
+        &a,
+        "project",
+        "submit_task",
+        "",
+        json!({"agent":"lead","task":{"objective":"zzrelay go"}}),
+    )
+    .await
+    .unwrap();
+    let mut b_graph = Value::Null;
+    for _ in 0..60 {
+        b_graph = resource_call(&b, "project", "graph", "", json!({}))
+            .await
+            .unwrap();
+        let ended = b_graph["tasks"].as_array().unwrap().iter().any(|t| {
+            t["owner"] == "keeper" && matches!(t["state"].as_str(), Some("done" | "failed"))
+        });
+        if ended {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let keeper = b_graph["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["owner"] == "keeper")
+        .unwrap_or_else(|| panic!("Keeper ran on B: {b_graph}"))
+        .clone();
+    let call = &keeper["tool_calls"][0];
+    assert_eq!(call["action"], "agents.start", "{keeper}");
+    assert_eq!(call["ok"], false, "{keeper}");
+    assert!(
+        !b_graph.to_string().contains("far on c"),
+        "no task on B stands for work on C: {b_graph}"
+    );
+    let c_graph = resource_call(&c, "project", "graph", "", json!({}))
+        .await
+        .unwrap();
+    let far_runs = c_graph["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["owner"] == "far")
+        .count();
+    assert_eq!(far_runs, 0, "{c_graph}");
+}
+
+/// An agent made on the server is listed here with its computer and answers from there. One
+/// moved there from here is listed once.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_made_on_the_server_is_listed_here_and_answers_from_there() {
     let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

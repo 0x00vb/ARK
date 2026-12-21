@@ -9,7 +9,7 @@ use ark_interact::ark_orchestrate::AgentState;
 
 /// Work an agent here handed to an agent on a linked computer: `<project>:<stand-in task>`.
 const LINK_HANDOFF: &str = "link_handoff";
-/// A turn here that an agent on another computer handed on: `<project>:<task>`.
+/// A request an agent on another computer handed on: `<project>:<request>`.
 const HANDED_TURN: &str = "handed_turn";
 /// How often a hand-off's work there is read.
 const WATCH: std::time::Duration = std::time::Duration::from_secs(3);
@@ -31,24 +31,51 @@ struct LinkHanded {
     done: bool,
 }
 
-/// Keep that `task` was handed on from another computer, so it reaches no further.
-pub(crate) fn note_handed(engine: &Engine, project: &str, task: &str) -> anyhow::Result<()> {
+/// Keep that the turns of `request` were handed on from another computer, so they reach no
+/// further.
+pub(crate) fn note_handed(engine: &Engine, project: &str, request: &str) -> anyhow::Result<()> {
     engine.store.put_record(
         HANDED_TURN,
-        &format!("{project}:{task}"),
+        &format!("{project}:{request}"),
         project,
         &json!({}),
     )?;
     Ok(())
 }
 
-fn handed(engine: &Engine, project: &str, task: &str) -> bool {
-    !matches!(
-        engine
+impl Host {
+    /// Whether `task` is a turn handed on from another computer. A store that cannot say counts
+    /// as handed.
+    fn handed(&self, project: &str, task: &str) -> bool {
+        let Some(key) = self
+            .siblings
+            .project_orchestrator(&ProjectId(project.to_string()))
+            .ok()
+            .and_then(|o| o.task(task))
+            .and_then(|t| t.handoff_key)
+        else {
+            return false;
+        };
+        // A request a client sent once: `client:<project>/<agent>/<request>`.
+        let Some(request) = key
+            .strip_prefix("client:")
+            .and_then(|k| k.rsplit_once('/'))
+            .map(|(_, r)| r)
+        else {
+            return false;
+        };
+        match self
+            .engine
             .store
-            .get_record(HANDED_TURN, &format!("{project}:{task}")),
-        Ok(None)
-    )
+            .get_record(HANDED_TURN, &format!("{project}:{request}"))
+        {
+            Ok(found) => found.is_some(),
+            Err(e) => {
+                tracing::warn!("handed turn {task}: {e:#}");
+                true
+            }
+        }
+    }
 }
 
 /// The person's agents on their other computers, as one list for this runtime's orchestrators.
@@ -73,7 +100,7 @@ impl OtherAgents for Others {
         let Some(host) = self.host.upgrade() else {
             return Vec::new();
         };
-        if handed(&host.engine, project, task) {
+        if host.handed(project, task) {
             return Vec::new();
         }
         let mut all = host.linked_agents();
@@ -89,7 +116,7 @@ impl OtherAgents for Others {
 
     async fn start(&self, h: Handoff) -> Result<(), String> {
         let host = self.host.upgrade().ok_or("this app is closing")?;
-        if handed(&host.engine, &h.project, &h.task) {
+        if host.handed(&h.project, &h.task) {
             return Err("work handed on from another computer reaches no further".into());
         }
         if host
@@ -162,7 +189,7 @@ impl Host {
 
     /// Start the work on the linked computer, once per stand-in, and follow it there. The
     /// record is kept before the work is sent, with a request id from the hand-off's own key,
-    /// so a send cut short is sent again as the same request and runs there once.
+    /// so a send cut short is sent again by the watch as the same request and runs there once.
     async fn link_start(self: &Arc<Self>, h: Handoff) -> Result<(), String> {
         let key = format!("{}:{}", h.project, h.stand_in);
         if let Ok(Some(_)) = self.engine.store.get_record(LINK_HANDOFF, &key) {
@@ -192,20 +219,21 @@ impl Host {
             remote_task: String::new(),
             done: false,
         };
+        if self.held_chat(&handed.to_session).is_none() {
+            return Err(format!("{} is not kept here", handed.to_place));
+        }
         self.keep_link_handoff(&key, &handed)
             .map_err(|e| format!("{e:#}"))?;
+        // A send that failed may still have reached the computer: the watch sends the same
+        // request again until it is taken, or ends the hand-off after a minute of refusals.
         match self.link_send(&handed).await {
-            Ok(remote) => handed.remote_task = remote,
-            Err(e) => {
-                if let Err(gone) = self.engine.store.delete_record(LINK_HANDOFF, &key) {
-                    tracing::warn!("hand-off {key}: {gone:#}");
+            Ok(remote) => {
+                handed.remote_task = remote;
+                if let Err(e) = self.keep_link_handoff(&key, &handed) {
+                    tracing::warn!("hand-off {key}: {e:#}");
                 }
-                return Err(e);
             }
-        }
-        if let Err(e) = self.keep_link_handoff(&key, &handed) {
-            // The watch below has it; after a restart the same request finds the same task.
-            tracing::warn!("hand-off {key}: {e:#}");
+            Err(e) => tracing::info!("hand-off {key}: sent again later: {e}"),
         }
         self.watch_link_handoff(key, handed);
         Ok(())

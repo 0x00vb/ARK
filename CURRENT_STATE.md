@@ -6,7 +6,7 @@
 | Found | Live round 6: an agent here said "there are no other agents you can reach" for an agent on the MacBook linked by address. Only a team's runtime gave `OtherAgents` |
 | Change | `host/reach.rs` `Others` on every host: linked computers' agents plus the hub's; hand-off through the held chat, record first, request id from the hand-off key, watched every 3 s, resumed after a restart; a handed turn reaches no further (`handed_turn`, also for the hub's hand-offs). ADR 0140 amendment |
 | Tests | `places.rs` `an_agent_here_hands_work_to_an_agent_on_the_linked_computer` (fails without `Others` with the live error), `work_handed_on_from_another_computer_reaches_no_further` (fails without the rule: B's agent started work on C). hub 37 of 37, serve 33 of 33, places 37 of 38 (the known one), clippy clean |
-| Gates | qa (haiku) on 2d2ce63: fail (handed turns reach further, request id per stand-in, watch never gives up); fixed with the second test, the record first and a refusal cap. Recheck pending |
+| Gates | qa (haiku) on 2d2ce63: fail (handed turns reach further, request id per stand-in, watch never gives up); fixed with the second test, the record first and a refusal cap. Recheck on 03b5884: fail (a failed send deleted its record, so a retry could run the work twice; the mark came after the turn); fixed: the record stays and the watch resends the same request, the mark is by request before the turn. A sender older than this does not mark its hand-offs |
 | Next | Live round 7 with the hand-off, then release with the owner's OK of 2026-12-21 |
 
 # Core 0.68.2 patch: fixes from a live check across two computers (2026-12-21)

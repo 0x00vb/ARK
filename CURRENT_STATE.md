@@ -1,13 +1,14 @@
-# Unreleased: an agent hands work to an agent on a linked computer (2026-12-21)
+# Core 0.69.0: an agent hands work to an agent on a linked computer (2026-12-21)
 
 | Item | State |
 |---|---|
-| Branch | `search-placed` (worktree `ark-search-placed`), over v0.68.2 |
+| Latest tag | v0.69.0 (2026-12-21), over v0.68.2 (c0f79d2). Worktree `ark-search-placed` (branch `search-placed`), owner OK 2026-12-21 ("proba de todo ... con varios pcs", plan: this hand-off as the next version) |
 | Found | Live round 6: an agent here said "there are no other agents you can reach" for an agent on the MacBook linked by address. Only a team's runtime gave `OtherAgents` |
 | Change | `host/reach.rs` `Others` on every host: linked computers' agents plus the hub's; hand-off through the held chat, record first, request id from the hand-off key, watched every 3 s, resumed after a restart; a handed turn reaches no further (`handed_turn`, also for the hub's hand-offs). ADR 0140 amendment |
 | Tests | `places.rs` `an_agent_here_hands_work_to_an_agent_on_the_linked_computer` (fails without `Others` with the live error), `work_handed_on_from_another_computer_reaches_no_further` (fails without the rule: B's agent started work on C). hub 37 of 37, serve 33 of 33, places 37 of 38 (the known one), clippy clean |
 | Gates | qa (haiku) on 2d2ce63: fail (handed turns reach further, request id per stand-in, watch never gives up); fixed with the second test, the record first and a refusal cap. Recheck on 03b5884: fail (a failed send deleted its record, so a retry could run the work twice; the mark came after the turn); fixed: the record stays and the watch resends the same request, the mark is by request before the turn. A sender older than this does not mark its hand-offs |
-| Next | Live round 7 with the hand-off, then release with the owner's OK of 2026-12-21 |
+| Live | Round 8 (`../board/evidence/multi-pc-20261221/runs/r8.log`): 14 of 14 steps on Desktop built against this branch, this Mac and the MacBook over an SSH tunnel. lead here (Haiku) handed the sum to scout on the MacBook (DeepSeek V4.1 Flash): `lead asks: ...` ran there, answered 4277, the answer came back to lead's chat; `handed_turn` kept there. Round 7 failed only in the harness (it typed into the chat before, fixed) |
+| Release gate | pending |
 
 # Core 0.68.2 patch: fixes from a live check across two computers (2026-12-21)
 

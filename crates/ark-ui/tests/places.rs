@@ -3919,13 +3919,13 @@ async fn an_agent_on_the_linked_computer_shows_its_work_and_its_question() {
     assert_eq!(idle["live"], json!([]), "{idle}");
     assert_eq!(idle["asking"], false);
 
-    // Slow work, as a chat that has not finished: one chat at work.
+    // Work that outlasts a listing's reuse of what it read: one chat at work.
     resource_call(
         &a,
         "project",
         "submit_task",
         "",
-        json!({"agent":"scout","task":{"objective":"read slowly"}}),
+        json!({"agent":"scout","task":{"objective":"stall it"}}),
     )
     .await
     .unwrap();
@@ -4086,4 +4086,300 @@ async fn the_terminal_of_an_agent_on_the_linked_computer_opens_in_its_folder_the
     // Without the agent, the project's folder there, as before.
     let seen = shell_folder("").await;
     assert!(!seen.contains(own.to_str().unwrap()), "{seen}");
+}
+
+/// The kept records of deleted placed agents, read from the store of the runtime in `dir`.
+fn kept_ended(dir: &std::path::Path) -> Vec<Value> {
+    ark_store::Store::open(dir)
+        .unwrap()
+        .list_records("placed_agent_ended", None)
+        .unwrap()
+}
+
+async fn agent_titled(host: &Arc<Host>, name: &str) -> Option<(String, String)> {
+    let here = resource_call(host, "project", "agents", "", json!({}))
+        .await
+        .unwrap();
+    here.as_array()?
+        .iter()
+        .find(|a| a["name"] == name && a["state"] != "terminated")
+        .map(|a| {
+            (
+                a["spec"]["title"].as_str().unwrap_or("").to_string(),
+                a["state"].as_str().unwrap_or("").to_string(),
+            )
+        })
+}
+
+/// A scout moved to the computer and deleted, then a scout made and deleted here: Undo brings
+/// back the one deleted last, here. The older delete's record sent it to the computer.
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_brings_back_the_agent_deleted_last_not_an_older_one_of_the_same_name() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (project, _) = moved_scout(&a, json!({"name":"scout","title":"Far scout"})).await;
+    a.call("agent_end", json!({"project": project, "agent": "scout"}))
+        .await
+        .unwrap();
+    resource_call(
+        &a,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"scout","title":"Near scout"}}),
+    )
+    .await
+    .unwrap();
+    a.call("agent_end", json!({"project": project, "agent": "scout"}))
+        .await
+        .unwrap();
+
+    a.call(
+        "agent_restore",
+        json!({"project": project, "agent": "scout"}),
+    )
+    .await
+    .unwrap();
+    let near = agent_titled(&a, "scout").await;
+    assert_eq!(near.map(|n| n.0), Some("Near scout".to_string()));
+    let on_b = resource_call(&b, "project", "agents", "", json!({}))
+        .await
+        .unwrap();
+    assert!(
+        on_b.as_array()
+            .unwrap()
+            .iter()
+            .all(|a| a["name"] != "scout" || a["state"] == "terminated"),
+        "the far scout stays deleted: {on_b}"
+    );
+}
+
+/// A kept record is removed once Undo used it, and one older than a day is removed when read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_agents_record_is_removed_after_undo_and_after_a_day() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (project, _) = moved_scout(&a, json!({"name":"scout"})).await;
+    a.call("agent_end", json!({"project": project, "agent": "scout"}))
+        .await
+        .unwrap();
+    assert_eq!(kept_ended(dir_a.path()).len(), 1);
+    a.call(
+        "agent_restore",
+        json!({"project": project, "agent": "scout"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept_ended(dir_a.path()), Vec::<Value>::new());
+
+    a.call("agent_end", json!({"project": project, "agent": "scout"}))
+        .await
+        .unwrap();
+    let store = ark_store::Store::open(dir_a.path()).unwrap();
+    let mut old = kept_ended(dir_a.path()).remove(0);
+    old["ended_ms"] = json!(1);
+    store
+        .put_record(
+            "placed_agent_ended",
+            &format!("{project}:scout"),
+            &project,
+            &old,
+        )
+        .unwrap();
+    a.call(
+        "agent_restore",
+        json!({"project": project, "agent": "scout"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(kept_ended(dir_a.path()), Vec::<Value>::new());
+    assert!(
+        row_of(
+            &a.call("agents", json!({"all":true})).await.unwrap(),
+            "scout"
+        )
+        .and_then(|r| r["place"].as_str().map(str::to_string))
+        .is_none(),
+        "an expired record does not send it back to the computer"
+    );
+}
+
+/// An Undo that stopped after the computer started the agent is asked again: the agent there
+/// is taken as it is, never started twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_undo_that_is_asked_again_does_not_start_the_agent_twice() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (project, _) = moved_scout(&a, json!({"name":"scout"})).await;
+    a.call("agent_end", json!({"project": project, "agent": "scout"}))
+        .await
+        .unwrap();
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"scout","title":"Already there"}}),
+    )
+    .await
+    .unwrap();
+
+    a.call(
+        "agent_restore",
+        json!({"project": project, "agent": "scout"}),
+    )
+    .await
+    .unwrap();
+    let on_b = resource_call(&b, "project", "agents", "", json!({}))
+        .await
+        .unwrap();
+    let live = on_b
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|a| a["name"] == "scout" && a["state"] != "terminated")
+        .count();
+    assert_eq!(live, 1, "{on_b}");
+    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    assert_eq!(row_of(&all, "scout").unwrap()["place"], "vps", "{all}");
+    assert_eq!(kept_ended(dir_a.path()), Vec::<Value>::new());
+}
+
+/// A schedule id of an agent this computer did not place is not paused, run, resumed or deleted
+/// through it, even when the id is right: it belongs to the far computer's other agent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schedule_of_an_agent_this_computer_did_not_place_is_refused() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (project, session) = moved_scout(&a, json!({"name":"scout"})).await;
+    resource_call(
+        &a,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"loner"}}),
+    )
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    let there = row_of(&all, "scout").unwrap()["location"]["project"].clone();
+    assert_eq!(row_of(&all, "scout").unwrap()["session"], session);
+    let weekdays = json!({ "at": "09:00", "days": ["weekdays"], "tz": "UTC" });
+    // B's own agent that this computer never placed or listed, in the same far folder.
+    b.call(
+        "folder_schedule",
+        json!({"project": there, "op": "set", "input": {"agent": "scout", "objective": "mine", "when": weekdays}}),
+    )
+    .await
+    .unwrap();
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"loner"}}),
+    )
+    .await
+    .unwrap();
+    let loner = b
+        .call(
+            "folder_schedule",
+            json!({"project": there, "op": "set", "input": {"agent": "loner", "objective": "not yours", "when": weekdays}}),
+        )
+        .await
+        .unwrap()["id"]
+        .clone();
+    for op in ["pause", "resume", "run", "delete"] {
+        let refused = said(
+            a.call(
+                "folder_schedule",
+                json!({"project": project, "place": "vps", "op": op, "input": {"schedule": loner}}),
+            )
+            .await,
+        );
+        assert_eq!(
+            refused, "that schedule is not one of the agents on vps",
+            "{op}"
+        );
+    }
+    let left = b
+        .call(
+            "folder_schedule",
+            json!({"project": there, "op": "list", "input": {}}),
+        )
+        .await
+        .unwrap();
+    let theirs = left
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == loner)
+        .unwrap_or_else(|| panic!("the other agent's schedule is still there: {left}"));
+    assert_eq!(theirs["paused"], false, "{theirs}");
+}
+
+/// A listing asks a computer within one bound for all of it (3 s, not 3 s for the agents and 3 s
+/// for their work), and another listing a moment later reuses what it read instead of asking
+/// again, so Schedules, Search and the sidebar together cost one round.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_asks_a_computer_within_one_bound_and_shares_what_it_read() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let (through, frozen) = stalling_proxy(port).await;
+    let a = linked(dir_a.path(), through, &token, Arc::new(AtomicUsize::new(0))).await;
+    let _ = moved_scout(&a, json!({"name":"scout","tools":["notes.*"]})).await;
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    resource_call(
+        &a,
+        "project",
+        "submit_task",
+        "",
+        json!({"agent":"scout","task":{"objective":"stall it"}}),
+    )
+    .await
+    .unwrap();
+    until("the row to show the chat at work", async || {
+        row_of(
+            &a.call("agents", json!({"all":true})).await.unwrap(),
+            "scout",
+        )
+        .unwrap()["live"]
+            .as_array()
+            .is_some_and(|l| l.len() == 1)
+    })
+    .await;
+
+    // What a listing just read is reused: a computer that stops answering costs the next
+    // listing nothing.
+    a.call("agents", json!({"all":true})).await.unwrap();
+    frozen.store(true, Ordering::SeqCst);
+    let began = std::time::Instant::now();
+    let again = a.call("agents", json!({"all":true})).await.unwrap();
+    assert!(
+        began.elapsed() < Duration::from_millis(800),
+        "{:?}",
+        began.elapsed()
+    );
+    assert_eq!(
+        row_of(&again, "scout").unwrap()["live"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+
+    // Once that is stale, everything asked of the computer shares one bound.
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    let began = std::time::Instant::now();
+    let stale = a.call("agents", json!({"all":true})).await.unwrap();
+    assert!(
+        began.elapsed() < Duration::from_millis(4500),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(row_of(&stale, "scout").is_some(), "{stale}");
 }

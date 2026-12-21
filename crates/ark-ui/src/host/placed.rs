@@ -19,8 +19,20 @@ const PLACED: &str = "placed_agent";
 /// A placed agent that was deleted, kept so that Undo can bring it back on its computer.
 const ENDED: &str = "placed_agent_ended";
 
-/// How long a sidebar read waits for a computer's answer before showing what is remembered.
+/// How long a deleted placed agent can still be brought back. The window's Undo lasts seconds;
+/// the record is gone after a day.
+const ENDED_KEPT_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// How long a sidebar read waits for a computer's answer before showing what is remembered. It
+/// is one bound for everything a listing asks of that computer, not one per question.
 const READ: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long what a listing read from a computer is reused, so that the sidebar, Schedules and
+/// Search asking at once cost the computer one round of questions.
+const SHARED: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What a computer said about a placed agent's work: whether a chat asks, and the chats at work.
+pub(super) type Work = (bool, Vec<Value>);
 
 /// An agent of this runtime's project that runs on another computer.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -57,12 +69,26 @@ impl Host {
     }
 
     fn placed_keep(&self, placed: &Placed) -> anyhow::Result<()> {
+        self.placed_reads_drop(&Placed::key(&placed.project, &placed.record.name));
         let _held = placed_lock();
         placed_write(&self.engine.store, placed)
     }
 
     fn placed_forget(&self, project: &str, agent: &str) -> anyhow::Result<()> {
+        self.placed_reads_drop(&Placed::key(project, agent));
         placed_delete(&self.engine.store, project, agent)
+    }
+
+    fn placed_reads_drop(&self, key: &str) {
+        self.placed_reads.lock().unwrap().remove(key);
+    }
+
+    /// A local agent was deleted: Undo now means that agent, not an older one of the same name
+    /// that was deleted on another computer.
+    pub(super) fn placed_ended_clear(&self, project: &str, agent: &str) {
+        if let Err(error) = ended_delete(&self.engine.store, project, agent) {
+            tracing::warn!(%error, "could not drop the kept record of a deleted agent");
+        }
     }
 
     pub(super) fn placed_all(&self) -> Vec<Placed> {
@@ -229,23 +255,12 @@ impl Host {
     /// `agents {all}`: this runtime's agents, then those it placed on other computers. A
     /// computer that does not answer shows its agents as last remembered.
     pub(crate) async fn all_agents_placed(self: &Arc<Self>) -> anyhow::Result<Value> {
-        // The agents of computers that joined this runtime first (ADR 0139).
-        self.adopt_computers().await;
+        // The agents of computers that joined this runtime first (ADR 0139), then those placed
+        // on each computer: each computer is asked at once and within one bound.
+        let fresh = self.placed_reads().await;
         let mut rows = self.all_agents()?;
         let list = rows.as_array_mut().expect("a list");
-        // Each computer is asked at once: a slow one costs its bound once, not once per agent.
-        // A mirror was just read from its computer.
-        let fresh = futures::future::join_all(self.placed_all().into_iter().map(|p| async {
-            let p = if p.mirror {
-                p
-            } else {
-                self.placed_fresh(p).await?
-            };
-            let work = self.placed_work(&p).await;
-            Some((p, work))
-        }))
-        .await;
-        for (placed, work) in fresh.into_iter().flatten() {
+        for (placed, work) in fresh {
             let Some(project) = self
                 .engine
                 .store
@@ -297,39 +312,137 @@ impl Host {
         Ok(rows)
     }
 
-    /// The work of a placed agent that its record says has some, from its computer: an idle
-    /// agent has none and an away computer is not asked.
-    async fn placed_work(&self, placed: &Placed) -> Option<(bool, Vec<Value>)> {
-        let agent = &placed.record;
-        if agent.running.is_empty() {
-            return Some((false, Vec::new()));
+    /// Every placed agent as its computer says it is now, with its work. Each computer is
+    /// asked at once and within one bound for everything asked of it (its agents, their
+    /// folders and work), however many agents it holds; what it said is reused for a moment,
+    /// so that the sidebar, Schedules and Search asking together cost it one round. A computer
+    /// that does not answer in time shows its agents as remembered.
+    async fn placed_reads(&self) -> Vec<(Placed, Option<Work>)> {
+        let _gate = self.placed_listing.lock().await;
+        let deadline = tokio::time::Instant::now() + READ;
+        let targets = self.adoption_targets().await;
+        let mut places: Vec<String> = targets.iter().map(|(p, _)| p.clone()).collect();
+        for p in self.placed_all() {
+            if !places.contains(&p.place) {
+                places.push(p.place);
+            }
         }
-        let chat = self.held_chat(&placed.session)?;
-        if self.links.state(&chat.place) != Some(State::Ok) {
-            return None;
+        let targets = &targets;
+        futures::future::join_all(places.iter().map(|place| async move {
+            if let Some((_, runtime)) = targets.iter().find(|(p, _)| p == place) {
+                self.adopt_from(place, runtime, deadline).await;
+            }
+            self.placed_reads_of(place, deadline).await
+        }))
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
+    /// `placed_reads` for the agents placed on one computer.
+    async fn placed_reads_of(
+        &self,
+        place: &str,
+        deadline: tokio::time::Instant,
+    ) -> Vec<(Placed, Option<Work>)> {
+        let mut out = Vec::new();
+        let mut asked: std::collections::BTreeMap<String, Vec<Placed>> = Default::default();
+        for p in self.placed_all().into_iter().filter(|p| p.place == place) {
+            let key = Placed::key(&p.project, &p.record.name);
+            let kept = self
+                .placed_reads
+                .lock()
+                .unwrap()
+                .get(&key)
+                .filter(|(at, _)| at.elapsed() < SHARED)
+                .map(|(_, work)| work.clone());
+            match kept {
+                Some(work) => out.push((p, work)),
+                None => asked.entry(p.session.clone()).or_default().push(p),
+            }
         }
-        self.place_work(&chat, &agent.name).await
+        let read = futures::future::join_all(
+            asked
+                .into_values()
+                .map(|group| self.placed_read(group, deadline)),
+        )
+        .await;
+        for (placed, work, online) in read.into_iter().flatten() {
+            if online {
+                self.placed_reads.lock().unwrap().insert(
+                    Placed::key(&placed.project, &placed.record.name),
+                    (std::time::Instant::now(), work.clone()),
+                );
+            }
+            out.push((placed, work));
+        }
+        out
+    }
+
+    /// The agents of one chat's replica on one computer, read together: its agent list once,
+    /// then each agent's folder and work, all before the computer's deadline. `online` is
+    /// whether the computer was asked.
+    async fn placed_read(
+        &self,
+        group: Vec<Placed>,
+        deadline: tokio::time::Instant,
+    ) -> Vec<(Placed, Option<Work>, bool)> {
+        let idle = |p: &Placed| (p.record.running.is_empty()).then(|| (false, Vec::new()));
+        let chat = group.first().and_then(|p| self.held_chat(&p.session));
+        let Some(chat) = chat.filter(|c| self.links.state(&c.place) == Some(State::Ok)) else {
+            return group
+                .into_iter()
+                .map(|p| {
+                    let work = idle(&p);
+                    (p, work, false)
+                })
+                .collect();
+        };
+        let agents = if group.iter().all(|p| p.mirror) {
+            None
+        } else {
+            match tokio::time::timeout_at(deadline, self.place_agents(&chat)).await {
+                Ok(Ok(agents)) => Some(agents),
+                _ => None,
+            }
+        };
+        let agents = &agents;
+        let chat = &chat;
+        futures::future::join_all(group.into_iter().map(|p| async move {
+            // A mirror was just read from its computer.
+            let p = if p.mirror {
+                p
+            } else {
+                self.placed_fresh(p, chat, agents.as_deref(), deadline)
+                    .await?
+            };
+            let work = match idle(&p) {
+                Some(work) => Some(work),
+                None => self.place_work(chat, &p.record.name, deadline).await,
+            };
+            Some((p, work, true))
+        }))
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     /// `placed` as its computer says it is now; as remembered when it does not answer. `None`
     /// when the agent is no longer placed here (ended or moved back while this ran).
-    async fn placed_fresh(&self, placed: Placed) -> Option<Placed> {
-        let Some(chat) = self.held_chat(&placed.session) else {
-            return Some(placed);
-        };
-        if self.links.state(&chat.place) != Some(State::Ok) {
-            return Some(placed);
-        }
+    async fn placed_fresh(
+        &self,
+        placed: Placed,
+        chat: &HeldChat,
+        agents: Option<&[AgentRecord]>,
+        deadline: tokio::time::Instant,
+    ) -> Option<Placed> {
         let name = placed.record.name.clone();
-        let (agents, folder) = tokio::join!(
-            tokio::time::timeout(READ, self.place_agents(&chat)),
-            tokio::time::timeout(READ, self.place_folder(&chat, &name, None)),
-        );
-        let record = match agents {
-            Ok(Ok(agents)) => agents.into_iter().find(|a| a.name == name),
-            _ => None,
-        };
-        let folder = match folder {
+        let record = agents.and_then(|agents| agents.iter().find(|a| a.name == name).cloned());
+        let folder = match tokio::time::timeout_at(deadline, self.place_folder(chat, &name, None))
+            .await
+        {
             Ok(Ok(folder)) => Some(folder),
             Ok(Err(error)) => {
                 tracing::warn!(%error, place = %placed.place, "could not read a placed agent's folder");
@@ -361,6 +474,7 @@ impl Host {
         record: Option<AgentRecord>,
         folder: Option<(String, bool)>,
     ) -> anyhow::Result<Option<Placed>> {
+        self.placed_reads_drop(&Placed::key(&seen.project, &seen.record.name));
         remember_in(&self.engine.store, seen, record, folder)
     }
 
@@ -526,7 +640,9 @@ impl Host {
     }
 
     /// Undo of a delete for an agent that ran on another computer: it starts there again as it
-    /// was and is placed here as before. `false` when no such agent was deleted.
+    /// was and is placed here as before. `false` when no such agent was deleted. An agent of
+    /// that name already running there (a first Undo that stopped half way) is taken as it is,
+    /// and one started here is ended again when it cannot be placed: never two.
     pub(super) async fn placed_restore(&self, project: &str, agent: &str) -> anyhow::Result<bool> {
         if self.placed_get(project, agent).is_some() {
             return Ok(true);
@@ -537,31 +653,72 @@ impl Host {
         let chat = self
             .held_chat(&ended.session)
             .ok_or_else(|| anyhow::anyhow!("{} no longer holds `{agent}`", ended.place))?;
-        let spawned = self
-            .place_op(
-                &chat,
-                ResourceOperationKind::SpawnAgent,
-                json!({ "spec": ended.record.spec }),
-            )
-            .await?;
-        self.placed_keep(&Placed {
-            record: serde_json::from_value(spawned)?,
-            ..ended
-        })?;
+        let running = match tokio::time::timeout(READ, self.place_agents(&chat)).await {
+            Ok(there) => there?
+                .into_iter()
+                .find(|a| a.name == agent && a.state != AgentState::Terminated),
+            Err(_) => anyhow::bail!("{} did not answer in time", ended.place),
+        };
+        let started = running.is_none();
+        let record = match running {
+            Some(record) => record,
+            None => {
+                let spawned = self
+                    .place_op(
+                        &chat,
+                        ResourceOperationKind::SpawnAgent,
+                        json!({ "spec": ended.record.spec }),
+                    )
+                    .await?;
+                match serde_json::from_value(spawned) {
+                    Ok(record) => record,
+                    Err(error) => {
+                        self.unstart(&chat, agent).await;
+                        return Err(error.into());
+                    }
+                }
+            }
+        };
+        let kept = self.placed_keep(&Placed { record, ..ended });
+        if let Err(error) = kept {
+            if started {
+                self.unstart(&chat, agent).await;
+            }
+            return Err(error);
+        }
         ended_delete(&self.engine.store, project, agent)?;
         Ok(true)
+    }
+
+    /// End an agent just started on a computer for an Undo that could not finish.
+    async fn unstart(&self, chat: &HeldChat, agent: &str) {
+        let ended = self
+            .place_op(
+                chat,
+                ResourceOperationKind::TerminateAgent,
+                json!({ "agent": agent }),
+            )
+            .await;
+        if let Err(error) = ended {
+            tracing::warn!(%error, place = %chat.place, "could not end an agent an Undo started");
+        }
     }
 
     /// What an agent on another computer is doing now, from the chats it lists: whether one
     /// asks the person, and the chats at work or waiting, waiting first. `None` when its
     /// computer did not answer in time.
-    async fn place_work(&self, chat: &HeldChat, agent: &str) -> Option<(bool, Vec<Value>)> {
+    async fn place_work(
+        &self,
+        chat: &HeldChat,
+        agent: &str,
+        deadline: tokio::time::Instant,
+    ) -> Option<Work> {
         let asked = self.place_op(
             chat,
             ResourceOperationKind::AgentConversations,
             json!({ "agent": agent }),
         );
-        let rows = tokio::time::timeout(READ, asked).await.ok()?.ok()?;
+        let rows = tokio::time::timeout_at(deadline, asked).await.ok()?.ok()?;
         let mut live: Vec<Value> = rows
             .as_array()?
             .iter()
@@ -608,35 +765,48 @@ impl Host {
         input: &Value,
     ) -> anyhow::Result<Value> {
         let (chat, names) = self.place_chat_of(project, place)?;
-        let schedule = json!({ "schedule": input["schedule"] });
-        let (kind, input) = match op {
-            "list" => (ResourceOperationKind::Schedules, json!({})),
-            "pause" => (ResourceOperationKind::SchedulePause, schedule),
-            "resume" => (ResourceOperationKind::ScheduleResume, schedule),
-            "run" => (ResourceOperationKind::ScheduleRun, schedule),
-            "delete" => (ResourceOperationKind::Unschedule, schedule),
+        let kind = match op {
+            "list" => ResourceOperationKind::Schedules,
+            "pause" => ResourceOperationKind::SchedulePause,
+            "resume" => ResourceOperationKind::ScheduleResume,
+            "run" => ResourceOperationKind::ScheduleRun,
+            "delete" => ResourceOperationKind::Unschedule,
             _ => anyhow::bail!("a schedule of an agent on {place} is changed on {place}"),
         };
-        let asked = self.place_op(&chat, kind, input);
-        let answer = match tokio::time::timeout(READ, asked).await {
-            Ok(answer) => answer?,
-            Err(_) => anyhow::bail!("{place} did not answer in time"),
+        let asked = async {
+            // The computer's schedules of the whole folder: only those of the agents placed
+            // there are shown, and only those are acted on.
+            let rows = self
+                .place_op(&chat, ResourceOperationKind::Schedules, json!({}))
+                .await?;
+            let mine = rows
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|s| names.iter().any(|n| s["agent"] == n.as_str()))
+                .cloned()
+                .collect::<Vec<_>>();
+            if op == "list" {
+                return Ok(Value::Array(
+                    mine.into_iter()
+                        .map(|mut s| {
+                            s["place"] = json!(place);
+                            s
+                        })
+                        .collect(),
+                ));
+            }
+            let id = &input["schedule"];
+            anyhow::ensure!(
+                !id.is_null() && mine.iter().any(|s| s["id"] == *id),
+                "that schedule is not one of the agents on {place}"
+            );
+            self.place_op(&chat, kind, json!({ "schedule": id })).await
         };
-        if op != "list" {
-            return Ok(answer);
+        match tokio::time::timeout(READ, asked).await {
+            Ok(answer) => answer,
+            Err(_) => anyhow::bail!("{place} did not answer in time"),
         }
-        let rows = answer
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|s| names.iter().any(|n| s["agent"] == n.as_str()))
-            .cloned()
-            .map(|mut s| {
-                s["place"] = json!(place);
-                s
-            })
-            .collect::<Vec<_>>();
-        Ok(Value::Array(rows))
     }
 }
 
@@ -670,22 +840,55 @@ pub(super) fn placed_write(store: &ark_store::Store, placed: &Placed) -> anyhow:
     Ok(())
 }
 
+/// A deleted placed agent as kept for Undo.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Ended {
+    ended_ms: u64,
+    #[serde(flatten)]
+    placed: Placed,
+}
+
+fn now_ms() -> u64 {
+    u64::try_from(time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000).unwrap_or(0)
+}
+
+/// Keep `placed` for Undo and drop the records that are past their time.
 fn ended_keep(store: &ark_store::Store, placed: &Placed) -> anyhow::Result<()> {
     store.put_record(
         ENDED,
         &Placed::key(&placed.project, &placed.record.name),
         &placed.project,
-        &serde_json::to_value(placed)?,
+        &serde_json::to_value(Ended {
+            ended_ms: now_ms(),
+            placed: placed.clone(),
+        })?,
     )?;
+    for old in store.list_records(ENDED, None).unwrap_or_default() {
+        if let Ok(old) = serde_json::from_value::<Ended>(old) {
+            if ended_expired(&old) {
+                ended_delete(store, &old.placed.project, &old.placed.record.name)?;
+            }
+        }
+    }
     Ok(())
 }
 
+fn ended_expired(ended: &Ended) -> bool {
+    now_ms().saturating_sub(ended.ended_ms) > ENDED_KEPT_MS
+}
+
+/// The kept record of a deleted placed agent; one past its time is removed and not returned.
 fn ended_read(store: &ark_store::Store, project: &str, agent: &str) -> Option<Placed> {
-    store
+    let ended: Ended = store
         .get_record(ENDED, &Placed::key(project, agent))
         .ok()
         .flatten()
-        .and_then(|v| serde_json::from_value(v).ok())
+        .and_then(|v| serde_json::from_value(v).ok())?;
+    if ended_expired(&ended) {
+        let _ = ended_delete(store, project, agent);
+        return None;
+    }
+    Some(ended.placed)
 }
 
 fn ended_delete(store: &ark_store::Store, project: &str, agent: &str) -> anyhow::Result<()> {

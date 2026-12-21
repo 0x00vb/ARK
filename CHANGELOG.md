@@ -32,6 +32,19 @@
 - The Terminal of an agent on another computer opens in the agent's own folder there. The
   `terminal_open` resource operation takes `agent`; a computer older than this version ignores
   it and opens the project's folder.
+- Undo after Delete brings back the agent deleted last. A scout deleted on another computer, then
+  a scout made and deleted here, brought the far one back. Deleting an agent here now drops the
+  kept record of an older delete of that name, and a kept record is dropped after Undo used it
+  and after a day. Undo asked again after it stopped half way takes the agent already running
+  there instead of starting a second, and ends one it started when it cannot place it.
+- The Schedules view pauses, resumes, runs or deletes only schedules of agents this computer
+  placed or lists on that computer. It forwarded any schedule id of the far folder.
+- A listing of agents asks each computer within one 3 s bound for everything (its agents, their
+  folders and chats at work) instead of 3 s for each step, reads each computer's agent list once
+  per folder, and reuses what it read for 2 s, so the sidebar, Schedules and Search at once ask
+  it once. A chat at work on another computer can show up to 2 s later.
+- The Chats menu words a computer's raw failure ("laptop: serde: ...") plainly and keeps the
+  computer's name.
 
 ## [0.69.0] - 2026-12-21
 

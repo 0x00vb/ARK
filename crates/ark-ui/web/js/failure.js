@@ -43,3 +43,20 @@ export function plainFailure(raw) {
   if (MALFORMED.test(text)) return { text: "This AI sent a reply ARK could not read. Try again." };
   return { text: "Something went wrong with this AI. Try again." };
 }
+
+// A computer words a failure of its own as "<computer>: <what the runtime there said>". The runtime's
+// raw words are replaced and the computer's name stays; words already plain pass through.
+const OF_COMPUTER = /^(?!(?:provider|serde|io|store|adapter|http|claude code)\b)([^:{}\n]{1,40}): ([\s\S]+)$/i;
+
+/// `{ text }` for a failure that a computer reported in raw words, else null (shown as it came, or
+/// not a computer's: use `plainFailure`).
+export function plainComputerFailure(raw) {
+  const given = String(raw || "").trim();
+  const [, name, said] = OF_COMPUTER.exec(given) || [];
+  if (!name || !plainFailure(said)) return null;
+  if (LIMIT.test(said)) return { text: `${name} is busy or at its limit. Try again soon.` };
+  if (SIGN_IN.test(said)) return { text: `${name} needs you to sign in again.` };
+  if (TROUBLE.test(said)) return { text: `${name} is having trouble right now. Try again in a moment.` };
+  if (MALFORMED.test(said)) return { text: `${name} sent a reply ARK could not read. Try again.` };
+  return { text: `Something went wrong on ${name}. Try again.` };
+}

@@ -3,7 +3,7 @@
 // place; the first time, three placeholder rows hold its place.
 
 import { h, icon, ago } from "./dom.js";
-import { plainFailure } from "./failure.js";
+import { plainComputerFailure, plainFailure } from "./failure.js";
 
 const SHOWN = 8;
 const lists = new Map();
@@ -71,7 +71,7 @@ export function openRecent(anchor, { keyboard, key, load, current, newChat, open
     } catch (error) {
       // The reason shows as the host worded it (a computer that does not answer is named); a raw failure is worded plainly.
       const raw = String(error?.message || "").trim();
-      const reason = raw.length > 120 ? "" : plainFailure(raw)?.text || raw;
+      const reason = raw.length > 120 ? "" : (plainComputerFailure(raw) || plainFailure(raw))?.text || raw;
       if (mine === generation && menu.isConnected) draw({ error: true, reason });
       return;
     }

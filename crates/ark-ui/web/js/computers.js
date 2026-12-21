@@ -56,7 +56,7 @@ function section(el, ark) {
       return;
     }
     clear(list);
-    if (!v.computers.length) list.append(h("p.settings-none", "None yet."));
+    if (!v.computers.length) list.append(h("p.settings-none", "Only this computer."));
     for (const c of v.computers) {
       const detail = [STATE[c.state] || "Not set up"];
       const controls = [];

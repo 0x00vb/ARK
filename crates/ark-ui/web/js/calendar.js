@@ -102,7 +102,7 @@ export function calendarView(el, file, sourceLabel = 'Source', options = {}) {
       if (visible.length < items.length) cell.append(h('button.cal-date', { type: 'button', 'aria-label': `${items.length - visible.length} more items on ${dateLabel(day)}`, onclick: openDay }, `${items.length - visible.length} more`));
       grid.append(cell);
     }
-    if (!data.events.some(event => days.some(day => calendarOnDay(event, day, data.timezone)))) body.append(h('p.cal-empty', 'No items in this period'));
+    if (!data.events.some(event => days.some(day => calendarOnDay(event, day, data.timezone)))) body.append(h('p.cal-empty', `Nothing planned ${mode === 'month' ? 'this month' : mode === 'week' ? 'this week' : 'this day'}`));
     body.append(grid);
   }
 

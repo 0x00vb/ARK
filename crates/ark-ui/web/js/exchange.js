@@ -125,7 +125,7 @@ export function exchangeView({ surface, people, read, onClose, sink = null, agen
     for (const [k, node] of rows) if (!keep.has(k)) { node.remove(); rows.delete(k); }
     want.forEach(([, node], i) => { if (root.children[i] !== node) root.insertBefore(node, root.children[i] || null); });
     if (!messages.length) {
-      if (!root.querySelector(".xempty")) root.append(h("p.xempty", "No messages yet."));
+      if (!root.querySelector(".xempty")) root.append(h("p.xempty", "They have not talked."));
     } else root.querySelector(".xempty")?.remove();
     el.dataset.state = messages.length ? "ready" : "empty";
     if (stick) scroller.scrollTop = scroller.scrollHeight;

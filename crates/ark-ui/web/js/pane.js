@@ -472,7 +472,7 @@ export function invocationView(el, api, id) {
   el.classList.add("insp");
   return loadInto(el, () => api.call("invocation", { id }), (inv) => {
     clear(el);
-    if (!inv) return el.append(h("div.insp-empty", `No evidence matches ${id}.`));
+    if (!inv) return el.append(h("div.insp-empty", `No evidence for ${id}.`));
     el.append(h("div.insp-hero", h("div.hero-title.mono", inv.action), h("div.hero-sub", `inv:${inv.id.slice(0, 8)} · ${inv.status}${inv.finished_at ? ` · ${new Date(inv.finished_at).toLocaleString()}` : ""}`)));
     el.append(section("Input", h("pre.code-block", JSON.stringify(inv.input, null, 2))));
     if (inv.command) el.append(section("Command", h("pre.code-block", inv.command.join(" "))));

@@ -21,7 +21,7 @@ function servers(el, ark) {
   const draw = (all) => {
     clear(list);
     if (!all.length) {
-      list.append(h("p.settings-none", "No servers yet."));
+      list.append(h("p.settings-none", "No tool servers."));
       return;
     }
     for (const p of all) {

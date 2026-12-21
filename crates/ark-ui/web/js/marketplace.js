@@ -8,6 +8,7 @@ import { registry } from "./ext.js";
 import { pluginArtwork } from "./plugin-art.js";
 import { skillsMarketplace } from "./marketplace-skills.js";
 import { openOutside } from "./links.js";
+import { emptyState as emptyBlock, echo } from "./empty.js";
 
 function entryIcon(entry) {
   return pluginArtwork(entry);
@@ -181,16 +182,12 @@ function marketplace(el, ark) {
 
   const emptyState = () => {
     if (loading) return h("p.settings-none", { role: "status" }, "Loading plugins…");
-    if (query) return h("p.settings-none", { role: "status" }, "No plugins match that search.");
+    if (query) return emptyBlock({ kind: "quiet", status: true, line: `No plugins match ${echo(query)}`, action: { label: "Clear search", ghost: true, run: clearSearch } });
     if (catalogError && account?.state === "signed_out") {
-      return h("div.settings-none", { role: "status" },
-        h("p", "Sign in to your ARK Account to see managed plugins."),
-        h("button.btn.primary.small", { type: "button", onclick: () => ark.openSettings("account") }, "Open Account"));
+      return emptyBlock({ kind: "quiet", line: "Sign in to see managed plugins.", action: { label: "Open Account", run: () => ark.openSettings("account") } });
     }
-    if (catalogError) return h("div.settings-none", { role: "status" },
-      h("p", "Managed plugins could not be loaded."),
-      h("button.btn.ghost.small", { type: "button", onclick: load }, "Retry"));
-    return h("p.settings-none", { role: "status" }, "No plugins are available yet.");
+    if (catalogError) return emptyBlock({ kind: "quiet", status: true, line: "Managed plugins could not be loaded.", action: { label: "Retry", ghost: true, run: load } });
+    return emptyBlock({ kind: "quiet", line: "No plugins available." });
   };
 
   const catalogStatus = () => {
@@ -205,6 +202,12 @@ function marketplace(el, ark) {
     if (capabilityError) statuses.push(h("div.market-notice", { role: "status" }, "Plugins on this computer could not be loaded. ",
       h("button.btn.ghost.small", { type: "button", onclick: load }, "Retry")));
     return statuses;
+  };
+
+  const clearSearch = () => {
+    query = "";
+    drawCatalog();
+    body.querySelector(".market-search")?.focus();
   };
 
   const drawCatalog = () => {

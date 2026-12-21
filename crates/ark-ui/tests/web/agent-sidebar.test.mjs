@@ -33,7 +33,7 @@ export function agentRows(count, { projects = ["a", "b", "c", "d", "e", "f"], tw
   return rows;
 }
 
-async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {}, scheds = null, scope = null, desktop = false, settle = true } = {}) {
+async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {}, scheds = null, scope = null, desktop = false, settle = true, failHello = false, signedOut = false } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: coarse, reducedMotion });
   if (scope) await context.addInitScript((scope) => localStorage.setItem("ark-project:fixture", JSON.stringify(scope)), scope);
   if (pins || hidden) await context.addInitScript(([pins, hidden]) => {
@@ -119,7 +119,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     throw Error(`Unknown fixture resource ${key}`);
   };
   const rpc = {
-    hello: () => ({ summary: structuredClone(summary), ui: {}, commands: [], seq: 0, working: [], approvals: [], runtime: "fixture" }),
+    hello: () => { if (failHello) throw Error("The runtime is not answering"); return { summary: structuredClone(summary), ui: {}, commands: [], seq: 0, working: [], approvals: [], runtime: "fixture" }; },
     summary: () => structuredClone(summary),
     projects: () => structuredClone(projects),
     add_project: (params) => {
@@ -195,12 +195,13 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     try {
       const url = new URL(req.url, "http://fixture");
       if (url.pathname === "/events") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": ready\n\n"); stream = res; return; }
-      if (url.pathname === "/session") { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ signed_in: true, pairing: false })); return; }
+      if (url.pathname === "/session") { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ signed_in: !signedOut, pairing: signedOut })); return; }
       if (url.pathname === "/manifest.webmanifest") { res.setHeader("content-type", "application/manifest+json"); res.end(JSON.stringify({ name: "fixture", start_url: "/index.html" })); return; }
       if (url.pathname === "/rpc") {
         let raw = ""; for await (const chunk of req) raw += chunk;
         const { method, params } = JSON.parse(raw);
         calls.push({ method, params });
+        if (signedOut) { res.writeHead(401).end(); return; }
         res.setHeader("content-type", "application/json");
         if (!Object.hasOwn(rpc, method)) { unexpected.push(`RPC ${method}`); res.end(JSON.stringify({ ok: false, error: `Unknown fixture RPC ${method}` })); return; }
         try { res.end(JSON.stringify({ ok: true, result: await rpc[method](params || {}) })); }
@@ -216,8 +217,8 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
-    await page.locator("#agents .agent-btn").first().waitFor({ state: "attached" });
-    if (agentView) await page.evaluate(() => {
+    if (!failHello && !signedOut) await page.locator("#agents .agent-btn").first().waitFor({ state: "attached" });
+    if (agentView && !failHello && !signedOut) await page.evaluate(() => {
       window.opened = [];
       window.ark.agentIdentity((name) => ["white", "blue", "pearl", "ink"][name.length % 4]);
       window.ark.view({ id: "agent-chat", title: "Chat", agentConversation: true, resourceScoped: true, render(el, params, scoped) {
@@ -233,7 +234,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
         };
       } });
     });
-    if (settle && agentView && !failAgents && !holdAgents) await page.waitForFunction((n) => document.querySelectorAll("#agents .agent-item:not(.placeholder):not([data-kind=\"live\"])").length === n, 1 + agents.filter((a) => !(hidden || []).some((h) => h.id === a.project)).length);
+    if (settle && agentView && !failHello && !signedOut && !failAgents && !holdAgents) await page.waitForFunction((n) => document.querySelectorAll("#agents .agent-item:not(.placeholder):not([data-kind=\"live\"])").length === n, 1 + agents.filter((a) => !(hidden || []).some((h) => h.id === a.project)).length);
     await run(page, { calls, emit, control, summary });
     assert.deepEqual(errors, [], "uncaught page errors");
     assert.deepEqual(unexpected, [], "unexpected fixture requests");
@@ -1166,8 +1167,12 @@ test("an app with only its agents and none yet shows one New agent button", () =
   const start = page.locator("#no-agents button");
   await start.waitFor();
   assert.equal((await start.innerText()).trim(), "New agent");
+  assert.equal(await page.locator("#no-agents .empty").getAttribute("data-pose"), "friendly");
+  assert.equal(await page.locator("#no-agents .empty-line").innerText(), "Ready when you are.");
+  assert.equal(await page.locator("#no-agents .empty").getAttribute("role"), null, "a first-run state is static: no live region");
+  assert.equal(await page.evaluate(() => window.ark.empty), undefined, "the component is not page API");
   await start.click();
-  await page.waitForFunction(() => /no-agents-new/.test(window.madeFrom || ""));
+  await page.waitForFunction(() => /empty-action/.test(window.madeFrom || ""));
   await page.waitForFunction(() => !document.querySelector('#agents [data-key="ark"]'), null, { timeout: 2000 });
   // Settings (or a chat from Search) opened from the start state replaces it.
   await page.evaluate(() => window.ark.openSettings());
@@ -1310,6 +1315,10 @@ const openSchedules = async (page) => {
   await page.locator('#sidebar-views [data-view="schedules"]').click();
   await page.locator(".schedules .sched-head").waitFor();
 };
+const newSchedule = async (page) => {
+  await page.locator(".sched-list .sched-row, .sched-list > .empty, .sched-list .sched-down").first().waitFor();
+  await page.locator(".sched-head button:visible, .sched-list > .empty .empty-action").first().click();
+};
 const rowTexts = (page) => page.locator(".sched-row .sched-what").allTextContents();
 
 test("Schedules lists every folder's schedules, running first, then soonest, paused last, in plain words", () => fixture(async (page) => {
@@ -1414,7 +1423,7 @@ test("Schedules: the run line says in words how the last run ended, only when it
 
 test("New: pick an agent, say what, Every on weekdays; Save once even when pressed twice; a refusal stays under Save", () => fixture(async (page, { control }) => {
   await openSchedules(page);
-  await page.locator(".sched-head").getByRole("button", { name: "New" }).click();
+  await newSchedule(page);
   const save = page.locator(".sched-form").getByRole("button", { name: "Save" });
   assert.equal(await save.isDisabled(), true, "no agent and no words yet");
   await page.locator(".sched-agent", { hasText: "Writer" }).click();
@@ -1572,10 +1581,100 @@ test("Schedules has no button without an app that draws agents' chats, and says 
   }, { agentView: false, scheds: {} });
   await fixture(async (page) => {
     await openSchedules(page);
-    await page.locator(".sched-none", { hasText: "No schedules" }).waitFor();
+    await page.locator(".sched-list .empty", { hasText: "Nothing scheduled" }).waitFor();
     await shot(page, "schedules-empty-light");
   }, { scheds: {} });
 });
+
+test("an empty Schedules view holds New schedule in its state, and the header button is back with the first schedule", () => fixture(async (page) => {
+  await openSchedules(page);
+  const stage = page.locator(".sched-list > .empty");
+  await stage.waitFor();
+  assert.equal(await stage.locator(".empty-line").innerText(), "Nothing scheduled");
+  assert.equal(await stage.locator("button").innerText(), "New schedule");
+  assert.equal(await page.locator(".sched-head button").isVisible(), false, "one entry point");
+  await stage.locator("button").click();
+  await page.locator(".sched-form textarea").waitFor();
+  assert.equal(await page.locator(".sched-head button").isVisible(), true);
+  await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
+  await page.keyboard.press("Escape");
+  await stage.waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.className), "btn primary empty-action", "focus goes back to the action");
+}, { scheds: {} }));
+
+test("when a folder does not answer, Schedules is not empty: it says so and a person can still create", () => fixture(async (page, { control }) => {
+  control.silent = "a";
+  await openSchedules(page);
+  await page.locator(".sched-down").waitFor();
+  assert.equal(await page.locator(".sched-list > .empty").count(), 0);
+  assert.equal(await page.locator(".sched-head button").isVisible(), true);
+  await page.locator(".sched-head button").click();
+  await page.locator(".sched-form textarea").waitFor();
+}, { scheds: {} }));
+
+test("deleting the last schedule shows the empty state with focus on its action", () => fixture(async (page) => {
+  await openSchedules(page);
+  await page.locator(".sched-row", { hasText: "Only one" }).focus();
+  await page.keyboard.press("Delete");
+  await page.locator(".sched-list > .empty").waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement.className), "btn primary empty-action");
+}, { agents: agentRows(1, { twin: false }), scheds: { a: [sched("s-1", "Mia", "Only one")] } }));
+
+test("a runtime that does not answer says Not connected with a Try again that reloads", () => fixture(async (page) => {
+  const empty = page.locator("#thread .empty");
+  await empty.waitFor();
+  assert.equal(await empty.locator(".empty-line").innerText(), "Not connected");
+  assert.equal(await empty.getAttribute("role"), "status");
+  assert.equal(await empty.locator(".empty-detail").innerText(), "The runtime is not answering");
+  const reloaded = page.waitForEvent("framenavigated");
+  await empty.getByRole("button", { name: "Try again" }).click();
+  await reloaded;
+}, { failHello: true }));
+
+test("the sign-in screen is one quiet line that keeps Settings › Devices together, at 1180 and 700 px", () => fixture(async (page) => {
+  const empty = page.locator("#thread .empty");
+  await empty.waitFor();
+  assert.equal(await page.locator("h1.sr-only").innerText(), "Sign in");
+  assert.equal(await empty.locator(".empty-line").count(), 0, "no heading-sized line");
+  const line = empty.locator(".empty-detail");
+  assert.match(await line.innerText(), /Settings\u00a0›\u00a0Devices/);
+  for (const width of [1180, 700]) {
+    await page.setViewportSize({ width, height: 800 });
+    const look = await line.evaluate((node) => ({ size: getComputedStyle(node).fontSize, weight: getComputedStyle(node).fontWeight, lines: Math.round(node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight)) }));
+    assert.deepEqual(look, { size: "13.5px", weight: "400", lines: 1 }, `at ${width}`);
+    const box = await empty.boundingBox();
+    assert.ok(box.width >= 300 && Math.abs(box.x + box.width / 2 - width / 2) <= 2, `centered and not squeezed at ${width}: ${JSON.stringify(box)}`);
+    assert.ok(box.y > 120 && box.y + box.height < 700, `in the middle of the window, not at the top at ${width}`);
+    assert.equal(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest("#thread .empty"), [box.x + box.width / 2, box.y + 40]), true, `nothing covers the screen at ${width}`);
+  }
+}, { signedOut: true }));
+
+test("Search with no match echoes the words and says it as a status; with no chats it says so plainly", () => fixture(async (page) => {
+  await page.locator("#search-chats").click();
+  const input = page.locator(".palette-input");
+  await input.fill("zzz");
+  const line = page.locator(".palette-empty");
+  await page.waitForFunction(() => document.querySelector(".palette-empty")?.textContent !== "Searching…");
+  assert.equal(await line.innerText(), "No match for \"zzz\"");
+  const live = page.locator(".palette-box > [role=status]");
+  assert.equal(await line.getAttribute("role"), null, "the visible line is not a fresh live node");
+  assert.equal(await live.textContent(), "No match for \"zzz\"");
+  await page.evaluate(() => { document.querySelector(".palette-box > [role=status]").dataset.same = "yes"; });
+  await input.fill("zzzz");
+  await page.waitForFunction(() => document.querySelector(".palette-empty")?.textContent === 'No match for "zzzz"');
+  assert.equal(await live.getAttribute("data-same"), "yes", "one live region, updated in place");
+  assert.equal(await live.textContent(), "No match for \"zzzz\"");
+  assert.equal(await page.locator(".palette-box > [role=status]").count(), 1);
+  assert.equal(await page.locator(".palette-empty img").count(), 0, "no pet in a utility list");
+}));
+
+test("the Recent chats menu with no chat says No chats", () => fixture(async (page) => {
+  await agent(page, "a", "Mia").click();
+  await page.getByText(/Chat with Mia/).waitFor();
+  await page.locator(".identity-chats-btn").click();
+  await page.locator(".recent-none").waitFor();
+  assert.equal(await page.locator(".recent-none").innerText(), "No chats");
+}, { conversations: { "a:Mia": [] } }));
 
 test("Schedules in dark and in a narrow window", () => fixture(async (page) => {
   await openSchedules(page);
@@ -1691,7 +1790,7 @@ test("a picked project that was hidden falls back to All", () => fixture(async (
 
 test("a Save whose answer is lost after the schedule was made shows that one, and sends nothing again", () => fixture(async (page, { control }) => {
   await openSchedules(page);
-  await page.locator(".sched-head").getByRole("button", { name: "New" }).click();
+  await newSchedule(page);
   await page.locator(".sched-agent", { hasText: "Writer" }).click();
   await page.locator(".sched-form textarea").fill("Back up the notes");
   control.loseSave = true;
@@ -1703,7 +1802,7 @@ test("a Save whose answer is lost after the schedule was made shows that one, an
   // Another failure the host answered: a plain line under Save, the words kept, Save again.
   control.loseSave = false;
   control.refuseSave = "store: disk I/O error {code: 5}";
-  await page.locator(".sched-head").getByRole("button", { name: "New" }).click();
+  await newSchedule(page);
   await page.locator(".sched-agent", { hasText: "Writer" }).click();
   await page.locator(".sched-form textarea").fill("Water the plants");
   await page.locator(".sched-form").getByRole("button", { name: "Save" }).click();

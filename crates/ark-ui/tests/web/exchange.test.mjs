@@ -355,7 +355,7 @@ test("no exchange: no line, and an empty exchange says so", async () => {
   await page.close();
   const empty = await open({ setup: "window.state.talks.cmo = [];" });
   await empty.locator(".xline").first().click();
-  await empty.getByText("No messages yet.").waitFor();
+  await empty.getByText("They have not talked.").waitFor();
   await empty.close();
 });
 

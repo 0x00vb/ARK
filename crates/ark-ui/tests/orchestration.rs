@@ -2089,3 +2089,35 @@ async fn a_job_declares_its_files_and_the_task_call_says_why_it_ended() {
         "{refused}"
     );
 }
+
+/// A job that sets no budget has the unattended one, as a scheduled run does (ADR 0154).
+#[tokio::test]
+async fn a_job_without_a_budget_has_the_unattended_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open_with(
+        dir.path(),
+        Arc::new(AtomicUsize::new(0)),
+        model("notes.read", json!({})),
+    )
+    .await;
+    host.call(
+        "spawn_agent",
+        json!({ "spec": { "name": "scribe", "tools": ["notes.*"] } }),
+    )
+    .await
+    .unwrap();
+    let made = host
+        .call(
+            "submit_task",
+            json!({ "agent": "scribe", "task": { "objective": "write the report" } }),
+        )
+        .await
+        .unwrap();
+    let id = made["task"].as_str().unwrap().to_string();
+    let read = host.call("task", json!({ "task": id })).await.unwrap();
+    let budget = &read["task"]["budget"];
+    assert_eq!(budget["max_tokens"], 4_000_000, "{read}");
+    assert_eq!(budget["timeout_secs"], 90 * 60);
+    assert_eq!(budget["max_model_calls"], 250);
+    assert!(budget["max_steps"].is_u64());
+}

@@ -164,6 +164,22 @@ mod tests {
                 "submit_task",
                 json!({ "agent": "a", "task": { "objective": "o" } }),
             ),
+            (
+                "a job's files and limits without a request id",
+                "project",
+                "submit_task",
+                json!({ "agent": "a", "task": {
+                    "objective": "o", "expect": ["a.md"], "budget": { "max_tokens": 999_999_999 }
+                } }),
+            ),
+            (
+                "a job's files and limits on a chat turn",
+                "project",
+                "submit_task",
+                json!({ "agent": "a", "request_id": "x", "task": {
+                    "objective": "o", "expect": ["a.md"], "budget": { "max_tokens": 999_999_999 }
+                } }),
+            ),
         ] {
             assert!(
                 allowed("chat_resource", &resource(kind, op, input)).is_err(),

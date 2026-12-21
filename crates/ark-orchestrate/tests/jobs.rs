@@ -313,6 +313,8 @@ async fn an_expected_path_outside_the_project_is_refused_when_the_job_is_admitte
         "/etc/passwd".into(),
         "".into(),
         "**/../x".into(),
+        "out/".into(),
+        "out//a.md".into(),
     ];
     #[cfg(unix)]
     {
@@ -464,7 +466,7 @@ async fn a_run_stopped_by_the_daily_cap_with_a_file_missing_is_not_continued_and
         "script",
         vec![put("draft.md"), put("more.md"), answer("finished")],
     );
-    let o = app.agent_capped(m, 100).await;
+    let o = app.agent_capped(m, 130).await;
     let s = o
         .schedule(
             "w",
@@ -483,6 +485,10 @@ async fn a_run_stopped_by_the_daily_cap_with_a_file_missing_is_not_continued_and
         run.error
     );
     assert_eq!(run.missing, vec!["out.md"]);
+    assert!(
+        run.tool_calls.iter().any(|c| c.ok == Some(true)),
+        "it made progress before the cap, so a missing file alone would continue it"
+    );
     assert_eq!(
         run.end(),
         Some(End::Failed),
@@ -635,4 +641,15 @@ fn a_task_stored_before_jobs_loads_and_reads_as_before() {
         assert!(stored.get(field).is_none(), "{field} is not written empty");
     }
     assert!(serde_json::to_value(&spec).unwrap().get("expect").is_none());
+}
+
+#[test]
+fn the_written_list_has_no_repeats_and_stops_at_its_limit() {
+    let mut written = Vec::new();
+    let files: Vec<String> = (0..300).map(|n| format!("f{}.md", n % 250)).collect();
+    ark_orchestrate::keep_written(&mut written, &files);
+    ark_orchestrate::keep_written(&mut written, &["f0.md".to_string()]);
+    assert_eq!(written.len(), 200);
+    assert_eq!(written[0], "f0.md");
+    assert_eq!(written.iter().filter(|f| *f == "f0.md").count(), 1);
 }

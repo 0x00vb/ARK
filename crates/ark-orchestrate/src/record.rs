@@ -570,6 +570,16 @@ pub struct TaskRecord {
 /// Paths [`TaskRecord::written`] keeps.
 pub const WRITTEN_KEPT: usize = 200;
 
+/// Add the `files` a tool call wrote to `written`: no repeats, at most [`WRITTEN_KEPT`]. One
+/// rule for a task's record and for `-p --json` (ADR 0159).
+pub fn keep_written(written: &mut Vec<String>, files: &[String]) {
+    for file in files {
+        if written.len() < WRITTEN_KEPT && !written.contains(file) {
+            written.push(file.clone());
+        }
+    }
+}
+
 fn one() -> u32 {
     1
 }

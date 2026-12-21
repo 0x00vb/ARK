@@ -5013,13 +5013,7 @@ impl Inner {
                         files,
                         ..
                     } => {
-                        for file in files {
-                            if r.written.len() < crate::record::WRITTEN_KEPT
-                                && !r.written.contains(file)
-                            {
-                                r.written.push(file.clone());
-                            }
-                        }
+                        crate::record::keep_written(&mut r.written, files);
                         if let Some(c) = r.tool_calls.iter_mut().rev().find(|c| &c.id == id) {
                             c.ok = Some(*ok);
                             c.summary = clip(summary, 300);
@@ -5162,14 +5156,14 @@ impl Inner {
     /// The patterns of a task's `expect` that no file written since its chain started matched
     /// (ADR 0159). Nothing when it declares none, or when it ends in a way that is not a
     /// finished run or a limit.
-    async fn missing_outputs(&self, id: &str, done: bool) -> Vec<String> {
+    async fn missing_outputs(&self, id: &str, done: bool) -> crate::expect::Absent {
         let record = {
             let st = self.state.lock().unwrap();
             let Some(t) = st.tasks.get(id) else {
-                return Vec::new();
+                return Default::default();
             };
             if t.record.expect.is_empty() || !(done || matches!(t.stop, Some(Stop::Limit(_)))) {
-                return Vec::new();
+                return Default::default();
             }
             t.record.clone()
         };
@@ -5185,13 +5179,17 @@ impl Inner {
         let root = self
             .scope_of(&record.owner)
             .and_then(|scope| self.engine.workspace_dir(&scope).ok());
+        let all = || crate::expect::Absent {
+            patterns: expect.clone(),
+            cut: false,
+        };
         let Some(root) = root else {
-            return expect;
+            return all();
         };
         let patterns = expect.clone();
         tokio::task::spawn_blocking(move || crate::expect::missing(&root, &patterns, since))
             .await
-            .unwrap_or(expect)
+            .unwrap_or_else(|_| all())
     }
 
     async fn finish(&self, id: &str, mut f: Final) {
@@ -5200,7 +5198,8 @@ impl Inner {
         }
         // Before the turn reads as ended, so the person's next message finds it kept.
         self.keep_person_said(id);
-        let missing = self.missing_outputs(id, f.state == TaskState::Done).await;
+        let absent = self.missing_outputs(id, f.state == TaskState::Done).await;
+        let missing = &absent.patterns;
         let mut drained = false;
         let mut cleanup_delay = Duration::from_millis(250);
         let (rec, token) = loop {
@@ -5221,8 +5220,7 @@ impl Inner {
                         task.record.missing = missing.clone();
                         if f.state == TaskState::Done {
                             f.state = TaskState::Failed;
-                            f.error =
-                                Some(format!("expected output missing: {}", missing.join(", ")));
+                            f.error = Some(absent.error());
                         }
                     }
                     task.record.state = f.state;

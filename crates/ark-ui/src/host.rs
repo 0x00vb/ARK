@@ -4583,9 +4583,14 @@ impl Host {
                 let mut task: TaskSpec = serde_json::from_value(input["task"].clone())?;
                 // A job's limits stay inside what an unattended run may have (ADR 0154), and
                 // only a schedule continues a run.
-                task.budget = task
-                    .budget
-                    .map(ark_interact::ark_orchestrate::Budget::clamped);
+                let agent_budget = o
+                    .agent(&s("agent"))
+                    .map(|a| a.spec.budget)
+                    .unwrap_or_default();
+                task.budget = Some(ark_interact::ark_orchestrate::Budget::resolve(
+                    &task.budget.unwrap_or_default(),
+                    &agent_budget,
+                ));
                 task.previous_run = None;
                 match self
                     .control_on(

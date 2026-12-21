@@ -254,7 +254,7 @@ Captured from a real run against `writer --serve 127.0.0.1:8431 --tokens` on the
 | A turn running when you connect | Shown so far, then followed to the end |
 | Questions | Asked here; answered in a window, they close here |
 | Esc, steering, queueing | As locally |
-| `-p` | Same flags. `--json` has `ok`, `answer`, `cancelled`, `steps`, `session` and `project` |
+| `-p` | Same flags, and `-p --connect unix:/path` works as it does over `https://`. `--json` has `ok`, `answer`, `cancelled`, `steps`, `session` and `project` |
 | Leaving | The chat and its agents keep running there |
 | Not with | `--resume`, `--session`, `--project`, `--model` (use the commands) |
 
@@ -272,13 +272,21 @@ calls `ark_cli::run_job(&command, connect, token)`.
 | Command | What it does |
 |---|---|
 | `app --connect URL job start <agent> "<objective>" [--expect PATH]... [--minutes N] [--tokens N]` | Make the task and print `{"task": "<id>"}` at once. `--expect` is a file the job must leave in the project folder (a path, or a glob with `*`, `?`, `**`); it fails with `expected output missing` when one is not there at the end, and a file that was there before it started does not count. `--minutes` and `--tokens` are cut to the unattended ceilings (ADR 0154) |
-| `app --connect URL job get <id> [--wait]` | Print `{task, end}`. `end` is `completed`, `ran_out`, `looped`, `budget`, `cancelled`, `failed` or `incomplete`, `null` while it runs. With `--wait`, read until it ends |
+| `app --connect URL job get <id> [--wait [--timeout SECS]]` | Print `{task, end, state, waiting, usage, used_model, written, missing, error, run_ms}` (no timeline). `end` is `completed`, `ran_out`, `looped`, `budget`, `cancelled`, `failed` or `incomplete`, `null` while it runs. `waiting` is `approval` or `question` while the job waits for the person, else `null`. With `--wait`, read until it ends, waits for the person, or `--timeout` passes |
 | `app --connect URL job cancel <id>` | Stop it |
 
-`get --wait` exits 0 for `completed`, 2 for `incomplete`, `ran_out` or `looped`, 1 for `failed`
-or `budget`, 130 for `cancelled`. `job` needs `--connect`: a job on this machine's own process
-would end with it. The task's `used_model`, `written` and `usage` (with `measured`) are in the
-printed record.
+`job` needs `--connect`: a job on this machine's own process would end with it. `usage` has `measured`.
+
+| `get --wait` exit | Means |
+|---|---|
+| 0 | `completed` |
+| 1 | `failed` or `budget` |
+| 2 | `incomplete`, `ran_out` or `looped` |
+| 3 | The job waits for an approval or a question. The task is printed with `waiting`; answer it in a window, then `get --wait` again |
+| 124 | `--timeout` passed. The job keeps running |
+| 130 | `cancelled` |
+
+Without `--wait`, `get` exits 0 whatever the job did.
 
 ## Logs
 

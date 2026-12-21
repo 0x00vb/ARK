@@ -153,9 +153,6 @@ pub(crate) async fn run(
     std::process::ExitCode::from(end.code())
 }
 
-/// Paths a run's tool calls wrote kept in its result.
-const WRITTEN_KEPT: usize = 200;
-
 /// What a run's events say about the work, for the `--json` result: the files its calls wrote
 /// and the model that answered its last reasoning call (with a chain, ADR 0158, the one that
 /// answered).
@@ -172,11 +169,7 @@ impl Seen {
                 self.used_model = model.clone();
             }
             HarnessEvent::ToolResult { files, .. } => {
-                for file in files {
-                    if self.written.len() < WRITTEN_KEPT && !self.written.contains(file) {
-                        self.written.push(file.clone());
-                    }
-                }
+                ark_interact::ark_orchestrate::keep_written(&mut self.written, files);
             }
             _ => {}
         }

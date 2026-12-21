@@ -6,7 +6,7 @@
 //! `cancel_task`.
 
 use std::process::ExitCode;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ark_interact::remote::Client;
 use serde_json::{json, Value};
@@ -36,9 +36,14 @@ pub enum JobCommand {
         /// The task id `start` printed
         task: String,
         /// Wait until it ends. Exit 0 completed, 2 incomplete, ran_out or looped, 1 failed or
-        /// budget, 130 cancelled
+        /// budget, 130 cancelled, 3 waiting for the person (the task is printed with
+        /// `waiting`), 124 at --timeout
         #[arg(long)]
         wait: bool,
+        /// With --wait, stop waiting after this many seconds and exit 124. The job keeps
+        /// running
+        #[arg(long, value_name = "SECS", requires = "wait")]
+        timeout: Option<u64>,
     },
     /// Stop a job
     Cancel {
@@ -103,11 +108,18 @@ async fn job(
             println!("{}", json!({ "task": id }));
             Ok(0)
         }
-        JobCommand::Get { task, wait } => {
-            let (read, end) = runtime.get(task, *wait).await?;
+        JobCommand::Get {
+            task,
+            wait,
+            timeout,
+        } => {
+            let limit = timeout.map(Duration::from_secs);
+            let (read, state) = runtime.get(task, *wait, limit).await?;
             println!("{read}");
-            Ok(match (wait, end.as_deref()) {
-                (true, Some(end)) => exit_code(end),
+            Ok(match (wait, state) {
+                (true, Read::Ended(end)) => exit_code(&end),
+                (true, Read::Waiting(_)) => EXIT_WAITING,
+                (true, Read::TimedOut) => EXIT_TIMEOUT,
                 _ => 0,
             })
         }
@@ -172,17 +184,45 @@ impl Runtime {
         Ok(made["task"].clone())
     }
 
-    /// `task`: `{task, end}`, and `end` when it has one. With `wait`, read again until it
-    /// does.
-    async fn get(&self, task: &str, wait: bool) -> anyhow::Result<(Value, Option<String>)> {
+    /// `task`: the id, `end`, `state`, `waiting`, `usage`, `used_model`, `written`, `missing`,
+    /// `error` and `run_ms` (no timeline or feed). With `wait`, read again until it ends, waits for the
+    /// person, or `limit` passes.
+    async fn get(
+        &self,
+        task: &str,
+        wait: bool,
+        limit: Option<Duration>,
+    ) -> anyhow::Result<(Value, Read)> {
+        let started = Instant::now();
         let mut pause = POLL_FIRST;
         loop {
             let read = self.op("task", json!({ "task": task })).await?;
             let end = read["end"].as_str().map(str::to_string);
-            if !wait || end.is_some() {
-                return Ok((json!({ "task": read["task"], "end": read["end"] }), end));
+            let waiting = if end.is_none() {
+                waiting_for(&read["task"])
+            } else {
+                None
+            };
+            let t = &read["task"];
+            let shown = json!({
+                "task": t["id"], "end": read["end"], "state": t["state"], "waiting": waiting,
+                "usage": t["usage"], "used_model": t["used_model"], "written": t["written"],
+                "missing": t["missing"], "error": t["error"], "run_ms": t["run_ms"],
+            });
+            if let Some(end) = end {
+                return Ok((shown, Read::Ended(end)));
             }
-            tokio::time::sleep(pause).await;
+            if !wait {
+                return Ok((shown, Read::Running));
+            }
+            if let Some(waiting) = waiting {
+                return Ok((shown, Read::Waiting(waiting)));
+            }
+            if limit.is_some_and(|l| started.elapsed() >= l) {
+                return Ok((shown, Read::TimedOut));
+            }
+            let nap = limit.map_or(pause, |l| pause.min(l.saturating_sub(started.elapsed())));
+            tokio::time::sleep(nap).await;
             pause = (pause * 2).min(POLL_MAX);
         }
     }
@@ -192,6 +232,34 @@ impl Runtime {
         self.op("cancel_task", json!({ "task": task })).await
     }
 }
+
+/// Where a job stood when `get` returned.
+#[derive(Debug, PartialEq, Eq)]
+enum Read {
+    Running,
+    Ended(String),
+    /// Waiting for the person: `approval` or `question`.
+    Waiting(&'static str),
+    TimedOut,
+}
+
+/// What a task that has not ended waits for the person to do. Only the person can end the
+/// wait, so a client that polls would poll forever.
+fn waiting_for(task: &Value) -> Option<&'static str> {
+    let open = task["question"].is_object() && task["question"]["answer"].is_null();
+    if open {
+        Some("approval")
+    } else if task["waiting_on"].as_str() == Some(ark_interact::ark_orchestrate::WAITING_PERSON) {
+        Some("question")
+    } else {
+        None
+    }
+}
+
+/// `get --wait` found the job waiting for the person.
+const EXIT_WAITING: u8 = 3;
+/// `get --wait` stopped at `--timeout`; the job goes on.
+const EXIT_TIMEOUT: u8 = 124;
 
 /// How `get --wait` exits for the way a job ended.
 fn exit_code(end: &str) -> u8 {
@@ -222,19 +290,21 @@ mod tests {
             "files"
         }
         fn actions(&self) -> Vec<ActionDescriptor> {
-            vec![ActionDescriptor::new(
-                "files.put",
-                "put the report in the folder",
-                RiskTier::Read,
-            )]
+            vec![
+                ActionDescriptor::new("files.put", "put the report in the folder", RiskTier::Read),
+                ActionDescriptor::new("files.change", "change a file", RiskTier::Mutate),
+            ]
         }
         async fn run(
             &self,
-            _action: &str,
+            action: &str,
             _i: Value,
             ctx: &RunCtx<'_>,
         ) -> ark_tools::Result<ActionOutput> {
-            tokio::time::sleep(Duration::from_millis(150)).await;
+            if action == "files.change" {
+                return Ok(ActionOutput::json(json!({ "changed": true })));
+            }
+            tokio::time::sleep(Duration::from_millis(600)).await;
             let root = ctx.workspace.clone().expect("a folder");
             std::fs::write(root.join("out.md"), "the report").unwrap();
             let mut out = ActionOutput::json(json!({ "wrote": "out.md" }));
@@ -252,6 +322,18 @@ mod tests {
 
     async fn serve_on(dir: &std::path::Path, addr: &str) -> (String, String) {
         let model = MockProvider::new("m", vec![]).with_fallback(|req| {
+            let asks = req.messages.iter().any(|m| m.content.contains("change it"));
+            if asks && !req.messages.iter().any(|m| m.tool_call_id.is_some()) {
+                return Completion {
+                    content: String::new(),
+                    tool_calls: vec![ToolCall {
+                        id: "c".into(),
+                        name: "files.change".into(),
+                        arguments: json!({}),
+                    }],
+                    usage: Usage::default(),
+                };
+            }
             let wants = req
                 .messages
                 .iter()
@@ -278,7 +360,11 @@ mod tests {
         let ark = Ark::builder()
             .store_root(dir)
             .tool(Arc::new(Put))
-            .profile(AgentProfile::builder().core_actions(["files.put"]).build())
+            .profile(
+                AgentProfile::builder()
+                    .core_actions(["files.put", "files.change"])
+                    .build(),
+            )
             .provider(provider)
             .planner(false)
             .critic(false)
@@ -324,15 +410,18 @@ mod tests {
                 .start("scribe", "make the report", &["out.md".into()], None, None)
                 .await
                 .unwrap();
-            let (running, end) = launcher.get(id.as_str().unwrap(), false).await.unwrap();
-            assert_eq!(end, None, "{running}");
+            let (running, state) = launcher
+                .get(id.as_str().unwrap(), false, None)
+                .await
+                .unwrap();
+            assert_eq!(state, Read::Running, "{running}");
             id
         };
         // The launcher is gone: another client finds the job and waits for it.
         let reader = Runtime::open(&url, &token).await.unwrap();
-        let (read, end) = reader.get(id.as_str().unwrap(), true).await.unwrap();
-        assert_eq!(end.as_deref(), Some("completed"), "{read}");
-        assert_eq!(read["task"]["written"], json!(["out.md"]));
+        let (read, state) = reader.get(id.as_str().unwrap(), true, None).await.unwrap();
+        assert_eq!(state, Read::Ended("completed".into()), "{read}");
+        assert_eq!(read["written"], json!(["out.md"]));
         assert_eq!(exit_code("completed"), 0);
     }
 
@@ -346,13 +435,14 @@ mod tests {
             .await
             .unwrap();
         let id = id.as_str().unwrap().to_string();
-        let (read, end) = runtime.get(&id, true).await.unwrap();
-        assert_eq!(end.as_deref(), Some("incomplete"), "{read}");
-        assert_eq!(read["task"]["missing"], json!(["out.md"]));
+        let (read, state) = runtime.get(&id, true, None).await.unwrap();
+        assert_eq!(state, Read::Ended("incomplete".into()), "{read}");
+        assert_eq!(read["missing"], json!(["out.md"]));
         let code = job(
             &JobCommand::Get {
                 task: id.clone(),
                 wait: true,
+                timeout: None,
             },
             Some(&url),
             Some(&token),
@@ -368,6 +458,83 @@ mod tests {
             refused.to_string().contains("expected output refused"),
             "{refused}"
         );
+    }
+
+    #[tokio::test]
+    async fn waiting_for_a_job_that_waits_for_the_person_returns_at_once_with_exit_3() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, token) = serve(dir.path()).await;
+        let runtime = Runtime::open(&url, &token).await.unwrap();
+        let started = runtime
+            .op("agent_conversation_start", json!({ "agent": "scribe" }))
+            .await
+            .unwrap();
+        let chat = started["conversation"].as_str().unwrap().to_string();
+        runtime
+            .client
+            .call(
+                "chat_execution_mode",
+                json!({ "session": chat, "mode": "manual", "revision": 0 }),
+            )
+            .await
+            .unwrap();
+        let made = runtime
+            .op(
+                "submit_task",
+                json!({ "agent": "scribe", "task": { "objective": "change it", "thread": chat } }),
+            )
+            .await
+            .unwrap();
+        let id = made["task"].as_str().unwrap().to_string();
+        let (read, state) = tokio::time::timeout(
+            Duration::from_secs(20),
+            runtime.get(&id, true, Some(Duration::from_secs(15))),
+        )
+        .await
+        .expect("it does not wait for ever")
+        .unwrap();
+        assert_eq!(state, Read::Waiting("approval"), "{read}");
+        assert_eq!(read["waiting"], "approval");
+        assert!(read["end"].is_null());
+        let code = job(
+            &JobCommand::Get {
+                task: id.clone(),
+                wait: true,
+                timeout: Some(15),
+            },
+            Some(&url),
+            Some(&token),
+        )
+        .await
+        .unwrap();
+        assert_eq!(code, 3);
+        runtime.cancel(&id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn waiting_past_the_timeout_exits_124_and_the_job_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, token) = serve(dir.path()).await;
+        let runtime = Runtime::open(&url, &token).await.unwrap();
+        let id = runtime
+            .start("scribe", "make the report", &["out.md".into()], None, None)
+            .await
+            .unwrap();
+        let id = id.as_str().unwrap().to_string();
+        let code = job(
+            &JobCommand::Get {
+                task: id.clone(),
+                wait: true,
+                timeout: Some(0),
+            },
+            Some(&url),
+            Some(&token),
+        )
+        .await
+        .unwrap();
+        assert_eq!(code, 124);
+        let (read, state) = runtime.get(&id, true, None).await.unwrap();
+        assert_eq!(state, Read::Ended("completed".into()), "{read}");
     }
 
     #[cfg(unix)]

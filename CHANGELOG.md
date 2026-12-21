@@ -16,19 +16,29 @@
   `TaskRecord.expect`. `TaskRecord::end()` and the `task` call's `end` give why it ended in one
   word: `completed`, `ran_out`, `looped`, `budget`, `cancelled`, `failed` or `incomplete`;
   `null` while it runs.
-- `submit_task` takes `expect` and `budget` (cut to the unattended ceilings) outside the
-  chat-turn path.
+- `submit_task` takes `expect` and `budget` outside the chat-turn path. A job with no `budget`
+  has the unattended one, as a scheduled run does; one with a budget is cut to its ceilings.
+  The chat-turn form (`request_id`) takes neither, and a hub or a joined computer is refused
+  a task that sets either.
+- A pattern with an empty path segment (`out/`, `out//a.md`) is refused at admission. When the
+  search for a file stopped at its limit of entries or folder levels, `expected output missing`
+  says so.
 - `ark job start|get [--wait]|cancel` (`ark_cli::Verb`, `JobCommand`, `run_job`) start, read
   and stop a task on a served runtime, which goes on when the terminal or the SSH session that
   started it ends. `get --wait` exits 0 completed, 2 incomplete, ran_out or looped, 1 failed
-  or budget, 130 cancelled. `--connect` also takes `unix:/path`.
+  or budget, 130 cancelled, 3 when the job waits for an approval or a question (the task is
+  printed with `waiting`), 124 at `--timeout SECS` (the job keeps running). `--connect` also
+  takes `unix:/path`, for `-p --connect` too.
 - `-p --json` and `--events` results carry `written` and `used_model`; a local one carries
   `ran_out`. Exit codes of `-p` do not change.
 
 ### Changed
 
-- A schedule's continuation that does not start (its admission is refused) counts as a failure of the run it was to carry on, which
-  was not counted while it was to continue. Three in a row pause the schedule.
+- A schedule's continuation that does not start counts as a failure of the run it was to carry
+  on, which was not counted while it was to continue. That is the limit of 3 continuations and
+  a refused admission. A schedule the person paused or stopped does not count. A run the
+  agent's daily token cap stopped is not continued and not counted. Three failures in a row
+  pause the schedule.
 
 ### Fixed
 

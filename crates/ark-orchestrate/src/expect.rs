@@ -30,6 +30,9 @@ pub(crate) fn admit(root: &Path, patterns: &[String]) -> Result<Vec<String>, Orc
         if pattern.is_empty() || pattern.len() > MAX_PATTERN || pattern.contains('\\') {
             return Err(refused(format!("`{raw}` is not a path inside the project")));
         }
+        if pattern.split('/').any(str::is_empty) {
+            return Err(refused(format!("`{raw}` has an empty path segment")));
+        }
         if Path::new(pattern)
             .components()
             .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
@@ -54,40 +57,70 @@ fn refused(why: String) -> OrchError {
     OrchError::NotAllowed(format!("expected output refused: {why}"))
 }
 
-/// The patterns of `patterns` no file under `root` matched: a regular file, not empty, last
-/// changed at or after `since_ms` (Unix ms). No link is followed.
-pub(crate) fn missing(root: &Path, patterns: &[String], since_ms: u64) -> Vec<String> {
-    let since = UNIX_EPOCH + Duration::from_millis(since_ms);
-    patterns
-        .iter()
-        .filter(|pattern| {
-            let parts: Vec<&str> = pattern.split('/').collect();
-            // Admission refuses these; a record from elsewhere never walks out of `root`.
-            if parts.iter().any(|p| matches!(*p, "" | "..")) {
-                return true;
-            }
-            let mut looked = 0;
-            !found(root, &parts, since, 0, &mut looked)
-        })
-        .cloned()
-        .collect()
+/// What a check found absent, and whether a walk was cut short (so a file may be there).
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Absent {
+    pub patterns: Vec<String>,
+    pub cut: bool,
 }
 
-fn found(dir: &Path, parts: &[&str], since: SystemTime, depth: usize, looked: &mut usize) -> bool {
+impl Absent {
+    /// The error of a run that closed without them.
+    pub fn error(&self) -> String {
+        let mut error = format!("expected output missing: {}", self.patterns.join(", "));
+        if self.cut {
+            error.push_str(&format!(
+                " (the search stopped at {MAX_ENTRIES} entries or {MAX_DEPTH} folder levels, so a file may be beyond it)"
+            ));
+        }
+        error
+    }
+}
+
+/// How far one pattern's walk has gone.
+#[derive(Default)]
+struct Walk {
+    looked: usize,
+    cut: bool,
+}
+
+/// The patterns of `patterns` no file under `root` matched: a regular file, not empty, last
+/// changed at or after `since_ms` (Unix ms). No link is followed.
+pub(crate) fn missing(root: &Path, patterns: &[String], since_ms: u64) -> Absent {
+    let since = UNIX_EPOCH + Duration::from_millis(since_ms);
+    let mut absent = Absent::default();
+    for pattern in patterns {
+        let parts: Vec<&str> = pattern.split('/').collect();
+        // Admission refuses these; a record from elsewhere never walks out of `root`.
+        if parts.iter().any(|p| matches!(*p, "" | "..")) {
+            absent.patterns.push(pattern.clone());
+            continue;
+        }
+        let mut walk = Walk::default();
+        if !found(root, &parts, since, 0, &mut walk) {
+            absent.patterns.push(pattern.clone());
+            absent.cut |= walk.cut;
+        }
+    }
+    absent
+}
+
+fn found(dir: &Path, parts: &[&str], since: SystemTime, depth: usize, walk: &mut Walk) -> bool {
     let Some((part, rest)) = parts.split_first() else {
         return false;
     };
-    if depth > MAX_DEPTH || *looked > MAX_ENTRIES {
+    if depth > MAX_DEPTH || walk.looked > MAX_ENTRIES {
+        walk.cut = true;
         return false;
     }
     if *part == "**" {
         // Zero levels, then each folder below.
-        if found(dir, rest, since, depth, looked) {
+        if found(dir, rest, since, depth, walk) {
             return true;
         }
-        return folders(dir, looked)
+        return folders(dir, walk)
             .iter()
-            .any(|(_, path)| found(path, parts, since, depth + 1, looked));
+            .any(|(_, path)| found(path, parts, since, depth + 1, walk));
     }
     if !is_glob(part) {
         let path = dir.join(part);
@@ -97,15 +130,16 @@ fn found(dir: &Path, parts: &[&str], since: SystemTime, depth: usize, looked: &m
         return if rest.is_empty() {
             counts(&meta, since)
         } else {
-            meta.is_dir() && found(&path, rest, since, depth + 1, looked)
+            meta.is_dir() && found(&path, rest, since, depth + 1, walk)
         };
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
     };
     for entry in entries.flatten() {
-        *looked += 1;
-        if *looked > MAX_ENTRIES {
+        walk.looked += 1;
+        if walk.looked > MAX_ENTRIES {
+            walk.cut = true;
             return false;
         }
         let name = entry.file_name();
@@ -119,7 +153,7 @@ fn found(dir: &Path, parts: &[&str], since: SystemTime, depth: usize, looked: &m
         let hit = if rest.is_empty() {
             counts(&meta, since)
         } else {
-            meta.is_dir() && found(&entry.path(), rest, since, depth + 1, looked)
+            meta.is_dir() && found(&entry.path(), rest, since, depth + 1, walk)
         };
         if hit {
             return true;
@@ -129,14 +163,15 @@ fn found(dir: &Path, parts: &[&str], since: SystemTime, depth: usize, looked: &m
 }
 
 /// The folders directly in `dir`, not hidden, not links.
-fn folders(dir: &Path, looked: &mut usize) -> Vec<(String, std::path::PathBuf)> {
+fn folders(dir: &Path, walk: &mut Walk) -> Vec<(String, std::path::PathBuf)> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut out = Vec::new();
     for entry in entries.flatten() {
-        *looked += 1;
-        if *looked > MAX_ENTRIES {
+        walk.looked += 1;
+        if walk.looked > MAX_ENTRIES {
+            walk.cut = true;
             break;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -217,9 +252,12 @@ mod tests {
         std::fs::write(root.join("out/empty.md"), "").unwrap();
         let strings = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let none = strings(&["out/*.md", "out/**/x.md", "out/deep/er/x.md", "nope/*"]);
-        assert_eq!(missing(root, &none, 0), strings(&["out/*.md", "nope/*"]));
+        assert_eq!(
+            missing(root, &none, 0).patterns,
+            strings(&["out/*.md", "nope/*"])
+        );
         assert!(
-            missing(root, &strings(&["**/x.md"]), 0).is_empty(),
+            missing(root, &strings(&["**/x.md"]), 0).patterns.is_empty(),
             "`**` is zero or more folders"
         );
         let after = (SystemTime::now() + Duration::from_secs(60))
@@ -227,7 +265,9 @@ mod tests {
             .unwrap()
             .as_millis() as u64;
         assert_eq!(
-            missing(root, &strings(&["out/deep/er/x.md"]), after).len(),
+            missing(root, &strings(&["out/deep/er/x.md"]), after)
+                .patterns
+                .len(),
             1,
             "a file older than the start does not count"
         );
@@ -239,7 +279,30 @@ mod tests {
             std::os::unix::fs::symlink(elsewhere.path().join("y.md"), root.join("y-link.md"))
                 .unwrap();
             let linked = strings(&["link/y.md", "link/*", "**/y.md", "y-link.md"]);
-            assert_eq!(missing(root, &linked, 0), linked, "no link is followed");
+            assert_eq!(
+                missing(root, &linked, 0).patterns,
+                linked,
+                "no link is followed"
+            );
         }
+    }
+
+    #[test]
+    fn a_walk_that_hits_the_depth_limit_says_it_was_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let deep = (0..MAX_DEPTH + 3)
+            .map(|_| "d")
+            .collect::<Vec<_>>()
+            .join("/");
+        std::fs::create_dir_all(root.join(&deep)).unwrap();
+        std::fs::write(root.join(&deep).join("x.md"), "x").unwrap();
+        let cut = missing(root, &["**/x.md".to_string()], 0);
+        assert_eq!(cut.patterns, ["**/x.md"]);
+        assert!(cut.cut);
+        assert!(cut.error().contains("search stopped"), "{}", cut.error());
+        let plain = missing(root, &["nope.md".to_string()], 0);
+        assert!(!plain.cut);
+        assert_eq!(plain.error(), "expected output missing: nope.md");
     }
 }

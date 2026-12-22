@@ -1,3 +1,14 @@
+# Core 0.70.1 patch: a file opens from a chat of an agent on a linked computer (2026-12-22)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.70.1 (2026-12-22), over v0.70.0 (cbdba31). Worktree `ark-file-open` (branch `file-open`), owner report 2026-12-22 ("no linked chat owns that resource" opening a file from a MacBook agent's chat) |
+| Cause | Desktop names the agent's chat there as the file's session; `held.rs` looked only for a held chat with that session |
+| Change | `held_resource_chat`: a file goes through the held chat of the same computer and project, with the agent chat as the session; the computer checks it as a local one (ADR 0124 amendment) |
+| Tests | `places.rs` `a_file_in_a_chat_of_an_agent_on_the_linked_computer_opens_from_its_folder_there` (fails without the change with the owner's error; a Terminal and another project stay refused). places 52 of 53 (the known `a_move_drops_a_model_the_computer_does_not_offer`), hub 37 of 37, clippy clean |
+| Gates | qa (haiku): fail (widening), answered: same rule as a local agent chat; recheck pass. Full `ci.sh` on the other MacBook |
+| Consumers | Desktop 0.36.1 pins this tag |
+
 # Core 0.70.0: jobs, schedule limits, remote agents like local, empty states, palettes (2026-12-21)
 
 | Item | State |

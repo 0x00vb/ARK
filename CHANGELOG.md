@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.70.1] - 2026-12-22
+
 ### Fixed
 
 - A file opened from a chat of an agent on a linked computer opens from that agent's folder there instead of failing with "no linked chat owns that resource" (ADR 0124 amendment).

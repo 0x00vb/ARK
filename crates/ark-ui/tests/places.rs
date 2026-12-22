@@ -4225,6 +4225,92 @@ async fn the_terminal_of_an_agent_on_the_linked_computer_opens_in_its_folder_the
     assert!(!seen.contains(own.to_str().unwrap()), "{seen}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_in_a_chat_of_an_agent_on_the_linked_computer_opens_from_its_folder_there() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (project, _) = moved_scout(&a, json!({"name":"scout"})).await;
+    std::fs::create_dir(dir_b.path().join("scout-folder")).unwrap();
+    let own = std::fs::canonicalize(dir_b.path().join("scout-folder")).unwrap();
+    std::fs::write(own.join("note.md"), "from its folder\n").unwrap();
+    a.call(
+        "agent_folder",
+        json!({"agent":"scout","project":project,"path":own}),
+    )
+    .await
+    .unwrap();
+
+    // The window shows the held chat; the agent's chat is another id, kept on the computer.
+    let started = resource_call(
+        &a,
+        "project",
+        "agent_conversation_start",
+        "",
+        json!({"agent":"scout"}),
+    )
+    .await
+    .unwrap();
+    let mut location = a.call("summary", json!({})).await.unwrap()["location"].clone();
+    location["session"] = started["conversation"].clone();
+    let read = a
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": location, "kind": "file", "id": "note.md" },
+                "operation": { "kind": "file_read", "input": {} },
+            }),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("the file opens: {e}"));
+    assert_eq!(read["text"], "from its folder\n", "{read}");
+
+    // Only a file goes through the project's held chat: a Terminal named by the agent chat does not.
+    let e = a
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": location, "kind": "terminal", "id": "" },
+                "operation": { "kind": "terminal_open", "input": { "cols": 80, "rows": 24 } },
+            }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("no linked chat owns that resource"), "{e}");
+
+    // A project there that no held chat works in is not reached.
+    let mut elsewhere = location.clone();
+    elsewhere["project"] = json!("another-project");
+    let e = a
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": elsewhere, "kind": "file", "id": "note.md" },
+                "operation": { "kind": "file_read", "input": {} },
+            }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("no linked chat owns that resource"), "{e}");
+
+    // A chat id the computer does not know is still refused there.
+    location["session"] = json!("no-such-chat");
+    let e = a
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": location, "kind": "file", "id": "note.md" },
+                "operation": { "kind": "file_read", "input": {} },
+            }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("no chat"), "{e}");
+}
+
 /// The kept records of deleted placed agents, read from the store of the runtime in `dir`.
 fn kept_ended(dir: &std::path::Path) -> Vec<Value> {
     ark_store::Store::open(dir)

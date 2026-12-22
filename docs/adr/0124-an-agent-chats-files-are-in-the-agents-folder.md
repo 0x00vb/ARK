@@ -42,3 +42,7 @@ An agent chat is a session in the agent's own scope project (0109). The agent's 
 ## Amendment (2026-12-17, ADR 0153)
 
 `mountFile` follows `fileLocation` as `openFile` does: the reader over an agent chat reads the file in the agent's folder.
+
+## Amendment (2026-12-22, a chat on a linked computer)
+
+A file opened from a chat of an agent on a linked computer names that agent's chat there, which this runtime does not hold. `held.rs` `held_resource_chat` then sends it through the held chat of the same runtime and project, with the agent chat as the session, and the computer checks it as it checks a local one: the chat must be an agent chat of that project (`agent_chat_scope`), else "there is no chat". Only files go this way; a Terminal, Browser or other kind still needs its own held chat, and a project no held chat works in is refused here. This reaches no more than the window reaches on that computer itself: any agent chat of the project, as on this one.

@@ -64,6 +64,21 @@ impl Host {
         held::get(&self.engine, session)
     }
 
+    /// The held chat a resource goes through. A file opened from a chat of an agent on that
+    /// computer names the agent's chat there (ADR 0124), which this runtime does not hold: the
+    /// held chat of the same project there carries it, and the computer checks the agent chat.
+    fn held_resource_chat(&self, r: &crate::resource::ResourceRef) -> Option<HeldChat> {
+        if let Some(chat) = self.held_chat(&r.location.session) {
+            return Some(chat);
+        }
+        if r.kind != crate::resource::ResourceKind::File {
+            return None;
+        }
+        ark_interact::held::list(&self.engine, None)
+            .into_iter()
+            .find(|c| c.runtime == r.location.runtime && c.remote_project == r.location.project)
+    }
+
     /// The held chat a request is about: the one it names (`session` or `id`), else the one
     /// windows show.
     fn held_for(&self, params: &Value, key: &str) -> Option<HeldChat> {
@@ -582,7 +597,7 @@ impl Host {
                     }
                     return Some(answer);
                 }
-                let Some(chat) = self.held_chat(&reference.location.session) else {
+                let Some(chat) = self.held_resource_chat(&reference) else {
                     return Some(Err(anyhow::anyhow!("no linked chat owns that resource")));
                 };
                 if chat.runtime != reference.location.runtime
@@ -597,7 +612,7 @@ impl Host {
                         &chat,
                         "chat_resource",
                         json!({
-                            "session": chat.session,
+                            "session": reference.location.session,
                             "ref": reference,
                             "operation": params["operation"],
                         }),

@@ -106,7 +106,7 @@ test("on: the row shows the date it lasts until and a visible Revoke", async () 
   const page = await withGrant({ agent: "alfred", apps: ["Notes"], sends_per_day: 12, sends_per_run: 8, expires_ms: until, created_ms: Date.now() });
   await row(page).waitFor();
   assert.equal(await row(page).getAttribute("data-kind"), "on");
-  const want = await page.evaluate((ms) => new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" }), until);
+  const want = await page.evaluate((ms) => { const d = new Date(ms); return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) }); }, until);
   assert.equal((await row(page).locator(".identity-row-value").innerText()).trim(), `Until ${want}`);
   assert.ok(await row(page).locator('[data-act="revoke"]').isVisible());
   if (shots) await page.screenshot({ path: `${shots}/unattended-on.png` });

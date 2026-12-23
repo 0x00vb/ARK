@@ -411,6 +411,24 @@
       ],
       "type": "object"
     },
+    "ChatSendInput": {
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "uploadId": {
+          "description": "Files staged with `POST /client/v1/uploads`, sent with this message.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "body"
+      ],
+      "type": "object"
+    },
     "ChatSummary": {
       "properties": {
         "agent": {
@@ -1425,6 +1443,17 @@
       ],
       "type": "object"
     },
+    "ScheduleControlInput": {
+      "properties": {
+        "schedule": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schedule"
+      ],
+      "type": "object"
+    },
     "TerminalEndRequest": {
       "properties": {
         "generation": {
@@ -1667,6 +1696,78 @@
       ],
       "type": "object"
     },
+    "TitleInput": {
+      "description": "`chat.rename` and `agent.rename`.",
+      "properties": {
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    },
+    "UploadPart": {
+      "properties": {
+        "data": {
+          "description": "Base64.",
+          "type": "string"
+        },
+        "offset": {
+          "description": "Where this part starts in the file.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "A file name, without folders.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "data",
+        "offset"
+      ],
+      "type": "object"
+    },
+    "UploadRequest": {
+      "properties": {
+        "cancel": {
+          "default": false,
+          "description": "Remove what was staged.",
+          "type": "boolean"
+        },
+        "parts": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/UploadPart"
+          },
+          "type": "array"
+        },
+        "uploadId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uploadId"
+      ],
+      "type": "object"
+    },
+    "UploadResponse": {
+      "properties": {
+        "written": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "written"
+      ],
+      "type": "object"
+    },
     "WorkingItem": {
       "properties": {
         "chatId": {
@@ -1732,6 +1833,9 @@
     },
     "chat_model_input": {
       "$ref": "#/$defs/ChatModelInput"
+    },
+    "chat_send_input": {
+      "$ref": "#/$defs/ChatSendInput"
     },
     "chats": {
       "$ref": "#/$defs/ChatsSnapshot"
@@ -1823,6 +1927,9 @@
     "provider_connections": {
       "$ref": "#/$defs/ProviderConnectionsSnapshot"
     },
+    "schedule_control_input": {
+      "$ref": "#/$defs/ScheduleControlInput"
+    },
     "terminal_end_request": {
       "$ref": "#/$defs/TerminalEndRequest"
     },
@@ -1846,6 +1953,15 @@
     },
     "terminal_write_request": {
       "$ref": "#/$defs/TerminalWriteRequest"
+    },
+    "title_input": {
+      "$ref": "#/$defs/TitleInput"
+    },
+    "upload_request": {
+      "$ref": "#/$defs/UploadRequest"
+    },
+    "upload_response": {
+      "$ref": "#/$defs/UploadResponse"
     }
   },
   "required": [
@@ -1875,6 +1991,11 @@
     "conversation_model",
     "chat_model_input",
     "agent_conversation_start_input",
+    "chat_send_input",
+    "title_input",
+    "schedule_control_input",
+    "upload_request",
+    "upload_response",
     "agents_list",
     "agent_conversations",
     "home",

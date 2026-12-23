@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- Client protocol 1.12: a paired phone can rename a chat or an agent, stop a running reply, delete
+  and restore an agent, pause, resume, run and delete schedules, and send files with a message
+  (`POST /client/v1/uploads`, `chat.send` with `uploadId`). See `docs/MOBILE.md`.
+
 ## [0.70.2] - 2026-12-23
 
 ### Fixed

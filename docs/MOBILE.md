@@ -367,7 +367,8 @@ every other core job without help. Nobody may cause an unintended mutation.
 3. A phone message appears once on Desktop. Response loss and retry never repeat it.
 4. One approval closes on every client. An already-resolved notification explains that state.
 5. Offline state never sends, approves, stops or uploads silently.
-6. Every remote chat names its computer and never falls back to another runtime.
+6. Chats look the same wherever they run. A computer is named only when its being offline blocks a
+   send, and a send never falls back to another runtime.
 7. Unknown protocol additions do not crash the app. Incompatible major versions give one clear
    update path and disable mutations.
 8. Revocation closes the stream, invalidates the epoch, removes local secrets and prevents push.
@@ -414,3 +415,26 @@ Protocol1.11 adds an agent-first model for a phone. The runtime advertises `agen
 | Mutation `agent.conversation.start` | input `{project, agent}`. Idempotent per mutation id. The receipt's `resourceId` is the new conversation (session) id. `refused` for an agent on an agent program, `no_longer_applicable` for an agent that is gone |
 
 Each conversation id is a plain session id that opens with `GET /client/v1/chats/{id}`. `agent:<project>:<name>` stays the default conversation. `chat.send` to a conversation id runs the task in that conversation (`TaskSpec.thread`); while a task runs there, the text steers it. A send is `refused` for an agent on an agent program and for a session that is not that agent's conversation. The conversation read shows that conversation's tasks only. `GET /client/v1/chats` also lists each agent's non-default conversations that have turns, with `agent` set. The minimum supported minor version stays unchanged.
+
+Protocol1.12 lets a phone do what the page already does. Each call runs the page's own server
+function. A mutation's receipt says `completed`, `refused` (with words to show) or
+`no_longer_applicable`.
+
+| Capability | Operation | Target, input |
+|---|---|---|
+| `chat.rename` | `chat.rename` | chat id, `{title}`. An agent's chat is refused |
+| `chat.stop` | `chat.stop` | chat id, `{}`. An agent's chat stops that conversation's tasks |
+| `chat.attachments` | `chat.send` | chat id, `{body, uploadId}`. Files staged with `POST /client/v1/uploads` |
+| `agents.rename` | `agent.rename` | `agent:<project>:<name>`, `{title}` |
+| `agents.delete` | `agent.delete`, `agent.restore` | `agent:<project>:<name>`, `{}` |
+| `schedules.control` | `schedule.pause`, `schedule.resume`, `schedule.run`, `schedule.delete` | the agent's chat id, `{schedule}` |
+
+`POST /client/v1/uploads` takes `{uploadId, parts: [{path, data, offset}], cancel}` and answers
+`{written}`. It needs no mutation counter: a part sent again is written once. A part holds at most
+`uploadPartBytes`, an upload at most `uploadBytes`, and one device never reads another's upload.
+`chat.send` moves the files into the chat's project. Up to 8 pictures of 3.5 MB each go to the
+model; other files are named in the message. A running conversation refuses files, and so do chats
+tied to a board item or an agent on a linked computer.
+
+The page has no way to delete a chat or to remove a project from its list, so the protocol has
+neither.

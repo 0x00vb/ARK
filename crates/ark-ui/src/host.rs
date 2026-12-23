@@ -36,6 +36,8 @@ impl Drop for ActionRequestFence {
 
 pub(crate) mod agent_conversations;
 mod client_creation;
+mod client_ops;
+pub(crate) use client_ops::{ClientUploadError, CLIENT_UPLOAD_BYTES, CLIENT_UPLOAD_PART_BYTES};
 mod client_work;
 pub(crate) mod webhooks;
 
@@ -1838,10 +1840,8 @@ impl Host {
     ) -> Result<ark_protocol::MutationReceipt, ClientMutationError> {
         match request.operation.as_str() {
             "project.create" | "agent.create" if self.valid_client_creation(request) => {}
-            "chat.send"
-                if request.input["body"]
-                    .as_str()
-                    .is_some_and(|body| !body.trim().is_empty()) => {}
+            "chat.send" if client_ops::valid_send(&request.input) => {}
+            operation if self.valid_client_op(operation, &request.input) => {}
             "attention.answer" if request.input["choiceId"].as_str().is_some() => {}
             "agent.conversation.start"
                 if self.agent_conversations_enabled()
@@ -2031,6 +2031,9 @@ impl Host {
                 resource_id = result.2;
                 (result.0, result.1)
             }
+            operation if client_ops::is_client_op(operation) => {
+                self.apply_client_op(request).await?
+            }
             "attention.answer" => {
                 let id = request
                     .target
@@ -2163,6 +2166,15 @@ impl Host {
         request: &ark_protocol::MutationRequest,
         record: &mut Value,
     ) -> Result<(&'static str, &'static str), ClientMutationError> {
+        let upload = request.input["uploadId"].as_str();
+        if upload.is_some()
+            && (self.client_mirror_chat(&request.target).is_some()
+                || self
+                    .client_has_work_binding(&request.target)
+                    .map_err(ClientMutationError::Store)?)
+        {
+            return Ok(("refused", "Files cannot be added to this chat from here"));
+        }
         if let Some(result) = self
             .apply_client_work_send(record_id, device, request, record)
             .await?
@@ -2197,7 +2209,13 @@ impl Host {
             }
             Err(error) => return Err(ClientMutationError::Store(error)),
         }
-        let body = request.input["body"].as_str().unwrap_or_default();
+        // With files, the sent text and pictures are kept in the record: a retry sends the same.
+        let mut body = record["effect"]["body"]
+            .as_str()
+            .or_else(|| request.input["body"].as_str())
+            .unwrap_or_default()
+            .to_string();
+        let mut images = record["effect"]["images"].clone();
         if let Some(index) = record["effect"]["turnIndex"].as_u64() {
             let turns = self
                 .engine
@@ -2205,7 +2223,8 @@ impl Host {
                 .list_session_turns(&request.target, None)
                 .map_err(|error| ClientMutationError::Store(error.into()))?;
             if turns.iter().any(|turn| {
-                turn["index"].as_u64() == Some(index) && turn["input"].as_str() == Some(body)
+                turn["index"].as_u64() == Some(index)
+                    && turn["input"].as_str() == Some(body.as_str())
             }) {
                 return Ok(("completed", "Sent"));
             }
@@ -2225,8 +2244,11 @@ impl Host {
         };
         // A running turn takes it next (ADR 0143); it was answered "accepted" and dropped.
         if conv.is_running() || !self.queue_empty(&request.target) {
+            if upload.is_some() {
+                return Ok(("refused", "Send files when this reply finishes"));
+            }
             return self
-                .client_queue_send(record_id, device, conv, body, record)
+                .client_queue_send(record_id, device, conv, &body, record)
                 .await;
         }
         if !conv.ix.lock().await.selected_model_ready() {
@@ -2244,18 +2266,36 @@ impl Host {
                 return Ok(("no_longer_applicable", "Nothing changed"));
             }
         } else {
-            record["effect"] = json!({ "turnIndex": turn_index });
+            if let Some(upload) = upload {
+                let (root, _) = conv
+                    .ix
+                    .lock()
+                    .await
+                    .workspace()
+                    .map_err(ClientMutationError::Store)?;
+                let project = conv.ix.lock().await.project().id.clone();
+                let attached = match self.client_attach(device, upload, &project, root, &body) {
+                    Ok(attached) => attached,
+                    Err(refused) => return Ok(("refused", refused)),
+                };
+                body = attached.body;
+                images = json!(attached.images);
+                record["effect"] =
+                    json!({ "turnIndex": turn_index, "body": body, "images": images });
+            } else {
+                record["effect"] = json!({ "turnIndex": turn_index });
+            }
             self.engine
                 .store
                 .put_record("client_mutation", record_id, device, record)
                 .map_err(|error| ClientMutationError::Store(error.into()))?;
         }
         let message = send::Message {
-            text: body.to_string(),
+            text: body.clone(),
             ask: true,
             model: String::new(),
             mode: None,
-            images: Value::Null,
+            images,
             request: Some(record_id.to_string()),
             queue: true,
         };
@@ -2263,7 +2303,7 @@ impl Host {
             Ok(send::Sent::Started) => {}
             Ok(send::Sent::Queued) => {
                 return self
-                    .client_queue_send(record_id, device, conv, body, record)
+                    .client_queue_send(record_id, device, conv, &body, record)
                     .await
             }
             Err(_) => return Ok(("no_longer_applicable", "Nothing changed")),
@@ -2275,7 +2315,8 @@ impl Host {
                 .list_session_turns(&request.target, Some(1))
                 .map_err(|error| ClientMutationError::Store(error.into()))?;
             if turns.iter().any(|turn| {
-                turn["index"].as_u64() == Some(turn_index) && turn["input"].as_str() == Some(body)
+                turn["index"].as_u64() == Some(turn_index)
+                    && turn["input"].as_str() == Some(body.as_str())
             }) {
                 return Ok(("completed", "Sent"));
             }

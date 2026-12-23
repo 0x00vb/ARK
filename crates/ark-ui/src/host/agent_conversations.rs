@@ -341,21 +341,44 @@ impl Host {
         if entry.agent.state == AgentState::Terminated {
             return Ok(("no_longer_applicable", "Nothing changed"));
         }
-        let body = request.input["body"].as_str().unwrap_or_default();
+        let mut body = request.input["body"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
         let thread = thread_of_chat(&entry, &request.target);
-        let mut spec = TaskSpec::new(body);
+        let running = match thread {
+            Some(thread) => {
+                agent_threads(&self.engine, entry.project.id.as_str(), &entry.agent.name)
+                    .map_err(|error| ClientMutationError::Store(error.into()))?
+                    .into_iter()
+                    .any(|row| row.id == thread && row.running.is_some())
+            }
+            None => false,
+        };
+        let mut images = Vec::new();
+        if let Some(upload) = request.input["uploadId"].as_str() {
+            if running {
+                return Ok(("refused", "Send files when this reply finishes"));
+            }
+            let scope = ProjectId(entry.agent.scope.clone());
+            let root = self
+                .engine
+                .workspace_dir(&scope)
+                .map_err(|error| ClientMutationError::Store(error.into()))?;
+            match self.client_attach(device, upload, &scope, root, &body) {
+                Ok(attached) => (body, images) = (attached.body, attached.images),
+                Err(refused) => return Ok(("refused", refused)),
+            }
+        }
+        let mut spec = TaskSpec::new(body.as_str()).images(images);
         spec.person = true;
         if let Some(thread) = thread {
-            let running = agent_threads(&self.engine, entry.project.id.as_str(), &entry.agent.name)
-                .map_err(|error| ClientMutationError::Store(error.into()))?
-                .into_iter()
-                .any(|row| row.id == thread && row.running.is_some());
             if running {
                 return match orchestrator.message_thread(
                     "user",
                     &entry.agent.name,
                     Some(thread),
-                    body,
+                    &body,
                     "",
                 ) {
                     Ok(_) => {

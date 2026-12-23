@@ -4199,7 +4199,7 @@ async fn the_phone_lists_agents_and_their_chats_starts_one_and_sends_into_it() {
         .await
         .unwrap();
     let phone = Phone::open(served.port, &phone_token.token).await;
-    assert_eq!(phone.hello["protocolMinor"], 11);
+    assert_eq!(phone.hello["protocolMinor"], 12);
     let capabilities = phone.hello["capabilities"].as_array().unwrap();
     assert!(capabilities.contains(&json!("agents.threads")));
     assert!(capabilities.contains(&json!("agents.conversations")));
@@ -5067,4 +5067,324 @@ async fn event_streams_have_their_own_places_and_a_silent_connection_is_let_go()
     let after = silent_since.elapsed();
     assert!(after < Duration::from_secs(15), "{after:?}");
     drop(streams);
+}
+
+impl PhoneRuntime {
+    async fn run(&self, operation: &str, target: &str, input: Value) -> Value {
+        self.phone
+            .send(&self.phone.mutation(operation, target, input))
+            .await
+    }
+
+    /// A plain chat of this runtime that has had one finished turn.
+    async fn plain_chat(&self) -> String {
+        let session = self._host.call("summary", json!({})).await.unwrap()["session"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let sent = self.chat_send(&session, "Hello.").await;
+        assert!(sent["status"] != "refused", "{sent}");
+        self.idle(&session).await;
+        session
+    }
+
+    async fn idle(&self, session: &str) {
+        for _ in 0..300 {
+            let working = self._host.call("working", json!({})).await.unwrap();
+            if !working
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["session"] == session)
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the chat never became idle");
+    }
+
+    async fn upload(&self, auth: &str, body: Value) -> String {
+        raw(
+            self.served.port,
+            post(
+                "/client/v1/uploads",
+                "runtime.example",
+                None,
+                auth,
+                &body.to_string(),
+            ),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn the_phone_renames_and_stops_plain_chats_and_refuses_what_it_cannot() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let capabilities = runtime.phone.hello["capabilities"].as_array().unwrap();
+    for capability in [
+        "chat.rename",
+        "chat.stop",
+        "chat.attachments",
+        "agents.rename",
+        "agents.delete",
+        "schedules.control",
+    ] {
+        assert!(capabilities.contains(&json!(capability)), "{capability}");
+    }
+    let chat = runtime.plain_chat().await;
+
+    let renamed = runtime
+        .run("chat.rename", &chat, json!({"title":"Plans"}))
+        .await;
+    assert_eq!(renamed["status"], "completed", "{renamed}");
+    assert_eq!(
+        runtime.store.get_session(&chat).unwrap().unwrap()["title"],
+        "Plans"
+    );
+    let missing = runtime
+        .run("chat.rename", "no-such-chat", json!({"title":"Plans"}))
+        .await;
+    assert_eq!(missing["status"], "no_longer_applicable", "{missing}");
+    let (_, agent) = runtime.agent("researcher").await;
+    let owned = runtime
+        .run("chat.rename", &agent, json!({"title":"Plans"}))
+        .await;
+    assert_eq!(owned["status"], "refused", "{owned}");
+    let idle = runtime.run("chat.stop", &chat, json!({})).await;
+    assert_eq!(idle["status"], "no_longer_applicable", "{idle}");
+
+    runtime.chat_send(&chat, "Hold this turn.").await;
+    let busy = runtime
+        .run("chat.rename", &chat, json!({"title":"Later"}))
+        .await;
+    assert_eq!(busy["status"], "refused", "{busy}");
+    let with_files = runtime
+        .run(
+            "chat.send",
+            &chat,
+            json!({"body":"x","uploadId":"upload-busy-1"}),
+        )
+        .await;
+    assert_eq!(with_files["status"], "refused", "{with_files}");
+    let stop = runtime.phone.mutation("chat.stop", &chat, json!({}));
+    let stopped = runtime.phone.send(&stop).await;
+    assert_eq!(stopped["status"], "completed", "{stopped}");
+    assert_eq!(runtime.phone.send(&stop).await, stopped);
+    runtime.release.send(true).unwrap();
+    runtime.idle(&chat).await;
+
+    // Another device's epoch is refused before anything runs.
+    let mut foreign: Value = serde_json::from_str(&runtime.phone.mutation_numbered(
+        99,
+        "chat.rename",
+        &chat,
+        json!({"title":"Foreign"}),
+    ))
+    .unwrap();
+    foreign["epoch"] = json!("another-device");
+    let response = raw(
+        runtime.served.port,
+        post(
+            "/client/v1/mutations",
+            "runtime.example",
+            None,
+            &runtime.phone.auth,
+            &foreign.to_string(),
+        ),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+    assert!(response.contains("mutation_epoch"), "{response}");
+}
+
+#[tokio::test]
+async fn the_phone_stops_renames_deletes_and_restores_an_agent() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let (project, id) = runtime.agent("researcher").await;
+    let row = || async {
+        let (_, agents) = runtime.phone.get("/client/v1/agents").await;
+        agents["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "researcher")
+            .cloned()
+    };
+
+    let held = runtime.chat_send(&id, "Hold this turn.").await;
+    assert_eq!(held["status"], "completed", "{held}");
+    let stopped = runtime.run("chat.stop", &id, json!({})).await;
+    assert_eq!(stopped["status"], "completed", "{stopped}");
+    runtime.release.send(true).unwrap();
+    for _ in 0..200 {
+        let tasks = runtime.store.list_records("orch_task", None).unwrap();
+        if tasks.iter().all(|task| task["state"] == "cancelled") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let tasks = runtime.store.list_records("orch_task", None).unwrap();
+    assert_eq!(tasks[0]["state"], "cancelled", "{tasks:?}");
+
+    let renamed = runtime
+        .run("agent.rename", &id, json!({"title":"Scout"}))
+        .await;
+    assert_eq!(renamed["status"], "completed", "{renamed}");
+    assert_eq!(row().await.unwrap()["title"], "Scout");
+    let nobody = format!("agent:{project}:nobody");
+    for operation in ["agent.rename", "agent.delete", "agent.restore", "chat.stop"] {
+        let missing = runtime
+            .run(operation, &nobody, json!({"title":"Scout"}))
+            .await;
+        assert_eq!(missing["status"], "no_longer_applicable", "{missing}");
+    }
+
+    let delete = runtime.phone.mutation("agent.delete", &id, json!({}));
+    let deleted = runtime.phone.send(&delete).await;
+    assert_eq!(deleted["status"], "completed", "{deleted}");
+    assert_eq!(runtime.phone.send(&delete).await, deleted);
+    assert!(row().await.is_none());
+    let restored = runtime.run("agent.restore", &id, json!({})).await;
+    assert_eq!(restored["status"], "completed", "{restored}");
+    assert_eq!(row().await.unwrap()["title"], "Scout");
+}
+
+#[tokio::test]
+async fn the_phone_controls_only_the_schedules_of_the_chat_it_names() {
+    let runtime = PhoneRuntime::open(&[("researcher", false), ("coder", false)]).await;
+    let (project, id) = runtime.agent("researcher").await;
+    let (_, other) = runtime.agent("coder").await;
+    let made = runtime
+        ._host
+        .call(
+            "folder_schedule",
+            json!({"project": project, "op": "set", "input": {
+                "agent": "researcher", "objective": "Sum up", "when": {"every_minutes": 60, "tz": "UTC"}
+            }}),
+        )
+        .await
+        .unwrap();
+    let schedule = made["id"].as_str().unwrap().to_string();
+    let state = || async {
+        runtime
+            ._host
+            .call("folder_schedule", json!({"project": project, "op": "list"}))
+            .await
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == schedule.as_str())
+            .map(|row| row["status"].clone())
+    };
+    let input = json!({"schedule": schedule});
+
+    let active = state().await.unwrap();
+    let foreign = runtime.run("schedule.delete", &other, input.clone()).await;
+    assert_eq!(foreign["status"], "no_longer_applicable", "{foreign}");
+    let unknown = runtime
+        .run("schedule.pause", &id, json!({"schedule":"nope"}))
+        .await;
+    assert_eq!(unknown["status"], "no_longer_applicable", "{unknown}");
+    assert_eq!(state().await.unwrap(), active);
+
+    let paused = runtime.run("schedule.pause", &id, input.clone()).await;
+    assert_eq!(paused["status"], "completed", "{paused}");
+    assert_ne!(state().await.unwrap(), active);
+    let resumed = runtime.run("schedule.resume", &id, input.clone()).await;
+    assert_eq!(resumed["status"], "completed", "{resumed}");
+    assert_eq!(state().await.unwrap(), active);
+    let ran = runtime.run("schedule.run", &id, input.clone()).await;
+    assert_eq!(ran["status"], "completed", "{ran}");
+    assert!(!runtime
+        .store
+        .list_records("orch_task", None)
+        .unwrap()
+        .is_empty());
+    let removed = runtime.run("schedule.delete", &id, input).await;
+    assert_eq!(removed["status"], "completed", "{removed}");
+    assert!(state().await.is_none());
+    runtime.release.send(true).unwrap();
+}
+
+#[tokio::test]
+async fn files_a_phone_stages_go_with_its_message_and_stay_its_own() {
+    use base64::Engine as _;
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let chat = runtime.plain_chat().await;
+    let auth = runtime.phone.auth.clone();
+    let part = |path: &str, bytes: &[u8]| {
+        json!({
+            "path": path,
+            "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+            "offset": 0,
+        })
+    };
+    let png = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+        .unwrap();
+    let staged = json!({"uploadId":"phone-upload-1","parts":[part("a.png", &png), part("notes.txt", b"hello")]});
+    let response = runtime.upload(&auth, staged.clone()).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(runtime
+        .upload(&auth, staged)
+        .await
+        .starts_with("HTTP/1.1 200"));
+
+    for (body, status) in [
+        (
+            json!({"uploadId":"phone-upload-2","parts":[part("../x", b"a")]}),
+            "400",
+        ),
+        (
+            json!({"uploadId":"phone-upload-2","parts":[{"path":"big","data":"AAAA","offset":60_000_000}]}),
+            "413",
+        ),
+        (json!({"uploadId":"x"}), "400"),
+    ] {
+        let response = runtime.upload(&auth, body).await;
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {status}")),
+            "{response}"
+        );
+    }
+    let signed_out = runtime
+        .upload("", json!({"uploadId":"phone-upload-3"}))
+        .await;
+    assert!(signed_out.starts_with("HTTP/1.1 401"), "{signed_out}");
+
+    // Another device cannot send what this one staged.
+    let tokens = Tokens::in_store(runtime._dir.path());
+    let tablet = tokens
+        .issue_external_client("Owner", "Tablet", "tablet", Duration::from_secs(3600))
+        .unwrap();
+    let other = Phone::open(runtime.served.port, &tablet.token).await;
+    let taken = other
+        .send(&other.mutation(
+            "chat.send",
+            &chat,
+            json!({"body":"Mine?","uploadId":"phone-upload-1"}),
+        ))
+        .await;
+    assert_eq!(taken["status"], "refused", "{taken}");
+
+    let send = runtime.phone.mutation(
+        "chat.send",
+        &chat,
+        json!({"body":"Look at these.","uploadId":"phone-upload-1"}),
+    );
+    let sent = runtime.phone.send(&send).await;
+    assert_eq!(sent["status"], "completed", "{sent}");
+    assert_eq!(runtime.phone.send(&send).await, sent);
+    runtime.idle(&chat).await;
+    let turns = runtime.store.list_session_turns(&chat, None).unwrap();
+    let turn = turns.last().unwrap();
+    assert_eq!(
+        turn["input"], "Look at these.\nAdded to the project: notes.txt",
+        "{turn}"
+    );
+    assert!(turn.to_string().contains("a.png"), "{turn}");
+    assert_eq!(turns.len(), 2);
 }

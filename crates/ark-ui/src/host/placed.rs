@@ -68,6 +68,26 @@ impl Host {
         placed_read(&self.engine.store, project, agent)
     }
 
+    /// Give an agent that runs on another computer a new title, there and in the kept record.
+    pub(super) async fn placed_retitle(&self, placed: &Placed, title: &str) -> anyhow::Result<()> {
+        let chat = self
+            .held_chat(&placed.session)
+            .ok_or_else(|| anyhow::anyhow!("{} no longer holds this agent", placed.place))?;
+        let mut spec = placed.record.spec.clone();
+        spec.title = title.to_string();
+        let record = self
+            .place_op(
+                &chat,
+                ResourceOperationKind::SpawnAgent,
+                json!({ "spec": spec }),
+            )
+            .await?;
+        self.placed_keep(&Placed {
+            record: serde_json::from_value(record)?,
+            ..placed.clone()
+        })
+    }
+
     fn placed_keep(&self, placed: &Placed) -> anyhow::Result<()> {
         self.placed_reads_drop(&Placed::key(&placed.project, &placed.record.name));
         let _held = placed_lock();

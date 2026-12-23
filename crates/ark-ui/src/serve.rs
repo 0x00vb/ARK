@@ -224,6 +224,8 @@ const STREAMS: usize = 32;
 /// Connections turned away at once that are still being answered; past this they are dropped.
 const REFUSALS: usize = 64;
 const CLIENT_BODY_BYTES: usize = 1024 * 1024;
+/// One upload call: a part of `crate::host::CLIENT_UPLOAD_PART_BYTES` in base64, and its JSON.
+const CLIENT_UPLOAD_BODY_BYTES: usize = 7 * 1024 * 1024;
 const CLIENT_PAIR_BODY_BYTES: usize = 16 * 1024;
 static CLIENT_RESULT_DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
@@ -789,6 +791,7 @@ async fn read_request<S: AsyncRead + Unpin>(
         (_, path) if path.starts_with("/webhooks/v1/") => crate::webhook::MAX_BODY,
         (ListenerSurface::ClientOnly, "/client/v1/pair")
         | (ListenerSurface::ClientOnly, "/client/v1/account-pair") => CLIENT_PAIR_BODY_BYTES,
+        (ListenerSurface::ClientOnly, "/client/v1/uploads") => CLIENT_UPLOAD_BODY_BYTES,
         (ListenerSurface::ClientOnly, _) => CLIENT_BODY_BYTES,
         (ListenerSurface::Full, ark_interact::links::LEND_PATH) => {
             ark_sdk::prelude::ark_model::lent::MAX_BODY
@@ -1470,6 +1473,9 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                     "chat.create.idempotent",
                     "project.terminal",
                     "project.create",
+                    "chat.rename",
+                    "chat.stop",
+                    "chat.attachments",
                 ]
                 .into_iter()
                 .map(str::to_string)
@@ -1492,6 +1498,18 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                         .then(|| "agents.profile".to_string()),
                 )
                 .chain(
+                    host.agent_conversations_enabled()
+                        .then(|| "agents.rename".to_string()),
+                )
+                .chain(
+                    host.agent_conversations_enabled()
+                        .then(|| "agents.delete".to_string()),
+                )
+                .chain(
+                    host.agent_conversations_enabled()
+                        .then(|| "schedules.control".to_string()),
+                )
+                .chain(
                     (native_push_authed && host.notifier.native.enabled(route_id.as_deref()))
                         .then(|| "push.native".to_string()),
                 )
@@ -1504,8 +1522,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 limits: ark_protocol::Limits {
                     page_size: 50,
                     event_bytes: 65_536,
-                    upload_part_bytes: 5 * 1024 * 1024,
-                    upload_bytes: 50 * 1024 * 1024,
+                    upload_part_bytes: crate::host::CLIENT_UPLOAD_PART_BYTES,
+                    upload_bytes: crate::host::CLIENT_UPLOAD_BYTES,
                     terminal_write_bytes: ark_protocol::TERMINAL_WRITE_BYTES,
                     terminal_replay_bytes: ark_protocol::TERMINAL_REPLAY_BYTES,
                 },
@@ -2577,6 +2595,51 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                         "mutation_unavailable",
                         "Could not confirm this change. Retry the same request.",
                         "503 Service Unavailable",
+                    )
+                    .await
+                }
+            }
+        }
+        ("POST", "/client/v1/uploads") => {
+            if !client_authed {
+                return client_error(
+                    &mut sock,
+                    "signed_out",
+                    "This device is no longer connected. Pair it again.",
+                    "401 Unauthorized",
+                )
+                .await;
+            }
+            let Ok(input) = serde_json::from_slice::<ark_protocol::UploadRequest>(&req.body) else {
+                return client_error(
+                    &mut sock,
+                    "invalid_request",
+                    "Those files could not be read. Update this device and try again.",
+                    "400 Bad Request",
+                )
+                .await;
+            };
+            match host.client_upload(&client_device_id(client_credential), input) {
+                Ok(written) => {
+                    let body = serde_json::to_vec(&ark_protocol::UploadResponse { written })?;
+                    respond(&mut sock, "200 OK", "application/json", &body).await
+                }
+                Err(crate::host::ClientUploadError::TooLarge) => {
+                    client_error(
+                        &mut sock,
+                        "upload_too_large",
+                        "Those files are too large. Send fewer or smaller ones.",
+                        "413 Payload Too Large",
+                    )
+                    .await
+                }
+                Err(crate::host::ClientUploadError::Refused(error)) => {
+                    tracing::info!(%error, "a client's file part was refused");
+                    client_error(
+                        &mut sock,
+                        "upload_refused",
+                        "That file could not be added. Attach it again.",
+                        "400 Bad Request",
                     )
                     .await
                 }

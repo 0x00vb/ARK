@@ -333,6 +333,19 @@ public struct ChatModelInput: Codable, Equatable, Sendable {
     }
 }
 
+public struct ChatSendInput: Codable, Equatable, Sendable {
+    public let body: String
+    public let uploadId: String?
+
+    public init(
+        body: String,
+        uploadId: String? = nil
+    ) {
+        self.body = body
+        self.uploadId = uploadId
+    }
+}
+
 public struct ChatSummary: Codable, Equatable, Sendable {
     public let agent: ConversationAgent?
     public let computer: String
@@ -1025,6 +1038,16 @@ public struct ResultSummary: Codable, Equatable, Sendable {
     }
 }
 
+public struct ScheduleControlInput: Codable, Equatable, Sendable {
+    public let schedule: String
+
+    public init(
+        schedule: String
+    ) {
+        self.schedule = schedule
+    }
+}
+
 public struct TerminalEndRequest: Codable, Equatable, Sendable {
     public let generation: String
     public let handle: String
@@ -1205,6 +1228,58 @@ public struct TerminalWriteRequest: Codable, Equatable, Sendable {
         self.generation = generation
         self.handle = handle
         self.sequence = sequence
+    }
+}
+
+public struct TitleInput: Codable, Equatable, Sendable {
+    public let title: String
+
+    public init(
+        title: String
+    ) {
+        self.title = title
+    }
+}
+
+public struct UploadPart: Codable, Equatable, Sendable {
+    public let data: String
+    public let offset: Int
+    public let path: String
+
+    public init(
+        data: String,
+        offset: Int,
+        path: String
+    ) {
+        self.data = data
+        self.offset = offset
+        self.path = path
+    }
+}
+
+public struct UploadRequest: Codable, Equatable, Sendable {
+    public let cancel: Bool?
+    public let parts: [UploadPart]?
+    public let uploadId: String
+
+    public init(
+        cancel: Bool? = nil,
+        parts: [UploadPart]? = nil,
+        uploadId: String
+    ) {
+        self.cancel = cancel
+        self.parts = parts
+        self.uploadId = uploadId
+    }
+}
+
+public struct UploadResponse: Codable, Equatable, Sendable {
+    public let written: Int
+
+    public init(
+        written: Int
+    ) {
+        self.written = written
     }
 }
 

@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const CURRENT_MAJOR: u16 = 1;
-pub const CURRENT_MINOR: u16 = 11;
+pub const CURRENT_MINOR: u16 = 12;
 pub const TERMINAL_WRITE_BYTES: u64 = 16 * 1024;
 pub const TERMINAL_REPLAY_BYTES: u64 = 256 * 1024;
 
@@ -321,6 +321,53 @@ wire!(
     pub struct AgentConversationStartInput {
         project: String,
         agent: String,
+    }
+);
+
+// Protocol 1.12: the inputs of the mutations a client uses to manage chats, agents and
+// schedules, and the files it stages for `chat.send`.
+wire!(
+    pub struct ChatSendInput {
+        body: String,
+        /// Files staged with `POST /client/v1/uploads`, sent with this message.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        upload_id: Option<String>,
+    }
+);
+wire!(
+    /// `chat.rename` and `agent.rename`.
+    pub struct TitleInput {
+        title: String,
+    }
+);
+wire!(
+    pub struct ScheduleControlInput {
+        schedule: String,
+    }
+);
+wire!(
+    pub struct UploadPart {
+        /// A file name, without folders.
+        path: String,
+        /// Base64.
+        data: String,
+        /// Where this part starts in the file.
+        offset: u64,
+    }
+);
+wire!(
+    pub struct UploadRequest {
+        upload_id: String,
+        #[serde(default)]
+        parts: Vec<UploadPart>,
+        /// Remove what was staged.
+        #[serde(default)]
+        cancel: bool,
+    }
+);
+wire!(
+    pub struct UploadResponse {
+        written: u64,
     }
 );
 
@@ -698,6 +745,11 @@ pub struct ProtocolSchema {
     conversation_model: ConversationModel,
     chat_model_input: ChatModelInput,
     agent_conversation_start_input: AgentConversationStartInput,
+    chat_send_input: ChatSendInput,
+    title_input: TitleInput,
+    schedule_control_input: ScheduleControlInput,
+    upload_request: UploadRequest,
+    upload_response: UploadResponse,
     agents_list: AgentsList,
     agent_conversations: AgentConversations,
     home: HomeSnapshot,

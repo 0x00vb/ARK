@@ -852,14 +852,14 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
     if (editing !== "note") { note.value = w.note || ""; fitNote(); }
 
     clear(segs);
-    segs.append(ticketProperty(ark, { label: "Status", compact: true, value: COLUMNS.find(column => column.state === w.state)?.label || w.state, mark: statusMark(w.state), entries: COLUMNS.map(column => ({ label: column.label, current: w.state === column.state, run: () => w.state !== column.state && change(id, { state: column.state }) })) }));
+    segs.append(ticketProperty(ark, { label: "Status", value: COLUMNS.find(column => column.state === w.state)?.label || w.state, mark: statusMark(w.state), entries: COLUMNS.map(column => ({ label: column.label, current: w.state === column.state, run: () => w.state !== column.state && change(id, { state: column.state }) })) }));
 
     // Who has it, and handing it to an agent: the one action here that starts work.
     clear(meta);
     const busy = openTask(w);
     const pendingDraft = ticketDrafts.get(`${ark.location?.runtime || ""}:${ark.location?.project || w.project}:${w.id}`);
     const pendingSend = pendingDraft?.attempt || pendingDraft?.sending;
-    meta.append(ticketProperty(ark, { label: "Assigned to", compact: true, value: w.owner ? ownerName(w.owner) : "No owner", mark: avatar(w.owner) || h("span.bd-avatar.none"), disabled: !!busy || !!pendingSend, title: pendingSend ? "Retry the pending message before changing owner" : busy ? `${busy[1].owner} is working on it` : "Change owner", entries: [
+    meta.append(ticketProperty(ark, { label: "Assigned to", value: w.owner ? ownerName(w.owner) : "No owner", mark: avatar(w.owner) || h("span.bd-avatar.none"), disabled: !!busy || !!pendingSend, title: pendingSend ? "Retry the pending message before changing owner" : busy ? `${busy[1].owner} is working on it` : "Change owner", entries: [
       { label: "No owner", current: !w.owner, run: () => change(id, { owner: "" }) },
       { label: "You", current: w.owner === PERSON, run: () => change(id, { owner: PERSON }) },
       ...panel.agents.map(agent => ({ label: agent.title || agent.name, sub: clip(agent.role, 40), current: w.owner === agent.name, run: () => change(id, { owner: agent.name }) })),

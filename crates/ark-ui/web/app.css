@@ -2755,8 +2755,8 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .ticket-properties { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 0 20px 4px; min-width: 0; }
 .ticket-properties h2 { margin: 0 0 12px; font-size: 12px; font-weight: 500; color: var(--text-2); }
 .ticket-property-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; }
-.ticket-property-label { color: var(--text-2); }
 .ticket-property { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; border: 0; border-radius: 999px; padding: 3px 10px 3px 6px; background: var(--hover); color: var(--text); font: inherit; text-align: left; transition: background-color 150ms var(--ease), scale 150ms var(--ease); }
+div.ticket-property { background: none; padding-left: 0; }
 button.ticket-property { cursor: pointer; }
 button.ticket-property:active:not(:disabled) { scale: 0.97; }
 button.ticket-property:disabled { cursor: default; }

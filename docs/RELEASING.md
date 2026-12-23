@@ -43,7 +43,7 @@ flowchart LR
 | 6 | Full check on the release commit, page tests included. Normal tests use the machine; WebKit tests serialize | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` |
 | 7 | Commit `vX.Y.Z: <one line>`, then tag that commit | `git tag -a vX.Y.Z -m vX.Y.Z` |
 | 8 | Push | `git push origin main vX.Y.Z && git push github main vX.Y.Z` |
-| 9 | Verify as a consumer gets it: clone at the tag into an empty directory, check the tag matches the version, run every check | `scripts/verify-release.sh vX.Y.Z` |
+| 9 | Verify as a consumer gets it: clone at the tag into an empty directory, check the tag matches the version, run every check. `--quick` builds everything from the clone but skips the test run when step 6 already passed on exactly the tag's tree (`target/ci-passed-tree`) | `scripts/verify-release.sh --quick vX.Y.Z` |
 | 10 | Move ARK Desktop's pin (its `CURRENT_STATE.md`, ARK pin) | |
 
 Consumer integration page cases are optional when no consumer source is supplied. Release
@@ -52,7 +52,8 @@ qualification for a consumer change sets `ARK_UI_AGENT_CONSUMER` and
 verification. A standalone Core checkout reports these cases skipped rather than depending
 on an unpublished consumer. Other page cases still run normally.
 
-`scripts/ci.sh` runs, in order: `cargo fmt --check`, the fast version and release-state check,
+`scripts/ci.sh` prints the seconds each step took and the total, so the slow step is named by every run.
+It runs, in order: `cargo fmt --check`, the fast version and release-state check,
 clippy with `-D warnings`, normal tests with Cargo's available parallelism, WebKit tests serially, a release build, and the simulated benchmark compared with
 `bench/baseline.json`. A regression fails the run. Do not cap `CARGO_BUILD_JOBS` on a normal
 developer machine. The test profile is intentionally unoptimized. Development and release

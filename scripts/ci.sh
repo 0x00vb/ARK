@@ -6,7 +6,19 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-step() { printf '\n== %s\n' "$*"; }
+# Each step reports how long the one before it took, so the slow one is named by every run.
+ci_started=$(date +%s)
+step_name=
+step_started=$ci_started
+step_end() {
+  [ -z "$step_name" ] || printf '   %s: %ss\n' "$step_name" "$(( $(date +%s) - step_started ))"
+}
+step() {
+  step_end
+  step_name=$*
+  step_started=$(date +%s)
+  printf '\n== %s\n' "$*"
+}
 
 step "format"
 cargo fmt --all --check
@@ -52,4 +64,9 @@ bench="${CARGO_TARGET_DIR:-target}/release/ark-bench"
 "$bench" compare bench/baseline.json "$out/candidate.json" --md
 rm -rf "$out"
 
-printf '\nall checks passed\n'
+step_end
+# scripts/verify-release.sh --quick reads this: the tree these checks passed on, page tests included.
+if [ -n "$page_tests" ] && [ -z "$(git status --porcelain 2>/dev/null)" ]; then
+  git rev-parse 'HEAD^{tree}' > "${CARGO_TARGET_DIR:-target}/ci-passed-tree" 2>/dev/null || :
+fi
+printf '\nall checks passed in %ss\n' "$(( $(date +%s) - ci_started ))"

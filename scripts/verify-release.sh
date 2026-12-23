@@ -6,12 +6,21 @@
 #
 #   scripts/verify-release.sh v0.4.0            # remote: this checkout's `origin`
 #   scripts/verify-release.sh v0.4.0 <url>
+#   scripts/verify-release.sh --quick v0.4.0    # skip the tests the tag's tree already passed
+#
+# --quick keeps what only a fresh clone proves (every file is committed, the lockfile resolves,
+# everything compiles, version and tag agree) and skips the run of the tests, lints and
+# benchmark when scripts/ci.sh with page tests already passed on exactly this tree
+# (target/ci-passed-tree). With no such record, or another tree, it runs everything.
 #
 # ARK_RELEASE_VERIFY_DIR and CARGO_TARGET_DIR can override the stable caches.
 set -eu
+quick=no
+if [ "${1:-}" = --quick ]; then quick=yes; shift; fi
 tag=$1
 here=$(cd "$(dirname "$0")/.." && pwd)
 remote=${2:-$(git -C "$here" remote get-url origin)}
+passed_tree_file=${CARGO_TARGET_DIR:-$here/target}/ci-passed-tree
 cache_root=${ARK_RELEASE_VERIFY_DIR:-${TMPDIR:-/tmp}/ark-release-verify-$(id -u)}
 case "$cache_root" in
     ""|/|"${HOME:-__no_home__}"|"${TMPDIR:-/tmp}")
@@ -47,5 +56,11 @@ fi
 : "${CARGO_TARGET_DIR:=$cache_root/target}"
 export CARGO_TARGET_DIR
 scripts/check-version.sh "$tag"
-scripts/ci.sh
+if [ "$quick" = yes ] && [ -f "$passed_tree_file" ] \
+  && [ "$(cat "$passed_tree_file")" = "$(git rev-parse 'HEAD^{tree}')" ]; then
+    echo "scripts/ci.sh already passed on this exact tree: building everything from the clone"
+    cargo build --workspace --all-targets --locked
+else
+    scripts/ci.sh
+fi
 echo "release $tag verified from a fresh clone of $remote"

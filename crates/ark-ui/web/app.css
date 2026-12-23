@@ -2378,7 +2378,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   transition: background-color 150ms var(--ease);
 }
 .bd-p-title { font: 600 17px/1.35 var(--font); }
-.bd-p-note { font: 13.5px/1.55 var(--font); min-height: 44px; }
+.bd-p-note { font: 13.5px/1.55 var(--font); min-height: 30px; }
 .bd-p-note::placeholder { color: var(--text-3); }
 .bd-p-title:focus, .bd-p-note:focus { background: var(--hover); }
 .bd-p-states { align-self: flex-start; }
@@ -2416,7 +2416,9 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   background: var(--hover); color: var(--text); font-size: 12.5px; cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.bd-p-history summary { font-size: 12.5px; color: var(--text-3); cursor: pointer; list-style: none; padding: 2px 0; }
+.bd-p-history summary { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); cursor: pointer; list-style: none; padding: 4px 0; }
+.bd-p-history summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 150ms var(--ease); }
+.bd-p-history[open] summary::before { transform: rotate(45deg); }
 .bd-p-history summary::-webkit-details-marker { display: none; }
 .bd-p-history[open] summary { margin-bottom: 4px; }
 .bd-p-step { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; padding: 3px 0; font-size: 12.5px; line-height: 1.45; color: var(--text-2); }
@@ -2733,8 +2735,6 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .work-card-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-columns .bd-tag { overflow-wrap: anywhere; }
 @media (max-width: 760px) {
-  .ticket-body { display: flex; flex-direction: column; overflow: auto; }
-  .ticket-properties { border-left: 0; border-top: 1px solid var(--hair); overflow: visible; }
   .work-columns { grid-template-columns: none; grid-auto-columns: 82vw; padding-inline: 12px; scroll-snap-type: x proximity; }
   .work-columns .bd-col { scroll-snap-align: start; }
 }
@@ -2749,38 +2749,33 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .ticket-head > h1, .ticket-head > textarea { flex: 1; min-width: 0; margin: 0; font-size: 17px; }
 .ticket-status { margin: 0; padding: 8px 20px; font-size: 12px; color: var(--text-2); }
 .ticket-status:empty { display: none; }
-.ticket-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 240px); flex: 1; min-height: 0; }
+.ticket-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .ticket-content { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.bd-panel .ticket-content { padding: 20px; gap: 14px; overflow-y: auto; }
-.ticket-properties { padding: 20px; border-left: 0; overflow: auto; min-width: 0; }
+.bd-panel .ticket-content { padding: 12px 20px 20px; gap: 14px; overflow-y: auto; }
+.ticket-properties { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 0 20px 4px; min-width: 0; }
 .ticket-properties h2 { margin: 0 0 12px; font-size: 12px; font-weight: 500; color: var(--text-2); }
-.ticket-property-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 32px; font-size: 12px; }
+.ticket-property-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; }
 .ticket-property-label { color: var(--text-2); }
-.ticket-property { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; border: 0; border-radius: 6px; padding: 3px 5px; background: transparent; color: var(--text); font: inherit; text-align: left; }
+.ticket-property { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; border: 0; border-radius: 999px; padding: 3px 10px 3px 6px; background: var(--hover); color: var(--text); font: inherit; text-align: left; transition: background-color 150ms var(--ease), scale 150ms var(--ease); }
 button.ticket-property { cursor: pointer; }
-button.ticket-property:hover { background: var(--hover); }
+button.ticket-property:active:not(:disabled) { scale: 0.97; }
+button.ticket-property:disabled { cursor: default; }
 .ticket-property:focus-visible { outline: 2px solid var(--accent); }
 .ticket-property-value { min-width: 0; overflow-wrap: anywhere; }
-.ticket-property > .ico:last-child { margin-left: auto; width: 12px; height: 12px; color: var(--text-3); }
-.ticket-properties .bd-p-meta { display: block; }
+.ticket-property > .ico:last-child { width: 12px; height: 12px; color: var(--text-3); }
+.ticket-head .icon-btn { color: var(--text); opacity: .6; }
+.ticket-head .icon-btn:hover { opacity: 1; }
+.ticket-head .icon-btn .ico { width: 18px; height: 18px; }
+.ticket-properties .bd-p-meta { display: contents; }
+.ticket-properties .bd-p-states { display: contents; }
 .ticket-properties .bd-p-delete { margin-top: 20px; }
 .auto-icon { display: inline-flex; align-items: center; justify-content: center; width: var(--control-size); height: var(--control-size); min-height: var(--control-size); padding: 0; flex: none; }
-@media (max-width: 700px) {
-  .ticket-body { display: flex; flex-direction: column; overflow: auto; }
-  .ticket-content { flex: 1 0 auto; }
-  .ticket-properties { border-left: 0; border-top: 1px solid var(--hair); overflow: visible; }
-}
 @media (pointer: coarse) {
   .btn, .btn.small, .ticket-property { min-height: 44px; }
   .ticket-back { min-width: var(--control-touch); }
 }
 
 .ticket { container-type: inline-size; }
-@container (max-width: 700px) {
-  .ticket-body { display: flex; flex-direction: column; overflow: auto; }
-  .ticket-content { flex: 1 0 auto; }
-  .ticket-properties { border-left: 0; border-top: 1px solid var(--hair); overflow: visible; }
-}
 
 
 
@@ -2867,13 +2862,12 @@ button.ticket-property:hover { background: var(--hover); }
 .workspace-conversation > .work-questions { position: absolute; bottom: calc(100% + 8px); max-height: 50vh; overflow: auto; width: 100%; border-radius: 12px; background: var(--card); padding: 0 12px; }
 .workspace-conversation > .work-questions:empty { display: none; }
 
-.ticket-property-row.compact { grid-template-columns: minmax(0, 1fr); }
 .ticket-properties .bd-mark, .ticket-properties .bd-avatar { width: 20px; height: 20px; min-width: 20px; flex: none; box-sizing: border-box; }
 .ticket-properties .bd-mark { display: inline-flex; align-items: center; justify-content: center; }
 .ticket-properties .bd-mark svg { width: 24px; height: 24px; flex: none; }
 .bd-mark[data-state="todo"] { color: var(--text-3); }
 .bd-mark[data-state="done"] { color: var(--ok); }
-.bd-p-message { resize: none; max-height: 180px; overflow-y: auto; outline: none; }
+.bd-p-message { resize: none; max-height: 180px; overflow-y: auto; outline: none; align-self: center; }
 .bd-p-chat-compose:focus-within { box-shadow: 0 0 0 1px var(--accent); }
 .bd-p-chat-compose > button { width: 32px; height: 32px; min-height: 32px; padding: 0; flex: none; border-radius: 50%; background: var(--text); color: var(--bg); }
 .bd-p-chat-compose > button:disabled { opacity: .35; }

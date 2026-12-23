@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Switching to an agent shows its name capsule in the title bar at once, from the sidebar row, instead of after the agent's folder has answered (slow for an agent on another computer).
+- `ark:linked` page event: a link to another computer came, went or changed state.
+- A Board item's detail puts its status and owner under the title instead of at the bottom of the pane; the owner shows the agent's face and name as the sidebar does (the `board` call carries each agent's `title` and `look`); the menu button and the History row read as controls.
+
 ## [0.70.1] - 2026-12-22
 
 ### Fixed

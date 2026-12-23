@@ -4789,7 +4789,9 @@ impl Host {
                     .colleagues()
                     .into_iter()
                     .filter(|a| a.state != ark_interact::ark_orchestrate::AgentState::Terminated)
-                    .map(|a| json!({ "name": a.name, "role": a.spec.role, "state": a.state }))
+                    .map(|a| {
+                        json!({ "name": a.name, "title": a.spec.title, "look": a.spec.look, "role": a.spec.role, "state": a.state })
+                    })
                     .collect();
                 Ok(
                     json!({ "boards": o.boards(), "items": items, "tasks": tasks, "agents": agents }),

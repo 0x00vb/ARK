@@ -6,7 +6,7 @@ export function ticketShell(el) {
   const status = h("p.ticket-status", { role: "status" });
   const content = h("div.ticket-content");
   const properties = h("aside.ticket-properties", { "aria-label": "Properties" });
-  el.append(head, status, h("div.ticket-body", content, properties));
+  el.append(head, status, properties, h("div.ticket-body", content));
   return { head, status, content, properties };
 }
 

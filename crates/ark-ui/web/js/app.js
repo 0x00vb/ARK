@@ -3,7 +3,7 @@
 
 import { contextMenu, controlActions, bindContextMenu } from "./context-menu.js";
 import { connect } from "./transport.js";
-import { h, icon, clear, $, hydrateIcons, tokens, ago } from "./dom.js";
+import { h, icon, clear, $, hydrateIcons, tokens, ago, agentFace } from "./dom.js";
 import { markdown } from "./md.js";
 import { Thread, approvalCard } from "./conversation.js";
 import { projectPath } from "./reader.js";
@@ -1717,6 +1717,7 @@ function onEvent(msg) {
       if (msg.linked) {
         places.load();
         refreshAgentsSoon();
+        dispatchExt("ark:linked", msg);
       }
       break;
     case "place_changes":
@@ -1940,12 +1941,22 @@ function showHome(focusComposer = true) {
   else showConversation(focusComposer);
 }
 
+/// An agent's face and name from its sidebar row, for the title bar while its chat has not read
+/// the agent yet (another folder or computer answers later). The chip does not wait for that.
+function arrivingIdentity() {
+  const agent = state.agent;
+  if (!agent || !registry.views.get(state.view)?.agentConversation) return null;
+  const row = (sidebar?.agents || []).find(a => a.name === agent.name && a.project === agent.project);
+  const name = row?.title || agent.name;
+  return { name, description: row?.description || "", avatar: size => agentFace(agent.name, size, typeof row?.look === "string" ? row.look : "") };
+}
+
 /// The chat's title over the conversation; over a view of the project (whose tab says which),
 /// the project's name; else the view's title (Settings).
 /// Who this chat is with. An app view supplies its own; a plain chat is with ARK itself.
 function chatIdentity() {
   if (state.view) {
-    const identity = views.get(state.view)?.ctl?.identity?.() || null;
+    const identity = views.get(state.view)?.ctl?.identity?.() || arrivingIdentity();
     // An agent's chat works in the agent's folder: the app's folder actions only.
     if (identity?.agent && !identity.folder) {
       const project = activeSummary()?.project;

@@ -12,7 +12,7 @@
 // waits for the person on it) and a live dot while its agent works. Everything else is in the
 // panel. A drag moves a card; an agent's move glides so the person sees what changed.
 
-import { h, icon, clear, clip } from "./dom.js";
+import { h, icon, clear, clip, agentFace } from "./dom.js";
 import { bindContextMenu } from "./context-menu.js";
 import { markdown } from "./md.js";
 import { registry } from "./ext.js";
@@ -71,7 +71,9 @@ const asking = (w) => (w.tasks || []).some((t) => {
 });
 /// Waiting for the person: an agent asks a question on it, or it is blocked and theirs.
 export const needsYou = (w) => w.state !== "done" && (asking(w) || (!!w.blocked && w.owner === PERSON));
-const ownerName = (o) => (o === PERSON ? "You" : o || "");
+/// The agent's own name for itself (its title), as the sidebar shows it; the id when it has none.
+const agentOf = (owner) => sharedStore.agents.find((agent) => agent.name === owner);
+const ownerName = (o) => (o === PERSON ? "You" : agentOf(o)?.title || o || "");
 const byName = (b) => (b === PERSON ? "You" : b === "chat" ? store.ark?.summary?.()?.name || "Chat" : b);
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -211,16 +213,10 @@ export function boardWaiting(fn) {
 
 // ---- small pieces ---------------------------------------------------------------------------------
 
-export function avatar(owner) {
+export function avatar(owner, size = 20) {
   if (!owner) return null;
-  const you = owner === PERSON;
-  let hash = 0;
-  for (const c of owner) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
-  return h("span.bd-avatar", {
-    title: ownerName(owner),
-    "data-you": you ? "true" : null,
-    style: you ? null : { "--hue": `var(--seg-${hash % 9})` },
-  }, you ? "Y" : owner[0].toUpperCase());
+  if (owner !== PERSON) return agentFace(owner, size, agentOf(owner)?.look || "");
+  return h("span.bd-avatar", { title: "You", "data-you": "true" }, "Y");
 }
 
 /// The status circle: empty (to do), half (in progress), filled with a check (done).
@@ -866,7 +862,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
     meta.append(ticketProperty(ark, { label: "Assigned to", compact: true, value: w.owner ? ownerName(w.owner) : "No owner", mark: avatar(w.owner) || h("span.bd-avatar.none"), disabled: !!busy || !!pendingSend, title: pendingSend ? "Retry the pending message before changing owner" : busy ? `${busy[1].owner} is working on it` : "Change owner", entries: [
       { label: "No owner", current: !w.owner, run: () => change(id, { owner: "" }) },
       { label: "You", current: w.owner === PERSON, run: () => change(id, { owner: PERSON }) },
-      ...panel.agents.map(agent => ({ label: agent.name, sub: clip(agent.role, 40), current: w.owner === agent.name, run: () => change(id, { owner: agent.name }) })),
+      ...panel.agents.map(agent => ({ label: agent.title || agent.name, sub: clip(agent.role, 40), current: w.owner === agent.name, run: () => change(id, { owner: agent.name }) })),
     ] }));
     if (busy) {
       const [tid, t] = busy;
@@ -895,7 +891,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
         body.onclick = () => { body.classList.remove("more"); opened.add(tid); };
       }
       work.append(h("div.bd-p-run", { "data-state": t.state },
-        h("div.bd-p-run-head", avatar(t.owner), h("span", t.owner), h("span.bd-p-state", t.state), t.finished_ms ? h("span.bd-p-ago", ago(t.finished_ms)) : null),
+        h("div.bd-p-run-head", avatar(t.owner, 18), h("span", ownerName(t.owner)), h("span.bd-p-state", t.state), t.finished_ms ? h("span.bd-p-ago", ago(t.finished_ms)) : null),
         said ? body : null,
         (t.outputs || []).length ? h("div.bd-p-files", t.outputs.map((a) =>
           h("button.bd-p-file", { type: "button", title: a.name, onclick: () => ark.openArtifact(a.id) }, icon("file"), clip(a.name, 32)))) : null));

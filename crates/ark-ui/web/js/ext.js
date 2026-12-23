@@ -146,7 +146,8 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      It stays pending through a recoverable startup connection failure.
 //   ark.on(name, fn)   an app handler's events, and ARK's own as `ark:<kind>` (in a browser
 //                      also `ark:reconnecting`, `ark:disconnected` with `retry()`, `ark:connected`)
-//                      (`ark:turn_finished`, `ark:event`, `ark:summary`, ...)
+//                      (`ark:turn_finished`, `ark:event`, `ark:summary`, ...). `ark:linked`: a link
+//                      to another computer came, went or changed state; read what it showed again.
 //
 // A panel's or viewer's `render` may return `{ update(params), refresh(), focus(), dispose() }`.
 //

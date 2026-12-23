@@ -189,6 +189,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     project_terminal_open: (params) => { control.terminals = [...(control.terminals || []), params]; throw Error("no shell in this fixture"); },
     new_session: (params) => { switchTo(params?.project || summary.project.id, `new-${calls.filter((c) => c.method === "new_session").length}`); return null; },
     rename_session: () => null,
+    computer_unattended_get: () => ({ grant: null, apps: [], computer: null }),
   };
   page.on("pageerror", (error) => errors.push(error.message));
   const server = createServer(async (req, res) => {
@@ -228,7 +229,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
         draw();
         return {
           update(next) { current = next; draw(); },
-          identity: () => current.name ? { name: current.name, title: current.conversation === "new" ? "New chat" : `${current.name} chat`, avatar: (size) => window.ark.h("span", { style: { width: `${size}px`, height: `${size}px`, display: "inline-block" } }),
+          identity: () => current.name && !window.holdIdentity ? { name: current.name, title: current.conversation === "new" ? "New chat" : `${current.name} chat`, avatar: (size) => window.ark.h("span", { style: { width: `${size}px`, height: `${size}px`, display: "inline-block" } }),
             agent: { name: current.name, project: current.project, conversation: current.conversation === "new" ? "new" : current.conversation || null, program: false } } : null,
           title: () => `${current.name} chat`,
         };
@@ -455,6 +456,23 @@ test("⌘N, the tile menu and /new start a chat with the agent in view", () => f
   await page.waitForFunction(() => window.ark.summary().session.id === "new-2");
   assert.equal(calls.filter((call) => call.method === "new_session").length, 2);
 }, { agents: agentRows(4, { program: ["Scout"] }) }));
+
+test("the title bar names the agent at once while its chat has not read it yet, then the chat's own identity replaces it", () => fixture(async (page) => {
+  await page.evaluate(() => { window.holdIdentity = true; });
+  await agent(page, "b", "Writer").click();
+  await page.waitForFunction(() => window.opened.some((o) => o.name === "Writer"));
+  const chip = page.locator("#chat-identity");
+  assert.equal(await chip.count(), 1, "the capsule is there before the chat answers");
+  assert.equal(await chip.locator(".identity-name").textContent(), "Writer");
+  assert.equal(await chip.locator(".agent-face").count(), 1, "with the agent's face");
+  assert.equal(await chip.getAttribute("title"), "Writer");
+  await shot(page, "title-chip-arriving");
+  await page.locator(".identity-title-btn").click();
+  await page.locator(".identity-panel, .insp-pane, [data-details]").first().waitFor({ state: "attached" }).catch(() => {});
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { window.holdIdentity = false; window.ark.refreshViewTitle(); });
+  await page.waitForFunction(() => document.querySelector("#chat-identity")?.title === "Writer chat");
+}));
 
 test("the chats button opens Recent chats: placeholders, list, current checked, All chats, error, empty", () => fixture(async (page, { control }) => {
   const title = page.locator(".identity-chats-btn");
@@ -818,6 +836,22 @@ test("a question in an ARK chat or a waiting board item marks ARK as needing the
   await emit({ kind: "working", working: [{ session: "chat-b", project: "b" }] });
   assert.equal(await ark.getAttribute("aria-label"), "ARK, needs you", "needs you wins over working");
 }, { board: { boards: [{ id: "bd", goal: "Launch" }], items: [{ id: "w1", board: "bd", title: "Sign the brief", state: "todo", owner: "user", blocked: "needs a yes", tasks: [] }], tasks: {}, agents: [] } }));
+
+for (const theme of [null, "dark"]) test(`a board item shows its status and owner under the title, the owner as the sidebar names and draws it${theme ? ` (${theme})` : ""}`, () => fixture(async (page) => {
+  await page.evaluate(() => window.ark.openPanel("board", { board: "bd" }));
+  await page.locator(".bd-card", { hasText: "Analize marketing" }).click();
+  const panel = page.locator(".bd-detail .bd-panel");
+  await panel.waitFor();
+  const at = (selector) => panel.locator(selector).first().evaluate((node) => node.getBoundingClientRect().top);
+  const [title, status, owner, note] = [await at(".bd-p-title"), await at('[aria-label^="Status:"]'), await at('[aria-label^="Assigned to:"]'), await at(".bd-p-note")];
+  assert.ok(title < status && status < note, "status sits between the title and the note");
+  assert.ok(Math.abs(status - owner) < 4, "status and owner share a row");
+  const chip = panel.getByRole("button", { name: "Assigned to: Censu CMO", exact: true });
+  assert.equal(await chip.locator(".agent-face").count(), 1, "the agent's face, not a letter");
+  assert.equal(await panel.locator(".bd-avatar").count(), 0);
+  assert.equal(await panel.getByText("censu-cmo", { exact: true }).count(), 0, "no id where the name is");
+  await shot(page, `board-item${theme ? `-${theme}` : ""}`);
+}, { board: { boards: [{ id: "bd", goal: "Launch" }], items: [{ id: "w1", board: "bd", title: "Analize marketing and content creation guidelines", state: "todo", owner: "censu-cmo", tasks: [], log: [{ by: "chat", text: "Added", at_ms: now - HOUR }] }], tasks: {}, agents: [{ name: "censu-cmo", title: "Censu CMO", look: "pearl", role: "marketing" }] }, theme }));
 
 test("ark.rail and ark.projectSection are gone with a named error", () => fixture(async (page) => {
   const result = await page.evaluate(() => ["rail", "projectSection"].map((name) => {

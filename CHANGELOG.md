@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.70.2] - 2026-12-23
+
 ### Fixed
 
 - Switching to an agent shows its name capsule in the title bar at once, from the sidebar row, instead of after the agent's folder has answered (slow for an agent on another computer).

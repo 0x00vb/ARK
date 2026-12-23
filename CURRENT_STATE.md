@@ -1,3 +1,13 @@
+# Core 0.70.2 patch: the title chip at once, the Board item panel (2026-12-23)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.70.2 (2026-12-23), over v0.70.1 (82ddb8d). Worktree `ark-localfeel` (branch `localfeel`), owner OK 2026-12-23 ("once done commit and release") |
+| Found | The owner: an agent chat on the MacBook (redagro-ceo) showed "Working 90247s"; the title chip took about a second to appear on an agent switch; the Board item's detail looked unfinished (status and owner at the bottom of the pane, letter avatars, a faint menu). Evidence `../board/evidence/stuck-working-20261223/` |
+| Change | `app.js` `arrivingIdentity`: the chip draws from the sidebar row until the chat has an identity; the `attention` message with `linked` also reaches extensions as `ark:linked`. Board: `ticket.js` puts the properties row under the title, `board.js` draws the owner with `agentFace` and its title (`board` call carries `title` and `look`, `host.rs`), the History row has a chevron |
+| Tests | `agent-sidebar.test.mjs`: "the title bar names the agent at once..." (fails without the change), "a board item shows its status and owner under the title..." light and dark |
+| Consumers | Desktop 0.36.2 pins this tag; its half is the "Working" re-read in `ui/lib.js` (`Live.quiet`) |
+
 # Core 0.70.1 patch: a file opens from a chat of an agent on a linked computer (2026-12-22)
 
 | Item | State |

@@ -1,3 +1,12 @@
+# Client protocol 1.12: what a paired phone can change (2026-12-23)
+
+| Item | State |
+|---|---|
+| Where | `main`, local only: not pushed, not released (owner asked to leave it on main) |
+| Change | Rename chats and agents, stop a reply, delete and restore an agent, schedule pause, resume, run and delete, files with a message. `docs/MOBILE.md` |
+| Consumer | ark-ios branch `parity` shows these only when the capability is offered. A Mac needs this in a release and a Desktop pin |
+| Checks | Workspace tests 2203 pass, 3 fail; release build and simulated bench pass. Alone: `lend` `a_computer_that_does_not_lend_refuses` and `places` `a_move_drops_a_model_the_computer_does_not_offer` also fail without this change (this Mac). WebKit page tests not run (no page change). No clean full `ci.sh` run |
+
 # Core 0.70.2 patch: the title chip at once, the Board item panel (2026-12-23)
 
 | Item | State |

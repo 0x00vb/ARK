@@ -177,6 +177,14 @@ test("a part in the side pane is laid out by the pane's width, not the window's"
     await page.evaluate((w) => { const app = document.querySelector("#app"); app.style.setProperty("--pw-user", `${w}px`); app.style.setProperty("--pw", `${w}px`); app.dataset.sized = ""; }, width);
     await page.waitForTimeout(300);
     await fits(page, `pane ${width}`, "#pane");
+    // A view's own rules hold in the pane too.
+    assert.equal(await page.evaluate(() => {
+      const probe = Object.assign(document.createElement("div"), { className: "marketplace" });
+      document.querySelector("#pane-body").append(probe);
+      const padding = getComputedStyle(probe).paddingLeft;
+      probe.remove();
+      return padding === "16px";
+    }), width <= 620, `a view's rules in a ${width} pane`);
     // The grip stays a thin edge: it must never cover the pane.
     assert.ok(await page.locator(".pane-grip").evaluate((el) => el.getBoundingClientRect().width <= 8));
   }

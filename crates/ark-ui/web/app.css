@@ -1701,7 +1701,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   transition-duration: 120ms;
   transition-timing-function: var(--ease);
 }
-.pane-body { flex: 1; overflow-y: auto; min-height: 0; container: pane / inline-size; }
+.pane-body { flex: 1; overflow-y: auto; min-height: 0; container: pane view / inline-size; }
 .pane-view { padding: 6px 20px 48px; animation: fade 200ms var(--ease) both; }
 .pane-view[data-resource-offline] { position: relative; }
 .resource-unavailable { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; padding: 24px; background: var(--pane); color: var(--text-3); font-size: 13px; text-align: center; }

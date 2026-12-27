@@ -771,7 +771,7 @@ async fn nap(tries: &mut u32, woken: &mut watch::Receiver<u64>) -> bool {
 
 #[cfg(test)]
 mod wake {
-    use super::{jumped, Waker};
+    use super::{jumped, wait_after, Waker};
     use std::time::Duration;
 
     #[test]

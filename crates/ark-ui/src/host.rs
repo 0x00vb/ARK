@@ -4168,7 +4168,8 @@ impl Host {
                     !request_id.is_empty() && request_id.len() <= 128,
                     "a creation request is required"
                 );
-                let spec: AgentSpec = serde_json::from_value(input["spec"].clone())?;
+                let mut spec: AgentSpec = serde_json::from_value(input["spec"].clone())?;
+                spec.made_by = String::new();
                 anyhow::ensure!(
                     spec.name.len() <= 64 && spec.role.chars().count() <= 500,
                     "name or role is too long"
@@ -4219,7 +4220,12 @@ impl Host {
             }
             O::SpawnAgent => {
                 let o = self.resource_orchestrator(&r).await?;
-                let spec: AgentSpec = serde_json::from_value(input["spec"].clone())?;
+                let mut spec: AgentSpec = serde_json::from_value(input["spec"].clone())?;
+                // Which program may change an agent is kept here, never taken from a caller.
+                spec.made_by = o
+                    .agent(&spec.name)
+                    .map(|a| a.spec.made_by)
+                    .unwrap_or_default();
                 match self.control_on(&o, Control::Spawn(Box::new(spec))).await? {
                     ControlOutcome::Agent(agent) => Ok(serde_json::to_value(*agent)?),
                     _ => Ok(json!({})),

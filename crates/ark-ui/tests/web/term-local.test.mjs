@@ -77,6 +77,10 @@ test("a copy from the Terminal in focus reaches the clipboard, and nothing is ev
   assert.deepEqual(got.copied, ["ñandú\nline two"]);
   assert.equal(got.reads, 0);
   assert.deepEqual(got.sent, [], "a read is not answered");
+  const told = p.getByRole("button", { name: "Copied" });
+  await told.waitFor();
+  assert.ok(await told.isDisabled());
+  await told.waitFor({ state: "hidden" });
   await p.close();
 });
 

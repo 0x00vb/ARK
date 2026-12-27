@@ -24,15 +24,23 @@ export function clipboardText(data) {
   }
 }
 
-/// Take `term`'s copies, only while the person is in it. `button` is shown where the browser
-/// writes the clipboard on a click only. Returns `past(text)`, for output written again
+/// Take `term`'s copies, only while the person is in it. `button` says when the clipboard
+/// changed, and copies on a click where the browser allows nothing else. Returns `past(text)`, for output written again
 /// (history, a reconnect): a copy in it happened before and is not made again.
 export function clipboardWrites(term, button) {
   let old = 0;
   let waiting = "";
+  let gone;
+  const say = (words, done) => {
+    clearTimeout(gone);
+    button.textContent = words;
+    button.disabled = done;
+    button.hidden = false;
+    if (done) gone = setTimeout(() => { button.hidden = true; }, 1400);
+  };
   const copy = (text) => navigator.clipboard.writeText(text).then(
-    () => { button.hidden = true; },
-    () => { waiting = text; button.hidden = false; },
+    () => say("Copied", true),
+    () => { waiting = text; say("Copy", false); },
   );
   button.onclick = () => { void copy(waiting); term.focus(); };
   term.parser.registerOscHandler(52, (data) => {

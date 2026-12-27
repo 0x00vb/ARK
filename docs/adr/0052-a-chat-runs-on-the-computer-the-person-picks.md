@@ -624,6 +624,7 @@ change of network they kept a link down, or let a dead one look alive, for up to
 |---|---|---|
 | Unix | a socket in a 0700 folder, as before | unchanged |
 | No Unix sockets (Windows) | a port of 127.0.0.1 | `-L 127.0.0.1:PORT:/remote.sock`, no `ControlMaster` |
+| Who reaches that port | any program or user of that computer | As with `--serve ADDR`. Without a token the far runtime answers only the page's static files and `GET /health` |
 
 The far end stays the Unix socket, so the far runtime cannot tell which one carried a request
 and needs no change.

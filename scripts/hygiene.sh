@@ -136,6 +136,35 @@ report "$(scan "state words in the page: use viewOf from js/state.js, the runtim
 report "$(grep -nE '—|–' AGENTS.md $(find docs -name '*.md') 2>/dev/null |
   awk -F: '{ printf "%s:%s: em or en dash in a doc: use a period, comma, colon or parentheses\n", $1, $2 }')"
 
+# 6. A link's state is written only by Followed::apply (links.rs), and a tunnel's only by apply
+# (tunnel.rs). The search is a heuristic: a write through a guard binding (`let mut g = ...; *g = ...`)
+# is not seen.
+report "$(awk '
+  /^#\[cfg\(test\)\]/ { exit }
+  /^[[:space:]]*(pub(\([a-z]+\))? )?(async )?fn [a-z_0-9]+/ { name = $0; sub(/.*fn /, "", name); sub(/[^a-z_0-9].*/, "", name) }
+  /^[[:space:]]*\/\// { next }
+  /&mut \*[a-z_.]*state\.lock\(\)|\*[a-z_.]*state\.lock\(\)(\.unwrap\(\))?[[:space:]]*=[^=]/ && name != "apply" {
+    printf "%s:%d: a link state is written outside Followed::apply: send an Event\n", FILENAME, FNR
+  }' crates/ark-interact/src/links.rs)"
+report "$(awk '
+  /^#\[cfg\(test\)\]/ { exit }
+  /^[[:space:]]*(pub(\([a-z]+\))? )?(async )?fn [a-z_0-9]+/ { name = $0; sub(/.*fn /, "", name); sub(/[^a-z_0-9].*/, "", name) }
+  /^[[:space:]]*\/\// { next }
+  /send_replace\(|send_modify\(|send_if_modified\(|tx\.send\(/ && name != "apply" {
+    printf "%s:%d: a tunnel state is written outside apply: send a TunnelEvent\n", FILENAME, FNR
+  }' crates/ark-reach/src/tunnel.rs)"
+
+# 7. The words of an ark-client error are read in one place: Failure::said in ark-client's lib.rs.
+# Everywhere else asks the kind (`downcast_ref::<Failure>()`), never the text.
+# shellcheck disable=SC2086
+report "$(SKIP_TESTS=1 scan "ark-client error words matched outside crates/ark-client/src/lib.rs: use ark_client::Failure" \
+  '(contains|starts_with|ends_with|strip_prefix)\([^)]*"[^"]*(the ARK runtime at|cannot reach the ARK runtime|answered HTTP|closed the event stream|refused the access token|unknown method|cannot drive ARK)' \
+  'crates/ark-client/src/lib.rs|' $rust_src)"
+# shellcheck disable=SC2086
+report "$(SKIP_TESTS=1 scan "a link's read timing out is the TimedOut type (links.rs): ask the kind, never the text" \
+  '(contains|starts_with|ends_with|strip_prefix)\([^)]*"timed out|==[[:space:]]*"timed out"' \
+  '' $rust_src)"
+
 if [ "$fails" -gt 0 ]; then
   printf 'hygiene: %s violation(s). The rules are in AGENTS.md, "Code rules".\n' "$fails"
   exit 1

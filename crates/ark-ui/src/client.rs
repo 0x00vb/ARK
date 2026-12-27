@@ -345,39 +345,35 @@ pub(crate) async fn projects(host: &Arc<Host>) -> anyhow::Result<ark_protocol::P
 }
 
 pub(crate) async fn computers(host: &Arc<Host>) -> anyhow::Result<ark_protocol::ComputersSnapshot> {
-    let places = host.call("places", json!({})).await?;
-    let here = places["here"]
-        .as_str()
-        .unwrap_or("This computer")
-        .to_string();
+    Ok(computers_of(Host::here_name(), &host.other_places()))
+}
+
+/// This computer, then each linked one with how it is. `state` is the word of the link's state.
+fn computers_of(
+    here: &str,
+    linked: &[ark_interact::links::Shown],
+) -> ark_protocol::ComputersSnapshot {
+    use ark_interact::links::State;
     let mut computers = vec![ark_protocol::ComputerSummary {
-        name: here.clone(),
-        state: "ok".into(),
+        name: here.to_string(),
+        state: State::Ok.word().into(),
         project_terminal: true,
         unavailable_reason: None,
     }];
-    computers.extend(
-        places["places"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|place| {
-                let state = place["state"].as_str().unwrap_or("unavailable").to_string();
-                let project_terminal = place["project_terminal"].as_bool().unwrap_or(false);
-                let unavailable_reason = match (state.as_str(), project_terminal) {
-                    ("ok", true) => None,
-                    ("ok", false) => Some("Update ARK on this computer".into()),
-                    _ => Some("This computer is not answering".into()),
-                };
-                ark_protocol::ComputerSummary {
-                    name: place["name"].as_str().unwrap_or("Computer").to_string(),
-                    state,
-                    project_terminal,
-                    unavailable_reason,
-                }
-            }),
-    );
-    Ok(ark_protocol::ComputersSnapshot { here, computers })
+    computers.extend(linked.iter().map(|place| ark_protocol::ComputerSummary {
+        name: place.name.clone(),
+        state: place.state.word().into(),
+        project_terminal: place.project_terminal,
+        unavailable_reason: match (place.state, place.project_terminal) {
+            (State::Ok, true) => None,
+            (State::Ok, false) => Some("Update ARK on this computer".into()),
+            _ => Some("This computer is not answering".into()),
+        },
+    }));
+    ark_protocol::ComputersSnapshot {
+        here: here.to_string(),
+        computers,
+    }
 }
 
 pub(crate) async fn terminal_open(
@@ -673,6 +669,54 @@ mod tests {
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
         serde_json::from_value(base).expect("a task record")
+    }
+
+    fn shown(
+        name: &str,
+        state: ark_interact::links::State,
+        project_terminal: bool,
+    ) -> ark_interact::links::Shown {
+        ark_interact::links::Shown {
+            name: name.into(),
+            state,
+            had_items: true,
+            project_terminal,
+            opens: vec!["file".into()],
+            ports: false,
+        }
+    }
+
+    /// The bytes the computers route sent before link states were typed, state by state.
+    #[test]
+    fn the_computers_snapshot_keeps_its_words_for_each_link_state() {
+        use ark_interact::links::State;
+        let linked = [
+            shown("a", State::Starting, false),
+            shown("b", State::Ok, true),
+            shown("c", State::Ok, false),
+            shown("d", State::Down, true),
+            shown("e", State::Refused, true),
+            shown("f", State::TooOld, false),
+        ];
+        let snapshot = serde_json::to_string(&computers_of("This Mac", &linked)).unwrap();
+        let ours =
+            r#"{"name":"This Mac","state":"ok","projectTerminal":true,"unavailableReason":null}"#;
+        let down = r#""unavailableReason":"This computer is not answering""#;
+        let rows = [
+            format!(r#"{{"name":"a","state":"starting","projectTerminal":false,{down}}}"#),
+            r#"{"name":"b","state":"ok","projectTerminal":true,"unavailableReason":null}"#.into(),
+            r#"{"name":"c","state":"ok","projectTerminal":false,"unavailableReason":"Update ARK on this computer"}"#.into(),
+            format!(r#"{{"name":"d","state":"down","projectTerminal":true,{down}}}"#),
+            format!(r#"{{"name":"e","state":"refused","projectTerminal":true,{down}}}"#),
+            format!(r#"{{"name":"f","state":"too_old","projectTerminal":false,{down}}}"#),
+        ];
+        assert_eq!(
+            snapshot,
+            format!(
+                r#"{{"here":"This Mac","computers":[{ours},{}]}}"#,
+                rows.join(",")
+            )
+        );
     }
 
     #[test]

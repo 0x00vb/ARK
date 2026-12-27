@@ -28,8 +28,16 @@
   `ark_interact::remote` and `ark_ui::remote`. `ProtocolError::is_transport()` tells an answer that
   was not the protocol's error from one that was. The words people read are unchanged.
 
+### Added
+
+- `ark_interact::links::State::word()`: the word clients read for a link's state, the same as its
+  serde name.
+
 ### Changed
 
+- A link's state changes through one transition (`Followed::apply` in `ark_interact::links`) and a
+  tunnel's through one (`apply` in `ark_reach::tunnel`). The words, serde names and the computers
+  route are unchanged.
 - One state view (`ark_interact::state_view`): the word, tone, `needs_you` and `ended` of a task,
   agent, schedule, general work, automation run or work item come from one place
   (`state_view::StateWords`). Board tasks, board agents, `WorkView` and `ScheduleView` carry it as

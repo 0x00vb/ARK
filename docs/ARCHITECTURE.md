@@ -135,7 +135,7 @@ Arrows point from a dependency to its user; an edge a longer path already implie
 | `ark-orchestrate` | `Orchestrator`, `AgentSpec`, `TaskSpec`, `TaskRecord`, `Budget`, `Models`, `ModelResolver`, `Graph`, `OrchEvent`. Details: [`ORCHESTRATION.md`](ORCHESTRATION.md) |
 | `ark-interact` | `App`, `Interaction`, `Command`, `Reply`, `Report`, `ActivityLabels`, `ToolLabeler`, `trace`, `inspect`, `logging`; `remote::Client`, the protocol client of a runtime served elsewhere |
 | `ark-cli` | `ArkCli`, `ArkArgs`, `Theme`; the same shell on this process's `Interaction` or on a runtime elsewhere (`--connect`, ADR 0024). Details: [`CLI.md`](CLI.md) |
-| `ark-client` | `Client`: HTTP and event-stream client of a runtime served elsewhere; `ProtocolError`, `Download` |
+| `ark-client` | `Client`: HTTP and event-stream client of a runtime served elsewhere; `Failure`, `ProtocolError`, `Download` |
 | `ark-reach` | setting up a computer over SSH: `config`, `setup`, `ssh`, `tailnet`, `target`, `tunnel` (the system `ssh` connects). Details: [ADR 0052](adr/0052-a-chat-runs-on-the-computer-the-person-picks.md) |
 | `ark-ui` | `ArkUi`, `Host`; Tauri window (feature `desktop`) or loopback HTTP + SSE. Details: [`UI.md`](UI.md) |
 | `ark-transcribe` | optional local speech to text: `LocalWhisper` |

@@ -813,16 +813,6 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
         .clone()
 }
 
-/// How a computer's dial is, for its own window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DialState {
-    None,
-    Connecting,
-    Ok,
-    Removed,
-}
-
 /// The longest a computer waits before it dials again.
 const REDIAL: Duration = Duration::from_secs(15);
 /// The wait after a dial that did not work, `after` the one before: doubling, never more than
@@ -889,11 +879,9 @@ pub(crate) async fn member(
     store: PathBuf,
     secrets: Arc<dyn Secrets>,
     accept: mpsc::Sender<tokio::io::DuplexStream>,
-    state: Arc<Mutex<DialState>>,
     team: Arc<dyn Team>,
     mut woken: watch::Receiver<u64>,
 ) {
-    let set = |s: DialState| *state.lock().unwrap() = s;
     let mut backoff = Duration::from_secs(1);
     let mut in_team = false;
     // Whether this run dialed since the membership last ended: what the runtime opened here
@@ -904,11 +892,6 @@ pub(crate) async fn member(
     let mut looked = false;
     loop {
         let Some(m) = membership(&store, secrets.as_ref()).filter(|m| !m.removed) else {
-            set(if joined(&store).is_some() {
-                DialState::Removed
-            } else {
-                DialState::None
-            });
             // Left or removed: the team goes. Also on the first look, for mirrors an earlier run
             // left when it was left while this one was closed.
             if std::mem::take(&mut in_team)
@@ -930,11 +913,9 @@ pub(crate) async fn member(
             in_team = false;
             up_for = None;
         }
-        set(DialState::Connecting);
         match dial(&m).await {
             Ok((ws, opens)) => {
                 dialed = true;
-                set(DialState::Ok);
                 backoff = Duration::from_secs(1);
                 #[cfg(unix)]
                 let mut listener = match opens {
@@ -991,7 +972,6 @@ pub(crate) async fn member(
                 if let Some((_, path)) = listener {
                     let _ = std::fs::remove_file(path);
                 }
-                set(DialState::Connecting);
             }
             Err(Refused::Removed) => {
                 if let Err(e) = removed(&store, secrets.as_ref()) {
@@ -1468,18 +1448,27 @@ mod tests {
     }
 
     /// A runtime on `127.0.0.1` that answers a dial as version `two` or 1, and records the
-    /// first frame the computer sends. Its address.
+    /// frames the computer sends. Its address, the frames, and how many dials it accepted.
     #[allow(clippy::result_large_err)]
-    async fn fake_runtime(two: bool) -> (String, mpsc::Receiver<Frame>) {
+    async fn fake_runtime(
+        two: bool,
+    ) -> (
+        String,
+        mpsc::Receiver<Frame>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    ) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let (tx, rx) = mpsc::channel(8);
+        let dials = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = dials.clone();
         tokio::spawn(async move {
             loop {
                 let Ok((tcp, _)) = listener.accept().await else {
                     return;
                 };
                 let tx = tx.clone();
+                let counted = counted.clone();
                 tokio::spawn(async move {
                     let ws = tokio_tungstenite::accept_hdr_async(
                         tcp,
@@ -1498,6 +1487,7 @@ mod tests {
                     )
                     .await;
                     let Ok(mut ws) = ws else { return };
+                    counted.fetch_add(1, Ordering::SeqCst);
                     while let Some(Ok(Message::Binary(bytes))) = ws.next().await {
                         if let Some(frame) = Frame::decode(&bytes) {
                             let _ = tx.send(frame).await;
@@ -1506,7 +1496,7 @@ mod tests {
                 });
             }
         });
-        (url, rx)
+        (url, rx, dials)
     }
 
     /// Keep a membership of the runtime at `url` in a store and its credential in secrets.
@@ -1533,30 +1523,28 @@ mod tests {
     #[tokio::test]
     async fn a_computer_opens_streams_only_when_the_runtime_answers_two() {
         for two in [false, true] {
-            let (url, mut frames) = fake_runtime(two).await;
+            let (url, mut frames, dials) = fake_runtime(two).await;
             let (dir, secrets, _) = joined_to(&url);
             let team = Arc::new(Seen {
                 ups: Mutex::new(Vec::new()),
                 gone: Default::default(),
                 log: Mutex::new(Vec::new()),
             });
-            let state = Arc::new(Mutex::new(DialState::None));
             let (accept_tx, _accept_rx) = mpsc::channel(4);
             let task = tokio::spawn(member(
                 dir.path().to_path_buf(),
                 secrets,
                 accept_tx,
-                state.clone(),
                 team.clone(),
                 watch::Sender::new(0).subscribe(),
             ));
             for _ in 0..50 {
-                if *state.lock().unwrap() == DialState::Ok {
+                if dials.load(Ordering::SeqCst) > 0 {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            assert_eq!(*state.lock().unwrap(), DialState::Ok, "two={two}: it dials");
+            assert_eq!(dials.load(Ordering::SeqCst), 1, "two={two}: it dials once");
             tokio::time::sleep(Duration::from_millis(300)).await;
             if !two {
                 assert!(
@@ -1620,21 +1608,19 @@ mod tests {
     /// new comes; leaving while this process was closed is found at the first look.
     #[tokio::test]
     async fn a_join_to_another_runtime_or_a_leave_clears_the_old_team() {
-        let (first, _frames1) = fake_runtime(true).await;
-        let (second, _frames2) = fake_runtime(true).await;
+        let (first, _frames1, _) = fake_runtime(true).await;
+        let (second, _frames2, _) = fake_runtime(true).await;
         let (dir, secrets, _) = joined_to(&first);
         let team = Arc::new(Seen {
             ups: Mutex::new(Vec::new()),
             gone: Default::default(),
             log: Mutex::new(Vec::new()),
         });
-        let state = Arc::new(Mutex::new(DialState::None));
         let (accept_tx, _accept_rx) = mpsc::channel(4);
         let task = tokio::spawn(member(
             dir.path().to_path_buf(),
             secrets.clone(),
             accept_tx,
-            state,
             team.clone(),
             watch::Sender::new(0).subscribe(),
         ));
@@ -1676,7 +1662,6 @@ mod tests {
             dir.path().to_path_buf(),
             secrets,
             accept_tx,
-            Arc::new(Mutex::new(DialState::None)),
             team.clone(),
             watch::Sender::new(0).subscribe(),
         ));

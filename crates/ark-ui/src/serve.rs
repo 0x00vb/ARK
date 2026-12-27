@@ -456,7 +456,6 @@ async fn serve_with(
                 store.to_path_buf(),
                 host.dial_secrets(),
                 dialed_tx,
-                host.dial_state.clone(),
                 host.clone(),
                 host.links().waking(),
             ))

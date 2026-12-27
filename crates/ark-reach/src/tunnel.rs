@@ -47,6 +47,30 @@ pub enum TunnelState {
     Down(String),
 }
 
+/// What happens to a tunnel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum TunnelEvent {
+    /// A connection through the forward reached the computer's socket.
+    Reached,
+    /// `ssh` ended, or never came up, for these words.
+    Lost(String),
+}
+
+/// The one place that says how a tunnel's state moves. Total: any event ends in a state,
+/// whatever the tunnel was before. Only [`apply`] writes the state with it.
+fn transition(from: &TunnelState, event: TunnelEvent) -> TunnelState {
+    match (from, event) {
+        (_, TunnelEvent::Reached) => TunnelState::Up,
+        (_, TunnelEvent::Lost(why)) => TunnelState::Down(why),
+    }
+}
+
+/// The one writer of a tunnel's state. Watchers hear of every event, also one that leaves it as
+/// it was (a tunnel that is down again for the same words).
+fn apply(state: &watch::Sender<TunnelState>, event: TunnelEvent) {
+    state.send_modify(|s| *s = transition(s, event));
+}
+
 /// This computer's end of a [`Tunnel`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LocalEnd {
@@ -292,11 +316,9 @@ impl Job {
             match self.once(&tx).await {
                 Ended::AfterUp(why) => {
                     wait = FIRST_WAIT;
-                    tx.send_replace(TunnelState::Down(why));
+                    apply(&tx, TunnelEvent::Lost(why));
                 }
-                Ended::Before(why) => {
-                    tx.send_replace(TunnelState::Down(why));
-                }
+                Ended::Before(why) => apply(&tx, TunnelEvent::Lost(why)),
             }
             let woken = async {
                 tokio::select! {
@@ -474,7 +496,7 @@ impl Job {
             }
             return Ended::Before(why.words);
         }
-        tx.send_replace(TunnelState::Up);
+        apply(tx, TunnelEvent::Reached);
         // Connections relayed from the port; they end with this `ssh`.
         let mut relayed = JoinSet::new();
         loop {
@@ -617,6 +639,123 @@ mod tests {
         tunnel.wake();
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!(count(), 3, "a wake does not wait out the backoff");
+    }
+
+    #[test]
+    fn a_tunnel_moves_by_its_events_from_any_state() {
+        let down = || TunnelState::Down("vps is not answering".into());
+        for from in [TunnelState::Connecting, TunnelState::Up, down()] {
+            assert_eq!(
+                transition(&from, TunnelEvent::Reached),
+                TunnelState::Up,
+                "{from:?}"
+            );
+            assert_eq!(
+                transition(&from, TunnelEvent::Lost("no route".into())),
+                TunnelState::Down("no route".into()),
+                "{from:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_state_is_serialized_as_it_always_was() {
+        let words = |s: TunnelState| serde_json::to_string(&s).unwrap();
+        assert_eq!(words(TunnelState::Connecting), r#""Connecting""#);
+        assert_eq!(words(TunnelState::Up), r#""Up""#);
+        assert_eq!(
+            words(TunnelState::Down("vps is not answering".into())),
+            r#"{"Down":"vps is not answering"}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn watchers_hear_of_every_event_also_one_that_changes_nothing() {
+        let (tx, mut rx) = watch::channel(TunnelState::Connecting);
+        apply(&tx, TunnelEvent::Lost("no route".into()));
+        rx.changed().await.unwrap();
+        assert_eq!(
+            *rx.borrow_and_update(),
+            TunnelState::Down("no route".into())
+        );
+        apply(&tx, TunnelEvent::Lost("no route".into()));
+        assert!(rx.has_changed().unwrap());
+    }
+
+    #[cfg(unix)]
+    fn fake_ssh(dir: &Path, body: &str) -> Ssh {
+        use std::os::unix::fs::PermissionsExt;
+        let program = dir.join("ssh");
+        std::fs::write(&program, body).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Ssh::new(program, None)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_ssh_that_ends_before_it_forwards_leaves_the_tunnel_down_with_its_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let ssh = fake_ssh(dir.path(), "#!/bin/sh\nexit 255\n");
+        let sockets = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        let tunnel =
+            Tunnel::open(&ssh, &Target::parse("vps").unwrap(), sockets.path(), "/h/s").unwrap();
+        assert_eq!(
+            tunnel.wait_up(Duration::from_secs(10)).await,
+            Err("vps is not answering".into())
+        );
+        assert_eq!(
+            *tunnel.state().borrow(),
+            TunnelState::Down("vps is not answering".into())
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_forward_that_answers_is_up_and_an_ssh_that_ends_after_that_is_down() {
+        if std::process::Command::new("python3")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipped: no python3 for the fake ssh");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let pid = dir.path().join("pid");
+        let ssh = fake_ssh(
+            dir.path(),
+            &format!(
+                "#!/usr/bin/env python3\nimport os, socket, sys\n\
+                 open('{}', 'w').write(str(os.getpid()))\n\
+                 listener = socket.socket(socket.AF_UNIX)\n\
+                 listener.bind(sys.argv[sys.argv.index('-L') + 1].split(':')[0])\n\
+                 listener.listen()\n\
+                 held = []\n\
+                 while True:\n    held.append(listener.accept()[0])\n",
+                pid.display()
+            ),
+        );
+        let sockets = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        let tunnel =
+            Tunnel::open(&ssh, &Target::parse("vps").unwrap(), sockets.path(), "/h/s").unwrap();
+        tunnel.wait_up(Duration::from_secs(20)).await.unwrap();
+        assert_eq!(*tunnel.state().borrow(), TunnelState::Up);
+        let pid = std::fs::read_to_string(&pid).unwrap();
+        assert!(std::process::Command::new("kill")
+            .arg(pid.trim())
+            .status()
+            .unwrap()
+            .success());
+        let mut rx = tunnel.state();
+        let down = tokio::time::timeout(
+            Duration::from_secs(10),
+            rx.wait_for(|s| matches!(s, TunnelState::Down(_))),
+        )
+        .await
+        .expect("down within 10 s")
+        .unwrap()
+        .clone();
+        assert_eq!(down, TunnelState::Down("vps is not answering".into()));
     }
 
     #[test]

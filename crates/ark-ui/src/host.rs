@@ -973,8 +973,6 @@ pub struct Host {
     job_events: std::sync::OnceLock<std::collections::HashSet<String>>,
     /// The app asked the runtime to pick a model when none is chosen (ADR 0142).
     pick_default: AtomicBool,
-    /// How this runtime's dial to the one it joined is (ADR 0138).
-    pub(crate) dial_state: Arc<Mutex<crate::dial::DialState>>,
     /// Listeners serving with an account pairing: while any runs, the signed-in account lists
     /// this computer's computers and its team (ADR 0147).
     account_hubs: std::sync::atomic::AtomicUsize,
@@ -1538,7 +1536,6 @@ impl Host {
             job_events: Default::default(),
             pick_default: AtomicBool::new(false),
             team_lock: Default::default(),
-            dial_state: Arc::new(Mutex::new(crate::dial::DialState::None)),
             account_hubs: std::sync::atomic::AtomicUsize::new(0),
             team_place: Mutex::new(None),
             busy_on: Mutex::new(false),
@@ -2622,6 +2619,25 @@ impl Host {
             .unwrap_or_default()
             .into_iter()
             .chain(self.team_place.lock().unwrap().clone())
+            .collect()
+    }
+
+    /// What a person calls this computer (ADR 0052, places).
+    pub(crate) fn here_name() -> &'static str {
+        if cfg!(target_os = "macos") {
+            "This Mac"
+        } else {
+            "This computer"
+        }
+    }
+
+    /// The person's other computers as linked, each with how it is: where a new chat can run.
+    pub(crate) fn other_places(&self) -> Vec<ark_interact::links::Shown> {
+        let joined = self.joined_places();
+        self.links()
+            .shown()
+            .into_iter()
+            .filter(|l| !joined.contains(&l.name))
             .collect()
     }
 
@@ -5655,21 +5671,13 @@ impl Host {
             // Where a new chat can run (ADR 0052): this computer, by its name, and the person's
             // other computers with how each is.
             "places" => {
-                let here = if cfg!(target_os = "macos") {
-                    "This Mac"
-                } else {
-                    "This computer"
-                };
-                let joined = self.joined_places();
                 let places: Vec<Value> = self
-                    .links()
-                    .shown()
+                    .other_places()
                     .into_iter()
-                    .filter(|l| !joined.contains(&l.name))
                     .map(|l| json!({ "name": l.name, "state": l.state, "project_terminal": l.project_terminal }))
                     .collect();
                 Ok(
-                    json!({ "here": here, "places": places, "can_add": self.computers.get().is_some() }),
+                    json!({ "here": Self::here_name(), "places": places, "can_add": self.computers.get().is_some() }),
                 )
             }
             // Settings › Computers (ADR 0052): the person's computers, adding one over SSH, and

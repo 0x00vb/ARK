@@ -80,13 +80,38 @@ enum Trouble {
     Down,
 }
 
-impl Trouble {
-    fn state(self) -> State {
+impl State {
+    /// The word clients read for it (`ComputerSummary.state`): the same as its serde name.
+    pub fn word(self) -> &'static str {
         match self {
-            Trouble::Refused => State::Refused,
-            Trouble::TooOld => State::TooOld,
-            Trouble::Down => State::Down,
+            State::Starting => "starting",
+            State::Ok => "ok",
+            State::Down => "down",
+            State::Refused => "refused",
+            State::TooOld => "too_old",
         }
+    }
+}
+
+/// What happens to a link, as the follower or a call on it learns it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Event {
+    /// A read or a call got an answer: the link is there.
+    Answered,
+    /// A read or a stream failed in a way that says how the link is.
+    Failed(Trouble),
+    /// The event stream ended on its own, with nothing said about why.
+    StreamEnded,
+}
+
+/// The one place that says how a link's state moves. Total: any event ends in a state, whatever
+/// the link was before. Only [`Followed::apply`] writes the state with it.
+fn transition(from: State, event: Event) -> State {
+    match (from, event) {
+        (_, Event::Answered) => State::Ok,
+        (_, Event::Failed(Trouble::Refused)) => State::Refused,
+        (_, Event::Failed(Trouble::TooOld)) => State::TooOld,
+        (_, Event::Failed(Trouble::Down) | Event::StreamEnded) => State::Down,
     }
 }
 
@@ -117,6 +142,16 @@ struct Followed {
     ports: Mutex<bool>,
     items: Mutex<Vec<Item>>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+}
+
+impl Followed {
+    /// The one writer of `state`: see [`transition`]. Whether the state changed; the caller tells
+    /// the clients after the lock is dropped.
+    fn apply(&self, event: Event) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let to = transition(*state, event);
+        std::mem::replace(&mut *state, to) != to
+    }
 }
 
 /// Says that waits between tries are over: the person is back at the window, the network
@@ -455,8 +490,7 @@ impl Links {
         };
         let v = call_within(&f, method, params, limit).await?;
         // A call that answered: it is there, whatever the follower last saw.
-        let before = std::mem::replace(&mut *f.state.lock().unwrap(), State::Ok);
-        if before != State::Ok {
+        if f.apply(Event::Answered) {
             let _ = self.changed.send(());
         }
         Ok(v)
@@ -647,9 +681,8 @@ async fn follow(
     news: broadcast::Sender<(String, Value)>,
     waker: Arc<Waker>,
 ) {
-    let set = |state: State| {
-        let before = std::mem::replace(&mut *f.state.lock().unwrap(), state);
-        if before != state {
+    let set = |event: Event| {
+        if f.apply(event) {
             let _ = changed.send(());
         }
     };
@@ -695,7 +728,7 @@ async fn follow(
             CALL
         };
         if let Err(e) = read(limit).await {
-            set(trouble(&e).state());
+            set(Event::Failed(trouble(&e)));
             now = nap(&mut tries, &mut woken).await;
             continue;
         }
@@ -714,11 +747,11 @@ async fn follow(
                     .collect();
             }
         }
-        set(State::Ok);
+        set(Event::Answered);
         let mut rx = match f.client.events_alive().await {
             Ok(rx) => rx,
             Err(e) => {
-                set(trouble(&e).state());
+                set(Event::Failed(trouble(&e)));
                 now = nap(&mut tries, &mut woken).await;
                 continue;
             }
@@ -767,7 +800,10 @@ async fn follow(
             tries = 0;
             continue;
         }
-        set(ended.as_ref().map_or(State::Down, |e| trouble(e).state()));
+        set(match &ended {
+            Some(e) => Event::Failed(trouble(e)),
+            None => Event::StreamEnded,
+        });
         // A stream that ended before a word is no better than no stream: back off.
         if heard {
             tries = 0;
@@ -903,7 +939,7 @@ mod hub_reads {
 
 #[cfg(test)]
 mod classified {
-    use super::{classify, plain, Link, TimedOut, Trouble};
+    use super::{classify, plain, transition, trouble, Event, Link, State, TimedOut, Trouble};
     use crate::remote::Client;
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1038,10 +1074,327 @@ mod classified {
         }
     }
 
+    /// A far runtime that read another one relays that client's words in its own error. The
+    /// person sees the same words and row state as before the errors were typed.
+    #[tokio::test]
+    async fn words_a_runtime_relays_are_read_as_what_they_say() {
+        for (said, trouble_is, row, shown) in [
+            (
+                "the ARK runtime at http://far:1 answered HTTP 503",
+                Trouble::Down,
+                State::Down,
+                "macbook is not answering",
+            ),
+            (
+                "the ARK runtime at http://far:1 answered HTTP 404",
+                Trouble::Down,
+                State::Down,
+                "macbook is not answering",
+            ),
+            (
+                "the ARK runtime at http://far:1 refused the access token",
+                Trouble::Refused,
+                State::Refused,
+                "macbook signed this computer out: pair again",
+            ),
+            (
+                "the ARK runtime at http://far:1 closed the event stream",
+                Trouble::Down,
+                State::Down,
+                "macbook is not answering",
+            ),
+            (
+                "cannot reach the ARK runtime at http://far:1: connection refused",
+                Trouble::Down,
+                State::Down,
+                "macbook is not answering",
+            ),
+        ] {
+            let body = json!({ "ok": false, "error": said }).to_string();
+            let url = answering(http("200 OK", &body)).await;
+            let e = failed(&url).await;
+            assert_eq!(classify(&e), Some(trouble_is), "{said}");
+            assert_eq!(
+                transition(State::Ok, Event::Failed(trouble(&e))),
+                row,
+                "{said}"
+            );
+            assert_eq!(plain(&e, &link(&url)), shown, "{said}");
+        }
+    }
+
     #[tokio::test]
     async fn a_failure_is_found_through_the_context_it_was_given() {
         let url = answering(http("401 Unauthorized", "token")).await;
         let e = failed(&url).await.context("opening the page");
         assert_eq!(classify(&e), Some(Trouble::Refused));
+    }
+}
+
+#[cfg(test)]
+mod state_moves {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const STATES: [State; 5] = [
+        State::Starting,
+        State::Ok,
+        State::Down,
+        State::Refused,
+        State::TooOld,
+    ];
+
+    #[test]
+    fn every_event_ends_in_its_state_from_every_state() {
+        let rows = [
+            (Event::Answered, State::Ok),
+            (Event::Failed(Trouble::Refused), State::Refused),
+            (Event::Failed(Trouble::TooOld), State::TooOld),
+            (Event::Failed(Trouble::Down), State::Down),
+            (Event::StreamEnded, State::Down),
+        ];
+        for from in STATES {
+            for (event, to) in rows {
+                assert_eq!(transition(from, event), to, "{from:?} + {event:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_words_clients_read_are_frozen() {
+        for (state, word) in STATES
+            .into_iter()
+            .zip(["starting", "ok", "down", "refused", "too_old"])
+        {
+            assert_eq!(state.word(), word);
+            assert_eq!(serde_json::to_value(state).unwrap(), json!(word));
+        }
+    }
+
+    fn followed() -> Followed {
+        Followed {
+            link: Link::new("macbook", "http://127.0.0.1:9", "secret"),
+            client: Client::new("http://127.0.0.1:9", "secret"),
+            state: Mutex::new(State::Starting),
+            runtime: Mutex::new(None),
+            project_terminal: Mutex::new(false),
+            opens: Mutex::new(Vec::new()),
+            ports: Mutex::new(false),
+            items: Mutex::new(Vec::new()),
+            task: Mutex::new(None),
+        }
+    }
+
+    #[test]
+    fn apply_says_whether_the_state_changed() {
+        let f = followed();
+        assert!(f.apply(Event::Answered));
+        assert!(!f.apply(Event::Answered), "the same state is no change");
+        assert!(f.apply(Event::Failed(Trouble::Down)));
+        assert!(!f.apply(Event::StreamEnded), "down and down");
+        assert!(f.apply(Event::Failed(Trouble::Refused)));
+        assert_eq!(*f.state.lock().unwrap(), State::Refused);
+    }
+
+    enum Reply {
+        Rpc(&'static str),
+        Status(&'static str),
+        /// The stream's first comment, then held open, or closed.
+        Stream {
+            hold: bool,
+        },
+    }
+
+    /// A runtime on loopback: every connection is read as one request and answered by `reply`
+    /// from its text. Counts the requests it got.
+    async fn runtime(
+        reply: impl Fn(&str) -> Reply + Send + Sync + 'static,
+    ) -> (String, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (reply, asked) = (Arc::new(reply), Arc::new(AtomicUsize::new(0)));
+        let counted = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                let (reply, counted) = (reply.clone(), counted.clone());
+                tokio::spawn(async move {
+                    let mut text = String::new();
+                    let mut chunk = [0u8; 4096];
+                    while !text.contains("\r\n\r\n") || !body_read(&text) {
+                        match s.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => text.push_str(&String::from_utf8_lossy(&chunk[..n])),
+                        }
+                    }
+                    counted.fetch_add(1, Ordering::SeqCst);
+                    let answer = match reply(&text) {
+                        Reply::Rpc(body) => json_answer("200 OK", body),
+                        Reply::Status(line) => json_answer(line, "no"),
+                        Reply::Stream { hold } => {
+                            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: ready\n\n";
+                            let _ = s.write_all(head.as_bytes()).await;
+                            if hold {
+                                std::future::pending::<()>().await;
+                            }
+                            return;
+                        }
+                    };
+                    let _ = s.write_all(answer.as_bytes()).await;
+                });
+            }
+        });
+        (url, asked)
+    }
+
+    fn body_read(text: &str) -> bool {
+        let Some((head, body)) = text.split_once("\r\n\r\n") else {
+            return false;
+        };
+        let length = head
+            .lines()
+            .find_map(|l| {
+                l.to_ascii_lowercase()
+                    .strip_prefix("content-length:")
+                    .map(|n| n.trim().parse::<usize>().unwrap_or(0))
+            })
+            .unwrap_or(0);
+        body.len() >= length
+    }
+
+    fn json_answer(status: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn attention(text: &str) -> bool {
+        text.contains(r#""method":"attention""#)
+    }
+
+    const OK: &str = r#"{"ok":true,"result":[]}"#;
+
+    fn linked(url: &str) -> Arc<Links> {
+        let links = Arc::new(Links::default());
+        links.set(vec![Link::new("macbook", url, "secret")]);
+        links
+    }
+
+    async fn becomes(links: &Links, want: State) -> bool {
+        for _ in 0..500 {
+            if links.state("macbook") == Some(want) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn a_read_that_cannot_connect_is_down() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let links = linked(&url);
+        assert!(becomes(&links, State::Down).await);
+    }
+
+    #[tokio::test]
+    async fn a_read_that_is_refused_is_refused() {
+        let (url, _) = runtime(|_| Reply::Status("401 Unauthorized")).await;
+        let links = linked(&url);
+        assert!(becomes(&links, State::Refused).await);
+    }
+
+    #[tokio::test]
+    async fn a_runtime_without_the_list_is_too_old() {
+        let (url, _) =
+            runtime(|_| Reply::Rpc(r#"{"ok":false,"error":"unknown method `attention`"}"#)).await;
+        let links = linked(&url);
+        assert!(becomes(&links, State::TooOld).await);
+    }
+
+    #[tokio::test]
+    async fn a_runtime_that_answers_is_ok_and_clients_hear_of_it_once() {
+        let (url, _) = runtime(|text| {
+            if text.starts_with("GET /events") {
+                Reply::Stream { hold: true }
+            } else {
+                Reply::Rpc(OK)
+            }
+        })
+        .await;
+        let links = Arc::new(Links::default());
+        let mut heard = links.subscribe();
+        links.set(vec![Link::new("macbook", &url, "secret")]);
+        assert!(becomes(&links, State::Ok).await);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // `set` itself, then Starting to Ok; the same state again says nothing.
+        let mut n = 0;
+        while heard.try_recv().is_ok() {
+            n += 1;
+        }
+        assert_eq!(n, 2);
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_ends_on_its_own_is_down() {
+        let (url, _) = runtime(|text| {
+            if text.starts_with("GET /events") {
+                Reply::Stream { hold: false }
+            } else {
+                Reply::Rpc(OK)
+            }
+        })
+        .await;
+        let links = linked(&url);
+        assert!(becomes(&links, State::Down).await);
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_is_refused_after_the_list_was_read_is_refused() {
+        let (url, _) = runtime(|text| {
+            if text.starts_with("GET /events") {
+                Reply::Status("401 Unauthorized")
+            } else {
+                Reply::Rpc(OK)
+            }
+        })
+        .await;
+        let links = linked(&url);
+        assert!(becomes(&links, State::Refused).await);
+    }
+
+    #[tokio::test]
+    async fn a_call_that_answers_brings_a_link_the_follower_calls_down_back() {
+        let (url, _) = runtime(|text| {
+            if attention(text) {
+                Reply::Status("503 Service Unavailable")
+            } else {
+                Reply::Rpc(r#"{"ok":true,"result":{}}"#)
+            }
+        })
+        .await;
+        let links = linked(&url);
+        assert!(becomes(&links, State::Down).await);
+        let mut heard = links.subscribe();
+        links.chat("macbook", "chat_read", json!({})).await.unwrap();
+        assert_eq!(links.state("macbook"), Some(State::Ok));
+        assert!(heard.try_recv().is_ok(), "clients hear of it");
+    }
+
+    #[tokio::test]
+    async fn a_wake_changes_no_state_and_tells_no_one() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let links = linked(&url);
+        assert!(becomes(&links, State::Down).await);
+        let mut heard = links.subscribe();
+        assert!(links.wake());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(links.state("macbook"), Some(State::Down));
+        assert!(heard.try_recv().is_err(), "down again is no news");
     }
 }

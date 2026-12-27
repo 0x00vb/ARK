@@ -16,28 +16,7 @@ use ark_sdk::prelude::ApprovalDecision;
 use crate::fmt::{clip, count, millis, tokens};
 use crate::labels::Labels;
 use crate::report::{Cell, Report, Row, Table, Tone};
-
-pub fn task_tone(s: TaskState) -> Tone {
-    match s {
-        TaskState::Done => Tone::Success,
-        TaskState::Failed => Tone::Error,
-        TaskState::Cancelled => Tone::Muted,
-        TaskState::Running => Tone::Accent,
-        TaskState::Waiting | TaskState::Queued | TaskState::Pending | TaskState::Suspended => {
-            Tone::Warning
-        }
-    }
-}
-
-fn agent_word(s: AgentState) -> &'static str {
-    match s {
-        AgentState::Idle => "idle",
-        AgentState::Running => "running",
-        AgentState::Waiting => "waiting",
-        AgentState::Suspended => "suspended",
-        AgentState::Terminated => "terminated",
-    }
-}
+use crate::state_view;
 
 /// What an agent is doing now, in one line, from the runtime's graph alone (ADR 0036): the
 /// question it waits on, what its task waits for, or its current call in words. `None` when it
@@ -503,14 +482,7 @@ pub fn schedule_calendar(
             events.len() < 1000,
             "Calendar has more than 1000 occurrences; choose a shorter period"
         );
-        let state = match task.state {
-            TaskState::Done => "completed",
-            TaskState::Failed => "failed",
-            TaskState::Cancelled => "cancelled",
-            TaskState::Waiting | TaskState::Suspended => "needs_you",
-            TaskState::Running => "running",
-            _ => "planned",
-        };
+        let state = state_view::task_calendar(task.state);
         let revision =
             ark_sdk::prelude::ArtifactId::of_bytes(&serde_json::to_vec(&task)?).to_string();
         events.push(json!({"id": format!("run-{}", task.id), "title": title(&task.objective),
@@ -518,7 +490,7 @@ pub fn schedule_calendar(
             "source_record":task.schedule, "source_revision":revision, "next_action":"Recorded run. An open run has no recorded finish time."}));
     }
     for run in runs {
-        use ark_orchestrate::automation::{RunOrigin, RunPhase};
+        use ark_orchestrate::automation::RunOrigin;
         let start = run.created_ms;
         let end = if run.phase.is_final() {
             run.updated_ms.max(start + 1)
@@ -532,14 +504,7 @@ pub fn schedule_calendar(
             events.len() < 1000,
             "Calendar has more than 1000 occurrences; choose a shorter period"
         );
-        let state = match run.phase {
-            RunPhase::Pending => "planned",
-            RunPhase::Running => "running",
-            RunPhase::WaitingApproval | RunPhase::Interrupted => "needs_you",
-            RunPhase::Completed => "completed",
-            RunPhase::Failed => "failed",
-            RunPhase::Cancelled => "cancelled",
-        };
+        let state = state_view::run_calendar(run.phase);
         let source = match &run.origin {
             RunOrigin::Schedule { schedule, .. } | RunOrigin::ScheduleManual { schedule, .. } => {
                 schedule
@@ -576,11 +541,7 @@ pub fn schedule_calendar(
             events.len() < 1000,
             "Calendar has more than 1000 occurrences; choose a shorter period"
         );
-        let state = match item.state {
-            WorkState::Done => "completed",
-            _ if item.needs_person() => "needs_you",
-            _ => "planned",
-        };
+        let state = state_view::board_item_calendar(item.state, item.needs_person());
         let mut event = json!({"id": format!("work-{}", item.id), "title": title(&item.title), "start": start,
             "end": end, "all_day": matches!(due, Due::Day(_)), "end_known": matches!(due, Due::Day(_)), "state": state, "delivery": "deadline",
             "source_record": item.id});
@@ -620,15 +581,14 @@ pub fn schedule_view(
             _ => None,
         }
     });
+    let word = state_view::schedule(state).word;
     let status = match (state, &last) {
-        (S::Asking, _) => "waits for you".to_string(),
+        (S::Asking | S::Running | S::Paused, _) => word.to_string(),
         (S::Retrying, Some(t)) => match t.retry_at_ms {
-            Some(at) => format!("trying again at {}", when(at)),
-            None => "trying again".into(),
+            Some(at) => format!("{word} at {}", when(at)),
+            None => word.into(),
         },
-        (S::Running, _) => "running now".into(),
         (S::Failed, _) => ended.clone().unwrap_or_default(),
-        (S::Paused, _) => "paused".into(),
         _ => match s.next_label() {
             Some(n) => format!("next {n}"),
             None => ended.clone().unwrap_or_default(),
@@ -788,16 +748,11 @@ pub fn graph_report_with_workers(
             (_, Some(c)) => format!("{} / {}", tokens(c.tokens as u64), tokens(c.budget as u64)),
             _ => "-".into(),
         };
-        let tone = match n.state {
-            AgentState::Running => Tone::Accent,
-            AgentState::Waiting | AgentState::Suspended => Tone::Warning,
-            AgentState::Terminated => Tone::Muted,
-            AgentState::Idle => Tone::Normal,
-        };
+        let agent = state_view::agent(n.state);
         a.push(Row {
             cells: vec![
                 Cell::new(n.name.clone(), Tone::Normal),
-                Cell::new(agent_word(n.state), tone),
+                Cell::new(agent.word, agent.tone),
                 Cell::new(
                     doing(g, n, labels)
                         .map(|d| clip(&d, 60))
@@ -887,7 +842,7 @@ fn push_tree(g: &Graph, t: &TaskNode, depth: usize, table: &mut Table) {
         cells: vec![
             Cell::new(format!("{indent}{}", t.task), Tone::Normal),
             Cell::new(t.owner.clone(), Tone::Accent),
-            Cell::new(state, task_tone(t.state)),
+            Cell::new(state, state_view::task(t.state).tone),
             Cell::new(tokens(t.usage.tokens()), Tone::Normal),
             Cell::new(millis(t.run_ms), Tone::Muted),
             Cell::new(clip(&t.objective, 60), Tone::Muted),
@@ -915,7 +870,7 @@ pub fn task_report_with_workers(
         Origin::Agent { agent, task } => format!("{agent} (task {task})"),
     };
     let mut r = Report::titled(format!("Task {} · {}", t.task, t.owner))
-        .field_toned("state", t.state.as_str(), task_tone(t.state))
+        .field_toned("state", t.state.as_str(), state_view::task(t.state).tone)
         .field("asked by", by)
         .field("objective", clip(&t.objective, 300))
         .field("model", worker_name(&t.model, workers))
@@ -1076,7 +1031,7 @@ pub fn event_line(k: &EventKind) -> Option<(String, Tone)> {
                 Some(e) => format!("{}: {}", state.as_str(), clip(e, 100)),
                 None => state.as_str().to_string(),
             },
-            task_tone(*state),
+            state_view::task(*state).tone,
         ),
         EventKind::Scheduled {
             agent,

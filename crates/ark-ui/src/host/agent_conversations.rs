@@ -3,6 +3,7 @@ use ark_interact::ark_orchestrate::{
     agent_threads, agent_threads_with, latest_thread_preview, person_tasks, AgentRecord,
     AgentState, AgentThread, OrchError, Origin, TaskRecord, TaskSpec, TaskState,
 };
+use ark_interact::state_view;
 use ark_sdk::prelude::ark_runtime::session::SessionRecord;
 use std::collections::{HashMap, HashSet};
 
@@ -687,13 +688,10 @@ pub(crate) fn task_sender(task: &TaskRecord) -> &str {
 }
 
 pub(crate) fn task_display(task: &TaskRecord) -> &str {
+    let word = state_view::task(task.state).word;
     match task.state {
-        TaskState::Pending | TaskState::Queued => "Waiting to start",
-        TaskState::Running => "Working",
-        TaskState::Waiting => "Waiting",
-        TaskState::Suspended => "Paused",
-        TaskState::Done => task.result.as_deref().unwrap_or("Done"),
-        TaskState::Failed => task.error.as_deref().unwrap_or("Could not finish"),
-        TaskState::Cancelled => "Stopped",
+        TaskState::Done => task.result.as_deref().unwrap_or(word),
+        TaskState::Failed => task.error.as_deref().unwrap_or(word),
+        _ => word,
     }
 }

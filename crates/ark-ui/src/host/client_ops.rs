@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use ark_interact::ark_orchestrate::{AgentState, TaskState};
+use ark_interact::state_view;
 use ark_sdk::prelude::ark_files;
 
 use super::agent_conversations::{thread_of_chat, AgentUnavailable, ClientAgent};
@@ -206,7 +207,11 @@ impl Host {
             .map_err(ClientMutationError::Store)?;
         let mut answer = IDLE;
         // Newest first: stopping the running task must not start the one queued behind it.
-        for task in tasks.iter().rev().filter(|task| active(task.state)) {
+        for task in tasks
+            .iter()
+            .rev()
+            .filter(|task| state_view::task(task.state).live)
+        {
             let control = Control::Cancel {
                 task: task.id.clone(),
             };
@@ -247,7 +252,7 @@ impl Host {
                             || task["thread"].as_str() == placed.record.session.as_deref()
                     }
                 };
-            if here && state.is_some_and(active) {
+            if here && state.is_some_and(|state| state_view::task(state).live) {
                 self.mirror_resource(
                     chat,
                     ResourceKind::Project,
@@ -466,11 +471,4 @@ impl Host {
         }
         Ok(Attached { body, images })
     }
-}
-
-fn active(state: TaskState) -> bool {
-    matches!(
-        state,
-        TaskState::Pending | TaskState::Queued | TaskState::Running | TaskState::Waiting
-    )
 }

@@ -5,7 +5,7 @@ use ark_orchestrate::{ArtifactRef, GeneralWorkState, TaskState, WorkEntry, WorkP
 use ark_sdk::prelude::ApprovalRequest;
 use serde::Serialize;
 
-use crate::{approval_choices, approval_title, fmt::clip, Choice, Labels};
+use crate::{approval_choices, approval_title, fmt::clip, state_view, Choice, Labels};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -22,16 +22,7 @@ pub enum State {
 
 impl State {
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Attention => "Needs your attention",
-            Self::InProgress => "In progress",
-            Self::Waiting => "Waiting",
-            Self::Completed => "Completed",
-            Self::Resolved => "Resolved",
-            Self::Failed => "Could not finish",
-            Self::Cancelled => "Cancelled",
-            Self::Interrupted => "Interrupted",
-        }
+        crate::state_view::work(self).word
     }
 }
 
@@ -218,11 +209,19 @@ fn view(entry: WorkEntry, labels: &Labels, conversations: &[ConversationQuestion
     let running = entry
         .tasks
         .iter()
-        .any(|task| task.state == TaskState::Running)
-        || general_has(GeneralWorkState::Running)
-        || general_has(GeneralWorkState::Starting);
-    let open = entry.tasks.iter().any(|task| !task.state.is_final())
-        || general_has(GeneralWorkState::Pending);
+        .any(|task| state_view::task(task.state).working)
+        || entry
+            .general
+            .iter()
+            .any(|(_, state, _)| state_view::general(*state).working);
+    let open = entry
+        .tasks
+        .iter()
+        .any(|task| !state_view::task(task.state).ended)
+        || entry
+            .general
+            .iter()
+            .any(|(_, state, _)| !state_view::general(*state).ended);
     let unresolved: Vec<_> = entry
         .failures
         .iter()
@@ -275,21 +274,11 @@ fn view(entry: WorkEntry, labels: &Labels, conversations: &[ConversationQuestion
         State::Waiting
     };
     if let Some(run) = &entry.run {
-        use ark_orchestrate::automation::RunPhase;
         if questions.is_empty()
             && entry.general.is_empty()
             && entry.tasks.iter().all(|task| task.run.is_some())
         {
-            state = match run.phase {
-                RunPhase::Pending => State::Waiting,
-                RunPhase::Running => State::InProgress,
-                RunPhase::WaitingApproval => State::Attention,
-                RunPhase::Completed => State::Completed,
-                RunPhase::Failed if unresolved.is_empty() => State::Resolved,
-                RunPhase::Failed => State::Failed,
-                RunPhase::Interrupted => State::Interrupted,
-                RunPhase::Cancelled => State::Cancelled,
-            };
+            state = state_view::run_state(run.phase, unresolved.is_empty());
         }
     }
     let summary = retained_answer(&entry).map(|answer| clip(&answer, 600));
@@ -356,8 +345,10 @@ fn view(entry: WorkEntry, labels: &Labels, conversations: &[ConversationQuestion
                 && task.result.is_none()
         })
         .map(|task| task.id.clone());
-    let cancel_conversation =
-        general_has(GeneralWorkState::Running) || general_has(GeneralWorkState::Starting);
+    let cancel_conversation = entry
+        .general
+        .iter()
+        .any(|(_, state, _)| state_view::general(*state).working);
     WorkView {
         delivery_error: entry.delivery_error,
         run: entry.item.run.clone(),

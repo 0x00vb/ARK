@@ -1428,7 +1428,7 @@ impl Host {
             while self.orchs.list().iter().any(|o| {
                 o.tasks()
                     .iter()
-                    .any(|t| t.state == ark_interact::ark_orchestrate::TaskState::Running)
+                    .any(|t| ark_interact::state_view::task(t.state).working)
             }) {
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
@@ -1689,7 +1689,7 @@ impl Host {
             || self.orchs.list().iter().any(|o| {
                 o.tasks()
                     .iter()
-                    .any(|t| t.state == ark_interact::ark_orchestrate::TaskState::Running)
+                    .any(|t| ark_interact::state_view::task(t.state).working)
             })
     }
 

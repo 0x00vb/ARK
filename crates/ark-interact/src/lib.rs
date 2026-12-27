@@ -40,6 +40,7 @@ pub mod plugins;
 pub mod remote;
 pub mod report;
 pub mod skills;
+pub mod state_view;
 pub mod team;
 pub mod trace;
 pub mod work;

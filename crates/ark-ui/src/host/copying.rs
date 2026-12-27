@@ -118,7 +118,7 @@ impl Host {
             &o.project().id == project
                 && o.tasks()
                     .iter()
-                    .any(|t| t.state == ark_interact::ark_orchestrate::TaskState::Running)
+                    .any(|t| ark_interact::state_view::task(t.state).working)
         });
         chats || tasks
     }

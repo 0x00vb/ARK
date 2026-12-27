@@ -4,6 +4,9 @@
 
 ### Added
 
+- A server on a linked computer opens here as `localhost`: click its printed address or "Open in
+  your browser" on its process. Add a computer lists the Tailscale computers that are on. A
+  computer that has not updated keeps working without it (ADR 0164).
 - Client protocol 1.12: a paired phone can rename a chat or an agent, stop a running reply, delete
   and restore an agent, pause, resume, run and delete schedules, and send files with a message
   (`POST /client/v1/uploads`, `chat.send` with `uploadId`). See `docs/MOBILE.md`.

@@ -1,3 +1,12 @@
+# A server on another computer opens here as localhost (2026-12-27)
+
+| Item | State |
+|---|---|
+| Where | Branch `ports`, worktree `ark-ports`. Not merged, not pushed, not released |
+| Change | `GET /ports/v1/<port>` carries a loopback port over the link; `port_open` listens here for this computer's window; Add a computer lists tailnet computers (ADR 0164) |
+| Not verified | Two real computers, a real SSH tunnel, a Windows or Linux computer, the button and the tailnet row seen in a real window, a real `tailscale status` |
+| Next | qa review, merge, dogfood between two computers |
+
 # Now, Plan, Notes, one search; projects of other computers (2026-12-27)
 
 | Item | State |

@@ -43,11 +43,28 @@ import { Unattended } from "./unattended.js";
 import { registerComputers } from "./computers.js";
 import { reviewComputerMessage } from "./computer-recovery.js";
 import { openLinksOutside, setOpener } from "./links.js";
+import { hereUrl, loopbackPort } from "./ports.js";
 
 const transport = connect();
-if (transport.openLink) {
-  setOpener((url) => transport.openLink(url).catch(() => window.open(url, "_blank", "noopener")));
+const openInBrowser = (url) => transport.openLink
+  ? transport.openLink(url).catch(() => window.open(url, "_blank", "noopener"))
+  : window.open(url, "_blank", "noopener");
+/// Whether a port of the computer `summary`'s chat runs on can open on this one (ADR 0164).
+const carriesPorts = (summary) => !!(transport.local && summary?.place?.ports);
+function openAddress(url, { summary = activeSummary(), offered = false } = {}) {
+  if (!carriesPorts(summary) || !loopbackPort(url)) return openInBrowser(url);
+  // A browser lets a page open a tab only at the click, before the port is ready.
+  const tab = transport.openLink ? null : window.open("", "_blank");
+  hereUrl(url, { location: summary.location, call: (method, params) => transport.call(method, params), offered, toast }).then((here) => {
+    if (!tab) return openInBrowser(here);
+    tab.opener = null;
+    tab.location = here;
+  }, (e) => {
+    tab?.close();
+    toast(e.message);
+  });
 }
+setOpener((url) => openAddress(url));
 openLinksOutside(document);
 const pageParams = new URL(location.href).searchParams;
 const detachedSession = pageParams.get("detached") || "";
@@ -82,6 +99,12 @@ const api = {
   // hello says so). A chat asks `ark.at(location).agentChatFiles()`, which is also false for a
   // computer whose ARK is too old.
   agentChatFiles: () => !!state.agentChatFiles,
+  // Open a server ARK started on another computer here (ADR 0164); null where it cannot.
+  portOpener: (location) => {
+    const summary = [activeSummary(), state.summary, ...[...secondaryChats.values()].map((c) => c.summary)]
+      .find((s) => s?.location?.runtime === location?.runtime && carriesPorts(s));
+    return summary ? (url) => openAddress(url, { summary, offered: true }) : null;
+  },
   on: onExt,
   call: (method, params = {}) => resourceMethod(method, params)
     ? scopedApi(currentLocation()).call(method, params)

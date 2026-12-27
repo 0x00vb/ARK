@@ -213,6 +213,20 @@ function section(el, ark) {
       ? h("button.btn.small", { type: "button", onclick: (e) => openInvite(e.currentTarget) }, "Add with a command")
       : null;
     add.append(settingRow("Add a computer", null, field, code, go, byCommand), invite, known);
+    // Tailscale may take a few seconds to answer: its computers join the row when it does.
+    ark.call("computer_tailnet").then((peers) => {
+      if (!peers?.length || !field.isConnected) return;
+      add.append(h("div.computer-hosts", ...peers.map((p) =>
+        h("button.btn.small.computer-host", {
+          type: "button",
+          title: p.address,
+          onclick: () => {
+            field.value = p.address;
+            field.dispatchEvent(new Event("input"));
+            field.focus();
+          },
+        }, icon("server"), h("span", p.name), h("span.computer-system", p.system)))));
+    }).catch(() => {});
   };
 
   const offJoined = ark.on("ark:computer_joined", (m) => {

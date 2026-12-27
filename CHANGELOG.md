@@ -20,6 +20,12 @@
 - `folder_board` window call: the board of any project, whichever chat is shown.
 - Projects of other computers are listed apart from this computer's, with their folder and computer
   (ADR 0161).
+- Up to three agents' chats side by side in one window: a split button in the title bar, or drag
+  an agent from the sidebar onto the chat (ADR 0162). Apps with an `agentConversation` view get it;
+  the view must allow more than one instance.
+- Page API: `ark.setChip(chat, id, chip)` attaches context to a chat's next message as a chip over
+  its field, `ark.currentChat()` names the focused chat, `ark:chat` says it changed. `chatView`
+  takes `chat()` and passes `options.context` to `submit`.
 
 ### Changed
 

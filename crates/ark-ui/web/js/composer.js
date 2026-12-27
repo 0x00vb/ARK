@@ -11,6 +11,7 @@ import { addFiles, chooseFiles } from "./drop.js";
 import { thumb, baseName } from "./thumbs.js";
 import { programSheet } from "./places.js";
 import { DictationController } from "./dictation.js";
+import { chipsOf, takeChips, removeChip, onChips } from "./context-chips.js";
 
 let composerNumber = 0;
 
@@ -49,6 +50,12 @@ export class Composer {
     this.images = [];
     this.strip = h("div.composer-images", { hidden: true });
     this.form.prepend(this.strip);
+    /// Attached context (context-chips.js). `elements.chat()` names the chat this composer writes to.
+    this.chat = elements.chat || null;
+    this.form.chatKey = () => this.chat?.() || null;
+    this.chips = h("div.composer-chips", { hidden: true });
+    this.form.prepend(this.chips);
+    this.offChips = onChips(() => this.changed());
     this.running = false;
     this.commands = [];
     this.slashIndex = 0;
@@ -69,7 +76,7 @@ export class Composer {
     this.form.addEventListener("submit", (e) => {
       e.preventDefault();
       if (this.dictation.beforeSubmit()) return;
-      if (this.running && !this.input.value.trim() && !this.images.length) api.cancel();
+      if (this.running && !this.input.value.trim() && !this.images.length && !this.hasChips()) api.cancel();
       else this.submit(false);
     });
     this.model?.addEventListener("click", () => elements.modelOpen ? elements.modelOpen(this.model, () => this.focus()) : this.modelMenu());
@@ -157,6 +164,7 @@ export class Composer {
   }
 
   dispose() {
+    this.offChips();
     this.dictation.dispose();
   }
 
@@ -190,8 +198,30 @@ export class Composer {
     const i = this.input;
     i.style.height = "auto";
     i.style.height = `${Math.min(i.scrollHeight, 240)}px`;
-    this.form.dataset.empty = String(!i.value.trim() && !this.images?.length);
+    this.paintChips();
+    this.form.dataset.empty = String(!i.value.trim() && !this.images?.length && !this.hasChips());
     this.updateSlash();
+  }
+
+  chatId() {
+    return this.chat?.()?.id || "";
+  }
+
+  hasChips() {
+    return !!this.chips && !this.chips.hidden;
+  }
+
+  paintChips() {
+    if (!this.chips) return;
+    const chat = this.chatId();
+    const chips = chat ? chipsOf(chat) : [];
+    const signature = JSON.stringify([chat, chips.map(([id, chip]) => [id, chip.label])]);
+    if (signature === this.chips.dataset.signature) return;
+    this.chips.dataset.signature = signature;
+    this.chips.replaceChildren(...chips.map(([id, chip]) => h("span.composer-chip", h("span", chip.label),
+      h("button", { type: "button", title: "Remove", "aria-label": `Remove ${chip.label}`, onclick: () => { removeChip(chat, id); this.focus(); } }, icon("x")))));
+    this.chips.hidden = !chips.length;
+    this.form.dataset.empty = String(!this.input.value.trim() && !this.images.length && !chips.length);
   }
 
   // ---- images --------------------------------------------------------------------------------
@@ -338,12 +368,14 @@ export class Composer {
 
   submit(queue) {
     const typed = this.input.value.trim();
-    if (!typed && !this.images.length) return;
+    if (!typed && !this.images.length && !this.hasChips()) return;
     const command = typed.startsWith("/");
+    const context = command || !this.hasChips() ? null : takeChips(this.chatId());
     // A command takes no pictures: they stay for the next message.
     const images = command ? [] : this.takeImages();
     // A picture alone says its file name, which also names the chat.
     const text = typed || images.map((i) => baseName(i.path)).join(", ");
+    const options = { images, named: !typed, ...(context ? { context } : {}) };
     this.input.value = "";
     this.changed();
     const view = command && viewForCommand(text, this.api.project?.());
@@ -351,15 +383,15 @@ export class Composer {
     // The chat around the composer hears that a message went (its reader gives way to the reply).
     this.form.dispatchEvent(new Event("ark:sent", { bubbles: true }));
     // A queued message stays the saved draft until it is sent (the queue lives in this window).
-    const waits = this.running && (command || queue || images.length);
+    const waits = this.running && (command || queue || images.length || context);
     // Otherwise the saved draft empties, as typing would, so a sent message does not come back.
     if (!waits) this.saved();
-    if (!this.running) return this.api.submit(text, { images, named: !typed });
+    if (!this.running) return this.api.submit(text, options);
     if (command) {
       this.enqueue(text);
       return;
     }
-    if (queue || images.length) this.enqueue(text, images, !typed);
+    if (queue || images.length || context) this.enqueue(text, images, !typed, context);
     else this.api.steer(text);
   }
 
@@ -368,8 +400,8 @@ export class Composer {
     this.input.dispatchEvent(new Event("input"));
   }
 
-  enqueue(text, images = [], named = false) {
-    this.queue.push({ text, images, named });
+  enqueue(text, images = [], named = false, context = null) {
+    this.queue.push({ text, images, named, ...(context ? { context } : {}) });
     this.paintQueue();
   }
 
@@ -411,13 +443,14 @@ export class Composer {
       const drop = () => {
         this.queue.splice(i, 1);
         for (const image of q.images) if (image.url) URL.revokeObjectURL(image.url);
+        q.context?.kept();
         this.paintQueue();
       };
       const item = h("div.queued", { style: { "--i": i } },
         h("span.queued-k", "Queued"),
         ...q.images.map((image) => h("span.queued-thumb", thumb(this.api, image, { keep: true }))),
         h("span.queued-t", clip(q.text, 120)),
-        !q.text.startsWith("/") && !q.images.length && this.running
+        !q.text.startsWith("/") && !q.images.length && !q.context && this.running
           ? h("button.link", { title: "Send into the running turn", onclick: () => { this.queue.splice(i, 1); this.paintQueue(); this.api.steer(q.text); } }, "Send now")
           : null,
         h("button.icon-btn.small", { title: "Remove", "aria-label": "Remove", onclick: drop }, icon("x")));

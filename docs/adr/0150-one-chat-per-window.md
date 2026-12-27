@@ -1,7 +1,8 @@
 # 0150. One chat per window: no tabs, no split, no rename on the title bar
 
 Status: Accepted. Date: 2026-12-08. Supersedes 0068 (tabs form a spatial window layout) and the
-tabs and panes of 0063 in the window. Builds on 0110 (the sidebar lists agents).
+tabs and panes of 0063 in the window. Builds on 0110 (the sidebar lists agents). Amended by 0162
+(agents' chats side by side, no tabs).
 
 ## Context
 

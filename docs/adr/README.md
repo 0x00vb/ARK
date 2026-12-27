@@ -206,3 +206,4 @@ Local integration decisions:
 - [0159-a-job-is-a-task-with-declared-outputs](0159-a-job-is-a-task-with-declared-outputs.md)
 - [0160-one-plan-over-tasks-schedules-and-calendars](0160-one-plan-over-tasks-schedules-and-calendars.md)
 - [0161-projects-of-other-computers](0161-projects-of-other-computers.md)
+- [0162-chats-side-by-side](0162-chats-side-by-side.md)

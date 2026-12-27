@@ -1441,6 +1441,13 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 /* Images waiting to go with the message: small pictures, each with a way to take it back. */
 .composer-images { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 8px 8px 6px; }
 .composer-images[hidden] { display: none; }
+.composer-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 4px 4px; }
+.composer-chips[hidden] { display: none; }
+.composer-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--hover); font-size: 12.5px; }
+.composer-chip button { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--text-3); cursor: pointer; }
+.composer-chip button:hover, .composer-chip button:focus-visible { background: var(--active); color: var(--text); }
+.composer-chip .ico { width: 12px; height: 12px; }
+@media (pointer: coarse) { .composer-chip button { width: 36px; height: 36px; } }
 .thumb-chip {
   position: relative; width: 52px; height: 52px; border-radius: 12px; background: var(--well);
   transition: opacity 160ms var(--ease), transform 160ms var(--ease);
@@ -3211,3 +3218,17 @@ button.ticket-property:disabled { cursor: default; }
   .task-live { animation: none; }
   .side-row:active, .task-card:active, .now-row:active, .task-tick:active::before { scale: 1; }
 }
+/* ---- agents' chats side by side (ADR 0162) ------------------------------------------------ */
+.view.beside { display: flex; height: 100%; min-height: 0; }
+.beside-col { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.beside-col + .beside-col { box-shadow: -1px 0 0 var(--hair); }
+.beside[data-narrow] .beside-col:not([data-focused]) { display: none; }
+.beside-body { flex: 1; min-height: 0; overflow: auto; }
+.beside-head { display: flex; align-items: center; gap: 8px; padding: 2px 10px 6px 16px; color: var(--text-2); }
+.beside-head[hidden] { display: none; }
+.beside-col[data-focused] .beside-head { color: var(--text); }
+.beside-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 13.5px; }
+.beside-head .icon-btn { width: 28px; height: 28px; flex: none; }
+.beside-pick.menu-item { justify-content: flex-start; align-items: center; gap: 10px; }
+.beside-split[hidden] { display: none; }
+@media (pointer: coarse) { .beside-head .icon-btn { width: 44px; height: 44px; } }

@@ -1660,7 +1660,7 @@ test("a schedule of a team computer that only lets it be read offers no change",
   agents: [...agentRows(3), farScout()], held: farHeld,
 }));
 
-// The calendar of Schedules (ADR 0160).
+// The calendar of Schedules (ADR 0165).
 const dayOf = (days) => { const d = new Date(now); d.setDate(d.getDate() + days); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const at = (days, clock) => new Date(`${dayOf(days)}T${clock}:00`).toISOString();
 const planned = (id, schedule, title, agent, days, from, extra = {}) => ({ id, title, agent, start: at(days, from), end: new Date(Date.parse(at(days, from)) + 60000).toISOString(), all_day: false, end_known: false, state: "planned", delivery: "agent_run", source_record: schedule, ...extra });

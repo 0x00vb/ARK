@@ -12,7 +12,7 @@
 | Item | State |
 |---|---|
 | Where | Branch `calendar`, worktree `ark-calendar`. Not pushed, not released (the owner approved the release once built and reviewed) |
-| Change | ADR 0160 (tasks, schedules and calendars in one plan; a page per board; an agent's task starts at its time), ADR 0161 (projects of other computers with their folder), quiet failures of other computers |
+| Change | ADR 0165 (tasks, schedules and calendars in one plan; a page per board; an agent's task starts at its time), ADR 0161 (projects of other computers with their folder), quiet failures of other computers |
 | Side by side | Merged from `beside`: up to three agent chats in columns, context attached to a message (ADR 0162). Desktop's half (diff comments) is on its branch `beside`. |
 | Outside agents | Merged from `operator`: another agent sets up and runs a team; its work always asks (ADR 0163) |
 | Being built | Branch `fit`: every screen at every size (brief: board evidence `fit-20261227`) |
@@ -38,6 +38,16 @@
 | Change | Rename chats and agents, stop a reply, delete and restore an agent, schedule pause, resume, run and delete, files with a message. `docs/MOBILE.md` |
 | Consumer | ark-ios branch `parity` shows these only when the capability is offered. A Mac needs this in a release and a Desktop pin |
 | Checks | Workspace tests 2203 pass, 3 fail; release build and simulated bench pass. Alone: `lend` `a_computer_that_does_not_lend_refuses` and `places` `a_move_drops_a_model_the_computer_does_not_offer` also fail without this change (this Mac). WebKit page tests not run (no page change). No clean full `ci.sh` run |
+
+# Unreleased on main: short orders keep working, ark-bench doctor (2026-12-27)
+
+| Item | State |
+|---|---|
+| Found | The owner's redagro-ceo chat on the MacBook (2026-12-25): "mergea y manda a prod" ended after one call on "Reviso el estado de git ...", no tool call; the owner typed "y?" |
+| 6a07bb8 | ADR 0160: a short order whose first reply is a note-length sentence with no call is sent back; short questions, short answers and JSON are kept. `narrated_stop` 25 of 25; ark-runtime, ark-orchestrate, ark-sdk 816 of 816; ark-ui lib 131 of 131; qa (haiku) pass |
+| 9e5d81b | `ark-bench doctor --store`: read-only scan of real turns, eight signatures, scrubbed evidence. 10 tests; two reviews (haiku, sonnet), majors fixed. This Mac's store: 8 repeated calls, 5 dead turns, 2 uncalled claims, 28 waits over 2 min |
+| Not run | Page suite, full `ci.sh`, live model runs |
+| Next | Release (owner), the Doctor agent's schedule (owner card), `../board/evidence/self-check-20261227/PLAN.md` steps 4 and 5 |
 
 # Core 0.70.2 patch: the title chip at once, the Board item panel (2026-12-23)
 

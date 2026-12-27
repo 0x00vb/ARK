@@ -26,7 +26,7 @@
 - Window: Now, Plan and Notes over the agents in the sidebar. Plan shows tasks, schedules and the
   connected calendar as a list, a board, a day, a week or a month, with one form and dragging. Notes
   are a board's page with its tasks. Now lists what waits, what works, what is due today and what
-  finished, and answers questions there (ADR 0160).
+  finished, and answers questions there (ADR 0165).
 - ⌘K is one field: agents, chats, tasks, notes and actions, or a new task from one line with its
   day, time and `@agent`.
 - `Board.body`, a board's page in Markdown: `board.write` adds to it or changes exact words, `board.list`
@@ -68,6 +68,13 @@
 
 - Two linked computers with a project of the same name, read at the same time, could leave one
   computer's agents unlisted.
+### Added
+
+- `ark-bench doctor --store <dir|meta.db> [--since-hours N] [--json]`: reads a store read-only (a running app keeps its lock) and lists simple failures in real turns, with no model: `stall.note`, `stall.nudged`, `turn.dead`, `claim.uncalled`, `tool.long_wait` (over 2 min), `calls.repeated`, `provider.retry`, `answer.empty`. Evidence is scrubbed of secrets and cut to 120 characters.
+
+### Fixed
+
+- A short order in a chat ("mergea y manda a prod") whose first reply is a one-line note with no tool call ("Reviso el estado de git y las reglas de deploy antes de mergear.") is sent back, so the turn does the work instead of ending there. A short question, a short answer ("pong", "Gumroad.") and JSON are still kept as the answer (ADR 0160).
 
 ## [0.70.2] - 2026-12-23
 

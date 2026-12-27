@@ -334,6 +334,64 @@ async fn a_first_reply_that_is_a_note_on_a_real_task_is_sent_back() {
 }
 
 #[tokio::test]
+async fn a_first_reply_that_is_a_note_on_a_short_request_is_sent_back() {
+    // redagro-ceo, 2026-12-25: four words, one model call, no tool call, and the turn was over.
+    let r = run_full(
+        true,
+        "mergea y manda a prod",
+        vec![
+            reply(
+                "Reviso el estado de git y las reglas de deploy antes de mergear.",
+                vec![],
+            ),
+            reply("", vec![read("docs/deploy.md")]),
+            reply(RESULT, vec![]),
+        ],
+    )
+    .await;
+    assert!(nudged(&r));
+    assert_eq!(r.requests.len(), 3);
+    assert_eq!(r.answer, RESULT);
+}
+
+#[tokio::test]
+async fn a_note_length_answer_to_a_short_question_is_not_sent_back() {
+    let answer = "The deploy runs from main through the Production image workflow.";
+    let r = run_full(true, "como se deploya?", vec![reply(answer, vec![])]).await;
+    assert_eq!(r.requests.len(), 1);
+    assert_eq!(r.answer, answer);
+}
+
+#[tokio::test]
+async fn a_note_at_the_shortest_note_length_on_a_short_order_is_sent_back() {
+    let r = run_full(
+        true,
+        "mergea y manda a prod",
+        vec![
+            reply("Checking git and the deploy rule first.", vec![]),
+            reply(RESULT, vec![]),
+        ],
+    )
+    .await;
+    assert!(nudged(&r));
+    assert_eq!(r.answer, RESULT);
+}
+
+#[tokio::test]
+async fn a_short_answer_or_json_to_a_short_order_is_kept() {
+    // 38 characters, one under the shortest note; then a one-word answer; then JSON.
+    for answer in [
+        "Merged and deployed to prod right now.",
+        "pong",
+        "{\"status\": \"merged\", \"deploy\": \"production image started\"}",
+    ] {
+        let r = run_full(true, "mergea y manda a prod", vec![reply(answer, vec![])]).await;
+        assert_eq!(r.requests.len(), 1, "{answer}");
+        assert_eq!(r.answer, answer);
+    }
+}
+
+#[tokio::test]
 async fn a_one_line_answer_to_a_quick_question_is_not_sent_back() {
     let r = run_full(true, "Gumroad or Shopify?", vec![reply("Gumroad.", vec![])]).await;
     assert_eq!(r.requests.len(), 1);

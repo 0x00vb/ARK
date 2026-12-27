@@ -1,4 +1,4 @@
-# 0160. One plan over tasks, schedules and calendars
+# 0165. One plan over tasks, schedules and calendars
 
 Status: Accepted. Date: 2026-12-27. Amends 0023 (board), 0043 (notifications), 0112 (sidebar), 0151 (Schedules view).
 

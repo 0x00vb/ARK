@@ -363,8 +363,9 @@ async fn the_same_setup_twice_makes_one_team() {
 async fn a_program_changes_only_the_agents_it_made() {
     let (host, dir, token) = runtime().await;
     let mine = program(dir.path(), &token);
+    let here = host.call("summary", json!({})).await.unwrap()["project"]["name"].clone();
     let set =
-        |agents: Value| json!({ "op": "set", "project": "Stand", "input": { "agents": agents } });
+        |agents: Value| json!({ "op": "set", "project": here, "input": { "agents": agents } });
     team(&mine, set(json!([{ "name": "A", "role": "buys" }])))
         .await
         .unwrap();

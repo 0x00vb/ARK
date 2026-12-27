@@ -102,4 +102,4 @@ in that case. A marker is never presented as a recorded finish time.
 Plan shows the same grid over live data: each project's schedules and due items
 (`folder_schedule` op `calendar`) and the connected calendar (`calendar_events`), joined by
 `calendar-data.js`. A period too full for one answer is asked in parts. Google Calendar is read
-only here. Apple Calendar has no connector. See ADR 0160.
+only here. Apple Calendar has no connector. See ADR 0165.

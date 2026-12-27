@@ -226,7 +226,7 @@ orch.boards();  // the boards, the latest activity first
 | The chat gets `board.list` (its description names the boards by goal with their counts), `board.add` (with the goal: a new goal makes a board), `board.update`; workers get none | planning is the chat's; bookkeeping is code's |
 | A board keeps the chat that made it; that chat's window opens it | the person sees the plan when it is made |
 | A board has a page (`Board.body`, Markdown); an agent adds a paragraph or changes exact words, and a whole page names the one it read: refused when it changed since | the person and agents write the same page |
-| `due` is a day, or a day and time (`Due`); an agent's item the person gives a time ahead starts then, through one schedule linked by `TaskSpec.item` | one task, one place to move it (ADR 0160) |
+| `due` is a day, or a day and time (`Due`); an agent's item the person gives a time ahead starts then, through one schedule linked by `TaskSpec.item` | one task, one place to move it (ADR 0165) |
 | The log keeps the last 30 steps | history is a summary, not a transcript |
 
 Boards and items are stored with the orchestrator's records (`orch_board`, `orch_work`) and

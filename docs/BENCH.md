@@ -184,6 +184,30 @@ bench/at-commit.sh <commit> /tmp/bench-old   # the current bench, built against 
 Both sides then use the same workloads and the same simulated model, so the difference is
 the runtime.
 
+## Failures in real turns
+
+`ark-bench doctor` reads an app's store and lists simple failures from the turns people
+actually had. It makes no model call and opens the store read-only, so it runs beside the app.
+
+```text
+ark-bench doctor --store ~/.ark-desktop --since-hours 24
+ark-bench doctor --store path/to/meta.db --json          # one finding per line
+```
+
+| Signature | Rule |
+|---|---|
+| `stall.note` | a one-line reply with no tool call ended the turn, and the next message only pushed ("y?", "continue") |
+| `stall.nudged` | any other turn the next message only pushed |
+| `turn.dead` | a turn that never finished, with turns after it |
+| `claim.uncalled` | a one-line reply that says work was done ("Opened", "Listo"), with no tool call |
+| `tool.long_wait` | a tool result more than 2 minutes after its call |
+| `calls.repeated` | the same call twice in a turn |
+| `provider.retry` | the model provider was asked again |
+| `answer.empty` | a finished turn with no answer |
+
+The push words and the claim words are English and Spanish lists; the other rules read only
+counts and times. Evidence is scrubbed of secrets and cut to 120 characters.
+
 ## What a report holds
 
 Per run (`RunRecord`): success and the reason, the answer (clipped), turns and steps, model

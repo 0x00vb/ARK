@@ -259,8 +259,9 @@ export function besideViews(view, el, params, deps) {
       split.remove();
       for (const instance of [...columns.map((c) => c.instance), ...[...idle.values()].flat()]) instance.ctl.dispose?.();
     },
-    /// Whether a change of the window's project keeps this view on screen.
-    holds: (location) => !!adding || deps.arriving() || !!location && place(focused.location) === place(location),
+    /// Whether a change of the window's project keeps this view on screen. A move that lands late
+    /// lands on one of the columns, or on this computer's copy of its project on the way there.
+    holds: (location) => !!adding || deps.arriving() || !!location && columns.some((c) => c.project === location.project || place(c.location) === place(location)),
     /// Agents that are gone leave their columns. Their chat is not asked about.
     prune(rows) {
       if (!rows || restoring) return;

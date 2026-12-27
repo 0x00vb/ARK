@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- Going to a column of an agent on another computer no longer hides the chats for a moment, and what is typed meanwhile stays in that chat.
 - `TaskSpec` and `TaskRecord` gain the public field `outside`. Code that builds either with a
   struct literal adds it.
 

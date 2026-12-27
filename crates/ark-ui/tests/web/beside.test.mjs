@@ -19,13 +19,16 @@ after(async () => { await browser?.close(); });
 const AGENTS = [["a", "Mia"], ["b", "Writer"], ["c", "Editor"], ["a", "Scout"]].map(([project, name], i) => ({
   project, project_name: project.toUpperCase(), name, title: "", role: "", state: "idle", asking: false, running: [], updated_ms: Date.now() - i * 1000, preview: `Latest with ${name}` }));
 
-async function fixture(run, { width = 1440, theme = null } = {}) {
+const FAR = { project: "far-p", project_name: "FAR", name: "Ops", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: Date.now() - 9000, preview: "Latest with Ops",
+  place: "laptop", online: true, session: "chat-far", location: { runtime: "far", project: "far-p", session: "chat-far" } };
+
+async function fixture(run, { width = 1440, theme = null, agents = AGENTS } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 800 } });
   if (theme) await context.addInitScript((mode) => localStorage.setItem("ark-theme", mode), theme);
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   const errors = [], calls = [];
-  let stream = null, rows = structuredClone(AGENTS);
+  let stream = null, rows = structuredClone(agents);
   const fail = [];
   const projects = ["a", "b", "c"].map((id) => ({ id, name: id.toUpperCase(), workspace: `/work/${id}`, current: id === "a" }));
   const summary = { name: "ARK", model: "mock", grants: [], project: projects[0], session: { id: "chat-a", title: "First", turns: 1 },
@@ -61,6 +64,16 @@ async function fixture(run, { width = 1440, theme = null } = {}) {
     dictation_status: () => ({ status: "unavailable" }),
     computer_unattended_get: () => ({ grant: null, apps: [], computer: null }),
     open_project: (params) => { open(params.id); return null; },
+    // A chat on another computer: the window lands there a moment later.
+    open_session: async ({ id }) => {
+      await new Promise((done) => setTimeout(done, 600));
+      summary.project = { id: "far-p", name: "FAR", workspace: "", current: true };
+      summary.session = { id, title: "", turns: 1 };
+      summary.location = { runtime: "far", project: "far-p", session: id };
+      summary.place = { name: "laptop", state: "ok" };
+      emit({ kind: "summary", summary: structuredClone(summary) });
+      return null;
+    },
     send: () => null,
     resource,
   };
@@ -128,7 +141,7 @@ async function fixture(run, { width = 1440, theme = null } = {}) {
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
     page.on("pageerror", (error) => errors.push(error.message));
     await start();
-    await run(page, { calls, fail, reload: async () => { await page.reload(); await start(); }, gone: (name) => { rows = rows.filter((r) => r.name !== name); } });
+    await run(page, { calls, fail, land: open, reload: async () => { await page.reload(); await start(); }, gone: (name) => { rows = rows.filter((r) => r.name !== name); } });
     assert.deepEqual(errors, []);
   } finally {
     await context.close(); stream?.end(); server.closeAllConnections();
@@ -261,6 +274,35 @@ test("focus that moves back before the window lands keeps the columns, on the fo
   await page.waitForTimeout(400);
   assert.equal(await page.evaluate(() => window.ark.summary().project.id), "a");
   assert.equal(await title(page), "Mia");
+  assert.deepEqual(await names(page), ["Mia", "Writer"]);
+}));
+
+test("going to a column of another computer keeps the columns on screen and what is typed meanwhile", () => fixture(async (page) => {
+  await agent(page, "a/Mia").click();
+  await column(page, "Mia").waitFor();
+  await beside(page, "Ops");
+  await column(page, "Mia").locator("textarea").click();
+  await page.waitForFunction(() => window.ark.summary().project.id === "a");
+  await page.evaluate(() => {
+    window.hid = 0;
+    new MutationObserver(() => { if (document.querySelector("#stage").hidden) window.hid++; }).observe(document.querySelector("#stage"), { attributes: true });
+  });
+  await column(page, "Ops").locator("textarea").click();
+  await page.keyboard.type("restart it", { delay: 80 });
+  await page.waitForFunction(() => window.ark.summary().project.id === "far-p");
+  await page.keyboard.type(" now", { delay: 20 });
+  assert.equal(await column(page, "Ops").locator("textarea").inputValue(), "restart it now");
+  assert.equal(await page.evaluate(() => window.hid), 0, "the columns never left the screen");
+  assert.equal(await title(page), "Ops");
+}, { agents: [...AGENTS, FAR] }));
+
+test("a move that lands after it was given up on keeps the columns", () => fixture(async (page, { land }) => {
+  await agent(page, "a/Mia").click();
+  await column(page, "Mia").waitFor();
+  await beside(page, "Writer");
+  await page.waitForFunction(() => window.ark.summary().project.id === "b");
+  land("a");
+  await page.waitForFunction(() => window.ark.summary().project.id === "a");
   assert.deepEqual(await names(page), ["Mia", "Writer"]);
 }));
 

@@ -1150,6 +1150,16 @@ async function arkNewChat(project) {
   return registry.newChat ? registry.newChat.open({ project: project || location.project, location, createChat }) : createChat();
 }
 
+/// The window's chat moves to `session`, on another computer, while the columns stay on screen:
+/// what the person types meanwhile is theirs.
+async function goTo(session, stop) {
+  let refused = false;
+  saveDraft();
+  void change("open_session", { id: session }).then((done) => { refused = !done; });
+  await api.shown(session, () => refused || stop());
+  if (!refused && !stop()) reportFocus();
+}
+
 /// The sidebar's +: the app makes an agent in the folder in view and opens its chat.
 async function newAgent(anchor = $("#new-agent")) {
   if (appEl.dataset.compact === "true") appEl.dataset.drawer = "closed";
@@ -1245,10 +1255,10 @@ const besideDeps = {
     besideMove = besideMove.then(async () => {
       try {
         if (besideWanted !== column) return;
-        const { name, project, location, params } = column, at = currentLocation();
+        const { location } = column, at = currentLocation();
         if (at.runtime === location.runtime && at.project === location.project) return;
         if (location.runtime === state.runtime) await arriveAt(location.project);
-        else await api.openAgentChat(name, { project, session: location.session, conversation: params.conversation });
+        else await goTo(location.session, () => besideWanted !== column);
       } catch (error) { toast(error.message); }
       finally { besideMoves--; }
     });

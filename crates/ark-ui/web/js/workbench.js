@@ -305,14 +305,14 @@ function browser(el, params, ark) {
   const shown = (u) => {
     s.url = u;
     if (document.activeElement !== address) address.value = u;
-    ark.setPanelTitle("browser", hostOf(u));
+    ark.setPanelTitle("browser", hostOf(u) || "Browser");
     ark.reportFocus();
   };
   // The bar goes back to the page shown.
   const restore = () => {
     address.value = s.url = s.shown;
     blank.hidden = !!s.shown;
-    ark.setPanelTitle("browser", s.shown ? hostOf(s.shown) : "Browser");
+    ark.setPanelTitle("browser", (s.shown && hostOf(s.shown)) || "Browser");
     ark.reportFocus();
   };
   // An address the view refuses (the app's own pages, files): says why.

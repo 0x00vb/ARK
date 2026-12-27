@@ -7,6 +7,8 @@ Proposals and iteration notes that no longer describe the code live in `archive/
 |---|---|
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | need the layers, the crates (graph generated from `Cargo.toml`), one turn, context |
 | [`EXTENSION.md`](EXTENSION.md) | build an app on ARK: tools, profiles, distillers, capabilities |
+| [`FLOWS.md`](FLOWS.md) | follow a chat turn, an approval, a hand-off, a schedule run or the page-runtime link through the code |
+| [`EXTENDING.md`](EXTENDING.md) | add a tool, a model provider, a protocol op, a page view or a state, with the checks |
 | [`ORCHESTRATION.md`](ORCHESTRATION.md) | work on agents, tasks, delegation, scheduling, the graph |
 | [`UI.md`](UI.md) | work on the window or browser page (`ark-ui`, `web/`) |
 | [`CLI.md`](CLI.md) | work on the terminal shell (`ark-cli`) |

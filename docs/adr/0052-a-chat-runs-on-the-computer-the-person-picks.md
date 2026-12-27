@@ -587,3 +587,18 @@ outside the login session: no window server, so the Computer there could neither
 Known limit: the program copied to a Mac is signed ad hoc, so macOS asks for those permissions
 again after each update. A release-signed server build would keep them (card
 `computer-ssh-signed-build`).
+
+## Amendment (2026-12-27): a copy to show here
+
+The owner's goal: a linked computer feels like this one. A held chat used to be empty while its
+computer was off, and waited on it while it was slow.
+
+| Part | Now |
+|---|---|
+| What is kept | Per held chat, in this computer's store: the computer's summary and its last 30 turns, at most 512 KiB (older turns go first) |
+| When | On open, on reading its turns, after a turn ends and when its event stream comes back |
+| When it shows | The computer is away, or does not answer within 250 ms. A later answer that differs makes the window read the chat again |
+| What it is for | Display only. Send, steer, approve and every other operation still go to the computer and fail when it does not answer. Questions are never kept |
+| Removed | With the held chat, so with the computer |
+
+This replaces "nothing is copied into the local store" for these turns only.

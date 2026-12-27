@@ -4801,3 +4801,57 @@ async fn a_stalled_computer_does_not_hold_up_a_listing() {
         assert!(began.elapsed() < Duration::from_millis(300), "{call}");
     }
 }
+
+/// A held chat paints from this computer: with its computer off, or slow, its last turns are
+/// there. Nothing can be sent from the copy.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_chat_shows_its_copy_while_the_computer_is_off() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let (through, wire) = Wire::to(port).await;
+    let a = linked(dir_a.path(), through, &token, Arc::new(AtomicUsize::new(0))).await;
+    let seen = record(&a);
+    let s = a
+        .call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap()["session"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    a.call("send", json!({ "text": "hi" })).await.unwrap();
+    until("the turn", async || finished(&seen, &s).is_some()).await;
+    let there = a.call("transcript", json!({})).await.unwrap();
+    assert_eq!(there.as_array().map(Vec::len), Some(1), "{there}");
+    a.call("new_session", json!({})).await.unwrap();
+
+    // Stalled: the computer takes calls and does not answer them.
+    wire.freeze();
+    let began = std::time::Instant::now();
+    a.call("open_session", json!({ "id": s })).await.unwrap();
+    let shown = a.call("transcript", json!({})).await.unwrap();
+    let stalled = began.elapsed();
+    assert_eq!(shown, there);
+    assert!(stalled < Duration::from_millis(900), "{stalled:?}");
+
+    // Off, and this computer restarted: the copy is on disk.
+    wire.cut(true);
+    drop(a);
+    let (a, _) = ArkUi::new(app(dir_a.path(), "A", Arc::new(AtomicUsize::new(0))))
+        .link("vps", &format!("http://127.0.0.1:{through}"), &token)
+        .open()
+        .await
+        .unwrap();
+    until("B to count as away", async || {
+        a.links().state("vps") == Some(ark_interact::links::State::Down)
+    })
+    .await;
+    let began = std::time::Instant::now();
+    a.call("open_session", json!({ "id": s })).await.unwrap();
+    let shown = a.call("transcript", json!({})).await.unwrap();
+    let off = began.elapsed();
+    assert_eq!(shown, there);
+    assert!(off < Duration::from_millis(300), "{off:?}");
+    println!("held chat: stalled computer {stalled:?}, computer off after restart {off:?}");
+    let refused = said(a.call("send", json!({ "text": "again" })).await);
+    assert_eq!(refused, "vps is not answering");
+}

@@ -153,9 +153,64 @@ pub fn keep(engine: &Engine, chat: &HeldChat) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Forget a held chat's record (the chat stays on its computer).
+/// Forget a held chat's record (the chat stays on its computer), and the copy of it here.
 pub fn forget(engine: &Engine, session: &str) -> anyhow::Result<bool> {
+    engine.store.delete_record(COPY, session)?;
     Ok(engine.store.delete_record(HELD, session)?)
+}
+
+const COPY: &str = "held_copy";
+/// The turns of a held chat kept here, the newest ones.
+pub const COPY_TURNS: usize = 30;
+/// The most bytes of a copy: older turns go first.
+const COPY_BYTES: usize = 512 * 1024;
+
+/// What this computer last saw of a held chat, to show while its computer is slow or away
+/// (ADR 0052). Display only: nothing is sent, approved or run from it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct HeldCopy {
+    /// The computer's summary of the chat.
+    #[serde(default)]
+    pub summary: serde_json::Value,
+    /// Its last turns, as its computer sent them.
+    #[serde(default)]
+    pub turns: Vec<serde_json::Value>,
+}
+
+pub fn copy(engine: &Engine, session: &str) -> Option<HeldCopy> {
+    let v = engine.store.get_record(COPY, session).ok().flatten()?;
+    serde_json::from_value(v).ok()
+}
+
+/// Keep what was just read of a held chat: its summary, its last turns, or both. Nothing for
+/// a chat that is no longer held.
+pub fn keep_copy(
+    engine: &Engine,
+    session: &str,
+    summary: Option<&serde_json::Value>,
+    turns: Option<&[serde_json::Value]>,
+) -> anyhow::Result<()> {
+    let Some(chat) = get(engine, session) else {
+        return Ok(());
+    };
+    let before = copy(engine, session);
+    let mut next = before.clone().unwrap_or_default();
+    if let Some(summary) = summary {
+        next.summary = summary.clone();
+    }
+    if let Some(turns) = turns {
+        next.turns = turns[turns.len().saturating_sub(COPY_TURNS)..].to_vec();
+    }
+    let mut size = serde_json::to_string(&next)?.len();
+    while size > COPY_BYTES && !next.turns.is_empty() {
+        size -= serde_json::to_string(&next.turns.remove(0))?.len();
+    }
+    if size <= COPY_BYTES && before.as_ref() != Some(&next) {
+        engine
+            .store
+            .put_record(COPY, session, &chat.place, &serde_json::to_value(&next)?)?;
+    }
+    Ok(())
 }
 
 const KEYS_SENT: &str = "keys_sent";
@@ -380,6 +435,39 @@ mod tests {
         assert_eq!(get(&e, "a").unwrap().place, "vps");
         assert!(forget(&e, "a").unwrap());
         assert!(get(&e, "a").is_none());
+    }
+
+    #[test]
+    fn a_held_chats_copy_is_bounded_and_goes_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        let turn =
+            |i: usize, len: usize| serde_json::json!({ "index": i, "answer": "x".repeat(len) });
+        keep_copy(&e, "gone", None, Some(&[turn(0, 1)])).unwrap();
+        assert!(copy(&e, "gone").is_none(), "no chat held, no copy");
+        keep(
+            &e,
+            &HeldChat {
+                session: "a".into(),
+                place: "vps".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let turns: Vec<_> = (0..40).map(|i| turn(i, 1)).collect();
+        keep_copy(&e, "a", None, Some(&turns)).unwrap();
+        keep_copy(&e, "a", Some(&serde_json::json!({ "model": "m" })), None).unwrap();
+        let kept = copy(&e, "a").unwrap();
+        assert_eq!(kept.turns.len(), COPY_TURNS);
+        assert_eq!(kept.turns[0]["index"], 10);
+        assert_eq!(kept.summary["model"], "m");
+        let large: Vec<_> = (0..30).map(|i| turn(i, 100_000)).collect();
+        keep_copy(&e, "a", None, Some(&large)).unwrap();
+        let kept = copy(&e, "a").unwrap();
+        assert!(serde_json::to_string(&kept).unwrap().len() <= COPY_BYTES);
+        assert_eq!(kept.turns.last().unwrap()["index"], 29);
+        assert!(forget(&e, "a").unwrap());
+        assert!(copy(&e, "a").is_none());
     }
 
     #[test]

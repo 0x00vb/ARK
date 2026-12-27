@@ -457,6 +457,7 @@ async fn serve_with(
                 dialed_tx,
                 host.dial_state.clone(),
                 host.clone(),
+                host.links().waking(),
             ))
         }),
         _ => None,

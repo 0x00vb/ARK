@@ -602,3 +602,16 @@ computer was off, and waited on it while it was slow.
 | Removed | With the held chat, so with the computer |
 
 This replaces "nothing is copied into the local store" for these turns only.
+
+## Amendment (2026-12-27): Wake
+
+Waits and silences were timed for a computer that is away for a while. After a sleep or a
+change of network they kept a link down, or let a dead one look alive, for up to a minute.
+
+| Part | Now |
+|---|---|
+| What wakes | The window gets focus, becomes visible or the browser says `online` (`links_wake`), and a wall clock that ran ahead of the awake one (a sleep), looked at every 5 s while a link's stream is followed. Wakes within 3 s are one |
+| Links | Waits between tries start over; each event stream is opened again, the first read with 3 s |
+| Held chat events | A stream that does not ping within 16 s of its last word is opened again |
+| A dialed computer | It pings at once and dials again without an answer within 5 s |
+| SSH tunnels | A waiting one retries; one that is up and does not answer within 5 s is replaced |

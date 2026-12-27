@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 
 use crate::ssh::{last_line, private_dir, short_hash, Ssh, SOCKET_MAX};
 use crate::target::{command_line, Target};
@@ -38,6 +38,7 @@ pub struct Tunnel {
     socket: PathBuf,
     state: watch::Receiver<TunnelState>,
     task: tokio::task::JoinHandle<()>,
+    wake: Arc<Notify>,
 }
 
 /// First wait after `ssh` ends; it doubles up to [`MAX_WAIT`] and goes back after an `Up`.
@@ -78,7 +79,9 @@ impl Tunnel {
             }
         }
         let (tx, state) = watch::channel(TunnelState::Connecting);
+        let wake = Arc::new(Notify::new());
         let job = Job {
+            wake: wake.clone(),
             ssh: ssh.clone(),
             target: target.clone(),
             local: socket.clone(),
@@ -89,7 +92,14 @@ impl Tunnel {
             socket,
             state,
             task,
+            wake,
         })
+    }
+
+    /// The network may have changed: retry now when waiting, and replace an `ssh` whose
+    /// forward no longer answers.
+    pub fn wake(&self) {
+        self.wake.notify_waiters();
     }
 
     /// The local socket: connect here to reach the computer's.
@@ -138,6 +148,7 @@ struct Job {
     target: Target,
     local: PathBuf,
     remote: String,
+    wake: Arc<Notify>,
 }
 
 /// How one `ssh` run ended.
@@ -161,8 +172,10 @@ impl Job {
                     tx.send_replace(TunnelState::Down(why));
                 }
             }
-            tokio::time::sleep(wait).await;
-            wait = (wait * 2).min(MAX_WAIT);
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => wait = (wait * 2).min(MAX_WAIT),
+                _ = self.wake.notified() => wait = FIRST_WAIT,
+            }
         }
     }
 
@@ -286,7 +299,17 @@ impl Job {
             return Ended::Before(why);
         }
         tx.send_replace(TunnelState::Up);
-        let _ = child.wait().await;
+        loop {
+            tokio::select! {
+                _ = child.wait() => break,
+                _ = self.wake.notified() => {
+                    // Dropping the tree ends this `ssh`.
+                    if !answers(&self.local).await {
+                        return Ended::AfterUp(format!("{} did not answer", self.name()));
+                    }
+                }
+            }
+        }
         tree.disarm();
         tokio::time::sleep(Duration::from_millis(100)).await;
         Ended::AfterUp(self.reason(&seen(&lines)))
@@ -303,6 +326,22 @@ async fn probe(local: &Path) -> Option<tokio::net::UnixStream> {
 #[cfg(not(unix))]
 async fn probe(_local: &Path) -> Option<tokio::io::Empty> {
     None
+}
+
+/// Whether something answers a request through the tunnel soon.
+async fn answers(local: &Path) -> bool {
+    use tokio::io::AsyncWriteExt;
+    let asked = async {
+        let mut s = probe(local).await?;
+        s.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await
+            .ok()?;
+        s.read_exact(&mut [0u8; 1]).await.ok()
+    };
+    matches!(
+        tokio::time::timeout(Duration::from_secs(5), asked).await,
+        Ok(Some(_))
+    )
 }
 
 /// True when the connection is closed from the far side within a second.
@@ -334,6 +373,41 @@ mod tests {
         assert!(Tunnel::open(&ssh, &t, &deep, "/h/s").is_err());
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_wake_retries_a_tunnel_that_waits() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (program, runs) = (dir.path().join("ssh"), dir.path().join("runs"));
+        std::fs::write(
+            &program,
+            format!("#!/bin/sh\necho run >> '{}'\nexit 255\n", runs.display()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let count = || std::fs::read_to_string(&runs).map_or(0, |s| s.lines().count());
+        let sockets = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        let tunnel = Tunnel::open(
+            &Ssh::new(program, None),
+            &Target::parse("vps").unwrap(),
+            &sockets.path().join("t"),
+            "/h/s",
+        )
+        .unwrap();
+        // Two runs a second apart, so the next one is two seconds away.
+        for _ in 0..100 {
+            if count() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(count(), 2);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        tunnel.wake();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(count(), 3, "a wake does not wait out the backoff");
+    }
+
     #[test]
     fn reasons_use_the_window_words() {
         let job = Job {
@@ -341,6 +415,7 @@ mod tests {
             target: Target::parse("vps").unwrap(),
             local: "/x".into(),
             remote: "/y".into(),
+            wake: Default::default(),
         };
         assert_eq!(
             job.reason(&[

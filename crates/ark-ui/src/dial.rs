@@ -31,7 +31,7 @@ use std::time::Duration;
 use futures::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::{mpsc, Notify};
+use tokio::sync::{mpsc, watch, Notify};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
@@ -64,6 +64,8 @@ const WINDOW: u32 = 256 * 1024;
 const PING: Duration = Duration::from_secs(15);
 /// Silence this long ends the connection (the `Links` rule).
 const IDLE: Duration = Duration::from_secs(40);
+/// How long the answer to the ping after a wake may take.
+const PONG: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Frame {
@@ -283,6 +285,8 @@ pub(crate) struct Ends<'a> {
     /// computer's odd.
     pub(crate) first: u32,
     pub(crate) serve: Option<Serve>,
+    /// Changes when this computer woke: the other side is asked to answer soon.
+    pub(crate) woken: Option<&'a mut watch::Receiver<u64>>,
 }
 
 /// Run one connection until it ends.
@@ -362,9 +366,22 @@ where
             _ = ping.tick() => {
                 sink.send(Message::Ping(Vec::new().into())).await?;
             }
+            _ = woke(&mut ends.woken) => {
+                sink.send(Message::Ping(Vec::new().into())).await?;
+                idle.as_mut().reset(tokio::time::Instant::now() + PONG);
+            }
             _ = &mut idle => anyhow::bail!("the other side went silent"),
         }
     }
+}
+
+async fn woke(woken: &mut Option<&mut watch::Receiver<u64>>) {
+    if let Some(w) = woken {
+        if w.changed().await.is_ok() {
+            return;
+        }
+    }
+    std::future::pending().await
 }
 
 /// Connections the runtime side carries as streams.
@@ -431,6 +448,7 @@ where
                 most: MEMBER_STREAMS,
                 parity: Some(1),
             }),
+            woken: None,
         },
     )
     .await
@@ -873,6 +891,7 @@ pub(crate) async fn member(
     accept: mpsc::Sender<tokio::io::DuplexStream>,
     state: Arc<Mutex<DialState>>,
     team: Arc<dyn Team>,
+    mut woken: watch::Receiver<u64>,
 ) {
     let set = |s: DialState| *state.lock().unwrap() = s;
     let mut backoff = Duration::from_secs(1);
@@ -958,6 +977,7 @@ pub(crate) async fn member(
                         most: usize::MAX,
                         parity: None,
                     }),
+                    woken: Some(&mut woken),
                 };
                 tokio::select! {
                     ended = run(ws, ends) => {
@@ -981,8 +1001,10 @@ pub(crate) async fn member(
             }
             Err(Refused::Other(e)) => tracing::info!("dial to {m}: {e:#}"),
         }
-        tokio::time::sleep(backoff).await;
-        backoff = longer(backoff);
+        tokio::select! {
+            _ = tokio::time::sleep(backoff) => backoff = longer(backoff),
+            Ok(()) = woken.changed() => backoff = Duration::from_secs(1),
+        }
     }
 }
 
@@ -1113,12 +1135,14 @@ mod tests {
             carry: Some(chan),
             first: 2,
             serve: None,
+            woken: None,
         }
     }
 
     /// The computer side of version 1: it only serves what the runtime opens.
     fn computer_serving(to: mpsc::Sender<tokio::io::DuplexStream>) -> Ends<'static> {
         Ends {
+            woken: None,
             carry: None,
             first: 1,
             serve: Some(Serve {

@@ -433,6 +433,15 @@ impl Computers {
 
     /// Open the tunnels of the computers added before, and link them (at start).
     pub(crate) fn start(self: &Arc<Self>) {
+        let (me, mut woken) = (Arc::downgrade(self), self.links.waking());
+        tokio::spawn(async move {
+            while woken.changed().await.is_ok() {
+                let Some(me) = me.upgrade() else { return };
+                for tunnel in me.tunnels.lock().unwrap().values() {
+                    tunnel.wake();
+                }
+            }
+        });
         for r in self.records() {
             if let Err(e) = self.connect(&r) {
                 tracing::warn!("computer {}: {e:#}", r.name);

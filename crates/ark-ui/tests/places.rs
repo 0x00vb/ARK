@@ -4855,3 +4855,49 @@ async fn a_held_chat_shows_its_copy_while_the_computer_is_off() {
     let refused = said(a.call("send", json!({ "text": "again" })).await);
     assert_eq!(refused, "vps is not answering");
 }
+
+/// Back at the window, or on another network: a computer that is up again is linked at once,
+/// and one that stopped answering is noticed within seconds, not after the long silences.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wake_ends_the_waits_and_notices_a_dead_link() {
+    use ark_interact::links::State;
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let (through, wire) = Wire::to(port).await;
+    let a = linked(dir_a.path(), through, &token, Arc::new(AtomicUsize::new(0))).await;
+
+    // Off long enough for the wait between tries to grow (1, 2, 4 s: the next is 8 s away).
+    wire.cut(true);
+    until("B to count as away", async || {
+        a.links().state("vps") == Some(State::Down)
+    })
+    .await;
+    wire.tries.store(0, Ordering::SeqCst);
+    until("three more tries", async || {
+        wire.tries.load(Ordering::SeqCst) >= 3
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    wire.cut(false);
+    let began = std::time::Instant::now();
+    a.call("links_wake", json!({})).await.unwrap();
+    until("B to be back", async || {
+        a.links().state("vps") == Some(State::Ok)
+    })
+    .await;
+    let back = began.elapsed();
+    assert!(back < Duration::from_secs(1), "{back:?}");
+
+    // Stops answering without closing anything: noticed soon after the next wake.
+    tokio::time::sleep(Duration::from_millis(3100)).await;
+    wire.freeze();
+    let began = std::time::Instant::now();
+    a.call("links_wake", json!({})).await.unwrap();
+    until("the dead link to be noticed", async || {
+        a.links().state("vps") != Some(State::Ok)
+    })
+    .await;
+    let noticed = began.elapsed();
+    assert!(noticed < Duration::from_secs(5), "{noticed:?}");
+    println!("wake: linked again in {back:?}, dead link noticed in {noticed:?}");
+}

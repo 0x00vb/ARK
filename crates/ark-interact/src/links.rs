@@ -15,11 +15,11 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::attention::Item;
 use crate::remote::{Client, Download};
@@ -95,12 +95,56 @@ struct Followed {
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
+/// Says that waits between tries are over: the person is back at the window, the network
+/// changed, or this computer slept (ADR 0052, Wake).
+#[derive(Default)]
+struct Waker {
+    woken: watch::Sender<u64>,
+    last: Mutex<Option<Instant>>,
+}
+
+/// Wakes closer together than this are one.
+const WAKE_APART: Duration = Duration::from_secs(3);
+
+impl Waker {
+    fn wake(&self) -> bool {
+        let mut last = self.last.lock().unwrap();
+        if last.is_some_and(|at| at.elapsed() < WAKE_APART) {
+            return false;
+        }
+        *last = Some(Instant::now());
+        self.woken.send_modify(|n| *n += 1);
+        true
+    }
+}
+
+/// The wall clock beside the monotonic one, which stands still while the computer sleeps.
+struct Clock(SystemTime, Instant);
+
+impl Clock {
+    fn now() -> Clock {
+        Clock(SystemTime::now(), Instant::now())
+    }
+
+    /// Whether the computer slept since the last look.
+    fn slept(&mut self) -> bool {
+        let before = std::mem::replace(self, Clock::now());
+        let wall = self.0.duration_since(before.0).unwrap_or_default();
+        jumped(wall, self.1.duration_since(before.1))
+    }
+}
+
+fn jumped(wall: Duration, awake: Duration) -> bool {
+    wall > awake + Duration::from_secs(20)
+}
+
 /// The links of one app, shared by its conversations.
 pub struct Links {
     followed: Mutex<HashMap<String, Arc<Followed>>>,
     changed: broadcast::Sender<()>,
     /// A linked runtime's chats changed: `(link name, {kind: "sessions", session})`.
     news: broadcast::Sender<(String, Value)>,
+    waker: Arc<Waker>,
 }
 
 impl Default for Links {
@@ -109,6 +153,7 @@ impl Default for Links {
             followed: Mutex::new(HashMap::new()),
             changed: broadcast::channel(16).0,
             news: broadcast::channel(256).0,
+            waker: Default::default(),
         }
     }
 }
@@ -163,6 +208,10 @@ pub fn client_read_allowed(path: &str) -> bool {
 
 /// How long a link's stream may be silent (it pings every 15 s) before it counts as gone.
 const IDLE: Duration = Duration::from_secs(40);
+/// How often a silent stream's loop looks at the clock.
+const TICK: Duration = Duration::from_secs(5);
+/// How long the first read after a wake may take.
+const WOKEN_CALL: Duration = Duration::from_secs(3);
 /// How long one call to a link may take.
 const CALL: Duration = Duration::from_secs(8);
 /// How long a result file may take to come from a link.
@@ -207,7 +256,12 @@ impl Links {
                 items: Mutex::new(Vec::new()),
                 task: Mutex::new(None),
             });
-            let task = tokio::spawn(follow(f.clone(), self.changed.clone(), self.news.clone()));
+            let task = tokio::spawn(follow(
+                f.clone(),
+                self.changed.clone(),
+                self.news.clone(),
+                self.waker.clone(),
+            ));
             *f.task.lock().unwrap() = Some(task);
             followed.insert(l.name.clone(), f);
         }
@@ -245,6 +299,17 @@ impl Links {
     /// link's name and `{kind: "sessions", session}` with the chat's id there.
     pub fn subscribe_news(&self) -> broadcast::Receiver<(String, Value)> {
         self.news.subscribe()
+    }
+
+    /// Try every link again now and see that the streams still answer. `false` when that was
+    /// just asked. Nothing runs between wakes.
+    pub fn wake(&self) -> bool {
+        self.waker.wake()
+    }
+
+    /// Changes on each wake, for whoever else waits on a computer.
+    pub fn waking(&self) -> watch::Receiver<u64> {
+        self.waker.woken.subscribe()
     }
 
     /// Something changed on a link (its list, its state).
@@ -532,6 +597,7 @@ async fn follow(
     f: Arc<Followed>,
     changed: broadcast::Sender<()>,
     news: broadcast::Sender<(String, Value)>,
+    waker: Arc<Waker>,
 ) {
     let set = |state: State| {
         let before = std::mem::replace(&mut *f.state.lock().unwrap(), state);
@@ -541,8 +607,10 @@ async fn follow(
     };
     // Tell clients only when the list differs: two runtimes that link each other would
     // otherwise read each other for ever.
-    let read = || async {
-        let v = tokio::time::timeout(CALL, f.client.call("attention", json!({})))
+    let (f_ref, changed_ref) = (&f, &changed);
+    let read = |limit| async move {
+        let (f, changed) = (f_ref, changed_ref);
+        let v = tokio::time::timeout(limit, f.client.call("attention", json!({})))
             .await
             .map_err(|_| anyhow::anyhow!("timed out"))??;
         // One by one: an item a newer runtime words differently is left out, not the list.
@@ -569,15 +637,18 @@ async fn follow(
         anyhow::Ok(())
     };
     let mut backoff = Duration::from_secs(1);
-    let wait = |backoff: &mut Duration| {
-        let now = *backoff;
-        *backoff = (*backoff * 2).min(Duration::from_secs(15));
-        tokio::time::sleep(now)
-    };
+    let mut woken = waker.woken.subscribe();
+    // Whether a wake started this try.
+    let mut now = false;
     loop {
-        if let Err(e) = read().await {
+        let limit = if std::mem::take(&mut now) {
+            WOKEN_CALL
+        } else {
+            CALL
+        };
+        if let Err(e) = read(limit).await {
             set(trouble(&e));
-            wait(&mut backoff).await;
+            now = nap(&mut backoff, &mut woken).await;
             continue;
         }
         if f.runtime.lock().unwrap().is_none() {
@@ -599,39 +670,96 @@ async fn follow(
             Ok(rx) => rx,
             Err(e) => {
                 set(trouble(&e));
-                wait(&mut backoff).await;
+                now = nap(&mut backoff, &mut woken).await;
                 continue;
             }
         };
         let mut heard = false;
+        let mut due = tokio::time::Instant::now() + IDLE;
+        let mut clock = Clock::now();
         let ended = loop {
-            match tokio::time::timeout(IDLE, rx.recv()).await {
+            let next = tokio::select! {
+                next = rx.recv() => next,
+                _ = tokio::time::sleep_until(due) => break None,
+                _ = tokio::time::sleep(TICK) => {
+                    if clock.slept() {
+                        waker.wake();
+                    }
+                    continue;
+                }
+                // A stream from before the wake may be dead without saying so: a new one.
+                Ok(()) = woken.changed() => {
+                    now = true;
+                    break None;
+                }
+            };
+            due = tokio::time::Instant::now() + IDLE;
+            match next {
                 // What a linked runtime emits because of its own links is not news here.
-                Ok(Some(ev)) if ev["kind"] == "attention" && ev["linked"] != true => {
+                Some(ev) if ev["kind"] == "attention" && ev["linked"] != true => {
                     heard = true;
-                    if let Err(e) = read().await {
+                    if let Err(e) = read(CALL).await {
                         break Some(e);
                     }
                 }
-                Ok(Some(ev)) if ev["kind"] == "sessions" && ev["linked"] != true => {
+                Some(ev) if ev["kind"] == "sessions" && ev["linked"] != true => {
                     heard = true;
                     let _ = news.send((
                         f.link.name.clone(),
                         json!({ "kind": "sessions", "session": ev["session"] }),
                     ));
                 }
-                Ok(Some(_)) => heard = true,
-                // The stream ended, or went silent: start over.
-                Ok(None) | Err(_) => break None,
+                Some(_) => heard = true,
+                // The stream ended: start over.
+                None => break None,
             }
         };
+        if now {
+            backoff = Duration::from_secs(1);
+            continue;
+        }
         set(ended.as_ref().map(trouble).unwrap_or(State::Down));
         // A stream that ended before a word is no better than no stream: back off.
         if heard {
             backoff = Duration::from_secs(1);
         } else {
-            wait(&mut backoff).await;
+            now = nap(&mut backoff, &mut woken).await;
         }
+    }
+}
+
+/// Wait before the next try, longer each time. A wake ends the wait and starts over: `true`.
+async fn nap(backoff: &mut Duration, woken: &mut watch::Receiver<u64>) -> bool {
+    let wait = *backoff;
+    *backoff = (*backoff * 2).min(Duration::from_secs(15));
+    tokio::select! {
+        _ = tokio::time::sleep(wait) => false,
+        Ok(()) = woken.changed() => {
+            *backoff = Duration::from_secs(1);
+            true
+        }
+    }
+}
+
+#[cfg(test)]
+mod wake {
+    use super::{jumped, Waker};
+    use std::time::Duration;
+
+    #[test]
+    fn a_clock_that_ran_ahead_of_the_awake_one_is_a_sleep() {
+        let s = Duration::from_secs;
+        assert!(!jumped(s(5), s(5)));
+        assert!(!jumped(s(20), s(5)));
+        assert!(jumped(s(600), s(5)));
+    }
+
+    #[test]
+    fn wakes_close_together_are_one() {
+        let waker = Waker::default();
+        assert!(waker.wake());
+        assert!(!waker.wake());
+        assert_eq!(*waker.woken.borrow(), 1);
     }
 }
 

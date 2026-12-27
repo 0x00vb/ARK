@@ -51,6 +51,8 @@ pub(super) struct MadeChat {
 
 /// How long a place's events may be silent (it pings every 15 s) before the stream counts as gone.
 const IDLE: Duration = Duration::from_secs(40);
+/// A stream that lives pings within this.
+const PING_DUE: Duration = Duration::from_secs(16);
 
 /// How long a held chat with a copy here waits for its computer before showing the copy.
 const COPY_GRACE: Duration = Duration::from_millis(250);
@@ -1524,6 +1526,7 @@ async fn relay(host: Weak<Host>, place: String, ready: tokio::sync::watch::Sende
         let links = h.links();
         // Woken when the link changes (set, up again), not only by the clock.
         let mut changed = links.subscribe();
+        let mut woken = links.waking();
         let up = links.state(&place) == Some(State::Ok);
         drop(h);
         let rx = if up {
@@ -1538,15 +1541,33 @@ async fn relay(host: Weak<Host>, place: String, ready: tokio::sync::watch::Sende
             if let Some(h) = host.upgrade() {
                 h.held_resync(&place).await;
             }
-            while let Ok(Some(ev)) = tokio::time::timeout(IDLE, rx.recv()).await {
-                let Some(h) = host.upgrade() else { return };
-                h.held_event(&place, ev);
+            let mut due = tokio::time::Instant::now() + IDLE;
+            loop {
+                tokio::select! {
+                    ev = rx.recv() => {
+                        let Some(ev) = ev else { break };
+                        due = tokio::time::Instant::now() + IDLE;
+                        let Some(h) = host.upgrade() else { return };
+                        h.held_event(&place, ev);
+                    }
+                    _ = tokio::time::sleep_until(due) => break,
+                    // After a wake, a stream that lives says its next ping in time.
+                    Ok(()) = woken.changed() => due = due.min(due - IDLE + PING_DUE),
+                    r = changed.recv() => {
+                        let Some(h) = host.upgrade() else { return };
+                        let closed = matches!(r, Err(tokio::sync::broadcast::error::RecvError::Closed));
+                        if closed || h.links().state(&place) != Some(State::Ok) {
+                            break;
+                        }
+                    }
+                }
             }
             let _ = ready.send(false);
         }
         tokio::select! {
             _ = tokio::time::sleep(backoff) => {}
             _ = changed.recv() => {}
+            Ok(()) = woken.changed() => backoff = Duration::from_millis(500),
         }
         backoff = (backoff * 2).min(Duration::from_secs(30));
     }

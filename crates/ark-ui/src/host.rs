@@ -5573,6 +5573,8 @@ impl Host {
             }
             // Settings › Computers (ADR 0052): the person's computers, adding one over SSH, and
             // taking one away.
+            // The person is back at a window, or its network changed (ADR 0052, Wake).
+            "links_wake" => Ok(json!({ "woken": self.links.wake() })),
             "computers" => {
                 let c = self.computers.get();
                 Ok(json!({

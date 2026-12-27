@@ -608,6 +608,8 @@ impl Listener {
     }
 }
 
+pub(crate) mod operator;
+
 /// The socket file of a server on a Unix socket, removed when the server stops.
 #[cfg(unix)]
 struct SocketFile(std::path::PathBuf);

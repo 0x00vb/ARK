@@ -445,6 +445,29 @@ async fn the_persons_turn_and_what_it_hands_on_follow_the_chat_a_group_turn_asks
     }
 }
 
+/// ADR 0163: a program outside ARK gets no Auto, in an Auto chat and in what its work starts.
+#[tokio::test]
+async fn work_a_program_outside_asked_for_asks_and_so_does_what_it_starts() {
+    let w = world(false);
+    w.agent("ceo", |s| s.delegates_to(["helper"])).await;
+    w.agent("helper", |s| s).await;
+    for marker in ["zzreplay", "zzdelegate", "zzkick"] {
+        w.reset();
+        let chat = w.chat("ceo", ExecutionMode::Auto);
+        let before = w.o.tasks().len();
+        let mut t = said(marker).thread(&chat);
+        t.outside = "claude-code".into();
+        w.o.run("ceo", t).await.unwrap();
+        let expected = before + if marker == "zzreplay" { 1 } else { 2 };
+        until("all ran", || {
+            w.o.tasks().len() >= expected && w.o.tasks().iter().all(|t| t.state.is_final())
+        })
+        .await;
+        assert_eq!(w.ran(), Vec::<String>::new(), "{marker}");
+        assert_eq!(w.asked(), strs(&REPLAY), "{marker}");
+    }
+}
+
 #[tokio::test]
 async fn a_scheduled_run_asks_in_an_auto_chat() {
     let w = world(false);

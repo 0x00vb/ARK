@@ -290,6 +290,7 @@ impl Catalog {
         command
             .args(args)
             .env_clear()
+            .env(ark_os::process::CHILD_MARKER, "1")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         for name in BASE_ENV {

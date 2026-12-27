@@ -207,3 +207,4 @@ Local integration decisions:
 - [0160-one-plan-over-tasks-schedules-and-calendars](0160-one-plan-over-tasks-schedules-and-calendars.md)
 - [0161-projects-of-other-computers](0161-projects-of-other-computers.md)
 - [0162-chats-side-by-side](0162-chats-side-by-side.md)
+- [0163-another-agent-runs-a-team](0163-another-agent-runs-a-team.md)

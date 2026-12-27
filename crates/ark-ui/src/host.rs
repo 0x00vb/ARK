@@ -82,6 +82,7 @@ mod lend;
 pub(crate) mod placed;
 mod reach;
 mod send;
+mod team;
 mod write_order;
 
 const DICTATION_CHUNK: usize = 256 * 1024;
@@ -887,6 +888,8 @@ pub struct Host {
     read_places: Mutex<std::collections::HashSet<String>>,
     /// One listing at a time decides which computers to read; none waits for them under it.
     planning: tokio::sync::Mutex<()>,
+    /// One team change at a time (`team.rs`), so two calls never make the same thing twice.
+    team_lock: tokio::sync::Mutex<()>,
     /// Chats currently allowed to operate each worker setup terminal. Several windows may
     /// reconnect to the same live process.
     worker_setup_owners: Mutex<HashMap<String, std::collections::HashSet<String>>>,
@@ -1517,6 +1520,7 @@ impl Host {
             computers: Default::default(),
             job_events: Default::default(),
             pick_default: AtomicBool::new(false),
+            team_lock: Default::default(),
             dial_state: Arc::new(Mutex::new(crate::dial::DialState::None)),
             account_hubs: std::sync::atomic::AtomicUsize::new(0),
             team_place: Mutex::new(None),
@@ -6136,6 +6140,8 @@ impl Host {
                     _ => Ok(json!({})),
                 }
             }
+            // A project's team, as a connected program sets it up and follows it (ADR 0163).
+            "team" => self.team(team::WINDOW, params).await,
             // A project's boards, their items and pages, read and changed from any view: the
             // window need not show that project.
             "folder_board" => {

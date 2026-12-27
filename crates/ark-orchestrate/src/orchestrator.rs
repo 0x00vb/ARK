@@ -66,6 +66,7 @@ mod elsewhere;
 mod exchange;
 mod general;
 mod groups;
+pub use groups::GroupChange;
 mod legacy_automation;
 mod runs;
 mod webhooks;
@@ -498,9 +499,53 @@ impl Orchestrator {
             .await
     }
 
+    /// The chat of `agent` that work from the outside program `program` runs in (ADR 0163).
+    pub fn outside_thread(&self, agent: &str, program: &str) -> Result<String, OrchError> {
+        self.inner.outside_thread(agent, program)
+    }
+
+    /// Whether `agent` can change something with nobody answering: its `allow_mutate`, or a
+    /// grant to use the computer unattended. A program outside ARK never changes such an
+    /// agent.
+    pub fn acts_unasked(&self, agent: &str) -> Result<bool, OrchError> {
+        Ok(self.inner.acts_alone(agent) || self.computer_unattended(agent)?.is_some())
+    }
+
     pub fn agent(&self, name: &str) -> Option<AgentRecord> {
         let st = self.inner.state.lock().unwrap();
         st.agents.get(name).map(|a| a.record.clone())
+    }
+
+    /// Make or update the group `name` of this folder with agents that exist, and its shared
+    /// rules (`None`: keep them). For a caller acting for the person; an agent's `groups.set`
+    /// goes through its turn's limits.
+    pub async fn set_group(
+        &self,
+        name: &str,
+        members: &[String],
+        rules: Option<Vec<String>>,
+    ) -> Result<GroupChange, OrchError> {
+        self.inner.set_group_of(name, members, rules).await
+    }
+
+    /// The agents of this folder in the group `name`; empty when there is no such group.
+    pub fn group_members(&self, name: &str) -> Result<Vec<String>, OrchError> {
+        self.inner.group_members(name)
+    }
+
+    /// Take `agents` out of the group `name` of this folder: off its record and, with
+    /// [`leave_group`](Self::leave_group), off each agent.
+    pub fn leave_group_named(&self, name: &str, agents: &[String]) -> Result<(), OrchError> {
+        let Some(mut group) = self.inner.group_named(name)? else {
+            return Ok(());
+        };
+        self.leave_group(&group.id, agents)?;
+        let here = self.project().id.as_str().to_string();
+        group
+            .members
+            .retain(|m| m.project != here || !agents.contains(&m.agent));
+        group.updated_ms = now_ms();
+        self.inner.put_group(&group)
     }
 
     /// Write a group record, the one the window's group calls and `groups.set` share.
@@ -1776,7 +1821,8 @@ impl Final {
     }
 }
 
-pub(crate) fn valid_name(n: &str) -> bool {
+/// Whether `n` can name an agent: letters, digits, `-`, `_`, `.`, at most 64.
+pub fn valid_name(n: &str) -> bool {
     !n.is_empty()
         && n.len() <= 64
         && n.chars()
@@ -3236,6 +3282,7 @@ impl Inner {
         if spec.objective.trim().is_empty() {
             return Err(OrchError::NotAllowed("a task needs an objective".into()));
         }
+        let spec = self.mark_outside(&agent, spec, &origin)?;
         let dest = self
             .scope_of(owner)
             .ok_or_else(|| OrchError::UnknownAgent(owner.into()))?;
@@ -4457,7 +4504,12 @@ impl Inner {
         let mut recall = false;
         // A person's chat with the agent shares its memory and can look back at its other chats.
         // A task another agent delegated is not that chat: it works from its brief alone.
-        if task.submission.is_none() && task.run.is_none() && task.origin == Origin::External {
+        // An outside program's work reads neither the person's memory nor their chats.
+        if task.submission.is_none()
+            && task.run.is_none()
+            && task.outside.is_empty()
+            && task.origin == Origin::External
+        {
             let input = format!("{}\n{}", task.objective, task.context);
             match ark_runtime::memory::offered(&self.engine.store, &scope, &input) {
                 Ok(true) => registry.register(Arc::new(ark_runtime::memory::MemoryTool::new(
@@ -4496,7 +4548,10 @@ impl Inner {
         };
         // Work a group member sent asks before it changes anything, whatever the owner may do
         // on its own: the person agreed to a group, not to one member acting through another.
-        let allow_mutate = spec.allow_mutate && !self.sent_through_group(&task.origin, owner);
+        // Work a program outside ARK asked for asks too (ADR 0163).
+        let allow_mutate = spec.allow_mutate
+            && task.outside.is_empty()
+            && !self.sent_through_group(&task.origin, owner);
         let changes = (allow_mutate && task.run.is_none() && self.approvals.is_none())
             .then_some(CHANGES_FREE);
         let mut profile = self.agent_profile(spec, &delegates, changes);
@@ -4647,6 +4702,7 @@ impl Inner {
                     agent: owner.to_string(),
                     task: id.to_string(),
                     gate: gate.clone(),
+                    outside: !task.outside.is_empty(),
                 })))
             })
         };
@@ -4685,7 +4741,8 @@ impl Inner {
             .skills(catalog)
             .done_before(done);
 
-        if task.schedule.is_some() || task.run.is_some() {
+        // The grant for unattended runs is the person's, not an outside program's (ADR 0163).
+        if (task.schedule.is_some() || task.run.is_some()) && task.outside.is_empty() {
             match computer_unattended::load(&self.engine.store, self.project.id.as_str(), owner) {
                 Ok(Some(grant)) => {
                     if let Err(why) = self.computer_preflight(&spec.tools, &grant) {
@@ -5737,6 +5794,90 @@ impl Inner {
             .is_some_and(|a| a.record.spec.allow_mutate)
     }
 
+    /// Whether an outside program asked for `task`'s work.
+    pub(crate) fn outside(&self, task: &str) -> bool {
+        let st = self.state.lock().unwrap();
+        st.tasks
+            .get(task)
+            .is_some_and(|t| !t.record.outside.is_empty())
+    }
+
+    /// `spec` as work from outside ARK when it, or the task that delegates it, is: marked,
+    /// named in its objective when a program asked for it directly, and never run in a chat
+    /// the person has with the agent (ADR 0163).
+    fn mark_outside(
+        &self,
+        agent: &AgentRecord,
+        mut spec: TaskSpec,
+        origin: &Origin,
+    ) -> Result<TaskSpec, OrchError> {
+        if let Origin::Agent { task, .. } = origin {
+            if let Some(t) = self.state.lock().unwrap().tasks.get(task) {
+                if !t.record.outside.is_empty() {
+                    spec.outside = t.record.outside.clone();
+                }
+            }
+        }
+        if spec.outside.is_empty() {
+            return Ok(spec);
+        }
+        // It keeps one conversation, the person's, so it takes no work from outside.
+        if agent.on_program() {
+            return Err(OrchError::NotAllowed(format!(
+                "`{}` runs on an agent program and takes no work from outside ARK",
+                agent.name
+            )));
+        }
+        if matches!(origin, Origin::External) {
+            let mark = format!("From {}: ", spec.outside);
+            if !spec.objective.starts_with(&mark) {
+                spec.objective = format!("{mark}{}", spec.objective);
+            }
+        }
+        if spec.thread.is_none() || spec.thread == agent.session {
+            spec.thread = Some(self.outside_thread(&agent.name, &spec.outside)?);
+        }
+        Ok(spec)
+    }
+
+    /// The chat of `agent` kept for `program`: the one its earlier work or schedule used,
+    /// else a new one.
+    pub(crate) fn outside_thread(&self, agent: &str, program: &str) -> Result<String, OrchError> {
+        let (known, scope) = {
+            let st = self.state.lock().unwrap();
+            let a = st
+                .agents
+                .get(agent)
+                .ok_or_else(|| OrchError::UnknownAgent(agent.into()))?;
+            let session = a.record.session.clone();
+            let own =
+                |thread: &Option<String>| thread.clone().filter(|t| Some(t) != session.as_ref());
+            let known = st
+                .tasks
+                .values()
+                .filter(|t| t.record.owner == agent && t.record.outside == program)
+                .filter_map(|t| own(&t.record.thread).map(|x| (t.record.created_ms, x)))
+                .max()
+                .map(|(_, thread)| thread)
+                .or_else(|| {
+                    st.schedules
+                        .values()
+                        .filter(|s| s.agent == agent && s.task.outside == program)
+                        .find_map(|s| own(&s.task.report_to))
+                });
+            (known, a.record.scope.clone())
+        };
+        match known {
+            Some(thread) => Ok(thread),
+            None => {
+                // Set to ask: what the person types here later reads the program's words.
+                let mut session = Session::start(&self.engine, &ProjectId(scope))?;
+                session.set_execution_mode(&self.engine, 0, ark_core::ExecutionMode::Manual)?;
+                Ok(session.id().to_string())
+            }
+        }
+    }
+
     /// Set what made an agent (`creation_request`), and keep the record.
     pub(crate) fn set_creation_request(&self, name: &str, request: &str) {
         let record = {
@@ -6515,6 +6656,8 @@ struct OnBehalf {
     agent: String,
     task: String,
     gate: Arc<ApprovalGate>,
+    /// An outside program asked for the work: no earlier "always" answers for the person.
+    outside: bool,
 }
 
 #[async_trait::async_trait]
@@ -6523,6 +6666,7 @@ impl Approver for OnBehalf {
         let mut r = request.clone();
         r.agent = Some(self.agent.clone());
         r.task = Some(self.task.clone());
+        r.ask_each_time |= self.outside;
         // Answered while no run waited (after a restart): the same call needs no new question.
         if let Some(d) = self.orch.take_answer(&self.task, &r) {
             self.orch.decided(&self.task, &r, d);

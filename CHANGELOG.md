@@ -2,7 +2,19 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `TaskSpec` and `TaskRecord` gain the public field `outside`. Code that builds either with a
+  struct literal adds it.
+
 ### Added
+
+- Another agent can run a team (ADR 0163, `docs/OPERATOR.md`): an operator socket
+  (`ArkUi::operator`), a credential scope that opens only the `team` calls, and an MCP server
+  (`ark_ui::mcp`) with six tools. Work it starts asks before it changes anything.
+- `Orchestrator::set_group`, `group_members`, `leave_group_named`, `outside_thread`,
+  `acts_unasked`, and `When::upcoming`.
+- Programs ARK starts carry `ARK_CHILD=1`.
 
 - Client protocol 1.12: a paired phone can rename a chat or an agent, stop a running reply, delete
   and restore an agent, pause, resume, run and delete schedules, and send files with a message

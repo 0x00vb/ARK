@@ -474,6 +474,7 @@ impl Processes {
             .current_dir(&cwd)
             .env_clear()
             .envs(env)
+            .env(ark_os::process::CHILD_MARKER, "1")
             // A server opens no browser of its own: the window shows its page.
             .env("BROWSER", "none")
             .stdin(std::process::Stdio::null())

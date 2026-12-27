@@ -409,6 +409,12 @@ pub struct TaskSpec {
     /// are not made again. Set by the schedule, never by a client.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_run: Option<Box<str>>,
+    /// The program outside ARK that asked for this work (ADR 0163), by the name of its token;
+    /// empty when the work started here. Such a task and everything it delegates asks before it
+    /// changes anything, whatever the agent may do on its own, runs in a chat of its own, and
+    /// sends no messages into other agents' running work.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub outside: String,
     /// Files the task must leave in the project folder (ADR 0159): relative paths or simple
     /// globs (`*`, `?`, `**`). A run that closes without one of them written since the task
     /// started fails and says which.

@@ -588,7 +588,8 @@ impl Inner {
         session: &Session,
     ) -> ark_core::ExecutionMode {
         use ark_core::ExecutionMode::Manual;
-        if agent.on_program() {
+        // What a program outside ARK asked for asks, and so does all it leads to (ADR 0163).
+        if agent.on_program() || !task.outside.is_empty() {
             return Manual;
         }
         if task.own_chat_turn() {

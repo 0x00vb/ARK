@@ -41,9 +41,11 @@ mod files;
 mod frame;
 pub mod host;
 mod hub_scope;
+pub mod mcp;
 mod member_scope;
 mod native_push;
 mod notify;
+mod operator_scope;
 #[cfg(feature = "desktop-updater")]
 pub mod page_updates;
 pub mod push;
@@ -94,6 +96,7 @@ pub struct ArkUi {
     keep_running: bool,
     start_hidden: bool,
     ambient_window: bool,
+    operator: bool,
     pick_default_model: bool,
     work_root: Option<std::path::PathBuf>,
     links: Vec<ark_interact::links::Link>,
@@ -173,6 +176,7 @@ impl ArkUi {
             keep_running: false,
             start_hidden: false,
             ambient_window: false,
+            operator: false,
             pick_default_model: false,
             work_root: None,
             links: Vec::new(),
@@ -404,6 +408,14 @@ impl ArkUi {
         self
     }
 
+    /// Let programs the person connects run a team here (ADR 0163): an operator socket in the
+    /// store, for the window and for [`serve`](Self::serve). Their tokens come from
+    /// [`access::Tokens::create_operator`]. Default: off.
+    pub fn operator(mut self) -> Self {
+        self.operator = true;
+        self
+    }
+
     /// Open the app and wrap it in a [`Host`]. Transports and tests start here.
     pub async fn open(self) -> anyhow::Result<(Arc<Host>, Arc<Assets>)> {
         let title = self.app.name().to_string();
@@ -432,6 +444,7 @@ impl ArkUi {
             .with_frame_assets(self.frame_assets)
             .with_wasm_workers(self.wasm_workers),
         );
+        let store = opened.interaction.ark().settings().store_root.clone();
         let host = Host::new(
             opened.interaction,
             approvals,
@@ -463,6 +476,11 @@ impl ArkUi {
                 tracing::warn!(%error, "could not resume queued messages");
             }
         });
+        if self.operator {
+            if let Err(error) = serve::operator::start(host.clone(), &store).await {
+                tracing::warn!(%error, "connected programs cannot reach this runtime");
+            }
+        }
         Ok((host, assets))
     }
 

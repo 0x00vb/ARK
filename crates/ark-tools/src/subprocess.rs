@@ -392,15 +392,18 @@ mod rt_tests {
             .await
         });
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
-        while !path.exists() {
+        let pid = loop {
+            // The file is there before the number is in it.
+            if let Ok(pid) = std::fs::read_to_string(&path)
+                .unwrap_or_default()
+                .trim()
+                .parse()
+            {
+                break pid;
+            }
             assert!(tokio::time::Instant::now() < deadline);
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-        let pid = std::fs::read_to_string(path)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        };
         cancel.send(()).unwrap();
         let result = job.await.unwrap().unwrap();
         assert_eq!(result.code, 130);

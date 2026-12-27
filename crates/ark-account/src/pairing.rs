@@ -2,7 +2,6 @@
 //! runtime. These are not ARK Account API access tokens.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -361,12 +360,10 @@ fn now_seconds() -> Result<u64, PairingVerificationError> {
         .map_err(|_| PairingVerificationError::Claims)
 }
 
-/// Shared ownership for consumers that keep one verifier across listener restarts.
-pub type SharedRuntimePairingVerifier = Arc<RuntimePairingVerifier>;
-
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
     use std::sync::Mutex as StdMutex;
 
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;

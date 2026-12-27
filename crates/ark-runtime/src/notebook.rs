@@ -124,21 +124,6 @@ pub fn render_session_log(store: &Store, project: &ProjectId) -> Result<String, 
     Ok(md)
 }
 
-/// Write a session log into a `<dir>/<date> <name>.md` path and return the path.
-pub fn write_session_log(
-    store: &Store,
-    project: &ProjectId,
-    dir: &std::path::Path,
-) -> Result<std::path::PathBuf, AgentError> {
-    let md = render_session_log(store, project)?;
-    std::fs::create_dir_all(dir)?;
-    let today = today();
-    let p = store.get_project(project)?.unwrap();
-    let file = dir.join(format!("{today} {}.md", sanitize(&p.name)));
-    std::fs::write(&file, md)?;
-    Ok(file)
-}
-
 fn shell_join(parts: &[String]) -> String {
     parts
         .iter()
@@ -151,16 +136,4 @@ fn shell_join(parts: &[String]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-fn sanitize(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect()
 }

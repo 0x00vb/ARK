@@ -901,10 +901,6 @@ fn push_tree(g: &Graph, t: &TaskNode, depth: usize, table: &mut Table) {
 }
 
 /// One task: what it was given, what it did, what it returned, and its trace.
-pub fn task_report(g: &Graph, task: &str, events: &[OrchEvent]) -> Report {
-    task_report_with_workers(g, task, events, None)
-}
-
 pub fn task_report_with_workers(
     g: &Graph,
     task: &str,

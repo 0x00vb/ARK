@@ -217,11 +217,6 @@ impl ProducedArtifact {
         }
     }
 
-    pub fn with_provenance(mut self, p: ark_core::Provenance) -> Self {
-        self.provenance = Some(p);
-        self
-    }
-
     /// The bytes are the file at `path` in the project folder (relative, with `/`).
     pub fn at(mut self, path: impl Into<String>) -> Self {
         self.path = Some(path.into());

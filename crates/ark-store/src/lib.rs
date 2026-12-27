@@ -1243,15 +1243,6 @@ impl Store {
         Ok(n as usize)
     }
 
-    /// Invocations still marked running, in every project.
-    pub fn list_running_invocations(&self) -> Result<Vec<(ProjectId, Invocation)>> {
-        Ok(self
-            .list_running_invocations_for_recovery()?
-            .into_iter()
-            .map(|row| (row.project, row.invocation))
-            .collect())
-    }
-
     pub fn list_running_invocations_for_recovery(&self) -> Result<Vec<ObservedInvocation>> {
         let db = self.db.lock().unwrap();
         let mut stmt =

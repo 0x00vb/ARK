@@ -214,10 +214,6 @@ impl McpClient {
         Ok(())
     }
 
-    pub fn list_tools(&self) -> crate::Result<Vec<McpTool>> {
-        self.list_tools_within(HANDSHAKE_TIMEOUT)
-    }
-
     fn list_tools_within(&self, limit: Duration) -> crate::Result<Vec<McpTool>> {
         let result = self.request_within(Some(limit), "tools/list", json!({}))?;
         let tools = result

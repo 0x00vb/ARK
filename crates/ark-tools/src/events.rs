@@ -276,8 +276,6 @@ pub struct FakeSource {
     taken: Mutex<u64>,
     /// The cursors each poll was given, in order.
     pub seen: Mutex<Vec<Option<String>>>,
-    /// What [`EventSource::reconcile`] returns next; `None`: it cannot.
-    reconciled: Mutex<Option<Result<Vec<ExternalEvent>, SourceError>>>,
     /// The `since_ms` each reconcile was given, in order.
     pub reconciles: Mutex<Vec<u64>>,
 }
@@ -290,16 +288,11 @@ impl FakeSource {
             steps: Mutex::new(VecDeque::new()),
             taken: Mutex::new(0),
             seen: Mutex::new(Vec::new()),
-            reconciled: Mutex::new(None),
             reconciles: Mutex::new(Vec::new()),
         }
     }
     pub fn push(&self, step: Result<Vec<ExternalEvent>, SourceError>) {
         self.steps.lock().unwrap().push_back(step);
-    }
-    /// The next reconcile returns this, at a fresh cursor.
-    pub fn reconcile_with(&self, step: Result<Vec<ExternalEvent>, SourceError>) {
-        *self.reconciled.lock().unwrap() = Some(step);
     }
 }
 
@@ -353,16 +346,7 @@ impl EventSource for FakeSource {
     }
     async fn reconcile(&self, since_ms: u64, _max: usize) -> Result<Batch, SourceError> {
         self.reconciles.lock().unwrap().push(since_ms);
-        let step = self.reconciled.lock().unwrap().take();
-        let events =
-            step.unwrap_or_else(|| Err(SourceError::Transient("cannot list past events".into())))?;
-        let mut taken = self.taken.lock().unwrap();
-        *taken += 1;
-        Ok(Batch {
-            events,
-            cursor: taken.to_string(),
-            more: false,
-        })
+        Err(SourceError::Transient("cannot list past events".into()))
     }
 }
 

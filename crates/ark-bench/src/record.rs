@@ -144,17 +144,6 @@ impl Recorder {
     pub fn add_sim_write(&self, tokens: u32) {
         *self.sim_writes.lock().unwrap() += tokens as u64;
     }
-    /// Cache writes over the run: simulated ones plus any a provider reported.
-    pub fn cache_writes(&self) -> u64 {
-        *self.sim_writes.lock().unwrap()
-            + self
-                .records
-                .lock()
-                .unwrap()
-                .iter()
-                .map(|r| r.cache_write_tokens as u64)
-                .sum::<u64>()
-    }
     pub(crate) fn simulated_cache_writes(&self) -> u64 {
         *self.sim_writes.lock().unwrap()
     }

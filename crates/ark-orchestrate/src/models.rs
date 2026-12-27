@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 
 use ark_model::capacity::{Capacity, CapacitySnapshot, Limited, Limiter};
 use ark_model::session::{SessionLedger, SubscriptionRuntime};
-use ark_model::{ManagedSession, Provider, SessionPolicy, SessionSnapshot};
+use ark_model::{ManagedSession, Provider, SessionSnapshot};
 use ark_runtime::router::CurrentModel;
 pub use ark_runtime::StoreLedger;
 use ark_runtime::{ModelRouter, Role};
@@ -125,7 +125,6 @@ pub struct ModelsBuilder {
     named: HashMap<String, Arc<dyn Provider>>,
     ready: Option<Vec<ark_model::ReadyModel>>,
     capacities: HashMap<String, Capacity>,
-    policy: Option<SessionPolicy>,
     ledger: Option<Arc<dyn SessionLedger>>,
     subs: Option<SubscriptionRuntime>,
 }
@@ -159,12 +158,6 @@ impl ModelsBuilder {
         self.capacities.insert(account.into(), c);
         self
     }
-    /// When managed sessions are reused, rotated and released (default:
-    /// [`SessionPolicy::from_env`]).
-    pub fn session_policy(mut self, p: SessionPolicy) -> Self {
-        self.policy = Some(p);
-        self
-    }
     /// Where vendor session state survives a restart (the orchestrator passes a store
     /// ledger).
     pub fn ledger(mut self, l: Arc<dyn SessionLedger>) -> Self {
@@ -194,9 +187,6 @@ impl ModelsBuilder {
         }
         let subs = self.subs.unwrap_or_else(|| {
             let mut b = SubscriptionRuntime::builder();
-            if let Some(p) = self.policy {
-                b = b.policy(p);
-            }
             if let Some(l) = self.ledger {
                 b = b.ledger(l);
             }

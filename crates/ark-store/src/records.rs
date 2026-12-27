@@ -278,11 +278,6 @@ impl RecordTransaction<'_> {
             .transpose()
     }
 
-    pub fn invocations_of_work(&self, work: &str) -> Result<Vec<ark_core::Invocation>> {
-        let mut statement = self.tx.prepare("SELECT json FROM invocations WHERE project_id=?1 AND json_extract(json,'$.work')=?2 ORDER BY created_at ASC")?;
-        let rows = statement.query_map([self.scope, work], |row| row.get::<_, String>(0))?;
-        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
-    }
     pub fn get_session(&self, id: &str) -> Result<Option<Value>> {
         let row: Option<(String, String)> = self
             .tx

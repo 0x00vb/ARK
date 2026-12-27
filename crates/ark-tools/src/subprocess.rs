@@ -28,11 +28,6 @@ pub struct Run {
     pub code: i32,
 }
 
-/// Whether a tool is on PATH.
-pub fn tool_exists(tool: &str) -> bool {
-    which(tool).is_some()
-}
-
 /// Resolve a tool to an absolute path the way a shell would (`PATHEXT` on Windows), also
 /// where installers put programs a GUI app's short `PATH` misses (`ark_os::find::program`).
 pub fn which(tool: &str) -> Option<std::path::PathBuf> {
@@ -297,19 +292,6 @@ async fn drain<R: tokio::io::AsyncRead + Unpin>(stream: Option<R>, keep: Option<
     } else {
         format!("[{cut} earlier bytes not kept]\n{text}")
     }
-}
-
-/// Run and require exit 0, mapping failure into a `ToolFailed` error.
-pub async fn run_ok(tool: &str, args: &[String]) -> Result<Run, AdapterError> {
-    let r = run(tool, args).await?;
-    if r.code != 0 {
-        return Err(AdapterError::ToolFailed {
-            tool: tool.to_string(),
-            code: r.code,
-            stderr: r.stderr.chars().take(2000).collect(),
-        });
-    }
-    Ok(r)
 }
 
 #[cfg(test)]

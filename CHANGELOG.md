@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- Removed public items nothing calls: `Store::list_running_invocations`,
+  `RecordTransaction::invocations_of_work`, `ark_tools::subprocess::{tool_exists, run_ok}`,
+  `McpClient::list_tools`, `FakeSource::reconcile_with`, `ProducedArtifact::with_provenance`,
+  `ModelsBuilder::session_policy`, `ark_runtime::distill::looks_interesting`,
+  `ark_runtime::notebook::write_session_log`, `ark_interact::orchestration::task_report`,
+  `Orchestrator::webhook_connection_id`, `Recorder::cache_writes`,
+  `ark_account::pairing::SharedRuntimePairingVerifier`.
+
 ## [0.71.0] - 2026-12-27
 
 ### Breaking

@@ -39,14 +39,6 @@ pub(super) fn setup_id(
 }
 
 impl Orchestrator {
-    pub fn webhook_connection_id(
-        &self,
-        automation: &str,
-        request: &str,
-    ) -> Result<String, OrchError> {
-        setup_id(self.project().id.as_str(), automation, request)
-    }
-
     pub fn configure_webhook(
         &self,
         automation: &str,

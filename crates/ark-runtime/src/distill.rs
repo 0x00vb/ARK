@@ -390,22 +390,6 @@ pub fn generic_summary(out: &serde_json::Value) -> (String, Vec<String>) {
     }
 }
 
-/// A crude "is this string worth surfacing" filter for identifier extraction: paths,
-/// symbol-looking tokens, and dotted keys, not boilerplate. Exposed for domain distillers.
-pub fn looks_interesting(s: &str) -> bool {
-    let s = s.trim();
-    if s.len() < 4 || s.len() > 120 {
-        return false;
-    }
-    s.contains('/')
-        || s.contains('.')
-        || s.contains('_')
-        || s.chars()
-            .next()
-            .map(|c| c.is_ascii_uppercase())
-            .unwrap_or(false)
-}
-
 /// Truncate a string to `max` chars with an ellipsis. Exposed for domain distillers.
 pub fn short(s: &str, max: usize) -> String {
     if s.chars().count() <= max {

@@ -2471,6 +2471,12 @@ impl Inner {
                     .map(|t| t.record.id.clone());
                 (last, open, made)
             };
+            if made.is_none() && self.outdated_start(&s) {
+                if let Err(error) = self.drop_schedule(&s.id) {
+                    tracing::error!(schedule = %s.id, %error, "could not drop an item's old start");
+                }
+                continue;
+            }
             // Failures in a row: each finished run counts once, when the next one is due.
             if let Some(l) =
                 last.filter(|l| l.state.is_final() && Some(&l.id) != s.counted.as_ref())

@@ -215,3 +215,10 @@ test("a save that merged another change shows the merged page and keeps the bloc
   assert.equal(await page.evaluate(() => window.editor.content()), "one!\n\ntwo, changed elsewhere\n");
   await page.close();
 });
+
+test("two changes to one line keep both, and the rest of the page once", async () => {
+  const { keepBoth } = await import("../../web/js/md-inline.js");
+  assert.equal(keepBoth("A\nB\nC", "A mine\nB\nC", "A theirs\nB\nC"), "A theirs\nB\nC\n\nA mine");
+  assert.equal(keepBoth("A\nB", "B", "A theirs\nB"), "A theirs\nB");
+  assert.equal(keepBoth("", "Hello", "Hello"), "Hello");
+});

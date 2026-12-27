@@ -188,6 +188,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
       if (op === "give") { item.owner = input.agent; item.state = "doing"; return {}; }
       if (op === "remove") { part.items.splice(part.items.indexOf(item), 1); return {}; }
       if (op === "board_change") {
+        if (control.refuseNotes) throw Error("fetch failed");
         if (input.change.was !== undefined && input.change.was !== kept.body) throw Error("the page changed since you read it");
         const { was, ...change } = input.change; Object.assign(kept, change); return structuredClone(kept);
       }
@@ -2288,6 +2289,26 @@ test("a note is a page with its tasks: written in place, with what an agent wrot
   await page.keyboard.press("Enter");
   await page.locator(".note-tasks .task-title", { hasText: "Print the menu" }).waitFor();
   assert.equal(control.boardCalls.at(-1).input.board, "b-launch");
+}, { scheds: {} }));
+
+test("words of a note that could not be saved are there on coming back, and saved then", () => fixture(async (page, { control }) => {
+  await seed(page, control, "notes");
+  const body = page.locator(".note-body");
+  await body.locator("p").first().waitFor();
+  control.refuseNotes = true;
+  await body.locator("p").first().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" KEEP ME");
+  await page.locator(".note-list").getByRole("button", { name: "New", exact: true }).click();
+  await page.locator(".note-item", { hasText: "Untitled" }).waitFor();
+  await page.locator(".note-item", { hasText: "Launch" }).click();
+  await body.getByText("KEEP ME").waitFor();
+  control.refuseNotes = false;
+  await page.locator('#sidebar-rows [data-view="plan"]').click();
+  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  await page.waitForTimeout(400);
+  assert.match(control.boardCalls.filter((c) => c.op === "board_change").at(-1).input.change.body, /KEEP ME/);
+  assert.match(await body.innerText(), /KEEP ME/);
 }, { scheds: {} }));
 
 test("with no notes one button makes the first; it is named in place", () => fixture(async (page, { control }) => {

@@ -214,7 +214,7 @@ async fn board_items_with_a_due_day_are_all_day_deadlines_in_the_calendars_zone(
 #[tokio::test]
 async fn an_agents_item_with_a_time_starts_then() {
     use ark_interact::orchestration::{control, Control, ControlOutcome};
-    use ark_orchestrate::WorkChange;
+    use ark_orchestrate::{TaskSpec, WorkChange, WorkState};
     let dir = tempfile::tempdir().unwrap();
     let ark = Ark::builder().store_root(dir.path()).build().unwrap();
     let project = ark.create_project("Board", "test").unwrap();
@@ -286,6 +286,52 @@ async fn an_agents_item_with_a_time_starts_then() {
         .await
         .unwrap();
     assert_eq!(o.schedules().len(), 1);
+    // Under way by the person's hand: nothing starts it a second time.
+    change(WorkChange::default().state(WorkState::Doing))(id.clone())
+        .await
+        .unwrap();
+    assert!(o.schedules().is_empty());
+    change(WorkChange::default().state(WorkState::Todo))(id.clone())
+        .await
+        .unwrap();
+    assert_eq!(o.schedules().len(), 1);
+    // A change that does not pass through the window's controls drops it too.
+    o.change_work("chat", &id, WorkChange::default().owner("user"))
+        .unwrap();
+    assert!(o.schedules().is_empty());
+    change(WorkChange::default().owner("writer"))(id.clone())
+        .await
+        .unwrap();
+    o.change_work("chat", &id, WorkChange::default().due(day.to_string()))
+        .unwrap();
+    assert!(o.schedules().is_empty());
+
+    // A start that is refused leaves the item as it was, and adds none.
+    let gone = change(WorkChange::default().due(at("15:00")).owner("nobody-here"))(id.clone());
+    assert!(gone.await.is_err());
+    let kept = o.work_item(&id).unwrap();
+    assert_eq!(kept.due.as_deref(), Some(day.to_string().as_str()));
+    assert_eq!(kept.owner.as_deref(), Some("writer"));
+    let count = o.board().len();
+    let add = Control::AddWork {
+        title: "Nobody does this".into(),
+        change: WorkChange::default().due(at("15:00")).owner("nobody-here"),
+    };
+    assert!(control(&o, add).await.is_err());
+    assert_eq!(o.board().len(), count);
+
+    // Work that began some other way: when the time comes, nothing starts it again.
+    change(WorkChange::default().due(at("15:00")))(id.clone())
+        .await
+        .unwrap();
+    let start = o.schedules().remove(0);
+    o.submit("writer", TaskSpec::new("Call now").item(id.clone()))
+        .unwrap();
+    assert_eq!(o.work_item(&id).unwrap().state, WorkState::Doing);
+    let started = o.tick_schedules(start.next_ms.unwrap()).await;
+    assert!(started.is_empty(), "{started:?}");
+    assert!(o.schedules().is_empty());
+
     control(&o, Control::RemoveWork { item: id }).await.unwrap();
     assert!(o.schedules().is_empty());
 }

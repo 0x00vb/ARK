@@ -1,3 +1,14 @@
+# Now, Plan, Notes, one search; projects of other computers (2026-12-27)
+
+| Item | State |
+|---|---|
+| Where | Branch `calendar`, worktree `ark-calendar`. Not pushed, not released (the owner approved the release once built and reviewed) |
+| Change | ADR 0160 (tasks, schedules and calendars in one plan; a page per board; an agent's task starts at its time), ADR 0161 (projects of other computers with their folder), quiet failures of other computers |
+| Being built | Branches `feels-local`, `beside` (side by side, line comments; its ADR becomes 0162), `operator` (another agent sets up and runs a team, ADR 0163). They merge into `calendar` |
+| Gates | qa (haiku) implementation: fail (a timed task could start twice; refused changes undoing later ones; note words lost), fixed with tests. Two findings not taken: a joined computer could already read schedules, and folders travel only between the person's own computers |
+| Needs | Every joined computer and ARK Cloud on this version before their folders, tasks and notes appear |
+| Next | Recheck, merge, dogfood in Desktop, two real computers, full `ci.sh`, bench, release |
+
 # Client protocol 1.12: what a paired phone can change (2026-12-23)
 
 | Item | State |

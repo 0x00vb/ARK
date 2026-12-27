@@ -2851,18 +2851,23 @@ impl Host {
         Ok(json!({ "folder": self.engine.workspace_dir(&scope)?, "own_folder": own }))
     }
 
+    /// A project of another computer only names it here: its agents are made there (ADR 0161).
+    fn ensure_made_here(&self, orchestrator: &Orchestrator) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            !ark_interact::held::is_mirror(&self.engine, orchestrator.project().id.as_str()),
+            "this project is on another computer: make the agent there"
+        );
+        Ok(())
+    }
+
     async fn control_on(
         &self,
         orchestrator: &Orchestrator,
         control: Control,
     ) -> anyhow::Result<ControlOutcome> {
-        // A project of another computer only names it here: its agents are made there (ADR 0161).
-        let project = &orchestrator.project().id;
-        anyhow::ensure!(
-            !matches!(control, Control::Spawn(_))
-                || !ark_interact::held::is_mirror(&self.engine, project.as_str()),
-            "this project is on another computer: make the agent there"
-        );
+        if matches!(control, Control::Spawn(_)) {
+            self.ensure_made_here(orchestrator)?;
+        }
         ark_interact::orchestration::control(orchestrator, control).await
     }
 
@@ -4095,6 +4100,7 @@ impl Host {
             })),
             O::CreateAgent => {
                 let o = self.resource_orchestrator(&r).await?;
+                self.ensure_made_here(&o)?;
                 let request_id = s("request_id");
                 anyhow::ensure!(
                     !request_id.is_empty() && request_id.len() <= 128,

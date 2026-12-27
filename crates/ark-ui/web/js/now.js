@@ -119,7 +119,7 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
   agents = store.agents;
   void refresh();
 
-  /// 1, 2 and 3 answer the first question; the arrows walk the rows.
+  /// The arrows walk the rows.
   el.addEventListener("keydown", (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {

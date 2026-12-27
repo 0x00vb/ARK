@@ -500,7 +500,8 @@ impl Inner {
         mut change: WorkChange,
         agent: bool,
     ) -> Result<WorkItem, OrchError> {
-        self.with_work(|data, tx| {
+        let timed = change.due.is_some();
+        let item = self.with_work(|data, tx| {
             let mut item = data
                 .items
                 .get(id)
@@ -588,7 +589,46 @@ impl Inner {
             tx.put_record(WORK, id, &serde_json::to_value(&item)?)?;
             data.items.insert(id.to_string(), item.clone());
             Ok((item.clone(), vec![changed(&item, by)]))
-        })
+        })?;
+        self.drop_old_starts(&item, timed)?;
+        Ok(item)
+    }
+
+    /// Removes the item's start still ahead when it no longer holds: another state or owner,
+    /// or, when the change set its time (`timed`), another time.
+    fn drop_old_starts(&self, item: &WorkItem, timed: bool) -> Result<(), OrchError> {
+        let at = match item.due.as_deref().and_then(crate::board::Due::parse) {
+            Some(crate::board::Due::At(at)) => u64::try_from(at.timestamp().as_millisecond()).ok(),
+            _ => None,
+        };
+        let old: Vec<String> = {
+            let state = self.state.lock().unwrap();
+            state
+                .schedules
+                .values()
+                .filter(|s| s.task.item.as_deref() == Some(item.id.as_str()))
+                .filter(|s| s.when.once && s.next_ms.is_some())
+                .filter(|s| !starts(s, item) || (timed && s.next_ms != at))
+                .map(|s| s.id.clone())
+                .collect()
+        };
+        for id in old {
+            self.drop_schedule(&id)?;
+        }
+        Ok(())
+    }
+
+    /// Whether a one-time schedule is for a board item it may no longer start: the item is under
+    /// way, done, gone, or someone else's.
+    pub(super) fn outdated_start(&self, schedule: &ScheduleRecord) -> bool {
+        let Some(id) = schedule.task.item.as_deref().filter(|_| schedule.when.once) else {
+            return false;
+        };
+        let state = self.state.lock().unwrap();
+        !state
+            .work
+            .get(id)
+            .is_some_and(|item| starts(schedule, item))
     }
 
     pub(crate) fn remove_work(&self, id: &str) -> Result<WorkItem, OrchError> {
@@ -712,4 +752,12 @@ impl Inner {
             Ok((board, events))
         })
     }
+}
+
+fn starts(schedule: &ScheduleRecord, item: &WorkItem) -> bool {
+    item.state == WorkState::Todo
+        && item
+            .owner
+            .as_deref()
+            .is_none_or(|owner| owner == schedule.agent)
 }

@@ -287,9 +287,10 @@ pub fn set_schedule(
 
 /// An item an agent owns starts at its time: one schedule per item, made, moved and removed with
 /// the item. An item with only a day, or one that is the person's, starts nothing.
-/// Work under way keeps the run it has.
+/// Work under way keeps the run it has and loses the start still ahead.
 fn start_on_time(o: &ark_orchestrate::Orchestrator, work: &WorkItem) -> anyhow::Result<()> {
     if work.state == WorkState::Doing {
+        // The runtime dropped the start with the change; a run that made it Doing is kept.
         return Ok(());
     }
     let at = match work.due.as_deref().and_then(Due::parse) {
@@ -1444,12 +1445,26 @@ pub async fn control(
         }
         Control::AddWork { title, change } => {
             let work = o.add_work(PERSON, &title, change)?;
-            start_on_time(o, &work)?;
+            if let Err(error) = start_on_time(o, &work) {
+                o.remove_work(&work.id)?;
+                return Err(error);
+            }
             ControlOutcome::Work(Box::new(work))
         }
         Control::ChangeWork { item, change } => {
+            let before = o.work_item(&item);
             let work = o.change_work(PERSON, &item, change)?;
-            start_on_time(o, &work)?;
+            if let Err(error) = start_on_time(o, &work) {
+                // It cannot start then: the item goes back to the time and owner it had.
+                if let Some(before) = before {
+                    let back = WorkChange::default()
+                        .due(before.due.unwrap_or_default())
+                        .owner(before.owner.unwrap_or_default());
+                    let restored = o.change_work(PERSON, &item, back)?;
+                    start_on_time(o, &restored)?;
+                }
+                return Err(error);
+            }
             ControlOutcome::Work(Box::new(work))
         }
         Control::RemoveWork { item } => {
@@ -1491,11 +1506,10 @@ pub async fn control(
             let w = o
                 .work_item(&item)
                 .ok_or_else(|| anyhow::anyhow!("no board item `{item}`"))?;
-            drop_start(o, &w.id)?;
             let task = ark_orchestrate::TaskSpec::new(w.title.clone()).item(w.id.clone());
-            ControlOutcome::Submitted {
-                task: o.submit(&agent, task)?,
-            }
+            let task = o.submit(&agent, task)?;
+            drop_start(o, &w.id)?;
+            ControlOutcome::Submitted { task }
         }
     })
 }

@@ -21,6 +21,8 @@ export class PlanStore {
     this.loaded = false;
     this.listeners = new Set();
     this.removing = new Set();
+    /// Words of a note that could not be saved yet: note id -> { text, base }.
+    this.drafts = new Map();
     this.reading = null;
     this.changes = 0;
   }
@@ -168,21 +170,26 @@ export class PlanStore {
     const at = () => part[kind].findIndex((x) => x.id === thing.id);
     const before = part[kind][at()];
     if (!before) return false;
+    const shown = { ...before, ...next };
+    let refused = false;
     this.changes++;
-    part[kind][at()] = { ...before, ...next };
+    part[kind][at()] = shown;
     this.changed();
     try {
       const got = await ask();
-      if (got?.id && at() >= 0) part[kind][at()] = got;
+      // A later change of the same thing shows over this answer.
+      if (got?.id && part[kind][at()] === shown) part[kind][at()] = got;
       return true;
     } catch (error) {
-      if (at() >= 0) part[kind][at()] = before;
+      refused = true;
+      if (part[kind][at()] === shown) part[kind][at()] = before;
       this.deps.toast(words(error));
       return false;
     } finally {
       this.changes++;
       this.keep();
       this.changed();
+      if (refused) void this.readOne(thing.project);
     }
   }
 
@@ -270,5 +277,5 @@ function status(w, tasks) {
 /// The host's own refusals are plain sentences; anything else did not reach it.
 function words(error) {
   const text = String(error?.message || "");
-  return /\s/.test(text) && text.length < 160 && !/[{}]|error|fetch|timed? ?out|HTTP/i.test(text) ? text[0].toUpperCase() + text.slice(1) : "Not saved. Try again.";
+  return /\s/.test(text) && text.length < 160 && !/[{}]|error|fetch|timed? ?out|did not answer|HTTP/i.test(text) ? text[0].toUpperCase() + text.slice(1) : "Not saved. Try again.";
 }

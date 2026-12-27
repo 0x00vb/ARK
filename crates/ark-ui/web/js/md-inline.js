@@ -60,6 +60,12 @@ export function mergeText(base, ours, theirs) {
   return lines.join(eol);
 }
 
+/// Both texts when they touch the same lines: `theirs`, then only the lines `ours` changed.
+export function keepBoth(base, ours, theirs) {
+  const mine = change(split(base), split(ours)).lines.join("\n");
+  return !mine.trim() || theirs.includes(mine) ? theirs : `${theirs}${theirs ? "\n\n" : ""}${mine}`;
+}
+
 /// `page` shows `text`. `save(text)` writes it and returns the text now in the file (it may
 /// have merged another change); `drawn(root)` finishes new blocks (images); `idle()` runs when
 /// nothing is open or unsaved, so the file can be read again.

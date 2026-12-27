@@ -4,7 +4,7 @@
 
 import { h, clear, icon, agentFace } from "./dom.js";
 import { emptyState } from "./empty.js";
-import { inlineEditor, mergeText } from "./md-inline.js";
+import { inlineEditor, keepBoth, mergeText } from "./md-inline.js";
 import { taskForm, taskRow } from "./task-form.js";
 
 const UNDO_MS = 6000;
@@ -53,6 +53,7 @@ function notes(el, ark, store, params) {
   function remove(note) {
     const back = store.remove(note, "board_remove", UNDO_MS);
     if (shown === note.id) pick(null);
+    list.querySelector("button")?.focus();
     ark.toast("Note deleted", { action: { label: "Undo", run: () => { back(); pick(note.id); } } });
   }
 
@@ -94,28 +95,42 @@ function notes(el, ark, store, params) {
     };
     const decided = h("div.note-decided");
     page.append(h("header.note-head", back, title, more), body, tasks, ...(far ? [] : [h("label.note-adding", icon("plus"), adding)]), decided);
-    let base = note.body || "";
-    editor = inlineEditor(body, {
-      text: base, readOnly: far, drawn: () => {},
-      // An agent may have written on the page meanwhile: both changes are kept when they touch
-      // different lines, else the page as it is now comes back with these words after it.
-      save: async (text) => {
-        const send = (next, was) => store.op(note.project, "board_change", { board: note.id, change: { body: next, was } });
+    const draft = store.drafts.get(note.id);
+    let base = draft?.base ?? (note.body || "");
+    // An agent may have written on the page meanwhile: both changes are kept when they touch
+    // different lines, else the page as it is now comes back with the person's new lines after
+    // it. Words that cannot be saved wait as the note's draft, also once it is closed.
+    const save = async (text) => {
+      const send = (next, was) => store.op(note.project, "board_change", { board: note.id, change: { body: next, was } });
+      try {
         let got;
         try { got = await send(text, base); } catch (error) {
-          if (!/changed since/.test(error?.message || "")) { ark.toast("Not saved yet. It is tried again as you write."); throw error; }
+          if (!/changed since/.test(error?.message || "")) throw error;
           await store.readOne(note.project);
-          const theirs = current()?.body || "";
-          got = await send(mergeText(base, text, theirs) ?? `${theirs}\n\n${text}`, theirs);
+          const theirs = store.notes().find((n) => n.id === note.id)?.body || "";
+          got = await send(mergeText(base, text, theirs) ?? keepBoth(base, text, theirs), theirs);
         }
         base = got.body || "";
+        store.drafts.delete(note.id);
         store.put(note.project, "boards", got);
         return base;
-      },
-    });
+      } catch (error) {
+        if (!store.drafts.has(note.id)) ark.toast("Not saved yet. It is tried again.");
+        store.drafts.set(note.id, { text, base });
+        throw error;
+      }
+    };
+    const shownEditor = inlineEditor(body, { text: draft?.text ?? base, readOnly: far, drawn: () => {}, save });
+    editor = shownEditor;
+    const retry = () => {
+      const kept = store.drafts.get(note.id);
+      if (!kept || shownEditor.dirty()) return;
+      void save(kept.text).then((next) => { if (editor === shownEditor) shownEditor.set(next); }, () => {});
+    };
+    retry();
     body.addEventListener("focusin", () => { body.dataset.empty = "false"; });
     body.addEventListener("focusout", () => { body.dataset.empty = String(!editor?.content().trim()); });
-    parts = { id: note.id, title, body, tasks, decided, take: (next) => { if (editor.set(next)) { base = next; body.dataset.empty = String(!next.trim()); } } };
+    parts = { id: note.id, title, body, tasks, decided, retry, take: (next) => { if (!store.drafts.has(note.id) && editor.set(next)) { base = next; body.dataset.empty = String(!next.trim()); } } };
   }
 
   function openTask(task) {
@@ -169,7 +184,7 @@ function notes(el, ark, store, params) {
   take(params);
   void store.refresh();
   return {
-    refresh: () => { draw(); void store.refresh(); },
+    refresh: () => { draw(); parts?.retry(); void store.refresh(); },
     show: draw,
     update: take,
     hide: () => editor?.flush(),

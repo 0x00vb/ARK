@@ -22,6 +22,11 @@
   them with `cancelled()`, `incomplete()` and `error()`, or all at once with `outcome()`
   (`TurnOutcome`). A turn ends only through `apply(OutcomeEvent)`. Build a running one with
   `Turn::begin(index, input)`, not a struct literal. Stored JSON is unchanged.
+- `ark_client::Client` errors are typed. A call that gets no answer fails with `ark_client::Failure`
+  (`Unreachable`, `TokenRefused`, `Status`, `StreamClosed`, `UnknownMethod`, `FromInside`), found
+  with `downcast_ref`, instead of text to match. `Failure` is also exported from
+  `ark_interact::remote` and `ark_ui::remote`. `ProtocolError::is_transport()` tells an answer that
+  was not the protocol's error from one that was. The words people read are unchanged.
 
 ### Changed
 

@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::access::Tokens;
-use crate::remote::Client;
+use crate::remote::{Client, Failure};
 use crate::serve::operator::folder;
 
 /// Protocol revisions this server answers, newest first.
@@ -153,13 +153,13 @@ impl Server {
                         refuse_child(None, Some(pid))?;
                         return Ok(client);
                     }
-                    Err(e) if e.to_string().contains("cannot drive ARK") => return Err(e),
-                    Err(e) if e.to_string().contains("refused the access token") => {
-                        anyhow::bail!(
+                    Err(e) => match e.downcast_ref::<Failure>() {
+                        Some(Failure::FromInside(_)) => return Err(e),
+                        Some(Failure::TokenRefused { .. }) => anyhow::bail!(
                             "ARK no longer accepts this program. The person connects it again in ARK."
-                        )
-                    }
-                    Err(_) => {}
+                        ),
+                        _ => {}
+                    },
                 }
             }
             if !opened {

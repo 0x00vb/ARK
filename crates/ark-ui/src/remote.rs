@@ -6,7 +6,7 @@
 //! matches the runtime's version; it talks to it over the browser transport (HTTP and
 //! server-sent events), like any browser.
 
-pub use ark_interact::remote::Client;
+pub use ark_interact::remote::{Client, Failure};
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -158,8 +158,7 @@ async fn call(client: &Client, method: &str, params: Value) -> anyhow::Result<Va
 /// A transport failure, worth trying again. The runtime's own answers (`{ok: false}`, a
 /// refused token) are not.
 fn retryable(e: &anyhow::Error) -> bool {
-    let text = e.to_string();
-    text.starts_with("cannot reach the ARK runtime") || text.contains("answered HTTP 5")
+    e.downcast_ref::<Failure>().is_some_and(Failure::retryable)
 }
 
 async fn send_files(

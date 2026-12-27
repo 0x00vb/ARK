@@ -15,6 +15,9 @@ pub struct ProtocolError {
     pub code: String,
     pub display: String,
     pub retry_after_seconds: Option<u64>,
+    /// Set only by this crate, for an answer that was not the protocol's error envelope. The
+    /// `code` is the far runtime's word and says nothing about that.
+    transport: bool,
 }
 
 impl std::fmt::Display for ProtocolError {
@@ -24,6 +27,117 @@ impl std::fmt::Display for ProtocolError {
 }
 
 impl std::error::Error for ProtocolError {}
+
+/// The `code` of a [`ProtocolError`] made from an answer that was not the protocol's own error.
+const HTTP_ERROR: &str = "http_error";
+
+impl ProtocolError {
+    /// The answer was not the protocol's error envelope (a proxy, an older runtime): about the
+    /// way there, not what the runtime decided. A runtime's own error is never this, whatever
+    /// code it carries.
+    pub fn is_transport(&self) -> bool {
+        self.transport
+    }
+}
+
+/// Why a call or a stream did not get an answer from the runtime at `addr`, or what the runtime
+/// said in words the caller must tell apart. The words are the ones people read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Failure {
+    /// The connection did not open or broke.
+    Unreachable { addr: String, cause: String },
+    /// The runtime answered 401: it does not take this token.
+    TokenRefused { addr: String },
+    /// The runtime answered with a status that is not success.
+    Status { addr: String, status: u16 },
+    /// The event stream closed before it began.
+    StreamClosed { addr: String },
+    /// The runtime has no such method: it is an older version. Holds its words.
+    UnknownMethod(String),
+    /// The runtime refused because this program is one ARK started. Holds its words.
+    FromInside(String),
+}
+
+impl Failure {
+    /// A failure on the way there, worth another try. The runtime's own answers are not.
+    pub fn retryable(&self) -> bool {
+        match self {
+            Failure::Unreachable { .. } => true,
+            Failure::Status { status, .. } => (500..600).contains(status),
+            _ => false,
+        }
+    }
+
+    /// The words of a runtime's own error, which only this boundary reads. A runtime that
+    /// called another one relays that client's words in its own error: they are read back into
+    /// the kind they were made from.
+    fn said(text: String) -> anyhow::Error {
+        if text.starts_with("unknown method `") {
+            Failure::UnknownMethod(text).into()
+        } else if text.contains("cannot drive ARK") {
+            Failure::FromInside(text).into()
+        } else if let Some(relayed) = Failure::relayed(&text) {
+            relayed.into()
+        } else {
+            anyhow::anyhow!(text)
+        }
+    }
+
+    /// A [`Failure`] whose words are exactly `text`, or none. Only well-formed words count.
+    fn relayed(text: &str) -> Option<Failure> {
+        if let Some(rest) = text.strip_prefix("cannot reach the ARK runtime at ") {
+            let (addr, cause) = rest.split_once(": ")?;
+            return Some(Failure::Unreachable {
+                addr: addr.into(),
+                cause: cause.into(),
+            });
+        }
+        let rest = text.strip_prefix("the ARK runtime at ")?;
+        if let Some(addr) = rest.strip_suffix(" refused the access token") {
+            return Some(Failure::TokenRefused { addr: addr.into() });
+        }
+        if let Some(addr) = rest.strip_suffix(" closed the event stream") {
+            return Some(Failure::StreamClosed { addr: addr.into() });
+        }
+        let (addr, status) = rest.split_once(" answered HTTP ")?;
+        Some(Failure::Status {
+            addr: addr.into(),
+            status: status.parse().ok()?,
+        })
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::Unreachable { addr, cause } => {
+                write!(formatter, "cannot reach the ARK runtime at {addr}: {cause}")
+            }
+            Failure::TokenRefused { addr } => {
+                write!(
+                    formatter,
+                    "the ARK runtime at {addr} refused the access token"
+                )
+            }
+            Failure::Status { addr, status } => {
+                write!(
+                    formatter,
+                    "the ARK runtime at {addr} answered HTTP {status}"
+                )
+            }
+            Failure::StreamClosed { addr } => {
+                write!(
+                    formatter,
+                    "the ARK runtime at {addr} closed the event stream"
+                )
+            }
+            Failure::UnknownMethod(text) | Failure::FromInside(text) => formatter.write_str(text),
+        }
+    }
+}
+
+impl std::error::Error for Failure {}
 
 /// A file a runtime sent: the name it gave and the bytes.
 pub struct Download {
@@ -87,7 +201,9 @@ impl Client {
         if v["ok"].as_bool() == Some(true) {
             Ok(v["result"].clone())
         } else {
-            anyhow::bail!("{}", v["error"].as_str().unwrap_or("the call failed"))
+            Err(Failure::said(
+                v["error"].as_str().unwrap_or("the call failed").to_string(),
+            ))
         }
     }
 
@@ -262,9 +378,7 @@ impl Client {
         let mut lines = SseLines::default();
         let mut first = Vec::new();
         loop {
-            let chunk = body.next().await.ok_or_else(|| {
-                anyhow::anyhow!("the ARK runtime at {} closed the event stream", self.addr)
-            })??;
+            let chunk = body.next().await.ok_or_else(|| self.stream_closed())??;
             let (ready, events) = lines.push(&chunk);
             first.extend(events);
             if ready {
@@ -394,13 +508,19 @@ impl Client {
                 code: error.code,
                 display: error.display,
                 retry_after_seconds: error.retry_after_seconds,
+                transport: false,
             }
             .into(),
             Err(_) => ProtocolError {
                 status,
-                code: "http_error".into(),
-                display: format!("the ARK runtime at {} answered HTTP {status}", self.addr),
+                code: HTTP_ERROR.into(),
+                display: Failure::Status {
+                    addr: self.addr.clone(),
+                    status,
+                }
+                .to_string(),
                 retry_after_seconds: None,
+                transport: true,
             }
             .into(),
         }
@@ -434,9 +554,7 @@ impl Client {
         // The runtime writes a comment as soon as it subscribed; wait for it.
         let mut first = Vec::new();
         loop {
-            let chunk = body.next().await.ok_or_else(|| {
-                anyhow::anyhow!("the ARK runtime at {} closed the event stream", self.addr)
-            })??;
+            let chunk = body.next().await.ok_or_else(|| self.stream_closed())??;
             let (ready, events) = lines.push(&chunk);
             first.extend(events);
             if ready {
@@ -470,15 +588,25 @@ impl Client {
         format!("{}/?token={}", self.base, self.token)
     }
 
-    fn unreachable(&self, e: reqwest::Error) -> anyhow::Error {
-        anyhow::anyhow!("cannot reach the ARK runtime at {}: {e}", self.addr)
+    fn unreachable(&self, e: reqwest::Error) -> Failure {
+        Failure::Unreachable {
+            addr: self.addr.clone(),
+            cause: e.to_string(),
+        }
     }
 
-    fn status(&self, code: u16) -> anyhow::Result<()> {
+    fn stream_closed(&self) -> Failure {
+        Failure::StreamClosed {
+            addr: self.addr.clone(),
+        }
+    }
+
+    fn status(&self, code: u16) -> Result<(), Failure> {
+        let addr = self.addr.clone();
         match code {
             200 => Ok(()),
-            401 => anyhow::bail!("the ARK runtime at {} refused the access token", self.addr),
-            s => anyhow::bail!("the ARK runtime at {} answered HTTP {s}", self.addr),
+            401 => Err(Failure::TokenRefused { addr }),
+            status => Err(Failure::Status { addr, status }),
         }
     }
 }

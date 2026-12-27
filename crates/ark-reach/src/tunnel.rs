@@ -277,6 +277,14 @@ enum Ended {
     Before(String),
 }
 
+/// Why `ssh` ended, from its last stderr lines.
+struct Why {
+    words: String,
+    /// The words already say what is wrong with forwarding, so asking the computer adds
+    /// nothing.
+    about_forwarding: bool,
+}
+
 impl Job {
     async fn keep(self, tx: watch::Sender<TunnelState>) {
         let mut wait = FIRST_WAIT;
@@ -312,17 +320,24 @@ impl Job {
         format!("{} does not allow forwarding (sshd_config)", self.name())
     }
 
-    /// Words for a tunnel that is not answering, from `ssh`'s last stderr lines.
-    fn reason(&self, lines: &[String]) -> String {
+    /// Why a tunnel is not answering, from `ssh`'s last stderr lines.
+    fn reason(&self, lines: &[String]) -> Why {
         let all = lines.join("\n").to_ascii_lowercase();
         if all.contains("administratively prohibited") {
-            return self.refused_words();
+            return Why {
+                words: self.refused_words(),
+                about_forwarding: true,
+            };
         }
         let last = last_line(&lines.join("\n"));
-        if last.is_empty() {
+        let words = if last.is_empty() {
             format!("{} is not answering", self.name())
         } else {
             format!("{} is not answering: {last}", self.name())
+        };
+        Why {
+            about_forwarding: last.contains("forwarding"),
+            words,
         }
     }
 
@@ -430,7 +445,7 @@ impl Job {
                 if let Ok(Some(_)) = child.try_wait() {
                     tree.disarm();
                     tokio::time::sleep(Duration::from_millis(100)).await;
-                    return Err(self.reason(&seen(&lines)));
+                    return Err(self.reason(&seen(&lines)).words);
                 }
                 if ready.load(Ordering::SeqCst) {
                     if let Some(s) = probe(&at).await {
@@ -453,11 +468,11 @@ impl Job {
         if refusing(&self.near, refused(first)).await {
             tokio::time::sleep(Duration::from_millis(100)).await;
             drop(child);
-            let mut why = self.reason(&seen(&lines));
-            if !why.contains("forwarding") && refusing(&self.near, self.answers_there()).await {
-                why = self.refused_words();
+            let why = self.reason(&seen(&lines));
+            if !why.about_forwarding && refusing(&self.near, self.answers_there()).await {
+                return Ended::Before(self.refused_words());
             }
-            return Ended::Before(why);
+            return Ended::Before(why.words);
         }
         tx.send_replace(TunnelState::Up);
         // Connections relayed from the port; they end with this `ssh`.
@@ -488,7 +503,7 @@ impl Job {
         }
         tree.disarm();
         tokio::time::sleep(Duration::from_millis(100)).await;
-        Ended::AfterUp(self.reason(&seen(&lines)))
+        Ended::AfterUp(self.reason(&seen(&lines)).words)
     }
 }
 
@@ -613,16 +628,37 @@ mod tests {
             remote: "/y".into(),
             wake: Default::default(),
         };
+        let prohibited = job
+            .reason(&["channel 2: open failed: administratively prohibited: open failed".into()]);
         assert_eq!(
-            job.reason(&[
-                "channel 2: open failed: administratively prohibited: open failed".into()
-            ]),
+            prohibited.words,
             "vps does not allow forwarding (sshd_config)"
         );
+        assert!(prohibited.about_forwarding);
+        let closed = job.reason(&["Connection closed by 127.0.0.1 port 2222".into()]);
         assert_eq!(
-            job.reason(&["Connection closed by 127.0.0.1 port 2222".into()]),
+            closed.words,
             "vps is not answering: Connection closed by 127.0.0.1 port 2222"
         );
-        assert_eq!(job.reason(&[]), "vps is not answering");
+        assert!(!closed.about_forwarding);
+        let silent = job.reason(&[]);
+        assert_eq!(silent.words, "vps is not answering");
+        assert!(!silent.about_forwarding);
+        let said = job.reason(&["Could not request local forwarding.".into()]);
+        assert_eq!(
+            said.words,
+            "vps is not answering: Could not request local forwarding."
+        );
+        assert!(said.about_forwarding);
+        let named = Job {
+            target: Target::parse("forwarding").unwrap(),
+            ..job
+        };
+        let down = named.reason(&["Connection closed".into()]);
+        assert_eq!(down.words, "forwarding is not answering: Connection closed");
+        assert!(
+            !down.about_forwarding,
+            "the computer's name is not ssh's words"
+        );
     }
 }

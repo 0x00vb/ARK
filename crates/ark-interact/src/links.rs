@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use tokio::sync::{broadcast, watch};
 
 use crate::attention::Item;
-use crate::remote::{Client, Download};
+use crate::remote::{Client, Download, Failure, ProtocolError};
 use ark_sdk::prelude::ApprovalDecision;
 
 /// A runtime elsewhere: what a person calls it, where it is, and the token this runtime uses
@@ -67,6 +67,27 @@ pub enum State {
     Refused,
     /// It answers, but has no list to give (an older version).
     TooOld,
+}
+
+/// What an error from a link says about it, when it says the link is not well.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Trouble {
+    /// It refused this runtime's token.
+    Refused,
+    /// It has no such method.
+    TooOld,
+    /// No answer.
+    Down,
+}
+
+impl Trouble {
+    fn state(self) -> State {
+        match self {
+            Trouble::Refused => State::Refused,
+            Trouble::TooOld => State::TooOld,
+            Trouble::Down => State::Down,
+        }
+    }
 }
 
 /// A link as a client sees it: its name, its state, and whether it had items when it last
@@ -550,11 +571,11 @@ async fn call_within(
         Ok(Ok(v)) => Ok(v),
         // In words, without the address or the token.
         Ok(Err(e)) => match classify(&e) {
-            State::Ok => Err(anyhow::anyhow!(
+            None => Err(anyhow::anyhow!(
                 "{name}: {}",
                 strip(&format!("{e:#}"), &f.link)
             )),
-            _ => Err(anyhow::anyhow!(plain(&e, &f.link))),
+            Some(_) => Err(anyhow::anyhow!(plain(&e, &f.link))),
         },
         Err(_) => anyhow::bail!("{name} is not answering"),
     }
@@ -570,40 +591,52 @@ fn strip(s: &str, l: &Link) -> String {
 /// The words for an error from `runtime`, without its address or token.
 pub fn plain(e: &anyhow::Error, l: &Link) -> String {
     match classify(e) {
-        State::Refused => format!("{} signed this computer out: pair again", l.name),
-        State::TooOld => format!("{} runs an older version that cannot do this", l.name),
-        State::Down => format!("{} is not answering", l.name),
-        _ => strip(&format!("{e:#}"), l),
+        Some(Trouble::Refused) => format!("{} signed this computer out: pair again", l.name),
+        Some(Trouble::TooOld) => {
+            format!("{} runs an older version that cannot do this", l.name)
+        }
+        Some(Trouble::Down) => format!("{} is not answering", l.name),
+        None => strip(&format!("{e:#}"), l),
     }
 }
 
 /// What a failed read says about a link: an answer it should not give counts as not
 /// answering.
-fn trouble(e: &anyhow::Error) -> State {
-    match classify(e) {
-        State::Ok => State::Down,
-        s => s,
+fn trouble(e: &anyhow::Error) -> Trouble {
+    classify(e).unwrap_or(Trouble::Down)
+}
+
+/// A read that took longer than it may.
+#[derive(Debug)]
+struct TimedOut;
+
+impl std::fmt::Display for TimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("timed out")
     }
 }
 
-/// What an error from a link says about it: the client's own words for a 401, the runtime's
-/// for a method it does not have, the client's for no answer. Anything else is an answer (the
-/// runtime is there and said no): `Ok`.
-fn classify(e: &anyhow::Error) -> State {
-    let s = e.to_string();
-    if s.starts_with("the ARK runtime at ") && s.ends_with(" refused the access token") {
-        State::Refused
-    } else if s.starts_with("unknown method `") {
-        State::TooOld
-    } else if s.starts_with("cannot reach the ARK runtime at ")
-        || (s.starts_with("the ARK runtime at ")
-            && (s.contains(" answered HTTP ") || s.ends_with(" closed the event stream")))
-        || s == "timed out"
-    {
-        State::Down
-    } else {
-        State::Ok
+impl std::error::Error for TimedOut {}
+
+/// What an error from a link says about it, from the kind of error the client or this module
+/// made. Anything else is an answer (the runtime is there and said no): `None`. A kind is found
+/// through any context an error was given on its way here.
+fn classify(e: &anyhow::Error) -> Option<Trouble> {
+    if let Some(failure) = e.downcast_ref::<Failure>() {
+        return match failure {
+            Failure::TokenRefused { .. } => Some(Trouble::Refused),
+            Failure::UnknownMethod(_) => Some(Trouble::TooOld),
+            Failure::Unreachable { .. } | Failure::Status { .. } | Failure::StreamClosed { .. } => {
+                Some(Trouble::Down)
+            }
+            Failure::FromInside(_) => None,
+            _ => Some(Trouble::Down),
+        };
     }
+    let transport = e
+        .downcast_ref::<ProtocolError>()
+        .is_some_and(ProtocolError::is_transport);
+    (transport || e.is::<TimedOut>()).then_some(Trouble::Down)
 }
 
 /// Keep `f`'s list: read it, then read it again on each of its `attention` events; when the
@@ -627,7 +660,7 @@ async fn follow(
         let (f, changed) = (f_ref, changed_ref);
         let v = tokio::time::timeout(limit, f.client.call("attention", json!({})))
             .await
-            .map_err(|_| anyhow::anyhow!("timed out"))??;
+            .map_err(|_| TimedOut)??;
         // One by one: an item a newer runtime words differently is left out, not the list.
         let items: Vec<Item> = v
             .as_array()
@@ -662,7 +695,7 @@ async fn follow(
             CALL
         };
         if let Err(e) = read(limit).await {
-            set(trouble(&e));
+            set(trouble(&e).state());
             now = nap(&mut tries, &mut woken).await;
             continue;
         }
@@ -685,7 +718,7 @@ async fn follow(
         let mut rx = match f.client.events_alive().await {
             Ok(rx) => rx,
             Err(e) => {
-                set(trouble(&e));
+                set(trouble(&e).state());
                 now = nap(&mut tries, &mut woken).await;
                 continue;
             }
@@ -734,7 +767,7 @@ async fn follow(
             tries = 0;
             continue;
         }
-        set(ended.as_ref().map(trouble).unwrap_or(State::Down));
+        set(ended.as_ref().map_or(State::Down, |e| trouble(e).state()));
         // A stream that ended before a word is no better than no stream: back off.
         if heard {
             tries = 0;
@@ -865,5 +898,150 @@ mod hub_reads {
         ] {
             assert!(!client_read_allowed(refused), "{refused}");
         }
+    }
+}
+
+#[cfg(test)]
+mod classified {
+    use super::{classify, plain, Link, TimedOut, Trouble};
+    use crate::remote::Client;
+    use serde_json::json;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A runtime on loopback that answers its first connection with `raw` and closes it.
+    async fn answering(raw: String) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut chunk = [0u8; 4096];
+            let _ = s.read(&mut chunk).await;
+            let _ = s.write_all(raw.as_bytes()).await;
+        });
+        url
+    }
+
+    fn http(status: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    async fn failed(url: &str) -> anyhow::Error {
+        Client::new(url, "secret")
+            .call("attention", json!({}))
+            .await
+            .unwrap_err()
+    }
+
+    fn link(url: &str) -> Link {
+        Link::new("macbook", url, "secret")
+    }
+
+    #[tokio::test]
+    async fn a_closed_port_is_down() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let e = failed(&url).await;
+        assert_eq!(classify(&e), Some(Trouble::Down));
+        assert_eq!(plain(&e, &link(&url)), "macbook is not answering");
+    }
+
+    #[tokio::test]
+    async fn a_401_on_the_runtime_is_refused() {
+        let url = answering(http("401 Unauthorized", "token")).await;
+        let e = failed(&url).await;
+        assert_eq!(classify(&e), Some(Trouble::Refused));
+        assert_eq!(
+            plain(&e, &link(&url)),
+            "macbook signed this computer out: pair again"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_401_on_the_client_surface_is_down_as_it_always_was() {
+        let url = answering(http("401 Unauthorized", "token")).await;
+        let e = Client::new(&url, "secret")
+            .client_hello()
+            .await
+            .unwrap_err();
+        assert_eq!(classify(&e), Some(Trouble::Down));
+    }
+
+    #[tokio::test]
+    async fn a_503_is_down() {
+        let url = answering(http("503 Service Unavailable", "no")).await;
+        let e = failed(&url).await;
+        assert_eq!(classify(&e), Some(Trouble::Down));
+        assert_eq!(plain(&e, &link(&url)), "macbook is not answering");
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_closes_before_it_begins_is_down() {
+        let url = answering(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                .into(),
+        )
+        .await;
+        let e = Client::new(&url, "secret")
+            .events_alive()
+            .await
+            .unwrap_err();
+        assert_eq!(classify(&e), Some(Trouble::Down));
+    }
+
+    #[tokio::test]
+    async fn a_method_the_runtime_lacks_is_too_old() {
+        let body = json!({ "ok": false, "error": "unknown method `attention`" }).to_string();
+        let url = answering(http("200 OK", &body)).await;
+        let e = failed(&url).await;
+        assert_eq!(classify(&e), Some(Trouble::TooOld));
+        assert_eq!(
+            plain(&e, &link(&url)),
+            "macbook runs an older version that cannot do this"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_says_no_is_not_trouble() {
+        let body = json!({ "ok": false, "error": "that is no longer waiting" }).to_string();
+        let url = answering(http("200 OK", &body)).await;
+        let e = failed(&url).await;
+        assert_eq!(classify(&e), None);
+        assert_eq!(plain(&e, &link(&url)), "that is no longer waiting");
+
+        let body =
+            json!({ "ok": false, "error": "ARK started this program, so it cannot drive ARK" })
+                .to_string();
+        let url = answering(http("200 OK", &body)).await;
+        assert_eq!(classify(&failed(&url).await), None);
+    }
+
+    #[test]
+    fn a_read_that_took_too_long_is_down() {
+        let e = anyhow::Error::from(TimedOut);
+        assert_eq!(classify(&e), Some(Trouble::Down));
+        assert_eq!(e.to_string(), "timed out");
+    }
+
+    #[test]
+    fn an_error_made_of_the_same_words_is_not_trouble() {
+        for words in [
+            "timed out",
+            "cannot reach the ARK runtime at http://x: refused",
+            "the ARK runtime at http://x refused the access token",
+            "unknown method `x`",
+        ] {
+            assert_eq!(classify(&anyhow::anyhow!(words)), None, "{words}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failure_is_found_through_the_context_it_was_given() {
+        let url = answering(http("401 Unauthorized", "token")).await;
+        let e = failed(&url).await.context("opening the page");
+        assert_eq!(classify(&e), Some(Trouble::Refused));
     }
 }

@@ -474,8 +474,14 @@ const scenarios = {
       view.setComposer({ placeholder: "Writer is paused", disabled: true });
       view.actions.append(Object.assign(document.createElement("button"), { className: "btn primary", textContent: "Resume" }));
       const refused = { placeholder: input.placeholder, disabled: input.disabled, send: getComputedStyle(pane.querySelector(".composer .send")).display };
-      // Scrolled up, a turn drawn again keeps its place.
+      // Scrolled up, a turn drawn again keeps its place. The draw ends at the bottom in a frame;
+      // the page learns that position from the scroll event of the frame after, and only then
+      // does going up read as the person leaving the bottom.
       const scroller = pane.querySelector(".scroller");
+      for (let frame = 0; frame < 2; frame++) await new Promise((ok) => requestAnimationFrame(ok));
+      // WebKit keeps a place by itself (scroll anchoring); older web views do not. The view's
+      // own anchoring is what is checked.
+      scroller.style.overflowAnchor = "none";
       const target = pane.querySelectorAll(".turn")[3];
       scroller.scrollTop = target.offsetTop + 20;
       scroller.dispatchEvent(new Event("scroll"));
@@ -3345,6 +3351,7 @@ async function accent(page) {
   // Colours are read once the button's transition has ended.
   const mode = (m) => page.evaluate((m) => window.arkTheme.setMode(m), m).then(() => page.waitForTimeout(250));
   assert.equal(await page.evaluate(() => document.documentElement.style.getPropertyValue("--app-accent")), "rgb(51, 94, 183)");
+  await manual(page);
   await page.locator("#input").fill("Save the notes");
   await page.keyboard.press("Enter");
   const allow = ".approval:not(.decided) .btn.primary";

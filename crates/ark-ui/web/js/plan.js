@@ -648,7 +648,7 @@ function plan(el, ark, deps, params) {
   const calendarSoon = () => { clearTimeout(calendarTimer); calendarTimer = setTimeout(() => { if (alive && !el.hidden) void loadCalendar(); }, 150); };
   setView(localStorage.getItem(VIEW));
 
-  const refresh = () => { void store.refresh().catch(() => {}); return flushPending(ark, deps).then(load).catch(() => { if (alive) draw("Your schedules could not be read. Try again."); }); };
+  const refresh = () => { void store.refresh(); return flushPending(ark, deps).then(load).catch(() => { if (alive) draw("Your schedules could not be read. Try again."); }); };
   void refresh();
   /// `{ task }` opens it, `{ new: {…} }` starts one, `{ view }` picks how it shows.
   const take = (p) => {

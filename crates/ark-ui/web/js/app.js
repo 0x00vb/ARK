@@ -2594,8 +2594,8 @@ function registerWork() {
   waiting.on(count);
   for (const name of ["ark:approval", "ark:approval_closed"]) window.ark.on(name, () => queueMicrotask(count));
   document.addEventListener("ark:scope", count);
-  window.ark.on("ark:orch", (m) => { if (!m.ref) store.heard(m); });
-  for (const name of ["ark:orch_lagged", "ark:connected"]) window.ark.on(name, () => void store.refresh());
+  window.ark.on("ark:orch", (m) => { if (hasAgentView() && !m.ref) store.heard(m); });
+  for (const name of ["ark:orch_lagged", "ark:connected"]) window.ark.on(name, () => { if (hasAgentView()) void store.refresh(); });
   store.recall();
   count();
   (window.requestIdleCallback || ((run) => setTimeout(run, 400)))(() => { if (hasAgentView()) void store.refresh(); });

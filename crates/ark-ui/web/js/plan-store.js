@@ -52,9 +52,10 @@ export class PlanStore {
     } catch { localStorage.removeItem(LAST); }
   }
 
-  /// Reads every project again; asks at the same time share one read.
+  /// Reads every project again; asks at the same time share one read. When the runtime does not
+  /// answer, what was known stays and the next ask reads it.
   refresh() {
-    this.reading ||= this.read().finally(() => { this.reading = null; });
+    this.reading ||= this.read().catch(() => {}).finally(() => { this.reading = null; });
     return this.reading;
   }
 

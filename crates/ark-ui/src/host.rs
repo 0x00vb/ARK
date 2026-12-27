@@ -840,8 +840,11 @@ pub struct Host {
     /// What a listing last read from a computer about each agent placed there, and when
     /// (`placed.rs`): reused for a moment.
     placed_reads: Mutex<HashMap<String, (std::time::Instant, Option<placed::Work>)>>,
-    /// One listing of placed agents asks their computers at a time; another waits and reuses it.
-    placed_listing: tokio::sync::Mutex<()>,
+    /// Reads of other computers in flight (`placed`), and the computers read since start.
+    reading: Mutex<HashMap<String, placed::Refresh>>,
+    read_places: Mutex<std::collections::HashSet<String>>,
+    /// One listing at a time decides which computers to read; none waits for them under it.
+    planning: tokio::sync::Mutex<()>,
     /// Chats currently allowed to operate each worker setup terminal. Several windows may
     /// reconnect to the same live process.
     worker_setup_owners: Mutex<HashMap<String, std::collections::HashSet<String>>>,
@@ -1463,7 +1466,9 @@ impl Host {
             setup_terms: Mutex::new(Default::default()),
             worker_setup_terms: Mutex::new(Default::default()),
             placed_reads: Mutex::new(Default::default()),
-            placed_listing: tokio::sync::Mutex::new(()),
+            reading: Mutex::new(Default::default()),
+            read_places: Mutex::new(Default::default()),
+            planning: tokio::sync::Mutex::new(()),
             worker_setup_owners: Mutex::new(Default::default()),
             copy_locks: Mutex::new(Default::default()),
             computers: Default::default(),

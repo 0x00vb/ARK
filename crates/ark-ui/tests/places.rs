@@ -3756,48 +3756,90 @@ async fn the_agent_folder_operation_stays_within_its_chats_project() {
     assert!(e.contains("no linked chat owns that resource"), "{e}");
 }
 
-/// A stand-in for the network between two computers: it passes bytes until frozen, then holds
-/// them, so a computer seems to take a call and never answer it.
-async fn stalling_proxy(to: u16) -> (u16, Arc<std::sync::atomic::AtomicBool>) {
-    use std::sync::atomic::AtomicBool;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let frozen = Arc::new(AtomicBool::new(false));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let flag = frozen.clone();
-    tokio::spawn(async move {
-        while let Ok((client, _)) = listener.accept().await {
-            let Ok(server) = tokio::net::TcpStream::connect(("127.0.0.1", to)).await else {
-                continue;
-            };
-            let (client_read, client_write) = client.into_split();
-            let (server_read, server_write) = server.into_split();
-            for (mut from, mut into) in [
-                (
-                    Box::new(client_read) as Box<dyn tokio::io::AsyncRead + Unpin + Send>,
-                    Box::new(server_write) as Box<dyn tokio::io::AsyncWrite + Unpin + Send>,
-                ),
-                (Box::new(server_read), Box::new(client_write)),
-            ] {
-                let flag = flag.clone();
-                tokio::spawn(async move {
-                    let mut buf = vec![0u8; 16 * 1024];
-                    while let Ok(n) = from.read(&mut buf).await {
-                        if n == 0 {
-                            break;
+/// A stand-in for the network between two computers: it passes bytes, late or not at all.
+#[derive(Clone, Default)]
+struct Wire {
+    /// Added to every run of bytes, each way, keeping their order.
+    delay_ms: Arc<AtomicUsize>,
+    /// Hold every byte: a computer takes a call and never answers it.
+    frozen: Arc<std::sync::atomic::AtomicBool>,
+    /// Refuse new connections and close the open ones: the computer is off.
+    cut: tokio::sync::watch::Sender<bool>,
+    /// Connections tried, refused ones too.
+    tries: Arc<AtomicUsize>,
+}
+
+impl Wire {
+    async fn to(to: u16) -> (u16, Wire) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let wire = Wire::default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let this = wire.clone();
+        tokio::spawn(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                this.tries.fetch_add(1, Ordering::SeqCst);
+                if *this.cut.borrow() {
+                    continue;
+                }
+                let Ok(server) = tokio::net::TcpStream::connect(("127.0.0.1", to)).await else {
+                    continue;
+                };
+                let (client_read, client_write) = client.into_split();
+                let (server_read, server_write) = server.into_split();
+                for (mut from, mut into) in
+                    [(client_read, server_write), (server_read, client_write)]
+                {
+                    let frozen = this.frozen.clone();
+                    let this = this.clone();
+                    let mut cut = this.cut.subscribe();
+                    let (tx, mut rx) =
+                        tokio::sync::mpsc::unbounded_channel::<(tokio::time::Instant, Vec<u8>)>();
+                    tokio::spawn(async move {
+                        let pass = async {
+                            let mut buf = vec![0u8; 16 * 1024];
+                            while let Ok(n @ 1..) = from.read(&mut buf).await {
+                                let late = this.delay_ms.load(Ordering::SeqCst) as u64;
+                                let due = tokio::time::Instant::now() + Duration::from_millis(late);
+                                if tx.send((due, buf[..n].to_vec())).is_err() {
+                                    break;
+                                }
+                            }
+                        };
+                        tokio::select! {
+                            _ = pass => {}
+                            _ = cut.wait_for(|cut| *cut) => {}
                         }
-                        while flag.load(Ordering::SeqCst) {
-                            tokio::time::sleep(Duration::from_millis(20)).await;
+                    });
+                    tokio::spawn(async move {
+                        while let Some((due, bytes)) = rx.recv().await {
+                            tokio::time::sleep_until(due).await;
+                            while frozen.load(Ordering::SeqCst) {
+                                tokio::time::sleep(Duration::from_millis(20)).await;
+                            }
+                            if into.write_all(&bytes).await.is_err() {
+                                break;
+                            }
                         }
-                        if into.write_all(&buf[..n]).await.is_err() {
-                            break;
-                        }
-                    }
-                });
+                    });
+                }
             }
-        }
-    });
-    (port, frozen)
+        });
+        (port, wire)
+    }
+
+    fn freeze(&self) {
+        self.frozen.store(true, Ordering::SeqCst);
+    }
+
+    fn delay(&self, each_way: Duration) {
+        self.delay_ms
+            .store(each_way.as_millis() as usize, Ordering::SeqCst);
+    }
+
+    fn cut(&self, cut: bool) {
+        self.cut.send_replace(cut);
+    }
 }
 
 fn said(error: anyhow::Result<Value>) -> String {
@@ -3810,10 +3852,10 @@ fn said(error: anyhow::Result<Value>) -> String {
 async fn a_far_computer_that_does_not_answer_gives_an_error_within_the_bound() {
     let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
-    let (through, frozen) = stalling_proxy(port).await;
+    let (through, wire) = Wire::to(port).await;
     let a = linked(dir_a.path(), through, &token, Arc::new(AtomicUsize::new(0))).await;
     let (project, _) = moved_scout(&a, json!({"name":"scout"})).await;
-    frozen.store(true, Ordering::SeqCst);
+    wire.freeze();
     let began = std::time::Instant::now();
     let error = said(
         a.call("agent_chats", json!({"project": project, "agent": "scout"}))
@@ -4632,7 +4674,7 @@ async fn a_schedule_of_an_agent_this_computer_did_not_place_is_refused() {
 async fn a_listing_asks_a_computer_within_one_bound_and_shares_what_it_read() {
     let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
-    let (through, frozen) = stalling_proxy(port).await;
+    let (through, wire) = Wire::to(port).await;
     let a = linked(dir_a.path(), through, &token, Arc::new(AtomicUsize::new(0))).await;
     let _ = moved_scout(&a, json!({"name":"scout","tools":["notes.*"]})).await;
     tokio::time::sleep(Duration::from_millis(2100)).await;
@@ -4659,7 +4701,7 @@ async fn a_listing_asks_a_computer_within_one_bound_and_shares_what_it_read() {
     // What a listing just read is reused: a computer that stops answering costs the next
     // listing nothing.
     a.call("agents", json!({"all":true})).await.unwrap();
-    frozen.store(true, Ordering::SeqCst);
+    wire.freeze();
     let began = std::time::Instant::now();
     let again = a.call("agents", json!({"all":true})).await.unwrap();
     assert!(
@@ -4684,4 +4726,78 @@ async fn a_listing_asks_a_computer_within_one_bound_and_shares_what_it_read() {
         began.elapsed()
     );
     assert!(row_of(&stale, "scout").is_some(), "{stale}");
+}
+
+/// Listings never wait on a computer that was read before: a stalled one costs a moment, and
+/// windows are told when what it says differs.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stalled_computer_does_not_hold_up_a_listing() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let (through, wire) = Wire::to(port).await;
+    let a = linked(dir_a.path(), through, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (project, _) = moved_scout(&a, json!({"name":"scout","title":"Scout"})).await;
+    let chats = a
+        .call("agent_chats", json!({"project": project, "agent": "scout"}))
+        .await
+        .unwrap();
+    a.call("agents", json!({"all":true})).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+
+    wire.delay(Duration::from_millis(400));
+    let mine = project_of(&b).await;
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper"}}),
+    )
+    .await
+    .unwrap_or_else(|e| panic!("{mine}: {e}"));
+    let seen = record(&a);
+    let began = std::time::Instant::now();
+    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    let listed = began.elapsed();
+    assert!(row_of(&all, "scout").is_some(), "{all}");
+    assert!(listed < Duration::from_millis(300), "{listed:?}");
+
+    let began = std::time::Instant::now();
+    let again = a
+        .call("agent_chats", json!({"project": project, "agent": "scout"}))
+        .await
+        .unwrap();
+    let chats_listed = began.elapsed();
+    assert_eq!(again, chats);
+    assert!(
+        chats_listed < Duration::from_millis(300),
+        "{chats_listed:?}"
+    );
+    println!("stalled computer: agents {listed:?}, agent_chats {chats_listed:?}");
+
+    until("windows to be told of the new agent", async || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|v| v["kind"] == "attention" && v["linked"] == true)
+            && row_of(
+                &a.call("agents", json!({"all":true})).await.unwrap(),
+                "keeper",
+            )
+            .is_some()
+    })
+    .await;
+
+    // Off altogether: both listings still answer from memory.
+    wire.cut(true);
+    for call in ["agents", "agent_chats"] {
+        let began = std::time::Instant::now();
+        a.call(
+            call,
+            json!({"all":true, "project": project, "agent": "scout"}),
+        )
+        .await
+        .unwrap();
+        assert!(began.elapsed() < Duration::from_millis(300), "{call}");
+    }
 }

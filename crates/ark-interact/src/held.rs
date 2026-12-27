@@ -283,6 +283,11 @@ pub fn mirror_project(engine: &Engine, seen: MirrorProject) -> anyhow::Result<Pr
         !seen.runtime.is_empty() && !seen.remote.is_empty(),
         "a computer's project names its computer"
     );
+    // Computers are read at once: two with a project of one name must not take the same name.
+    static NAMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _naming = NAMING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let key = format!("{}:{}", seen.runtime, seen.remote);
     let kept: Option<MirrorProject> = engine
         .store

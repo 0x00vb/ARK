@@ -202,6 +202,10 @@ fn write_dictation_chunk(
     Ok(upload.next)
 }
 
+fn orch_text(project: &str, task: &str, agent: &str, text: &str) -> Value {
+    json!({ "kind": "orch_text", "project": project, "task": task, "agent": agent, "text": text })
+}
+
 /// Pass the orchestrator's events to every window as `{kind: "orch", event, line, tone,
 /// activity}`: the line a task's timeline shows for it (none for events a timeline leaves
 /// out), and for an agent's runtime event the activity the conversation would show for it
@@ -224,10 +228,7 @@ async fn forward_orchestration(
                     event: HarnessEvent::TextDelta { text },
                 } = &ev.kind
                 {
-                    feed.send_live(json!({
-                        "kind": "orch_text", "project": ev.project, "task": task,
-                        "agent": agent, "text": text,
-                    }));
+                    feed.send_live(orch_text(&ev.project, task, agent, text));
                     continue;
                 }
                 // A result posted into a chat: shown there live, like its turns.
@@ -264,15 +265,26 @@ async fn forward_attention(
             Err(broadcast::error::RecvError::Closed) => return,
         };
         let Some(host) = host.upgrade() else { return };
-        // Streamed text goes live only, as `orch_text` (`forward_orchestration`): as an `orch`
-        // event it would be numbered and kept, and each chunk would read as a change.
-        if matches!(
-            ev.kind,
-            EventKind::Agent {
-                event: HarnessEvent::TextDelta { .. },
-                ..
+        // Streamed text goes live only, as `orch_text`: as an `orch` event it would be numbered
+        // and kept, and each chunk would read as a change. The project the window shows has it
+        // from `forward_orchestration`; another one a chat beside it follows has it from here.
+        if let EventKind::Agent {
+            task,
+            agent,
+            event: HarnessEvent::TextDelta { text },
+        } = &ev.kind
+        {
+            let shown = matches!(&*host.orch.lock().unwrap(),
+                Some((o, _)) if o.project().id.as_str() == ev.project.as_str());
+            if !shown
+                && !host
+                    .resource_subscribers
+                    .aliases(ResourceKind::Project, &ev.project, "orch")
+                    .is_empty()
+            {
+                host.feed
+                    .send_live(orch_text(&ev.project, task, agent, text));
             }
-        ) {
             continue;
         }
         if matches!(

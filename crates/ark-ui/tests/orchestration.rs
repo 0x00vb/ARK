@@ -1386,6 +1386,50 @@ async fn agent_contact_search_reads_other_projects_without_opening_or_running_th
     );
 }
 
+/// A chat beside the one the window shows, in another project, has its text as it is written:
+/// each piece once, and only for a project a window follows.
+#[tokio::test]
+async fn text_streams_from_another_project_that_a_window_follows() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Arc::new(
+        MockProvider::new("m", vec![]).with_fallback(|_| Completion {
+            content: "Hello from beside.\n\nThat is all there is to say here.".into(),
+            tool_calls: vec![],
+            usage: Usage::default(),
+        }),
+    );
+    let host = open_with(dir.path(), Arc::new(AtomicUsize::new(0)), model).await;
+    let beside = host.call("summary", json!({})).await.unwrap()["location"].clone();
+    let agent = json!({ "spec": { "name": "scribe" } });
+    host.call("spawn_agent", agent.clone()).await.unwrap();
+    host.call("add_project", json!({ "name": "Second" }))
+        .await
+        .unwrap();
+    let mut rx = host.subscribe();
+    let ask = |kind: &str, input: Value| {
+        host.0.call(
+            "resource",
+            json!({ "ref": { "location": beside, "kind": "project", "id": "" }, "operation": { "kind": kind, "input": input } }),
+        )
+    };
+    let work = json!({ "agent": "scribe", "task": { "objective": "say hello" } });
+    ask("graph", json!({})).await.unwrap();
+    ask("submit_task", work).await.unwrap();
+    let said = std::cell::RefCell::new(String::new());
+    wait_for(&mut rx, "the task beside finished", |v| {
+        if v["kind"] == "orch_text" {
+            assert_eq!(v["project"], beside["project"]);
+            said.borrow_mut().push_str(v["text"].as_str().unwrap());
+        }
+        orch_type(v, "task_finished")
+    })
+    .await;
+    assert_eq!(
+        said.into_inner(),
+        "Hello from beside.\n\nThat is all there is to say here."
+    );
+}
+
 #[tokio::test]
 async fn new_chat_agent_creation_is_origin_scoped_and_never_upserts() {
     let dir = tempfile::tempdir().unwrap();

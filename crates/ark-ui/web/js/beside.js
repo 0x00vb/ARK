@@ -113,6 +113,7 @@ export function besideViews(view, el, params, deps) {
   function close(col) {
     const at = columns.indexOf(col);
     if (columns.length < 2 || at < 0) return;
+    const held = col.box.contains(document.activeElement);
     columns.splice(at, 1);
     park(col.instance);
     col.box.remove();
@@ -120,7 +121,10 @@ export function besideViews(view, el, params, deps) {
       focused = null;
       focus(columns[Math.min(at, columns.length - 1)], true);
       focused.instance.ctl.focusInput?.();
-    } else paint();
+    } else {
+      paint();
+      if (held) focused.instance.ctl.focusInput?.();
+    }
     save();
   }
 

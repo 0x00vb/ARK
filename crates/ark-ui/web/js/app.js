@@ -1524,8 +1524,8 @@ function applySummary(s) {
   }
   if ((projectChanged || runtimeChanged) && state.view) {
     const view = registry.views.get(state.view);
-    if (view?.agentConversation && views.get(state.view)?.ctl?.holds?.(s.location)) {}
-    else if (view?.resourceScoped) showConversation(false);
+    const held = view?.agentConversation && views.get(state.view)?.ctl?.holds?.(s.location);
+    if (view?.resourceScoped && !held) showConversation(false);
     else if (view?.projectScoped) views.get(state.view)?.ctl?.update?.({ project: s.project });
   }
   composer.setModel(s.model);

@@ -4,7 +4,7 @@
 |---|---|
 | Where | Branch `calendar`, worktree `ark-calendar`. Not pushed, not released (the owner approved the release once built and reviewed) |
 | Change | ADR 0160 (tasks, schedules and calendars in one plan; a page per board; an agent's task starts at its time), ADR 0161 (projects of other computers with their folder), quiet failures of other computers |
-| Side by side | Merged from `beside`: up to three agent chats in columns, context attached to a message (ADR 0162). Desktop's half (diff comments) is on its branch `beside`. A column in another project gets no streamed text yet |
+| Side by side | Merged from `beside`: up to three agent chats in columns, context attached to a message (ADR 0162). Desktop's half (diff comments) is on its branch `beside`. |
 | Being built | Branches `feels-local`, `operator` (another agent sets up and runs a team, ADR 0163). They merge into `calendar` |
 | Gates | qa (haiku) implementation: fail (a timed task could start twice; refused changes undoing later ones; note words lost), fixed with tests. Two findings not taken: a joined computer could already read schedules, and folders travel only between the person's own computers |
 | Needs | Every joined computer and ARK Cloud on this version before their folders, tasks and notes appear |

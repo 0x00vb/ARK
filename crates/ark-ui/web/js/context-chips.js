@@ -9,7 +9,8 @@ const flying = new WeakSet();
 
 const changed = () => { for (const fn of listeners) fn(); };
 
-/// `chip`: `{ label, text, sent?(), removed?() }`, or null to take it away.
+/// `chip`: `{ label, text, taken?(), sent?(), kept?(), removed?() }`, or null to take it away. A
+/// message carries it (`taken`), then was accepted (`sent`) or not (`kept`).
 export function setChip(chat, id, chip) {
   const chips = chats.get(chat) || new Map();
   if (chip) chips.set(id, chip);
@@ -32,7 +33,7 @@ export function removeChip(chat, id) {
 export function takeChips(chat) {
   const taken = chipsOf(chat);
   if (!taken.length) return null;
-  for (const [, chip] of taken) flying.add(chip);
+  for (const [, chip] of taken) { flying.add(chip); chip.taken?.(); }
   changed();
   let open = true;
   const settle = (accepted) => {
@@ -40,13 +41,13 @@ export function takeChips(chat) {
     open = false;
     for (const [id, chip] of taken) {
       flying.delete(chip);
-      if (!accepted) continue;
+      if (!accepted) { chip.kept?.(); continue; }
       if (chats.get(chat)?.get(id) === chip) setChip(chat, id, null);
       chip.sent?.();
     }
     changed();
   };
-  return { text: taken.map(([, chip]) => chip.text).join("\n"), sent: () => settle(true), kept: () => settle(false) };
+  return { text: taken.map(([, chip]) => chip.text).join("\n\n"), sent: () => settle(true), kept: () => settle(false) };
 }
 
 export function onChips(fn) {
@@ -55,4 +56,4 @@ export function onChips(fn) {
 }
 
 /// A message's words with what was attached to them.
-export const withContext = (text, context) => [text, context?.text].filter(Boolean).join("\n");
+export const withContext = (text, context) => [text, context?.text].filter(Boolean).join("\n\n");

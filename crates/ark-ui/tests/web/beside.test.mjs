@@ -183,8 +183,10 @@ test("the focused column names the title and the sidebar; a close leaves the oth
   await agent(page, "a/Scout").click();
   await column(page, "Scout").waitFor();
   assert.deepEqual(await names(page), ["Mia", "Writer", "Scout"]);
-  await page.getByRole("button", { name: "Close Writer" }).click();
+  await page.getByRole("button", { name: "Close Writer" }).focus();
+  await page.keyboard.press("Enter");
   assert.deepEqual(await names(page), ["Mia", "Scout"]);
+  assert.equal(await page.evaluate(() => document.activeElement.closest(".beside-col")?.getAttribute("aria-label")), "Scout", "closing another column leaves the keyboard in a chat");
   await page.getByRole("button", { name: "Close Scout" }).click();
   assert.deepEqual(await names(page), ["Mia"]);
   assert.equal(await title(page), "Mia");
@@ -298,5 +300,5 @@ test("ARK's own chat sends attached context after what was typed", () => fixture
   await page.locator("#input").fill("and this");
   await page.locator("#input").press("Enter");
   await page.waitForFunction(() => !document.querySelector("#composer .composer-chip"));
-  assert.equal(calls.find((c) => c.method === "send").params.text, "and this\nx.js:3  three");
+  assert.equal(calls.find((c) => c.method === "send").params.text, "and this\n\nx.js:3  three");
 }));

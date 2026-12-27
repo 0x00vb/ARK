@@ -428,6 +428,10 @@ pub struct TaskRecord {
     #[serde(default)]
     pub context: String,
     pub origin: Origin,
+    /// The outside program the work comes from ([`crate::TaskSpec::outside`]), also on what it
+    /// delegated.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub outside: String,
     /// The person typed it in a chat ([`crate::TaskSpec::person`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub person: bool,
@@ -686,6 +690,7 @@ impl TaskRecord {
             context: spec.context.clone(),
             origin,
             person: spec.person,
+            outside: spec.outside.clone(),
             group_turn: spec.group_turn,
             images: Vec::new(),
             parent: None,

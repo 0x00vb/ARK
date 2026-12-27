@@ -739,6 +739,13 @@ impl Adapter for AgentTools {
                 })))
             }
             MESSAGE => {
+                // Words would steer work that does not ask (ADR 0163): new work asks.
+                if orch.outside(&self.task) {
+                    return Err(AdapterError::bad_input(
+                        action,
+                        "this work was asked for from outside ARK and sends no messages; use agents.start to ask an agent for work",
+                    ));
+                }
                 let to = match orch.agent_named(&self.agent, &self.task, s("to")) {
                     Ok(to) => to,
                     Err(words) => match orch.other_named(&self.agent, &self.task, s("to")).await {

@@ -62,6 +62,12 @@ pub fn rule_set_name(group: &str) -> String {
     format!("group-{group}")
 }
 
+/// The id of the group of this name in this folder.
+pub(crate) fn group_id(project: &str, name: &str) -> String {
+    let digest = blake3::hash(format!("{project}\n{}", name.to_lowercase()).as_bytes()).to_hex();
+    format!("g-{}", &digest[..20])
+}
+
 /// A group's rules as a rule set: every rule applies to every task of every member.
 pub fn rule_set(group: &str, name: &str, rules: &[String]) -> RuleSet {
     rules.iter().enumerate().fold(
@@ -93,9 +99,7 @@ impl Request {
     /// The id of a group made by this call: the same name in the same folder is the same
     /// group, so a later call updates it and a retry finds what the first one wrote.
     pub fn id(&self, project: &str) -> String {
-        let digest =
-            blake3::hash(format!("{project}\n{}", self.name.to_lowercase()).as_bytes()).to_hex();
-        format!("g-{}", &digest[..20])
+        group_id(project, &self.name)
     }
 }
 

@@ -52,7 +52,7 @@ pub mod schedule;
 mod spec;
 mod tools;
 
-pub use board::{BoardChange, Due, WorkChange, WorkItem, WorkState, WorkStep};
+pub use board::{names_the_person, BoardChange, Due, WorkChange, WorkItem, WorkState, WorkStep};
 pub use brief::Brief;
 pub use contacts::{agent_contacts, mark_schedule_agents, AgentContact};
 pub use event::{EventKind, OrchEvent};
@@ -61,10 +61,11 @@ pub use models::{AgentModels, ModelResolver, Models, ModelsBuilder, StoreLedger}
 pub use orchestrator::{
     agent_chat_scope, agent_threads, agent_threads_with, automation_attention_runs,
     automation_projects_with_work, automation_question, known, latest_thread_preview, person_tasks,
-    said, stored_automation_run, AgentThread, GeneralWorkResult, GeneralWorkStart,
-    GeneralWorkState, GrantWindow, Known, NamedProfile, Orchestrator, OrchestratorBuilder, Said,
-    UnattendedComputerGrant, WorkEntry, WorkFailure, WorkPage, WorkReceipt, WorkRunRef, WorkTarget,
-    WorkTemplate, EMPTY_ANSWER, INTERRUPTED, RESTARTED, UNATTENDED_TOKENS_PER_DAY, WAITING_PERSON,
+    said, stored_automation_run, valid_name, AgentThread, GeneralWorkResult, GeneralWorkStart,
+    GeneralWorkState, GrantWindow, GroupChange, Known, NamedProfile, Orchestrator,
+    OrchestratorBuilder, Said, UnattendedComputerGrant, WorkEntry, WorkFailure, WorkPage,
+    WorkReceipt, WorkRunRef, WorkTarget, WorkTemplate, EMPTY_ANSWER, INTERRUPTED, RESTARTED,
+    UNATTENDED_TOKENS_PER_DAY, WAITING_PERSON,
 };
 pub use participants::chat_participants;
 pub use record::{
@@ -77,7 +78,8 @@ pub use schedule::{
     ScheduleChange, ScheduleRecord, ScheduleState, When, MAX_CONTINUATIONS,
 };
 pub use spec::{
-    AgentSpec, Budget, TaskSpec, UNATTENDED_MINUTES, UNATTENDED_MODEL_CALLS, UNATTENDED_TOKENS,
+    AgentSpec, Budget, TaskSpec, STANDING_MAX_CHARS, UNATTENDED_MINUTES, UNATTENDED_MODEL_CALLS,
+    UNATTENDED_TOKENS,
 };
 pub use tools::{
     BOARD_ADD, BOARD_LIST, BOARD_UPDATE, BOARD_WRITE, CHAT, CREATE, DELEGATE, GROUPS_SET, MESSAGE,

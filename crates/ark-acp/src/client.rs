@@ -58,6 +58,7 @@ impl Worker for Acp {
         }
         // Only who and where the person is: never ARK's keys, tokens or secrets.
         cmd.env_clear();
+        cmd.env(ark_os::process::CHILD_MARKER, "1");
         for k in BASE_ENV.iter().chain(self.entry.env) {
             if let Some(v) = std::env::var_os(k) {
                 cmd.env(k, v);

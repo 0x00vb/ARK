@@ -8,12 +8,17 @@
 //!   so a runtime a service manager started runs `node` scripts as a Terminal does;
 //! - it never inherits the runtime's own credentials ([`scrub_runtime_credentials`]); a caller that
 //!   wants one in the child sets it with `.env` afterwards;
+//! - it carries [`CHILD_MARKER`];
 //! - on Windows an npm `.cmd` launcher runs its target directly. Through `cmd.exe` a command
 //!   line is cut at 8191 characters and re-quoted by `cmd`'s rules; a system prompt passed as
 //!   an argument would break.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+
+/// Set on every program ARK starts: what runs under it came from ARK. `ark-desktop mcp`
+/// refuses under it, so an agent on another agent program cannot drive ARK (ADR 0163).
+pub const CHILD_MARKER: &str = "ARK_CHILD";
 
 /// A command for `program` (a path, from [`crate::find`]) with the properties above.
 pub fn command(program: &Path) -> tokio::process::Command {
@@ -113,6 +118,7 @@ pub fn scrub_runtime_credentials(command: &mut std::process::Command) {
     for name in runtime_credential_vars() {
         command.env_remove(name);
     }
+    command.env(CHILD_MARKER, "1");
 }
 
 /// `env` without the runtime's own credentials, for an environment built as a list.
@@ -518,6 +524,12 @@ mod tests {
             Some(std::ffi::OsString::from(seen)),
             crate::find::path_for_children()
         );
+    }
+
+    #[test]
+    fn a_started_program_is_marked_as_arks() {
+        let c = std_command(Path::new("/bin/echo"));
+        assert!(c.get_envs().any(|(k, v)| k == CHILD_MARKER && v.is_some()));
     }
 
     #[test]

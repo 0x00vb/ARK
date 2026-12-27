@@ -35,7 +35,7 @@ pub const PERSON: &str = "user";
 
 /// Whether a name stands for the person (or their conversation) on the board, so an agent with
 /// that name cannot act as an agent there.
-pub(crate) fn names_the_person(name: &str) -> bool {
+pub fn names_the_person(name: &str) -> bool {
     matches!(
         name.trim().to_ascii_lowercase().as_str(),
         PERSON | "you" | "person" | "chat"

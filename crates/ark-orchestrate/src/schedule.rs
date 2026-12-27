@@ -113,6 +113,19 @@ impl When {
 
     /// Check it and put it in canonical form (days as `mon` .. `sun`, in week order; the zone
     /// as its IANA name).
+    /// [`normalized`](Self::normalized), refused when its time has passed.
+    pub fn upcoming(&self) -> Result<When, String> {
+        let when = self.normalized()?;
+        let rec = ScheduleRecord::new("", "", TaskSpec::default(), when.clone());
+        match rec.next_ms {
+            Some(_) => Ok(when),
+            None => Err(format!(
+                "{} has passed; give a time still to come",
+                rec.says
+            )),
+        }
+    }
+
     pub fn normalized(&self) -> Result<When, String> {
         let mut w = self.clone();
         if let Some(tz) = w.tz.as_deref().map(str::trim).filter(|t| !t.is_empty()) {

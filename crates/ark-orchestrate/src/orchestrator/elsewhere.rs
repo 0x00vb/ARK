@@ -133,6 +133,7 @@ impl Inner {
                 agent: owner.to_string(),
                 task: id.to_string(),
                 gate: gate.clone(),
+                outside: self.outside(id),
             })))
         });
         let store = self.engine.store.clone();

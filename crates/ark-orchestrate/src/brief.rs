@@ -209,6 +209,7 @@ mod tests {
                 task: "t-1".into(),
             },
             person: false,
+            outside: String::new(),
             images: vec![],
             parent: Some("t-1".into()),
             children: vec![],

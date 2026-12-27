@@ -18,7 +18,7 @@ import { markdown } from "./md.js";
 import { registry } from "./ext.js";
 import { ticketShell, ticketProperty, ticketMenu } from "./ticket.js";
 import { emptyState } from "./empty.js";
-import { asking as askingOn, running as runningOn, openTask as openTaskOn } from "./state.js";
+import { asking as askingOn, running as runningOn, openTask as openTaskOn, needsYou as needsYouOn } from "./state.js";
 import { dayFrom, dueWords, isLate, readDue } from "./due.js";
 
 const COLUMNS = [
@@ -67,8 +67,7 @@ const task = (id) => store.tasks[id];
 const openTask = (w) => openTaskOn(w, task);
 const running = (w) => runningOn(w, task);
 const asking = (w) => askingOn(w, task);
-/// Waiting for the person: an agent asks a question on it, or it is blocked and theirs.
-export const needsYou = (w) => w.state !== "done" && (asking(w) || (!!w.blocked && w.owner === PERSON));
+export const needsYou = (w) => needsYouOn(w, task, PERSON);
 /// The agent's own name for itself (its title), as the sidebar shows it; the id when it has none.
 const agentOf = (owner) => sharedStore.agents.find((agent) => agent.name === owner);
 const ownerName = (o) => (o === PERSON ? "You" : agentOf(o)?.title || o || "");
@@ -256,8 +255,7 @@ export function boardView(el, params, context = null) {
   const item = id => store.items.find(w => w.id === id);
   const task = id => store.tasks[id];
   const running = w => runningOn(w, task);
-  const asking = w => askingOn(w, task);
-  const needsYou = w => w.state !== "done" && (asking(w) || !!w.blocked && w.owner === PERSON);
+  const needsYou = w => needsYouOn(w, task, PERSON);
   const boardOf = id => store.boards.find(b => b.id === id);
   const itemsOn = id => store.items.filter(w => w.board === id);
   const upsert = w => { const at = store.items.findIndex(x => x.id === w.id); if (at < 0) store.items.push(w); else store.items[at] = w; };

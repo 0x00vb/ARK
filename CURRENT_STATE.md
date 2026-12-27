@@ -2,7 +2,7 @@
 
 | Item | State |
 |---|---|
-| Where | Branch `anyos`, worktree `ark-anyos`. Not merged, not released |
+| Where | Merged into `calendar`. Not released |
 | Change | A port of 127.0.0.1 as the tunnel's end where there are no Unix sockets; OSC 52 copy; a file dropped on a Terminal (ADR 0052, amendment) |
 | Not verified | Any Windows machine, two real computers, Desktop's window (WKWebView may ask for the Copy button on every copy; Tauri's own drag handling), the Docker `sshd` and `computers` tests |
 | Next | ark-desktop: build ARK's computers on Windows (it must pin this ARK) |
@@ -14,7 +14,7 @@
 | Where | Merged into `calendar`. Not released |
 | Change | `GET /ports/v1/<port>` carries a loopback port over the link; `port_open` listens here for this computer's window; Add a computer lists tailnet computers (ADR 0164) |
 | Not verified | Two real computers, a real SSH tunnel, a Windows or Linux computer, the button and the tailnet row seen in a real window, a real `tailscale status` |
-| Next | qa review, merge, dogfood between two computers |
+| Next | Dogfood between two computers |
 
 # Now, Plan, Notes, one search; projects of other computers (2026-12-27)
 
@@ -27,9 +27,10 @@
 | Screens | Merged from `fit`: every screen at every size (board evidence `fit-20261227`) |
 | Any computer | Merged from `anyos`: SSH from Windows, a program's copy (OSC 52), files dropped on a Terminal. Never run on a real Windows PC |
 | Auto | The request is the permission, and what a turn hands on follows it (ADR 0107 amendment) |
-| Gates | qa (haiku) implementation: fail (a timed task could start twice; refused changes undoing later ones; note words lost), fixed with tests. Two findings not taken: a joined computer could already read schedules, and folders travel only between the person's own computers |
+| Gates | qa (haiku) implementation: fail (a timed task could start twice; refused changes undoing later ones; note words lost), fixed with tests. Two findings not taken: a joined computer could already read schedules, and folders travel only between the person's own computers. Two later rounds on the merged code: fail, each valid finding fixed (who made an agent is never taken from a caller; a program adds nobody to a group of the person's; an agent made meanwhile is left alone, no test of its own) |
+| Checks | Every `ci.sh` step on the merged code, run past failures: fmt, protocol, version, macOS 11, clippy, release build pass; Rust 2335 pass, 2 fail, the two page scenarios known since v0.35.0 (`an_apps_conversation_draws_exactly_as_the_chat`, `primary_buttons_read_in_light_and_dark_with_any_accent`); simulated bench success 1 in every workload. The node and WebKit failures were test fixtures, fixed after that run; those files pass alone (19, 26 three times, 121). No clean `ci.sh` run yet |
 | Needs | Every joined computer and ARK Cloud on this version before their folders, tasks and notes appear |
-| Next | Recheck, merge, dogfood in Desktop, two real computers, full `ci.sh`, bench, release |
+| Next | Dogfood in Desktop, Desktop `check.sh`, push to `main`, release; two real computers |
 
 # A linked computer feels like this one (2026-12-27)
 

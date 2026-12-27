@@ -1,8 +1,21 @@
+# Core 0.71.0: one plan, one place for every computer, a team run from outside (2026-12-27)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.71.0 (2026-12-27), over v0.70.2. Branch `calendar`, owner OK ("mandale a full nomas ... una vez listo y reviewed hace el release", "mandalo a main") |
+| Holds | The sections below down to "Core 0.70.2" |
+| Dogfood | Desktop debug build on this code, two servers on one Mac, three runs of three: three chats in columns send to their own computer; a computer that stops keeps its columns ("Ops is away", no toast); one that comes back is seen after 0.4, 2.4 and 0.4 s |
+| Desktop on this code | UI 470 of 470, Rust 508 of 508, clippy both feature sets. `release-macos.test.mjs` 18 of 26 not runnable in the session that built this (its stand-in `rm` loops with that shell's own guard); script unchanged |
+| Release commit | Every `ci.sh` step, page tests included, run past failures: only the two page scenarios known since v0.35.0 fail (`an_apps_conversation_draws_exactly_as_the_chat`, `primary_buttons_read_in_light_and_dark_with_any_accent`, card 787801b6) |
+| Not verified | Two real computers, a real SSH link from Windows, a phone on mobile data, a slow link, a real Claude Code or Codex driving a team, a live model in Auto |
+| Needs | Every joined computer and ARK Cloud on this version before their folders, tasks and notes appear |
+| Next | Desktop pins this tag. Cleanup and proof work: cards `clean-s1`, `clean-s2`, `clean-s3` |
+
 # Link a computer from Windows; copy and drop in a far Terminal (2026-12-27)
 
 | Item | State |
 |---|---|
-| Where | Merged into `calendar`. Not released |
+| Where | In v0.71.0 |
 | Change | A port of 127.0.0.1 as the tunnel's end where there are no Unix sockets; OSC 52 copy; a file dropped on a Terminal (ADR 0052, amendment) |
 | Not verified | Any Windows machine, two real computers, Desktop's window (WKWebView may ask for the Copy button on every copy; Tauri's own drag handling), the Docker `sshd` and `computers` tests |
 | Next | ark-desktop: build ARK's computers on Windows (it must pin this ARK) |
@@ -11,7 +24,7 @@
 
 | Item | State |
 |---|---|
-| Where | Merged into `calendar`. Not released |
+| Where | In v0.71.0 |
 | Change | `GET /ports/v1/<port>` carries a loopback port over the link; `port_open` listens here for this computer's window; Add a computer lists tailnet computers (ADR 0164) |
 | Not verified | Two real computers, a real SSH tunnel, a Windows or Linux computer, the button and the tailnet row seen in a real window, a real `tailscale status` |
 | Next | Dogfood between two computers |
@@ -20,23 +33,23 @@
 
 | Item | State |
 |---|---|
-| Where | Branch `calendar`, worktree `ark-calendar`. Not pushed, not released (the owner approved the release once built and reviewed) |
+| Where | In v0.71.0 |
 | Change | ADR 0165 (tasks, schedules and calendars in one plan; a page per board; an agent's task starts at its time), ADR 0161 (projects of other computers with their folder), quiet failures of other computers |
 | Side by side | Merged from `beside`: up to three agent chats in columns, context attached to a message (ADR 0162). Desktop's half (diff comments) is on its branch `beside`. |
 | Outside agents | Merged from `operator`: another agent sets up and runs a team; its work always asks (ADR 0163) |
 | Screens | Merged from `fit`: every screen at every size (board evidence `fit-20261227`) |
 | Any computer | Merged from `anyos`: SSH from Windows, a program's copy (OSC 52), files dropped on a Terminal. Never run on a real Windows PC |
 | Auto | The request is the permission, and what a turn hands on follows it (ADR 0107 amendment) |
-| Gates | qa (haiku) implementation: fail (a timed task could start twice; refused changes undoing later ones; note words lost), fixed with tests. Two findings not taken: a joined computer could already read schedules, and folders travel only between the person's own computers. Two later rounds on the merged code: fail, each valid finding fixed (who made an agent is never taken from a caller; a program adds nobody to a group of the person's; an agent made meanwhile is left alone, no test of its own) |
-| Checks | Every `ci.sh` step on the merged code, run past failures: fmt, protocol, version, macOS 11, clippy, release build pass; Rust 2335 pass, 2 fail, the two page scenarios known since v0.35.0 (`an_apps_conversation_draws_exactly_as_the_chat`, `primary_buttons_read_in_light_and_dark_with_any_accent`); simulated bench success 1 in every workload. The node and WebKit failures were test fixtures, fixed after that run; those files pass alone (19, 26 three times, 121). No clean `ci.sh` run yet |
+| Gates | qa (haiku) implementation: fail (a timed task could start twice; refused changes undoing later ones; note words lost), fixed with tests. Two findings not taken: a joined computer could already read schedules, and folders travel only between the person's own computers. Two later rounds on the merged code: fail, each valid finding fixed (who made an agent is never taken from a caller; a program adds nobody to a group of the person's; what the person changes meanwhile stands). A last short round: no blocker, four should-fix on the same call, fixed with one check and `what_the_person_did_meanwhile_stands` |
+| Checks | Every `ci.sh` step on the merged code, run past failures: fmt, protocol, version, macOS 11, clippy, release build pass; Rust 2335 pass, 2 fail, the two page scenarios known since v0.35.0 (`an_apps_conversation_draws_exactly_as_the_chat`, `primary_buttons_read_in_light_and_dark_with_any_accent`); simulated bench success 1 in every workload. The node and WebKit failures were test fixtures, fixed after that run; those files pass alone (19, 26 three times, 121). The release commit's run: CURRENT_STATE, Core 0.71.0 |
 | Needs | Every joined computer and ARK Cloud on this version before their folders, tasks and notes appear |
-| Next | Dogfood in Desktop, Desktop `check.sh`, push to `main`, release; two real computers |
+| Next | Two real computers |
 
 # A linked computer feels like this one (2026-12-27)
 
 | Item | State |
 |---|---|
-| Where | Merged into `calendar`. Not released |
+| Where | In v0.71.0 |
 | Change | Listings answer from memory; a held chat shows a copy kept here; wake and network change retry at once; terminal keys do not wait (ADR 0052, amendments of 2026-12-27) |
 | Checks | `ark-ui`, `ark-interact`, `ark-reach` tests 630 pass; clippy clean. `places` `a_move_drops_a_model_the_computer_does_not_offer` is flaky here and on the base (two tests set `OLLAMA_HOST`). Web tests: 4 fail here and on the base. No full `ci.sh`, no dogfood between two real computers, WebKit page tests not run |
 | Next | Outbox for messages to a computer that is away, resume the event stream by sequence instead of a reload (research: board evidence `design-proposals-20261226`) |
@@ -45,12 +58,12 @@
 
 | Item | State |
 |---|---|
-| Where | `main`, local only: not pushed, not released (owner asked to leave it on main) |
+| Where | In v0.71.0 |
 | Change | Rename chats and agents, stop a reply, delete and restore an agent, schedule pause, resume, run and delete, files with a message. `docs/MOBILE.md` |
 | Consumer | ark-ios branch `parity` shows these only when the capability is offered. A Mac needs this in a release and a Desktop pin |
 | Checks | Workspace tests 2203 pass, 3 fail; release build and simulated bench pass. Alone: `lend` `a_computer_that_does_not_lend_refuses` and `places` `a_move_drops_a_model_the_computer_does_not_offer` also fail without this change (this Mac). WebKit page tests not run (no page change). No clean full `ci.sh` run |
 
-# Unreleased on main: short orders keep working, ark-bench doctor (2026-12-27)
+# In v0.71.0: short orders keep working, ark-bench doctor (2026-12-27)
 
 | Item | State |
 |---|---|
@@ -58,7 +71,7 @@
 | 6a07bb8 | ADR 0160: a short order whose first reply is a note-length sentence with no call is sent back; short questions, short answers and JSON are kept. `narrated_stop` 25 of 25; ark-runtime, ark-orchestrate, ark-sdk 816 of 816; ark-ui lib 131 of 131; qa (haiku) pass |
 | 9e5d81b | `ark-bench doctor --store`: read-only scan of real turns, eight signatures, scrubbed evidence. 10 tests; two reviews (haiku, sonnet), majors fixed. This Mac's store: 8 repeated calls, 5 dead turns, 2 uncalled claims, 28 waits over 2 min |
 | Not run | Page suite, full `ci.sh`, live model runs |
-| Next | Release (owner), the Doctor agent's schedule (owner card), `../board/evidence/self-check-20261227/PLAN.md` steps 4 and 5 |
+| Next | The Doctor agent's schedule (owner card), `../board/evidence/self-check-20261227/PLAN.md` steps 4 and 5 |
 
 # Core 0.70.2 patch: the title chip at once, the Board item panel (2026-12-23)
 

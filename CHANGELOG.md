@@ -2,18 +2,17 @@
 
 ## [Unreleased]
 
+## [0.71.0] - 2026-12-27
+
 ### Breaking
 
 - `ark_reach::Tunnel::socket()` is now `Tunnel::local()`, a `LocalEnd`.
-- Going to a column of an agent on another computer no longer hides the chats for a moment, and what is typed meanwhile stays in that chat.
 - `TaskSpec` and `TaskRecord` gain the public field `outside`. Code that builds either with a
   struct literal adds it.
-### Fixed
-
-- Window: views and the side pane are laid out by their own width (container queries), so a narrow
-  pane or column in a wide window folds as a narrow window does. A table in a chat or a file scrolls
-  in its box instead of breaking words into letters. A code block's language no longer sits on its
-  first line. Touch rows are at least 40 px. Buttons and switches are capsules (BRAND.md section 13).
+- `AgentSpec` gains the public field `made_by`, the outside program that made the agent. Struct
+  literals add it or use `..Default::default()`.
+- `ark_interact` `Control::AddBoard` and `Control::ChangeBoard` carry the board's page
+  (`BoardChange`). `Board` gains `body`, `ScheduleView` gains `item`: add them to struct literals.
 
 ### Added
 
@@ -28,7 +27,6 @@
 - `Orchestrator::set_group`, `group_members`, `leave_group_named`, `outside_thread`,
   `acts_unasked`, and `When::upcoming`.
 - Programs ARK starts carry `ARK_CHILD=1`.
-
 - A server on a linked computer opens here as `localhost`: click its printed address or "Open in
   your browser" on its process. Add a computer lists the Tailscale computers that are on. A
   computer that has not updated keeps working without it (ADR 0164).
@@ -54,6 +52,7 @@
 - Page API: `ark.setChip(chat, id, chip)` attaches context to a chat's next message as a chip over
   its field, `ark.currentChat()` names the focused chat, `ark:chat` says it changed. `chatView`
   takes `chat()` and passes `options.context` to `submit`.
+- `ark-bench doctor --store <dir|meta.db> [--since-hours N] [--json]`: reads a store read-only (a running app keeps its lock) and lists simple failures in real turns, with no model: `stall.note`, `stall.nudged`, `turn.dead`, `claim.uncalled`, `tool.long_wait` (over 2 min), `calls.repeated`, `provider.retry`, `answer.empty`. Evidence is scrubbed of secrets and cut to 120 characters.
 
 ### Changed
 
@@ -61,14 +60,6 @@
 - The Schedules view is Plan (`openView("plan")`). The Notifications button is gone in apps with
   agents: Now lists the same.
 - A computer or folder that does not answer is asked again quietly; what it last said stays.
-
-### Breaking
-
-- `ark_interact` `Control::AddBoard` and `Control::ChangeBoard` carry the board's page
-  (`BoardChange`). `Board` gains `body`, `ScheduleView` gains `item`: add them to struct literals.
-
-### Changed
-
 - A linked computer no longer holds up this one. Agent and chat lists answer from what is
   remembered and read the computer behind it. A chat held there shows its last turns, kept here,
   while the computer is slow or off (ADR 0052). Sends and approvals still need the computer.
@@ -78,15 +69,14 @@
 
 ### Fixed
 
+- Window: views and the side pane are laid out by their own width (container queries), so a narrow
+  pane or column in a wide window folds as a narrow window does. A table in a chat or a file scrolls
+  in its box instead of breaking words into letters. A code block's language no longer sits on its
+  first line. Touch rows are at least 40 px. Buttons and switches are capsules (BRAND.md section 13).
 - Two linked computers with a project of the same name, read at the same time, could leave one
   computer's agents unlisted.
-### Added
-
-- `ark-bench doctor --store <dir|meta.db> [--since-hours N] [--json]`: reads a store read-only (a running app keeps its lock) and lists simple failures in real turns, with no model: `stall.note`, `stall.nudged`, `turn.dead`, `claim.uncalled`, `tool.long_wait` (over 2 min), `calls.repeated`, `provider.retry`, `answer.empty`. Evidence is scrubbed of secrets and cut to 120 characters.
-
-### Fixed
-
 - A short order in a chat ("mergea y manda a prod") whose first reply is a one-line note with no tool call ("Reviso el estado de git y las reglas de deploy antes de mergear.") is sent back, so the turn does the work instead of ending there. A short question, a short answer ("pong", "Gumroad.") and JSON are still kept as the answer (ADR 0160).
+- Going to a column of an agent on another computer no longer hides the chats for a moment, and what is typed meanwhile stays in that chat.
 
 ## [0.70.2] - 2026-12-23
 

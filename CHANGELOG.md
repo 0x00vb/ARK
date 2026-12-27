@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- `ark-bench doctor --store <dir|meta.db> [--since-hours N] [--json]`: reads a store read-only (a running app keeps its lock) and lists simple failures in real turns, with no model: `stall.note`, `stall.nudged`, `turn.dead`, `claim.uncalled`, `tool.long_wait` (over 2 min), `calls.repeated`, `provider.retry`, `answer.empty`. Evidence is scrubbed of secrets and cut to 120 characters.
+
 ### Fixed
 
 - A short order in a chat ("mergea y manda a prod") whose first reply is a one-line note with no tool call ("Reviso el estado de git y las reglas de deploy antes de mergear.") is sent back, so the turn does the work instead of ending there. A short question, a short answer ("pong", "Gumroad.") and JSON are still kept as the answer (ADR 0160).

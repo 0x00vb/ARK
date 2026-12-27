@@ -13,6 +13,7 @@
 //!   its own workloads and runs them through the same [`run_suite`].
 
 pub mod cassette;
+pub mod doctor;
 pub mod faults;
 pub mod naive;
 pub mod record;

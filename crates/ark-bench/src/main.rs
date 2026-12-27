@@ -4,6 +4,7 @@
 //! ark-bench run --out baseline.json                       # simulated, deterministic
 //! ark-bench run --model ollama:qwen3:4b-instruct --reps 3 --out live.json
 //! ark-bench compare baseline.json candidate.json --out comparison.json
+//! ark-bench doctor --store ~/.ark-desktop --since-hours 24       # failures in real turns
 //! ark-bench run --harness naive --out naive.json          # the naive baseline loop
 //! ark-bench run --faults overloaded=0.1,bad-tool=0.05 --seed 7 --out faults.json
 //! ark-bench run --model claude:haiku --record live.jsonl --out live.json
@@ -93,6 +94,18 @@ enum Cmd {
     },
     /// List the workloads.
     List,
+    /// Find simple failures in a store's real turns (read-only, no model).
+    Doctor {
+        /// A store folder or its `meta.db`.
+        #[arg(long)]
+        store: PathBuf,
+        /// Only turns and steps from the last N hours.
+        #[arg(long)]
+        since_hours: Option<u32>,
+        /// One JSON finding per line.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[tokio::main]
@@ -219,6 +232,39 @@ async fn main() -> anyhow::Result<()> {
             }
             if !cmp.regressions.is_empty() {
                 std::process::exit(2);
+            }
+        }
+        Cmd::Doctor {
+            store,
+            since_hours,
+            json,
+        } => {
+            let since = since_hours
+                .map(|h| time::OffsetDateTime::now_utc() - time::Duration::hours(i64::from(h)));
+            let scan = ark_bench::doctor::scan(&store, since)?;
+            let found = &scan.findings;
+            if scan.unreadable > 0 {
+                eprintln!("{} rows could not be read", scan.unreadable);
+            }
+            if json {
+                for f in found {
+                    println!("{}", serde_json::to_string(f)?);
+                }
+            } else {
+                let mut counts = std::collections::BTreeMap::new();
+                for f in found {
+                    *counts.entry(f.signature.as_str()).or_insert(0) += 1;
+                    println!(
+                        "{:<15} {:<28} {} | {}",
+                        f.signature.as_str(),
+                        f.at,
+                        f.place,
+                        f.detail
+                    );
+                }
+                for (signature, n) in counts {
+                    println!("{signature}: {n}");
+                }
             }
         }
     }

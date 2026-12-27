@@ -52,10 +52,15 @@ export function contextMenu(event, anchor, actions, { handled = false } = {}) {
     menu.replaceChildren();
     if (stack.length) menu.append(h("button.menu-item", {type: "button", role: "menuitem", onclick: () => render(stack.pop())}, icon("back"), "Back"));
     // A destructive action goes last, under a line, in the error colour (BRAND.md section 13).
+    // `{ heading, detail }` names the rows under it.
     const ordered = [...actions.filter(a => !a.danger), ...actions.filter(a => a.danger)];
     for (const action of ordered) {
+      if (action.heading) {
+        menu.append(h("div.menu-head", { role: "presentation" }, action.heading, action.detail ? h("span.menu-sub", ` ${action.detail}`) : null));
+        continue;
+      }
       if (action.danger && action === ordered.find(a => a.danger) && ordered.length > 1) menu.append(h("div.menu-sep", { role: "separator" }));
-      const control = h(action.danger ? "button.menu-item.danger" : "button.menu-item", { type: "button", role: "menuitem", disabled: action.disabled,
+      const control = h(action.danger ? "button.menu-item.danger" : "button.menu-item", { type: "button", role: "menuitem", title: action.title || null, disabled: action.disabled,
         ...(action.items ? {"aria-haspopup": "menu"} : {}), ...(action.current === undefined ? {} : { "aria-current": String(action.current) }), onclick: () => {
           if (action.disabled) return;
           if (action.items) { stack.push(actions); render(typeof action.items === "function" ? action.items() : action.items); return; }

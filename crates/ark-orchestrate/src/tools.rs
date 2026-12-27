@@ -1623,6 +1623,7 @@ impl Adapter for BoardTools {
                     "item": { "type": "string", "description": "w-…" },
                     "state": { "type": "string", "enum": ["todo", "doing", "done"] },
                     "blocked": { "type": "string" },
+                    "due": { "type": "string", "description": "YYYY-MM-DD; empty clears it" },
                     "owner": { "type": "string" },
                     "note": { "type": "string" },
                     "title": { "type": "string" }
@@ -1757,6 +1758,7 @@ impl Adapter for BoardTools {
                     state,
                     owner: opt(&input, "owner"),
                     blocked: opt(&input, "blocked"),
+                    due: opt(&input, "due"),
                     before: None,
                     board: None,
                 };
@@ -1798,6 +1800,9 @@ fn item_json(w: &WorkItem) -> Value {
     }
     if let Some(b) = &w.blocked {
         v["blocked"] = json!(b);
+    }
+    if let Some(due) = &w.due {
+        v["due"] = json!(due);
     }
     if !w.note.is_empty() {
         v["note"] = json!(crate::brief::clip(&w.note, 300));

@@ -12,7 +12,7 @@
 //! | Only the calls in [`CALLS`] | Everything else an owner token opens is refused before it runs |
 //! | A message cannot carry an execution mode | A turn the hub sends runs under this computer's own rules |
 //! | Answers only by this computer's own ids, never on to a computer this one reaches | Only what this computer raised crosses |
-//! | `chat_resource`: chat authority, the operations [`opens`] lists for the resource kind | No screen capture, process stop, schedule, automation, grant, skill or agent create |
+//! | `chat_resource`: chat authority, the operations [`opens`] lists for the resource kind | No screen capture, process stop, schedule change, automation, grant, skill or agent create |
 //! | Files, Terminal, Browser, results: only on a chat this computer anchors for the hub (`Host::hub_allows`) | The person's own chats are never a door |
 //! | `SubmitTask` only as a person's chat turn (`request_id`, objective, context, thread, images) | A task spec cannot carry anything else |
 
@@ -77,6 +77,8 @@ pub(crate) const RESOURCE_OPS: &[ResourceOperationKind] = &[
     ResourceOperationKind::Graph,
     ResourceOperationKind::OrchEvents,
     ResourceOperationKind::Board,
+    // Read only: what is scheduled there and its runs. No operation that changes one is open.
+    ResourceOperationKind::Schedules,
 ];
 
 const FILE_OPS: &[ResourceOperationKind] = &[
@@ -275,6 +277,26 @@ mod tests {
         } });
         assert!(allowed("folder_schedule", &set).is_err());
         assert!(resource_allowed(&resource("project", "schedule", set["input"].clone())).is_err());
+    }
+
+    /// The team's Schedules view reads what is scheduled here; nothing that changes or starts
+    /// a schedule is open.
+    #[test]
+    fn a_hub_reads_schedules_and_changes_none() {
+        assert!(resource_allowed(&resource("project", "schedules", json!({}))).is_ok());
+        for op in [
+            "schedule_set",
+            "schedule_pause",
+            "schedule_resume",
+            "schedule_run",
+            "unschedule",
+        ] {
+            let input = json!({ "schedule": "s1" });
+            assert!(
+                resource_allowed(&resource("project", op, input)).is_err(),
+                "{op}"
+            );
+        }
     }
 
     #[test]

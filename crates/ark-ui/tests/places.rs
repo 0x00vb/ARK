@@ -3143,6 +3143,85 @@ async fn an_agent_made_on_the_server_is_listed_here_and_answers_from_there() {
     );
 }
 
+/// A project of another computer keeps its own name, folder and computer here (ADR 0161), apart
+/// from one of this computer with the same name; no agent is made in it here; it stays as last
+/// known while its computer does not answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_of_another_computer_keeps_its_folder_and_takes_no_agent_here() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let site = dir_b.path().join("work/site");
+    std::fs::create_dir_all(&site).unwrap();
+    for name in ["keeper", "drafter"] {
+        resource_call(
+            &b,
+            "project",
+            "spawn_agent",
+            "",
+            json!({"spec":{"name":name}}),
+        )
+        .await
+        .unwrap();
+    }
+    b.call(
+        "agent_folder",
+        json!({"agent":"drafter","project":project_of(&b).await,"path":site}),
+    )
+    .await
+    .unwrap();
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let there = b.call("agents", json!({"all":true})).await.unwrap();
+    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    let (keeper, drafter) = (
+        row_of(&all, "keeper").unwrap(),
+        row_of(&all, "drafter").unwrap(),
+    );
+    let theirs = row_of(&there, "keeper").unwrap();
+    assert_eq!(keeper["home"]["place"], "vps", "{keeper}");
+    assert_eq!(keeper["home"]["name"], theirs["project_name"], "{keeper}");
+    assert_eq!(keeper["home"]["folder"], theirs["folder"], "{keeper}");
+    assert_eq!(keeper["folder"], theirs["folder"], "{keeper}");
+    assert_eq!(
+        drafter["folder"],
+        row_of(&there, "drafter").unwrap()["folder"]
+    );
+    assert_eq!(drafter["own_folder"], true, "{drafter}");
+    assert_eq!(
+        drafter["home"], keeper["home"],
+        "one project, two folders to work in"
+    );
+    let mirror = keeper["project"].as_str().unwrap().to_string();
+    let projects = a.call("projects", json!({})).await.unwrap();
+    let kept = projects
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == json!(mirror))
+        .unwrap();
+    assert!(
+        kept["workspace"].is_null(),
+        "a path of B is never a folder here: {kept}"
+    );
+    let refused = a
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": { "runtime": a.call("hello", json!({})).await.unwrap()["runtime"], "project": mirror, "session": "" }, "kind": "project", "id": "" },
+                "operation": { "kind": "spawn_agent", "input": {"spec":{"name":"stray"}} },
+            }),
+        )
+        .await;
+    assert!(refused.is_err(), "no local agent in it: {refused:?}");
+    a.links().remove("vps");
+    let away = a.call("agents", json!({"all":true})).await.unwrap();
+    if let Some(row) = row_of(&away, "keeper") {
+        assert_eq!(
+            row["home"], keeper["home"],
+            "as last known while away: {row}"
+        );
+    }
+}
+
 /// One computer reached under two names is listed once; a link back to this runtime lists
 /// nothing of its own again.
 #[tokio::test(flavor = "multi_thread")]

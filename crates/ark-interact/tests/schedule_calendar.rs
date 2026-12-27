@@ -163,3 +163,48 @@ async fn automation_calendar_reads_other_writers_and_keeps_frozen_results_in_the
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn board_items_with_a_due_day_are_all_day_deadlines_in_the_calendars_zone() {
+    use ark_orchestrate::board::PERSON;
+    use ark_orchestrate::{WorkChange, WorkState};
+    let dir = tempfile::tempdir().unwrap();
+    let ark = Ark::builder().store_root(dir.path()).build().unwrap();
+    let project = ark.create_project("Board", "test").unwrap();
+    let o = Orchestrator::builder(&ark, &project).build().unwrap();
+    o.spawn(AgentSpec::new("writer")).await.unwrap();
+    let ms = |s: &str| s.parse::<jiff::Timestamp>().unwrap().as_millisecond() as u64;
+    let due = |day: &str| WorkChange::default().due(day);
+    let post = o
+        .add_work(
+            PERSON,
+            "Publish the post",
+            due("2026-11-02").owner("writer"),
+        )
+        .unwrap();
+    o.add_work(PERSON, "No date", WorkChange::default())
+        .unwrap();
+    o.add_work(PERSON, "Next week", due("2026-11-09")).unwrap();
+    assert!(o.change_work(PERSON, &post.id, due("next friday")).is_err());
+
+    // Nov 1 and 2 in Buenos Aires; the range ends as Nov 3 starts there.
+    let zone = "America/Argentina/Buenos_Aires";
+    let (from, to) = (ms("2026-11-01T03:00:00Z"), ms("2026-11-03T03:00:00Z"));
+    let read = || schedule_calendar(&o, from, to, zone).unwrap()["events"].clone();
+    let events = read();
+    assert_eq!(events.as_array().unwrap().len(), 1, "{events}");
+    let event = &events[0];
+    assert_eq!(event["title"], "Publish the post");
+    assert_eq!(event["start"], "2026-11-02");
+    assert_eq!(event["end"], "2026-11-03");
+    assert_eq!(event["all_day"], true);
+    assert_eq!(event["delivery"], "deadline");
+    assert_eq!(event["agent"], "writer");
+    assert_eq!(event["source_record"], post.id);
+
+    let done = WorkChange::default().state(WorkState::Done);
+    o.change_work(PERSON, &post.id, done).unwrap();
+    assert_eq!(read()[0]["state"], "completed");
+    o.change_work(PERSON, &post.id, due("")).unwrap();
+    assert!(read().as_array().unwrap().is_empty());
+}

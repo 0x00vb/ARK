@@ -11,7 +11,7 @@
 //! | Rule | Why |
 //! |---|---|
 //! | Only the calls in [`CALLS`] | A compromised computer is not an owner of the runtime |
-//! | `chat_resource` is what a hub may run on a computer (`hub_scope::resource_allowed`): a person's chat turn, and an agent's Files, Terminal, Browser and results | No screen capture, schedule, grant, skill or agent create |
+//! | `chat_resource` is what a hub may run on a computer (`hub_scope::resource_allowed`): a person's chat turn, and an agent's Files, Terminal, Browser and results | No screen capture, schedule change, grant, skill or agent create |
 //! | `approve` once or no, by a kept question's id | A lasting answer would widen a rule there |
 //! | Events: only [`heard`], and Terminal, process and file events of what this computer opened (`Host::member_heard`) | The runtime's own window is not the computer's to watch |
 

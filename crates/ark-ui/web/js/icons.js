@@ -21,6 +21,7 @@ export const ICONS = {
   "split": "<g transform=\"scale(10.666666667)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 4h7v16H3Z M14 4h7v16h-7Z\"/></g>",
   "pin": "<g transform=\"scale(10.666666667)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 3h6l-1 6 3 4H7l3-4Z M12 13v8\"/></g>",
   "chevron-down": "<g transform=\"scale(10.666666667)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m6 9 6 6 6-6\"/></g>",
+  "chevron-left": "<g transform=\"scale(10.666666667)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m15 6-6 6 6 6\"/></g>",
   "chevron-right": "<g transform=\"scale(10.666666667)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m9 6 6 6-6 6\"/></g>",
   "arrow-up": "<g transform=\"scale(10.666666667)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 20V4 M5 11l7-7 7 7\"/></g>",
   "arrow-down": "<g transform=\"scale(10.666666667)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.65\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 4v16 M5 13l7 7 7-7\"/></g>",

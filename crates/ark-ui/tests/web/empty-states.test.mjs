@@ -241,7 +241,7 @@ test("Schedules with no agent to schedule says so, shows the blocks pet, and New
   await stage.waitFor();
   assert.equal(await stage.getAttribute("data-pose"), "organizes");
   assert.equal(await stage.locator(".empty-line").innerText(), "Make an agent first.");
-  assert.equal(await page.locator(".sched-head button").isVisible(), false);
+  assert.equal(await page.locator(".sched-head .btn.primary").isVisible(), false);
   await stage.getByRole("button", { name: "New agent" }).click();
   assert.match(await page.evaluate(() => window.madeFrom), /empty-action/);
 }));

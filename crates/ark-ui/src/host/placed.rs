@@ -264,7 +264,7 @@ impl Host {
         }
     }
 
-    fn top_project(&self, project: &str) -> anyhow::Result<Project> {
+    pub(super) fn top_project(&self, project: &str) -> anyhow::Result<Project> {
         self.engine
             .store
             .get_project(&ProjectId(project.to_string()))?
@@ -280,6 +280,7 @@ impl Host {
         let fresh = self.placed_reads().await;
         let mut rows = self.all_agents()?;
         let list = rows.as_array_mut().expect("a list");
+        let mirrors = ark_interact::held::mirrors(&self.engine);
         for (placed, work) in fresh {
             let Some(project) = self
                 .engine
@@ -296,9 +297,12 @@ impl Host {
             }
             let runtime = self.links.runtime_id(&placed.place).unwrap_or_default();
             let chat = self.held_chat(&placed.session);
+            let home = self.project_home(&project, &placed.place, &mirrors);
             list.push(json!({
                 "project": project.id,
-                "project_name": project.name,
+                "project_name": home["name"],
+                // The project it belongs to, wherever it runs (ADR 0161).
+                "home": home,
                 "name": agent.name,
                 "title": agent.spec.title,
                 "look": agent.spec.look,
@@ -786,7 +790,7 @@ impl Host {
     ) -> anyhow::Result<Value> {
         let (chat, names) = self.place_chat_of(project, place)?;
         let kind = match op {
-            "list" => ResourceOperationKind::Schedules,
+            "list" | "calendar" => ResourceOperationKind::Schedules,
             "pause" => ResourceOperationKind::SchedulePause,
             "resume" => ResourceOperationKind::ScheduleResume,
             "run" => ResourceOperationKind::ScheduleRun,
@@ -806,11 +810,27 @@ impl Host {
                 .filter(|s| names.iter().any(|n| s["agent"] == n.as_str()))
                 .cloned()
                 .collect::<Vec<_>>();
+            if op == "calendar" {
+                let mut calendar = self
+                    .place_op(&chat, kind, json!({ "calendar": input }))
+                    .await?;
+                // A computer older than `agent` in an event names only the schedule it is of.
+                if let Some(events) = calendar["events"].as_array_mut() {
+                    events.retain(|e| {
+                        names.iter().any(|n| e["agent"] == n.as_str())
+                            || mine.iter().any(|s| s["id"] == e["source_record"])
+                    });
+                }
+                return Ok(calendar);
+            }
             if op == "list" {
+                let read_only = self.joined_places().iter().any(|joined| joined == place);
                 return Ok(Value::Array(
                     mine.into_iter()
                         .map(|mut s| {
                             s["place"] = json!(place);
+                            // A computer of the team opens the read alone (`hub_scope`).
+                            s["read_only"] = json!(read_only);
                             s
                         })
                         .collect(),

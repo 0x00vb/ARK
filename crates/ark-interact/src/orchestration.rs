@@ -312,7 +312,24 @@ pub fn schedules(o: &ark_orchestrate::Orchestrator, chat: Option<&str>) -> Vec<S
         .collect()
 }
 
-/// A bounded read-only snapshot of persisted schedules and actual runs.
+/// [`schedule_calendar`] for the range a view asks: `{from_ms, to_ms, timezone}`.
+pub fn schedule_calendar_of(
+    o: &ark_orchestrate::Orchestrator,
+    range: &serde_json::Value,
+) -> anyhow::Result<serde_json::Value> {
+    let ms = |key: &str| {
+        range[key]
+            .as_u64()
+            .ok_or_else(|| anyhow::anyhow!("Calendar needs {key}"))
+    };
+    let zone = range["timezone"]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("Calendar needs timezone"))?;
+    schedule_calendar(o, ms("from_ms")?, ms("to_ms")?, zone)
+}
+
+/// A bounded read-only snapshot of persisted schedules, actual runs and board items with a
+/// due day.
 pub fn schedule_calendar(
     o: &ark_orchestrate::Orchestrator,
     from: u64,
@@ -374,7 +391,7 @@ pub fn schedule_calendar(
                     "Calendar has more than 1000 occurrences; choose a shorter period"
                 );
                 events.push(json!({"id": id, "title": record_title, "start": instant(start)?, "end": instant(end.max(start + 1))?,
-                    "all_day": false, "end_known": false, "state": state, "delivery": "agent_run", "source_record": record.id,
+                    "all_day": false, "end_known": false, "state": state, "delivery": "agent_run", "agent": record.agent, "source_record": record.id,
                     "source_revision": revision, "next_action": action}));
             }
             Ok(())
@@ -437,7 +454,7 @@ pub fn schedule_calendar(
         let revision =
             ark_sdk::prelude::ArtifactId::of_bytes(&serde_json::to_vec(&task)?).to_string();
         events.push(json!({"id": format!("run-{}", task.id), "title": title(&task.objective),
-            "start": instant(start)?, "end": instant(end)?, "all_day":false, "end_known": task.finished_ms.is_some(), "state":state, "delivery":"agent_run",
+            "start": instant(start)?, "end": instant(end)?, "all_day":false, "end_known": task.finished_ms.is_some(), "state":state, "delivery":"agent_run", "agent": task.owner,
             "source_record":task.schedule, "source_revision":revision, "next_action":"Recorded run. An open run has no recorded finish time."}));
     }
     for run in runs {
@@ -470,6 +487,36 @@ pub fn schedule_calendar(
             _ => &run.automation,
         };
         events.push(json!({"id":format!("automation-{}",run.id),"title":title(&run.revision.draft.name),"start":instant(start)?,"end":instant(end.max(start+1))?,"all_day":false,"end_known":run.phase.is_final(),"state":state,"delivery":"agent_run","source_record":source,"source_revision":run.revision.digest,"next_action":"Recorded execution. Open Work for its conversation."}));
+    }
+    let civil = |ms: u64| -> anyhow::Result<jiff::civil::Date> {
+        let at = jiff::Timestamp::from_millisecond(i64::try_from(ms)?)?;
+        Ok(at.to_zoned(jiff::tz::TimeZone::get(zone)?).date())
+    };
+    let (first, last) = (civil(from)?, civil(to - 1)?);
+    for item in o.board() {
+        let Some(due) = item.due.as_deref() else {
+            continue;
+        };
+        let day: jiff::civil::Date = due.parse()?;
+        if day < first || day > last {
+            continue;
+        }
+        anyhow::ensure!(
+            events.len() < 1000,
+            "Calendar has more than 1000 occurrences; choose a shorter period"
+        );
+        let state = match item.state {
+            WorkState::Done => "completed",
+            _ if item.needs_person() => "needs_you",
+            _ => "planned",
+        };
+        let mut event = json!({"id": format!("work-{}", item.id), "title": title(&item.title), "start": due,
+            "end": day.tomorrow()?.to_string(), "all_day": true, "state": state, "delivery": "deadline",
+            "source_record": item.id});
+        if let Some(owner) = item.owner.filter(|owner| owner != PERSON) {
+            event["agent"] = json!(owner);
+        }
+        events.push(event);
     }
     events.sort_by(|a, b| {
         a["start"]

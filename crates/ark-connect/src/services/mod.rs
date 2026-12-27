@@ -24,6 +24,21 @@ pub fn adapter(service: &str, conns: Connections, account: String) -> Option<Arc
     }
 }
 
+/// The events of an account's calendar between two RFC 3339 times, as `ark.calendar` events.
+pub(crate) async fn events(
+    conns: Connections,
+    account: &crate::Account,
+    from: &str,
+    to: &str,
+) -> Result<Vec<serde_json::Value>, AdapterError> {
+    let calendar = google::Calendar(Ctx {
+        service: "google.calendar".into(),
+        conns,
+        account: account.id.clone(),
+    });
+    calendar.between(from, to, &account.name).await
+}
+
 /// The evidence card of a service's result (the runtime's distiller shape). `None` for an
 /// action no service here offers.
 pub fn distill(action: &str, out: &serde_json::Value) -> Option<(String, Vec<String>)> {

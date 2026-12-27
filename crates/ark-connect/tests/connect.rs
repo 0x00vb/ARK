@@ -362,3 +362,67 @@ async fn a_redirect_that_arrives_in_pieces_still_signs_in() {
     assert!(reply.contains("Connected"), "{reply}");
     assert_eq!(account.unwrap().id, "google:ada@example.com");
 }
+
+fn calendar_routes(_m: &str, path: &str, _body: &str) -> (u16, Value) {
+    if !path.contains("/calendars/primary/events") {
+        return (404, json!({}));
+    }
+    if path.contains("pageToken=p2") {
+        return (
+            200,
+            json!({ "items": [
+                { "id": "trip", "summary": "Trip", "start": { "date": "2026-12-28" }, "end": { "date": "2026-12-30" } }
+            ] }),
+        );
+    }
+    (
+        200,
+        json!({ "nextPageToken": "p2", "items": [
+            { "id": "call", "summary": "Call\nAda", "location": "Room 2",
+              "start": { "dateTime": "2026-12-27T10:00:00-03:00" }, "end": { "dateTime": "2026-12-27T10:30:00-03:00" } },
+            { "id": "ping", "start": { "dateTime": "2026-12-27T12:00:00Z" }, "end": { "dateTime": "2026-12-27T12:00:00Z" } },
+            { "id": "broken", "summary": "No times" }
+        ] }),
+    )
+}
+
+#[tokio::test]
+async fn a_connected_calendar_reads_every_page_into_calendar_events() {
+    let (provider, _) = server(|m, path, body| {
+        let (status, mut v) = provider_routes(m, path, body);
+        if v["scope"].is_string() {
+            v["scope"] = json!("openid email https://www.googleapis.com/auth/calendar.events");
+        }
+        (status, v)
+    })
+    .await;
+    let (api, _) = server(calendar_routes).await;
+    let dir = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemorySecrets::default());
+    let conns = Connections::open(dir.path(), catalog(&provider), secrets)
+        .with_base("google.calendar", &api);
+    let read = || conns.calendar_events("2026-12-27T00:00:00Z", "2027-01-01T00:00:00Z");
+    assert!(matches!(
+        read().await,
+        Err(ark_connect::ConnectError::NotConnected(_))
+    ));
+
+    let connecting = conns.begin("Calendar").await.unwrap();
+    let url = connecting.url().to_string();
+    let (account, ()) = tokio::join!(
+        connecting.finish(Duration::from_secs(5)),
+        sign_in_as_the_person(&url, true)
+    );
+    account.unwrap();
+    let events = read().await.unwrap();
+    let of = |key: &str| events.iter().map(|e| e[key].clone()).collect::<Vec<_>>();
+    assert_eq!(
+        of("title"),
+        [json!("Call Ada"), json!("Busy"), json!("Trip")]
+    );
+    assert_eq!(of("all_day"), [json!(false), json!(false), json!(true)]);
+    assert_eq!(of("end_known"), [json!(true), json!(false), json!(true)]);
+    assert_eq!(events[0]["place"], "Room 2");
+    assert_eq!(events[0]["account"], "ada@example.com");
+    assert!(events.iter().all(|e| e["delivery"] == "event"));
+}

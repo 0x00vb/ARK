@@ -295,8 +295,13 @@ impl Connections {
             })?;
         let tokens = oauth::refresh(&self.inner.http, provider, &refresh)
             .await
-            .map_err(|e| {
-                ConnectError::NotConnected(format!("{} needs connecting again: {e}", rec.name))
+            .map_err(|e| match e {
+                ConnectError::Refused(why) => ConnectError::NotConnected(format!(
+                    "{} needs connecting again: {why}",
+                    rec.name
+                )),
+                // Offline or the provider is down: the sign-in is still good.
+                other => other,
             })?;
         if let Some(new) = &tokens.refresh {
             self.inner.secrets.set(&secret_key(account), new)?;
@@ -335,6 +340,26 @@ impl Connections {
     pub fn tools_of(&self, cap: &Capability) -> Option<Arc<dyn Adapter>> {
         let account = self.account_for(cap)?;
         services::adapter(cap.service.as_deref()?, self.clone(), account.id)
+    }
+
+    /// The events of the connected calendar between two RFC 3339 times, as `ark.calendar`
+    /// events. `NotConnected`: no account, or its sign-in has to be made again.
+    pub async fn calendar_events(
+        &self,
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<serde_json::Value>, ConnectError> {
+        let cap = self
+            .catalog()
+            .capability_of(services::google::EVENTS)
+            .ok_or_else(|| ConnectError::NotSetUp("no calendar in this app".into()))?;
+        let account = self
+            .account_for(cap)
+            .ok_or_else(|| ConnectError::NotConnected("no calendar is connected".into()))?;
+        self.access_token(&account.id).await?;
+        services::events(self.clone(), &account, from, to)
+            .await
+            .map_err(|e| ConnectError::Provider(e.to_string()))
     }
 
     pub(crate) fn http(&self) -> &reqwest::Client {

@@ -2828,6 +2828,13 @@ impl Host {
         orchestrator: &Orchestrator,
         control: Control,
     ) -> anyhow::Result<ControlOutcome> {
+        // A project of another computer only names it here: its agents are made there (ADR 0161).
+        let project = &orchestrator.project().id;
+        anyhow::ensure!(
+            !matches!(control, Control::Spawn(_))
+                || !ark_interact::held::is_mirror(&self.engine, project.as_str()),
+            "this project is on another computer: make the agent there"
+        );
         ark_interact::orchestration::control(orchestrator, control).await
     }
 
@@ -2927,6 +2934,38 @@ impl Host {
                 Ok(serde_json::to_value(ark_model::usage::usage_of(&id))?)
             }
             _ => anyhow::bail!("Unknown account action"),
+        }
+    }
+
+    async fn connected_calendar(&self, from: &str, to: &str) -> anyhow::Result<Value> {
+        use ark_sdk::prelude::ark_connect::ConnectError;
+        const READ: std::time::Duration = std::time::Duration::from_secs(15);
+        let Some(connections) = self.caps.connections.as_ref() else {
+            return Ok(json!({ "state": "unavailable", "events": [] }));
+        };
+        let read = connections.calendar_events(from, to);
+        match tokio::time::timeout(READ, read).await {
+            Ok(Ok(events)) => Ok(json!({ "state": "ready", "events": events })),
+            Ok(Err(ConnectError::NotConnected(_))) => {
+                let offered = connections
+                    .catalog()
+                    .capability_of("calendar.events")
+                    .and_then(|cap| {
+                        Some((
+                            cap,
+                            connections.catalog().provider(cap.provider.as_deref()?)?,
+                        ))
+                    })
+                    .filter(|(_, provider)| provider.oauth.client_id().is_some());
+                Ok(match offered {
+                    Some((cap, provider)) => json!({
+                        "state": "connect", "capability": cap.id, "provider": provider.label, "events": [],
+                    }),
+                    None => json!({ "state": "unavailable", "events": [] }),
+                })
+            }
+            Ok(Err(e)) => Err(e.into()),
+            Err(_) => anyhow::bail!("the calendar did not answer in time"),
         }
     }
 
@@ -4739,16 +4778,7 @@ impl Host {
                     r,
                 );
                 if let Some(calendar) = input.get("calendar") {
-                    let from = calendar["from_ms"]
-                        .as_u64()
-                        .ok_or_else(|| anyhow::anyhow!("Calendar needs from_ms"))?;
-                    let to = calendar["to_ms"]
-                        .as_u64()
-                        .ok_or_else(|| anyhow::anyhow!("Calendar needs to_ms"))?;
-                    let zone = calendar["timezone"]
-                        .as_str()
-                        .ok_or_else(|| anyhow::anyhow!("Calendar needs timezone"))?;
-                    return ark_interact::orchestration::schedule_calendar(&o, from, to, zone);
+                    return ark_interact::orchestration::schedule_calendar_of(&o, calendar);
                 }
                 let chat = Some(s("session")).filter(|c| !c.is_empty());
                 Ok(serde_json::to_value(
@@ -6018,6 +6048,11 @@ impl Host {
                             ark_interact::orchestration::schedules(&o, None),
                         )?));
                     }
+                    "calendar" => {
+                        return Ok(Some(ark_interact::orchestration::schedule_calendar_of(
+                            &o, &input,
+                        )?));
+                    }
                     "set" => {
                         let set = serde_json::from_value(input)?;
                         return Ok(Some(serde_json::to_value(
@@ -6035,6 +6070,9 @@ impl Host {
                     _ => Ok(json!({})),
                 }
             }
+            // The person's connected calendar for the Schedules calendar, read only. `connect`
+            // is the one state only the person can end: no account, or a sign-in to make again.
+            "calendar_events" => self.connected_calendar(&s("from"), &s("to")).await,
             // The folder one agent works in: a path of its own, or null for its project's.
             "agent_folder" => {
                 let project = s("project");

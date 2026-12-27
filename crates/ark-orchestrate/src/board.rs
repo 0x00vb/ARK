@@ -162,6 +162,9 @@ pub struct WorkItem {
     /// What it waits for, in words, while it cannot go on.
     #[serde(default)]
     pub blocked: Option<String>,
+    /// The day it is due, `YYYY-MM-DD`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<String>,
     /// Tasks run for it, oldest first.
     #[serde(default)]
     pub tasks: Vec<String>,
@@ -201,6 +204,7 @@ impl WorkItem {
             state: WorkState::Todo,
             owner: None,
             blocked: None,
+            due: None,
             tasks: Vec::new(),
             conversation: None,
             archived_by: Vec::new(),
@@ -305,6 +309,9 @@ pub struct WorkChange {
     /// What it waits for; empty clears it.
     #[serde(default)]
     pub blocked: Option<String>,
+    /// The day it is due, `YYYY-MM-DD`; empty clears it.
+    #[serde(default)]
+    pub due: Option<String>,
     /// Put it before this item in its column; with `state` and no `before`, at the end.
     #[serde(default)]
     pub before: Option<String>,
@@ -324,6 +331,10 @@ impl WorkChange {
     }
     pub fn blocked(mut self, b: impl Into<String>) -> Self {
         self.blocked = Some(b.into());
+        self
+    }
+    pub fn due(mut self, day: impl Into<String>) -> Self {
+        self.due = Some(day.into());
         self
     }
     pub fn note(mut self, n: impl Into<String>) -> Self {

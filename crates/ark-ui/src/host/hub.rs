@@ -16,11 +16,22 @@ use crate::resource::{
     ResourceAuthority, ResourceKind, ResourceLocation, ResourceOperationKind, ResourceRef,
 };
 use ark_interact::ark_orchestrate::{AgentRecord, AgentState};
-use ark_interact::held::HeldChat;
+use ark_interact::held::{HeldChat, MirrorProject};
 use ark_interact::links::State;
 
 /// The chat of a project here that anchors the runtime this one joined: by project id.
 const HUB_ANCHOR: &str = "hub_anchor";
+/// The longest folder path kept from a computer.
+const PATH: usize = 1024;
+
+/// A folder path a computer gave, or none when it is not one clean line: a path changed to be
+/// shown would name another folder.
+fn clean_path(v: &Value) -> Option<String> {
+    v.as_str()
+        .filter(|p| !p.is_empty() && clean(p, PATH) == *p)
+        .map(str::to_string)
+}
+
 /// `text` as a computer or the team gave it, safe to keep and show: control characters and
 /// line breaks become spaces, and at most `max` letters stay.
 fn clean(text: &str, max: usize) -> String {
@@ -233,24 +244,27 @@ impl Host {
         let mut out = Vec::new();
         for (project, agents) in by_project {
             let session = self.hub_anchor(&project)?;
-            let previews: serde_json::Map<String, Value> = rows
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|r| r["project"] == json!(project.id))
-                .map(|r| {
-                    (
-                        r["name"].as_str().unwrap_or("").to_string(),
-                        r["preview"].clone(),
-                    )
-                })
-                .collect();
+            let mut previews = serde_json::Map::new();
+            let mut folders = serde_json::Map::new();
+            for r in rows.as_array().into_iter().flatten() {
+                if r["project"] != json!(project.id) {
+                    continue;
+                }
+                let name = r["name"].as_str().unwrap_or("").to_string();
+                previews.insert(name.clone(), r["preview"].clone());
+                if r["own_folder"] == true {
+                    folders.insert(name, r["folder"].clone());
+                }
+            }
             out.push(json!({
                 "project": project.id,
                 "project_name": project.name,
+                "folder": project.workspace,
                 "session": session,
                 "agents": agents,
                 "previews": previews,
+                // Agents that work in a folder of their own; the others work in the project's.
+                "folders": folders,
                 "copy_of": copies.get(project.id.as_str()),
             }));
         }
@@ -364,7 +378,21 @@ impl Host {
             // Words a computer or the team gives are shown, never trusted: short, one line.
             let name = clean(p["project_name"].as_str().unwrap_or("project"), 80);
             let name = name.as_str();
-            let project = ark_interact::held::mirror_project(&self.engine, runtime, remote, name)?;
+            let folder = clean_path(&p["folder"]);
+            // An older computer does not say its agents' folders: what is known stays.
+            let folders = p["folders"].as_object();
+            let copy_of = p["copy_of"].as_str().filter(|id| is_id(id));
+            let project = ark_interact::held::mirror_project(
+                &self.engine,
+                MirrorProject {
+                    runtime: runtime.to_string(),
+                    remote: remote.to_string(),
+                    name: name.to_string(),
+                    folder: folder.clone(),
+                    copy_of: copy_of.map(str::to_string),
+                    ..Default::default()
+                },
+            )?;
             let kept = ark_interact::held::get(&self.engine, session);
             // A chat of this runtime's own under that id stays as it is.
             if kept.as_ref().is_some_and(|c| !c.mirror) {
@@ -389,7 +417,6 @@ impl Host {
             agents.truncate(LISTED);
             // A copy of a project here: the agents this runtime placed there are listed as
             // placed agents already.
-            let copy_of = p["copy_of"].as_str();
             agents.retain(|a| {
                 copy_of
                     .and_then(|here| placed_read(&self.engine.store, here, &a.name))
@@ -404,11 +431,17 @@ impl Host {
                 record.spec.look = clean(&record.spec.look, 64);
                 record.spec.model = record.spec.model.as_deref().map(|m| clean(m, 200));
                 let key = (project.id.as_str().to_string(), record.name.clone());
-                if let Some(existing) = placed_read(&self.engine.store, &key.0, &key.1) {
-                    if !existing.mirror {
-                        continue;
-                    }
+                let existing = placed_read(&self.engine.store, &key.0, &key.1);
+                if existing.as_ref().is_some_and(|e| !e.mirror) {
+                    continue;
                 }
+                let (at, own_folder) = match folders {
+                    Some(own) => {
+                        let own = own.get(&record.name).and_then(clean_path);
+                        (own.clone().or_else(|| folder.clone()), own.is_some())
+                    }
+                    None => existing.map_or((None, false), |e| (e.folder, e.own_folder)),
+                };
                 let preview = clean(p["previews"][&record.name].as_str().unwrap_or(""), 200);
                 seen.insert(key);
                 let _held = placed_lock();
@@ -419,8 +452,8 @@ impl Host {
                         place: place.to_string(),
                         session: session.to_string(),
                         record,
-                        folder: None,
-                        own_folder: false,
+                        folder: at,
+                        own_folder,
                         mirror: true,
                         preview,
                     },
@@ -475,6 +508,33 @@ impl Host {
         }
         let (project, name) = self.mirror_threads.lock().unwrap().get(id).cloned()?;
         self.client_mirror(&project, &name)
+    }
+
+    /// The project an agent listed under `project` here belongs to, wherever the agent runs:
+    /// `{project, name, folder}` for a project of this runtime (also for an agent made in
+    /// another computer's copy of it), with `place` for a project that lives on `place`.
+    pub(super) fn project_home(
+        &self,
+        project: &Project,
+        place: &str,
+        mirrors: &[MirrorProject],
+    ) -> Value {
+        let own = |p: &Project| json!({ "project": p.id, "name": p.name, "folder": p.workspace });
+        let Some(mirror) = mirrors.iter().find(|m| m.project == project.id.as_str()) else {
+            return own(project);
+        };
+        let original = mirror
+            .copy_of
+            .as_ref()
+            .and_then(|id| self.top_project(id).ok());
+        if let Some(original) = original {
+            return own(&original);
+        }
+        let name = match mirror.name.as_str() {
+            "" => project.name.as_str(),
+            name => name,
+        };
+        json!({ "project": project.id, "name": name, "folder": mirror.folder, "place": place })
     }
 
     /// The computer each mirror project belongs to, by this runtime's project id.

@@ -166,6 +166,28 @@ impl WorkData {
         if let Some(blocked) = change.blocked {
             item.set_blocked(by, Some(blocked));
         }
+        if let Some(due) = change.due {
+            let due = match due.trim() {
+                "" => None,
+                day => Some(
+                    day.parse::<jiff::civil::Date>()
+                        .ok()
+                        .filter(|date| (1970..=9998).contains(&date.year()))
+                        .ok_or_else(|| {
+                            OrchError::NotAllowed(format!("`{day}` is not a date (YYYY-MM-DD)"))
+                        })?
+                        .to_string(),
+                ),
+            };
+            if due != item.due {
+                item.step(
+                    by,
+                    due.as_ref()
+                        .map_or("cleared the due date".into(), |day| format!("due {day}")),
+                );
+                item.due = due;
+            }
+        }
         Ok(())
     }
 }

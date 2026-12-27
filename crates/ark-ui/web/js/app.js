@@ -2512,6 +2512,7 @@ async function bootOnce(again) {
     registerCalendar(window.ark);
     // One list of every schedule, when the app runs agents.
     registerSchedules(window.ark, { runtime: () => state.runtime, newAgent: (anchor) => void newAgent(anchor), hasAgents: hasAgentView, loadAgents: () => transport.call("agents", { all: true }),
+    openBoard: async (project) => { try { await arriveAt(project); } catch (error) { toast(error.message); return; } api.openPanel("board", {}); },
     folder: (project, op, input, place) => transport.call("folder_schedule", { project, op, input, ...(place ? { place } : {}) }), scopeFilter: () => sidebar ? sidebar.scopeFilter() : () => true });
   }
   if (detachedWindow) {

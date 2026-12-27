@@ -239,49 +239,89 @@ pub fn copies_of(engine: &Engine, origin: &str) -> std::collections::HashMap<Str
 
 const MIRROR: &str = "mirror_project";
 
-/// Whether `project` here is a computer's own project kept for its agents (ADR 0139).
-pub fn is_mirror(engine: &Engine, project: &str) -> bool {
+/// A project of another computer, as this runtime knows it (ADR 0139, 0161). It lives there:
+/// the project kept here under `project` only names it, and `folder` is a path on that computer,
+/// never one to open here.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MirrorProject {
+    /// The project here that stands for it.
+    pub project: String,
+    /// The computer's store id and the project's id there: together, its identity.
+    pub runtime: String,
+    pub remote: String,
+    /// Its name there. Empty until a computer said it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// The project here it is that computer's copy of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_of: Option<String>,
+}
+
+/// Every project of another computer kept here.
+pub fn mirrors(engine: &Engine) -> Vec<MirrorProject> {
     engine
         .store
         .list_records(MIRROR, None)
         .unwrap_or_default()
-        .iter()
-        .any(|v| v["project"].as_str() == Some(project))
+        .into_iter()
+        .filter_map(|v| serde_json::from_value(v).ok())
+        .collect()
 }
 
-/// The project kept here for project `remote` of the computer whose store id is `runtime`
-/// (ADR 0139): one per project there, named as it is there (another number when taken).
-pub fn mirror_project(
-    engine: &Engine,
-    runtime: &str,
-    remote: &str,
-    name: &str,
-) -> anyhow::Result<Project> {
+/// Whether `project` here is a computer's own project kept for its agents (ADR 0139).
+pub fn is_mirror(engine: &Engine, project: &str) -> bool {
+    mirrors(engine).iter().any(|m| m.project == project)
+}
+
+/// The project kept here for `seen.remote` of the computer whose store id is `seen.runtime`:
+/// one per project there. `seen.project` is not read. What the computer did not say (an older
+/// one says no folder) stays as last known.
+pub fn mirror_project(engine: &Engine, seen: MirrorProject) -> anyhow::Result<Project> {
     anyhow::ensure!(
-        !runtime.is_empty() && !remote.is_empty(),
+        !seen.runtime.is_empty() && !seen.remote.is_empty(),
         "a computer's project names its computer"
     );
-    let key = format!("{runtime}:{remote}");
-    if let Some(v) = engine.store.get_record(MIRROR, &key)? {
-        if let Some(id) = v["project"].as_str() {
-            if let Some(p) = engine.store.get_project(&ProjectId(id.to_string()))? {
-                return Ok(p);
-            }
-        }
-    }
-    let top = crate::interaction::top_projects(engine)?;
-    let base = match name.trim() {
-        "" => "project",
-        n => n,
+    let key = format!("{}:{}", seen.runtime, seen.remote);
+    let kept: Option<MirrorProject> = engine
+        .store
+        .get_record(MIRROR, &key)?
+        .and_then(|v| serde_json::from_value(v).ok());
+    let found = match &kept {
+        Some(m) => engine.store.get_project(&ProjectId(m.project.clone()))?,
+        None => None,
     };
-    let p = engine.create_project(&crate::interaction::unique_name(base, &top), "")?;
-    engine.store.put_record(
-        MIRROR,
-        &key,
-        runtime,
-        &serde_json::json!({ "project": p.id.as_str(), "runtime": runtime, "remote": remote }),
-    )?;
-    Ok(p)
+    let project = match found {
+        Some(p) => p,
+        None => {
+            let top = crate::interaction::top_projects(engine)?;
+            let base = match seen.name.trim() {
+                "" => "project",
+                n => n,
+            };
+            engine.create_project(&crate::interaction::unique_name(base, &top), "")?
+        }
+    };
+    let before = kept.unwrap_or_default();
+    let next = MirrorProject {
+        project: project.id.as_str().to_string(),
+        name: if seen.name.is_empty() {
+            before.name.clone()
+        } else {
+            seen.name
+        },
+        folder: seen.folder.or_else(|| before.folder.clone()),
+        copy_of: seen.copy_of.or_else(|| before.copy_of.clone()),
+        runtime: seen.runtime,
+        remote: seen.remote,
+    };
+    if next != before {
+        engine
+            .store
+            .put_record(MIRROR, &key, &next.runtime, &serde_json::to_value(&next)?)?;
+    }
+    Ok(project)
 }
 
 #[cfg(test)]

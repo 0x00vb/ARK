@@ -1,5 +1,5 @@
 const STATES = new Set(['draft', 'planned', 'paused', 'running', 'needs_you', 'completed', 'failed', 'cancelled', 'unknown', 'published']);
-const DELIVERY = new Set(['deadline', 'manual_reminder', 'agent_run', 'provider_schedule']);
+const DELIVERY = new Set(['deadline', 'manual_reminder', 'agent_run', 'provider_schedule', 'event']);
 const DAY = 86400000;
 
 function text(value, name, max = 240) {
@@ -73,10 +73,81 @@ export function readCalendar(source) {
     if (endMs <= startMs || endMs - startMs > 366 * DAY) throw new Error('Calendar items need an end after start, within 366 days');
     const event = { id, title: text(item.title, 'title'), state: item.state, delivery: item.delivery, all_day: item.all_day, end_known: item.end_known !== false, start, end, start_ms: startMs, end_ms: endMs };
     if (!item.all_day) Object.assign(event, { calendar_zone: zone, first_day: dateInZone(startMs, zone), last_day: dateInZone(endMs - 1, zone) });
-    for (const key of ['account', 'next_action', 'draft', 'receipt', 'source_record', 'source_revision']) {
+    for (const key of ['account', 'next_action', 'draft', 'receipt', 'source_record', 'source_revision', 'agent', 'place']) {
       if (item[key] !== undefined) event[key] = text(item[key], key, key === 'next_action' ? 2000 : 512);
     }
     return event;
   }).sort((a, b) => a.start_ms - b.start_ms || a.id.localeCompare(b.id));
   return { title: text(value.title, 'title'), timezone: zone, generated_ms: generated, events };
+}
+
+/// Minutes after midnight of an instant on the calendar's clock.
+export function minuteOfDay(ms, zone) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(ms);
+  const get = kind => Number(parts.find(p => p.type === kind).value);
+  return get('hour') * 60 + get('minute');
+}
+
+/// The first instant of a date on the calendar's clock. A clock change can move it, so the
+/// offset is read again at the answer.
+export function startOfDate(date, zone) {
+  const wall = Date.parse(`${date}T00:00:00Z`);
+  const offset = ms => Date.parse(`${dateInZone(ms, zone)}T00:00:00Z`) + minuteOfDay(ms, zone) * 60000 - Math.floor(ms / 60000) * 60000;
+  const near = wall - offset(wall);
+  return wall - offset(near);
+}
+
+/// One calendar from several snapshots: each `{ text or value, origin }` is checked alone, so
+/// one that does not read leaves the others. `origin` stays on its events.
+export function joinCalendars(parts, zone, title) {
+  const events = new Map();
+  for (const { value, origin } of parts) {
+    let read;
+    try { read = readCalendar(JSON.stringify({ type: 'ark.calendar', version: 1, title, generated_at: new Date().toISOString(), ...value, timezone: zone })); }
+    catch (error) { console.warn('calendar: a source did not read', error); continue; }
+    for (const event of read.events) events.set(event.id, { ...event, origin });
+  }
+  return { title, timezone: zone, generated_ms: Date.now(), events: [...events.values()].sort((a, b) => a.start_ms - b.start_ms || a.id.localeCompare(b.id)) };
+}
+
+const CROWD = 3;
+const URGENCY = ['failed', 'needs_you', 'running'];
+
+/// A date's events, all-day first. Work that repeats more than a few times in the day is one
+/// line with its count and its most urgent state, not a wall of the same words.
+export function eventsOnDay(events, date, zone) {
+  const day = events.filter(event => calendarOnDay(event, date, zone));
+  const repeats = new Map(), same = event => `${event.source_record}\n${event.title}`;
+  for (const event of day) {
+    if (!event.source_record || event.all_day) continue;
+    repeats.set(same(event), [...(repeats.get(same(event)) || []), event]);
+  }
+  const shown = [];
+  for (const event of day) {
+    const group = repeats.get(same(event));
+    if (event.all_day || !group || group.length <= CROWD) { shown.push(event); continue; }
+    if (group[0] !== event) continue;
+    const state = URGENCY.find(value => group.some(item => item.state === value)) || group.at(-1).state;
+    shown.push({ ...event, all_day: true, count: group.length, state });
+  }
+  return shown.sort((a, b) => Number(b.all_day) - Number(a.all_day) || a.start_ms - b.start_ms);
+}
+
+/// Side by side places for a day's timed events: each gets its column and how many columns its
+/// overlapping run has. `span` is `[from, to]` in minutes.
+export function layoutDay(items) {
+  const placed = [];
+  let run = [], ends = [], until = -1;
+  const close = () => { for (const item of run) item.columns = ends.length; run = []; ends = []; };
+  for (const item of [...items].sort((a, b) => a.span[0] - b.span[0] || b.span[1] - a.span[1])) {
+    if (item.span[0] >= until) { close(); until = -1; }
+    let column = ends.findIndex(end => end <= item.span[0]);
+    if (column < 0) column = ends.push(0) - 1;
+    ends[column] = item.span[1];
+    until = Math.max(until, item.span[1]);
+    const at = { ...item, column };
+    run.push(at); placed.push(at);
+  }
+  close();
+  return placed;
 }

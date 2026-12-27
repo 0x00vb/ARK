@@ -48,8 +48,14 @@ function saveHiddenProjects(hidden) {
 }
 
 /// A project is the folder its agents work in (an agent's own folder, else its top folder's);
-/// an agent with no folder stays with its top folder.
+/// an agent with no folder stays with its top folder. An agent on another computer says its
+/// project itself (`home`, ADR 0161): one of this computer's, or one that lives on `place`, known
+/// by its id and never by its name or path.
 export function projectOf(agent) {
+  const home = agent.home;
+  if (home?.place) return { id: home.project, name: home.name || "Untitled", place: home.place, folder: home.folder || null };
+  if (home) return projectOf({ project: home.project, project_name: home.name, folder: home.folder });
+  if (agent.place) return { id: agent.project, name: agent.project_name || "Untitled", place: agent.place, folder: agent.folder || null };
   const folder = typeof agent.folder === "string" && agent.folder ? agent.folder : null;
   if (!folder) return { id: agent.project, name: agent.project_name || "Untitled" };
   return { id: folder, name: folder.split(/[\\/]/).filter(Boolean).pop() || folder };
@@ -267,10 +273,15 @@ export class Sidebar {
   projects() {
     const byId = new Map();
     for (const agent of this.agents || []) {
-      if (this.hidden.has(agent.project) || agent.place) continue;
-      const { id, name } = projectOf(agent);
-      const seen = byId.get(id) || { id, name, count: 0 };
-      if (!seen.project || (seen.folder && !agent.own_folder)) Object.assign(seen, { project: agent.project, folder: agent.own_folder ? id : null });
+      if (this.hidden.has(agent.project) || this.hidden.has(agent.home?.project)) continue;
+      const { id, name, place, folder } = projectOf(agent);
+      const seen = byId.get(id) || { id, name, count: 0, ...(place ? { place, path: folder, online: false } : {}) };
+      // A project of another computer has no place here for a new agent.
+      if (place) seen.online ||= agent.online !== false;
+      else {
+        const own = !agent.home && agent.own_folder;
+        if (!seen.project || (seen.folder && !own)) Object.assign(seen, { project: agent.home?.project || agent.project, folder: own ? id : null });
+      }
       seen.count++;
       byId.set(id, seen);
     }
@@ -297,7 +308,7 @@ export class Sidebar {
 
   /// Whether an agent's tile shows under the picked project.
   inScope(agent, scope = this.scope()) {
-    if (this.hidden.has(agent.project)) return false;
+    if (this.hidden.has(agent.project) || this.hidden.has(agent.home?.project)) return false;
     return !scope || projectOf(agent).id === scope;
   }
 
@@ -318,11 +329,18 @@ export class Sidebar {
   scopeMenu() {
     const current = this.scope();
     const at = { type: "keydown", target: this.scopeButton, defaultPrevented: false, preventDefault() {}, stopPropagation() {} };
-    const items = [{ label: "All", id: null }, ...this.projects().map((p) => ({ label: p.name, id: p.id, project: p }))];
+    const projects = this.projects();
+    // The shown one is checked at the end of its row, as other menus mark theirs.
+    const pick = (label, id, project) => ({ label, title: project?.path || null, current: id === current, run: () => this.pick(project) });
+    const far = projects.filter((p) => p.place).sort((a, b) => a.place.localeCompare(b.place) || a.name.localeCompare(b.name));
     contextMenu(at, this.scopeButton, [
-      // The shown one is checked at the end of its row, as other menus mark theirs.
-      ...items.map((item) => ({ label: item.label, current: item.id === current, run: () => this.pick(item.project || null) })),
+      pick("All", null, null),
+      ...projects.filter((p) => !p.place).map((p) => pick(p.name, p.id, p)),
       { label: "New project", run: () => void this.newProject() },
+      ...far.flatMap((p, i) => [
+        p.place !== far[i - 1]?.place ? { heading: p.place, detail: p.online ? null : "Offline" } : null,
+        pick(p.name, p.id, p),
+      ]),
     ], { handled: true });
   }
 
@@ -339,9 +357,15 @@ export class Sidebar {
   paintScope() {
     this.scopeButton.hidden = !this.agentView;
     if (!this.agentView) return;
-    const name = this.picked()?.name || "All";
-    this.scopeButton.replaceChildren(h("span.agents-scope-name", name), icon("chevron-down"));
-    this.scopeButton.setAttribute("aria-label", `Project: ${name}`);
+    const picked = this.picked();
+    const name = picked?.name || "All";
+    this.scopeButton.replaceChildren(h("span.agents-scope-name", name), ...(picked?.place ? [h("span.agents-scope-place", picked.place)] : []), icon("chevron-down"));
+    this.scopeButton.setAttribute("aria-label", `Project: ${name}${picked?.place ? ` on ${picked.place}` : ""}`);
+    this.scopeButton.title = picked?.path || "";
+    // Its agents are made on its computer: no + here for a project that lives there.
+    const away = registry.newAgent && picked?.place;
+    this.newButton.disabled = Boolean(away);
+    this.newButton.title = away ? `Agents of ${name} are made on ${picked.place}` : this.newWords();
   }
 
   entries() {
@@ -489,7 +513,9 @@ export class Sidebar {
     // Words another computer or the team gave (ADR 0147) are text only and short.
     const given = Boolean(entry.place);
     const label = given ? cap(entry.label, 60) : entry.label;
-    const sub0 = entry.twin ? entry.project_name : kind === "row" ? stateLine(entry, mark) || entry.preview : null;
+    const home = entry.twin && projectOf(entry);
+    const where = home ? (home.place ? `${home.name} · ${home.place}` : entry.project_name) : null;
+    const sub0 = entry.twin ? where : kind === "row" ? stateLine(entry, mark) || entry.preview : null;
     const sub = given && sub0 ? cap(sub0, 120) : sub0;
     const signature = JSON.stringify([kind, label, sub, mark, entry.ark ? this.nav.arkFaceKey?.() ?? "" : entry.group ? entry.members.map((m) => m.look) : entry.look]);
     item.dataset.kind = kind;
@@ -504,9 +530,9 @@ export class Sidebar {
     // An agent whose computer is not answering (ADR 0139) is dimmed; its label says so.
     const away = Boolean(entry.place) && entry.online === false;
     item.toggleAttribute("data-away", away);
-    const words = [label, entry.twin ? (given ? cap(entry.project_name, 60) : entry.project_name) : null, mark === "asking" ? "needs you" : mark === "working" ? "working" : null, away ? `${entry.place} is not answering` : null];
+    const words = [label, entry.twin ? (given ? cap(where, 60) : where) : null, mark === "asking" ? "needs you" : mark === "working" ? "working" : null, away ? `${entry.place} is not answering` : null];
     button.setAttribute("aria-label", words.filter(Boolean).join(", "));
-    button.title = entry.twin ? `${label}\n${given ? cap(entry.project_name, 60) : entry.project_name}` : label;
+    button.title = entry.twin ? `${label}\n${given ? cap(where, 60) : where}` : label;
     button.setAttribute("aria-disabled", String(!this.online));
   }
 
@@ -690,6 +716,10 @@ export class Sidebar {
     this.api.toast(`${name} is shown again`);
   }
 
+  newWords() {
+    return registry.newAgent ? "New agent" : `New chat (${keyLabel("⌘N")})`;
+  }
+
   hiddenList() {
     return [...this.hidden];
   }
@@ -699,9 +729,8 @@ export class Sidebar {
   renderExtensions() {
     this.settings.hidden = !registry.settings.size;
     this.paintProfile();
-    const words = registry.newAgent ? "New agent" : "New chat";
-    this.newButton.setAttribute("aria-label", words);
-    this.newButton.title = registry.newAgent ? words : `${words} (${keyLabel("⌘N")})`;
+    this.newButton.setAttribute("aria-label", registry.newAgent ? "New agent" : "New chat");
+    this.newButton.title = this.newWords();
     clear(this.top);
     this.top.hidden = !registry.sidebars.length;
     for (const s of registry.sidebars) {

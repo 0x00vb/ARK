@@ -1,9 +1,17 @@
-// Schedules: every schedule of the folders this computer shows, in one list. A row opens in
-// place to change its words and time, pause or resume it, run it now or delete it; New makes
+// Schedules: every schedule of the folders this computer shows, as one list or on a calendar
+// with their runs, the board's due items and the person's connected calendar. A schedule opens
+// in the same editor from both: its words and time, pause or resume, run now, delete. New makes
 // one for an agent. Runs post into the agent's chat as its next message.
+//
+// A folder or computer that cannot be read is not the person's to fix: what it last said stays,
+// and it is asked again until it answers. Only this computer's own folders, still failing after
+// a few tries, are named with Try again.
 
 import { h, clear, agentFace } from "./dom.js";
 import { emptyState } from "./empty.js";
+import { calendarView } from "./calendar.js";
+import { openOutside } from "./links.js";
+import { dateInZone, joinCalendars, minuteOfDay, startOfDate } from "./calendar-data.js";
 
 const DAYS = [["mon", "M"], ["tue", "T"], ["wed", "W"], ["thu", "T"], ["fri", "F"], ["sat", "S"], ["sun", "S"]];
 // Minutes a run may work: up to what an unattended run may have (ADR 0154).
@@ -15,11 +23,19 @@ const EVERY = [[15, "15 minutes"], [30, "30 minutes"], [60, "hour"], [120, "2 ho
 // the next load so a deleted schedule never comes back paused.
 const PENDING = "ark.schedules.deleting";
 const UNDO_MS = 6000;
+const VIEW = "ark.schedules.view";
+const VIEWS = [["list", "List"], ["month", "Month"], ["week", "Week"], ["day", "Day"]];
+// What each computer last said, so its schedules show while it is away.
+const LAST = "ark.schedules.last";
+const TRIES_BEFORE_WORDS = 3;
+const RANGES_KEPT = 12;
+const DAY_MS = 86400000;
 // Deletes inside their Undo time in this window: not sent yet.
 const undoing = new Set();
 
 const pending = () => { try { return JSON.parse(localStorage.getItem(PENDING) || "[]"); } catch { return []; } };
 const savePending = (list) => localStorage.setItem(PENDING, JSON.stringify(list));
+const readLast = () => { try { return JSON.parse(localStorage.getItem(LAST) || "{}"); } catch { return {}; } };
 const sameRow = (a, b) => a.runtime === b.runtime && a.project === b.project && a.id === b.id;
 
 /// The form's time from a schedule's `when`: a time of day (every day, weekdays or days), a
@@ -58,12 +74,20 @@ function schedules(el, ark, deps) {
   const add = h("button.btn.primary.small", { type: "button" }, "New");
   // With nothing to list, the action lives in the empty state and the header has none. A folder
   // that did not answer is not "nothing": the header stays, so a person can still create.
+  const nothing = () => downPlaces.size ? "Nothing scheduled on this computer" : "Nothing scheduled";
   const stage = () => own().length
-    ? emptyState({ line: "Nothing scheduled", action: { label: "New schedule", run: () => create() } })
+    ? emptyState({ line: nothing(), action: { label: "New schedule", run: () => create() } })
     : emptyState({ pose: "organizes", line: "Make an agent first.", action: { label: "New agent", run: (e) => deps.newAgent?.(e.currentTarget) } });
   const actionNow = () => list.querySelector(".empty-action") || add;
-  el.append(h("div.sched-head", add), list);
+  const nav = h("div.sched-nav");
+  const connect = h("button.btn.ghost.small", { type: "button", hidden: true });
+  const views = h("div.segs", { role: "group", "aria-label": "View" }, VIEWS.map(([id, label]) => h("button.seg", { type: "button", "data-shows": id, onclick: () => setView(id) }, label)));
+  const panel = h("div.sched-panel", { hidden: true });
+  const board = h("div.sched-calendar", { hidden: true }, panel);
+  el.append(h("div.sched-head", nav, connect, views, add), list, board);
   let rows = [], agents = [], down = new Set(), downPlaces = new Set(), open = null, loaded = false, alive = true, gen = 0;
+  let view = "list", calendar = null, shown = null, opener = null, painted = "[]", fails = 0, retry = null;
+  const ranges = new Map(), last = new Map(Object.entries(readLast()[deps.runtime()] || {}));
 
   // New makes a schedule for an agent of this computer: the far computer has no call to make one.
   const own = () => agents.filter((a) => !a.place);
@@ -84,74 +108,233 @@ function schedules(el, ark, deps) {
     const slow = setTimeout(() => { if (alive && !loaded && mine === gen) draw("Loading"); }, 300);
     // A top folder holds agents of other projects too (their own folders): theirs stay out.
     const elsewhere = (s) => everyone.some((a) => a.project === s.project && a.name === s.agent) && !agents.some((a) => a.project === s.project && a.name === s.agent);
+    const said = (key, got) => { last.set(key, got); next.push(...got); };
+    // What a source said before, for one that does not answer now.
+    const before = (key) => next.push(...(last.get(key) || []).map((s) => ({ ...s, away: true })));
     const kept = (s) => !undoing.has(s.id) && !pending().some((p) => p.id === s.id) && !elsewhere(s);
-    const shown = () => { if (alive && !loaded && mine === gen && !open && next.length) { clearTimeout(slow); rows = order(next.filter(kept)); draw(); } };
+    const early = () => { if (alive && !loaded && mine === gen && !open && next.length) { clearTimeout(slow); rows = order(next.filter(kept)); draw(); } };
     await Promise.all([
       ...folders.map(async (project) => {
         try {
           const got = await call(project, "schedules", {});
-          for (const s of got) next.push({ ...s, project, look: agents.find((a) => a.project === project && a.name === s.agent)?.look || "" });
-        } catch { gone.add(project); }
-        shown();
+          said(sourceKey(project), got.map((s) => ({ ...s, project, look: agents.find((a) => a.project === project && a.name === s.agent)?.look || "" })));
+        } catch { gone.add(project); before(sourceKey(project)); }
+        early();
       }),
       ...far.map(async (a) => {
-        if (a.online === false) { goneFar.add(a.place); return; }
+        const key = sourceKey(a.project, a.place);
+        if (a.online === false) { goneFar.add(a.place); before(key); return; }
         try {
           const got = await call(a.project, "schedules", {}, a.place);
-          for (const s of got) next.push({ ...s, project: a.project, place: a.place, look: agents.find((x) => x.project === a.project && x.name === s.agent)?.look || "" });
-        } catch { goneFar.add(a.place); }
-        shown();
+          said(key, got.map((s) => ({ ...s, project: a.project, place: a.place, look: agents.find((x) => x.project === a.project && x.name === s.agent)?.look || "" })));
+        } catch { goneFar.add(a.place); before(key); }
+        early();
       }),
     ]);
     clearTimeout(slow);
     if (!alive || mine !== gen) return;
     rows = order(next.filter(kept)); down = gone; downPlaces = goneFar; loaded = true;
+    const away = Object.fromEntries([...last].filter(([key]) => far.some((a) => sourceKey(a.project, a.place) === key)));
+    localStorage.setItem(LAST, JSON.stringify({ ...readLast(), [deps.runtime()]: away }));
+    fails = gone.size || goneFar.size ? fails + 1 : 0;
+    again();
+    draw();
+    void loadCalendar();
+  }
+
+  /// Asks again while something did not answer, further apart each time. An open editor is
+  /// left alone: nothing redraws under the person's words.
+  function again() {
+    clearTimeout(retry);
+    if (!fails || !alive) return;
+    retry = setTimeout(() => {
+      if (!alive || el.hidden) return;
+      if (open || document.hidden) again(); else void refresh();
+    }, Math.min(60000, 500 * 2 ** fails));
+  }
+
+  // ---- calendar ------------------------------------------------------------------------------
+
+  function setView(next) {
+    view = VIEWS.some(([id]) => id === next) ? next : "list";
+    localStorage.setItem(VIEW, view);
+    const onCalendar = view !== "list";
+    el.dataset.shows = onCalendar ? "calendar" : "list";
+    for (const b of views.children) b.setAttribute("aria-pressed", String(b.dataset.shows === view));
+    list.hidden = onCalendar; board.hidden = !onCalendar; nav.hidden = !onCalendar;
+    open = null;
+    if (onCalendar && !calendar) {
+      calendar = calendarView(board, { data: joinCalendars([], tz, "Schedules") }, "", {
+        head: nav, mode: view, range: (from, to) => { shown = { from, to }; queueMicrotask(() => void loadCalendar()); },
+        onMode: (mode) => { if (mode !== view) setView(mode); },
+        select: (event, button) => { opener = button; pick(event); },
+        slot: (date, at) => create({ date, at }),
+        face: (event) => event.agent ? agentFace(event.agent, 16, lookOf(event)) : null,
+      });
+    } else if (onCalendar) calendar.setMode(view);
     draw();
   }
 
+  const lookOf = (event) => agents.find((a) => a.name === event.agent && a.project === event.origin?.project)?.look || "";
+
+  /// A source's events in a range. One with too many for one answer is asked in halves.
+  async function eventsOf(read, from, to) {
+    try { return (await read(from, to)).events || []; } catch (error) {
+      if (!/shorter period/i.test(error?.message || "") || to - from <= DAY_MS) throw error;
+      const middle = from + Math.floor((to - from) / 2);
+      return (await Promise.all([eventsOf(read, from, middle), eventsOf(read, middle, to)])).flat();
+    }
+  }
+
+  async function loadCalendar() {
+    if (!calendar || !shown || !loaded) return;
+    const id = `${shown.from}:${shown.to}`;
+    const got = ranges.get(id) || new Map();
+    ranges.delete(id); ranges.set(id, got);
+    if (ranges.size > RANGES_KEPT) ranges.delete(ranges.keys().next().value);
+    const current = () => alive && shown && `${shown.from}:${shown.to}` === id;
+    const from = startOfDate(shown.from, tz), to = startOfDate(shown.to, tz);
+    const sources = [...new Map(agents.map((a) => [sourceKey(a.project, a.place), { project: a.project, place: a.place }])).values()];
+    const wanted = new Set(sources.map((s) => sourceKey(s.project, s.place)));
+    const paint = () => {
+      if (!current()) return;
+      // A source not read for these dates yet shows what the dates before them had of it.
+      const known = new Map([...ranges.values()].flatMap((range) => range === got ? [] : [...range]).map(([key, part]) => [key, part]));
+      const parts = ["connected", ...wanted].map((key) => got.get(key) || known.get(key)).filter(Boolean);
+      const data = joinCalendars(parts, tz, "Schedules");
+      data.events = data.events.filter((e) => !undoing.has(e.source_record) && !pending().some((p) => p.id === e.source_record)
+        && (!e.agent || !e.origin?.project || agents.some((a) => a.project === e.origin.project && a.name === e.agent)));
+      // Each source paints as it answers: the same events are not drawn again under a click.
+      const drawn = JSON.stringify(data.events);
+      if (drawn === painted) return;
+      painted = drawn;
+      calendar.update({ data });
+    };
+    paint();
+    const ask = async (key, origin, read) => {
+      try { got.set(key, { origin, value: { events: await eventsOf(read, from, to) } }); } catch { return; }
+      paint();
+    };
+    await Promise.all([
+      ...sources.filter((s) => !s.place || !downPlaces.has(s.place)).map((s) => ask(sourceKey(s.project, s.place), s,
+        (from_ms, to_ms) => call(s.project, "calendar", { from_ms, to_ms, timezone: tz }, s.place))),
+      ask("connected", {}, async (a, b) => {
+        const answer = await ark.call("calendar_events", { from: new Date(a).toISOString(), to: new Date(b).toISOString() });
+        connect.hidden = answer.state !== "connect";
+        connect.textContent = `Connect ${answer.provider || ""} Calendar`;
+        connect.onclick = () => void signIn(answer.capability);
+        return answer;
+      }),
+    ]);
+  }
+
+  async function signIn(capability) {
+    connect.disabled = true;
+    try {
+      const { url } = await ark.call("capability_connect", { id: capability });
+      openOutside(url);
+    } catch {
+      ark.toast("The sign-in page did not open. Try again.");
+    } finally { connect.disabled = false; }
+  }
+  // Back from the sign-in page, or from the calendar app: read it again.
+  const onFocus = () => { if (view !== "list" && !el.hidden && !open) void loadCalendar(); };
+  window.addEventListener("focus", onFocus);
+
+  function pick(event) {
+    const row = event.delivery === "agent_run" && rows.find((r) => r.id === event.source_record && r.project === event.origin.project);
+    open = row ? editing(row) : { event };
+    draw();
+    panel.querySelector("button, textarea")?.focus();
+  }
+
+  /// What is not a schedule: when it is, and the one thing to do with it.
+  function card(event) {
+    const ahead = event.all_day ? event.end > today() : event.start_ms > Date.now();
+    const date = event.all_day ? (event.start > today() ? event.start : today()) : dateInZone(event.start_ms, tz);
+    const minutes = event.all_day ? 9 * 60 : minuteOfDay(event.start_ms, tz);
+    const at = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+    const agent = event.agent && agents.find((a) => a.name === event.agent && a.project === event.origin?.project);
+    const action = event.delivery === "event"
+      ? ahead && own().length ? ["Ask an agent", () => create({ date, at, words: `Prepare for "${event.title}"` })] : null
+      : event.delivery === "deadline" ? !event.origin.place && deps.openBoard ? ["Open board", () => void deps.openBoard(event.origin.project)] : null
+      : agent ? ["Open chat", () => void ark.openAgentChat(agent.name, { project: agent.project, ...(agent.place ? { session: agent.session } : {}) })] : null;
+    const box = h("div.sched-form.sched-event", { role: "group", "aria-label": event.title },
+      event.agent ? h("div.sched-who", agentFace(event.agent, 28, lookOf(event)), h("span", event.agent)) : null,
+      h("p.sched-title", event.title),
+      h("p.sched-says", calendar.when(event)),
+      event.place ? h("p.sched-says", event.place) : null,
+      h("div.sched-actions", h("div.sched-left"), h("div.sched-right",
+        h("button.btn.ghost.small", { type: "button", onclick: leave }, "Close"),
+        action ? h("button.btn.primary.small", { type: "button", onclick: action[1] }, action[0]) : null)));
+    box.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); leave(); } };
+    return box;
+  }
+
+  function leave() {
+    const id = open?.row?.id;
+    open = null; draw();
+    if (view !== "list") (opener?.isConnected ? opener : nav.querySelector("h2"))?.focus();
+    else (list.querySelector(`[data-id="${CSS.escape(id || "")}"]`) || actionNow()).focus();
+  }
+
+  const editing = (r) => ({
+    row: { ...r, runtime: deps.runtime() }, words: r.objective, time: r.place ? null : formWhen(r.when),
+    known: agents.some((a) => a.project === r.project && a.name === r.agent),
+  });
+  /// Whether this window may pause, run or delete it: its computer answers and lets it.
+  const acts = (r) => !r.away && !r.read_only;
+
   function focusRow(id) {
+    if (view !== "list") return;
     requestAnimationFrame(() => (list.querySelector(`.sched-row[data-id="${CSS.escape(id || "")}"]`) || list.querySelector(".sched-row") || actionNow()).focus());
   }
 
   function draw(note) {
-    const bare = loaded && !note && !rows.length && !open?.isNew && !down.size && !downPlaces.size;
+    if (view !== "list") {
+      add.hidden = loaded && !own().length;
+      clear(panel); panel.hidden = !open;
+      if (open) panel.append(open.event ? card(open.event) : form(open));
+      return;
+    }
+    connect.hidden = true;
+    const bare = loaded && !note && !rows.length && !open?.isNew && !down.size;
     add.hidden = bare;
     if (bare) {
       const shown = list.querySelector(":scope > .empty");
       const pose = own().length ? null : "organizes";
-      if (!shown || shown.getAttribute("data-pose") !== pose || list.children.length > 1) { clear(list); list.append(stage()); }
+      if (!shown || shown.getAttribute("data-pose") !== pose || (!pose && shown.querySelector(".empty-line")?.textContent !== nothing()) || list.children.length > 1) { clear(list); list.append(stage()); }
       return;
     }
     clear(list);
     if (open?.isNew) list.append(form(open));
     if (note) { list.append(h("p.sched-none", { role: "status" }, note)); return; }
     for (const r of rows) list.append(open?.row && sameRow(open.row, { ...r, runtime: deps.runtime() }) ? form(open) : row(r));
-    // A folder that did not answer is said, never shown as having no schedules.
-    if (down.size || downPlaces.size) {
-      const names = [...[...down].map((p) => agents.find((a) => a.project === p)?.project_name || "A project"), ...downPlaces];
+    // Asking again did not help: a folder of this computer is named, never shown as empty.
+    if (down.size && fails >= TRIES_BEFORE_WORDS) {
+      const names = [...down].map((p) => agents.find((a) => a.project === p)?.project_name || "A project");
       const retry = h("button.btn.ghost.small", { type: "button", onclick: () => void refresh() }, "Try again");
-      list.append(h("p.sched-none.sched-down", { role: "status" }, `${names.join(", ")} did not answer.`, retry));
+      list.append(h("p.sched-none.sched-down", { role: "status" }, `${names.join(", ")} could not be read.`, retry));
     }
   }
 
   function row(r) {
-    const away = down.has(r.project) && !r.place;
     const known = agents.some((a) => a.project === r.project && a.name === r.agent);
-    const state = !known ? "its agent was deleted" : away ? "Not answering" : r.paused ? "paused" : r.status;
+    const state = !known ? "its agent was deleted" : r.away ? r.place : r.paused ? "paused" : r.status;
     const tone = r.state === "failed" ? "err" : r.state === "asking" ? "warn" : "";
-    const b = h(`button.sched-row${r.paused || away || !known ? ".dim" : ""}`, { type: "button", role: "listitem", "data-id": r.id },
+    const b = h(`button.sched-row${r.paused || r.away || !known ? ".dim" : ""}`, { type: "button", role: "listitem", "data-id": r.id },
       agentFace(r.agent, 32, r.look),
       h("span.sched-main",
         h("span.sched-what", r.objective),
-        h(`span.sched-when${tone ? `.${tone}` : ""}`, [r.says, state, known && !away && r.last_run?.says !== state ? r.last_run?.says : ""].filter(Boolean).join(" · "))));
-    b.onclick = () => { if (!away) { open = { row: { ...r, runtime: deps.runtime() }, words: r.objective, time: r.place ? null : formWhen(r.when), known }; draw(); if (!r.place) focusWords(); } };
+        h(`span.sched-when${tone ? `.${tone}` : ""}`, [r.says, state, known && !r.away && r.last_run?.says !== state ? r.last_run?.says : ""].filter(Boolean).join(" · "))));
+    b.onclick = () => { open = editing(r); draw(); if (!r.place && !r.away) focusWords(); };
     b.onkeydown = (e) => {
-      if ((e.key === "Delete" || e.key === "Backspace") && !away) { e.preventDefault(); void remove(r); }
+      if ((e.key === "Delete" || e.key === "Backspace") && acts(r)) { e.preventDefault(); void remove(r); }
     };
     return b;
   }
 
-  function focusWords() { requestAnimationFrame(() => list.querySelector(".sched-form textarea")?.focus()); }
+  function focusWords() { requestAnimationFrame(() => el.querySelector(".sched-form textarea")?.focus()); }
 
   function form(f) {
     const r = f.row;
@@ -160,7 +343,7 @@ function schedules(el, ark, deps) {
     const words = h("textarea.sched-words", { rows: 2, placeholder: "What should it do?", "aria-label": "What it does" });
     words.value = f.words || "";
     // A schedule of an agent on another computer is not changed from here: it pauses, runs and deletes.
-    const far = !!r?.place;
+    const far = !!r && (!!r.place || !!r.away);
     words.readOnly = far;
     words.oninput = () => { f.words = words.value; save.disabled = !ready(); };
     const head = [];
@@ -183,9 +366,8 @@ function schedules(el, ark, deps) {
     const ready = () => !f.saving && words.value.trim() && (f.isNew ? f.agent && f.time : true);
     save.disabled = !ready();
     save.onclick = () => void submit(f, save, why);
-    const close = () => { open = null; draw(); (list.querySelector(`[data-id="${CSS.escape(r?.id || "")}"]`) || actionNow()).focus(); };
     box.onkeydown = (e) => {
-      if (e.key === "Escape") { e.preventDefault(); close(); }
+      if (e.key === "Escape") { e.preventDefault(); leave(); }
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); if (ready()) void submit(f, save, why); }
     };
     const actions = [];
@@ -196,17 +378,17 @@ function schedules(el, ark, deps) {
       run.onclick = () => void act(r, "schedule_run");
       const del = h("button.btn.ghost.small.sched-delete", { type: "button" }, "Delete");
       del.onclick = () => void remove(r);
-      actions.push(pause, run);
+      if (acts(r)) actions.push(pause, run);
       if (r.chat && f.known) {
         const chat = h("button.btn.ghost.small", { type: "button" }, "Open chat");
         const session = r.place ? agents.find((a) => a.project === r.project && a.name === r.agent)?.session : null;
         chat.onclick = () => void ark.openAgentChat(r.agent, { project: r.project, conversation: r.chat, ...(session ? { session } : {}) });
         actions.push(chat);
       }
-      actions.push(del);
+      if (acts(r)) actions.push(del);
     }
     const cancel = h("button.btn.ghost.small", { type: "button" }, far ? "Close" : "Cancel");
-    cancel.onclick = close;
+    cancel.onclick = leave;
     box.append(...head, words, time(f), far ? null : limit(f), why, h("div.sched-actions", h("div.sched-left", ...actions), h("div.sched-right", cancel, far ? null : save)));
     return box;
   }
@@ -222,7 +404,7 @@ function schedules(el, ark, deps) {
   }
 
   function time(f) {
-    if (f.row?.place) return h("div.sched-time", h("span.sched-says", f.row.says));
+    if (f.row?.place || f.row?.away) return h("div.sched-time", h("span.sched-says", f.row.says));
     if (!f.time) {
       const change = h("button.link", { type: "button" }, "Change time");
       change.onclick = () => { f.time = { kind: "daily", at: "09:00", days: [] }; draw(); };
@@ -325,7 +507,7 @@ function schedules(el, ark, deps) {
     catch { ark.toast("It could not be deleted. Try again."); return; }
     savePending([...pending().filter((p) => !sameRow(p, entry)), entry]);
     undoing.add(r.id);
-    rows = rows.filter((x) => x.id !== r.id); open = null; draw();
+    rows = rows.filter((x) => x.id !== r.id); open = null; draw(); void loadCalendar();
     (list.querySelectorAll(".sched-row")[Math.min(index, rows.length - 1)] ?? list.querySelector(".empty-action"))?.focus();
     let undone = false;
     const undo = async () => {
@@ -374,20 +556,30 @@ function schedules(el, ark, deps) {
     e.preventDefault();
     items[Math.max(0, Math.min(items.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]?.focus();
   };
-  function create() { open = { isNew: true, words: "", time: { kind: "daily", at: "09:00", days: [] }, agent: own().length === 1 ? own()[0] : null }; draw(); focusWords(); }
-  add.onclick = create;
+  /// `on`: the moment picked on the calendar, `{ date, at, words }`.
+  function create(on = null) {
+    opener = null;
+    const time = on ? { kind: "once", date: on.date, at: on.at } : { kind: "daily", at: "09:00", days: [] };
+    open = { isNew: true, words: on?.words || "", time, agent: own().length === 1 ? own()[0] : null };
+    draw(); focusWords();
+  }
+  // New on a day ahead means that day.
+  add.onclick = () => create(view === "day" && calendar.date() > today() ? { date: calendar.date(), at: "09:00" } : null);
+  setView(localStorage.getItem(VIEW));
 
   const refresh = () => flushPending(ark, deps).then(load).catch(() => { if (alive) draw("Schedules could not be read. Try again."); });
   void refresh();
   return {
     refresh,
     show: refresh,
-    dispose() { alive = false; document.removeEventListener("keydown", onKey); window.removeEventListener("pagehide", onHide); document.removeEventListener("ark:scope", onScope); },
+    dispose() { alive = false; clearTimeout(retry); calendar?.dispose(); window.removeEventListener("focus", onFocus); document.removeEventListener("keydown", onKey); window.removeEventListener("pagehide", onHide); document.removeEventListener("ark:scope", onScope); },
   };
 }
 
+const sourceKey = (project, place) => `${project}\n${place || ""}`;
+
 /// The window call `folder_schedule` acts on one top folder of this computer (ADR 0151).
-const OPS = { schedules: "list", schedule_set: "set", schedule_pause: "pause", schedule_resume: "resume", schedule_run: "run", unschedule: "delete" };
+const OPS = { schedules: "list", calendar: "calendar", schedule_set: "set", schedule_pause: "pause", schedule_resume: "resume", schedule_run: "run", unschedule: "delete" };
 
 /// The host's own refusals are plain sentences; anything else is a failure to save.
 const PLAIN = /^(pick a time|repeat at most|say when|say what|this folder keeps|that chat is not)|has passed; /;

@@ -130,6 +130,19 @@ function upsertBoard(b) {
 const boardOf = (id) => store.boards.find((b) => b.id === id);
 const itemsOn = (id) => store.items.filter((w) => w.board === id);
 
+/// The date `days` from today, `YYYY-MM-DD`, on this computer's clock.
+function dayFrom(days) {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function dueWords(date, plain = false) {
+  if (!plain && date === dayFrom(0)) return "Today";
+  if (!plain && date === dayFrom(1)) return "Tomorrow";
+  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", ...(date.slice(0, 4) === dayFrom(0).slice(0, 4) ? {} : { year: "numeric" }) }).format(new Date(`${date}T00:00:00`));
+}
+
 export function registerBoard(ark) {
   store.ark = ark;
   ark.on("ark:orch", (m) => {
@@ -342,7 +355,7 @@ export function boardView(el, params, context = null) {
   // ---- drawing ----
 
   const current = (id) => item(id);
-  const sigOf = (w) => [w.title, w.state, w.owner, w.blocked, needsYou(w), running(w), openId() === w.id].join("\u0001");
+  const sigOf = (w) => [w.title, w.state, w.owner, w.blocked, w.due, needsYou(w), running(w), openId() === w.id].join("\u0001");
 
   function card(w) {
     const id = w.id;
@@ -356,6 +369,7 @@ export function boardView(el, params, context = null) {
     const tags = [];
     if (needs) tags.push(h("span.bd-tag.you", "Needs you"));
     else if (w.blocked && w.state !== "done") tags.push(h("span.bd-tag.blocked", { title: w.blocked }, "Blocked"));
+    if (w.due && w.state !== "done") tags.push(h("span.bd-tag.due", { "data-late": w.due < dayFrom(0) ? "true" : null }, dueWords(w.due)));
     const who = avatar(w.owner);
     const node = boardCard({
       tabindex: "0",
@@ -864,6 +878,18 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
       { label: "You", current: w.owner === PERSON, run: () => change(id, { owner: PERSON }) },
       ...panel.agents.map(agent => ({ label: agent.title || agent.name, sub: clip(agent.role, 40), current: w.owner === agent.name, run: () => change(id, { owner: agent.name }) })),
     ] }));
+    const due = ticketProperty(ark, { label: "Due", value: w.due ? dueWords(w.due) : "No due date", mark: icon("schedule"), entries: [
+      { label: "No due date", current: !w.due, run: () => change(id, { due: "" }) },
+      ...[["Today", 0], ["Tomorrow", 1], ["In a week", 7]].map(([label, days]) => ({ label, sub: dueWords(dayFrom(days), true), current: w.due === dayFrom(days), run: () => change(id, { due: dayFrom(days) }) })),
+      { label: "Pick a date", run: () => setTimeout(() => {
+        const input = h("input.sched-input", { type: "date", value: w.due || dayFrom(0), "aria-label": "Due date" });
+        const menu = ark.popover(due.firstElementChild, [input], { end: true });
+        input.onkeydown = (e) => { if (e.key === "Enter" && input.value) { menu.close(); change(id, { due: input.value }); } };
+        input.onblur = () => { if (input.value && input.value !== (w.due || dayFrom(0))) change(id, { due: input.value }); };
+        input.focus();
+      }) },
+    ] });
+    meta.append(due);
     if (busy) {
       const [tid, t] = busy;
       meta.append(h("span.bd-p-busy", running(w) ? h("span.bd-live") : null, t.state === "running" ? "Working" : t.state === "waiting" ? "Waiting on its helpers" : "Queued"),

@@ -165,10 +165,18 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
         if (control.failPlaced) throw Error(control.failPlaced);
         project = `${place}/${project}`;
       }
+      if (op === "calendar") {
+        control.calendarCalls = [...(control.calendarCalls || []), { project, ...input }];
+        if (control.silent === project) throw Error("That computer is not answering");
+        if (control.crowded && input.to_ms - input.from_ms > control.crowded) throw Error("Calendar has more than 1000 occurrences; choose a shorter period");
+        return { events: structuredClone((control.calendars?.[project] || []).filter((e) => Date.parse(e.start) < input.to_ms && Date.parse(e.end) > input.from_ms)) };
+      }
       return resource({
       ref: { kind: "project", location: { runtime: "fixture", project, session: "folder-call", missing: !scheds?.[project] && !agents.some((a) => a.project === project) } },
       operation: { kind: { list: "schedules", set: "schedule_set", pause: "schedule_pause", resume: "schedule_resume", run: "schedule_run", delete: "unschedule" }[op], input },
     }); },
+    calendar_events: () => { if (control.failConnected) throw Error("offline"); return structuredClone(control.connected || { state: "unavailable", events: [] }); },
+    capability_connect: ({ id }) => { control.connecting = id; return { url: "https://accounts.example/sign-in" }; },
     open_project: (params) => { switchTo(params.id, generalChats.find((chat) => chat.project === params.id)?.id || `empty-${params.id}`); return null; },
     open_session: async (params) => {
       // A chat held for another computer (ADR 0114, 0139): its summary names that runtime. One
@@ -1360,7 +1368,7 @@ const openSchedules = async (page) => {
 };
 const newSchedule = async (page) => {
   await page.locator(".sched-list .sched-row, .sched-list > .empty, .sched-list .sched-down").first().waitFor();
-  await page.locator(".sched-head button:visible, .sched-list > .empty .empty-action").first().click();
+  await page.locator(".sched-head .btn.primary:visible, .sched-list > .empty .empty-action").first().click();
 };
 const rowTexts = (page) => page.locator(".sched-row .sched-what").allTextContents();
 
@@ -1545,12 +1553,14 @@ test("agents of one project in their own folders: a picked folder shows only its
   assert.equal(await page.locator(".sched-row.dim").count(), 0, "no row reads as a deleted agent's");
 }, { agents: ownFolders(), scheds: { p: [sched("s-1", "Engineer", "Review the booking page"), sched("s-2", "Ceo", "Plan the launch"), sched("s-3", "Fre", "Count the orders")] } }));
 
-test("a folder that does not answer is said with Try again, never shown as no schedules", () => fixture(async (page, { control }) => {
+test("a folder of this computer that keeps failing is named after a few quiet tries, never shown as no schedules", () => fixture(async (page, { control }) => {
   control.silent = "b";
   await openSchedules(page);
   const down = page.locator(".sched-down");
+  await page.locator(".sched-row").first().waitFor();
+  assert.equal(await down.count(), 0, "the first failure says nothing");
   await down.waitFor();
-  assert.equal(await down.textContent(), "Folder B did not answer.Try again");
+  assert.equal(await down.textContent(), "Folder B could not be read.Try again");
   assert.deepEqual(await rowTexts(page), ["Sum up the week", "Weekly invoices"]);
   control.silent = null;
   await down.getByRole("button", { name: "Try again" }).click();
@@ -1596,28 +1606,136 @@ test("Schedules lists an agent's schedules on another computer, and pauses, runs
 test("New schedule offers only agents of this computer", () => fixture(async (page) => {
   await openSchedules(page);
   await page.locator(".sched-row").first().waitFor();
-  await page.locator(".sched-head .btn").click();
+  await page.locator(".sched-head .btn.primary").click();
   const names = await page.locator(".sched-agent").allTextContents();
   assert.ok(names.length >= 2, `${names}`);
   assert.ok(!names.some((n) => /Scout/.test(n)), `${names}`);
 }, { scheds: { a: [sched("s-1", "Mia", "Sum up the week")], b: [], c: [], "laptop/a": [sched("s-9", "Scout", "Check the far build", { place: "laptop" })] }, agents: [...agentRows(3), farScout()], held: farHeld }));
 
-test("Schedules say a far computer did not answer, never that its agent has none", () => fixture(async (page, { control }) => {
+test("a far computer that cannot be read is never an error: what it last said stays, and it is asked again", () => fixture(async (page, { control }) => {
   await openSchedules(page);
-  await page.locator(".sched-down").waitFor();
-  assert.match(await page.locator(".sched-down").innerText(), /laptop did not answer/);
-  assert.deepEqual(await rowTexts(page), ["Sum up the week"]);
-  assert.equal(control.placedScheduleCalls, undefined, "an away computer is not asked");
-  assert.equal(await page.locator(".sched-none", { hasText: "No schedules" }).count(), 0);
-}, { scheds: { a: [sched("s-1", "Mia", "Sum up the week")], b: [], c: [] }, agents: [...agentRows(3), farScout({ online: false })], held: farHeld }));
-
-test("Schedules say a far computer that fails to answer a read did not answer", () => fixture(async (page, { control }) => {
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 2);
   control.failPlaced = "laptop did not answer in time";
+  await page.evaluate(() => document.dispatchEvent(new Event("ark:scope")));
+  await page.locator(".sched-row.dim", { hasText: "Check the far build" }).waitFor();
+  assert.doesNotMatch(await page.locator(".schedules").innerText(), /did not answer|Try again|could not/);
+  assert.match(await page.locator(".sched-row.dim .sched-when").innerText(), /laptop$/);
+  await page.locator(".sched-row.dim").click();
+  assert.deepEqual(await page.locator(".sched-form .sched-actions button").allTextContents(), ["Open chat", "Close"], "nothing its computer cannot do now");
+  await page.locator(".sched-form").getByRole("button", { name: "Close" }).click();
+  control.failPlaced = null;
+  await page.waitForFunction(() => !document.querySelector(".sched-row.dim"), null, { timeout: 8000 });
+}, {
+  scheds: { a: [sched("s-1", "Mia", "Sum up the week")], b: [], c: [], "laptop/a": [sched("s-9", "Scout", "Check the far build", { place: "laptop" })] },
+  agents: [...agentRows(3), farScout()], held: farHeld,
+}));
+
+test("an away computer never read leaves this computer's schedules alone and says nothing is scheduled here", () => fixture(async (page) => {
   await openSchedules(page);
-  await page.locator(".sched-down").waitFor();
-  assert.match(await page.locator(".sched-down").innerText(), /laptop did not answer/);
-  assert.deepEqual(await rowTexts(page), ["Sum up the week"]);
-}, { scheds: { a: [sched("s-1", "Mia", "Sum up the week")], b: [], c: [] }, agents: [...agentRows(3), farScout()], held: farHeld }));
+  await page.locator(".sched-list > .empty").waitFor();
+  assert.equal(await page.locator(".sched-list .empty-line").textContent(), "Nothing scheduled on this computer");
+  assert.doesNotMatch(await page.locator(".schedules").innerText(), /laptop|did not answer|Try again/);
+}, { scheds: { a: [], b: [], c: [] }, agents: [...agentRows(3), farScout({ online: false })], held: farHeld }));
+
+test("a schedule of a team computer that only lets it be read offers no change", () => fixture(async (page) => {
+  await openSchedules(page);
+  await page.locator(".sched-row", { hasText: "Check the far build" }).click();
+  assert.deepEqual(await page.locator(".sched-form .sched-actions button").allTextContents(), ["Open chat", "Close"]);
+}, {
+  scheds: { a: [], b: [], c: [], "laptop/a": [sched("s-9", "Scout", "Check the far build", { place: "laptop", read_only: true })] },
+  agents: [...agentRows(3), farScout()], held: farHeld,
+}));
+
+// The calendar of Schedules (ADR 0160).
+const dayOf = (days) => { const d = new Date(now); d.setDate(d.getDate() + days); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const at = (days, clock) => new Date(`${dayOf(days)}T${clock}:00`).toISOString();
+const planned = (id, schedule, title, agent, days, from, extra = {}) => ({ id, title, agent, start: at(days, from), end: new Date(Date.parse(at(days, from)) + 60000).toISOString(), all_day: false, end_known: false, state: "planned", delivery: "agent_run", source_record: schedule, ...extra });
+const calendars = () => ({
+  a: [planned("s-1-x", "s-1", "Sum up the week", "Mia", 1, "09:00"),
+    { id: "work-w-1", title: "Publish the post", agent: "Mia", start: dayOf(1), end: dayOf(2), all_day: true, state: "planned", delivery: "deadline", source_record: "w-1" }],
+  b: Array.from({ length: 12 }, (_, i) => planned(`s-3-${i}`, "s-3", "Check the site is up", "Writer", 1, `${String(8 + i).padStart(2, "0")}:00`)),
+});
+const connected = () => ({ state: "ready", events: [{ id: "event-1", title: "Call with Ada", start: at(1, "10:00"), end: at(1, "11:00"), all_day: false, state: "planned", delivery: "event", account: "ada@example.com", place: "Room 2" }] });
+const tomorrow = async (page) => {
+  await openSchedules(page);
+  await page.getByRole("button", { name: "Month", exact: true }).click();
+  const day = page.locator(`.cal-date-group[data-date="${dayOf(1)}"]`);
+  if (!await day.count()) await page.getByRole("button", { name: "Next period" }).click();
+  await day.locator(".cal-event", { hasText: "Sum up the week" }).waitFor();
+  return day;
+};
+
+test("Schedules on a calendar shows schedules, due board items and the connected calendar in month, week and day", () => fixture(async (page, { control }) => {
+  control.calendars = calendars(); control.connected = connected();
+  const day = await tomorrow(page);
+  await day.locator(".cal-event", { hasText: "Call with Ada" }).waitFor();
+  assert.deepEqual(await day.locator(".cal-event-title").allTextContents(), ["Publish the post", "Check the site is up", "Sum up the week", "Call with Ada"]);
+  assert.equal(await day.locator(".cal-event", { hasText: "Check the site" }).locator(".cal-event-time").textContent(), "\u00d712", "work that repeats all day is one line");
+  await shot(page, "schedules-calendar-month-light");
+  await day.locator(".cal-date").click();
+  assert.equal(await page.locator('.sched-head [data-shows="day"]').getAttribute("aria-pressed"), "true", "a day opens from its number, and the switch follows");
+  assert.equal(await page.locator(".cal-days.day .cal-date-group").getAttribute("data-date"), dayOf(1));
+  await shot(page, "schedules-calendar-day-light");
+  await page.getByRole("button", { name: "Week", exact: true }).click();
+  assert.equal(await page.locator(".cal-days.week .cal-date-group").count(), 7);
+  await shot(page, "schedules-calendar-week-light");
+  const boxes = await page.evaluate(() => [...document.querySelectorAll(".cal-days.week .cal-event")].map((e) => ({ words: e.title, height: e.getBoundingClientRect().height })));
+  assert.ok(boxes.find((b) => b.words === "Call with Ada").height > boxes.find((b) => b.words === "Sum up the week").height, `an event is as tall as it lasts: ${JSON.stringify(boxes)}`);
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await shot(page, "schedules-calendar-week-dark");
+  assert.equal(await page.evaluate(() => localStorage.getItem("ark.schedules.view")), "week", "the choice is kept");
+}, { scheds: twoFolders() }));
+
+test("a schedule opens the list's own editor from the calendar, and an empty hour makes one at that time", () => fixture(async (page, { control }) => {
+  control.calendars = calendars();
+  const day = await tomorrow(page);
+  await day.locator(".cal-event", { hasText: "Sum up the week" }).click();
+  const form = page.locator(".sched-panel .sched-form");
+  assert.equal(await form.locator("textarea").inputValue(), "Sum up the week");
+  assert.deepEqual(await form.locator(".sched-left button").allTextContents(), ["Pause", "Run now", "Open chat", "Delete"]);
+  await shot(page, "schedules-calendar-editor-light");
+  await page.keyboard.press("Escape");
+  await page.locator(".sched-panel").waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => document.activeElement?.title), "Sum up the week", "focus goes back to the event");
+  await day.locator(".cal-date").click();
+  const column = page.locator(".cal-days.day .cal-date-group");
+  await page.locator(".cal-hours").evaluate((e) => { e.scrollTop = 0; });
+  await column.click({ position: { x: 300, y: 48 * 6 + 30 } });
+  assert.equal(await form.getByLabel("Date").inputValue(), dayOf(1));
+  assert.equal(await form.getByLabel("Time", { exact: true }).inputValue(), "06:30");
+  await form.locator("textarea").fill("Water the plants");
+  await form.locator(".sched-agent", { hasText: "Mia" }).first().click();
+  await form.getByRole("button", { name: "Save" }).click();
+  await page.locator(".sched-panel").waitFor({ state: "hidden" });
+  const made = control.scheduleCalls.find((c) => c.kind === "schedule_set");
+  assert.deepEqual([made.input.when.date, made.input.when.at, made.input.when.once], [dayOf(1), "06:30", true]);
+}, { scheds: twoFolders() }));
+
+test("an event of the connected calendar can be handed to an agent; with none connected one button connects it", () => fixture(async (page, { control }) => {
+  control.calendars = calendars(); control.connected = connected();
+  const day = await tomorrow(page);
+  await day.locator(".cal-event", { hasText: "Call with Ada" }).click();
+  assert.match(await page.locator(".sched-panel").innerText(), /Call with Ada[\s\S]*Room 2/);
+  await shot(page, "schedules-calendar-event-light");
+  await page.getByRole("button", { name: "Ask an agent" }).click();
+  assert.equal(await page.locator(".sched-panel textarea").inputValue(), 'Prepare for "Call with Ada"');
+  assert.equal(await page.locator(".sched-panel").getByLabel("Time", { exact: true }).inputValue(), "10:00");
+  await page.locator(".sched-panel").getByRole("button", { name: "Cancel" }).click();
+  control.connected = { state: "connect", capability: "calendar", provider: "Google", events: [] };
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.getByRole("button", { name: "Connect Google Calendar" }).click();
+  await page.waitForFunction(() => true);
+  assert.equal(control.connecting, "calendar");
+}, { scheds: twoFolders() }));
+
+test("a calendar source that fails or holds too much never says so: the rest shows, and a long range is asked in parts", () => fixture(async (page, { control }) => {
+  control.calendars = calendars(); control.failConnected = true; control.crowded = 8 * 24 * HOUR;
+  const day = await tomorrow(page);
+  await day.locator(".cal-event", { hasText: "Check the site is up" }).waitFor();
+  assert.ok(control.calendarCalls.some((c) => c.to_ms - c.from_ms <= 8 * 24 * HOUR));
+  assert.doesNotMatch(await page.locator(".schedules").innerText(), /did not answer|could not|Try again|occurrences|offline/i);
+  assert.deepEqual(await page.locator(".toast", { hasText: /\S/ }).allTextContents(), []);
+}, { scheds: twoFolders() }));
 
 test("Schedules has no button without an app that draws agents' chats, and says No schedules when empty", async () => {
   await fixture(async (page) => {
@@ -1637,10 +1755,10 @@ test("an empty Schedules view holds New schedule in its state, and the header bu
   await stage.waitFor();
   assert.equal(await stage.locator(".empty-line").innerText(), "Nothing scheduled");
   assert.equal(await stage.locator("button").innerText(), "New schedule");
-  assert.equal(await page.locator(".sched-head button").isVisible(), false, "one entry point");
+  assert.equal(await page.locator(".sched-head .btn.primary").isVisible(), false, "one entry point");
   await stage.locator("button").click();
   await page.locator(".sched-form textarea").waitFor();
-  assert.equal(await page.locator(".sched-head button").isVisible(), true);
+  assert.equal(await page.locator(".sched-head .btn.primary").isVisible(), true);
   await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
   await page.keyboard.press("Escape");
   await stage.waitFor();
@@ -1652,8 +1770,8 @@ test("when a folder does not answer, Schedules is not empty: it says so and a pe
   await openSchedules(page);
   await page.locator(".sched-down").waitFor();
   assert.equal(await page.locator(".sched-list > .empty").count(), 0);
-  assert.equal(await page.locator(".sched-head button").isVisible(), true);
-  await page.locator(".sched-head button").click();
+  assert.equal(await page.locator(".sched-head .btn.primary").isVisible(), true);
+  await page.locator(".sched-head .btn.primary").click();
   await page.locator(".sched-form textarea").waitFor();
 }, { scheds: {} }));
 
@@ -1827,6 +1945,39 @@ test("two folders: a project line picks All or one project; the list follows, + 
   await page.locator(".context-menu").getByRole("menuitem", { name: "All" }).click();
   await page.waitForFunction(() => document.querySelectorAll("#agents .agent-item:not(.placeholder)").length === 6);
 }));
+
+// Two computers with a project of the same name, one of them away, and an agent of this computer
+// that was moved to the other one.
+function farProjects() {
+  const base = { title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false };
+  const far = (project, name, place, folder, online) => ({ ...base, project, project_name: "site", name, place, online, mirror: true, session: `s-${name}`, folder, own_folder: false,
+    location: { runtime: place, project: "theirs", session: `s-${name}` }, home: { project, name: "site", folder, place } });
+  return [{ ...base, project: "a", project_name: "site", name: "Local", folder: "/me/site", own_folder: false },
+    far("m1", "Far", "MacBook", "/Users/x/site", true), far("m2", "Away", "Studio", "/srv/site", false),
+    { ...base, project: "a", project_name: "site", name: "Moved", place: "MacBook", online: true, mirror: false, session: "s-moved", folder: "/copies/site", own_folder: false,
+      location: { runtime: "MacBook", project: "copy", session: "s-moved" }, home: { project: "a", name: "site", folder: "/me/site" } }];
+}
+test("projects of other computers are in the picker under their computer, each with only its agents; same names stay apart", () => fixture(async (page) => {
+  await page.evaluate(() => { window.ark.newAgent({ open: ({ location }) => { window.newAgentAt = location; } }); });
+  const line = page.locator("#agents-scope"), menu = page.locator(".context-menu");
+  await line.click();
+  assert.deepEqual(await menu.locator(":scope > *").allTextContents(), ["All", "site", "New project", "MacBook", "site", "Studio Offline", "site"]);
+  await shot(page, "projects-far-light");
+  assert.equal(await menu.locator(".menu-item").nth(3).getAttribute("title"), "/Users/x/site");
+  const shows = async (nth, keys, label) => {
+    if (!await menu.count()) await line.click();
+    await menu.locator(".menu-item").nth(nth).click();
+    await page.waitForFunction((n) => document.querySelectorAll("#agents .agent-item:not(.placeholder):not([data-leaving])").length === n, keys.length);
+    assert.deepEqual((await listed(page)).sort(), keys);
+    assert.equal(await line.getAttribute("aria-label"), label);
+  };
+  await shows(1, ["a/Local", "a/Moved", "ark"], "Project: site");
+  assert.equal(await page.locator("#new-agent").isDisabled(), false);
+  await shows(3, ["ark", "m1/Far"], "Project: site on MacBook");
+  assert.equal(await page.locator("#new-agent").isDisabled(), true, "no local agent in a project of another computer");
+  await shows(4, ["ark", "m2/Away"], "Project: site on Studio");
+  await shows(0, ["a/Local", "a/Moved", "ark", "m1/Far", "m2/Away"], "Project: All");
+}, { agents: farProjects() }));
 
 test("a picked project that was hidden falls back to All", () => fixture(async (page) => {
   await page.waitForTimeout(200);

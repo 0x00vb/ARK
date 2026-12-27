@@ -1003,6 +1003,7 @@ impl Host {
             | "agent_contacts"
             | "agent_chats"
             | "folder_schedule"
+            | "calendar_events"
             | "attention_clear"
             | "attention_open"
             | "computer_unattended_get"

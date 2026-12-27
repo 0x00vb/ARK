@@ -7,6 +7,7 @@ use ark_tools::{ActionOutput, Adapter, AdapterError, Result, RunCtx};
 use async_trait::async_trait;
 use base64::Engine as _;
 use serde_json::{json, Value};
+use sha2::Digest as _;
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
@@ -124,7 +125,42 @@ impl Adapter for Calendar {
     }
 }
 
+/// Events a calendar view reads at most: what one `ark.calendar` snapshot holds.
+const VIEW_EVENTS: usize = 1000;
+
 impl Calendar {
+    /// Every event between two times, as `ark.calendar` events of `account`.
+    pub(super) async fn between(&self, from: &str, to: &str, account: &str) -> Result<Vec<Value>> {
+        let url = format!("{}/calendars/primary/events", self.0.base(CALENDAR));
+        let mut events = Vec::new();
+        let mut next: Option<String> = None;
+        loop {
+            let mut query = vec![
+                ("timeMin", from.to_string()),
+                ("timeMax", to.to_string()),
+                ("singleEvents", "true".into()),
+                ("orderBy", "startTime".into()),
+                ("maxResults", "250".into()),
+            ];
+            if let Some(token) = next.take() {
+                query.push(("pageToken", token));
+            }
+            let page = self.0.send(|http| http.get(&url).query(&query)).await?;
+            events.extend(
+                page["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|event| calendar_event(event, account)),
+            );
+            events.truncate(VIEW_EVENTS);
+            next = page["nextPageToken"].as_str().map(str::to_string);
+            if next.is_none() || events.len() == VIEW_EVENTS {
+                return Ok(events);
+            }
+        }
+    }
+
     async fn events(&self, input: &Value) -> Result<ActionOutput> {
         let now = OffsetDateTime::now_utc();
         let from = match input["from"].as_str() {
@@ -344,6 +380,55 @@ fn time_field(s: &str, zone: Option<&str>) -> Result<Value> {
             format!("`{s}` needs an offset (2026-10-05T15:00:00-03:00) or a `time_zone`"),
         )),
     }
+}
+
+/// A Google event as an `ark.calendar` one. `None`: no id, or times that do not read.
+fn calendar_event(e: &Value, account: &str) -> Option<Value> {
+    let id = e["id"].as_str().filter(|id| !id.is_empty())?;
+    let (start, end) = (when(&e["start"]), when(&e["end"]));
+    let all_day = e["start"]["date"].is_string();
+    let mut ends = true;
+    let end = if all_day {
+        end
+    } else {
+        let from = OffsetDateTime::parse(&start, &Rfc3339).ok()?;
+        let to = OffsetDateTime::parse(&end, &Rfc3339).ok()?;
+        ends = to > from;
+        if ends {
+            end
+        } else {
+            rfc3339(from + time::Duration::minutes(1))
+        }
+    };
+    if all_day && end <= start {
+        return None;
+    }
+    let words = |text: &str, max: usize| -> String {
+        let plain: String = text
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(max)
+            .collect();
+        plain.trim().to_string()
+    };
+    let title = Some(words(e["summary"].as_str().unwrap_or(""), 120))
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| "Busy".into());
+    // A repeated event's id carries its time; its hash keeps the id within the model's length.
+    let id: String = sha2::Sha256::digest(format!("{account}\n{id}"))
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let mut event = json!({
+        "id": format!("event-{id}"), "title": title, "start": start, "end": end,
+        "all_day": all_day, "end_known": ends, "state": "planned", "delivery": "event",
+        "account": words(account, 200),
+    });
+    let place = words(e["location"].as_str().unwrap_or(""), 200);
+    if !place.is_empty() {
+        event["place"] = json!(place);
+    }
+    Some(event)
 }
 
 fn when(v: &Value) -> String {

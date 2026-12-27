@@ -7,6 +7,7 @@
 import { h, icon, clear, $ } from "./dom.js";
 import { xterm } from "./workbench.js";
 import { terminalKeys } from "./term-write.js";
+import { clipboardWrites, copyButton } from "./term-local.js";
 
 export class Places {
   constructor(api) {
@@ -344,6 +345,10 @@ export async function terminalSheet(api, title, sub, open, done, options = {}) {
   const fit = new window.FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(box);
+  // A sign-in there offers its address to copy.
+  const copy = copyButton();
+  box.after(copy);
+  const past = clipboardWrites(term, copy);
   if (s.closed) {
     term.dispose();
     return;
@@ -413,7 +418,7 @@ export async function terminalSheet(api, title, sub, open, done, options = {}) {
       if (!s.ref) throw new Error("The runtime did not return a terminal resource reference");
       s.running = true;
       status.textContent = options.working || "Working…";
-      if (opened.history) term.write(opened.history);
+      if (opened.history) past(opened.history);
       for (const p of early.splice(0)) if (p.ref && JSON.stringify(p.ref) === JSON.stringify(s.ref)) output(p);
       if (opened.ended) await completed();
       else term.focus();

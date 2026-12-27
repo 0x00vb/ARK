@@ -14,6 +14,7 @@ import { processes, watchProcesses } from "./processes.js";
 import { mod } from "./keys.js";
 import { openOutside } from "./links.js";
 import { terminalKeys } from "./term-write.js";
+import { clipboardWrites, copyButton, dropOnTerminal } from "./term-local.js";
 
 /// What the agent may put at the prompt: one line, no control characters, so it cannot run
 /// a command itself (that would skip approval). The person presses Enter.
@@ -56,7 +57,10 @@ function terminal(el, params, ark) {
   };
   const gap = h("div.term-gap", { role: "status", hidden: true }, "Earlier output unavailable");
   const reopen = h("button.btn.small.term-reopen", { type: "button", hidden: true }, "Reopen");
-  el.append(gap, reopen);
+  const copy = copyButton();
+  el.append(gap, reopen, copy);
+  // Output written again after a reopen or a reconnect.
+  let past = () => {};
   const call = (kind, data = {}) => ark.resource(s.ref, kind, data);
   const keys = terminalKeys((write) => call("terminal_write", write), () => {
     s.connected = false;
@@ -113,7 +117,7 @@ function terminal(el, params, ark) {
     try {
       const info = await openProjectTerminal();
       adopt(info);
-      if (info.history) s.term?.write(info.history);
+      if (info.history) past(info.history);
       s.term?.focus();
     } catch (e) {
       if (!s.alive) return;
@@ -153,6 +157,7 @@ function terminal(el, params, ark) {
     term.loadAddon(s.fit);
     term.open(el);
     fit();
+    past = clipboardWrites(term, copy);
     term.onData(write);
     term.onResize(({ cols, rows }) => s.ref && call("terminal_resize", { cols, rows }).catch(() => {}));
     // Output can arrive before `term_open` answers with the session id; hold it until then.
@@ -181,7 +186,7 @@ function terminal(el, params, ark) {
         return;
       }
       adopt(info);
-      if (info.reattached && info.history) term.write(info.history);
+      if (info.reattached && info.history) past(info.history);
       // A re-attached shell's history already holds what arrived early.
       for (const p of early.splice(0)) if (!info.reattached && (p.ref ? JSON.stringify(p.ref) === JSON.stringify(s.ref) : p.session === s.session)) output(p);
       if (info.reattached && s.pending) {
@@ -196,6 +201,11 @@ function terminal(el, params, ark) {
     }
   })();
 
+  dropOnTerminal(el, () => ({
+    api: s.connected && !s.ended && s.ref ? ark.at(s.ref.location) : null,
+    term: s.term,
+  }));
+
   const ro = new ResizeObserver(() => fit());
   ro.observe(el);
   const retheme = () => s.term && (s.term.options.theme = theme());
@@ -206,7 +216,7 @@ function terminal(el, params, ark) {
       const r = await call("terminal_read", { generation: s.generation, after: s.cursor });
       if (!s.alive) return;
       if (r.gap) gap.hidden = false;
-      if (r.data) s.term?.write(r.data);
+      if (r.data) past(r.data);
       s.cursor = r.cursor;
       if (r.ended) ended();
       else {

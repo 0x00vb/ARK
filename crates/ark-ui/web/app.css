@@ -1976,6 +1976,9 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .wb-empty { display: grid; place-items: center; padding: 32px 24px; text-align: center; color: var(--text-2); font-size: 13px; text-wrap: pretty; }
 .wb-note { padding: 8px 16px; color: var(--text-3); font-size: 12px; }
 
+.term-copy { align-self: flex-start; }
+.wb-terminal .term-copy { position: absolute; right: 16px; bottom: 12px; z-index: 2; }
+.wb-terminal .queued.adding { position: absolute; z-index: 2; left: 14px; right: 14px; bottom: 12px; }
 .pane-view.wb-terminal { height: 100%; padding: 8px 6px 8px 14px; background: var(--pane); box-sizing: border-box; }
 .term-reopen { position: absolute; top: 12px; right: 12px; z-index: 2; }
 .wb-terminal .term-gap { position: absolute; z-index: 2; inset: 8px auto auto 50%; transform: translateX(-50%); padding: 3px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--pane); color: var(--muted); font-size: 11px; }

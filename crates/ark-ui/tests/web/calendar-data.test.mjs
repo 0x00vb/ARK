@@ -28,3 +28,9 @@ test('unknown end markers preserve certainty and refuse nonboolean claims',()=>{
  assert.equal(calendarOnDay(marker,'2026-11-02','America/New_York'),false);
  assert.throws(()=>readCalendar(source([{...event,end_known:'false'}])),/end certainty/);
 });
+
+test('an event that does not read never hides the rest of its source', () => {
+  const day = (id, start, end) => ({ id, title: id, start, end, all_day: true, state: 'planned', delivery: 'event' });
+  const joined = joinCalendars([{ value: { events: [day('stay', '2026-01-01', '2029-01-01'), day('call', '2026-12-28', '2026-12-29')] }, origin: {} }], 'UTC', 'Plan');
+  assert.deepEqual(joined.events.map((event) => event.id), ['call']);
+});

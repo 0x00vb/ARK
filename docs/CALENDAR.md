@@ -96,3 +96,10 @@ period reads again. Reads create no jobs, posts or provider grants.
 `end_known` is an optional boolean, defaulttrue. Producers setfalse for planned starts and
 open runs whose one-minute marker is only a layout bound. Details show only the known start
 in that case. A marker is never presented as a recorded finish time.
+
+## In Plan
+
+Plan shows the same grid over live data: each project's schedules and due items
+(`folder_schedule` op `calendar`) and the connected calendar (`calendar_events`), joined by
+`calendar-data.js`. A period too full for one answer is asked in parts. Google Calendar is read
+only here. Apple Calendar has no connector. See ADR 0160.

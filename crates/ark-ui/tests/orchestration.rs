@@ -967,6 +967,10 @@ async fn the_folder_board_call_changes_a_project_the_window_does_not_show() {
     let listed = board("list", json!({})).await.unwrap();
     assert_eq!(listed["boards"][0]["body"], "The storm stays.");
     assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+    let nobody = board("give", json!({ "item": item["id"], "agent": "nobody" }))
+        .await
+        .unwrap_err();
+    assert!(nobody.to_string().contains("nobody"), "{nobody}");
     let call = json!({ "project": shown, "op": "list" });
     let here = host.0.call("folder_board", call).await.unwrap();
     assert_eq!(here["items"], json!([]), "another project keeps its own");

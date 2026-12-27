@@ -81,7 +81,7 @@ person asks in words; the chat decides what becomes an agent or a task.
 | `agents.wait {tasks}` | waits for tasks handed off with `wait: false` |
 | `agents.schedule {to, objective, context?, at?, days?, every_minutes?, once?}` | has an agent run the task at set times ([Schedules](#schedules)). `Mutate`: the person agrees to standing work once |
 | `agents.unschedule {schedule}` | stops a schedule; its description lists the ones running |
-| `board.list`, `board.add {items}`, `board.update {item, …}` | the project's board ([The board](#the-board)), from `Orchestrator::board_tools()` |
+| `board.list`, `board.add {items}`, `board.update {item, …}`, `board.write {board, add?, old?, new?}` | the project's board ([The board](#the-board)), from `Orchestrator::board_tools()` |
 
 The `agents.delegate` summary lists the current agents and their roles, so the chat picks one
 without a lookup. An app with no orchestrator offers none of these.
@@ -225,6 +225,8 @@ orch.boards();  // the boards, the latest activity first
 | A worker's brief carries its item: title, note, its last 3 steps | an agent continues what another agent or session left |
 | The chat gets `board.list` (its description names the boards by goal with their counts), `board.add` (with the goal: a new goal makes a board), `board.update`; workers get none | planning is the chat's; bookkeeping is code's |
 | A board keeps the chat that made it; that chat's window opens it | the person sees the plan when it is made |
+| A board has a page (`Board.body`, Markdown); an agent adds a paragraph or changes exact words, and a whole page names the one it read: refused when it changed since | the person and agents write the same page |
+| `due` is a day, or a day and time (`Due`); an agent's item the person gives a time ahead starts then, through one schedule linked by `TaskSpec.item` | one task, one place to move it (ADR 0160) |
 | The log keeps the last 30 steps | history is a summary, not a transcript |
 
 Boards and items are stored with the orchestrator's records (`orch_board`, `orch_work`) and

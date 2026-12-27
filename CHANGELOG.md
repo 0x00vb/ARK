@@ -7,6 +7,30 @@
 - Client protocol 1.12: a paired phone can rename a chat or an agent, stop a running reply, delete
   and restore an agent, pause, resume, run and delete schedules, and send files with a message
   (`POST /client/v1/uploads`, `chat.send` with `uploadId`). See `docs/MOBILE.md`.
+- Window: Now, Plan and Notes over the agents in the sidebar. Plan shows tasks, schedules and the
+  connected calendar as a list, a board, a day, a week or a month, with one form and dragging. Notes
+  are a board's page with its tasks. Now lists what waits, what works, what is due today and what
+  finished, and answers questions there (ADR 0160).
+- ⌘K is one field: agents, chats, tasks, notes and actions, or a new task from one line with its
+  day, time and `@agent`.
+- `Board.body`, a board's page in Markdown: `board.write` adds to it or changes exact words, `board.list`
+  returns it. A whole page sent with the one it was read from is refused when it changed since.
+- A board item's `due` takes a day or a day and time (`ark_orchestrate::Due`). An agent's item with a
+  time ahead, set by the person, starts then.
+- `folder_board` window call: the board of any project, whichever chat is shown.
+- Projects of other computers are listed apart from this computer's, with their folder and computer
+  (ADR 0161).
+
+### Changed
+
+- The Schedules view is Plan (`openView("plan")`). The Notifications button is gone in apps with
+  agents: Now lists the same.
+- A computer or folder that does not answer is asked again quietly; what it last said stays.
+
+### Breaking
+
+- `ark_interact` `Control::AddBoard` and `Control::ChangeBoard` carry the board's page
+  (`BoardChange`). `Board` gains `body`, `ScheduleView` gains `item`: add them to struct literals.
 
 ## [0.70.2] - 2026-12-23
 

@@ -102,10 +102,12 @@ export function startOfDate(date, zone) {
 export function joinCalendars(parts, zone, title) {
   const events = new Map();
   for (const { value, origin } of parts) {
-    let read;
-    try { read = readCalendar(JSON.stringify({ type: 'ark.calendar', version: 1, title, generated_at: new Date().toISOString(), ...value, timezone: zone })); }
-    catch (error) { console.warn('calendar: a source did not read', error); continue; }
-    for (const event of read.events) events.set(event.id, { ...event, origin });
+    const read = list => readCalendar(JSON.stringify({ type: 'ark.calendar', version: 1, title, generated_at: new Date().toISOString(), ...value, events: list, timezone: zone })).events;
+    // One event that does not read (a stay of years, say) never hides the rest of its source.
+    const each = () => (value.events || []).flatMap(event => { try { return read([event]); } catch { return []; } });
+    let found;
+    try { found = read(value.events); } catch { found = each(); }
+    for (const event of found) events.set(event.id, { ...event, origin });
   }
   return { title, timezone: zone, generated_ms: Date.now(), events: [...events.values()].sort((a, b) => a.start_ms - b.start_ms || a.id.localeCompare(b.id)) };
 }

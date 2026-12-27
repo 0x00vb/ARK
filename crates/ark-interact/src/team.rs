@@ -809,7 +809,7 @@ pub async fn apply(
                 .cloned()
                 .or_else(|| o.board().into_iter().find(|w| same_title(&w.title, before)));
             match found {
-                Some(w) if w.state == WorkState::Done => {}
+                Some(w) if w.state() == WorkState::Done => {}
                 found => {
                     let open = found.as_ref().and_then(|w| {
                         w.tasks
@@ -1028,7 +1028,7 @@ pub fn status(o: &Orchestrator, program: &str) -> Result<Value> {
             json!({
                 "title": w.title,
                 "agent": w.owner,
-                "state": w.state,
+                "state": w.state(),
                 "blocked": w.blocked,
                 "due": w.due,
             })

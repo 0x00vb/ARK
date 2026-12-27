@@ -848,9 +848,8 @@ impl Orchestrator {
                             let mut item: WorkItem = serde_json::from_value(
                                 tx.get_record(WORK, &run.work)?.ok_or_else(unavailable)?,
                             )?;
-                            item.state = WorkState::Todo;
+                            item.move_to(WorkState::Todo, None);
                             item.blocked = None;
-                            item.done_ms = None;
                             item.updated_ms = now_ms();
                             tx.put_record(WORK, &item.id, &serde_json::to_value(&item)?)?;
                             changed = Some(item);
@@ -1148,12 +1147,14 @@ impl Inner {
                     let mut item: WorkItem = serde_json::from_value(
                         tx.get_record(WORK, &run.work)?.ok_or_else(unavailable)?,
                     )?;
-                    item.state = if run.phase == RunPhase::Completed {
-                        WorkState::Done
-                    } else {
-                        WorkState::Todo
-                    };
-                    item.done_ms = (run.phase == RunPhase::Completed).then(now_ms);
+                    item.move_to(
+                        if run.phase == RunPhase::Completed {
+                            WorkState::Done
+                        } else {
+                            WorkState::Todo
+                        },
+                        Some(now_ms()),
+                    );
                     item.blocked = run.error.clone();
                     item.updated_ms = now_ms();
                     tx.put_record(WORK, &item.id, &serde_json::to_value(&item)?)?;
@@ -2468,7 +2469,7 @@ impl Inner {
                     tx.create_session(root.id.as_str(), &serde_json::to_value(&root)?)?;
                     item.conversation = Some(root.id.to_string());
                     item.run = Some(id.clone());
-                    item.state = WorkState::Doing;
+                    item.move_to(WorkState::Doing, None);
                     let mut steps = Vec::new();
                     for step in &revision.draft.steps {
                         let scope =

@@ -1865,7 +1865,7 @@ async fn general_work_records_a_real_sdk_turn_and_keeps_its_result_after_convers
         )
         .unwrap_err();
     assert!(refused.to_string().contains("wait for this execution"));
-    assert_eq!(o.work_item(&receipt.work).unwrap().state, before.state);
+    assert_eq!(o.work_item(&receipt.work).unwrap().state(), before.state());
     let crate::GeneralWorkStart::Ready { input, .. } = o.begin_general_work(&receipt.id).unwrap()
     else {
         panic!("expected one initial turn");
@@ -1901,7 +1901,7 @@ async fn general_work_records_a_real_sdk_turn_and_keeps_its_result_after_convers
     );
     let result = o.settle_general_work(&receipt.id).unwrap().unwrap();
     assert_eq!(result.answer.as_deref(), Some("synthetic General answer"));
-    assert_eq!(o.work_item(&receipt.work).unwrap().state, WorkState::Done);
+    assert_eq!(o.work_item(&receipt.work).unwrap().state(), WorkState::Done);
     assert!(matches!(
         o.begin_general_work(&receipt.id).unwrap(),
         crate::GeneralWorkStart::Observed {
@@ -2676,7 +2676,7 @@ async fn automation_admission_is_atomic_deduplicated_and_approval_resumes_only_e
     assert_eq!(
         o.work_detail("person", &run.work).unwrap().entries[0]
             .item
-            .state,
+            .state(),
         WorkState::Done
     );
     assert_eq!(
@@ -3103,7 +3103,7 @@ async fn automation_pending_cancel_updates_work_in_same_commit() {
         o.cancel_automation_run(&run.id).unwrap().phase,
         RunPhase::Cancelled
     );
-    assert_eq!(o.work_item(&run.work).unwrap().state, WorkState::Todo);
+    assert_eq!(o.work_item(&run.work).unwrap().state(), WorkState::Todo);
     assert_eq!(
         o.execute_automation_run(&run.id).unwrap().phase,
         RunPhase::Cancelled

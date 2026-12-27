@@ -360,7 +360,7 @@ async fn an_agents_item_with_a_time_starts_then() {
     let start = o.schedules().remove(0);
     o.submit("writer", TaskSpec::new("Call now").item(id.clone()))
         .unwrap();
-    assert_eq!(o.work_item(&id).unwrap().state, WorkState::Doing);
+    assert_eq!(o.work_item(&id).unwrap().state(), WorkState::Doing);
     let started = o.tick_schedules(start.next_ms.unwrap()).await;
     assert!(started.is_empty(), "{started:?}");
     assert!(o.schedules().is_empty());

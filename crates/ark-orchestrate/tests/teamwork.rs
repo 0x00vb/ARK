@@ -212,7 +212,7 @@ async fn work_handed_to_colleagues_is_on_the_board_owned_by_each_and_done_with_i
             .find(|c| Some(&c.id) == t.item.as_ref())
             .expect("the task names its card");
         assert_eq!(card.owner.as_deref(), Some(t.owner.as_str()));
-        assert_eq!(card.state, WorkState::Done);
+        assert_eq!(card.state(), WorkState::Done);
         assert!(card.title.starts_with("Part "), "{}", card.title);
         assert_eq!(card.tasks, vec![t.id.clone()]);
     }
@@ -327,7 +327,7 @@ async fn a_cancelled_hand_off_ends_its_card() {
             .into_iter()
             .find(|c| Some(&c.id) == helper.item.as_ref());
     assert_eq!(
-        card.expect("its card").state,
+        card.expect("its card").state(),
         WorkState::Done,
         "not back to do"
     );

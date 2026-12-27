@@ -217,7 +217,7 @@ fn check_teamwork(o: &RunOutput) -> Verdict {
             t.item.as_ref().is_some_and(|id| {
                 board.iter().any(|w| {
                     &w.id == id && w.owner.as_deref() == Some(&t.owner) && {
-                        (t.state == TaskState::Done) == (w.state == WorkState::Done)
+                        (t.state == TaskState::Done) == (w.state() == WorkState::Done)
                     }
                 })
             })

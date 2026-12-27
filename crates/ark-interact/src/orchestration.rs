@@ -270,12 +270,12 @@ pub fn set_schedule(
 /// the item. An item with only a day, or one that is the person's, starts nothing.
 /// Work under way keeps the run it has and loses the start still ahead.
 fn start_on_time(o: &ark_orchestrate::Orchestrator, work: &WorkItem) -> anyhow::Result<()> {
-    if work.state == WorkState::Doing {
+    if work.state() == WorkState::Doing {
         // The runtime dropped the start with the change; a run that made it Doing is kept.
         return Ok(());
     }
     let at = match work.due.as_deref().and_then(Due::parse) {
-        Some(Due::At(at)) if work.state == WorkState::Todo && at > jiff::Zoned::now() => at,
+        Some(Due::At(at)) if work.state() == WorkState::Todo && at > jiff::Zoned::now() => at,
         _ => return drop_start(o, &work.id),
     };
     let Some(agent) = work.owner.as_deref().filter(|owner| *owner != PERSON) else {
@@ -542,7 +542,7 @@ pub fn schedule_calendar(
             events.len() < 1000,
             "Calendar has more than 1000 occurrences; choose a shorter period"
         );
-        let state = state_view::board_item_calendar(item.state, item.needs_person());
+        let state = state_view::board_item_calendar(item.state(), item.needs_person());
         let mut event = json!({"id": format!("work-{}", item.id), "title": title(&item.title), "start": start,
             "end": end, "all_day": matches!(due, Due::Day(_)), "end_known": matches!(due, Due::Day(_)), "state": state, "delivery": "deadline",
             "source_record": item.id});
@@ -1131,7 +1131,11 @@ pub fn board_report(boards: &[Board], items: &[WorkItem]) -> Report {
 
 fn board_columns(mut r: Report, items: &[&WorkItem]) -> Report {
     for state in WorkState::ALL {
-        let col: Vec<&WorkItem> = items.iter().copied().filter(|w| w.state == state).collect();
+        let col: Vec<&WorkItem> = items
+            .iter()
+            .copied()
+            .filter(|w| w.state() == state)
+            .collect();
         if col.is_empty() {
             continue;
         }
@@ -1411,10 +1415,11 @@ pub async fn control(
             if let Err(error) = start_on_time(o, &work) {
                 // It cannot start then: the whole change is taken back, not half of it.
                 if let Some(before) = before {
+                    let state = (before.state() != work.state()).then_some(before.state());
                     let back = WorkChange {
                         title: Some(before.title),
                         note: Some(before.note),
-                        state: (before.state != work.state).then_some(before.state),
+                        state,
                         owner: Some(before.owner.unwrap_or_default()),
                         blocked: Some(before.blocked.unwrap_or_default()),
                         due: Some(before.due.unwrap_or_default()),

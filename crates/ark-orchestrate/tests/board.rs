@@ -147,7 +147,7 @@ fn orch(f: &Fixture, models: Vec<(&str, Arc<Script>)>) -> Orchestrator {
 fn titles(o: &Orchestrator, state: WorkState) -> Vec<String> {
     o.board()
         .into_iter()
-        .filter(|w| w.state == state)
+        .filter(|w| w.state() == state)
         .map(|w| w.title)
         .collect()
 }
@@ -255,7 +255,7 @@ async fn the_conversation_plans_on_the_board_and_the_items_follow_the_work() {
     // The items followed their tasks: owner, state and a short history, with no call for it.
     let w = o.work_item(&draft).unwrap();
     assert_eq!(
-        (w.state, w.owner.as_deref()),
+        (w.state(), w.owner.as_deref()),
         (WorkState::Done, Some("writer"))
     );
     let steps: Vec<&str> = w.log.iter().map(|s| s.text.as_str()).collect();
@@ -362,14 +362,14 @@ async fn two_agents_never_take_one_item() {
         .is_err());
     gate.notify_one();
     o.wait(&t).await.unwrap();
-    assert_eq!(o.work_item(&w.id).unwrap().state, WorkState::Done);
+    assert_eq!(o.work_item(&w.id).unwrap().state(), WorkState::Done);
     // Once it is done, it can be handed on.
     let t2 = o
         .submit("editor", TaskSpec::new("Edit chapter 3").item(&w.id))
         .unwrap();
     let w2 = o.work_item(&w.id).unwrap();
     assert_eq!(
-        (w2.state, w2.owner.as_deref()),
+        (w2.state(), w2.owner.as_deref()),
         (WorkState::Doing, Some("editor"))
     );
     o.wait(&t2).await.unwrap();
@@ -393,7 +393,7 @@ async fn a_failure_blocks_the_item_a_retry_clears_it_and_a_cancel_puts_it_back()
     let done = o.wait(&t).await.unwrap();
     assert_eq!(done.state, TaskState::Failed);
     let after = o.work_item(&w.id).unwrap();
-    assert_eq!(after.state, WorkState::Doing);
+    assert_eq!(after.state(), WorkState::Doing);
     let blocked = after.blocked.clone().unwrap();
     assert!(blocked.starts_with(&format!("{t} failed")), "{blocked}");
     // Blocked on an agent: not the person's to answer.
@@ -402,7 +402,7 @@ async fn a_failure_blocks_the_item_a_retry_clears_it_and_a_cancel_puts_it_back()
     o.retry(&t).unwrap();
     assert!(o.work_item(&w.id).unwrap().blocked.is_none());
     o.wait(&t).await.unwrap();
-    assert_eq!(o.work_item(&w.id).unwrap().state, WorkState::Done);
+    assert_eq!(o.work_item(&w.id).unwrap().state(), WorkState::Done);
 
     // A cancelled run puts its item back in To do.
     let gate = Arc::new(Notify::new());
@@ -417,11 +417,11 @@ async fn a_failure_blocks_the_item_a_retry_clears_it_and_a_cancel_puts_it_back()
     let t = o2
         .submit("slow", TaskSpec::new("Outline chapter 4").item(&w.id))
         .unwrap();
-    assert_eq!(o2.work_item(&w.id).unwrap().state, WorkState::Doing);
+    assert_eq!(o2.work_item(&w.id).unwrap().state(), WorkState::Doing);
     o2.cancel(&t).unwrap();
     o2.wait(&t).await.unwrap();
     let w = o2.work_item(&w.id).unwrap();
-    assert_eq!(w.state, WorkState::Todo);
+    assert_eq!(w.state(), WorkState::Todo);
     assert!(w.log.last().unwrap().text.ends_with("was cancelled"));
 }
 
@@ -724,7 +724,7 @@ async fn agents_share_the_board_and_change_only_their_own_items() {
     // The writer took the item nobody owned; the change is its own.
     let w = o.work_item(&outline.id).unwrap();
     assert_eq!(
-        (w.state, w.owner.as_deref(), w.note.as_str()),
+        (w.state(), w.owner.as_deref(), w.note.as_str()),
         (WorkState::Doing, Some("writer"), "three scenes")
     );
     assert!(w.log.iter().all(|s| s.by != "chat"), "{:?}", w.log);
@@ -823,7 +823,7 @@ async fn an_agent_on_the_board_keeps_to_its_place() {
     );
     // The note went in; the task, not the agent, moved it to Done.
     let w = o.work_item(&item.id).unwrap();
-    assert_eq!((w.state, w.note.as_str()), (WorkState::Done, "halfway"));
+    assert_eq!((w.state(), w.note.as_str()), (WorkState::Done, "halfway"));
     // The refused add left no board behind; "you" is the person.
     assert!(!o.boards().iter().any(|b| b.goal == "A second goal"));
     let back = o

@@ -96,7 +96,7 @@ impl WorkData {
         let made = !self.boards.values().any(|board| board.is_goal(goal));
         let board = self.ensure_board(tx, project, by, goal, None)?;
         let mut item = WorkItem::new(project, &board.id, by, title);
-        item.state = WorkState::Doing;
+        item.move_to(WorkState::Doing, None);
         item.handed = true;
         item.owner = Some(owner.to_string());
         item.tasks.push(task.to_string());
@@ -112,7 +112,7 @@ impl WorkData {
             .items
             .values()
             .filter(|other| {
-                other.board == item.board && other.state == item.state && other.id != item.id
+                other.board == item.board && other.state() == item.state() && other.id != item.id
             })
             .collect();
         column.sort_by(|a, b| {
@@ -288,9 +288,8 @@ impl Inner {
                     {
                         claimable(&data.tasks, item, &task.owner)?;
                         item.blocked = None;
-                        if item.state != WorkState::Doing {
-                            item.state = WorkState::Doing;
-                            item.done_ms = None;
+                        if item.state() != WorkState::Doing {
+                            item.move_to(WorkState::Doing, None);
                         }
                         item.step(&task.owner, format!("running {} again", task.id));
                         tx.put_record(WORK, &item.id, &serde_json::to_value(&item)?)?;
@@ -363,9 +362,8 @@ impl Inner {
                 TaskState::Done => {
                     let said = clip(task.result.as_deref().unwrap_or(""), 200);
                     item.step(&task.owner, format!("finished {}: {said}", task.id));
-                    if !others_open && item.state != WorkState::Done {
-                        item.state = WorkState::Done;
-                        item.done_ms = Some(now_ms());
+                    if !others_open && item.state() != WorkState::Done {
+                        item.move_to(WorkState::Done, Some(now_ms()));
                         item.blocked = None;
                     }
                 }
@@ -376,7 +374,7 @@ impl Inner {
                         clip(task.error.as_deref().unwrap_or("no reason given"), 200)
                     );
                     item.step(&task.owner, why.clone());
-                    if item.state != WorkState::Done {
+                    if item.state() != WorkState::Done {
                         item.blocked = Some(why);
                     }
                 }
@@ -384,12 +382,11 @@ impl Inner {
                     item.step(&task.owner, format!("{} was cancelled", task.id));
                     // A card made for that hand-off ends with it (ADR 0134); a planned item
                     // goes back to do.
-                    if !others_open && item.state == WorkState::Doing {
+                    if !others_open && item.state() == WorkState::Doing {
                         if item.handed {
-                            item.state = WorkState::Done;
-                            item.done_ms = Some(now_ms());
+                            item.move_to(WorkState::Done, Some(now_ms()));
                         } else {
-                            item.state = WorkState::Todo;
+                            item.move_to(WorkState::Todo, None);
                         }
                     }
                 }
@@ -459,10 +456,10 @@ impl Inner {
             };
             let mut item = WorkItem::new(self.project.id.as_str(), &board.id, by, title.trim());
             change.title = None;
-            item.state = change.state.take().unwrap_or(WorkState::Todo);
-            if item.state == WorkState::Done {
-                item.done_ms = Some(now_ms());
-            }
+            item.move_to(
+                change.state.take().unwrap_or(WorkState::Todo),
+                Some(now_ms()),
+            );
             item.rank = data.rank(&item, change.before.take().as_deref());
             data.apply(&mut item, by, change)?;
             tx.insert_record(WORK, &item.id, &serde_json::to_value(&item)?)?;
@@ -525,7 +522,7 @@ impl Inner {
                 }
                 crate::board::agent_owner(by, change.owner.as_deref())?;
             }
-            if (by == PERSON || agent) && change.state.is_some_and(|state| state != item.state) {
+            if (by == PERSON || agent) && change.state.is_some_and(|state| state != item.state()) {
                 let active_task = item.tasks.iter().any(|id| {
                     data.tasks
                         .get(id)
@@ -756,7 +753,7 @@ impl Inner {
 
 /// Whether the item is still for `schedule` to start: not begun, and nobody else's.
 pub(super) fn starts(schedule: &ScheduleRecord, item: &WorkItem) -> bool {
-    item.state == WorkState::Todo
+    item.state() == WorkState::Todo
         && item
             .owner
             .as_deref()

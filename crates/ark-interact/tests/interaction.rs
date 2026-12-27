@@ -368,7 +368,7 @@ async fn board_command_shows_and_changes_the_board() {
         "{text}"
     );
     ix.execute(&format!("/board move {id} to do")).await;
-    assert_eq!(orch.work_item(&id).unwrap().state, WorkState::Todo);
+    assert_eq!(orch.work_item(&id).unwrap().state(), WorkState::Todo);
     let bad = ix.execute("/board move").await.report.plain_text();
     assert!(bad.contains("usage: /board"), "{bad}");
     ix.execute(&format!("/board remove {id}")).await;

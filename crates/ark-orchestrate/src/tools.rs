@@ -1700,11 +1700,11 @@ impl Adapter for BoardTools {
                     .map(|b| {
                         let open: Vec<&WorkItem> = all
                             .iter()
-                            .filter(|w| w.board == b.id && w.state != WorkState::Done)
+                            .filter(|w| w.board == b.id && w.state() != WorkState::Done)
                             .collect();
                         let done: Vec<&WorkItem> = all
                             .iter()
-                            .filter(|w| w.board == b.id && w.state == WorkState::Done)
+                            .filter(|w| w.board == b.id && w.state() == WorkState::Done)
                             .collect();
                         let shown = open.len().min(room);
                         room -= shown;
@@ -1877,7 +1877,7 @@ fn board_name(v: &Value) -> String {
 }
 
 fn item_json(w: &WorkItem) -> Value {
-    let mut v = json!({ "item": w.id, "title": w.title, "state": w.state.as_str() });
+    let mut v = json!({ "item": w.id, "title": w.title, "state": w.state().as_str() });
     if let Some(o) = &w.owner {
         v["owner"] = json!(o);
     }

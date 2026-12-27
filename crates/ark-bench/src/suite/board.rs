@@ -168,17 +168,17 @@ fn check(o: &RunOutput) -> Verdict {
         ),
         (
             welcome.len() == 1
-                && welcome[0].state == WorkState::Done
+                && welcome[0].state() == WorkState::Done
                 && welcome[0].owner.as_deref() == Some("writer")
                 && welcome[0].tasks.len() == 1,
             "the welcome page was not handed off once and done",
         ),
         (
-            handed.len() == 1 && handed[0].state == WorkState::Done && handed[0].tasks.len() == 1,
+            handed.len() == 1 && handed[0].state() == WorkState::Done && handed[0].tasks.len() == 1,
             "the new chat did not hand off exactly one more part",
         ),
         (
-            left.len() == 1 && left[0].state == WorkState::Todo,
+            left.len() == 1 && left[0].state() == WorkState::Todo,
             "the third part is not still to do",
         ),
     ])

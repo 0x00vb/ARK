@@ -3343,9 +3343,8 @@ impl Inner {
                         work::claimable(&data.tasks, w, owner)?;
                         w.tasks.push(id.clone());
                         w.owner = Some(owner.to_string());
-                        if w.state != WorkState::Doing {
-                            w.state = WorkState::Doing;
-                            w.done_ms = None;
+                        if w.state() != WorkState::Doing {
+                            w.move_to(WorkState::Doing, None);
                         }
                         w.blocked = None;
                         w.step(

@@ -219,7 +219,7 @@ pub struct WorkItem {
     #[serde(default)]
     pub note: String,
     #[serde(default)]
-    pub state: WorkState,
+    state: WorkState,
     /// An agent's name, [`PERSON`], or nobody.
     #[serde(default)]
     pub owner: Option<String>,
@@ -305,12 +305,25 @@ impl WorkItem {
         self.updated_ms = now_ms();
     }
 
+    pub fn state(&self) -> WorkState {
+        self.state
+    }
+
+    /// The one place an item changes column: `done_ms` is when it finished, kept only in Done.
+    pub(crate) fn move_to(&mut self, state: WorkState, done_ms: Option<u64>) {
+        self.state = state;
+        self.done_ms = if state == WorkState::Done {
+            done_ms
+        } else {
+            None
+        };
+    }
+
     pub(crate) fn set_state(&mut self, by: &str, state: WorkState) {
         if self.state == state {
             return;
         }
-        self.state = state;
-        self.done_ms = (state == WorkState::Done).then(now_ms);
+        self.move_to(state, Some(now_ms()));
         if state == WorkState::Done {
             self.blocked = None;
         }
@@ -591,5 +604,14 @@ mod tests {
         assert_eq!(summary(&[], &[]), "There are no boards yet.");
         assert!(site.is_goal("  launch   THE site "));
         assert!(!site.is_goal("Launch the app"));
+    }
+
+    #[test]
+    fn done_ms_is_kept_only_while_an_item_is_done() {
+        let mut w = item("a", WorkState::Todo, 0.0);
+        w.move_to(WorkState::Done, Some(7));
+        assert_eq!((w.state(), w.done_ms), (WorkState::Done, Some(7)));
+        w.move_to(WorkState::Doing, Some(9));
+        assert_eq!((w.state(), w.done_ms), (WorkState::Doing, None));
     }
 }

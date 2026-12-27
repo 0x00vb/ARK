@@ -496,8 +496,7 @@ impl Orchestrator {
                 if !open {
                     match result.state {
                         GeneralWorkState::Completed => {
-                            item.state = WorkState::Done;
-                            item.done_ms = result.at_ms;
+                            item.move_to(WorkState::Done, result.at_ms);
                             item.blocked = None;
                             item.step(
                                 PERSON,
@@ -516,7 +515,7 @@ impl Orchestrator {
                             item.step(PERSON, clip(&error, 200));
                         }
                         GeneralWorkState::Cancelled => {
-                            item.state = WorkState::Todo;
+                            item.move_to(WorkState::Todo, None);
                             item.blocked = None;
                             item.step(PERSON, "cancelled");
                         }

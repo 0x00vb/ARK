@@ -3,6 +3,7 @@
 // behind it; a change shows before the runtime answers, and goes back if it is refused.
 
 import { dayFrom, readDue } from "./due.js";
+import { viewOf } from "./state.js";
 
 const LAST = "ark.plan.last";
 /// Words of notes that could not be saved yet, kept on this computer: note id -> { text, base }.
@@ -279,7 +280,7 @@ const source = (project, place) => `${project}\n${place || ""}`;
 /// The first hour an agent starts work given only a day.
 export const startOn = (day) => `${day}T09:00[${Intl.DateTimeFormat().resolvedOptions().timeZone}]`;
 
-const live = (w, tasks) => (w.tasks || []).map((id) => tasks[id]).filter((t) => t && !t.view?.ended);
+const live = (w, tasks) => (w.tasks || []).map((id) => tasks[id]).filter((t) => t && !viewOf(t).ended);
 const question = (w, tasks) => live(w, tasks).find((t) => t.question && !t.question.answer)?.question || null;
 
 /// `todo`, `doing`, `ask` (it waits for the person) or `done`.

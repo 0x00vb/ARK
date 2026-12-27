@@ -12,6 +12,7 @@ import { calendarView } from "./calendar.js";
 import { openOutside } from "./links.js";
 import { dateInZone, joinCalendars, minuteOfDay, startOfDate } from "./calendar-data.js";
 import { dayFrom, readDue, writeDue } from "./due.js";
+import { viewOf } from "./state.js";
 import { firstHour, taskCard, taskForm, taskRow, timeFields, STATES } from "./task-form.js";
 
 // Minutes a run may work: up to what an unattended run may have (ADR 0154).
@@ -59,7 +60,7 @@ export function writeWhen(form, tz) {
 
 /// Running or waiting first, then the soonest next run, paused last.
 export function order(rows) {
-  const rank = (r) => (r.view?.working || r.view?.needs_you) ? 0 : r.paused ? 2 : 1;
+  const rank = (r) => (viewOf(r).working || viewOf(r).needs_you) ? 0 : r.paused ? 2 : 1;
   return [...rows].sort((a, b) => rank(a) - rank(b) || (a.next_ms ?? Infinity) - (b.next_ms ?? Infinity) || a.objective.localeCompare(b.objective));
 }
 

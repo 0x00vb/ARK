@@ -70,7 +70,7 @@ pub struct WorkView {
     pub tasks: Vec<String>,
     pub state: State,
     pub status: String,
-    pub view: state_view::StateView,
+    pub view: state_view::StateWords,
     pub reason: Option<String>,
     pub questions: Vec<Question>,
     pub summary: Option<String>,
@@ -215,7 +215,7 @@ fn view(entry: WorkEntry, labels: &Labels, conversations: &[ConversationQuestion
             .general
             .iter()
             .any(|(_, state, _)| state_view::general(*state).working);
-    let open = entry
+    let unfinished = entry
         .tasks
         .iter()
         .any(|task| !state_view::task(task.state).ended)
@@ -252,7 +252,7 @@ fn view(entry: WorkEntry, labels: &Labels, conversations: &[ConversationQuestion
         State::Attention
     } else if running {
         State::InProgress
-    } else if open {
+    } else if unfinished {
         State::Waiting
     } else if failed {
         State::Failed

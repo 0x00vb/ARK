@@ -1,5 +1,5 @@
 //! One projection of "what state is this in, in words". A task, an agent, a schedule, a piece
-//! of general work, an automation run and a work item each map to a [`StateView`]; every
+//! of general work, an automation run and a work item each map to a [`StateWords`]; every
 //! front-end and every report reads the word, the tone and the two flags from here and keeps no
 //! table of its own.
 
@@ -14,7 +14,7 @@ use crate::work::State;
 /// `needs_you` that the person has to act, `ended` that nothing more will happen to it.
 /// `working` says it is being worked on now. `live` is for the runtime's own checks and is not sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub struct StateView {
+pub struct StateWords {
     pub word: &'static str,
     pub tone: Tone,
     pub needs_you: bool,
@@ -24,8 +24,8 @@ pub struct StateView {
     pub live: bool,
 }
 
-const fn view(word: &'static str, tone: Tone) -> StateView {
-    StateView {
+const fn view(word: &'static str, tone: Tone) -> StateWords {
+    StateWords {
         word,
         tone,
         needs_you: false,
@@ -35,7 +35,7 @@ const fn view(word: &'static str, tone: Tone) -> StateView {
     }
 }
 
-impl StateView {
+impl StateWords {
     const fn ends(mut self) -> Self {
         self.ended = true;
         self.live = false;
@@ -58,7 +58,7 @@ impl StateView {
     }
 }
 
-pub fn task(state: TaskState) -> StateView {
+pub fn task(state: TaskState) -> StateWords {
     match state {
         TaskState::Pending | TaskState::Queued => view("Waiting to start", Tone::Warning),
         TaskState::Running => view("Working", Tone::Accent).works(),
@@ -70,7 +70,7 @@ pub fn task(state: TaskState) -> StateView {
     }
 }
 
-pub fn agent(state: AgentState) -> StateView {
+pub fn agent(state: AgentState) -> StateWords {
     match state {
         AgentState::Idle => view("idle", Tone::Normal),
         AgentState::Running => view("running", Tone::Accent).works(),
@@ -80,7 +80,7 @@ pub fn agent(state: AgentState) -> StateView {
     }
 }
 
-pub fn schedule(state: ScheduleState) -> StateView {
+pub fn schedule(state: ScheduleState) -> StateWords {
     match state {
         ScheduleState::Scheduled => view("scheduled", Tone::Normal),
         ScheduleState::Running => view("running now", Tone::Accent).works(),
@@ -92,7 +92,7 @@ pub fn schedule(state: ScheduleState) -> StateView {
     }
 }
 
-pub fn general(state: GeneralWorkState) -> StateView {
+pub fn general(state: GeneralWorkState) -> StateWords {
     match state {
         GeneralWorkState::Pending => view("Waiting to start", Tone::Warning),
         GeneralWorkState::Starting => view("Starting", Tone::Accent).works(),
@@ -105,7 +105,7 @@ pub fn general(state: GeneralWorkState) -> StateView {
     }
 }
 
-pub fn work(state: State) -> StateView {
+pub fn work(state: State) -> StateWords {
     match state {
         State::Attention => view("Needs your attention", Tone::Warning).asks(),
         State::InProgress => view("In progress", Tone::Accent).works(),
@@ -132,12 +132,12 @@ pub fn run_state(phase: RunPhase, resolved: bool) -> State {
     }
 }
 
-pub fn run(phase: RunPhase) -> StateView {
+pub fn run(phase: RunPhase) -> StateWords {
     work(run_state(phase, false))
 }
 
 /// A board item: done, or waiting for the person (blocked and theirs), or neither.
-pub fn board_item(state: WorkState, needs_person: bool) -> StateView {
+pub fn board_item(state: WorkState, needs_person: bool) -> StateWords {
     match state {
         WorkState::Done => view("Done", Tone::Success).ends(),
         _ if needs_person => view("Needs your attention", Tone::Warning).asks(),
@@ -148,7 +148,7 @@ pub fn board_item(state: WorkState, needs_person: bool) -> StateView {
 
 /// The calendar's word for a state: `completed`, `failed`, `cancelled`, `needs_you`,
 /// `running` or `planned`.
-pub fn calendar(view: StateView) -> &'static str {
+pub fn calendar(view: StateWords) -> &'static str {
     if view.needs_you {
         "needs_you"
     } else if view.ended {

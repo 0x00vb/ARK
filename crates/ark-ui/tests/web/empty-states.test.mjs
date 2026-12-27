@@ -211,7 +211,7 @@ test("a board with no item shows the pet over the input; the first item brings t
   await page.evaluate(async () => {
     const calls = [];
     const ark = { call: async (method, params) => { calls.push([method, params]); return { id: "w1", board: "bd", title: params.title, state: "todo", owner: "", tasks: [] }; }, toast() {}, setPanelTitle() {}, closePanel() {}, popover() {}, openFile() {} };
-    const store = { ark, boards: [{ id: "bd", goal: "Launch" }], items: [], tasks: {}, agents: [], project: null, removing: new Set(), listeners: new Set(), changed() {}, load: async () => {}, derived: new Map() };
+    const store = { ark, boards: [{ id: "bd", goal: "Launch" }], items: [], tasks: {}, agents: [], project: null, removing: new Set(), listeners: new Set(), changed() {}, load: async () => {} };
     const { boardView } = await import("/js/board.js");
     window.calls = calls; window.store = store;
     boardView(document.querySelector("#stage"), { board: "bd" }, store);

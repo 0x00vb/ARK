@@ -44,3 +44,11 @@ test("a refused change goes back and is read again", async () => {
   assert.deepEqual(said, ["Not saved. Try again."]);
   assert.equal(reads, 2);
 });
+
+test("a task that ended on an older runtime, with no view, does not make its item wait for you", async () => {
+  const ended = { state: "done", question: { id: "q", title: "Which?" } };
+  const { store } = await open(() => ({ boards: [], items: [{ ...task("A"), tasks: ["t"] }], tasks: { t: ended } }));
+  assert.equal(store.items()[0].status, "todo");
+  const open2 = await open(() => ({ boards: [], items: [{ ...task("A"), tasks: ["t"] }], tasks: { t: { ...ended, state: "running" } } }));
+  assert.equal(open2.store.items()[0].status, "ask");
+});

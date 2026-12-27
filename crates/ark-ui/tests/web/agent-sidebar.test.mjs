@@ -1379,7 +1379,16 @@ test("an agent on a computer that does not answer shows at once, and a later cli
 }));
 
 // Schedules (one list of every schedule, ../board/evidence/agent-suite-20261215).
-const viewOf = (state) => ({ word: state, tone: "normal", needs_you: state === "asking", ended: ["done", "failed", "cancelled"].includes(state), working: state === "running" });
+// The `view` the runtime sends for a schedule (`state_view::schedule`) and a task (`state_view::task`).
+const flags = { needs_you: false, ended: false, working: false };
+const SCHEDULE_VIEWS = {
+  scheduled: { word: "scheduled", tone: "normal", ...flags },
+  running: { word: "running now", tone: "accent", ...flags, working: true },
+  asking: { word: "waits for you", tone: "warning", ...flags, needs_you: true },
+  paused: { word: "paused", tone: "muted", ...flags },
+};
+const TASK_RUNNING = { word: "Working", tone: "accent", ...flags, working: true };
+const viewOf = (state) => SCHEDULE_VIEWS[state];
 const sched = (id, agent, objective, extra = {}) => ({ id, agent, objective, says: "every day at 09:00", when: { at: "09:00", days: [], tz: "UTC" }, next_ms: now + HOUR, next: "Mon 09:00", paused: false, state: "scheduled", status: "next Mon 09:00", chat: `default-${agent}`, view: viewOf(extra.state || "scheduled"), ...extra });
 const twoFolders = () => ({
   a: [sched("s-1", "Mia", "Sum up the week", { next_ms: now + 5 * HOUR, status: "next Fri 09:00" }), sched("s-2", "Mia", "Weekly invoices", { paused: true, state: "paused", status: "paused", next_ms: null })],
@@ -2179,7 +2188,7 @@ const boardsOf = () => ({
       work("w-doing", "Research prices", { state: "doing", owner: "Mia" }), work("w-ask", "Book the venue", { state: "doing", owner: "Mia", tasks: ["t-1"], board: "b-launch" }),
       work("w-done", "Open the account", { state: "done", done_ms: now }),
     ],
-    tasks: { "t-1": { state: "running", view: viewOf("running"), owner: "Mia", question: { id: "q1", title: "Mia wants to book the venue" } } } },
+    tasks: { "t-1": { state: "running", view: TASK_RUNNING, owner: "Mia", question: { id: "q1", title: "Mia wants to book the venue" } } } },
   b: { boards: [], items: [], tasks: {} },
 });
 const seed = async (page, control, view) => {

@@ -496,10 +496,22 @@ async fn forward_project_terminal_exits(
 /// A project's boards, items, the tasks of those items and the agents that may own them.
 fn board_view(o: &ark_interact::ark_orchestrate::Orchestrator) -> Value {
     let items = o.board();
-    let tasks: serde_json::Map<String, Value> = items
+    let tasks = items
         .iter()
         .flat_map(|work| work.tasks.iter())
         .filter_map(|id| o.task(id).map(|task| (id.clone(), task)))
+        .collect();
+    board_json(o.boards(), items, tasks, o.colleagues())
+}
+
+fn board_json(
+    boards: Vec<ark_interact::ark_orchestrate::board::Board>,
+    items: Vec<ark_interact::ark_orchestrate::WorkItem>,
+    tasks: Vec<(String, ark_interact::ark_orchestrate::TaskRecord)>,
+    agents: Vec<ark_interact::ark_orchestrate::AgentRecord>,
+) -> Value {
+    let tasks: serde_json::Map<String, Value> = tasks
+        .into_iter()
         .map(|(id, task)| {
             let shown = json!({
                 "owner": task.owner, "state": task.state,
@@ -511,8 +523,7 @@ fn board_view(o: &ark_interact::ark_orchestrate::Orchestrator) -> Value {
             (id, shown)
         })
         .collect();
-    let agents: Vec<Value> = o
-        .colleagues()
+    let agents: Vec<Value> = agents
         .into_iter()
         .filter(|a| a.state != ark_interact::ark_orchestrate::AgentState::Terminated)
         .map(|a| {
@@ -520,7 +531,7 @@ fn board_view(o: &ark_interact::ark_orchestrate::Orchestrator) -> Value {
                 "view": ark_interact::state_view::agent(a.state) })
         })
         .collect();
-    json!({ "boards": o.boards(), "items": items, "tasks": tasks, "agents": agents })
+    json!({ "boards": boards, "items": items, "tasks": tasks, "agents": agents })
 }
 
 /// `{kind: "orch", event, line, tone, activity}` for one orchestration event (see
@@ -8328,5 +8339,47 @@ impl Drop for MemberEventSlot {
                 held.remove(&self.computer);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod board_tests {
+    use super::*;
+    use ark_interact::ark_orchestrate::{AgentRecord, TaskRecord};
+
+    fn task(state: &str) -> TaskRecord {
+        serde_json::from_value(json!({
+            "id": "t", "project": "p", "owner": "Mia", "objective": "Book it", "context": "",
+            "origin": {"by": "external"}, "state": state, "created_ms": 1,
+            "budget": ark_interact::ark_orchestrate::Budget::default(),
+            "usage": ark_interact::ark_orchestrate::Usage::default(),
+            "model": "m",
+        }))
+        .unwrap()
+    }
+
+    fn agent(state: &str) -> AgentRecord {
+        serde_json::from_value(json!({
+            "name": "Mia", "project": "p", "scope": "s", "state": state, "created_ms": 1,
+            "spec": ark_interact::ark_orchestrate::AgentSpec::new("Mia"),
+        }))
+        .unwrap()
+    }
+
+    /// The page reads `view` and nothing else to tell a task that ended from one at work.
+    #[test]
+    fn a_board_row_carries_the_view_the_page_reads_and_not_the_runtimes_own_flag() {
+        let shown = board_json(
+            vec![],
+            vec![],
+            vec![("t".into(), task("done"))],
+            vec![agent("running")],
+        );
+        let done = json!({"word": "Done", "tone": "success", "needs_you": false, "ended": true, "working": false});
+        let running = json!({"word": "running", "tone": "accent", "needs_you": false, "ended": false, "working": true});
+        assert_eq!(shown["tasks"]["t"]["view"], done);
+        assert_eq!(shown["agents"][0]["view"], running);
+        assert!(shown["tasks"]["t"]["view"].get("live").is_none());
+        assert!(shown["agents"][0]["view"].get("live").is_none());
     }
 }

@@ -11,14 +11,15 @@
   `ark_runtime::notebook::write_session_log`, `ark_interact::orchestration::task_report`,
   `Orchestrator::webhook_connection_id`, `Recorder::cache_writes`,
   `ark_account::pairing::SharedRuntimePairingVerifier`.
-- `ark_interact::orchestration::task_tone` is `ark_interact::state_view::task(state).tone`.
+- Removed `ark_interact::orchestration::task_tone`; use `ark_interact::state_view::task(state).tone`.
 
 ### Changed
 
 - One state view (`ark_interact::state_view`): the word, tone, `needs_you` and `ended` of a task,
-  agent, schedule, general work, automation run or work item come from one place. Board tasks,
-  board agents, `WorkView` and `ScheduleView` carry it as `view`; the page reads it
-  instead of its own state lists. Old fields stay.
+  agent, schedule, general work, automation run or work item come from one place
+  (`state_view::StateWords`). Board tasks, board agents, `WorkView` and `ScheduleView` carry it as
+  `view`; the page reads it instead of its own state lists, and reads `state` for a row from an
+  older runtime that has no `view`. Old fields stay.
 - `ark_os::time::now_ms`, `ark_os::text::{clip, cut}`: the one home of helpers copied across
   crates. `ark_orchestrate::record::now_ms`, `ark_interact::fmt::clip` and
   `ark_runtime::distill::short` stay as re-exports.

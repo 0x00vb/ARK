@@ -353,6 +353,11 @@ pub async fn check(
         Some(o) => o.group_members(&setup.team)?,
         None => Vec::new(),
     };
+    // A group that holds an agent of the person's is the person's: a program adds nobody to it.
+    let mut theirs = false;
+    for member in &current_group {
+        theirs |= kept(member)?.is_some();
+    }
     let mut group = Vec::new();
     for m in &setup.agents {
         let joins = match &m.works_with {
@@ -379,7 +384,7 @@ pub async fn check(
             // completes when it is made again.
             None => !live(&m.name) || current_group.is_empty(),
         };
-        if joins && kept(&m.name)?.is_none() {
+        if joins && !theirs && kept(&m.name)?.is_none() {
             group.push(m.name.clone());
         }
     }
@@ -666,6 +671,13 @@ pub async fn apply(
         }
         let changed = m.spec.is_some() || m.folder.is_some() || m.leaves_group;
         if let Some(spec) = m.spec {
+            // Made or taken over by the person since the check: theirs now.
+            let now = o.agent(&m.name).map(|a| a.spec.made_by);
+            ensure!(
+                now.as_deref() == (!m.new).then_some(program),
+                "`{}` changed in ARK meanwhile: read the team and try again",
+                m.name
+            );
             o.spawn(spec).await?;
         }
         if let Some(dir) = m.folder {

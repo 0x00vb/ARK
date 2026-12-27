@@ -6201,8 +6201,6 @@ impl Host {
                     _ => Ok(json!({})),
                 }
             }
-            // A project's team, as a connected program sets it up and follows it (ADR 0163).
-            "team" => self.team(team::WINDOW, params).await,
             // A project's boards, their items and pages, read and changed from any view: the
             // window need not show that project.
             "folder_board" => {

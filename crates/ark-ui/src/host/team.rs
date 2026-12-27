@@ -10,9 +10,6 @@ use serde_json::{json, Value};
 
 use super::Host;
 
-/// The name window calls carry: they are bounded like a program's.
-pub(super) const WINDOW: &str = "this window";
-
 impl Host {
     /// A call from the operator socket: nothing but [`crate::operator_scope`] is served.
     pub(crate) async fn operator_call(

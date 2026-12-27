@@ -409,6 +409,29 @@ async fn a_program_changes_only_the_agents_it_made() {
 }
 
 #[tokio::test]
+async fn a_program_adds_nobody_to_a_group_of_the_persons() {
+    let (host, dir, token) = runtime().await;
+    let mine = program(dir.path(), &token);
+    let here = host.call("summary", json!({})).await.unwrap()["project"].clone();
+    for name in ["Ana", "Bea"] {
+        window(&host, "spawn_agent", json!({ "spec": { "name": name } })).await;
+    }
+    let member = |name: &str| json!({ "project": here["id"], "agent": name });
+    let group = json!({ "name": "Family", "members": [member("Ana"), member("Bea")] });
+    host.call("group_create", group).await.unwrap();
+    let input = json!({ "team": "Family", "agents": [{ "name": "New" }] });
+    let call = json!({ "op": "set", "project": here["name"], "input": input });
+    let report = team(&mine, call).await.unwrap();
+    assert_eq!(report["made"], json!(["agent New"]), "{report}");
+    let groups = host.call("groups", json!({})).await.unwrap();
+    assert_eq!(
+        groups[0]["members"].as_array().unwrap().len(),
+        2,
+        "{groups}"
+    );
+}
+
+#[tokio::test]
 async fn work_from_outside_asks_whatever_was_allowed_before() {
     let (host, dir, token) = runtime().await;
     let store = dir.path();

@@ -24,7 +24,8 @@
 | Change | ADR 0165 (tasks, schedules and calendars in one plan; a page per board; an agent's task starts at its time), ADR 0161 (projects of other computers with their folder), quiet failures of other computers |
 | Side by side | Merged from `beside`: up to three agent chats in columns, context attached to a message (ADR 0162). Desktop's half (diff comments) is on its branch `beside`. |
 | Outside agents | Merged from `operator`: another agent sets up and runs a team; its work always asks (ADR 0163) |
-| Being built | Branch `fit`: every screen at every size (brief: board evidence `fit-20261227`) |
+| Screens | Merged from `fit`: every screen at every size (board evidence `fit-20261227`) |
+| Any computer | Merged from `anyos`: SSH from Windows, a program's copy (OSC 52), files dropped on a Terminal. Never run on a real Windows PC |
 | Auto | The request is the permission, and what a turn hands on follows it (ADR 0107 amendment) |
 | Gates | qa (haiku) implementation: fail (a timed task could start twice; refused changes undoing later ones; note words lost), fixed with tests. Two findings not taken: a joined computer could already read schedules, and folders travel only between the person's own computers |
 | Needs | Every joined computer and ARK Cloud on this version before their folders, tasks and notes appear |

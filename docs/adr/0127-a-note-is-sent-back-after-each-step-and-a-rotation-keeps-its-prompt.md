@@ -1,8 +1,8 @@
 # 0127. A note is sent back after each step, and a rotated vendor session keeps its prompt
 
-Status: Accepted. Date: 2026-11-17. Amends 0108 (the check nudge), 0122 and 0125 (the note
-rule). Found in the owner's traces of a CEO agent in Auto on `claude:opus@medium` (workspace
-`board/evidence/finish-turn-20261117/PLAN.md`).
+Status: Accepted, amended by 0160 (a short order answered by a note). Date: 2026-11-17.
+Amends 0108 (the check nudge), 0122 and 0125 (the note rule). Found in the owner's traces of a
+CEO agent in Auto on `claude:opus@medium` (workspace `board/evidence/finish-turn-20261117/PLAN.md`).
 
 ## Context
 

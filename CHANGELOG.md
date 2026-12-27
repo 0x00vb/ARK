@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A short order in a chat ("mergea y manda a prod") whose first reply is a one-line note with no tool call ("Reviso el estado de git y las reglas de deploy antes de mergear.") is sent back, so the turn does the work instead of ending there. A short question, a short answer ("pong", "Gumroad.") and JSON are still kept as the answer (ADR 0160).
+
 ## [0.70.2] - 2026-12-23
 
 ### Fixed

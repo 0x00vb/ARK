@@ -283,7 +283,8 @@ pub struct Harness {
     steer: Option<Steering>,
     retry: ark_model::RetryPolicy,
     presentation: bool,
-    /// Whether a one-line first reply to a task that is not trivial is sent back as a note.
+    /// Whether a one-line first reply to a task that is not a quick question is sent back as a
+    /// note.
     first_note: bool,
     /// End the run when it goes in circles (see [`Harness::ending_loops`]).
     ending_loops: bool,
@@ -442,9 +443,9 @@ impl Harness {
         self
     }
 
-    /// Send back a one-line first reply to a task that is not trivial as a note (default on).
-    /// Off for work a program hands an agent, where a short reply is often the whole result
-    /// (ADR 0127).
+    /// Send back a one-line first reply to a task that is not a quick question as a note
+    /// (default on). Off for work a program hands an agent, where a short reply is often the
+    /// whole result (ADR 0127).
     pub fn first_note(mut self, yes: bool) -> Self {
         self.first_note = yes;
         self
@@ -700,6 +701,7 @@ impl Harness {
 
         let trivial = classify_trivial(&goal_text, &profile.investigation_markers);
         on_event(HarnessEvent::Classified { trivial });
+        let short_order = trivial && !asks_a_question(&goal_text);
         if let Some(r) = &self.rules {
             on_event(HarnessEvent::Rules {
                 applied: r.applied.clone(),
@@ -1141,7 +1143,12 @@ impl Harness {
                     && (announced
                         || (!refused_call
                             && !short_closing
-                            && (narrated_calls || (self.first_note && !ran_calls && !trivial))
+                            && (narrated_calls
+                                || (self.first_note
+                                    && !ran_calls
+                                    && (!trivial
+                                        || (short_order
+                                            && reads_as_sentence(&completion.content)))))
                             && reads_as_note(&completion.content)))
                 {
                     note_nudges += 1;
@@ -3579,6 +3586,9 @@ pub const UNATTENDED_STEPS: usize = 200;
 /// The longest one-line reply that reads as a note on the steps (ADR 0051 measured them at 39
 /// to 205 characters).
 const NOTE_CHARS: usize = 240;
+/// The shortest note in the same run. A shorter one-line reply to a short order ("pong",
+/// "Gumroad.") is an answer.
+const NOTE_MIN_CHARS: usize = 39;
 
 /// Text at least this long, over at least [`ANSWER_LINES`] lines, reads as a full answer rather
 /// than a note on the next step. From the owner's run (ADR 0051): notes beside tool calls were
@@ -3850,6 +3860,23 @@ fn gather_nearby_evidence(
         }
     }
     Ok(out)
+}
+
+/// Whether the person's words end in a question mark. A short question may get a one-line
+/// answer; a short order ("mergea y manda a prod") answered with a note-length line and no call
+/// did no work.
+fn asks_a_question(q: &str) -> bool {
+    q.trim_end().ends_with(['?', '\u{ff1f}'])
+}
+
+/// Whether a reply is one prose sentence of note length: it starts with a letter, ends in `.`,
+/// `:` or `…`, and has at least [`NOTE_MIN_CHARS`] characters. JSON, a call written as text or
+/// a one-word answer is not.
+fn reads_as_sentence(text: &str) -> bool {
+    let text = text.trim();
+    text.chars().count() >= NOTE_MIN_CHARS
+        && text.chars().next().is_some_and(char::is_alphabetic)
+        && text.ends_with(['.', ':', '\u{2026}', '\u{3002}'])
 }
 
 /// Deterministic classifier: is this a trivial, single-step question? Short, single-clause

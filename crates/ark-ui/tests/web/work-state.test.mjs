@@ -220,6 +220,8 @@ test("primary controls have distinct targets and shared icons at desktop and pho
     await page.evaluate(() => { const model = document.querySelector(".model-chip"); if (model) model.textContent = "A model with a deliberately long descriptive name";
       const place = document.querySelector("#place-chip"); place.hidden = false; place.textContent = "A computer with a long name";
       document.querySelector("#ctx-ring").textContent = "32k / 64k"; });
+    // The sidebar slides when the width changes: measured once it is still.
+    await page.waitForFunction(() => document.getAnimations().every(a => a.playState !== "running" || a.effect.getTiming().iterations === Infinity));
     if (process.env.ARK_UI_SHOTS) await page.screenshot({ path: resolve(process.env.ARK_UI_SHOTS, `icon-harmony-${width}.png`) });
     const controls = page.locator(".composer-bar .chip, .composer-bar .ctx-meter, .topbar .icon-btn, .sidebar-top .icon-btn, .composer-bar .attach, .composer-bar .dictate, .composer-bar .send");
     const boxes = [];

@@ -119,6 +119,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     throw Error(`Unknown fixture resource ${key}`);
   };
   const rpc = {
+    links_wake: () => ({ woken: true }),
     hello: () => { if (failHello) throw Error("The runtime is not answering"); return { summary: structuredClone(summary), ui: {}, commands: [], seq: 0, working: [], approvals: [], runtime: "fixture" }; },
     summary: () => structuredClone(summary),
     projects: () => structuredClone(projects),

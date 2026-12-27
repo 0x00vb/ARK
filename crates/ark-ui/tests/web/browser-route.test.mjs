@@ -38,6 +38,7 @@ async function fixture({ remoteResource = false, destinationBrowser = true, fail
   });
   const exports = {
     "./dom.js": { h, icon: () => "", clear: () => {} },
+    "./term-write.js": { terminalKeys: () => ({ write: () => {}, restart: () => {} }) },
     "./file.js": { KIND_ICON: {} },
     "./processes.js": { processes() {}, watchProcesses() {} },
     "./keys.js": { mod: () => false },

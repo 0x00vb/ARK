@@ -13,6 +13,24 @@ function ownPage() {
 // goes back to it when this address is loaded: the window catches it and never fetches it.
 const OWN_PAGE = "https://ark-local.invalid/";
 
+// The person is back at this window, or the network changed: the page tries its stream again
+// at once, and asks the runtime to do the same with its linked computers (ADR 0052, Wake).
+const WAKE_APART = 3000;
+function onWake(retry, call) {
+  let asked = -WAKE_APART;
+  const wake = () => {
+    if (globalThis.document?.visibilityState === "hidden") return;
+    retry();
+    if (Date.now() - asked < WAKE_APART) return;
+    asked = Date.now();
+    // Best effort: a runtime that is away or older has nothing to do here.
+    call("links_wake").catch(() => {});
+  };
+  window.addEventListener?.("focus", wake);
+  window.addEventListener?.("online", wake);
+  globalThis.document?.addEventListener("visibilitychange", wake);
+}
+
 export function connect() {
   const tauri = window.__TAURI__;
   if (tauri && tauri.core && ownPage()) {
@@ -29,6 +47,7 @@ export function connect() {
         const ch = new tauri.core.Channel();
         ch.onmessage = fn;
         tauri.core.invoke("ark_subscribe", { channel: ch });
+        onWake(() => {}, (method) => this.call(method));
       },
       pickFolder: (title) => tauri.core.invoke("ark_pick_folder", { title: title || null }),
       openLink: (url) => tauri.core.invoke("ark_open_link", { url }),
@@ -176,7 +195,11 @@ export function connect() {
       let failures = 0;
       let everOpen = false;
       let interrupted = false;
+      // Set while no stream is open and one can be tried now.
+      let waiting = null;
+      let timer = 0;
       const open = () => {
+        waiting = null;
         const es = new EventSource(token ? `/events?token=${encodeURIComponent(token)}` : "/events");
         es.onopen = () => {
           if (everOpen || interrupted) fn({ kind: "resync" });
@@ -195,16 +218,23 @@ export function connect() {
           if (s && !s.signed_in && s.pairing && !token) return fn({ kind: "signed_out" });
           if (failures >= tries()) {
             const retry = entry && !token ? () => location.assign(entry) : () => { failures = 0; open(); };
+            if (!entry || token) waiting = retry;
             fn({ kind: "disconnected", retry });
             return;
           }
           const delay = Math.min(30000, 1000 * 2 ** failures) * (0.5 + Math.random() / 2);
           failures += 1;
           fn({ kind: "reconnecting", attempt: failures, delay });
-          setTimeout(open, delay);
+          timer = setTimeout(open, delay);
+          waiting = () => {
+            clearTimeout(timer);
+            failures = 0;
+            open();
+          };
         };
       };
       ready.then(open);
+      onWake(() => waiting?.(), (method) => this.call(method));
     },
   };
 }

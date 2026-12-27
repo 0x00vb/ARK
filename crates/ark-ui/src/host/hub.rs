@@ -69,9 +69,6 @@ fn is_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// How long a listing waits for a computer before showing what it remembers.
-const READ: std::time::Duration = std::time::Duration::from_secs(3);
-
 impl Host {
     /// Whether the runtime this computer joined may make `method` with `params` here, with the
     /// hub token this computer gave it (ADR 0138, amended): the calls of `hub_scope`, and an
@@ -294,21 +291,6 @@ impl Host {
             &json!({ "session": session }),
         )?;
         Ok(session)
-    }
-
-    /// Read what every computer that answers has, and keep its mirrors: the computers that
-    /// joined this runtime, the runtime this one joined, and the computers this one reaches
-    /// (over SSH or by address). A computer that does not answer in time keeps what was
-    /// remembered.
-    pub(super) async fn adopt_computers(self: &Arc<Self>) {
-        let deadline = tokio::time::Instant::now() + READ;
-        let targets = self.adoption_targets().await;
-        futures::future::join_all(
-            targets
-                .iter()
-                .map(|(place, runtime)| self.adopt_from(place, runtime, deadline)),
-        )
-        .await;
     }
 
     /// The computers to read now, each with its runtime: one per runtime, joined ones first,
@@ -1183,7 +1165,7 @@ impl Host {
         origin: &str,
         with_copies: bool,
     ) -> anyhow::Result<Value> {
-        self.adopt_computers().await;
+        self.refresh_places().await;
         let mut out = self
             .hub_agents(origin, with_copies)
             .await?

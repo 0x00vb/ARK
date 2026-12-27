@@ -39,6 +39,20 @@
 - `ark_interact` `Control::AddBoard` and `Control::ChangeBoard` carry the board's page
   (`BoardChange`). `Board` gains `body`, `ScheduleView` gains `item`: add them to struct literals.
 
+### Changed
+
+- A linked computer no longer holds up this one. Agent and chat lists answer from what is
+  remembered and read the computer behind it. A chat held there shows its last turns, kept here,
+  while the computer is slow or off (ADR 0052). Sends and approvals still need the computer.
+- Coming back to the window, a network change or waking from sleep tries every link again at
+  once and replaces dead connections.
+- Keys typed into a terminal on another computer no longer wait for each other's answers.
+
+### Fixed
+
+- Two linked computers with a project of the same name, read at the same time, could leave one
+  computer's agents unlisted.
+
 ## [0.70.2] - 2026-12-23
 
 ### Fixed

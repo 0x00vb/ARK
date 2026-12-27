@@ -587,3 +587,31 @@ outside the login session: no window server, so the Computer there could neither
 Known limit: the program copied to a Mac is signed ad hoc, so macOS asks for those permissions
 again after each update. A release-signed server build would keep them (card
 `computer-ssh-signed-build`).
+
+## Amendment (2026-12-27): a copy to show here
+
+The owner's goal: a linked computer feels like this one. A held chat used to be empty while its
+computer was off, and waited on it while it was slow.
+
+| Part | Now |
+|---|---|
+| What is kept | Per held chat, in this computer's store: the computer's summary and its last 30 turns, at most 512 KiB (older turns go first) |
+| When | On open, on reading its turns, after a turn ends and when its event stream comes back |
+| When it shows | The computer is away, or does not answer within 250 ms. A later answer that differs makes the window read the chat again |
+| What it is for | Display only. Send, steer, approve and every other operation still go to the computer and fail when it does not answer. Questions are never kept |
+| Removed | With the held chat, so with the computer |
+
+This replaces "nothing is copied into the local store" for these turns only.
+
+## Amendment (2026-12-27): Wake
+
+Waits and silences were timed for a computer that is away for a while. After a sleep or a
+change of network they kept a link down, or let a dead one look alive, for up to a minute.
+
+| Part | Now |
+|---|---|
+| What wakes | The window gets focus, becomes visible or the browser says `online` (`links_wake`), and a wall clock that ran ahead of the awake one (a sleep), looked at every 5 s while a link's stream is followed. Wakes within 3 s are one |
+| Links | Waits between tries start over; each event stream is opened again, the first read with 3 s |
+| Held chat events | A stream that does not ping within 16 s of its last word is opened again |
+| A dialed computer | It pings at once and dials again without an answer within 5 s |
+| SSH tunnels | A waiting one retries; one that is up and does not answer within 5 s is replaced |

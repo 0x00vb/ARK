@@ -31,6 +31,21 @@ const READ: std::time::Duration = std::time::Duration::from_secs(3);
 /// Search asking at once cost the computer one round of questions.
 const SHARED: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How long a listing waits for a computer it already remembers before it answers from memory.
+/// The read goes on, and windows are told when it brought something new.
+const GRACE: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// An agent's chats as its computer last listed them.
+const PLACED_CHATS: &str = "placed_chats";
+
+/// A read of another computer in progress.
+pub(super) struct Refresh {
+    /// Closes when the read ends. Holds why it failed.
+    done: tokio::sync::watch::Receiver<Option<String>>,
+    /// A listing answered before it ended.
+    missed: bool,
+}
+
 /// What a computer said about a placed agent's work: whether a chat asks, and the chats at work.
 pub(super) type Work = (bool, Vec<Value>);
 
@@ -193,11 +208,70 @@ impl Host {
         Ok(Some(json!({ "folder": folder, "own_folder": own })))
     }
 
+    /// Start `read` under `key` unless a read under it is in flight. `read` says whether it
+    /// changed anything; if so and a listing had already answered, windows list again.
+    fn read_behind(
+        self: &Arc<Self>,
+        key: &str,
+        read: impl std::future::Future<Output = Result<bool, String>> + Send + 'static,
+    ) -> tokio::sync::watch::Receiver<Option<String>> {
+        let mut reading = self.reading.lock().unwrap();
+        if let Some(running) = reading.get(key).filter(|r| r.done.has_changed().is_ok()) {
+            return running.done.clone();
+        }
+        let (tx, done) = tokio::sync::watch::channel(None);
+        reading.insert(
+            key.to_string(),
+            Refresh {
+                done: done.clone(),
+                missed: false,
+            },
+        );
+        let (host, key) = (self.clone(), key.to_string());
+        tokio::spawn(async move {
+            let read = read.await;
+            let missed = host
+                .reading
+                .lock()
+                .unwrap()
+                .remove(&key)
+                .is_some_and(|r| r.missed);
+            match read {
+                Ok(true) if missed => host.emit(json!({ "kind": "attention", "linked": true })),
+                Ok(_) => {}
+                Err(why) => {
+                    tx.send_replace(Some(why));
+                }
+            }
+        });
+        done
+    }
+
+    /// Wait at most `limit` for a read: why it failed (`None` when it did not) once it ended,
+    /// or `None` outside when it is still going.
+    async fn refreshed_within(
+        &self,
+        key: &str,
+        mut done: tokio::sync::watch::Receiver<Option<String>>,
+        limit: std::time::Duration,
+    ) -> Option<Option<String>> {
+        // Closed, not changed: the sender drops when the read ends.
+        let ended = async { while done.changed().await.is_ok() {} };
+        if tokio::time::timeout(limit, ended).await.is_err() {
+            if let Some(running) = self.reading.lock().unwrap().get_mut(key) {
+                running.missed = true;
+            }
+            return None;
+        }
+        let why = done.borrow().clone();
+        Some(why)
+    }
+
     /// `agent_chats` for an agent that runs on another computer (moved there, or made there):
     /// its chats are on that computer, listed through the chat held there. `None` when the
     /// agent runs here.
     pub(super) async fn placed_chats(
-        &self,
+        self: &Arc<Self>,
         project: &str,
         agent: &str,
     ) -> anyhow::Result<Option<Value>> {
@@ -207,14 +281,45 @@ impl Host {
         let chat = self
             .held_chat(&placed.session)
             .ok_or_else(|| anyhow::anyhow!("{} no longer holds `{agent}`", placed.place))?;
-        let asked = self.place_op(
-            &chat,
-            ResourceOperationKind::AgentConversations,
-            json!({ "agent": agent }),
-        );
-        match tokio::time::timeout(READ, asked).await {
-            Ok(rows) => Ok(Some(rows?)),
-            Err(_) => anyhow::bail!("{} did not answer in time", placed.place),
+        let id = Placed::key(project, agent);
+        let remembered = || {
+            self.engine
+                .store
+                .get_record(PLACED_CHATS, &id)
+                .ok()
+                .flatten()
+        };
+        let before = remembered();
+        if before.is_some() && self.links.state(&placed.place) != Some(State::Ok) {
+            return Ok(before);
+        }
+        let key = format!("chats:{}:{id}", placed.place);
+        let limit = if before.is_some() { GRACE } else { READ };
+        let (host, id_kept, agent) = (self.clone(), id.clone(), agent.to_string());
+        let done = self.read_behind(&key, async move {
+            let rows = host
+                .place_op(
+                    &chat,
+                    ResourceOperationKind::AgentConversations,
+                    json!({ "agent": agent }),
+                )
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+            let store = &host.engine.store;
+            let changed =
+                store.get_record(PLACED_CHATS, &id_kept).ok().flatten() != Some(rows.clone());
+            if changed {
+                store
+                    .put_record(PLACED_CHATS, &id_kept, &chat.place, &rows)
+                    .map_err(|e| format!("{e:#}"))?;
+            }
+            Ok(changed)
+        });
+        let ended = self.refreshed_within(&key, done, limit).await;
+        match (remembered(), ended) {
+            (Some(rows), _) => Ok(Some(rows)),
+            (None, Some(Some(why))) => anyhow::bail!(why),
+            (None, _) => anyhow::bail!("{} did not answer in time", placed.place),
         }
     }
 
@@ -275,13 +380,14 @@ impl Host {
     /// `agents {all}`: this runtime's agents, then those it placed on other computers. A
     /// computer that does not answer shows its agents as last remembered.
     pub(crate) async fn all_agents_placed(self: &Arc<Self>) -> anyhow::Result<Value> {
-        // The agents of computers that joined this runtime first (ADR 0139), then those placed
-        // on each computer: each computer is asked at once and within one bound.
-        let fresh = self.placed_reads().await;
+        // The agents of computers that joined this runtime (ADR 0139) and those placed on each
+        // computer, as remembered once each had a moment to say what changed.
+        self.refresh_places().await;
         let mut rows = self.all_agents()?;
         let list = rows.as_array_mut().expect("a list");
         let mirrors = ark_interact::held::mirrors(&self.engine);
-        for (placed, work) in fresh {
+        for placed in self.placed_all() {
+            let work = self.remembered_work(&placed);
             let Some(project) = self
                 .engine
                 .store
@@ -336,54 +442,121 @@ impl Host {
         Ok(rows)
     }
 
-    /// Every placed agent as its computer says it is now, with its work. Each computer is
-    /// asked at once and within one bound for everything asked of it (its agents, their
-    /// folders and work), however many agents it holds; what it said is reused for a moment,
-    /// so that the sidebar, Schedules and Search asking together cost it one round. A computer
-    /// that does not answer in time shows its agents as remembered.
-    async fn placed_reads(&self) -> Vec<(Placed, Option<Work>)> {
-        let _gate = self.placed_listing.lock().await;
-        let deadline = tokio::time::Instant::now() + READ;
-        let targets = self.adoption_targets().await;
-        let mut places: Vec<String> = targets.iter().map(|(p, _)| p.clone()).collect();
-        for p in self.placed_all() {
-            if !places.contains(&p.place) {
-                places.push(p.place);
+    /// Read every computer again, all at once. One already remembered is waited for only a
+    /// moment; one never read, within one bound for everything asked of it. What a computer
+    /// said is reused for a moment, so that the sidebar, Schedules and Search asking together
+    /// cost it one round, and there is one read of a computer in flight.
+    pub(super) async fn refresh_places(self: &Arc<Self>) {
+        let reads = {
+            // A listing that comes now finds the reads this one starts.
+            let _planning = self.planning.lock().await;
+            let targets = self.adoption_targets().await;
+            let placed = self.placed_all();
+            let mut places: std::collections::BTreeSet<String> = targets
+                .iter()
+                .map(|(p, _)| p.clone())
+                .chain(placed.iter().map(|p| p.place.clone()))
+                .collect();
+            places.extend(
+                self.reading
+                    .lock()
+                    .unwrap()
+                    .keys()
+                    .filter_map(|k| k.strip_prefix("agents:").map(str::to_string)),
+            );
+            let mut reads = Vec::new();
+            for place in places {
+                let runtime = targets
+                    .iter()
+                    .find(|(p, _)| *p == place)
+                    .map(|(_, r)| r.clone());
+                let due = runtime.is_some()
+                    || (self.links.state(&place) == Some(State::Ok)
+                        && placed
+                            .iter()
+                            .any(|p| p.place == place && !self.read_lately(p)));
+                let known = self.read_places.lock().unwrap().contains(&place)
+                    || placed.iter().any(|p| p.place == place);
+                let key = format!("agents:{place}");
+                let done = if due {
+                    let host = self.clone();
+                    Some(self.read_behind(&key, async move {
+                        Ok(host.refresh_place(&place, runtime.as_deref()).await)
+                    }))
+                } else {
+                    self.reading
+                        .lock()
+                        .unwrap()
+                        .get(&key)
+                        .map(|r| r.done.clone())
+                };
+                if let Some(done) = done {
+                    reads.push((key, done, if known { GRACE } else { READ }));
+                }
             }
-        }
-        let targets = &targets;
-        futures::future::join_all(places.iter().map(|place| async move {
-            if let Some((_, runtime)) = targets.iter().find(|(p, _)| p == place) {
-                self.adopt_from(place, runtime, deadline).await;
-            }
-            self.placed_reads_of(place, deadline).await
+            reads
+        };
+        futures::future::join_all(reads.into_iter().map(|(key, done, limit)| async move {
+            self.refreshed_within(&key, done, limit).await
         }))
-        .await
-        .into_iter()
-        .flatten()
-        .collect()
+        .await;
     }
 
-    /// `placed_reads` for the agents placed on one computer.
-    async fn placed_reads_of(
-        &self,
-        place: &str,
-        deadline: tokio::time::Instant,
-    ) -> Vec<(Placed, Option<Work>)> {
-        let mut out = Vec::new();
+    /// Read one computer and keep what it said. Whether that changed what a listing shows.
+    async fn refresh_place(&self, place: &str, runtime: Option<&str>) -> bool {
+        let before = self.place_shows(place);
+        let deadline = tokio::time::Instant::now() + READ;
+        if let Some(runtime) = runtime {
+            self.adopt_from(place, runtime, deadline).await;
+        }
+        self.placed_reads_of(place, deadline).await;
+        self.read_places.lock().unwrap().insert(place.to_string());
+        before != self.place_shows(place)
+    }
+
+    /// What a listing shows of one computer.
+    fn place_shows(&self, place: &str) -> Value {
+        let mut agents: Vec<(Placed, Option<Work>)> = self
+            .placed_all()
+            .into_iter()
+            .filter(|p| p.place == place)
+            .map(|p| {
+                let work = self.remembered_work(&p);
+                (p, work)
+            })
+            .collect();
+        agents.sort_by_key(|(p, _)| Placed::key(&p.project, &p.record.name));
+        json!({ "agents": agents, "projects": ark_interact::held::mirrors(&self.engine) })
+    }
+
+    /// A placed agent's work as last heard: nothing at work when it does not run.
+    fn remembered_work(&self, p: &Placed) -> Option<Work> {
+        let idle = || p.record.running.is_empty().then(|| (false, Vec::new()));
+        if self.links.state(&p.place) != Some(State::Ok) {
+            return idle();
+        }
+        let key = Placed::key(&p.project, &p.record.name);
+        match self.placed_reads.lock().unwrap().get(&key) {
+            Some((_, work)) => work.clone(),
+            None => idle(),
+        }
+    }
+
+    fn read_lately(&self, p: &Placed) -> bool {
+        let key = Placed::key(&p.project, &p.record.name);
+        self.placed_reads
+            .lock()
+            .unwrap()
+            .get(&key)
+            .is_some_and(|(at, _)| at.elapsed() < SHARED)
+    }
+
+    /// Ask one computer about the agents placed on it that were not read a moment ago.
+    async fn placed_reads_of(&self, place: &str, deadline: tokio::time::Instant) {
         let mut asked: std::collections::BTreeMap<String, Vec<Placed>> = Default::default();
-        for p in self.placed_all().into_iter().filter(|p| p.place == place) {
-            let key = Placed::key(&p.project, &p.record.name);
-            let kept = self
-                .placed_reads
-                .lock()
-                .unwrap()
-                .get(&key)
-                .filter(|(at, _)| at.elapsed() < SHARED)
-                .map(|(_, work)| work.clone());
-            match kept {
-                Some(work) => out.push((p, work)),
-                None => asked.entry(p.session.clone()).or_default().push(p),
+        for p in self.placed_all() {
+            if p.place == place && !self.read_lately(&p) {
+                asked.entry(p.session.clone()).or_default().push(p);
             }
         }
         let read = futures::future::join_all(
@@ -396,12 +569,10 @@ impl Host {
             if online {
                 self.placed_reads.lock().unwrap().insert(
                     Placed::key(&placed.project, &placed.record.name),
-                    (std::time::Instant::now(), work.clone()),
+                    (std::time::Instant::now(), work),
                 );
             }
-            out.push((placed, work));
         }
-        out
     }
 
     /// The agents of one chat's replica on one computer, read together: its agent list once,
@@ -480,7 +651,7 @@ impl Host {
         if record.is_none() && folder.is_none() {
             return Some(placed);
         }
-        match self.placed_remember(&placed, record, folder) {
+        match remember_in(&self.engine.store, &placed, record, folder) {
             Ok(next) => next,
             Err(error) => {
                 tracing::warn!(%error, place = %placed.place, "could not keep a refreshed placed agent");
@@ -969,6 +1140,7 @@ pub(super) fn placed_delete(
     agent: &str,
 ) -> anyhow::Result<()> {
     let _held = placed_lock();
+    store.delete_record(PLACED_CHATS, &Placed::key(project, agent))?;
     store.delete_record(PLACED, &Placed::key(project, agent))?;
     Ok(())
 }

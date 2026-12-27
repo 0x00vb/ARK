@@ -5,10 +5,20 @@
 | Where | Branch `calendar`, worktree `ark-calendar`. Not pushed, not released (the owner approved the release once built and reviewed) |
 | Change | ADR 0160 (tasks, schedules and calendars in one plan; a page per board; an agent's task starts at its time), ADR 0161 (projects of other computers with their folder), quiet failures of other computers |
 | Side by side | Merged from `beside`: up to three agent chats in columns, context attached to a message (ADR 0162). Desktop's half (diff comments) is on its branch `beside`. |
-| Being built | Branches `feels-local`, `operator` (another agent sets up and runs a team, ADR 0163). They merge into `calendar` |
+| Being built | Branch `operator` (another agent sets up and runs a team, ADR 0163). It merges into `calendar` |
+| Auto | The request is the permission, and what a turn hands on follows it (ADR 0107 amendment) |
 | Gates | qa (haiku) implementation: fail (a timed task could start twice; refused changes undoing later ones; note words lost), fixed with tests. Two findings not taken: a joined computer could already read schedules, and folders travel only between the person's own computers |
 | Needs | Every joined computer and ARK Cloud on this version before their folders, tasks and notes appear |
 | Next | Recheck, merge, dogfood in Desktop, two real computers, full `ci.sh`, bench, release |
+
+# A linked computer feels like this one (2026-12-27)
+
+| Item | State |
+|---|---|
+| Where | Merged into `calendar`. Not released |
+| Change | Listings answer from memory; a held chat shows a copy kept here; wake and network change retry at once; terminal keys do not wait (ADR 0052, amendments of 2026-12-27) |
+| Checks | `ark-ui`, `ark-interact`, `ark-reach` tests 630 pass; clippy clean. `places` `a_move_drops_a_model_the_computer_does_not_offer` is flaky here and on the base (two tests set `OLLAMA_HOST`). Web tests: 4 fail here and on the base. No full `ci.sh`, no dogfood between two real computers, WebKit page tests not run |
+| Next | Outbox for messages to a computer that is away, resume the event stream by sequence instead of a reload (research: board evidence `design-proposals-20261226`) |
 
 # Client protocol 1.12: what a paired phone can change (2026-12-23)
 

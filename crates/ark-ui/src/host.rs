@@ -82,6 +82,7 @@ mod lend;
 pub(crate) mod placed;
 mod reach;
 mod send;
+mod write_order;
 
 const DICTATION_CHUNK: usize = 256 * 1024;
 const DICTATION_MAX: usize = 8 * 60 * 16_000 * 2;
@@ -880,8 +881,12 @@ pub struct Host {
     /// What a listing last read from a computer about each agent placed there, and when
     /// (`placed.rs`): reused for a moment.
     placed_reads: Mutex<HashMap<String, (std::time::Instant, Option<placed::Work>)>>,
-    /// One listing of placed agents asks their computers at a time; another waits and reuses it.
-    placed_listing: tokio::sync::Mutex<()>,
+    write_order: write_order::WriteOrder,
+    /// Reads of other computers in flight (`placed`), and the computers read since start.
+    reading: Mutex<HashMap<String, placed::Refresh>>,
+    read_places: Mutex<std::collections::HashSet<String>>,
+    /// One listing at a time decides which computers to read; none waits for them under it.
+    planning: tokio::sync::Mutex<()>,
     /// Chats currently allowed to operate each worker setup terminal. Several windows may
     /// reconnect to the same live process.
     worker_setup_owners: Mutex<HashMap<String, std::collections::HashSet<String>>>,
@@ -1503,7 +1508,10 @@ impl Host {
             setup_terms: Mutex::new(Default::default()),
             worker_setup_terms: Mutex::new(Default::default()),
             placed_reads: Mutex::new(Default::default()),
-            placed_listing: tokio::sync::Mutex::new(()),
+            write_order: Default::default(),
+            reading: Mutex::new(Default::default()),
+            read_places: Mutex::new(Default::default()),
+            planning: tokio::sync::Mutex::new(()),
             worker_setup_owners: Mutex::new(Default::default()),
             copy_locks: Mutex::new(Default::default()),
             computers: Default::default(),
@@ -3517,6 +3525,10 @@ impl Host {
             let sequence = operation.input["sequence"]
                 .as_u64()
                 .ok_or_else(|| anyhow::anyhow!("a project Terminal write needs a sequence"))?;
+            let order = format!("route:{route}");
+            if write_order::stream(&operation.input).is_some() {
+                self.write_order.turn(&order, sequence).await?;
+            }
             let mut routes = self.project_resource_routes.lock().unwrap();
             let live = routes
                 .get_mut(route)
@@ -3527,6 +3539,9 @@ impl Host {
             );
             // Consume before I/O. A failed or uncertain write is never safe to retry.
             live.next_write = live.next_write.saturating_add(1);
+            drop(routes);
+            // The computer that holds the Terminal orders them again: the next goes now.
+            self.write_order.passed(&order, sequence);
         }
         let reads = operation.kind == ResourceOperationKind::TerminalRead;
         let answer = self
@@ -3747,10 +3762,16 @@ impl Host {
                 Ok(value)
             }
             O::TerminalWrite => {
+                let stream = write_order::stream(&input);
+                let mut order = None;
                 if let ResourceAuthority::Project { route } = &r.authority {
                     let sequence = n("sequence").ok_or_else(|| {
                         anyhow::anyhow!("a project Terminal write needs a sequence")
                     })?;
+                    let key = format!("route:{route}");
+                    if stream.is_some() {
+                        self.write_order.turn(&key, sequence).await?;
+                    }
                     let mut routes = self.project_resource_routes.lock().unwrap();
                     let kept = routes
                         .get_mut(route)
@@ -3761,14 +3782,35 @@ impl Host {
                     );
                     // Consume before I/O. A failed or uncertain write is never safe to retry.
                     kept.next_write = kept.next_write.saturating_add(1);
+                    order = Some((key, sequence));
+                } else if let (Some(stream), Some(sequence)) = (stream, n("sequence")) {
+                    let key = format!("term:{}:{stream}", r.id);
+                    self.write_order.turn(&key, sequence).await?;
+                    order = Some((key, sequence));
                 }
-                if self.owns_setup_terminal(&r.id, &r.location.session) {
-                    self.terminals.write(&r.id, &s("data"))?;
-                } else {
-                    self.terminals
-                        .write_for(project.id.as_str(), &r.id, &s("data"))?;
+                let write = || {
+                    if self.owns_setup_terminal(&r.id, &r.location.session) {
+                        self.terminals.write(&r.id, &s("data"))
+                    } else {
+                        self.terminals
+                            .write_for(project.id.as_str(), &r.id, &s("data"))
+                    }
+                };
+                match &order {
+                    // A route already consumed its number: this wakes the next one.
+                    Some((key, sequence)) if key.starts_with("route:") => {
+                        let written = write();
+                        self.write_order.passed(key, *sequence);
+                        written?;
+                    }
+                    Some((key, sequence)) => self.write_order.once(key, *sequence, write)?,
+                    None => write()?,
                 }
-                Ok(Value::Null)
+                // Told so, a window stops waiting for each answer.
+                Ok(match stream {
+                    Some(_) if order.is_some() => json!({ "ordered": true }),
+                    _ => Value::Null,
+                })
             }
             O::TerminalResize => {
                 let size = |k: &str| n(k).unwrap_or(24).clamp(2, 1000) as u16;
@@ -3785,6 +3827,7 @@ impl Host {
                 Ok(Value::Null)
             }
             O::TerminalClose => {
+                self.write_order.forget(&format!("term:{}:", r.id));
                 if self.owns_setup_terminal(&r.id, &r.location.session) {
                     self.terminals.close(&r.id);
                     self.setup_terms.lock().unwrap().remove(&r.id);
@@ -5589,6 +5632,8 @@ impl Host {
             }
             // Settings › Computers (ADR 0052): the person's computers, adding one over SSH, and
             // taking one away.
+            // The person is back at a window, or its network changed (ADR 0052, Wake).
+            "links_wake" => Ok(json!({ "woken": self.links.wake() })),
             "computers" => {
                 let c = self.computers.get();
                 Ok(json!({

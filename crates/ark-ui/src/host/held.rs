@@ -51,6 +51,11 @@ pub(super) struct MadeChat {
 
 /// How long a place's events may be silent (it pings every 15 s) before the stream counts as gone.
 const IDLE: Duration = Duration::from_secs(40);
+/// A stream that lives pings within this.
+const PING_DUE: Duration = Duration::from_secs(16);
+
+/// How long a held chat with a copy here waits for its computer before showing the copy.
+const COPY_GRACE: Duration = Duration::from_millis(250);
 
 impl Host {
     /// The held chat windows show now, if any.
@@ -329,8 +334,39 @@ impl Host {
         ) {
             self.emit_held_summary(&chat);
         }
-        self.ensure_relay(&chat.place).await;
-        let _ = self.held_read(&chat).await;
+        let copy = held::copy(&self.engine, &chat.session);
+        if let Some(copy) = &copy {
+            let mut live = self.held_live.lock().unwrap();
+            let l = live.entry(chat.session.clone()).or_default();
+            if l.summary.is_null() {
+                l.summary = copy.summary.clone();
+            }
+        }
+        let read = {
+            let (host, chat) = (self.clone(), chat.clone());
+            tokio::spawn(async move {
+                host.ensure_relay(&chat.place).await;
+                let _ = host.held_read(&chat).await;
+            })
+        };
+        // With a copy here, a slow computer is not waited for and one that is away not at
+        // all: windows are told when it says more.
+        if copy.is_some() {
+            let mut read = read;
+            let grace = match self.links.state(&chat.place) {
+                Some(State::Ok | State::Starting) => COPY_GRACE,
+                _ => Duration::ZERO,
+            };
+            if tokio::time::timeout(grace, &mut read).await.is_err() {
+                let (host, chat) = (self.clone(), chat.clone());
+                tokio::spawn(async move {
+                    let _ = read.await;
+                    host.held_read_late(&chat);
+                });
+            }
+        } else {
+            let _ = read.await;
+        }
         let summary = self.held_summary(&chat);
         // A computer that does not answer keeps this open waiting: windows that went to
         // another chat meanwhile stay there.
@@ -339,6 +375,85 @@ impl Host {
             self.emit_working();
         }
         Ok(summary)
+    }
+
+    /// A held chat's computer answered after its copy was shown.
+    fn held_read_late(&self, chat: &HeldChat) {
+        let running = self
+            .held_live
+            .lock()
+            .unwrap()
+            .get(&chat.session)
+            .is_some_and(|l| l.running.is_some());
+        // A turn at work there: windows read the chat again to show it.
+        if running && self.held.lock().unwrap().as_deref() == Some(&chat.session) {
+            self.emit(json!({ "kind": "resync" }));
+        }
+        self.emit_held_summary(chat);
+        self.emit_working();
+    }
+
+    /// A held chat's last turns: from its computer, or the copy here when that computer is
+    /// away or slow. A later answer that differs makes the shown chat read again.
+    async fn held_transcript(self: &Arc<Self>, chat: &HeldChat) -> anyhow::Result<Value> {
+        let Some(copy) = held::copy(&self.engine, &chat.session).filter(|c| !c.turns.is_empty())
+        else {
+            return self.held_turns(chat).await;
+        };
+        let copy = Value::Array(copy.turns);
+        if self.links.state(&chat.place) != Some(State::Ok) {
+            return Ok(copy);
+        }
+        let mut read = {
+            let (host, chat) = (self.clone(), chat.clone());
+            tokio::spawn(async move { host.held_turns(&chat).await })
+        };
+        match tokio::time::timeout(COPY_GRACE, &mut read).await {
+            Ok(Ok(Ok(turns))) => Ok(turns),
+            Ok(_) => Ok(copy),
+            Err(_) => {
+                let (host, session) = (self.clone(), chat.session.clone());
+                let shown = copy.clone();
+                tokio::spawn(async move {
+                    if let Ok(Ok(turns)) = read.await {
+                        host.held_turns_changed(&session, &shown, &turns);
+                    }
+                });
+                Ok(copy)
+            }
+        }
+    }
+
+    /// Read a held chat's last turns from its computer and keep them here.
+    async fn held_turns(&self, chat: &HeldChat) -> anyhow::Result<Value> {
+        let v = self
+            .on_place(
+                chat,
+                "chat_read",
+                json!({ "session": chat.session, "limit": held::COPY_TURNS }),
+            )
+            .await?;
+        self.keep_held_copy(chat, &v["summary"], v["transcript"].as_array());
+        Ok(v["transcript"].clone())
+    }
+
+    fn keep_held_copy(&self, chat: &HeldChat, summary: &Value, turns: Option<&Vec<Value>>) {
+        let kept = held::keep_copy(
+            &self.engine,
+            &chat.session,
+            Some(summary),
+            turns.map(Vec::as_slice),
+        );
+        if let Err(error) = kept {
+            tracing::warn!(%error, place = %chat.place, "could not keep a copy of a held chat");
+        }
+    }
+
+    /// The window shows `shown` of this chat and its computer has `turns`: read it again.
+    fn held_turns_changed(&self, session: &str, shown: &Value, turns: &Value) {
+        if shown != turns && self.held.lock().unwrap().as_deref() == Some(session) {
+            self.emit(json!({ "kind": "resync" }));
+        }
     }
 
     /// Read a held chat's state from its computer into memory (and its record's title).
@@ -351,6 +466,7 @@ impl Host {
             )
             .await?;
         let runtime = self.runtime_of(chat);
+        self.keep_held_copy(chat, &v["summary"], None);
         {
             let mut live = self.held_live.lock().unwrap();
             let l = live.entry(chat.session.clone()).or_default();
@@ -730,8 +846,14 @@ impl Host {
             }
             "transcript" => {
                 let chat = self.held_for(params, "session")?;
-                let mut p = json!({ "session": chat.session, "limit": params["limit"].as_u64().unwrap_or(30) });
-                if let Some(b) = params["before"].as_u64() {
+                let limit = params["limit"].as_u64().unwrap_or(held::COPY_TURNS as u64);
+                let before = params["before"].as_u64();
+                // The last turns are what a copy here holds; anything else is asked there.
+                if before.is_none() && limit == held::COPY_TURNS as u64 {
+                    return Some(self.held_transcript(&chat).await);
+                }
+                let mut p = json!({ "session": chat.session, "limit": limit });
+                if let Some(b) = before {
                     p["before"] = json!(b);
                 }
                 Some(
@@ -1293,6 +1415,10 @@ impl Host {
                     if me.held_read(&c).await.is_err() {
                         return;
                     }
+                    // The turn that ended stays readable here if the computer goes away.
+                    if let Err(error) = me.held_turns(&c).await {
+                        tracing::warn!(%error, place = %c.place, "could not read a held chat's turns");
+                    }
                     // How many files differ there now: windows offer to bring them.
                     if let Ok(v) = me.place_changes(&c).await {
                         let n = v["count"].as_u64().unwrap_or(0) as usize;
@@ -1334,6 +1460,15 @@ impl Host {
                 .and_then(|l| l.running.clone());
             if self.held_read(&c).await.is_err() {
                 continue;
+            }
+            if shown.as_deref() == Some(c.session.as_str()) {
+                // What it did while the stream was gone, when the copy here was shown.
+                let before = held::copy(&self.engine, &c.session).map(|k| Value::Array(k.turns));
+                if let Ok(turns) = self.held_turns(&c).await {
+                    if let Some(before) = before {
+                        self.held_turns_changed(&c.session, &before, &turns);
+                    }
+                }
             }
             let now = self
                 .held_live
@@ -1392,6 +1527,7 @@ async fn relay(host: Weak<Host>, place: String, ready: tokio::sync::watch::Sende
         let links = h.links();
         // Woken when the link changes (set, up again), not only by the clock.
         let mut changed = links.subscribe();
+        let mut woken = links.waking();
         let up = links.state(&place) == Some(State::Ok);
         drop(h);
         let rx = if up {
@@ -1406,15 +1542,33 @@ async fn relay(host: Weak<Host>, place: String, ready: tokio::sync::watch::Sende
             if let Some(h) = host.upgrade() {
                 h.held_resync(&place).await;
             }
-            while let Ok(Some(ev)) = tokio::time::timeout(IDLE, rx.recv()).await {
-                let Some(h) = host.upgrade() else { return };
-                h.held_event(&place, ev);
+            let mut due = tokio::time::Instant::now() + IDLE;
+            loop {
+                tokio::select! {
+                    ev = rx.recv() => {
+                        let Some(ev) = ev else { break };
+                        due = tokio::time::Instant::now() + IDLE;
+                        let Some(h) = host.upgrade() else { return };
+                        h.held_event(&place, ev);
+                    }
+                    _ = tokio::time::sleep_until(due) => break,
+                    // After a wake, a stream that lives says its next ping in time.
+                    Ok(()) = woken.changed() => due = due.min(due - IDLE + PING_DUE),
+                    r = changed.recv() => {
+                        let Some(h) = host.upgrade() else { return };
+                        let closed = matches!(r, Err(tokio::sync::broadcast::error::RecvError::Closed));
+                        if closed || h.links().state(&place) != Some(State::Ok) {
+                            break;
+                        }
+                    }
+                }
             }
             let _ = ready.send(false);
         }
         tokio::select! {
             _ = tokio::time::sleep(backoff) => {}
             _ = changed.recv() => {}
+            Ok(()) = woken.changed() => backoff = Duration::from_millis(500),
         }
         backoff = (backoff * 2).min(Duration::from_secs(30));
     }

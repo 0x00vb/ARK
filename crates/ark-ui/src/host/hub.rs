@@ -116,11 +116,11 @@ impl Host {
     }
 
     /// Whether the runtime this computer joined hears `event` on its stream: no app's own
-    /// events, and Terminal, process and file events only of a chat this computer anchors for
+    /// events, no agent's text as it is written (the runtime reads the saved answer), and Terminal, process and file events only of a chat this computer anchors for
     /// it.
     pub(crate) fn hub_hears(&self, event: &Value) -> bool {
         match event["kind"].as_str() {
-            Some("ext") => false,
+            Some("ext" | "orch_text") => false,
             Some("term" | "proc" | "files_changed") => event["ref"]["location"]["session"]
                 .as_str()
                 .is_some_and(|session| self.is_anchor(session)),

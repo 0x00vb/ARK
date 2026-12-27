@@ -104,6 +104,18 @@ report "$(awk '
     printf "%s:%d: a turn end is written outside Turn::apply: use OutcomeEvent\n", FILENAME, FNR
   }' crates/ark-runtime/src/session.rs)"
 
+# 2c. A chat's running slot is filled only in Host::start_turn_with and freed only in
+# host/turn.rs `end`: the turn's state moves by TurnEvent there.
+# The check is a heuristic on the guard names it matches, not a proof.
+# shellcheck disable=SC2046
+report "$(awk '
+  FNR == 1 { name = "" }
+  /^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?(async[[:space:]]+)?fn[[:space:]]+[a-z_0-9]+/ { name = $0; sub(/.*fn[[:space:]]+/, "", name); sub(/[^a-z_0-9].*/, "", name) }
+  /^[[:space:]]*\/\// { next }
+  (/\*[A-Za-z_.()]*running[A-Za-z_.()]*[[:space:]]*=[^=]/ || /Some\(Running[[:space:]]*\{/ || /running[A-Za-z_.()]*\.(take|replace)\(/) && name != "start_turn_with" {
+    printf "%s:%d: a chat slot is written outside start_turn_with and host/turn.rs: use TurnEvent\n", FILENAME, FNR
+  }' crates/ark-ui/src/host.rs $(find crates/ark-ui/src/host -name '*.rs' -not -name turn.rs))"
+
 # 3. One home for now_ms and clip: ark_os::time and ark_os::text.
 # shellcheck disable=SC2086
 report "$(scan "now_ms or clip defined again: call ark_os::time::now_ms or ark_os::text::clip" \

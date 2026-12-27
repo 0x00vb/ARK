@@ -83,6 +83,7 @@ pub(crate) mod placed;
 mod reach;
 mod send;
 mod team;
+mod turn;
 mod write_order;
 
 const DICTATION_CHUNK: usize = 256 * 1024;
@@ -774,8 +775,8 @@ pub struct UiInfo {
 struct Running {
     ctl: TurnControl,
     input: String,
-    /// Set by the turn once it has said it ended, so a crash after that says nothing more.
-    finished: Arc<AtomicBool>,
+    /// Where the turn is, so a crash after it said it ended says nothing more.
+    state: Arc<turn::TurnCell>,
 }
 
 /// One live conversation: its interaction, and the turn it runs.
@@ -7806,7 +7807,7 @@ impl Host {
             attachments,
             ..TurnControl::new()
         };
-        let finished = Arc::new(AtomicBool::new(false));
+        let state = Arc::new(turn::TurnCell::new());
         {
             let mut running = conv.running.lock().unwrap();
             if running.is_some() {
@@ -7815,7 +7816,7 @@ impl Host {
             *running = Some(Running {
                 ctl: ctl.clone(),
                 input: input.clone(),
-                finished: finished.clone(),
+                state: state.clone(),
             });
         }
         let host = self.clone();
@@ -7824,11 +7825,10 @@ impl Host {
                 conv.clone(),
                 input,
                 ctl.clone(),
-                finished.clone(),
+                state.clone(),
             ));
             if let Err(e) = turn.await {
-                host.turn_crashed(&conv, &ctl, &finished, &e.to_string())
-                    .await;
+                host.turn_crashed(&conv, &ctl, &state, &e.to_string()).await;
             }
             host.start_queued(&conv.session()).await;
         });
@@ -7840,25 +7840,23 @@ impl Host {
         &self,
         conv: &Arc<Conv>,
         ctl: &TurnControl,
-        finished: &Arc<AtomicBool>,
+        state: &Arc<turn::TurnCell>,
         why: &str,
     ) {
         tracing::error!(error = why, "a chat turn crashed");
-        if finished.swap(true, Ordering::SeqCst) {
-            return;
-        }
         let session = conv.session();
-        {
-            // Free the chat, unless a new turn has already taken it.
-            let mut running = conv
-                .running
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if running
-                .as_ref()
-                .is_some_and(|r| Arc::ptr_eq(&r.finished, finished))
-            {
-                *running = None;
+        // Free the chat, unless a new turn has already taken it.
+        let slot = conv
+            .running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match turn::end(state, turn::TurnEvent::Crash, slot) {
+            // It had said it ended: nothing more to say.
+            Ok(turn::TurnState::Ended) => return,
+            Ok(_) => {}
+            Err(refused) => {
+                refused.report(&session);
+                return;
             }
         }
         if let Err(error) = ctl.cancel.wait_for_commit().await {
@@ -7925,7 +7923,7 @@ impl Host {
         conv: Arc<Conv>,
         input: String,
         ctl: TurnControl,
-        finished: Arc<AtomicBool>,
+        state: Arc<turn::TurnCell>,
     ) {
         let session = conv.session();
         self.emit(json!({ "kind": "turn_started", "input": input, "session": session }));
@@ -7975,11 +7973,18 @@ impl Host {
             let ix = conv.ix.lock().await;
             self.refresh_with(&ix).await;
         }
-        *conv.running.lock().unwrap() = None;
+        let released = turn::end(
+            &state,
+            turn::TurnEvent::Release,
+            conv.running.lock().unwrap(),
+        );
         if !current {
             self.release_background(&conv);
         }
         drop(one);
+        if let Err(refused) = released {
+            refused.report(&session);
+        }
         self.close_turn_approvals(&session);
         if !cancelled {
             if self
@@ -8010,7 +8015,16 @@ impl Host {
             "undelivered": end.undelivered,
             "summary": current.then(|| self.summary()),
         });
-        finished.store(true, Ordering::SeqCst);
+        let announced = turn::end(
+            &state,
+            turn::TurnEvent::Announce,
+            conv.running
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        if let Err(refused) = announced {
+            refused.report(&session);
+        }
         self.emit(event);
         self.emit_working();
     }

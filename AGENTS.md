@@ -120,7 +120,7 @@ reason, never a silent skip.
 |---|---|---|---|
 | Data shape before logic | Write the struct, enum and stored form first, then the code that moves them | `TaskRecord`, `WorkItem` | review |
 | One home per helper | Call the shared one; never define `now_ms` or `clip` again | `ark_os::time::now_ms`, `ark_os::text::clip` | `hygiene.sh` |
-| Explicit state machines | `enum State`, `enum Event`, one pure transition; state is written only through it | `TaskRecord::apply` (`record.rs`), `WorkItem::move_to` (`board.rs`), `Turn::apply` (`session.rs`) | `hygiene.sh` |
+| Explicit state machines | `enum State`, `enum Event`, one pure transition; state is written only through it | `TaskRecord::apply` (`record.rs`), `WorkItem::move_to` (`board.rs`), `Turn::apply` (`session.rs`), `TurnEvent` (`ark-ui` `host/turn.rs`) | `hygiene.sh` |
 | State words come from the runtime | `state_view.rs` decides ended, working, needs you; the page keeps no state table | `state.js` `viewOf` | `hygiene.sh` |
 | Typed enums over status strings | Keep the serde names, so stored data and the protocol do not change | `TaskState`, `WorkState` | review |
 | No dead code | Delete it; never comment it out or keep it "for later" | | clippy `-D warnings`, review |

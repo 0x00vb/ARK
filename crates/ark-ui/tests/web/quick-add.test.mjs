@@ -10,6 +10,10 @@ const read = (text) => { const { title, agent, day, at } = quickAdd(text, [nova,
 
 test("a day, a time and an agent are taken from anywhere in the line", () => {
   assert.deepEqual(read("Call the bank tomorrow 15:00 @nova"), ["Call the bank", "nova", "2026-12-24", "15:00"]);
+  assert.deepEqual(read("review the site tomorrow at 9").slice(0, 1), ["review the site"]);
+  assert.equal(read("review the site tomorrow at 9")[3], "09:00");
+  assert.equal(read("call the bank at 3 friday")[3], "15:00");
+  assert.deepEqual(read("look at 9 houses"), ["look at 9 houses", null, null, null]);
   assert.deepEqual(read("@price check rates on friday at 9am"), ["check rates", "price-scout", "2026-12-25", "09:00"]);
   assert.deepEqual(read("wednesday review"), ["review", null, "2026-12-30", null]);
 });

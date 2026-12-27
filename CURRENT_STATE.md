@@ -1,3 +1,13 @@
+# Unreleased on main: short orders keep working, ark-bench doctor (2026-12-27)
+
+| Item | State |
+|---|---|
+| Found | The owner's redagro-ceo chat on the MacBook (2026-12-25): "mergea y manda a prod" ended after one call on "Reviso el estado de git ...", no tool call; the owner typed "y?" |
+| 6a07bb8 | ADR 0160: a short order whose first reply is a note-length sentence with no call is sent back; short questions, short answers and JSON are kept. `narrated_stop` 25 of 25; ark-runtime, ark-orchestrate, ark-sdk 816 of 816; ark-ui lib 131 of 131; qa (haiku) pass |
+| 9e5d81b | `ark-bench doctor --store`: read-only scan of real turns, eight signatures, scrubbed evidence. 10 tests; two reviews (haiku, sonnet), majors fixed. This Mac's store: 8 repeated calls, 5 dead turns, 2 uncalled claims, 28 waits over 2 min |
+| Not run | Page suite, full `ci.sh`, live model runs |
+| Next | Release (owner), the Doctor agent's schedule (owner card), `../board/evidence/self-check-20261227/PLAN.md` steps 4 and 5 |
+
 # Core 0.70.2 patch: the title chip at once, the Board item panel (2026-12-23)
 
 | Item | State |

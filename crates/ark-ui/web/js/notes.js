@@ -95,7 +95,7 @@ function notes(el, ark, store, params) {
     };
     const decided = h("div.note-decided");
     page.append(h("header.note-head", back, title, more), body, tasks, ...(far ? [] : [h("label.note-adding", icon("plus"), adding)]), decided);
-    const draft = store.drafts.get(note.id);
+    const draft = store.draft(note.id);
     let base = draft?.base ?? (note.body || "");
     // An agent may have written on the page meanwhile: both changes are kept when they touch
     // different lines, else the page as it is now comes back with the person's new lines after
@@ -111,26 +111,26 @@ function notes(el, ark, store, params) {
           got = await send(mergeText(base, text, theirs) ?? keepBoth(base, text, theirs), theirs);
         }
         base = got.body || "";
-        store.drafts.delete(note.id);
+        store.setDraft(note.id, null);
         store.put(note.project, "boards", got);
         return base;
       } catch (error) {
-        if (!store.drafts.has(note.id)) ark.toast("Not saved yet. It is tried again.");
-        store.drafts.set(note.id, { text, base });
+        if (!store.draft(note.id)) ark.toast("Not saved yet. It is tried again.");
+        store.setDraft(note.id, { text, base });
         throw error;
       }
     };
     const shownEditor = inlineEditor(body, { text: draft?.text ?? base, readOnly: far, drawn: () => {}, save });
     editor = shownEditor;
     const retry = () => {
-      const kept = store.drafts.get(note.id);
+      const kept = store.draft(note.id);
       if (!kept || shownEditor.dirty()) return;
       void save(kept.text).then((next) => { if (editor === shownEditor) shownEditor.set(next); }, () => {});
     };
     retry();
     body.addEventListener("focusin", () => { body.dataset.empty = "false"; });
     body.addEventListener("focusout", () => { body.dataset.empty = String(!editor?.content().trim()); });
-    parts = { id: note.id, title, body, tasks, decided, retry, take: (next) => { if (!store.drafts.has(note.id) && editor.set(next)) { base = next; body.dataset.empty = String(!next.trim()); } } };
+    parts = { id: note.id, title, body, tasks, decided, retry, take: (next) => { if (!store.draft(note.id) && editor.set(next)) { base = next; body.dataset.empty = String(!next.trim()); } } };
   }
 
   function openTask(task) {

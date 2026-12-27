@@ -312,6 +312,39 @@ async fn an_agents_item_with_a_time_starts_then() {
     let kept = o.work_item(&id).unwrap();
     assert_eq!(kept.due.as_deref(), Some(day.to_string().as_str()));
     assert_eq!(kept.owner.as_deref(), Some("writer"));
+    // The rest of the same change is taken back with it.
+    let title = kept.title.clone();
+    o.schedule_within(
+        "editor",
+        TaskSpec::new("Tidy up"),
+        ark_orchestrate::When::every_minutes(60),
+        Default::default(),
+        100,
+    )
+    .unwrap();
+    for n in o.schedules().len()..50 {
+        o.schedule_within(
+            "editor",
+            TaskSpec::new(format!("Job {n}")),
+            ark_orchestrate::When::every_minutes(60),
+            Default::default(),
+            100,
+        )
+        .unwrap();
+    }
+    let mut full = WorkChange::default().due(at("15:00")).note("new words");
+    full.title = Some("Another name".into());
+    let error = change(full)(id.clone()).await.unwrap_err();
+    assert!(error.to_string().contains("at most 50"), "{error}");
+    let same = o.work_item(&id).unwrap();
+    assert_eq!(
+        (same.title, same.note, same.due),
+        (title, kept.note.clone(), kept.due.clone())
+    );
+    for schedule in o.schedules() {
+        o.unschedule(&schedule.id).unwrap();
+    }
+
     let count = o.board().len();
     let add = Control::AddWork {
         title: "Nobody does this".into(),

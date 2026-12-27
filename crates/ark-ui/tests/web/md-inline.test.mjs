@@ -221,4 +221,5 @@ test("two changes to one line keep both, and the rest of the page once", async (
   assert.equal(keepBoth("A\nB\nC", "A mine\nB\nC", "A theirs\nB\nC"), "A theirs\nB\nC\n\nA mine");
   assert.equal(keepBoth("A\nB", "B", "A theirs\nB"), "A theirs\nB");
   assert.equal(keepBoth("", "Hello", "Hello"), "Hello");
+  assert.equal(keepBoth("x\nB", "a\nB", "data\nB"), "data\nB\n\na", "part of another line is not the same line");
 });

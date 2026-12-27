@@ -5,6 +5,8 @@
 import { dayFrom, readDue } from "./due.js";
 
 const LAST = "ark.plan.last";
+/// Words of notes that could not be saved yet, kept on this computer: note id -> { text, base }.
+const DRAFTS = "ark.plan.drafts";
 /// The board of tasks that belong to no note.
 const LIST = "Tasks";
 const ENDED = ["done", "failed", "cancelled"];
@@ -21,8 +23,6 @@ export class PlanStore {
     this.loaded = false;
     this.listeners = new Set();
     this.removing = new Set();
-    /// Words of a note that could not be saved yet: note id -> { text, base }.
-    this.drafts = new Map();
     this.reading = null;
     this.changes = 0;
   }
@@ -52,6 +52,17 @@ export class PlanStore {
     try {
       localStorage.setItem(LAST, JSON.stringify({ [this.deps.runtime()]: { parts: [...this.parts], agents: this.agents, projects: this.projects } }));
     } catch { localStorage.removeItem(LAST); }
+  }
+
+  draft(note) {
+    return drafts()[note] || null;
+  }
+
+  /// Keeps a note's unsaved words, or forgets them (`null`).
+  setDraft(note, words) {
+    const all = drafts();
+    if (words) all[note] = words; else if (note in all) delete all[note]; else return;
+    try { localStorage.setItem(DRAFTS, JSON.stringify(all)); } catch (error) { console.warn("plan: a draft was not kept", error); }
   }
 
   /// Reads every project again; asks at the same time share one read. When the runtime does not
@@ -249,6 +260,7 @@ export class PlanStore {
       removeEventListener("pagehide", send);
       try {
         await this.op(thing.project, op, op === "remove" ? { item: thing.id } : { board: thing.id });
+        this.setDraft(thing.id, null);
         await this.readOne(thing.project);
         this.removing.delete(thing.id);
       } catch (error) { back(); this.deps.toast(words(error)); }
@@ -257,6 +269,10 @@ export class PlanStore {
     addEventListener("pagehide", send);
     return back;
   }
+}
+
+function drafts() {
+  try { return JSON.parse(localStorage.getItem(DRAFTS)) || {}; } catch { return {}; }
 }
 
 const source = (project, place) => `${project}\n${place || ""}`;

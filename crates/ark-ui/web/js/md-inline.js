@@ -63,7 +63,7 @@ export function mergeText(base, ours, theirs) {
 /// Both texts when they touch the same lines: `theirs`, then only the lines `ours` changed.
 export function keepBoth(base, ours, theirs) {
   const mine = change(split(base), split(ours)).lines.join("\n");
-  return !mine.trim() || theirs.includes(mine) ? theirs : `${theirs}${theirs ? "\n\n" : ""}${mine}`;
+  return !mine.trim() || `\n${split(theirs).join("\n")}\n`.includes(`\n${mine}\n`) ? theirs : `${theirs}${theirs ? "\n\n" : ""}${mine}`;
 }
 
 /// `page` shows `text`. `save(text)` writes it and returns the text now in the file (it may

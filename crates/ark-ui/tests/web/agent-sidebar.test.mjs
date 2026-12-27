@@ -2303,12 +2303,14 @@ test("words of a note that could not be saved are there on coming back, and save
   await page.locator(".note-item", { hasText: "Untitled" }).waitFor();
   await page.locator(".note-item", { hasText: "Launch" }).click();
   await body.getByText("KEEP ME").waitFor();
+  assert.match(await page.evaluate(() => localStorage.getItem("ark.plan.drafts")), /KEEP ME/, "a reload keeps them too");
   control.refuseNotes = false;
   await page.locator('#sidebar-rows [data-view="plan"]').click();
   await page.locator('#sidebar-rows [data-view="notes"]').click();
   await page.waitForTimeout(400);
   assert.match(control.boardCalls.filter((c) => c.op === "board_change").at(-1).input.change.body, /KEEP ME/);
   assert.match(await body.innerText(), /KEEP ME/);
+  assert.equal(await page.evaluate(() => localStorage.getItem("ark.plan.drafts")), "{}");
 }, { scheds: {} }));
 
 test("with no notes one button makes the first; it is named in place", () => fixture(async (page, { control }) => {

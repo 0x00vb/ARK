@@ -4,6 +4,7 @@
 //! task and its events). Both come from the orchestrator's own records and event log. The
 //! project's board (`/board`) is read and changed here too, for both front-ends.
 
+use anyhow::Context as _;
 use ark_orchestrate::board::{Board, PERSON};
 use ark_orchestrate::{
     AgentState, BoardChange, Due, EventKind, Graph, OrchEvent, Origin, TaskNode, TaskRecord,
@@ -1455,13 +1456,21 @@ pub async fn control(
             let before = o.work_item(&item);
             let work = o.change_work(PERSON, &item, change)?;
             if let Err(error) = start_on_time(o, &work) {
-                // It cannot start then: the item goes back to the time and owner it had.
+                // It cannot start then: the whole change is taken back, not half of it.
                 if let Some(before) = before {
-                    let back = WorkChange::default()
-                        .due(before.due.unwrap_or_default())
-                        .owner(before.owner.unwrap_or_default());
+                    let back = WorkChange {
+                        title: Some(before.title),
+                        note: Some(before.note),
+                        state: (before.state != work.state).then_some(before.state),
+                        owner: Some(before.owner.unwrap_or_default()),
+                        blocked: Some(before.blocked.unwrap_or_default()),
+                        due: Some(before.due.unwrap_or_default()),
+                        before: None,
+                        board: (before.board != work.board).then_some(before.board),
+                    };
                     let restored = o.change_work(PERSON, &item, back)?;
-                    start_on_time(o, &restored)?;
+                    start_on_time(o, &restored)
+                        .with_context(|| format!("{error}, and its earlier start was lost"))?;
                 }
                 return Err(error);
             }

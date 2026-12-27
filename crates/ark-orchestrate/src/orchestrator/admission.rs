@@ -579,10 +579,19 @@ impl Inner {
                 let mut data = work::WorkData::load(tx)?;
                 let mut new_board = None;
                 let mut item = if let Some(item) = &spec.item {
-                    data.items
+                    let item = data
+                        .items
                         .get(item)
                         .cloned()
-                        .ok_or_else(|| OrchError::NotAllowed(format!("no board item `{item}`")))?
+                        .ok_or_else(|| OrchError::NotAllowed(format!("no board item `{item}`")))?;
+                    if scheduled.as_ref().is_some_and(|s| {
+                        s.due && s.expected.when.once && !work::starts(s.expected, &item)
+                    }) {
+                        return Err(OrchError::NotAllowed(
+                            "the item was started, finished or given away before its time".into(),
+                        ));
+                    }
+                    item
                 } else {
                     let board = match board::latest_first(
                         data.boards.values().cloned().collect(),

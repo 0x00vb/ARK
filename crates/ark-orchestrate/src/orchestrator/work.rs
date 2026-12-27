@@ -754,7 +754,8 @@ impl Inner {
     }
 }
 
-fn starts(schedule: &ScheduleRecord, item: &WorkItem) -> bool {
+/// Whether the item is still for `schedule` to start: not begun, and nobody else's.
+pub(super) fn starts(schedule: &ScheduleRecord, item: &WorkItem) -> bool {
     item.state == WorkState::Todo
         && item
             .owner

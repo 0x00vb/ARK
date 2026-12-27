@@ -32,7 +32,7 @@ Related: `ark.setChip` attaches context (a chip over the message field) to one c
 
 | Cost | Detail |
 |---|---|
-| Live text | A column in another project than the window's gets no streamed text, only its saved state |
+| Live text | The host streams text for the window's project and for every project a window follows. A column on another computer than the window's reads its saved state: at each event, or 15 s after the last one |
 | Focus | Focusing a column of another project moves the window there |
 
 ## Rejected

@@ -108,7 +108,7 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      `ark:chat` says it changed.
 //   ark.setChip(chat, id, chip)
 //                      context attached to the chat `chat` (an id of `currentChat()`): one chip
-//                      over its message field per id, `{ label, text, sent?(), removed?() }`, or
+//                      over its message field per id, `{ label, text, taken?(), sent?(), kept?(), removed?() }`, or
 //                      null to take it away. `text` leaves with that chat's next message, after
 //                      what the person typed, and never with another chat's. `sent()`: the
 //                      message was accepted; `removed()`: the person removed the chip.

@@ -1,4 +1,4 @@
-//! Local time.
+//! Local time and the current time in milliseconds (`now_ms`).
 
 /// Unix time in milliseconds, `0` when the clock is before 1970.
 pub fn now_ms() -> u64 {

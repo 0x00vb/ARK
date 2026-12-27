@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const code=await readFile(new URL('../../web/js/calendar-data.js',import.meta.url),'utf8');
-const {readCalendar,calendarOnDay,calendarRange}=await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
+const {joinCalendars,readCalendar,calendarOnDay,calendarRange}=await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
 const event={id:'draft',title:'Draft',start:'2026-11-01T01:30:00-04:00',end:'2026-11-01T01:45:00-04:00',all_day:false,state:'draft',delivery:'manual_reminder'};
 const source=events=>JSON.stringify({type:'ark.calendar',version:1,title:'Work calendar',timezone:'America/New_York',generated_at:'2026-10-29T12:00:00Z',events});
 test('calendar preserves distinct DST fold instants, gap instants and exclusive all-day dates',()=>{

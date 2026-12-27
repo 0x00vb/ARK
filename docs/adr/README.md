@@ -212,3 +212,4 @@ Local integration decisions:
 - [0165-one-plan-over-tasks-schedules-and-calendars](0165-one-plan-over-tasks-schedules-and-calendars.md)
 - [0166-an-agent-learns-from-what-the-person-does](0166-an-agent-learns-from-what-the-person-does.md)
 - [0167-state-changes-go-through-one-transition](0167-state-changes-go-through-one-transition.md)
+- [0168-errors-are-typed-text-is-read-only-at-the-boundary](0168-errors-are-typed-text-is-read-only-at-the-boundary.md)

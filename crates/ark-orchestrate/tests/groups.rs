@@ -933,35 +933,32 @@ impl Approver for Refuse {
 #[tokio::test]
 async fn work_a_member_starts_through_the_group_asks_even_on_an_agent_that_may_act_alone() {
     let ops = through_the_group(false).await;
-    let (asks, free) = (
-        "Some changes ask for approval first",
+    let (auto, free) = (
+        "The request is your permission",
         "You make changes without asking.",
     );
     assert!(
-        !ops[0].contains(asks) && !ops[0].contains(free),
+        !ops[0].contains(auto) && !ops[0].contains(free),
         "work through the group has no one to ask here, so its prompt names no authority"
     );
     let last = ops.last().unwrap();
-    assert!(
-        last.contains(free) && !last.contains(asks),
-        "the person's own request does not"
-    );
+    assert!(last.contains(free), "the person's own request does not");
 }
 
 #[tokio::test]
 async fn work_through_the_group_with_a_gate_is_told_it_asks_and_does_ask() {
     let ops = through_the_group(true).await;
-    let (asks, free) = (
-        "Some changes ask for approval first",
+    let (auto, free) = (
+        "The request is your permission",
         "You make changes without asking.",
     );
     assert!(
-        ops[0].contains(asks) && !ops[0].contains(free),
-        "work through the group asks, so its prompt says so"
+        !ops[0].contains(auto) && !ops[0].contains(free),
+        "work through the group asks, so its prompt never says it may act"
     );
     let last = ops.last().unwrap();
     assert!(
-        last.contains(asks) && !last.contains(free),
+        !last.contains(free),
         "with a gate even an agent that acts alone says some changes ask"
     );
 }

@@ -1704,8 +1704,8 @@ fn reports(t: &TaskRecord) -> Option<(bool, String)> {
     }
 }
 
-/// What an agent is told about its changes, from the authority its task runs with.
-const CHANGES_ASK: &str = "Some changes ask for approval first: call the action, it runs or the person decides. You are not read-only.";
+/// What an agent with nobody to ask is told about its changes. The others read it from the mode
+/// their turn runs in (`Harness`).
 const CHANGES_FREE: &str = "You make changes without asking.";
 
 enum Attempt {
@@ -4497,13 +4497,8 @@ impl Inner {
         // Work a group member sent asks before it changes anything, whatever the owner may do
         // on its own: the person agreed to a group, not to one member acting through another.
         let allow_mutate = spec.allow_mutate && !self.sent_through_group(&task.origin, owner);
-        let changes = if task.run.is_some() || self.approvals.is_some() {
-            Some(CHANGES_ASK)
-        } else if allow_mutate {
-            Some(CHANGES_FREE)
-        } else {
-            None
-        };
+        let changes = (allow_mutate && task.run.is_none() && self.approvals.is_none())
+            .then_some(CHANGES_FREE);
         let mut profile = self.agent_profile(spec, &delegates, changes);
         if !turn_on.is_empty() {
             // The app's sources first (accounts, installs), then the agent's own.

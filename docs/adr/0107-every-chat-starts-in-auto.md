@@ -43,3 +43,15 @@ To stop asking for one of these, drop `ask_each_time` from its descriptor. That 
 - A person who wants questions says so ("ask me before changes"). The mode is stored with revision 1 and every state-changing action asks again.
 - Older chats opened after this change are Auto if nobody chose, so they stop asking too. An older version recorded a person's choice of Manual on a chat that already was Manual with no revision bump, so that choice cannot be told from no choice and is not kept. Say it again in words and it is kept from then on.
 - `chat_execution_mode` stays as a call for other clients. The page does not use it.
+
+## Amendment 2026-12-27: in Auto the request is the permission
+
+Found: an agent told to read the person's data asked for permission in words, though nothing in the host asked. Every agent was told "Some changes ask for approval first", in Auto too, and nothing said that what the person asked for is already allowed.
+
+| Part | Now |
+|---|---|
+| Words | In Auto the system prompt says the request is the permission for what it asks and what that clearly takes (reading the person's own data, queries, commands, changes). The agent stops only before something the request does not cover that deletes, sends, publishes or spends, or when it cannot tell what the person means. The orchestrator's line about changes that ask is gone (amends [0123](0123-a-named-agents-chat-turn-follows-the-chats-mode.md)) |
+| Handed on | Work an agent delegates or starts runs in Auto when the task it came from does, through any number of hand-offs, the Computer included (amends 0123 and [0128](0128-the-computer-asks-once-and-not-in-auto.md)). The mode is read when the work starts |
+| Not changed | Scheduled runs, automations, group turns and work that only a shared group allows ask. Work handed on from another computer asks. The list under "What still asks in Auto" stays |
+
+Cost: a page or file that misleads an agent in an Auto chat can now also reach the agents it may hand work to. The limits are the sandbox, each agent's tools and folder, and what always asks.

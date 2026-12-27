@@ -356,6 +356,9 @@ impl FirstTurn {
     }
 }
 
+/// What the model is told in Auto, after the rule for every mode (ADR 0107).
+const AUTO: &str = " The request is your permission for what it asks and for what that clearly takes: reading the person's own data, queries, commands, changes. Do all of it now, without asking or offering first. Stop to ask only before something the request does not cover that deletes, sends, publishes or spends, or when you cannot tell what the person means.";
+
 impl Harness {
     pub fn new(router: ModelRouter) -> Self {
         Harness {
@@ -3059,8 +3062,9 @@ impl Harness {
     /// and projects of one profile, and a provider's prefix cache can serve it.
     async fn system_prompt(&self, engine: &Engine, profile: &AgentProfile) -> SystemPrompt {
         let rules = format!(
-            "{}\n\nReason from what tools return. Call the actions the task needs, including ones that change things: when one needs the person's approval, the host asks them before it runs. Never ask for permission in text, and never say you are read-only; call the action instead.",
-            profile.prompts.instructions
+            "{}\n\nReason from what tools return. Call the actions the task needs, including ones that change things: when one needs the person's approval, the host asks them before it runs. Never ask for permission in text, and never say you are read-only; call the action instead.{}",
+            profile.prompts.instructions,
+            if self.execution_mode == ExecutionMode::Auto { AUTO } else { "" }
         );
         let index = crate::capmap::capability_index(
             &engine.registry,

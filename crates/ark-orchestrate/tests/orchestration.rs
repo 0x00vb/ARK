@@ -2883,8 +2883,7 @@ async fn delegated_note_ends_done(last: &str) {
 }
 
 #[tokio::test]
-async fn an_agents_prompt_says_whether_its_changes_ask_the_person_first() {
-    let asked = "Some changes ask for approval first: call the action, it runs or the person decides. You are not read-only.";
+async fn only_an_agent_with_nobody_to_ask_is_told_it_changes_things_alone() {
     let free = "You make changes without asking.";
     for gate in [false, true] {
         let f = fixture();
@@ -2914,18 +2913,7 @@ async fn an_agents_prompt_says_whether_its_changes_ask_the_person_first() {
                 .unwrap()
         };
         let (asks, acts) = (system("asks"), system("acts"));
-        if gate {
-            assert!(acts.contains(asked) && !acts.contains(free), "{acts}");
-        } else {
-            assert!(acts.contains(free) && !acts.contains(asked), "{acts}");
-        }
-        if gate {
-            assert!(asks.contains(asked) && !asks.contains(free), "{asks}");
-        } else {
-            assert!(
-                !asks.contains(asked) && !asks.contains(free),
-                "no one to ask, so no authority line: {asks}"
-            );
-        }
+        assert_eq!(acts.contains(free), !gate, "{acts}");
+        assert!(!asks.contains(free), "{asks}");
     }
 }

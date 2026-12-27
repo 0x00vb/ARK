@@ -578,7 +578,9 @@ impl Inner {
     /// The mode `task`'s harness runs in (ADR 0123). `session` is the conversation it runs in.
     /// The person's own turn follows its chat. The work a turn handed off with `work.later`
     /// follows the asking chat as it is when the work starts, but only when that turn is the
-    /// person's own, is this agent's, and is in that chat. Everything else asks (Manual).
+    /// person's own, is this agent's, and is in that chat. Work an agent hands to another runs
+    /// in Auto when the work it came from does, except between agents that only share a group.
+    /// Everything else asks (Manual).
     pub(super) fn task_mode(
         &self,
         task: &TaskRecord,
@@ -606,7 +608,10 @@ impl Inner {
                 Manual
             };
         }
-        if !task.later || task.origin != Origin::External {
+        if let Origin::Agent { task: from, .. } = &task.origin {
+            return self.handed_mode(task, from);
+        }
+        if !task.later {
             return Manual;
         }
         let Some(turn) = task.work.as_deref() else {
@@ -632,6 +637,39 @@ impl Inner {
         match Session::open(&self.engine, chat) {
             Ok(Some(asking)) => asking.execution_mode(),
             Ok(None) => Manual,
+            Err(error) => {
+                tracing::warn!(%chat, %error, "could not read the chat's mode; its work asks");
+                Manual
+            }
+        }
+    }
+
+    /// The mode of work handed on from the task `from`: Auto when that task runs in Auto.
+    fn handed_mode(&self, task: &TaskRecord, from: &str) -> ark_core::ExecutionMode {
+        use ark_core::ExecutionMode::{Auto, Manual};
+        if task.run.is_some() || self.sent_through_group(&task.origin, &task.owner) {
+            return Manual;
+        }
+        let found = {
+            let st = self.state.lock().unwrap();
+            st.tasks.get(from).and_then(|t| {
+                let agent = st.agents.get(&t.record.owner)?;
+                Some((t.record.clone(), agent.record.clone()))
+            })
+        };
+        let Some((parent, agent)) = found else {
+            return Manual;
+        };
+        // Work handed on again has no chat of the person's: only where it came from counts.
+        if let Origin::Agent { task: before, .. } = &parent.origin {
+            return self.handed_mode(&parent, before);
+        }
+        let Some(chat) = turn_chat(&parent, &agent) else {
+            return Manual;
+        };
+        match Session::open(&self.engine, &chat) {
+            Ok(Some(session)) if self.task_mode(&parent, &agent, &session) == Auto => Auto,
+            Ok(_) => Manual,
             Err(error) => {
                 tracing::warn!(%chat, %error, "could not read the chat's mode; its work asks");
                 Manual

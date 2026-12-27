@@ -365,7 +365,7 @@ async fn auto_still_asks_what_asks_every_time_and_what_only_the_person_may_run()
 }
 
 #[tokio::test]
-async fn the_authority_line_is_the_same_in_every_mode() {
+async fn in_auto_the_request_is_the_permission_and_no_mode_says_changes_ask_first() {
     let w = world(false);
     w.agent("ceo", |s| s).await;
     for mode in [
@@ -380,10 +380,14 @@ async fn the_authority_line_is_the_same_in_every_mode() {
     assert_eq!(seen.len(), 3);
     for (n, text) in seen.iter().enumerate() {
         assert!(
-            text.contains("Some changes ask for approval first"),
+            !text.contains("Some changes ask for approval first"),
             "mode {n}"
         );
-        assert!(!text.contains("Your changes ask"), "mode {n}");
+        assert_eq!(
+            text.contains("The request is your permission"),
+            n == 0,
+            "mode {n}"
+        );
         assert!(
             !text.contains("You make changes without asking"),
             "mode {n}"
@@ -392,7 +396,7 @@ async fn the_authority_line_is_the_same_in_every_mode() {
 }
 
 #[tokio::test]
-async fn only_the_persons_own_turn_follows_the_chat_the_rest_asks() {
+async fn the_persons_turn_and_what_it_hands_on_follow_the_chat_a_group_turn_asks() {
     let w = world(false);
     w.agent("ceo", |s| s.delegates_to(["helper"])).await;
     w.agent("helper", |s| s).await;
@@ -410,9 +414,14 @@ async fn only_the_persons_own_turn_follows_the_chat_the_rest_asks() {
         .unwrap();
     assert_eq!(w.ran(), strs(&REPLAY));
     // Work another agent hands on, by delegation and by `agents.start`.
-    for marker in ["zzdelegate", "zzkick"] {
+    for (marker, mode) in [
+        ("zzdelegate", ExecutionMode::Auto),
+        ("zzkick", ExecutionMode::Auto),
+        ("zzdelegate", ExecutionMode::Manual),
+        ("zzkick", ExecutionMode::Manual),
+    ] {
         w.reset();
-        let chat = w.chat("ceo", ExecutionMode::Auto);
+        let chat = w.chat("ceo", mode);
         w.o.run("ceo", said(marker).thread(&chat)).await.unwrap();
         // Every task the helper got has ended, not only the first.
         until("helper ran", || {
@@ -421,8 +430,12 @@ async fn only_the_persons_own_turn_follows_the_chat_the_rest_asks() {
             !helper.is_empty() && helper.iter().all(|t| t.state.is_final())
         })
         .await;
-        assert_eq!(w.ran(), Vec::<String>::new(), "{marker}");
-        assert_eq!(w.asked(), strs(&REPLAY), "{marker}");
+        let (ran, asked) = match mode {
+            ExecutionMode::Auto => (strs(&REPLAY), vec![]),
+            _ => (vec![], strs(&REPLAY)),
+        };
+        assert_eq!(w.ran(), ran, "{marker} {mode:?}");
+        assert_eq!(w.asked(), asked, "{marker} {mode:?}");
         w.o.tasks()
             .iter()
             .filter(|t| t.owner == "helper")
@@ -633,11 +646,11 @@ async fn an_unanswered_question_keeps_the_run_waiting_until_it_is_stopped() {
     assert_eq!(w.o.task(&id).unwrap().state, TaskState::Cancelled);
 }
 
-/// ADR 0128: what asks once a turn runs in the person's own Auto turn, and asks in a scheduled
-/// run (even of an agent that acts alone, and with no grant of its own) and in work an agent
-/// starts. A no is never remembered, so each refused call asks.
+/// ADR 0128: what asks once a turn runs in the person's own Auto turn and in work it starts
+/// (ADR 0107), and asks in a scheduled run (even of an agent that acts alone, and with no grant
+/// of its own). A no is never remembered, so each refused call asks.
 #[tokio::test]
-async fn the_screen_runs_in_the_persons_auto_turn_and_asks_in_work_nobody_watches() {
+async fn the_screen_runs_in_auto_work_and_asks_in_a_scheduled_run() {
     let w = world(false);
     w.agent("ceo", |s| s.allow_mutate(true).delegates_to(["helper"]))
         .await;
@@ -666,19 +679,31 @@ async fn the_screen_runs_in_the_persons_auto_turn_and_asks_in_work_nobody_watche
         "scheduled"
     );
 
-    w.reset();
-    let chat = w.chat("ceo", ExecutionMode::Auto);
-    w.o.run("ceo", said("zzkickscreen").thread(&chat))
-        .await
-        .unwrap();
-    until("helper ran", || {
-        w.o.tasks()
-            .iter()
-            .any(|t| t.owner == "helper" && t.state.is_final())
-    })
-    .await;
-    assert_eq!(w.ran(), Vec::<String>::new(), "started");
-    assert_eq!(w.asked(), strs(&["screen.look", "screen.click"]), "started");
+    for (mode, ran, asked) in [
+        (
+            ExecutionMode::Auto,
+            vec!["screen.look", "screen.click"],
+            vec![],
+        ),
+        (
+            ExecutionMode::Manual,
+            vec![],
+            vec!["screen.look", "screen.click"],
+        ),
+    ] {
+        w.reset();
+        let before = w.o.tasks().len();
+        let chat = w.chat("ceo", mode);
+        w.o.run("ceo", said("zzkickscreen").thread(&chat))
+            .await
+            .unwrap();
+        until("helper ran", || {
+            w.o.tasks().len() >= before + 2 && w.o.tasks().iter().all(|t| t.state.is_final())
+        })
+        .await;
+        assert_eq!(w.ran(), strs(&ran), "started from {mode:?}");
+        assert_eq!(w.asked(), strs(&asked), "started from {mode:?}");
+    }
 }
 
 /// ADR 0157: the person's grant for one agent lets its scheduled run use the Computer unasked
@@ -715,7 +740,7 @@ async fn a_scheduled_run_with_a_grant_runs_the_screen_and_work_outside_it_still_
     );
 
     w.reset();
-    let other = w.chat("ceo", ExecutionMode::Auto);
+    let other = w.chat("ceo", ExecutionMode::Manual);
     w.o.run("ceo", said("zzkickscreen").thread(&other))
         .await
         .unwrap();

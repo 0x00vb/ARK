@@ -2565,7 +2565,11 @@ async function bootOnce(again) {
   composer.commands = state.commands;
   if (state.ui.accent) window.arkTheme.accent(state.ui.accent);
   else window.arkTheme.fitAccent();
-  applySummary(detachedRead?.summary || hello.summary);
+  const was = state.summary?.location, summary = detachedRead?.summary || hello.summary;
+  applySummary(summary);
+  // The host may have moved to another chat since: its own message is older than this read, so
+  // it is dropped, and this is where the app hears of it.
+  if (again && was && locationKey(was) !== locationKey(summary.location)) dispatchExt("ark:summary", { kind: "summary", summary });
   places.load();
   composer.placeholder = `Ask ${hello.summary.name} anything`;
   if (!again) {

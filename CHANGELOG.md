@@ -29,6 +29,7 @@
 
 ### Changed
 
+- In Auto an agent is told that the person's request is its permission, reading their data included, and work it hands to another agent runs in Auto too. Scheduled runs, automations and group work still ask (ADR 0107 amendment).
 - The Schedules view is Plan (`openView("plan")`). The Notifications button is gone in apps with
   agents: Now lists the same.
 - A computer or folder that does not answer is asked again quietly; what it last said stays.

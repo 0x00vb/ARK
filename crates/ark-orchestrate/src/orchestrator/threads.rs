@@ -1371,7 +1371,7 @@ mod tests {
     fn an_opened_chats_result_is_mailed_to_the_asking_chat_when_it_ends() {
         let turn = record("t-turn", &said());
         let mut done = opened_of("t-turn");
-        done.state = TaskState::Done;
+        done.apply(TaskEvent::End(Outcome::Done)).unwrap();
         done.result = Some("built sk-ant-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into());
         let st = state(vec![turn.clone(), done.clone()]);
         let (agent, mail) = result_mail(&st, &done).expect("a mail");
@@ -1386,18 +1386,18 @@ mod tests {
         );
 
         let mut failed = done.clone();
-        failed.state = TaskState::Failed;
+        failed.apply(TaskEvent::End(Outcome::Failed)).unwrap();
         failed.error = Some("no answer".into());
         let (_, mail) = result_mail(&st, &failed).unwrap();
         assert_eq!(mail.text, "could not finish: build what PLAN.md says");
         assert_eq!(mail.context, "no answer");
         let mut stopped = done.clone();
-        stopped.state = TaskState::Cancelled;
+        stopped.apply(TaskEvent::End(Outcome::Cancelled)).unwrap();
         let (_, mail) = result_mail(&st, &stopped).unwrap();
         assert!(mail.text.starts_with("was stopped before it finished"));
 
-        let mut running = done.clone();
-        running.state = TaskState::Running;
+        let mut running = opened_of("t-turn");
+        running.apply(TaskEvent::Start).unwrap();
         assert!(result_mail(&st, &running).is_none(), "not final");
         let mut unkeyed = done.clone();
         unkeyed.handoff_key = None;
@@ -1416,7 +1416,7 @@ mod tests {
         group.person = false;
         group.group_turn = true;
         let mut done = opened_of("t-turn");
-        done.state = TaskState::Done;
+        done.apply(TaskEvent::End(Outcome::Done)).unwrap();
         let st = state(vec![record("t-turn", &group), done.clone()]);
         assert!(result_mail(&st, &done).is_none());
         assert!(

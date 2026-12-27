@@ -41,8 +41,9 @@ use crate::event::{EventKind, OrchEvent};
 use crate::group;
 use crate::models::{AgentModels, ModelResolver, Models, ModelsBuilder};
 use crate::record::{
-    now_ms, AgentKind, AgentRecord, AgentState, ArtifactRef, Mail, Origin, Question, Step,
-    TaskRecord, TaskState, ToolCallRecord, Usage, DAILY_LIMIT, TOOL_CALLS_KEPT,
+    now_ms, transition, AgentKind, AgentRecord, AgentState, ArtifactRef, Mail, Origin, Outcome,
+    Question, Refused, Step, TaskEvent, TaskRecord, TaskState, ToolCallRecord, Usage, DAILY_LIMIT,
+    TOOL_CALLS_KEPT,
 };
 use crate::schedule::{IfMissed, ScheduleChange, ScheduleRecord, When, SCHEDULE};
 use crate::spec::{AgentSpec, TaskSpec};
@@ -1753,6 +1754,12 @@ fn reports(t: &TaskRecord) -> Option<(bool, String)> {
 /// their turn runs in (`Harness`).
 const CHANGES_FREE: &str = "You make changes without asking.";
 
+/// Why [`Inner::try_move`] changed nothing.
+enum NotMoved {
+    Unknown,
+    Refused(Refused),
+}
+
 enum Attempt {
     Done(String),
     SavedResultFailed {
@@ -1768,7 +1775,8 @@ enum Attempt {
 
 struct Final {
     _agent_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
-    state: TaskState,
+    /// None: not an end, the process is stopping.
+    end: Option<Outcome>,
     result: Option<String>,
     error: Option<String>,
 }
@@ -1781,7 +1789,7 @@ impl Final {
     fn saved_result_failed(answer: String, error: String) -> Self {
         Self {
             _agent_guard: None,
-            state: TaskState::Failed,
+            end: Some(Outcome::Failed),
             result: Some(answer),
             error: Some(error),
         }
@@ -1789,7 +1797,7 @@ impl Final {
     fn done(r: String) -> Self {
         Final {
             _agent_guard: None,
-            state: TaskState::Done,
+            end: Some(Outcome::Done),
             result: Some(r),
             error: None,
         }
@@ -1797,7 +1805,7 @@ impl Final {
     fn failed(e: impl Into<String>) -> Self {
         Final {
             _agent_guard: None,
-            state: TaskState::Failed,
+            end: Some(Outcome::Failed),
             result: None,
             error: Some(e.into()),
         }
@@ -1805,7 +1813,7 @@ impl Final {
     fn cancelled(why: impl Into<String>) -> Self {
         Final {
             _agent_guard: None,
-            state: TaskState::Cancelled,
+            end: Some(Outcome::Cancelled),
             result: None,
             error: Some(why.into()),
         }
@@ -1814,7 +1822,7 @@ impl Final {
     fn left() -> Self {
         Final {
             _agent_guard: None,
-            state: TaskState::Queued,
+            end: None,
             result: None,
             error: None,
         }
@@ -2600,6 +2608,54 @@ impl Inner {
         Some(rec)
     }
 
+    /// Change a task's state by the event `pick` chooses from the task as it is, then its other
+    /// fields by `f`, under one lock and one save. A refused event leaves the task as it was:
+    /// `f` does not run and nothing is saved. The refusal is the caller's to handle.
+    fn try_move(
+        &self,
+        id: &str,
+        pick: impl FnOnce(&TaskRecord) -> TaskEvent,
+        f: impl FnOnce(&mut TaskRecord),
+    ) -> Result<TaskRecord, NotMoved> {
+        let rec = {
+            let mut st = self.state.lock().unwrap();
+            let t = st.tasks.get_mut(id).ok_or(NotMoved::Unknown)?;
+            let event = pick(&t.record);
+            t.record.apply(event).map_err(NotMoved::Refused)?;
+            f(&mut t.record);
+            t.record.clone()
+        };
+        self.save_task(&rec);
+        Ok(rec)
+    }
+
+    /// [`try_move`](Self::try_move) for a caller that has no one to tell about a refusal: it is
+    /// logged, and the task stays as it was.
+    fn move_task(
+        &self,
+        id: &str,
+        event: TaskEvent,
+        f: impl FnOnce(&mut TaskRecord),
+    ) -> Option<TaskRecord> {
+        self.move_task_with(id, |_| event, f)
+    }
+
+    fn move_task_with(
+        &self,
+        id: &str,
+        pick: impl FnOnce(&TaskRecord) -> TaskEvent,
+        f: impl FnOnce(&mut TaskRecord),
+    ) -> Option<TaskRecord> {
+        match self.try_move(id, pick, f) {
+            Ok(rec) => Some(rec),
+            Err(NotMoved::Unknown) => None,
+            Err(NotMoved::Refused(refused)) => {
+                refused.report(id);
+                None
+            }
+        }
+    }
+
     fn update_agent(&self, name: &str, f: impl FnOnce(&mut AgentRecord)) -> Option<AgentRecord> {
         let rec = {
             let mut st = self.state.lock().unwrap();
@@ -2730,7 +2786,7 @@ impl Inner {
                         }
                         close_open_calls(&mut r);
                         carry_decisions(&mut r);
-                        let asking = r.question.as_ref().is_some_and(Question::open);
+                        let asking = r.asking();
                         let scope = st.agents.get(&r.owner).map(|a| a.record.scope.clone());
                         let unsure = match (scope, r.started_ms) {
                             (Some(scope), Some(started)) if !asking && !pending_result => {
@@ -2739,7 +2795,9 @@ impl Inner {
                             _ => None,
                         };
                         if let Some(action) = unsure {
-                            r.state = TaskState::Failed;
+                            if let Err(refused) = r.apply(TaskEvent::End(Outcome::Failed)) {
+                                refused.report(&r.id);
+                            }
                             r.error = Some(format!(
                                 "{INTERRUPTED} during {action}, which may or may not have \
                                  happened. Check, then run the task again"
@@ -2751,11 +2809,12 @@ impl Inner {
                         } else {
                             // It had started a run: the next one continues it.
                             recovering = r.attempts > 0 && r.state != TaskState::Pending;
+                            if let Err(refused) = r.apply(TaskEvent::Restart { asking }) {
+                                refused.report(&r.id);
+                            }
                             if asking {
-                                r.state = TaskState::Waiting;
                                 r.waiting_on = Some(WAITING_PERSON.into());
                             } else if r.state != TaskState::Suspended {
-                                r.state = TaskState::Queued;
                                 r.waiting_on = Some(RESTARTED.into());
                             }
                             recover.push(r.id.clone());
@@ -3456,7 +3515,7 @@ impl Inner {
                 },
                 Err(error) => Final::failed(format!("could not read the retained result: {error}")),
             };
-            if f.state.is_final() {
+            if f.end.is_some() {
                 me.end_work(&id).await;
             }
             let task = me
@@ -3553,22 +3612,24 @@ impl Inner {
             .unwrap_or_default()
     }
 
-    fn queued(&self, id: &str, state: TaskState, reason: String) {
+    fn queued(&self, id: &str, event: TaskEvent, reason: String) {
         let changed = {
             let st = self.state.lock().unwrap();
             st.tasks.get(id).is_some_and(|t| {
-                t.record.waiting_on.as_deref() != Some(&reason) || t.record.state != state
+                t.record.waiting_on.as_deref() != Some(&reason)
+                    || transition(t.record.state, event) != Ok(t.record.state)
             })
         };
-        if changed {
-            self.update_task(id, |t| {
-                t.state = state;
-                t.waiting_on = Some(reason.clone());
-            });
-            self.emit(EventKind::TaskQueued {
+        if !changed {
+            return;
+        }
+        match self.try_move(id, |_| event, |t| t.waiting_on = Some(reason.clone())) {
+            Ok(_) => self.emit(EventKind::TaskQueued {
                 task: id.to_string(),
                 reason,
-            });
+            }),
+            Err(NotMoved::Unknown) => {}
+            Err(NotMoved::Refused(refused)) => refused.report(id),
         }
     }
 
@@ -3580,11 +3641,7 @@ impl Inner {
             (t.owner.clone(), t.after.clone())
         };
         if !after.is_empty() {
-            self.queued(
-                id,
-                TaskState::Pending,
-                format!("tasks {}", after.join(", ")),
-            );
+            self.queued(id, TaskEvent::Block, format!("tasks {}", after.join(", ")));
             for d in &after {
                 let cancel = self.cancel_token(id);
                 let rec = tokio::select! {
@@ -3619,7 +3676,7 @@ impl Inner {
                 AgentState::Suspended => {
                     self.queued(
                         id,
-                        TaskState::Suspended,
+                        TaskEvent::Suspend,
                         format!("agent {owner} is suspended"),
                     );
                     // Wake on resume, or on a cancel. A task the suspend stopped mid-run holds
@@ -3650,7 +3707,7 @@ impl Inner {
             let guard = match lock.clone().try_lock_owned() {
                 Ok(g) => g,
                 Err(_) => {
-                    self.queued(id, TaskState::Queued, format!("agent {owner} is busy"));
+                    self.queued(id, TaskEvent::Queue, format!("agent {owner} is busy"));
                     tokio::select! {
                         g = lock.clone().lock_owned() => g,
                         _ = cancel.cancelled() => return self.stopped_before_start(id),
@@ -3702,10 +3759,7 @@ impl Inner {
                 }
                 Attempt::Stopped(Stop::Suspend) => {
                     // A question it was asking is asked again when it runs again.
-                    self.update_task(id, |t| {
-                        t.state = TaskState::Suspended;
-                        t.question = None;
-                    });
+                    self.move_task(id, TaskEvent::Suspend, |t| t.question = None);
                     continue;
                 }
                 Attempt::Stopped(Stop::Cancel) => {
@@ -3767,7 +3821,7 @@ impl Inner {
         let wait = at.saturating_sub(now_ms());
         if wait > 0 {
             let label = crate::schedule::local_label(at);
-            self.queued(id, TaskState::Queued, format!("trying again at {label}"));
+            self.queued(id, TaskEvent::Queue, format!("trying again at {label}"));
             let cancel = self.cancel_token(id);
             let deadline = tokio::time::sleep(Duration::from_millis(wait));
             tokio::pin!(deadline);
@@ -4028,7 +4082,7 @@ impl Inner {
                 let max = self.models.capacity_of(account).max_concurrent.max(1);
                 self.queued(
                     id,
-                    TaskState::Queued,
+                    TaskEvent::Queue,
                     format!("capacity: {account} has {max} of {max} slots in use"),
                 );
                 tokio::select! {
@@ -4042,7 +4096,7 @@ impl Inner {
             Err(_) => {
                 self.queued(
                     id,
-                    TaskState::Queued,
+                    TaskEvent::Queue,
                     format!("capacity: {} tasks running, the limit", self.max_parallel),
                 );
                 tokio::select! {
@@ -4790,8 +4844,7 @@ impl Inner {
             task.execution_model = Some(self.models.selection_spec(models));
         }
         let attempt_no = {
-            let rec = self.update_task(id, |t| {
-                t.state = TaskState::Running;
+            let rec = self.move_task(id, TaskEvent::Start, |t| {
                 t.waiting_on = None;
                 t.attempts += 1;
                 t.started_ms.get_or_insert(now_ms());
@@ -4889,7 +4942,7 @@ impl Inner {
             tracing::error!(task = %id, %error, "could not finish pending task changes");
             self.queued(
                 id,
-                TaskState::Waiting,
+                TaskEvent::Stall,
                 "Could not finish this task. Retrying.".into(),
             );
             tokio::time::sleep(cleanup_delay).await;
@@ -5304,12 +5357,12 @@ impl Inner {
     }
 
     async fn finish(&self, id: &str, mut f: Final) {
-        if !f.state.is_final() {
+        let Some(mut end) = f.end else {
             return self.leave(id);
-        }
+        };
         // Before the turn reads as ended, so the person's next message finds it kept.
         self.keep_person_said(id);
-        let absent = self.missing_outputs(id, f.state == TaskState::Done).await;
+        let absent = self.missing_outputs(id, end == Outcome::Done).await;
         let missing = &absent.patterns;
         let mut drained = false;
         let mut cleanup_delay = Duration::from_millis(250);
@@ -5324,17 +5377,21 @@ impl Inner {
                 } else {
                     if matches!(task.stop, Some(Stop::Cancel)) {
                         f = Final::cancelled("cancelled");
+                        end = Outcome::Cancelled;
                     } else if let Some(Stop::Limit(reason)) = &task.stop {
                         f = Final::failed(limit_error(reason));
+                        end = Outcome::Failed;
                     }
-                    if f.state != TaskState::Cancelled && !missing.is_empty() {
+                    if end != Outcome::Cancelled && !missing.is_empty() {
                         task.record.missing = missing.clone();
-                        if f.state == TaskState::Done {
-                            f.state = TaskState::Failed;
+                        if end == Outcome::Done {
+                            end = Outcome::Failed;
                             f.error = Some(absent.error());
                         }
                     }
-                    task.record.state = f.state;
+                    if let Err(refused) = task.record.apply(TaskEvent::End(end)) {
+                        refused.report(id);
+                    }
                     task.record.result = f.result.clone();
                     task.record.error = f.error.clone();
                     task.record.waiting_on = None;
@@ -5364,7 +5421,7 @@ impl Inner {
                         tracing::error!(task = %id, %error, "could not finish pending task changes");
                         self.queued(
                             id,
-                            TaskState::Waiting,
+                            TaskEvent::Stall,
                             "Could not finish this task. Retrying.".into(),
                         );
                         tokio::time::sleep(cleanup_delay).await;
@@ -5378,10 +5435,10 @@ impl Inner {
         let owner = rec.owner.clone();
         self.update_agent(&owner, |a| {
             a.stop_running(id);
-            match f.state {
-                TaskState::Done => a.tasks_done += 1,
-                TaskState::Failed => a.tasks_failed += 1,
-                _ => {}
+            match end {
+                Outcome::Done => a.tasks_done += 1,
+                Outcome::Failed => a.tasks_failed += 1,
+                Outcome::Cancelled => {}
             }
         });
         self.sync_agent_state(&owner);
@@ -5446,7 +5503,7 @@ impl Inner {
                 });
             }
         }
-        if f.state != TaskState::Done {
+        if end != Outcome::Done {
             for c in &rec.children {
                 self.cancel_tree(c, Stop::Cancel);
             }
@@ -5554,21 +5611,24 @@ impl Inner {
     /// The process is stopping and the task's run stopped at a safe point: it waits for the next
     /// process, as a restart leaves it ([`Inner::load`]), and is not failed.
     fn leave(&self, id: &str) {
-        let rec = self.update_task(id, |t| {
-            if t.submission.is_none() {
-                t.pid = None;
-                t.pid_start = None;
-            }
-            close_open_calls(t);
-            carry_decisions(t);
-            if t.question.as_ref().is_some_and(Question::open) {
-                t.state = TaskState::Waiting;
-                t.waiting_on = Some(WAITING_PERSON.into());
-            } else if t.state != TaskState::Suspended {
-                t.state = TaskState::Queued;
-                t.waiting_on = Some(RESTARTED.into());
-            }
-        });
+        let rec = self.move_task_with(
+            id,
+            |t| TaskEvent::Restart { asking: t.asking() },
+            |t| {
+                let asking = t.asking();
+                if t.submission.is_none() {
+                    t.pid = None;
+                    t.pid_start = None;
+                }
+                close_open_calls(t);
+                carry_decisions(t);
+                if asking {
+                    t.waiting_on = Some(WAITING_PERSON.into());
+                } else if t.state != TaskState::Suspended {
+                    t.waiting_on = Some(RESTARTED.into());
+                }
+            },
+        );
         let Some(rec) = rec else { return };
         let owner = rec.owner.clone();
         let running = self
@@ -6177,7 +6237,9 @@ impl Inner {
             );
             record.handoff_key = Some(key.clone());
             record.elsewhere = Some(to.place.clone());
-            record.state = TaskState::Running;
+            if let Err(refused) = record.apply(TaskEvent::Start) {
+                refused.report(&id);
+            }
             record.started_ms = Some(now_ms());
             record.waiting_on = Some(format!("working on {}", to.place));
             let card = card_goal(&st, &spec, &origin, &owner);
@@ -6449,8 +6511,7 @@ impl Inner {
             let st = self.state.lock().unwrap();
             st.tasks[parent].waiting_for.clone()
         };
-        self.update_task(parent, |t| {
-            t.state = TaskState::Waiting;
+        self.move_task(parent, TaskEvent::Park, |t| {
             t.waiting_on = Some(waiting_text(&on));
         });
         self.sync_agent_state(&owner);
@@ -6490,7 +6551,7 @@ impl Inner {
                 let max = self.models.capacity_of(&account).max_concurrent.max(1);
                 self.queued(
                     parent,
-                    TaskState::Queued,
+                    TaskEvent::Queue,
                     format!("capacity: {account} has {max} of {max} slots in use"),
                 );
                 tokio::select! {
@@ -6505,10 +6566,7 @@ impl Inner {
         };
         s.account = Some(permit);
         s.global = Some(global);
-        self.update_task(parent, |t| {
-            t.state = TaskState::Running;
-            t.waiting_on = None;
-        });
+        self.move_task(parent, TaskEvent::Start, |t| t.waiting_on = None);
         self.sync_agent_state(&owner);
         self.emit(EventKind::TaskResumed {
             task: parent.to_string(),

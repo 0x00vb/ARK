@@ -1128,11 +1128,15 @@ impl Inner {
                                 .pid
                                 .is_some_and(|pid| process::writer_alive(pid, task.pid_start));
                         if !task.state.is_final() && !live {
-                            task.state = if run.phase == RunPhase::Cancelled {
-                                TaskState::Cancelled
+                            let end = if run.phase == RunPhase::Cancelled {
+                                Outcome::Cancelled
                             } else {
-                                TaskState::Failed
+                                Outcome::Failed
                             };
+                            if let Err(refused) = task.apply(TaskEvent::End(end)) {
+                                refused.report(&task.id);
+                                continue;
+                            }
                             task.error = run.error.clone().or_else(|| {
                                 Some("the parent execution ended before this task started".into())
                             });

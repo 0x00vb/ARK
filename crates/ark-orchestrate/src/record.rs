@@ -72,6 +72,14 @@ impl TaskState {
             TaskState::Done | TaskState::Failed | TaskState::Cancelled
         )
     }
+    /// The state a new task starts in.
+    pub(crate) fn initial(has_after: bool) -> Self {
+        if has_after {
+            TaskState::Pending
+        } else {
+            TaskState::Queued
+        }
+    }
     pub fn as_str(self) -> &'static str {
         match self {
             TaskState::Pending => "pending",
@@ -84,6 +92,90 @@ impl TaskState {
             TaskState::Cancelled => "cancelled",
         }
     }
+}
+
+/// How a task ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl Outcome {
+    pub(crate) fn state(self) -> TaskState {
+        match self {
+            Outcome::Done => TaskState::Done,
+            Outcome::Failed => TaskState::Failed,
+            Outcome::Cancelled => TaskState::Cancelled,
+        }
+    }
+}
+
+/// What happens to a task. [`transition`] says which state each leads to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TaskEvent {
+    /// Waits for the tasks it runs after.
+    Block,
+    /// Ready, waiting for its agent or for provider capacity.
+    Queue,
+    /// Its agent was suspended.
+    Suspend,
+    /// A run began or went on.
+    Start,
+    /// Its run waits on tasks it delegated, or on an answer.
+    Park,
+    /// Its end could not be stored yet: it waits and tries again.
+    Stall,
+    /// The process restarted: it waits for an answer, stays suspended or is queued again.
+    Restart {
+        asking: bool,
+    },
+    End(Outcome),
+    /// A result was kept for a task that did not end as done: it runs again from there.
+    Reopen,
+    /// The person runs a failed or cancelled task again.
+    Retry,
+}
+
+/// A change no row of [`transition`] allows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a task that is {} cannot take {event:?}", .from.as_str())]
+pub(crate) struct Refused {
+    pub(crate) from: TaskState,
+    pub(crate) event: TaskEvent,
+}
+
+impl Refused {
+    /// A refusal at a call site that has no one to tell: log it and keep the state.
+    pub(crate) fn report(&self, task: &str) {
+        tracing::error!(task, state = self.from.as_str(), event = ?self.event, "task change refused");
+        debug_assert!(false, "task {task}: {self}");
+    }
+}
+
+/// The one place that says how a task changes state. A final state takes nothing but a
+/// person's retry, a kept result reopening it, and an end.
+pub(crate) fn transition(state: TaskState, event: TaskEvent) -> Result<TaskState, Refused> {
+    use TaskEvent as E;
+    use TaskState as S;
+    let next = match (state, event) {
+        // An end overwrites a final state: a stop the store recorded, then the run's own end.
+        (_, E::End(outcome)) => Some(outcome.state()),
+        (S::Failed | S::Cancelled, E::Reopen | E::Retry) => Some(S::Queued),
+        (state, _) if state.is_final() => None,
+        (_, E::Block) => Some(S::Pending),
+        (_, E::Queue) => Some(S::Queued),
+        (_, E::Suspend) => Some(S::Suspended),
+        (_, E::Start) => Some(S::Running),
+        (S::Running | S::Waiting, E::Park) => Some(S::Waiting),
+        (_, E::Stall) => Some(S::Waiting),
+        (_, E::Restart { asking: true }) => Some(S::Waiting),
+        (S::Suspended, E::Restart { asking: false }) => Some(S::Suspended),
+        (_, E::Restart { asking: false }) => Some(S::Queued),
+        _ => None,
+    };
+    next.ok_or(Refused { from: state, event })
 }
 
 /// Why a task ended (ADR 0159): one word a client does not have to work out.
@@ -658,6 +750,16 @@ impl TaskRecord {
         })
     }
 
+    pub(crate) fn apply(&mut self, event: TaskEvent) -> Result<(), Refused> {
+        self.state = transition(self.state, event)?;
+        Ok(())
+    }
+
+    /// Whether it has a question the person has not answered.
+    pub(crate) fn asking(&self) -> bool {
+        self.question.as_ref().is_some_and(Question::open)
+    }
+
     pub(crate) fn queued(
         id: String,
         project: String,
@@ -691,11 +793,7 @@ impl TaskRecord {
             children: Vec::new(),
             after: spec.after.clone(),
             inputs,
-            state: if spec.after.is_empty() {
-                TaskState::Queued
-            } else {
-                TaskState::Pending
-            },
+            state: TaskState::initial(!spec.after.is_empty()),
             waiting_on: None,
             attempts: 0,
             max_attempts: spec.max_attempts.unwrap_or(1).max(1),
@@ -792,6 +890,229 @@ impl TaskRecord {
 mod tests {
     use super::*;
 
+    const EVENTS: [TaskEvent; 13] = [
+        TaskEvent::Block,
+        TaskEvent::Queue,
+        TaskEvent::Suspend,
+        TaskEvent::Start,
+        TaskEvent::Park,
+        TaskEvent::Stall,
+        TaskEvent::Restart { asking: true },
+        TaskEvent::Restart { asking: false },
+        TaskEvent::End(Outcome::Done),
+        TaskEvent::End(Outcome::Failed),
+        TaskEvent::End(Outcome::Cancelled),
+        TaskEvent::Reopen,
+        TaskEvent::Retry,
+    ];
+
+    #[test]
+    fn every_state_takes_every_event_as_the_table_says() {
+        use TaskState::{Cancelled as C, Done as D, Failed as F};
+        use TaskState::{Pending as P, Queued as Q, Running as R, Suspended as S, Waiting as W};
+        let table: [(TaskState, [Option<TaskState>; 13]); 8] = [
+            (
+                P,
+                [
+                    Some(P),
+                    Some(Q),
+                    Some(S),
+                    Some(R),
+                    None,
+                    Some(W),
+                    Some(W),
+                    Some(Q),
+                    Some(D),
+                    Some(F),
+                    Some(C),
+                    None,
+                    None,
+                ],
+            ),
+            (
+                Q,
+                [
+                    Some(P),
+                    Some(Q),
+                    Some(S),
+                    Some(R),
+                    None,
+                    Some(W),
+                    Some(W),
+                    Some(Q),
+                    Some(D),
+                    Some(F),
+                    Some(C),
+                    None,
+                    None,
+                ],
+            ),
+            (
+                R,
+                [
+                    Some(P),
+                    Some(Q),
+                    Some(S),
+                    Some(R),
+                    Some(W),
+                    Some(W),
+                    Some(W),
+                    Some(Q),
+                    Some(D),
+                    Some(F),
+                    Some(C),
+                    None,
+                    None,
+                ],
+            ),
+            (
+                W,
+                [
+                    Some(P),
+                    Some(Q),
+                    Some(S),
+                    Some(R),
+                    Some(W),
+                    Some(W),
+                    Some(W),
+                    Some(Q),
+                    Some(D),
+                    Some(F),
+                    Some(C),
+                    None,
+                    None,
+                ],
+            ),
+            (
+                S,
+                [
+                    Some(P),
+                    Some(Q),
+                    Some(S),
+                    Some(R),
+                    None,
+                    Some(W),
+                    Some(W),
+                    Some(S),
+                    Some(D),
+                    Some(F),
+                    Some(C),
+                    None,
+                    None,
+                ],
+            ),
+            (
+                D,
+                [
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(D),
+                    Some(F),
+                    Some(C),
+                    None,
+                    None,
+                ],
+            ),
+            (
+                F,
+                [
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(D),
+                    Some(F),
+                    Some(C),
+                    Some(Q),
+                    Some(Q),
+                ],
+            ),
+            (
+                C,
+                [
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(D),
+                    Some(F),
+                    Some(C),
+                    Some(Q),
+                    Some(Q),
+                ],
+            ),
+        ];
+        for (from, row) in table {
+            for (event, want) in EVENTS.into_iter().zip(row) {
+                let got = transition(from, event);
+                match want {
+                    Some(state) => assert_eq!(got, Ok(state), "{from:?} takes {event:?}"),
+                    None => assert_eq!(
+                        got,
+                        Err(Refused { from, event }),
+                        "{from:?} refuses {event:?}"
+                    ),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_end_overwrites_a_final_state() {
+        let mut task = person_turn();
+        task.apply(TaskEvent::End(Outcome::Cancelled)).unwrap();
+        task.apply(TaskEvent::End(Outcome::Done)).unwrap();
+        assert_eq!(task.state, TaskState::Done);
+    }
+
+    #[test]
+    fn a_refused_event_leaves_the_task_as_it_was() {
+        let mut task = person_turn();
+        task.apply(TaskEvent::End(Outcome::Done)).unwrap();
+        let refused = task.apply(TaskEvent::Retry).unwrap_err();
+        assert_eq!(refused.from, TaskState::Done);
+        assert_eq!(task.state, TaskState::Done);
+    }
+
+    const STORED: &str = r#"{"id":"t-1","project":"p","owner":"w","objective":"x","context":"","origin":{"by":"external"},"parent":null,"children":[],"after":[],"inputs":[],"state":"queued","waiting_on":null,"attempts":0,"max_attempts":1,"budget":{"max_steps":null,"max_tokens":null,"max_model_calls":null,"timeout_secs":null,"max_delegations":null},"usage":{"prompt_tokens":0,"completion_tokens":0,"cached_tokens":0,"model_calls":0,"tool_calls":0,"steps":0,"measured":true},"result":null,"error":null,"outputs":[],"tool_calls":[],"rules":[],"rules_held_back":0,"brief_tokens":0,"model":"","created_ms":1,"started_ms":null,"finished_ms":null,"run_ms":0,"pid":null,"reported":false}"#;
+
+    #[test]
+    fn a_task_stored_in_each_state_loads_and_saves_back_unchanged() {
+        for state in [
+            TaskState::Pending,
+            TaskState::Queued,
+            TaskState::Running,
+            TaskState::Waiting,
+            TaskState::Suspended,
+            TaskState::Done,
+            TaskState::Failed,
+            TaskState::Cancelled,
+        ] {
+            let stored: serde_json::Value = serde_json::from_str(&STORED.replace(
+                "\"state\":\"queued\"",
+                &format!("\"state\":\"{}\"", state.as_str()),
+            ))
+            .unwrap();
+            let task: TaskRecord = serde_json::from_value(stored.clone()).unwrap();
+            assert_eq!(task.state, state);
+            assert_eq!(serde_json::to_value(&task).unwrap(), stored, "{state:?}");
+        }
+    }
+
     #[test]
     fn a_task_stored_before_pictures_loads_and_writes_without_them() {
         let spec = TaskSpec::new("x");
@@ -883,7 +1204,7 @@ mod tests {
         let mut turn = person_turn();
         turn.id = "t-turn".into();
         turn.children = vec!["t-child".into()];
-        turn.state = TaskState::Done;
+        turn.apply(TaskEvent::End(Outcome::Done)).unwrap();
         turn.finished_ms = Some(5);
         let mut child = person_turn();
         child.id = "t-child".into();

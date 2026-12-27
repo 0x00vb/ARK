@@ -83,7 +83,9 @@ impl Inner {
                         return Ok::<_, OrchError>((record, false));
                     }
                     if repair && record.state.is_final() {
-                        record.state = TaskState::Queued;
+                        record
+                            .apply(TaskEvent::Reopen)
+                            .map_err(|refused| OrchError::NotAllowed(refused.to_string()))?;
                     }
                     record.execution_owner = Some(self.execution_token.clone());
                     record.pid = Some(std::process::id());

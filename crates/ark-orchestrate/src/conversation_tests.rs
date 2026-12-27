@@ -1454,7 +1454,7 @@ async fn repeated_start_preserves_the_live_record_before_its_attempt_is_persiste
         let mut state = o.inner.state.lock().unwrap();
         let task = state.tasks.get_mut(id).unwrap();
         task.record = reserved.clone();
-        task.record.state = TaskState::Running;
+        task.record.apply(TaskEvent::Start).unwrap();
         task.record.attempts = 1;
     }
     o.execute_work(&receipt.id).unwrap();
@@ -6987,4 +6987,303 @@ async fn a_tied_name_is_not_resolved_to_the_one_agent_reached_and_only_a_chat_tu
         .delegate_named("lead", &delegates, "censu---engineer")
         .unwrap_err()
         .contains("may not reach `censu---engineer`"));
+}
+
+async fn ended_task(o: &Orchestrator, end: Final) -> String {
+    let id = o
+        .inner
+        .create_task("first", TaskSpec::new("work"), Origin::External, None)
+        .unwrap();
+    o.inner.finish(&id, end).await;
+    id
+}
+
+#[tokio::test]
+async fn a_person_runs_a_failed_or_cancelled_task_again_and_not_a_done_one() {
+    let (_dir, ark, project) = fixture();
+    let o = Orchestrator::builder(&ark, &project)
+        .models(test_models())
+        .build()
+        .unwrap();
+    o.spawn(AgentSpec::new("first")).await.unwrap();
+    for end in [Final::failed("no"), Final::cancelled("stopped")] {
+        let id = ended_task(&o, end).await;
+        o.inner.retry_record(&id).unwrap();
+        assert_eq!(o.task(&id).unwrap().state, TaskState::Queued);
+    }
+    let done = ended_task(&o, Final::done("yes".into())).await;
+    assert!(o.inner.retry_record(&done).is_err());
+    assert_eq!(o.task(&done).unwrap().state, TaskState::Done);
+}
+
+#[tokio::test]
+async fn a_kept_result_reopens_a_failed_or_cancelled_task_and_not_a_done_one() {
+    let (_dir, ark, project) = fixture();
+    let o = Orchestrator::builder(&ark, &project)
+        .models(test_models())
+        .build()
+        .unwrap();
+    o.spawn(AgentSpec::new("first")).await.unwrap();
+    for (end, reopened) in [
+        (Final::failed("no"), TaskState::Queued),
+        (Final::cancelled("stopped"), TaskState::Queued),
+        (Final::done("yes".into()), TaskState::Done),
+    ] {
+        let id = ended_task(&o, end).await;
+        ark.engine()
+            .store
+            .put_record(
+                crate::orchestrator::results::RESULT,
+                &id,
+                project.id.as_str(),
+                &serde_json::json!({}),
+            )
+            .unwrap();
+        let (record, _lease) = o.inner.reserve_execution(&id).unwrap();
+        assert_eq!(record.state, reopened);
+    }
+}
+
+async fn moves_fixture() -> (tempfile::TempDir, Orchestrator, String) {
+    let (dir, ark, project) = fixture();
+    let o = Orchestrator::builder(&ark, &project)
+        .models(test_models())
+        .build()
+        .unwrap();
+    o.spawn(AgentSpec::new("first")).await.unwrap();
+    let id = o
+        .inner
+        .create_task("first", TaskSpec::new("work"), Origin::External, None)
+        .unwrap();
+    (dir, o, id)
+}
+
+fn queued_reasons(o: &Orchestrator, id: &str) -> Vec<String> {
+    o.inner
+        .events_after(0, 1000)
+        .unwrap()
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::TaskQueued { task, reason } if task == id => Some(reason),
+            _ => None,
+        })
+        .collect()
+}
+
+fn open_question() -> Question {
+    Question {
+        id: "q-1".into(),
+        request: ApprovalRequest {
+            invocation: None,
+            project: None,
+            action: "write.once".into(),
+            summary: "Write it".into(),
+            risk: ark_core::RiskTier::Mutate,
+            input: serde_json::json!({}),
+            class: "write.once".into(),
+            preview: "write.once()".into(),
+            agent: None,
+            task: None,
+            ask_each_time: false,
+            cut_short: false,
+        },
+        asked_ms: 1,
+        answer: None,
+    }
+}
+
+#[tokio::test]
+async fn a_task_that_waits_is_pending_for_tasks_and_queued_for_capacity() {
+    let (_dir, o, id) = moves_fixture().await;
+    o.inner.queued(&id, TaskEvent::Block, "tasks t-1".into());
+    let t = o.task(&id).unwrap();
+    assert_eq!(t.state, TaskState::Pending);
+    assert_eq!(t.waiting_on.as_deref(), Some("tasks t-1"));
+    o.inner
+        .queued(&id, TaskEvent::Queue, "agent first is busy".into());
+    let t = o.task(&id).unwrap();
+    assert_eq!(t.state, TaskState::Queued);
+    assert_eq!(t.waiting_on.as_deref(), Some("agent first is busy"));
+    o.inner
+        .queued(&id, TaskEvent::Queue, "agent first is busy".into());
+    assert_eq!(
+        queued_reasons(&o, &id),
+        ["tasks t-1", "agent first is busy"]
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_delegates_waits_then_runs_again() {
+    let (_dir, o, id) = moves_fixture().await;
+    o.inner.move_task(&id, TaskEvent::Start, |_| {}).unwrap();
+    assert_eq!(o.task(&id).unwrap().state, TaskState::Running);
+    let children = vec!["t-child".to_string()];
+    o.inner.park(&id, &children).await;
+    let t = o.task(&id).unwrap();
+    assert_eq!(t.state, TaskState::Waiting);
+    assert_eq!(t.waiting_on.as_deref(), Some("tasks t-child"));
+    o.inner.unpark(&id, &children).await;
+    let t = o.task(&id).unwrap();
+    assert_eq!(t.state, TaskState::Running);
+    assert_eq!(t.waiting_on, None);
+}
+
+#[tokio::test]
+async fn a_run_that_starts_is_running_with_its_attempt_counted() {
+    let (_dir, o, id) = moves_fixture().await;
+    o.inner.queued(&id, TaskEvent::Queue, "later".into());
+    let t = o
+        .inner
+        .move_task(&id, TaskEvent::Start, |t| {
+            t.waiting_on = None;
+            t.attempts += 1;
+        })
+        .unwrap();
+    assert_eq!((t.state, t.attempts), (TaskState::Running, 1));
+    assert_eq!(o.task(&id).unwrap().state, TaskState::Running);
+}
+
+#[tokio::test]
+async fn a_process_that_stops_leaves_a_task_by_whether_it_asks() {
+    let (_dir, o, asking) = moves_fixture().await;
+    let quiet = o
+        .inner
+        .create_task("first", TaskSpec::new("quiet"), Origin::External, None)
+        .unwrap();
+    let suspended = o
+        .inner
+        .create_task("first", TaskSpec::new("held"), Origin::External, None)
+        .unwrap();
+    for id in [&asking, &quiet, &suspended] {
+        o.inner.move_task(id, TaskEvent::Start, |_| {}).unwrap();
+    }
+    o.inner
+        .update_task(&asking, |t| t.question = Some(open_question()));
+    o.inner
+        .move_task(&suspended, TaskEvent::Suspend, |_| {})
+        .unwrap();
+    for id in [&asking, &quiet, &suspended] {
+        o.inner.leave(id);
+    }
+    let a = o.task(&asking).unwrap();
+    assert_eq!(a.state, TaskState::Waiting);
+    assert_eq!(a.waiting_on.as_deref(), Some(WAITING_PERSON));
+    let q = o.task(&quiet).unwrap();
+    assert_eq!(q.state, TaskState::Queued);
+    assert_eq!(q.waiting_on.as_deref(), Some(RESTARTED));
+    assert_eq!(o.task(&suspended).unwrap().state, TaskState::Suspended);
+}
+
+#[tokio::test]
+async fn leave_reads_its_question_in_the_same_lock_that_moves_the_task() {
+    let (_dir, o, id) = moves_fixture().await;
+    o.inner.move_task(&id, TaskEvent::Start, |_| {}).unwrap();
+    o.inner
+        .update_task(&id, |t| t.question = Some(open_question()));
+    let mut seen = None;
+    o.inner
+        .move_task_with(
+            &id,
+            |t| {
+                seen = Some(t.asking());
+                TaskEvent::Restart { asking: t.asking() }
+            },
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(seen, Some(true));
+    assert_eq!(o.task(&id).unwrap().state, TaskState::Waiting);
+}
+
+#[tokio::test]
+async fn a_task_that_cannot_store_its_end_waits_and_then_ends() {
+    let (_dir, o, id) = moves_fixture().await;
+    let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let lifecycle = Arc::new(ark_tools::TurnLifecycle {
+        key: "project".into(),
+        initialize: Arc::new(|| Ok(())),
+        on_stop: {
+            let failed = failed.clone();
+            Arc::new(move || {
+                if failed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    Ok(())
+                } else {
+                    Err("injected stop failure".into())
+                }
+            })
+        },
+        on_finish: Arc::new(|| Ok(())),
+    });
+    let token = o.inner.cancel_token(&id);
+    ark_tools::CommitFence::register_lifecycle(&token, lifecycle).unwrap();
+    o.inner.stop(&id, Stop::Cancel);
+    let inner = o.inner.clone();
+    let task = id.clone();
+    let finishing = tokio::spawn(async move {
+        inner.finish(&task, Final::cancelled("cancelled")).await;
+    });
+    let waiting = async {
+        loop {
+            let t = o.task(&id).unwrap();
+            if t.state == TaskState::Waiting {
+                return t;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let t = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .unwrap();
+    assert_eq!(
+        t.waiting_on.as_deref(),
+        Some("Could not finish this task. Retrying.")
+    );
+    finishing.await.unwrap();
+    assert_eq!(o.task(&id).unwrap().state, TaskState::Cancelled);
+}
+
+#[tokio::test]
+async fn a_task_ends_in_the_state_its_outcome_names() {
+    let (_dir, o, _) = moves_fixture().await;
+    for (end, state) in [
+        (Final::done("yes".into()), TaskState::Done),
+        (Final::failed("no"), TaskState::Failed),
+        (Final::cancelled("stopped"), TaskState::Cancelled),
+    ] {
+        let id = ended_task(&o, end).await;
+        assert_eq!(o.task(&id).unwrap().state, state);
+    }
+}
+
+#[tokio::test]
+async fn a_refused_move_runs_nothing_and_saves_nothing() {
+    let (_dir, o, id) = moves_fixture().await;
+    o.inner.finish(&id, Final::done("yes".into())).await;
+    let stored = |o: &Orchestrator| o.inner.engine.store.get_record(TASK, &id).unwrap();
+    let before = stored(&o);
+    let before_events = queued_reasons(&o, &id);
+    let mut picked = false;
+    let mut ran = false;
+    let moved = o.inner.try_move(
+        &id,
+        |_| {
+            picked = true;
+            TaskEvent::Queue
+        },
+        |t| {
+            ran = true;
+            t.waiting_on = Some("never".into());
+        },
+    );
+    assert!(matches!(moved, Err(NotMoved::Refused(_))));
+    assert!(picked && !ran);
+    let t = o.task(&id).unwrap();
+    assert_eq!((t.state, t.waiting_on), (TaskState::Done, None));
+    assert_eq!(stored(&o), before);
+    assert_eq!(queued_reasons(&o, &id), before_events);
+    assert!(matches!(
+        o.inner
+            .try_move("no-such-task", |_| TaskEvent::Queue, |_| {}),
+        Err(NotMoved::Unknown)
+    ));
 }

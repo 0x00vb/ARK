@@ -298,7 +298,8 @@ impl Inner {
                     } else {
                         None
                     };
-                    task.state = TaskState::Queued;
+                    task.apply(TaskEvent::Retry)
+                        .map_err(|refused| OrchError::NotAllowed(refused.to_string()))?;
                     task.error = None;
                     task.finished_ms = None;
                     task.started_ms = None;

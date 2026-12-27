@@ -141,7 +141,7 @@ async function fixture(run, { width = 1440, theme = null, agents = AGENTS } = {}
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
     page.on("pageerror", (error) => errors.push(error.message));
     await start();
-    await run(page, { calls, fail, land: open, reload: async () => { await page.reload(); await start(); }, gone: (name) => { rows = rows.filter((r) => r.name !== name); } });
+    await run(page, { calls, fail, land: open, drop: (project) => { const old = stream; stream = null; open(project); old.end(); }, reload: async () => { await page.reload(); await start(); }, gone: (name) => { rows = rows.filter((r) => r.name !== name); } });
     assert.deepEqual(errors, []);
   } finally {
     await context.close(); stream?.end(); server.closeAllConnections();
@@ -304,6 +304,13 @@ test("a move that lands after it was given up on keeps the columns", () => fixtu
   land("a");
   await page.waitForFunction(() => window.ark.summary().project.id === "a");
   assert.deepEqual(await names(page), ["Mia", "Writer"]);
+}));
+
+test("an app hears of a move the window only learned on reconnecting", () => fixture(async (page, { drop }) => {
+  await page.evaluate(() => { window.heard = []; window.ark.on("ark:summary", (m) => window.heard.push(m.summary.location.project)); });
+  drop("b");
+  await page.waitForFunction(() => window.ark.summary().project.id === "b", null, { timeout: 15000 });
+  await page.waitForFunction(() => window.heard.includes("b"), null, { timeout: 2000 });
 }));
 
 test("attached context goes only with its own chat's next message, and stays when it fails", () => fixture(async (page, { calls, fail }) => {

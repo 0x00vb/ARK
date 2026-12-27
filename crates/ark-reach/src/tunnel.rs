@@ -76,7 +76,7 @@ pub struct Tunnel {
 
 /// First wait after `ssh` ends; it doubles up to [`MAX_WAIT`] and goes back after an `Up`.
 const FIRST_WAIT: Duration = Duration::from_secs(1);
-const MAX_WAIT: Duration = Duration::from_secs(60);
+const MAX_WAIT: Duration = Duration::from_secs(20);
 
 impl Tunnel {
     /// Forward to `remote_socket` on `target`: from a socket in `local_dir` (made 0700), or

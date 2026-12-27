@@ -651,7 +651,7 @@ async fn follow(
         }
         anyhow::Ok(())
     };
-    let mut backoff = Duration::from_secs(1);
+    let mut tries = 0;
     let mut woken = waker.woken.subscribe();
     // Whether a wake started this try.
     let mut now = false;
@@ -663,7 +663,7 @@ async fn follow(
         };
         if let Err(e) = read(limit).await {
             set(trouble(&e));
-            now = nap(&mut backoff, &mut woken).await;
+            now = nap(&mut tries, &mut woken).await;
             continue;
         }
         if f.runtime.lock().unwrap().is_none() {
@@ -686,7 +686,7 @@ async fn follow(
             Ok(rx) => rx,
             Err(e) => {
                 set(trouble(&e));
-                now = nap(&mut backoff, &mut woken).await;
+                now = nap(&mut tries, &mut woken).await;
                 continue;
             }
         };
@@ -731,27 +731,39 @@ async fn follow(
             }
         };
         if now {
-            backoff = Duration::from_secs(1);
+            tries = 0;
             continue;
         }
         set(ended.as_ref().map(trouble).unwrap_or(State::Down));
         // A stream that ended before a word is no better than no stream: back off.
         if heard {
-            backoff = Duration::from_secs(1);
+            tries = 0;
         } else {
-            now = nap(&mut backoff, &mut woken).await;
+            now = nap(&mut tries, &mut woken).await;
         }
     }
 }
 
+/// How long to wait after `tries` failed tries: a computer that restarts or changes network is
+/// back within a minute and is seen within two seconds; one that stays away is asked less.
+fn wait_after(tries: u32) -> Duration {
+    Duration::from_secs(match tries {
+        0 => 1,
+        1..=30 => 2,
+        31 => 4,
+        32 => 8,
+        _ => 15,
+    })
+}
+
 /// Wait before the next try, longer each time. A wake ends the wait and starts over: `true`.
-async fn nap(backoff: &mut Duration, woken: &mut watch::Receiver<u64>) -> bool {
-    let wait = *backoff;
-    *backoff = (*backoff * 2).min(Duration::from_secs(15));
+async fn nap(tries: &mut u32, woken: &mut watch::Receiver<u64>) -> bool {
+    let wait = wait_after(*tries);
+    *tries = tries.saturating_add(1);
     tokio::select! {
         _ = tokio::time::sleep(wait) => false,
         Ok(()) = woken.changed() => {
-            *backoff = Duration::from_secs(1);
+            *tries = 0;
             true
         }
     }
@@ -761,6 +773,14 @@ async fn nap(backoff: &mut Duration, woken: &mut watch::Receiver<u64>) -> bool {
 mod wake {
     use super::{jumped, Waker};
     use std::time::Duration;
+
+    #[test]
+    fn a_computer_that_comes_back_within_a_minute_is_asked_every_two_seconds() {
+        let minute: Vec<_> = (0..30).map(wait_after).collect();
+        assert!(minute.iter().all(|w| *w <= Duration::from_secs(2)));
+        assert!(minute.iter().sum::<Duration>() >= Duration::from_secs(59));
+        assert_eq!(wait_after(u32::MAX), Duration::from_secs(15));
+    }
 
     #[test]
     fn a_clock_that_ran_ahead_of_the_awake_one_is_a_sleep() {

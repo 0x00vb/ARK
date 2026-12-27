@@ -1545,18 +1545,20 @@ async fn relay(host: Weak<Host>, place: String, ready: tokio::sync::watch::Sende
             if let Some(h) = host.upgrade() {
                 h.held_resync(&place).await;
             }
-            let mut due = tokio::time::Instant::now() + IDLE;
+            let mut heard = tokio::time::Instant::now();
+            let mut due = heard + IDLE;
             loop {
                 tokio::select! {
                     ev = rx.recv() => {
                         let Some(ev) = ev else { break };
-                        due = tokio::time::Instant::now() + IDLE;
+                        heard = tokio::time::Instant::now();
+                        due = heard + IDLE;
                         let Some(h) = host.upgrade() else { return };
                         h.held_event(&place, ev);
                     }
                     _ = tokio::time::sleep_until(due) => break,
                     // After a wake, a stream that lives says its next ping in time.
-                    Ok(()) = woken.changed() => due = due.min(due - IDLE + PING_DUE),
+                    Ok(()) = woken.changed() => due = heard + PING_DUE,
                     r = changed.recv() => {
                         let Some(h) = host.upgrade() else { return };
                         let closed = matches!(r, Err(tokio::sync::broadcast::error::RecvError::Closed));

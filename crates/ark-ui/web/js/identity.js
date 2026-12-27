@@ -105,7 +105,7 @@ export class Identity {
             onclick: (event) => latest?.pet?.open(event.currentTarget) }, identity.avatar(72))
           : h("div.identity-face", identity.avatar(72)),
         h("h2.identity-title", identity.name),
-        identity.description ? h("p.identity-description", identity.description) : null,
+        identity.description && identity.description !== identity.name ? h("p.identity-description", identity.description) : null,
         h("div.identity-card", ...[h("button.identity-row", {
           type: "button", disabled: !identity.rename, "data-row": "name", "aria-label": `Name: ${named}${identity.rename ? ", rename" : ""}`,
           onclick: (event) => this.rename(event.currentTarget, latest),

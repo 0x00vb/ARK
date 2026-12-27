@@ -70,14 +70,18 @@ function notes(el, ark, store, params) {
   /// The page is built once per note: what changes behind it never touches an open line.
   function build(note) {
     const far = !!note.place;
-    const title = h("input.note-title", { value: note.goal, "aria-label": "Title", readOnly: far, spellcheck: "true" });
+    const title = h("textarea.note-title", { rows: 1, "aria-label": "Title", readonly: far, spellcheck: "true", enterkeyhint: "done" }, note.goal);
+    const fit = () => { title.style.height = "0"; title.style.height = `${title.scrollHeight}px`; };
+    title.oninput = () => { if (/\n/.test(title.value)) title.value = title.value.replace(/\s*\n\s*/g, " "); fit(); };
+    let wide = 0;
+    new ResizeObserver(([seen]) => { if (seen.contentRect.width !== wide) { wide = seen.contentRect.width; requestAnimationFrame(fit); } }).observe(title);
     const rename = () => {
       const now = current(), goal = title.value.trim();
-      if (!now || !goal) { title.value = now?.goal || ""; return; }
-      if (goal !== now.goal) void store.changeNote(now, { goal }).then((ok) => { if (!ok) title.value = current()?.goal || ""; });
+      if (!now || !goal) { title.value = now?.goal || ""; fit(); return; }
+      if (goal !== now.goal) void store.changeNote(now, { goal }).then((ok) => { if (!ok) { title.value = current()?.goal || ""; fit(); } });
     };
     title.onblur = rename;
-    title.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); rename(); body.querySelector("[data-lines]")?.focus(); } };
+    title.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); rename(); body.querySelector("[data-lines]")?.focus(); } };
     const more = far ? null : h("button.icon-btn", { type: "button", title: "More", "aria-label": "Note options", "aria-haspopup": "menu", onclick: () => ark.popover(more, [
       h("button.menu-item.danger", { type: "button", role: "menuitem", onclick: () => { document.querySelector(".popover")?.remove(); remove(current()); } }, "Delete note"),
     ], { end: true }) }, icon("more"));
@@ -130,7 +134,7 @@ function notes(el, ark, store, params) {
     retry();
     body.addEventListener("focusin", () => { body.dataset.empty = "false"; });
     body.addEventListener("focusout", () => { body.dataset.empty = String(!editor?.content().trim()); });
-    parts = { id: note.id, title, body, tasks, decided, retry, take: (next) => { if (!store.draft(note.id) && editor.set(next)) { base = next; body.dataset.empty = String(!next.trim()); } } };
+    parts = { id: note.id, title, fit, body, tasks, decided, retry, take: (next) => { if (!store.draft(note.id) && editor.set(next)) { base = next; body.dataset.empty = String(!next.trim()); } } };
   }
 
   function openTask(task) {
@@ -159,7 +163,7 @@ function notes(el, ark, store, params) {
     const note = current();
     if (!note) { clear(page); parts = null; return; }
     if (parts?.id !== note.id) { clear(page); build(note); } else {
-      if (document.activeElement !== parts.title) parts.title.value = note.goal;
+      if (document.activeElement !== parts.title) { parts.title.value = note.goal; parts.fit(); }
       parts.take(note.body || "");
     }
     const focused = parts.tasks.contains(document.activeElement) ? [document.activeElement.closest("[data-id]")?.dataset.id, document.activeElement.className] : null;

@@ -2325,6 +2325,21 @@ test("with no notes one button makes the first; it is named in place", () => fix
   assert.deepEqual(control.boardCalls.at(-1).input.change, { goal: "Wedding" });
 }, { scheds: {} }));
 
+test("a long note title is read whole on a phone", () => fixture(async (page, { control }) => {
+  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  await page.getByRole("button", { name: "New note" }).click();
+  await page.waitForFunction(() => document.activeElement?.matches(".note-title"));
+  const title = page.locator(".note-title"), name = "Ship the new pricing page and everything around it";
+  await title.fill(name);
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.waitForTimeout(100);
+  const box = await title.evaluate((el) => ({ line: parseFloat(getComputedStyle(el).lineHeight), tall: el.clientHeight, hidden: el.scrollHeight - el.clientHeight }));
+  assert.ok(box.tall > box.line * 1.9 && box.hidden <= 1, JSON.stringify(box));
+  await page.keyboard.press("Enter");
+  await page.locator(".note-item", { hasText: name }).waitFor({ state: "attached" });
+  assert.deepEqual(control.boardCalls.at(-1).input.change, { goal: name });
+}, { scheds: {} }));
+
 test("Now shows what waits, answers it here, and the sidebar counts it", () => fixture(async (page, { control, emit }) => {
   await seed(page, control, "now");
   await page.locator(".now-group", { hasText: "Today" }).waitFor();

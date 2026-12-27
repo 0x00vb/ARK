@@ -934,6 +934,8 @@ pub struct Host {
     copy_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// The Computer, when the app offers it.
     computer: Option<Arc<ark_sdk::prelude::ark_computer::ComputerService>>,
+    /// The ports of other computers open on this one (ADR 0164).
+    forwards: crate::ports::Forwards,
     /// Project processes, when the app offers them (ADR 0041).
     processes: Option<ark_sdk::prelude::ark_proc::Processes>,
     /// Chromium on this runtime, for a person's chat-owned rendered Browser.
@@ -1489,6 +1491,7 @@ impl Host {
             siblings: ix.siblings(),
             groups: Default::default(),
             computer: ix.ark().computer().cloned(),
+            forwards: Default::default(),
             processes: ix.ark().processes().cloned(),
             browser: ix.ark().browser_service().cloned(),
             workers: ix.ark().workers().cloned(),
@@ -5462,6 +5465,18 @@ impl Host {
         Ok(value)
     }
 
+    /// Whether a process ARK started here serves `port`; `None` when that cannot be told.
+    pub(crate) async fn process_serves(&self, port: u16) -> Option<bool> {
+        let processes = self.processes.clone();
+        tokio::task::spawn_blocking(move || match processes {
+            Some(p) => p.serves(port),
+            None => Some(false),
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
     /// Handle one request. Errors become `{ "error": … }` at the transport.
     pub async fn call(self: &Arc<Self>, method: &str, params: Value) -> anyhow::Result<Value> {
         // The person's chat may be held on another computer: its calls go there.
@@ -5562,6 +5577,9 @@ impl Host {
                         .collect::<serde_json::Map<_, _>>(),
                     "version": env!("CARGO_PKG_VERSION"),
                     "project_terminal": true,
+                    // `GET /ports/v1/<port>` carries a loopback port of this computer
+                    // (ADR 0164).
+                    "ports": true,
                     // What a runtime this computer joined may open here (`hub_scope`): it tells
                     // an older computer, which opens none of it, from this one.
                     "opens": ["file", "terminal", "browser"],
@@ -5670,6 +5688,43 @@ impl Host {
             }
             // Work this computer's agent handed to another computer ended there (ADR 0140).
             "hub_reached_done" => self.hub_reached_done(params).await,
+            // A server on another computer, opened here as localhost (ADR 0164).
+            "port_open" => {
+                let runtime = s("runtime");
+                let place = self
+                    .links
+                    .name_of(&runtime)
+                    .ok_or_else(|| anyhow::anyhow!("that computer is not linked here"))?;
+                let port = n("port")
+                    .and_then(|p| u16::try_from(p).ok())
+                    .filter(|p| *p != 0)
+                    .ok_or_else(|| anyhow::anyhow!("which port?"))?;
+                anyhow::ensure!(
+                    self.links.ports(&place),
+                    "Update ARK on {place} to open its ports"
+                );
+                let client = self
+                    .links
+                    .port_client(&place)
+                    .ok_or_else(|| anyhow::anyhow!("{place} is not linked here"))?;
+                // Also refuses ARK's own ports there.
+                let there = client.port_probe(port).await?;
+                anyhow::ensure!(
+                    there["listening"] == true,
+                    "Nothing answers on port {port} of {place}"
+                );
+                anyhow::ensure!(
+                    params["offered"] != true || there["ark"] != false,
+                    "Port {port} of {place} is not a server ARK started. Type localhost:{port} in the Browser to open it"
+                );
+                let here = self.forwards.open(self.links.clone(), &place, port).await?;
+                Ok(json!({ "port": here, "there": port }))
+            }
+            // The computers on this one's tailnet that are on, for Add a computer.
+            "computer_tailnet" => match self.computers.get() {
+                Some(_) => Ok(json!(ark_reach::tailnet::computers().await)),
+                None => Ok(json!([])),
+            },
             "computer_hosts" => match self.computers.get() {
                 Some(c) => Ok(json!(c.hosts().await)),
                 None => Ok(json!([])),

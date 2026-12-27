@@ -1555,6 +1555,7 @@ async fn a_stream_a_computer_opens_is_a_member_of_the_hub_and_nothing_more() {
         ("sign-ins", "chat_key", json!({})),
         ("agent delete", "agent_end", json!({ "agent": "cloud" })),
         ("a command", "command", json!({ "line": "/waiting" })),
+        ("ports", "port_open", json!({ "port": 3000 })),
     ] {
         let said = on_stream(
             &t.a_dir,
@@ -1598,6 +1599,7 @@ async fn a_stream_a_computer_opens_is_a_member_of_the_hub_and_nothing_more() {
         "GET /client/v1/agents HTTP/1.1\r\nHost: hub\r\nAuthorization: Bearer x\r\nConnection: close\r\n\r\n".to_string(),
         post("/client/v1/pair", &json!({})),
         post("/hub/v1/join", &json!({})),
+        "GET /ports/v1/3000 HTTP/1.1\r\nHost: hub\r\nUpgrade: ark-port\r\nAuthorization: Bearer x\r\nConnection: close\r\n\r\n".to_string(),
     ] {
         let said = on_stream(&t.a_dir, &request).await;
         assert!(said.starts_with("HTTP/1.1 404"), "{request}: {said}");
@@ -3010,4 +3012,58 @@ async fn a_phone_terminal_on_a_mirror_project_opens_on_its_computer_without_a_co
     )
     .await;
     assert_eq!(ended.status().as_u16(), 200);
+}
+
+/// ADR 0164: the hub's window opens a joined computer's port through the dial, with the hub
+/// token. That token cannot ask the computer to listen.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_joined_computers_port_opens_on_the_hub_through_its_dial() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let hub = hub(a.path()).await;
+    let (_laptop, laptop_url) = computer_at(b.path()).await;
+    let code = invite(&hub).await;
+    join(b.path(), &hub.url, &code, "macbook").await.unwrap();
+    let links = hub.host.links();
+    assert!(until(30, async || links.ports("macbook")).await);
+
+    let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = server.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = server.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                if s.read(&mut buf).await.unwrap_or(0) > 0 {
+                    let _ = s.write_all(b"from the laptop").await;
+                }
+            });
+        }
+    });
+    let v = hub
+        .host
+        .call(
+            "port_open",
+            json!({ "runtime": links.runtime_id("macbook").unwrap(), "port": port }),
+        )
+        .await
+        .unwrap();
+    let here = v["port"].as_u64().unwrap() as u16;
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", here))
+        .await
+        .unwrap();
+    s.write_all(b"hi").await.unwrap();
+    let mut said = String::new();
+    tokio::time::timeout(Duration::from_secs(10), s.read_to_string(&mut said))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(said, "from the laptop");
+
+    let why = Client::new(&laptop_url, &hub_token(&hub, "macbook"))
+        .call("port_open", json!({ "runtime": "x", "port": port }))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(!why.is_empty() && !why.contains("not linked"), "{why}");
 }

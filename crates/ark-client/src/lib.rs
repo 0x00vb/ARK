@@ -95,6 +95,53 @@ impl Client {
         self.call("hello", json!({})).await
     }
 
+    /// A connection to loopback port `port` on the runtime's computer (ADR 0164).
+    pub async fn port(&self, port: u16) -> anyhow::Result<reqwest::Upgraded> {
+        // An upgrade is HTTP/1.1.
+        let r = self
+            .port_request(port)
+            .version(reqwest::Version::HTTP_11)
+            .header(reqwest::header::CONNECTION, "Upgrade")
+            .header(reqwest::header::UPGRADE, "ark-port")
+            .send()
+            .await
+            .map_err(|e| self.unreachable(e))?;
+        anyhow::ensure!(
+            r.status() == reqwest::StatusCode::SWITCHING_PROTOCOLS,
+            "the port did not open ({})",
+            r.status()
+        );
+        Ok(r.upgrade().await?)
+    }
+
+    /// What the runtime says about loopback port `port` there: `{listening, ark}`.
+    pub async fn port_probe(&self, port: u16) -> anyhow::Result<Value> {
+        let r = self
+            .port_request(port)
+            .timeout(std::time::Duration::from_secs(8))
+            .send()
+            .await
+            .map_err(|e| self.unreachable(e))?;
+        let status = r.status();
+        // A refused port says why in its body; a refused token does not.
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            self.status(status.as_u16())?;
+        }
+        let v: Value = r.json().await?;
+        anyhow::ensure!(
+            status.is_success(),
+            "{}",
+            v["error"].as_str().unwrap_or("the port is not open there")
+        );
+        Ok(v)
+    }
+
+    fn port_request(&self, port: u16) -> reqwest::RequestBuilder {
+        self.http
+            .get(format!("{}/ports/v1/{port}", self.base))
+            .bearer_auth(&self.token)
+    }
+
     /// The version-independent contract offered at this address.
     pub async fn bootstrap(&self) -> anyhow::Result<ark_protocol::Bootstrap> {
         self.client_get("/client/bootstrap", false).await

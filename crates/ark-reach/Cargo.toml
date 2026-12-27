@@ -10,6 +10,7 @@ description = "Setting up a computer over SSH (ADR 0052): its hosts, one connect
 ark-os = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 sha2 = "0.10"
 
 [dev-dependencies]

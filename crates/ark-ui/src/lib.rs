@@ -46,6 +46,7 @@ mod native_push;
 mod notify;
 #[cfg(feature = "desktop-updater")]
 pub mod page_updates;
+mod ports;
 pub mod push;
 pub mod remote;
 pub mod resource;

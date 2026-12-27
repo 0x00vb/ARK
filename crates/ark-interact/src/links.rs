@@ -81,6 +81,8 @@ pub struct Shown {
     /// The kinds of resource it opens for this runtime (`file`, `terminal`, `browser`), as its
     /// `hello` says. Empty from an older version.
     pub opens: Vec<String>,
+    /// It carries a port there to here (ADR 0164).
+    pub ports: bool,
 }
 
 struct Followed {
@@ -91,6 +93,7 @@ struct Followed {
     runtime: Mutex<Option<String>>,
     project_terminal: Mutex<bool>,
     opens: Mutex<Vec<String>>,
+    ports: Mutex<bool>,
     items: Mutex<Vec<Item>>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -253,6 +256,7 @@ impl Links {
                 runtime: Mutex::new(None),
                 project_terminal: Mutex::new(false),
                 opens: Mutex::new(Vec::new()),
+                ports: Mutex::new(false),
                 items: Mutex::new(Vec::new()),
                 task: Mutex::new(None),
             });
@@ -344,10 +348,21 @@ impl Links {
                 had_items: !f.items.lock().unwrap().is_empty(),
                 project_terminal: *f.project_terminal.lock().unwrap(),
                 opens: f.opens.lock().unwrap().clone(),
+                ports: *f.ports.lock().unwrap(),
             })
             .collect();
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out
+    }
+
+    /// Whether the linked runtime `name` carries ports (its `hello` said so).
+    pub fn ports(&self, name: &str) -> bool {
+        self.get(name).is_ok_and(|f| *f.ports.lock().unwrap())
+    }
+
+    /// The client of the link `name`, for its port route. The token stays inside it.
+    pub fn port_client(&self, name: &str) -> Option<Client> {
+        self.get(name).ok().map(|f| f.client.clone())
     }
 
     fn get(&self, runtime: &str) -> anyhow::Result<Arc<Followed>> {
@@ -657,6 +672,7 @@ async fn follow(
                     *f.runtime.lock().unwrap() = Some(id.to_string());
                 }
                 *f.project_terminal.lock().unwrap() = v["project_terminal"] == true;
+                *f.ports.lock().unwrap() = v["ports"] == true;
                 *f.opens.lock().unwrap() = v["opens"]
                     .as_array()
                     .into_iter()

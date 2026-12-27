@@ -360,6 +360,24 @@ impl Processes {
         ports
     }
 
+    /// Whether a process started here, in any project, serves `port` itself. `None` where the
+    /// system cannot tell. Asks the system, so call it off the async threads.
+    pub fn serves(&self, port: u16) -> Option<bool> {
+        if !cfg!(any(target_os = "macos", target_os = "linux")) {
+            return None;
+        }
+        let roots: std::collections::HashSet<PathBuf> = self
+            .inner
+            .procs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|p| p.running())
+            .map(|p| p.root.clone())
+            .collect();
+        Some(roots.iter().any(|root| self.serving(root).contains(&port)))
+    }
+
     /// A handle that does not keep the service alive: what runs is still stopped when the
     /// runtime goes away, and the handle then gives nothing.
     pub fn downgrade(&self) -> WeakProcesses {

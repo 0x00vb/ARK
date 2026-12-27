@@ -10,6 +10,7 @@
 //! | [`find`] | a program on `PATH` or where its installer puts it; an installed app |
 //! | [`process`] | starting a program the same way everywhere; stopping it with everything it started; whether a process is alive; a windowed app's `PATH` and console; the runtime's own credentials kept out of a child's environment |
 //! | [`open`] | a link or a file in the person's default app, never through a shell |
+//! | [`ports`] | the TCP ports this runtime listens on itself |
 //! | [`fs`] | replacing a file atomically; names every OS accepts; files only their owner reads; folders only their owner changes |
 //! | [`time`] | the local UTC offset |
 //! | [`shell`] | the person's interactive shell, for a terminal |
@@ -20,6 +21,7 @@ pub mod dirs;
 pub mod find;
 pub mod fs;
 pub mod open;
+pub mod ports;
 pub mod process;
 pub mod shell;
 pub mod time;

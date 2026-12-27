@@ -39,6 +39,7 @@ mod client_creation;
 mod client_ops;
 pub(crate) use client_ops::{ClientUploadError, CLIENT_UPLOAD_BYTES, CLIENT_UPLOAD_PART_BYTES};
 mod client_work;
+mod learn;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -62,6 +63,7 @@ use ark_interact::orchestration::{event_line, Control, ControlOutcome};
 use ark_interact::trace::interpret;
 use ark_interact::{Effect, Interaction, Labels, PendingApproval, TurnControl};
 use ark_sdk::prelude::ark_core::{Focus, SessionId};
+use ark_sdk::prelude::ark_runtime::learn::Signal;
 use ark_sdk::prelude::ark_runtime::STATE_DIGEST_ITEMS;
 use ark_sdk::prelude::*;
 use base64::Engine as _;
@@ -2151,8 +2153,13 @@ impl Host {
                     .client_agent(&request.target)
                     .map_err(ClientMutationError::Store)?
                 {
-                    self.apply_client_agent_model(&entry, &input.model, &record_id)
-                        .await?
+                    let done = self
+                        .apply_client_agent_model(&entry, &input.model, &record_id)
+                        .await?;
+                    if let (("completed", _), Some(chat)) = (done, &entry.agent.session) {
+                        self.learn_model_change(chat, &requested_model_spec(&input.model));
+                    }
+                    done
                 } else {
                     let requested_model = requested_model_spec(&input.model);
                     let already_applied = self
@@ -2183,6 +2190,10 @@ impl Host {
                                         match ix.select_model(prepared.spec, prepared.router) {
                                             Ok(_) => {
                                                 conv.note(&ix);
+                                                self.learn_model_change(
+                                                    &request.target,
+                                                    &requested_model,
+                                                );
                                                 ("completed", "Model changed")
                                             }
                                             Err(_) => {
@@ -3972,6 +3983,12 @@ impl Host {
                     .engine
                     .restore_file(&scope, &ArtifactId(s("artifact")))?;
                 self.files_changed(&scope, std::slice::from_ref(&restored.path));
+                self.learn_in(
+                    scope.as_str(),
+                    Signal::Undone {
+                        path: restored.path.clone(),
+                    },
+                );
                 Ok(serde_json::to_value(restored)?)
             }
             O::UploadParts => {
@@ -4610,10 +4627,18 @@ impl Host {
                     Control::Retry { task: s("task") }
                 };
                 if kind == O::CancelTask {
+                    let task = s("task");
+                    let live = o
+                        .task(&task)
+                        .is_some_and(|t| ark_interact::state_view::task(t.state).live);
                     // The stop is requested at once; a turn that cannot be cut short (a model
                     // call that has to finish) ends later, and the caller must not wait for it.
                     let cancel = self.control_on(&o, control);
-                    return match tokio::time::timeout(CANCEL_WAIT, cancel).await {
+                    let done = tokio::time::timeout(CANCEL_WAIT, cancel).await;
+                    if live && done.as_ref().map_or(true, Result::is_ok) {
+                        self.learn_in_task(&task, Signal::Stopped { task: task.clone() });
+                    }
+                    return match done {
                         Ok(done) => done.map(|_| json!({})),
                         Err(_) => Ok(json!({ "stopping": true })),
                     };
@@ -5713,14 +5738,38 @@ impl Host {
                     serde_json::from_value(params["decision"].clone())?;
                 // A question a task kept, whose run is gone (a restart): its id is a string.
                 if let Some(question) = params["id"].as_str() {
+                    let asked = (decision == ApprovalDecision::Deny)
+                        .then(|| self.kept_question(question))
+                        .flatten();
                     self.orchs.answer(question, decision)?;
+                    if let Some((task, class)) = asked {
+                        self.learn_in_task(
+                            &task,
+                            Signal::Denied {
+                                task: task.clone(),
+                                class,
+                            },
+                        );
+                    }
                     self.emit(json!({ "kind": "approval_closed", "id": question }));
                     return Ok(Some(json!({})));
                 }
                 let id = n("id").unwrap_or(0);
                 match self.approvals.lock().unwrap().remove(&id) {
-                    Some((_, reply)) => {
+                    Some((shown, reply)) => {
                         let _ = reply.send(decision);
+                        if decision == ApprovalDecision::Deny {
+                            let request = &shown["request"];
+                            if let (Some(task), Some(class)) =
+                                (request["task"].as_str(), request["class"].as_str())
+                            {
+                                let denied = Signal::Denied {
+                                    task: task.to_string(),
+                                    class: class.to_string(),
+                                };
+                                self.learn_in_task(task, denied);
+                            }
+                        }
                         self.emit(json!({ "kind": "approval_closed", "id": id }));
                         Ok(json!({}))
                     }
@@ -6276,8 +6325,13 @@ impl Host {
             }
             "model" => {
                 let spec = s("spec");
-                self.change(move |ix| ix.choose_model(&spec).map(|_| ()))
-                    .await
+                let chat = self.session_id();
+                let to = spec.clone();
+                let changed = self
+                    .change(move |ix| ix.choose_model(&spec).map(|_| ()))
+                    .await?;
+                self.learn_model_change(&chat, &to);
+                Ok(changed)
             }
             // The current chat's stored turns (`session`: another chat's), while turns run too.
             "transcript" => {
@@ -7258,6 +7312,7 @@ impl Host {
                 ix.choose_model(&s("spec"))?;
                 conv.note(&ix);
                 drop(ix);
+                self.learn_model_change(&session, &s("spec"));
                 Ok(self.summary_of(&conv))
             }
             "chat_execution_mode" => {

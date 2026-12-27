@@ -13,6 +13,9 @@ fn chat(engine: &Engine, project: &ark_core::ProjectId) -> SessionId {
         .unwrap();
     session
 }
+fn counts(kept: memory::Kept) -> (usize, usize) {
+    (kept.added.len(), kept.forgotten)
+}
 fn done(text: &str) -> Completion {
     Completion {
         content: text.into(),
@@ -465,13 +468,17 @@ fn what_the_person_said_is_recalled_newest_first_without_a_word_match_and_bounde
     let p = engine.create_project("one", "").unwrap();
     let s = chat(&engine, &p.id);
     assert_eq!(
-        memory::keep_person_said(&engine.store, &p.id, &s, "My manager is Rosa Vidal.", true)
-            .unwrap(),
+        counts(
+            memory::keep_person_said(&engine.store, &p.id, &s, "My manager is Rosa Vidal.", true)
+                .unwrap()
+        ),
         (1, 0)
     );
     assert_eq!(
-        memory::keep_person_said(&engine.store, &p.id, &s, "My manager is Rosa Vidal.", true)
-            .unwrap(),
+        counts(
+            memory::keep_person_said(&engine.store, &p.id, &s, "My manager is Rosa Vidal.", true)
+                .unwrap()
+        ),
         (0, 0),
         "the same sentence once"
     );
@@ -569,7 +576,9 @@ fn a_newer_sentence_on_the_same_subject_replaces_the_older_and_forget_removes_on
             .map(|m| m.body)
             .collect()
     };
-    let keep = |text: &str| memory::keep_person_said(&engine.store, &p.id, &s, text, true).unwrap();
+    let keep = |text: &str| {
+        counts(memory::keep_person_said(&engine.store, &p.id, &s, text, true).unwrap())
+    };
     keep("My manager is Rosa Vidal.");
     keep("I prefer reports in Spanish, thanks.");
     assert_eq!(keep("Now my manager is Ana Ruiz."), (1, 0));
@@ -595,7 +604,9 @@ fn a_newer_sentence_on_the_same_subject_replaces_the_older_and_forget_removes_on
         "said again, kept again"
     );
     assert_eq!(
-        memory::keep_person_said(&engine.store, &p.id, &s, "My boss is Ana.", false).unwrap(),
+        counts(
+            memory::keep_person_said(&engine.store, &p.id, &s, "My boss is Ana.", false).unwrap()
+        ),
         (0, 0),
         "kept another way this turn"
     );
@@ -607,7 +618,9 @@ fn a_subject_is_the_whole_phrase_so_different_facts_both_stay() {
     let engine = Engine::open_with(dir.path(), Registry::new()).unwrap();
     let p = engine.create_project("one", "").unwrap();
     let s = chat(&engine, &p.id);
-    let keep = |text: &str| memory::keep_person_said(&engine.store, &p.id, &s, text, true).unwrap();
+    let keep = |text: &str| {
+        counts(memory::keep_person_said(&engine.store, &p.id, &s, text, true).unwrap())
+    };
     for text in [
         "My favorite color is blue.",
         "My favorite food is pizza.",
@@ -644,14 +657,16 @@ fn a_subject_is_the_whole_phrase_so_different_facts_both_stay() {
         "\"call me tomorrow\" is not a name"
     );
     assert_eq!(
-        memory::keep_person_said(
-            &engine.store,
-            &p.id,
-            &s,
-            &format!("{}\nForget my dog.", "x\n".repeat(13)),
-            true
-        )
-        .unwrap(),
+        counts(
+            memory::keep_person_said(
+                &engine.store,
+                &p.id,
+                &s,
+                &format!("{}\nForget my dog.", "x\n".repeat(13)),
+                true
+            )
+            .unwrap()
+        ),
         (0, 0),
         "pasted text forgets nothing"
     );

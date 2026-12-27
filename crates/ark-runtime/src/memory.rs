@@ -71,10 +71,7 @@ fn lasting(sentence: &str) -> bool {
         return false;
     }
     let lower = sentence.to_lowercase();
-    let words: Vec<&str> = lower
-        .split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .filter(|w| !w.is_empty())
-        .collect();
+    let words = word_list(&lower);
     if secret(&lower, &words)
         || lower.contains("http")
         || lower.contains("www.")
@@ -151,6 +148,19 @@ fn lasting(sentence: &str) -> bool {
         matches!(*w, "always" | "never" | "siempre" | "nunca")
             && (i == 0 || SUBJECT.contains(&words[i - 1]))
     })
+}
+
+fn word_list(lower: &str) -> Vec<&str> {
+    lower
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Whether `text` holds a word or phrase of a secret (ADR 0136, 0166): such text is never kept.
+pub fn secret_text(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    secret(&lower, &word_list(&lower))
 }
 
 /// Words and phrases of a secret: such a sentence is never kept (ADR 0136).
@@ -302,10 +312,7 @@ fn subject(sentence: &str) -> Option<String> {
 /// eso". `Some(words)`: the words that name it, empty for the latest.
 fn forget_request(sentence: &str) -> Option<Vec<String>> {
     let lower = sentence.to_lowercase();
-    let words: Vec<&str> = lower
-        .split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .filter(|w| !w.is_empty())
-        .collect();
+    let words = word_list(&lower);
     let lead = words.iter().position(|w| {
         !matches!(
             *w,
@@ -338,14 +345,14 @@ fn forget_request(sentence: &str) -> Option<Vec<String>> {
 /// (ADR 0136): a request to forget forgets what it names (the latest when it names nothing);
 /// lasting sentences are kept, active, as a `remember` command's are; a newer one on the same
 /// subject replaces the older. At most [`SAID_KEPT`] are kept; the oldest are forgotten.
-/// `keep: false` only forgets (the turn kept it another way). Returns (kept, forgotten).
+/// `keep: false` only forgets (the turn kept it another way).
 pub fn keep_person_said(
     store: &Store,
     project: &ProjectId,
     session: &SessionId,
     input: &str,
     keep: bool,
-) -> Result<(usize, usize), AgentError> {
+) -> Result<Kept, AgentError> {
     let active = |store: &Store| -> Result<Vec<ark_core::ProjectMemory>, AgentError> {
         let mut v: Vec<_> = store
             .project_memories(project)?
@@ -377,7 +384,7 @@ pub fn keep_person_said(
             forgotten += 1;
         }
     }
-    let mut added = 0;
+    let mut added = Vec::new();
     for sentence in lasting_sentences(input).into_iter().filter(|_| keep) {
         if forget_request(&sentence).is_some() {
             continue;
@@ -417,14 +424,22 @@ pub fn keep_person_said(
                 previous.map(|m| m.id.clone()),
             )?;
         }
-        added += 1;
+        added.push(sentence);
     }
-    if added > 0 {
+    if !added.is_empty() {
         for old in active(store)?.iter().skip(SAID_KEPT) {
             store.review_memory(project, old.id.as_str(), MemoryReview::Forget, session)?;
         }
     }
-    Ok((added, forgotten))
+    Ok(Kept { added, forgotten })
+}
+
+/// What [`keep_person_said`] did: the sentences it kept, as the person wrote them, and how many
+/// it forgot.
+#[derive(Debug, Default)]
+pub struct Kept {
+    pub added: Vec<String>,
+    pub forgotten: usize,
 }
 
 fn normalized(text: &str) -> String {

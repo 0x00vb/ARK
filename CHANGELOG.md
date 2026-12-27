@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `ark_runtime::memory::keep_person_said` returns `Kept { added, forgotten }`, the sentences it
+  kept as the person wrote them, not a `(usize, usize)`.
+
+### Added
+
+- Signals from the person's actions (ADR 0166): `ark_runtime::learn::{Signal, record, signals}`
+  keep a stop, a refused approval, a model change on a chat with a turn, an undone file and a
+  sentence ADR 0136 kept, as `learn_signal` records of the agent's project (30 days, 200 an
+  agent, 14 days once read). Recorded only at the window's and the phone's operations; text only
+  for a sentence, never one with a secret. `ark_runtime::memory::secret_text`. Nothing reads
+  them yet.
+
 ## [0.72.0] - 2026-12-27
 
 ### Breaking

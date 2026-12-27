@@ -847,14 +847,29 @@ impl Inner {
             .tool_calls
             .iter()
             .any(|c| c.action == crate::tools::ROLE_SET && c.ok == Some(true));
-        if let Err(error) = ark_runtime::memory::keep_person_said(
+        let scope = ProjectId(agent.scope.clone());
+        let kept = match ark_runtime::memory::keep_person_said(
             &self.engine.store,
-            &ProjectId(agent.scope.clone()),
-            &ark_core::SessionId(chat),
+            &scope,
+            &ark_core::SessionId(chat.clone()),
             &task.objective,
             !role_set,
         ) {
-            tracing::warn!(agent = %agent.name, %error, "could not keep what the person said");
+            Ok(kept) => kept,
+            Err(error) => {
+                tracing::warn!(agent = %agent.name, %error, "could not keep what the person said");
+                return;
+            }
+        };
+        for text in kept.added {
+            let said = ark_runtime::learn::Signal::Said {
+                chat: chat.clone(),
+                turn: id.to_string(),
+                text,
+            };
+            if let Err(error) = ark_runtime::learn::record(&self.engine.store, &scope, said) {
+                tracing::warn!(agent = %agent.name, %error, "could not record what the person said");
+            }
         }
     }
 

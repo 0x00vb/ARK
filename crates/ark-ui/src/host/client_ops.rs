@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use ark_interact::ark_orchestrate::{AgentState, TaskState};
 use ark_interact::state_view;
 use ark_sdk::prelude::ark_files;
+use ark_sdk::prelude::ark_runtime::learn::Signal;
 
 use super::agent_conversations::{thread_of_chat, AgentUnavailable, ClientAgent};
 use super::*;
@@ -215,7 +216,15 @@ impl Host {
             let control = Control::Cancel {
                 task: task.id.clone(),
             };
-            match tokio::time::timeout(CANCEL_WAIT, self.control_on(&orchestrator, control)).await {
+            let stop = tokio::time::timeout(CANCEL_WAIT, self.control_on(&orchestrator, control));
+            let stop = stop.await;
+            if stop.as_ref().map_or(true, Result::is_ok) {
+                let stopped = Signal::Stopped {
+                    task: task.id.clone(),
+                };
+                self.learn_in(&entry.agent.scope, stopped);
+            }
+            match stop {
                 Ok(Ok(_)) if answer == IDLE => answer = STOPPED,
                 Ok(Ok(_)) => {}
                 Ok(Err(error)) => tracing::info!(%error, "a task was not stopped"),

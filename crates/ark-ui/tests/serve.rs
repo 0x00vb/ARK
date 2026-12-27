@@ -4914,6 +4914,11 @@ async fn the_phone_renames_and_stops_plain_chats_and_refuses_what_it_cannot() {
     assert_eq!(owned["status"], "refused", "{owned}");
     let idle = runtime.run("chat.stop", &chat, json!({})).await;
     assert_eq!(idle["status"], "no_longer_applicable", "{idle}");
+    assert!(runtime
+        .store
+        .list_records("learn_signal", None)
+        .unwrap()
+        .is_empty());
 
     runtime.chat_send(&chat, "Hold this turn.").await;
     let busy = runtime
@@ -4934,6 +4939,14 @@ async fn the_phone_renames_and_stops_plain_chats_and_refuses_what_it_cannot() {
     assert_eq!(runtime.phone.send(&stop).await, stopped);
     runtime.release.send(true).unwrap();
     runtime.idle(&chat).await;
+    assert!(
+        runtime
+            .store
+            .list_records("learn_signal", None)
+            .unwrap()
+            .is_empty(),
+        "a plain chat has no agent to learn"
+    );
 
     // Another device's epoch is refused before anything runs.
     let mut foreign: Value = serde_json::from_str(&runtime.phone.mutation_numbered(
@@ -4987,6 +5000,10 @@ async fn the_phone_stops_renames_deletes_and_restores_an_agent() {
     }
     let tasks = runtime.store.list_records("orch_task", None).unwrap();
     assert_eq!(tasks[0]["state"], "cancelled", "{tasks:?}");
+    let kept = runtime.store.list_records("learn_signal", None).unwrap();
+    assert_eq!(kept.len(), 1, "the phone's stop is one signal: {kept:?}");
+    assert_eq!(kept[0]["signal"]["kind"], "stopped");
+    assert_eq!(kept[0]["signal"]["task"], tasks[0]["id"]);
 
     let renamed = runtime
         .run("agent.rename", &id, json!({"title":"Scout"}))

@@ -27,6 +27,9 @@ use crate::engine::Engine;
 use crate::error::AgentError;
 use crate::harness::HarnessOutcome;
 use crate::metrics::Metrics;
+use crate::turn::{
+    classify, transition, OutcomeEvent, Stored, TurnOutcome, TurnRefused, UNKNOWN_REASON,
+};
 
 /// How much of the conversation rides along with each new turn.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -417,6 +420,9 @@ pub fn posts(
 }
 
 /// One stored exchange. The full text is kept for the human; the model sees a clip.
+///
+/// How it ended is six private fields, stored as they always were. They change only through
+/// [`Turn::apply`] and are read as one [`TurnOutcome`] by [`Turn::outcome`].
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Turn {
     pub index: u32,
@@ -425,7 +431,7 @@ pub struct Turn {
     #[serde(default)]
     pub cited: Vec<String>,
     #[serde(default)]
-    pub cancelled: bool,
+    cancelled: bool,
     /// Messages the user sent while this turn ran that reached the model.
     #[serde(default)]
     pub steered: Vec<String>,
@@ -439,15 +445,15 @@ pub struct Turn {
     /// The turn did not finish: it failed, or the process stopped while it ran. `answer` is
     /// then empty and `error` says why.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub incomplete: bool,
+    incomplete: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    error: Option<String>,
     /// The process running the turn, while it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pid: Option<u32>,
+    pid: Option<u32>,
     /// When that process started, to tell it from a later one with the same pid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pid_start: Option<u64>,
+    pid_start: Option<u64>,
     /// What this turn works on when it continues an unfinished one (ADR 0050): the first
     /// request of the chain and what the person said about it since. `None`: its own input.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -455,7 +461,7 @@ pub struct Turn {
     /// It answered because it reached its step limit, not because the work was done
     /// ([`HarnessOutcome::ran_out`]): the next turn continues its goal.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub ran_out: bool,
+    ran_out: bool,
     /// Authority frozen when this turn began.
     #[serde(default)]
     pub execution_mode: ExecutionMode,
@@ -561,10 +567,23 @@ impl Turn {
     /// Whether this turn did not finish (it failed, the process stopped, or the person
     /// stopped it): the next turn continues it.
     pub fn unfinished(&self) -> bool {
-        self.incomplete || self.cancelled || self.ran_out
+        !matches!(self.outcome(), TurnOutcome::Done)
     }
 
-    fn placeholder(index: u32, input: &str) -> Turn {
+    /// How this turn ended, read from its stored fields.
+    pub fn outcome(&self) -> TurnOutcome {
+        classify(&Stored {
+            cancelled: self.cancelled,
+            failed: self.incomplete || self.error.is_some(),
+            error: self.error.as_deref(),
+            pid: self.pid,
+            pid_start: self.pid_start,
+            ran_out: self.ran_out,
+        })
+    }
+
+    /// A turn that has just begun: running, owned by this process.
+    pub fn begin(index: u32, input: &str) -> Turn {
         Turn {
             index,
             input: input.to_string(),
@@ -583,6 +602,59 @@ impl Turn {
             ran_out: false,
             execution_mode: ExecutionMode::Manual,
         }
+    }
+
+    /// The one writer of how a turn ended. A refused event leaves the turn as it was.
+    pub fn apply(&mut self, event: OutcomeEvent) -> Result<(), TurnRefused> {
+        let next = transition(&self.outcome(), &event)?;
+        self.cancelled = false;
+        self.incomplete = false;
+        self.error = None;
+        self.pid = None;
+        self.pid_start = None;
+        self.ran_out = false;
+        match next {
+            TurnOutcome::Running { pid, pid_start } => {
+                self.incomplete = true;
+                self.pid = Some(pid);
+                self.pid_start = pid_start;
+            }
+            TurnOutcome::Done => {}
+            TurnOutcome::RanOut => self.ran_out = true,
+            TurnOutcome::Stopped => self.cancelled = true,
+            TurnOutcome::Interrupted => {
+                self.incomplete = true;
+                self.error = Some(INTERRUPTED.to_string());
+            }
+            TurnOutcome::Failed { error } => {
+                self.incomplete = true;
+                self.error = Some(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// The turn as stored, ended by `event`. It begins running, so no row refuses it.
+    fn ended(mut self, event: OutcomeEvent) -> Turn {
+        if let Err(refused) = self.apply(event) {
+            refused.report(self.index);
+        }
+        self
+    }
+
+    /// Whether the person stopped it (the raw field).
+    pub fn cancelled(&self) -> bool {
+        self.cancelled
+    }
+
+    /// Whether it did not finish (the raw field).
+    pub fn incomplete(&self) -> bool {
+        self.incomplete
+    }
+
+    /// Why it ended in an error (the raw field).
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
     }
 }
 
@@ -893,10 +965,7 @@ impl Session {
                     if close_interrupted && !crate::process::writer_alive(pid, t.pid_start) =>
                 {
                     t.index = count;
-                    t.incomplete = true;
-                    t.error = Some(INTERRUPTED.to_string());
-                    t.pid = None;
-                    t.pid_start = None;
+                    let t = t.ended(OutcomeEvent::ProcessGone);
                     session.push_turn(engine, t, &Metrics::default())?;
                 }
                 Some(_) => {}
@@ -1172,23 +1241,27 @@ impl Session {
             for (i, t) in self.recent.iter().enumerate() {
                 // What got no answer is what the person's next message is about: it is
                 // carried whole, not as the one-line summary an answered message gets.
-                if t.cancelled || t.incomplete {
+                let outcome = t.outcome();
+                let unanswered = !matches!(outcome, TurnOutcome::Done | TurnOutcome::RanOut);
+                if unanswered {
                     let whole = clip_block(&t.user_text(), p.newest_answer_chars);
                     write_block(&mut s, "[user]", &whole);
                 } else {
                     let _ = writeln!(s, "  [user] {}", clip(&t.user_text(), p.input_chars));
                 }
-                let reply = if t.cancelled {
-                    "(cancelled before answering)".to_string()
-                } else if t.incomplete {
-                    format!(
-                        "(did not finish: {})",
-                        t.error.as_deref().unwrap_or("unknown reason")
-                    )
-                } else if i == newest {
-                    clip_block(&t.answer, p.newest_answer_chars)
-                } else {
-                    clip_block(&t.answer, p.older_answer_chars)
+                let reply = match outcome {
+                    TurnOutcome::Stopped => "(cancelled before answering)".to_string(),
+                    TurnOutcome::Failed { error } => format!("(did not finish: {error})"),
+                    TurnOutcome::Interrupted => format!("(did not finish: {INTERRUPTED})"),
+                    TurnOutcome::Running { .. } => {
+                        format!("(did not finish: {UNKNOWN_REASON})")
+                    }
+                    TurnOutcome::Done | TurnOutcome::RanOut if i == newest => {
+                        clip_block(&t.answer, p.newest_answer_chars)
+                    }
+                    TurnOutcome::Done | TurnOutcome::RanOut => {
+                        clip_block(&t.answer, p.older_answer_chars)
+                    }
                 };
                 write_block(&mut s, "[you]", &reply);
             }
@@ -1245,11 +1318,12 @@ impl Session {
             return Ok(None);
         };
         let goal = last.effective_goal();
-        let error = last.error.clone().or_else(|| {
+        let outcome = last.outcome();
+        let stopped = outcome == TurnOutcome::Stopped;
+        let error = last.error().map(str::to_string).or_else(|| {
             last.ran_out
                 .then(|| "it reached its step limit before the work was done".to_string())
         });
-        let stopped = last.cancelled && !last.incomplete;
         let mut turns: Vec<u32> = chain.iter().map(|t| t.index).collect();
         turns.reverse();
         let works: Vec<String> = turns.iter().map(|i| self.work_of(*i)).collect();
@@ -1311,7 +1385,7 @@ impl Session {
         goal: Option<Goal>,
         images: Vec<String>,
     ) -> Result<(), AgentError> {
-        let mut t = Turn::placeholder(self.record.turn_count, input);
+        let mut t = Turn::begin(self.record.turn_count, input);
         t.execution_mode = self.record.execution_mode;
         t.goal = goal.clone();
         t.images = images.clone();
@@ -1340,7 +1414,7 @@ impl Session {
             return Ok(());
         };
         let mut t = readable_turn(v);
-        if t.index != index || t.pid.is_none() {
+        if t.index != index || !matches!(t.outcome(), TurnOutcome::Running { .. }) {
             return Ok(());
         }
         t.steered.push(message.to_string());
@@ -1362,32 +1436,26 @@ impl Session {
         input: &str,
         outcome: &HarnessOutcome,
     ) -> Result<(), AgentError> {
-        let interrupted = outcome.interrupted;
-        let turn = Turn {
-            index: self.record.turn_count,
-            input: input.to_string(),
-            answer: outcome.answer.clone(),
-            cited: outcome
-                .cited
-                .iter()
-                .map(|c| c.short().to_string())
-                .collect(),
-            cancelled: outcome.cancelled && !interrupted,
-            steered: outcome.steered.clone(),
-            images: self.images.clone(),
-            metrics: outcome.metrics.clone(),
-            at: OffsetDateTime::now_utc(),
-            incomplete: interrupted,
-            error: interrupted.then(|| INTERRUPTED.to_string()),
-            pid: None,
-            pid_start: None,
-            goal: self.goal.clone(),
-            ran_out: outcome.ran_out && !outcome.cancelled,
-            execution_mode: self
-                .turn_execution_mode
-                .unwrap_or(self.record.execution_mode),
-            // `outcome.steered` is what reached the model; it holds what `steered_now` kept.
-        };
+        let mut turn = Turn::begin(self.record.turn_count, input);
+        turn.answer = outcome.answer.clone();
+        turn.cited = outcome
+            .cited
+            .iter()
+            .map(|c| c.short().to_string())
+            .collect();
+        // `outcome.steered` is what reached the model; it holds what `steered_now` kept.
+        turn.steered = outcome.steered.clone();
+        turn.images = self.images.clone();
+        turn.metrics = outcome.metrics.clone();
+        turn.goal = self.goal.clone();
+        turn.execution_mode = self
+            .turn_execution_mode
+            .unwrap_or(self.record.execution_mode);
+        let turn = turn.ended(OutcomeEvent::Finish {
+            cancelled: outcome.cancelled,
+            interrupted: outcome.interrupted,
+            ran_out: outcome.ran_out,
+        });
         self.push_turn(engine, turn, &outcome.metrics)
     }
 
@@ -1398,17 +1466,15 @@ impl Session {
         input: &str,
         error: &str,
     ) -> Result<(), AgentError> {
-        let mut t = Turn::placeholder(self.record.turn_count, input);
+        let mut t = Turn::begin(self.record.turn_count, input);
         t.execution_mode = self
             .turn_execution_mode
             .unwrap_or(self.record.execution_mode);
-        t.error = Some(error.to_string());
-        t.pid = None;
-        t.pid_start = None;
         t.goal = self.goal.clone();
         // What the person said while it ran stays with it: the next turn's goal has it.
         t.steered = self.steered.clone();
         t.images = self.images.clone();
+        let t = t.ended(OutcomeEvent::Fail(error.to_string()));
         self.push_turn(engine, t, &Metrics::default())
     }
 
@@ -1609,21 +1675,19 @@ fn readable_turn(v: serde_json::Value) -> Turn {
     let index = v["index"].as_u64().unwrap_or(0) as u32;
     let input = v["input"].as_str().unwrap_or_default().to_string();
     serde_json::from_value(v).unwrap_or_else(|e| {
-        let mut t = Turn::placeholder(index, &input);
-        t.pid = None;
-        t.pid_start = None;
-        t.error = Some(format!("this turn's record could not be read ({e})"));
-        t
+        Turn::begin(index, &input).ended(OutcomeEvent::Fail(format!(
+            "this turn's record could not be read ({e})"
+        )))
     })
 }
 
 fn gist(t: &Turn, max: usize) -> String {
-    let answer = if t.cancelled {
-        "(cancelled)".to_string()
-    } else if t.incomplete {
-        "(did not finish)".to_string()
-    } else {
-        first_sentence(&t.answer)
+    let answer = match t.outcome() {
+        TurnOutcome::Stopped => "(cancelled)".to_string(),
+        TurnOutcome::Running { .. } | TurnOutcome::Interrupted | TurnOutcome::Failed { .. } => {
+            "(did not finish)".to_string()
+        }
+        TurnOutcome::Done | TurnOutcome::RanOut => first_sentence(&t.answer),
     };
     let cites = if t.cited.is_empty() {
         String::new()
@@ -2430,5 +2494,275 @@ mod tests {
             small.len(),
             big.len()
         );
+    }
+    /// The six ways a turn ends, stored by the code before the transition (a43218e), byte
+    /// for byte except `at` and the pid, which are fixed. The stored form must not change.
+    /// The literals are `serde_json::to_string` output at a43218e.
+    const FROZEN: [(&str, &str); 6] = [
+        (
+            "running",
+            r#"{"index":0,"input":"hi","answer":"","cited":[],"cancelled":false,"steered":[],"metrics":{"model_calls":{},"calls_by_model":{},"prompt_tokens":0,"completion_tokens":0,"cached_tokens":0,"cache_write_tokens":0,"tokens_measured":false,"tool_calls":0,"duplicate_tool_calls":0,"cards_created":0,"evidence_reused":0,"retrievals":0,"state_updates":0,"steps":0,"peak_prompt_tokens":0,"provider_retries":0,"elapsed_ms":0},"at":"1970-01-01T00:00:00Z","incomplete":true,"pid":4242,"pid_start":7,"execution_mode":"auto"}"#,
+        ),
+        (
+            "done",
+            r#"{"index":0,"input":"hi","answer":"ok","cited":[],"cancelled":false,"steered":[],"metrics":{"model_calls":{},"calls_by_model":{},"prompt_tokens":0,"completion_tokens":0,"cached_tokens":0,"cache_write_tokens":0,"tokens_measured":true,"tool_calls":0,"duplicate_tool_calls":0,"cards_created":0,"evidence_reused":0,"retrievals":0,"state_updates":0,"steps":0,"peak_prompt_tokens":0,"provider_retries":0,"elapsed_ms":0},"at":"1970-01-01T00:00:00Z","execution_mode":"auto"}"#,
+        ),
+        (
+            "ran_out",
+            r#"{"index":0,"input":"hi","answer":"part","cited":[],"cancelled":false,"steered":[],"metrics":{"model_calls":{},"calls_by_model":{},"prompt_tokens":0,"completion_tokens":0,"cached_tokens":0,"cache_write_tokens":0,"tokens_measured":true,"tool_calls":0,"duplicate_tool_calls":0,"cards_created":0,"evidence_reused":0,"retrievals":0,"state_updates":0,"steps":0,"peak_prompt_tokens":0,"provider_retries":0,"elapsed_ms":0},"at":"1970-01-01T00:00:00Z","ran_out":true,"execution_mode":"auto"}"#,
+        ),
+        (
+            "stopped",
+            r#"{"index":0,"input":"hi","answer":"","cited":[],"cancelled":true,"steered":[],"metrics":{"model_calls":{},"calls_by_model":{},"prompt_tokens":0,"completion_tokens":0,"cached_tokens":0,"cache_write_tokens":0,"tokens_measured":true,"tool_calls":0,"duplicate_tool_calls":0,"cards_created":0,"evidence_reused":0,"retrievals":0,"state_updates":0,"steps":0,"peak_prompt_tokens":0,"provider_retries":0,"elapsed_ms":0},"at":"1970-01-01T00:00:00Z","execution_mode":"auto"}"#,
+        ),
+        (
+            "interrupted",
+            r#"{"index":0,"input":"hi","answer":"","cited":[],"cancelled":false,"steered":[],"metrics":{"model_calls":{},"calls_by_model":{},"prompt_tokens":0,"completion_tokens":0,"cached_tokens":0,"cache_write_tokens":0,"tokens_measured":true,"tool_calls":0,"duplicate_tool_calls":0,"cards_created":0,"evidence_reused":0,"retrievals":0,"state_updates":0,"steps":0,"peak_prompt_tokens":0,"provider_retries":0,"elapsed_ms":0},"at":"1970-01-01T00:00:00Z","incomplete":true,"error":"interrupted: the app stopped before this turn finished","execution_mode":"auto"}"#,
+        ),
+        (
+            "failed",
+            r#"{"index":0,"input":"hi","answer":"","cited":[],"cancelled":false,"steered":[],"metrics":{"model_calls":{},"calls_by_model":{},"prompt_tokens":0,"completion_tokens":0,"cached_tokens":0,"cache_write_tokens":0,"tokens_measured":false,"tool_calls":0,"duplicate_tool_calls":0,"cards_created":0,"evidence_reused":0,"retrievals":0,"state_updates":0,"steps":0,"peak_prompt_tokens":0,"provider_retries":0,"elapsed_ms":0},"at":"1970-01-01T00:00:00Z","incomplete":true,"error":"boom","execution_mode":"auto"}"#,
+        ),
+    ];
+
+    type Change = fn(&mut HarnessOutcome);
+
+    /// A turn stored by `f`, as the bytes its JSON has, with the clock and pid fixed.
+    fn stored_bytes(f: impl Fn(&Engine, &mut Session)) -> String {
+        let (_d, engine, mut s) = chat();
+        f(&engine, &mut s);
+        let mut t = Session::read_turns(&engine, s.id(), None)
+            .unwrap()
+            .remove(0);
+        t.at = OffsetDateTime::UNIX_EPOCH;
+        if t.pid.is_some() {
+            t.pid = Some(4242);
+            t.pid_start = Some(7);
+        }
+        serde_json::to_string(&t).unwrap()
+    }
+
+    fn frozen(label: &str) -> &'static str {
+        FROZEN.iter().find(|(l, _)| *l == label).unwrap().1
+    }
+
+    #[test]
+    fn a_begun_turn_is_stored_as_it_always_was() {
+        let bytes = stored_bytes(|e, s| s.begin_turn(e, "hi").unwrap());
+        assert_eq!(bytes, frozen("running"));
+        let t: Turn = serde_json::from_str(&bytes).unwrap();
+        assert_eq!(
+            t.outcome(),
+            TurnOutcome::Running {
+                pid: 4242,
+                pid_start: Some(7)
+            }
+        );
+    }
+
+    #[test]
+    fn a_recorded_turn_is_stored_as_it_always_was() {
+        let cases: [(&str, Change, TurnOutcome); 4] = [
+            ("done", |_| {}, TurnOutcome::Done),
+            ("ran_out", |o| o.ran_out = true, TurnOutcome::RanOut),
+            ("stopped", |o| o.cancelled = true, TurnOutcome::Stopped),
+            (
+                "interrupted",
+                |o| o.interrupted = true,
+                TurnOutcome::Interrupted,
+            ),
+        ];
+        for (label, change, outcome) in cases {
+            let bytes = stored_bytes(|e, s| {
+                s.begin_turn(e, "hi").unwrap();
+                let mut o = outcome_of(label);
+                change(&mut o);
+                s.record_turn(e, "hi", &o).unwrap();
+            });
+            assert_eq!(bytes, frozen(label), "{label}");
+            let t: Turn = serde_json::from_str(&bytes).unwrap();
+            assert_eq!(t.outcome(), outcome, "{label}");
+        }
+    }
+
+    fn outcome_of(label: &str) -> HarnessOutcome {
+        outcome(match label {
+            "done" => "ok",
+            "ran_out" => "part",
+            _ => "",
+        })
+    }
+
+    #[test]
+    fn a_failed_turn_is_stored_as_it_always_was() {
+        let bytes = stored_bytes(|e, s| {
+            s.begin_turn(e, "hi").unwrap();
+            s.fail_turn(e, "hi", "boom").unwrap();
+        });
+        assert_eq!(bytes, frozen("failed"));
+        let t: Turn = serde_json::from_str(&bytes).unwrap();
+        assert_eq!(
+            t.outcome(),
+            TurnOutcome::Failed {
+                error: "boom".into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_turn_whose_process_is_gone_is_closed_as_interrupted_when_opened() {
+        let (_d, engine, mut s) = chat();
+        s.begin_turn(&engine, "hi").unwrap();
+        let mut t = Session::read_turns(&engine, s.id(), None)
+            .unwrap()
+            .remove(0);
+        t.pid = Some(u32::MAX - 7);
+        t.pid_start = Some(1);
+        engine
+            .store
+            .put_session_turn(s.id().as_str(), t.index, &serde_json::to_value(&t).unwrap())
+            .unwrap();
+        let reopened = Session::open(&engine, s.id().as_str()).unwrap().unwrap();
+        let mut stored = Session::read_turns(&engine, reopened.id(), None).unwrap();
+        let t = stored.remove(0);
+        assert_eq!(t.outcome(), TurnOutcome::Interrupted);
+        let v = serde_json::to_value(&t).unwrap();
+        assert_eq!(v["incomplete"], true);
+        assert_eq!(v["error"], INTERRUPTED);
+        for gone in ["pid", "pid_start", "ran_out"] {
+            assert!(v.get(gone).is_none(), "{gone}");
+        }
+        assert_eq!(v["cancelled"], false);
+    }
+
+    #[test]
+    fn a_turn_nobody_can_read_shows_as_failed_with_the_reason() {
+        let (_d, engine, s) = chat();
+        engine
+            .store
+            .put_session_turn(
+                s.id().as_str(),
+                0,
+                &serde_json::json!({"index": 0, "input": "hi", "answer": 7}),
+            )
+            .unwrap();
+        let t = Session::read_turns(&engine, s.id(), None)
+            .unwrap()
+            .remove(0);
+        let TurnOutcome::Failed { error } = t.outcome() else {
+            panic!("{:?}", t.outcome());
+        };
+        assert!(
+            error.starts_with("this turn's record could not be read ("),
+            "{error}"
+        );
+        assert_eq!(t.input, "hi");
+    }
+
+    /// A recorded turn whose stored JSON `edit` changes, as a record the code never wrote.
+    fn unfinished_after(edit: impl Fn(&mut serde_json::Value)) -> Unfinished {
+        let (_d, engine, mut s) = chat();
+        s.begin_turn(&engine, "hi").unwrap();
+        s.fail_turn(&engine, "hi", "boom").unwrap();
+        let t = Session::read_turns(&engine, s.id(), None)
+            .unwrap()
+            .remove(0);
+        let mut v = serde_json::to_value(&t).unwrap();
+        edit(&mut v);
+        engine
+            .store
+            .put_session_turn(s.id().as_str(), 0, &v)
+            .unwrap();
+        s.unfinished(&engine).unwrap().unwrap()
+    }
+
+    #[test]
+    fn what_a_continuation_carries_of_an_odd_record_is_what_it_always_was() {
+        // A failed turn with no stored reason: no "It stopped because" line.
+        let u = unfinished_after(|v| {
+            v.as_object_mut().unwrap().remove("error");
+        });
+        assert_eq!(u.error, None);
+        assert!(!u.stopped);
+        assert!(!u.carry(&[], 6_000).contains("It stopped because"));
+        // Stopped and out of steps (never written): it carries the step-limit reason.
+        let u = unfinished_after(|v| {
+            v["cancelled"] = true.into();
+            v["ran_out"] = true.into();
+            v["incomplete"] = false.into();
+            v.as_object_mut().unwrap().remove("error");
+        });
+        assert_eq!(
+            u.error.as_deref(),
+            Some("it reached its step limit before the work was done")
+        );
+        assert!(u.stopped);
+    }
+
+    #[test]
+    fn a_turn_that_has_ended_takes_no_second_end() {
+        let mut t = Turn::begin(0, "hi");
+        t.apply(OutcomeEvent::Fail("boom".into())).unwrap();
+        let before = serde_json::to_string(&t).unwrap();
+        let refused = t.apply(OutcomeEvent::ProcessGone).unwrap_err();
+        assert_eq!(
+            refused.from,
+            TurnOutcome::Failed {
+                error: "boom".into()
+            }
+        );
+        assert_eq!(serde_json::to_string(&t).unwrap(), before, "kept as it was");
+    }
+
+    #[test]
+    fn what_a_chat_carries_of_a_turn_follows_how_it_ended() {
+        let ends: [(&str, Change, &str, &str); 4] = [
+            ("ran_out", |o| o.ran_out = true, "answered", "answered"),
+            (
+                "stopped",
+                |o| o.cancelled = true,
+                "(cancelled)",
+                "(cancelled before answering)",
+            ),
+            (
+                "interrupted",
+                |o| o.interrupted = true,
+                "(did not finish)",
+                "(did not finish: interrupted",
+            ),
+            ("done", |_| {}, "answered", "answered"),
+        ];
+        for (label, change, gist_text, carried) in ends {
+            let (_d, engine, mut s) = chat();
+            s.begin_turn(&engine, "hi").unwrap();
+            let mut o = outcome("answered.");
+            change(&mut o);
+            s.record_turn(&engine, "hi", &o).unwrap();
+            let t = Session::read_turns(&engine, s.id(), None)
+                .unwrap()
+                .remove(0);
+            assert!(
+                gist(&t, 200).contains(gist_text),
+                "{label}: {}",
+                gist(&t, 200)
+            );
+            let digest = s.conversation_digest().unwrap();
+            assert!(digest.contains(carried), "{label}: {digest}");
+            assert_eq!(t.unfinished(), label != "done", "{label}");
+        }
+        let (_d, engine, mut s) = chat();
+        s.begin_turn(&engine, "hi").unwrap();
+        s.fail_turn(&engine, "hi", "boom").unwrap();
+        let t = Session::read_turns(&engine, s.id(), None)
+            .unwrap()
+            .remove(0);
+        assert!(gist(&t, 200).contains("(did not finish)"));
+        assert!(s
+            .conversation_digest()
+            .unwrap()
+            .contains("(did not finish: boom)"));
+        let u = s.unfinished(&engine).unwrap().unwrap();
+        assert_eq!(u.error.as_deref(), Some("boom"));
+        assert!(!u.stopped);
     }
 }

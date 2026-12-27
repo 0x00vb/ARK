@@ -19,6 +19,7 @@ use std::time::Duration;
 use ark_sdk::prelude::ark_model::{
     Completion, Message, Provider, ProviderError, TextSink, ToolCall, ToolDef, Usage,
 };
+use ark_sdk::prelude::ark_runtime::TurnOutcome;
 use ark_sdk::prelude::*;
 use serde_json::json;
 
@@ -278,8 +279,7 @@ async fn a_failed_and_killed_task_continues_with_its_goal_and_finishes() {
         "the failed turn and the killed one are kept"
     );
     assert!(turns[0]
-        .error
-        .as_deref()
+        .error()
         .unwrap()
         .starts_with(ark_sdk::prelude::ark_runtime::UNUSABLE_REPLY));
 
@@ -357,7 +357,7 @@ async fn a_failed_and_killed_task_continues_with_its_goal_and_finishes() {
     );
     let turns = session.transcript(ark.engine(), None).unwrap();
     assert_eq!(turns.len(), 3);
-    assert!(!turns[2].incomplete);
+    assert_eq!(turns[2].outcome(), TurnOutcome::Done);
 }
 
 /// The turn fails on unusable replies, the process ends normally, a new one continues.

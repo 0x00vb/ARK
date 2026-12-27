@@ -523,7 +523,7 @@ fn transcript_page(
             let mut activity = activity;
             // A turn that did not finish: each call as its record says, even one the trace
             // never got to (the app stopped between the call and the trace's next save).
-            if t.incomplete || t.cancelled {
+            if t.incomplete() || t.cancelled() {
                 let reported: std::collections::HashSet<String> = rec
                     .iter()
                     .flat_map(|r| &r.events)
@@ -536,7 +536,7 @@ fn transcript_page(
                 activity::settle(&mut activity, &reported, &calls, labels, names);
             }
             let mut turn = TranscriptTurn::of(t, activity, rec.is_some());
-            turn.resume = t.incomplete && Some(t.index) == last;
+            turn.resume = t.incomplete() && Some(t.index) == last;
             // Each post goes after the turn that was last when it came.
             turn.posts = posts
                 .iter()

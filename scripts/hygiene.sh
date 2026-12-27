@@ -94,6 +94,16 @@ report "$(awk '
     printf "%s:%d: work item state is written outside WorkItem::move_to\n", FILENAME, FNR
   }' crates/ark-orchestrate/src/board.rs)"
 
+# 2b. A stored turn's end (cancelled, incomplete, error, pid, pid_start, ran_out) is written only
+# in Turn::begin and Turn::apply (session.rs). The fields are private, so no other file can.
+report "$(awk '
+  /^#\[cfg\(test\)\]/ { exit }
+  /^[[:space:]]*(pub(\([a-z]+\))? )?fn [a-z_0-9]+/ { name = $0; sub(/.*fn /, "", name); sub(/[^a-z_0-9].*/, "", name) }
+  /^[[:space:]]*\/\// { next }
+  (/\.(cancelled|incomplete|ran_out|pid|pid_start|error)[[:space:]]*=[^=]/ || /^[[:space:]]*(cancelled|incomplete|ran_out|pid|pid_start):[[:space:]]*(true|false|None|Some\()/) && name != "apply" && name != "begin" {
+    printf "%s:%d: a turn end is written outside Turn::apply: use OutcomeEvent\n", FILENAME, FNR
+  }' crates/ark-runtime/src/session.rs)"
+
 # 3. One home for now_ms and clip: ark_os::time and ark_os::text.
 # shellcheck disable=SC2086
 report "$(scan "now_ms or clip defined again: call ark_os::time::now_ms or ark_os::text::clip" \

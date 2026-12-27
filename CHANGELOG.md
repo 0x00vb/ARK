@@ -18,6 +18,10 @@
 - `ark_orchestrate::ScheduleRecord::{paused, next_ms, failures, counted, continuations,
   continue_next, partial}` are private: read them with the getters of the same names. They change
   only through `apply(ScheduleEvent)`. Stored JSON is unchanged.
+- `ark_runtime::Turn::{cancelled, incomplete, error, pid, pid_start, ran_out}` are private: read
+  them with `cancelled()`, `incomplete()` and `error()`, or all at once with `outcome()`
+  (`TurnOutcome`). A turn ends only through `apply(OutcomeEvent)`. Build a running one with
+  `Turn::begin(index, input)`, not a struct literal. Stored JSON is unchanged.
 
 ### Changed
 

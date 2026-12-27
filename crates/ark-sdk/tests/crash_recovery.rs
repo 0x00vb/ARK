@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use ark_sdk::prelude::ark_model::{Completion, MockProvider, ToolCall, Usage};
 use ark_sdk::prelude::ark_runtime::session::INTERRUPTED;
+use ark_sdk::prelude::ark_runtime::TurnOutcome;
 use ark_sdk::prelude::*;
 use serde_json::json;
 
@@ -263,8 +264,8 @@ async fn reopen_and_check(dir: &std::path::Path) -> Ark {
     let turns = session.transcript(ark.engine(), None).unwrap();
     assert_eq!(turns.len(), 1, "the interrupted turn is kept");
     assert_eq!(turns[0].input, QUESTION);
-    assert!(turns[0].incomplete);
-    assert_eq!(turns[0].error.as_deref(), Some(INTERRUPTED));
+    assert_eq!(turns[0].outcome(), TurnOutcome::Interrupted);
+    assert_eq!(turns[0].error(), Some(INTERRUPTED));
     assert!(
         turns[0].answer.is_empty(),
         "no partial answer is shown as an answer"
@@ -360,8 +361,8 @@ async fn killed_after_a_change_continues_without_making_it_again() {
     let p = ark.find_or_create_project("p", "").unwrap();
     let mut session = ark.latest_session(&p.id).unwrap().unwrap();
     let turns = session.transcript(ark.engine(), None).unwrap();
-    assert!(turns[0].incomplete);
-    assert_eq!(turns[0].error.as_deref(), Some(INTERRUPTED));
+    assert_eq!(turns[0].outcome(), TurnOutcome::Interrupted);
+    assert_eq!(turns[0].error(), Some(INTERRUPTED));
     let left = session.unfinished(ark.engine()).unwrap().unwrap();
     let states: Vec<_> = left
         .calls

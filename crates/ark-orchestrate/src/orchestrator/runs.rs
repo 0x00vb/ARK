@@ -1708,41 +1708,32 @@ impl Inner {
                 let mut header: SessionRecord = serde_json::from_value(
                     tx.get_session(&run.conversation)?.ok_or_else(unavailable)?,
                 )?;
-                let turn = ark_runtime::session::Turn {
-                    index: header.turn_count,
-                    input: match &run.revision.draft.steps[index].action {
-                        automation::StepAction::Agent { prompt, inputs, .. } => {
-                            let bound = bindings(&run, inputs)?;
-                            if bound.text.is_empty() {
-                                prompt.clone()
-                            } else {
-                                format!("{prompt}\n\n{}", bound.text)
-                            }
+                let input = match &run.revision.draft.steps[index].action {
+                    automation::StepAction::Agent { prompt, inputs, .. } => {
+                        let bound = bindings(&run, inputs)?;
+                        if bound.text.is_empty() {
+                            prompt.clone()
+                        } else {
+                            format!("{prompt}\n\n{}", bound.text)
                         }
-                        automation::StepAction::Approval { title, .. } => title.clone(),
-                        automation::StepAction::Result { .. } => {
-                            run.revision.draft.steps[index].name.clone()
-                        }
-                    },
-                    answer: run.steps[index]
-                        .output
-                        .as_ref()
-                        .map(|output| output.text.clone())
-                        .unwrap_or_else(|| "Approved".into()),
-                    cited: vec![],
-                    cancelled: false,
-                    steered: vec![],
-                    images: vec![],
-                    metrics: Default::default(),
-                    at: time::OffsetDateTime::now_utc(),
-                    incomplete: false,
-                    error: None,
-                    pid: None,
-                    pid_start: None,
-                    goal: None,
-                    ran_out: false,
-                    execution_mode: Default::default(),
+                    }
+                    automation::StepAction::Approval { title, .. } => title.clone(),
+                    automation::StepAction::Result { .. } => {
+                        run.revision.draft.steps[index].name.clone()
+                    }
                 };
+                let mut turn = ark_runtime::session::Turn::begin(header.turn_count, &input);
+                turn.answer = run.steps[index]
+                    .output
+                    .as_ref()
+                    .map(|output| output.text.clone())
+                    .unwrap_or_else(|| "Approved".into());
+                turn.apply(ark_runtime::OutcomeEvent::Finish {
+                    cancelled: false,
+                    interrupted: false,
+                    ran_out: false,
+                })
+                .map_err(|refused| OrchError::NotAllowed(refused.to_string()))?;
                 tx.put_session_turn(
                     &run.conversation,
                     header.turn_count,

@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use ark_sdk::prelude::ark_model::{Completion, MockProvider, ToolCall, Usage};
 use ark_sdk::prelude::ark_runtime::session::INTERRUPTED;
+use ark_sdk::prelude::ark_runtime::TurnOutcome;
 use ark_sdk::prelude::*;
 use serde_json::json;
 use tokio::sync::Notify;
@@ -133,8 +134,8 @@ async fn a_turn_the_app_stops_is_interrupted_not_stopped_and_continues_after() {
         .any(|e| matches!(e, HarnessEvent::Interrupted)));
     assert!(!events.iter().any(|e| matches!(e, HarnessEvent::Cancelled)));
     let turns = session.transcript(first.engine(), None).unwrap();
-    assert!(turns[0].incomplete && !turns[0].cancelled);
-    assert_eq!(turns[0].error.as_deref(), Some(INTERRUPTED));
+    assert_eq!(turns[0].outcome(), TurnOutcome::Interrupted);
+    assert_eq!(turns[0].error(), Some(INTERRUPTED));
     drop(session);
     drop(first);
 
@@ -171,7 +172,7 @@ async fn a_turn_the_person_stopped_is_stopped_and_its_change_is_not_made_again()
     assert!(out.cancelled);
     assert!(events.iter().any(|e| matches!(e, HarnessEvent::Cancelled)));
     let turns = session.transcript(a.engine(), None).unwrap();
-    assert!(turns[0].cancelled && !turns[0].incomplete);
+    assert_eq!(turns[0].outcome(), TurnOutcome::Stopped);
 
     a.ask_session(&mut session, "go on", TurnOptions::default(), |_| {})
         .await
@@ -237,7 +238,7 @@ async fn a_turn_stored_in_full_before_the_process_stopped_is_shown_finished() {
     let turns = session.transcript(a.engine(), None).unwrap();
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].answer, "hello");
-    assert!(!turns[0].incomplete);
+    assert_eq!(turns[0].outcome(), TurnOutcome::Done);
 
     let failed = json!({
         "index": 1, "input": "again", "answer": "", "cancelled": false, "steered": [],
@@ -247,7 +248,7 @@ async fn a_turn_stored_in_full_before_the_process_stopped_is_shown_finished() {
     let session = a.open_session(&id).unwrap().unwrap();
     let turns = session.transcript(a.engine(), None).unwrap();
     assert_eq!(
-        turns[1].error.as_deref(),
+        turns[1].error(),
         Some("the model refused"),
         "its own error kept"
     );

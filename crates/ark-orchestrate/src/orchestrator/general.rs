@@ -1,4 +1,5 @@
 use super::*;
+use ark_runtime::TurnOutcome;
 use serde::{Deserialize, Serialize};
 
 pub(super) const GENERAL_SLOT: &str = "orch_work_general_turn";
@@ -67,29 +68,26 @@ pub(super) fn state(
         .as_ref()
         .is_some_and(|owner| process::writer_alive(owner.pid, owner.pid_start));
     if let Some(turn) = tx.get_session_turn(&receipt.conversation, index)? {
-        if header["turn_count"]
+        let counted = header["turn_count"]
             .as_u64()
-            .is_some_and(|count| count > u64::from(index))
-        {
-            if turn["error"].as_str() == Some(ark_runtime::session::INTERRUPTED) {
-                return Ok(GeneralWorkState::Interrupted);
-            }
-            return Ok(if turn["cancelled"] == true {
-                GeneralWorkState::Cancelled
-            } else if turn["incomplete"] == true || !turn["error"].is_null() {
-                GeneralWorkState::Failed
-            } else {
-                GeneralWorkState::Completed
+            .is_some_and(|count| count > u64::from(index));
+        if counted {
+            return Ok(match TurnOutcome::of_counted(&turn) {
+                TurnOutcome::Running { .. } | TurnOutcome::Interrupted => {
+                    GeneralWorkState::Interrupted
+                }
+                TurnOutcome::Stopped => GeneralWorkState::Cancelled,
+                TurnOutcome::Failed { .. } => GeneralWorkState::Failed,
+                TurnOutcome::Done | TurnOutcome::RanOut => GeneralWorkState::Completed,
             });
         }
-        let alive = turn["pid"]
-            .as_u64()
-            .and_then(|pid| u32::try_from(pid).ok())
-            .is_some_and(|pid| process::writer_alive(pid, turn["pid_start"].as_u64()));
-        return Ok(if alive && owner_alive {
-            GeneralWorkState::Running
-        } else {
-            GeneralWorkState::Interrupted
+        return Ok(match TurnOutcome::of_stored(&turn) {
+            TurnOutcome::Running { pid, pid_start }
+                if process::writer_alive(pid, pid_start) && owner_alive =>
+            {
+                GeneralWorkState::Running
+            }
+            _ => GeneralWorkState::Interrupted,
         });
     }
     if header["turn_count"].as_u64() != Some(u64::from(index)) {
@@ -465,8 +463,8 @@ pub(super) fn result(
         } else {
             phase
         },
+        error: turn.error().map(str::to_string).or(file_error),
         answer: (!turn.answer.is_empty()).then_some(turn.answer),
-        error: turn.error.or(file_error),
         outputs,
         at_ms: u64::try_from(turn.at.unix_timestamp_nanos() / 1_000_000).ok(),
     }))

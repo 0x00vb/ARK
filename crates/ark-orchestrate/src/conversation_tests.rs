@@ -2026,6 +2026,85 @@ async fn cancelled_general_receipt_survives_reopen_and_cannot_claim_a_later_turn
 }
 
 #[tokio::test]
+async fn a_general_turn_reads_by_how_its_stored_turn_ended() {
+    use crate::GeneralWorkState as G;
+    use ark_runtime::session::Turn;
+    use ark_runtime::OutcomeEvent as E;
+    fn ended(event: Option<E>) -> serde_json::Value {
+        let mut turn = Turn::begin(0, "hi");
+        if let Some(event) = event {
+            turn.apply(event).unwrap();
+        }
+        serde_json::to_value(&turn).unwrap()
+    }
+    let finish = |cancelled, interrupted, ran_out| E::Finish {
+        cancelled,
+        interrupted,
+        ran_out,
+    };
+    let mut dead = ended(None);
+    dead["pid"] = serde_json::json!(u32::MAX - 7);
+    dead["pid_start"] = serde_json::json!(1);
+    let mut counted_with_pid = ended(Some(E::Fail("boom".into())));
+    counted_with_pid["pid"] = serde_json::json!(std::process::id());
+    // (stored turn, counted in the header, state)
+    let cases = [
+        (counted_with_pid, true, G::Failed),
+        (ended(None), false, G::Running),
+        (dead, false, G::Interrupted),
+        (
+            ended(Some(finish(false, false, false))),
+            false,
+            G::Interrupted,
+        ),
+        (ended(Some(finish(false, false, false))), true, G::Completed),
+        (ended(Some(finish(false, false, true))), true, G::Completed),
+        (ended(Some(finish(true, false, false))), true, G::Cancelled),
+        (ended(Some(E::Fail("boom".into()))), true, G::Failed),
+        (ended(Some(E::ProcessGone)), true, G::Interrupted),
+        (
+            ended(Some(finish(false, true, false))),
+            true,
+            G::Interrupted,
+        ),
+    ];
+    for (turn, counted, want) in cases {
+        let (_dir, ark, project) = fixture();
+        let o = Orchestrator::builder(&ark, &project)
+            .models(test_models())
+            .build()
+            .unwrap();
+        let receipt = o
+            .admit_work(
+                crate::WorkTarget::General { model: None },
+                TaskSpec::new("one message"),
+                "desktop",
+                "turn-state",
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            o.begin_general_work(&receipt.id).unwrap(),
+            crate::GeneralWorkStart::Ready { .. }
+        ));
+        let store = &ark.engine().store;
+        store
+            .put_session_turn(&receipt.conversation, receipt.turn.unwrap(), &turn)
+            .unwrap();
+        let mut header = store.get_session(&receipt.conversation).unwrap().unwrap();
+        header["turn_count"] = serde_json::json!(receipt.turn.unwrap() + u32::from(counted));
+        store
+            .put_session(&receipt.conversation, &project.id, &header)
+            .unwrap();
+        assert_eq!(
+            o.general_work_state(&receipt.id).unwrap(),
+            want,
+            "{turn} counted: {counted}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_cancelled_general_item_goes_back_to_todo_without_a_done_time() {
     let dir = tempfile::tempdir().unwrap();
     let provider = Arc::new(ark_model::MockProvider::new(
@@ -3137,6 +3216,20 @@ async fn automation_recovery_publishes_completed_step_without_repeating_model() 
         session.transcript_page(ark.engine(), None, 10).unwrap()[0].answer,
         "ALREADY_SAVED"
     );
+    let stored = ark
+        .engine()
+        .store
+        .list_session_turns(&run.conversation, Some(1))
+        .unwrap()
+        .remove(0);
+    assert_eq!(
+        ark_runtime::TurnOutcome::of_stored(&stored),
+        ark_runtime::TurnOutcome::Done
+    );
+    for field in ["incomplete", "error", "pid", "pid_start", "ran_out"] {
+        assert!(stored.get(field).is_none(), "{field}: {stored}");
+    }
+    assert_eq!(stored["cancelled"], false);
 }
 
 #[tokio::test]

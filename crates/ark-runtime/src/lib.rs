@@ -43,6 +43,7 @@ pub mod rules;
 pub mod session;
 pub mod skills;
 pub mod steer;
+pub mod turn;
 pub mod web;
 pub mod worker;
 
@@ -81,6 +82,7 @@ pub use session::{
 };
 pub use skills::{Skill, SkillCatalog, SkillScope, SkillsTool};
 pub use steer::Steering;
+pub use turn::{OutcomeEvent, TurnOutcome, TurnRefused};
 
 // Re-export the blob bridge for consumers wiring their own engine.
 pub use blobs::StoreBlobs;

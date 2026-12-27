@@ -669,17 +669,17 @@ impl TranscriptTurn {
             answer: t.answer.clone(),
             steered: t.steered.clone(),
             images: t.images.clone(),
-            cancelled: t.cancelled,
-            unfinished: t.incomplete.then(|| match t.error.as_deref() {
+            cancelled: t.cancelled(),
+            unfinished: t.incomplete().then(|| match t.error() {
                 Some(INTERRUPTED) => crate::activity::INTERRUPTED.to_string(),
                 Some(e) => format!("Did not finish: {}", crate::labels::person_error(e)),
                 None => "Did not finish.".to_string(),
             }),
-            interrupted: t.incomplete && t.error.as_deref() == Some(INTERRUPTED),
+            interrupted: t.incomplete() && t.error() == Some(INTERRUPTED),
             resume: false,
             at: t.at,
             // A turn the app stopped kept no counts: nothing to sum up.
-            footer: if t.incomplete && t.metrics.total_model_calls() == 0 {
+            footer: if t.incomplete() && t.metrics.total_model_calls() == 0 {
                 Vec::new()
             } else {
                 footer(

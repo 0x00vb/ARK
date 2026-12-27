@@ -116,6 +116,69 @@ pub struct Board {
     #[serde(default)]
     pub chat: Option<String>,
     pub created_ms: u64,
+    /// Its page: what is known and decided about the goal, as Markdown.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub body: String,
+}
+
+/// When an item is due. Kept as text that starts with the local day and time, so that a reader
+/// that knows only days still finds the day in its first ten characters.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Due {
+    /// `2026-12-28`
+    Day(jiff::civil::Date),
+    /// `2026-12-28T15:00:00+01:00[Europe/Madrid]`; the offset may be left out when it is given.
+    At(jiff::Zoned),
+}
+
+impl Due {
+    pub fn parse(text: &str) -> Option<Due> {
+        let due = match text.parse().map(Due::Day) {
+            Ok(day) if text.len() == 10 => day,
+            _ => Due::At(text.parse().ok()?),
+        };
+        (1970..=9998).contains(&due.day().year()).then_some(due)
+    }
+
+    pub fn day(&self) -> jiff::civil::Date {
+        match self {
+            Due::Day(day) => *day,
+            Due::At(at) => at.date(),
+        }
+    }
+}
+
+impl std::fmt::Display for Due {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Due::Day(day) => day.fmt(f),
+            Due::At(at) => at.fmt(f),
+        }
+    }
+}
+
+/// The longest page of a board, in bytes.
+pub const BODY_MAX: usize = 64 * 1024;
+
+/// A change to a board; `None` leaves a field as it is.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct BoardChange {
+    #[serde(default)]
+    pub goal: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    /// The page `body` was written from: when it is no longer the board's, nothing is changed.
+    #[serde(default)]
+    pub was: Option<String>,
+}
+
+impl BoardChange {
+    pub fn goal(goal: impl Into<String>) -> Self {
+        BoardChange {
+            goal: Some(goal.into()),
+            ..Default::default()
+        }
+    }
 }
 
 impl Board {
@@ -127,6 +190,7 @@ impl Board {
             by: by.to_string(),
             chat,
             created_ms: now_ms(),
+            body: String::new(),
         }
     }
 
@@ -162,7 +226,7 @@ pub struct WorkItem {
     /// What it waits for, in words, while it cannot go on.
     #[serde(default)]
     pub blocked: Option<String>,
-    /// The day it is due, `YYYY-MM-DD`.
+    /// When it is due: a day (`YYYY-MM-DD`) or a time on one, with its zone (see [`Due`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due: Option<String>,
     /// Tasks run for it, oldest first.
@@ -309,7 +373,7 @@ pub struct WorkChange {
     /// What it waits for; empty clears it.
     #[serde(default)]
     pub blocked: Option<String>,
-    /// The day it is due, `YYYY-MM-DD`; empty clears it.
+    /// When it is due, as [`Due`] reads it; empty clears it.
     #[serde(default)]
     pub due: Option<String>,
     /// Put it before this item in its column; with `state` and no `before`, at the end.

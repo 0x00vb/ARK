@@ -479,6 +479,34 @@ async fn forward_project_terminal_exits(
     }
 }
 
+/// A project's boards, items, the tasks of those items and the agents that may own them.
+fn board_view(o: &ark_interact::ark_orchestrate::Orchestrator) -> Value {
+    let items = o.board();
+    let tasks: serde_json::Map<String, Value> = items
+        .iter()
+        .flat_map(|work| work.tasks.iter())
+        .filter_map(|id| o.task(id).map(|task| (id.clone(), task)))
+        .map(|(id, task)| {
+            let shown = json!({
+                "owner": task.owner, "state": task.state,
+                "objective": task.objective, "result": task.result,
+                "error": task.error, "outputs": task.outputs,
+                "finished_ms": task.finished_ms, "question": task.question,
+            });
+            (id, shown)
+        })
+        .collect();
+    let agents: Vec<Value> = o
+        .colleagues()
+        .into_iter()
+        .filter(|a| a.state != ark_interact::ark_orchestrate::AgentState::Terminated)
+        .map(|a| {
+            json!({ "name": a.name, "title": a.spec.title, "look": a.spec.look, "role": a.spec.role, "state": a.state })
+        })
+        .collect();
+    json!({ "boards": o.boards(), "items": items, "tasks": tasks, "agents": agents })
+}
+
 /// `{kind: "orch", event, line, tone, activity}` for one orchestration event (see
 /// [`forward_orchestration`]).
 fn orch_event(
@@ -4841,39 +4869,14 @@ impl Host {
                     "orch",
                     r,
                 );
-                let items = o.board();
-                let mut tasks = serde_json::Map::new();
-                for id in items.iter().flat_map(|work| work.tasks.iter()) {
-                    if let Some(task) = o.task(id) {
-                        tasks.insert(
-                            id.clone(),
-                            json!({
-                                "owner": task.owner, "state": task.state,
-                                "objective": task.objective, "result": task.result,
-                                "error": task.error, "outputs": task.outputs,
-                                "finished_ms": task.finished_ms, "question": task.question,
-                            }),
-                        );
-                    }
-                }
-                let agents: Vec<Value> = o
-                    .colleagues()
-                    .into_iter()
-                    .filter(|a| a.state != ark_interact::ark_orchestrate::AgentState::Terminated)
-                    .map(|a| {
-                        json!({ "name": a.name, "title": a.spec.title, "look": a.spec.look, "role": a.spec.role, "state": a.state })
-                    })
-                    .collect();
-                Ok(
-                    json!({ "boards": o.boards(), "items": items, "tasks": tasks, "agents": agents }),
-                )
+                Ok(board_view(&o))
             }
             O::BoardRename | O::BoardDelete => {
                 let o = self.resource_orchestrator(&r).await?;
                 let control = if kind == O::BoardRename {
                     Control::ChangeBoard {
                         board: s("board"),
-                        goal: s("goal"),
+                        change: ark_interact::ark_orchestrate::BoardChange::goal(s("goal")),
                     }
                 } else {
                     Control::RemoveBoard { board: s("board") }
@@ -6067,6 +6070,51 @@ impl Host {
                 };
                 match self.control_on(&o, control).await? {
                     ControlOutcome::Submitted { task } => Ok(json!({ "task": task })),
+                    _ => Ok(json!({})),
+                }
+            }
+            // A project's boards, their items and pages, read and changed from any view: the
+            // window need not show that project.
+            "folder_board" => {
+                let project = s("project");
+                let op = s("op");
+                let input = params.get("input").cloned().unwrap_or_else(|| json!({}));
+                if !s("place").is_empty() {
+                    anyhow::ensure!(op == "list", "that board is changed on its own computer");
+                    return Ok(Some(self.placed_board(&project, &s("place")).await?));
+                }
+                let top = self
+                    .engine
+                    .store
+                    .get_project(&ProjectId(project.clone()))?
+                    .filter(|p| p.parent.is_none())
+                    .ok_or_else(|| anyhow::anyhow!("there is no project `{project}` here"))?;
+                let o = self.siblings.project_orchestrator(&top.id)?;
+                let text = |k: &str| input[k].as_str().unwrap_or_default().to_string();
+                let control = match op.as_str() {
+                    "list" => return Ok(Some(board_view(&o))),
+                    "add" => Control::AddWork {
+                        title: text("title"),
+                        change: serde_json::from_value(input.clone())?,
+                    },
+                    "change" => Control::ChangeWork {
+                        item: text("item"),
+                        change: serde_json::from_value(input["change"].clone())?,
+                    },
+                    "remove" => Control::RemoveWork { item: text("item") },
+                    "board_add" => Control::AddBoard { goal: text("goal") },
+                    "board_change" => Control::ChangeBoard {
+                        board: text("board"),
+                        change: serde_json::from_value(input["change"].clone())?,
+                    },
+                    "board_remove" => Control::RemoveBoard {
+                        board: text("board"),
+                    },
+                    other => anyhow::bail!("there is no board operation `{other}`"),
+                };
+                match self.control_on(&o, control).await? {
+                    ControlOutcome::Work(work) => Ok(serde_json::to_value(*work)?),
+                    ControlOutcome::Board(board) => Ok(serde_json::to_value(*board)?),
                     _ => Ok(json!({})),
                 }
             }

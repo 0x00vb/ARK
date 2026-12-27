@@ -517,10 +517,35 @@ async fn each_goal_has_its_own_board() {
 
     // A goal changes; two boards never share one.
     let renamed = o
-        .change_board(PERSON, &book.id, "Chapter 3, first draft")
+        .change_board(
+            PERSON,
+            &book.id,
+            BoardChange::goal("Chapter 3, first draft"),
+        )
         .unwrap();
     assert_eq!(renamed.goal, "Chapter 3, first draft");
-    assert!(o.change_board(PERSON, &book.id, "Launch the site").is_err());
+    assert!(o
+        .change_board(PERSON, &book.id, BoardChange::goal("Launch the site"))
+        .is_err());
+
+    // Its page is written from the page that was read: a change in between is never lost.
+    let write = |body: &str, was: &str| BoardChange {
+        body: Some(body.into()),
+        was: Some(was.into()),
+        ..Default::default()
+    };
+    let noted = o
+        .change_board(PERSON, &site.id, write("The old page stays a week.", ""))
+        .unwrap();
+    assert_eq!(noted.goal, "Launch the site");
+    assert!(o.change_board(CHAT, &site.id, write("Mine", "")).is_err());
+    assert!(o
+        .change_board(
+            PERSON,
+            &site.id,
+            write(&"x".repeat(64 * 1024 + 1), &noted.body)
+        )
+        .is_err());
 
     // Removing a board removes its items, not the other board's.
     o.remove_board(&book.id).unwrap();
@@ -536,7 +561,7 @@ async fn each_goal_has_its_own_board() {
 
     drop(o);
     let o = orch(&f, vec![]);
-    assert_eq!(o.boards(), vec![site.clone()]);
+    assert_eq!(o.boards(), vec![noted]);
     let left: Vec<String> = o.board().into_iter().map(|w| w.title).collect();
     assert_eq!(left, ["Write the copy", "Buy the domain"]);
 }
@@ -569,6 +594,44 @@ async fn items_made_before_boards_had_goals_join_one_board() {
     drop(o);
     let o = orch(&f, vec![]);
     assert_eq!(o.boards(), boards);
+}
+
+/// An agent writes on a board's page: a paragraph at the end, or exact words changed once.
+#[tokio::test]
+async fn an_agent_writes_on_a_boards_page() {
+    let f = fixture(Script::new("chat", vec![]));
+    let o = orch(&f, vec![]);
+    let site = o.add_board(PERSON, "Launch the site", None).unwrap();
+    let write = |rest: serde_json::Value| {
+        let mut input = json!({ "board": site.id });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(rest.as_object().unwrap().clone());
+        calls(vec![("board.write", input)])
+    };
+    let writer = Script::new(
+        "writer",
+        vec![
+            write(json!({ "add": "The old page stays a week." })),
+            write(json!({ "add": "Ana signs it off." })),
+            write(json!({ "old": "a week", "new": "two weeks" })),
+            write(json!({ "old": "nowhere", "new": "x" })),
+            calls(vec![("board.list", json!({ "board": site.id }))]),
+            answer("Written."),
+        ],
+    );
+    let o = orch(&f, vec![("writer", writer.clone())]);
+    o.spawn(AgentSpec::new("writer").model("writer"))
+        .await
+        .unwrap();
+    let t = o.submit("writer", TaskSpec::new("Write it down")).unwrap();
+    o.wait(&t).await.unwrap();
+    let page = "The old page stays two weeks.\n\nAna signs it off.";
+    assert_eq!(o.boards()[0].body, page);
+    let seen = writer.texts();
+    assert!(seen[4].contains("exactly once"), "{}", seen[4]);
+    assert!(seen[5].contains(page), "{}", seen[5]);
 }
 
 /// Agents share the board: an agent reads it, takes an item nobody owns, adds a follow-up for
@@ -654,7 +717,7 @@ async fn agents_share_the_board_and_change_only_their_own_items() {
     o.wait(&t).await.unwrap();
 
     // Offered in its capability index, as any of its actions.
-    let index = "- board [observe]: board.add, board.list, board.update";
+    let index = "- board [observe]: board.add, board.list, board.update, board.write";
     assert!(writer.texts()[0].contains(index));
     assert!(!scout.texts()[0].contains("board."), "{}", scout.texts()[0]);
 

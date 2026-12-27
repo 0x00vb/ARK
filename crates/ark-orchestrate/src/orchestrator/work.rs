@@ -1,4 +1,5 @@
 use super::*;
+use crate::board::{BoardChange, Due, BODY_MAX};
 use ark_store::RecordTransaction;
 
 const SETTLED: &str = "orch_work_settled";
@@ -169,12 +170,10 @@ impl WorkData {
         if let Some(due) = change.due {
             let due = match due.trim() {
                 "" => None,
-                day => Some(
-                    day.parse::<jiff::civil::Date>()
-                        .ok()
-                        .filter(|date| (1970..=9998).contains(&date.year()))
+                text => Some(
+                    Due::parse(text)
                         .ok_or_else(|| {
-                            OrchError::NotAllowed(format!("`{day}` is not a date (YYYY-MM-DD)"))
+                            OrchError::NotAllowed(format!("`{text}` is not a date (YYYY-MM-DD)"))
                         })?
                         .to_string(),
                 ),
@@ -183,7 +182,7 @@ impl WorkData {
                 item.step(
                     by,
                     due.as_ref()
-                        .map_or("cleared the due date".into(), |day| format!("due {day}")),
+                        .map_or("cleared the due date".into(), |due| format!("due {due}")),
                 );
                 item.due = due;
             }
@@ -631,30 +630,53 @@ impl Inner {
         })
     }
 
-    pub(crate) fn change_board(&self, by: &str, id: &str, goal: &str) -> Result<Board, OrchError> {
-        if goal.trim().is_empty() {
-            return Err(OrchError::NotAllowed("a board needs a goal".into()));
-        }
+    pub(crate) fn change_board(
+        &self,
+        by: &str,
+        id: &str,
+        change: BoardChange,
+    ) -> Result<Board, OrchError> {
         self.with_work(|data, tx| {
-            if data
+            let mut board = data
                 .boards
-                .values()
-                .any(|board| board.id != id && board.is_goal(goal))
-            {
-                return Err(OrchError::NotAllowed(format!(
-                    "another board has the goal \"{goal}\""
-                )));
-            }
-            let board = data
-                .boards
-                .get_mut(id)
+                .get(id)
+                .cloned()
                 .ok_or_else(|| OrchError::NotAllowed(format!("no board `{id}`")))?;
-            board.goal = clip(goal.trim(), 120);
+            if let Some(goal) = &change.goal {
+                if goal.trim().is_empty() {
+                    return Err(OrchError::NotAllowed("a board needs a goal".into()));
+                }
+                if data
+                    .boards
+                    .values()
+                    .any(|other| other.id != id && other.is_goal(goal))
+                {
+                    return Err(OrchError::NotAllowed(format!(
+                        "another board has the goal \"{goal}\""
+                    )));
+                }
+                board.goal = clip(goal.trim(), 120);
+            }
+            if let Some(body) = change.body {
+                if change.was.is_some_and(|was| was != board.body) {
+                    return Err(OrchError::NotAllowed(
+                        "the page changed since it was read".into(),
+                    ));
+                }
+                if body.len() > BODY_MAX {
+                    return Err(OrchError::NotAllowed(format!(
+                        "a page holds up to {} KB",
+                        BODY_MAX / 1024
+                    )));
+                }
+                board.body = body;
+            }
             tx.put_record(BOARD, id, &serde_json::to_value(&board)?)?;
+            data.boards.insert(id.to_string(), board.clone());
             Ok((
                 board.clone(),
                 vec![EventKind::Board {
-                    board: board.clone(),
+                    board,
                     by: by.to_string(),
                 }],
             ))

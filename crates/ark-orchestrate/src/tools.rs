@@ -11,7 +11,7 @@
 //! The person's own conversation gets [`ChatTools`] instead: create an agent, hand any agent a
 //! task, wait for tasks, have an agent run a task at set times. So the person asks in words and
 //! the chat decides what becomes a task. With [`BoardTools`] it also reads and plans the
-//! project's board (`board.list`, `board.add`, `board.update`); a task handed off with `item`
+//! project's board (`board.list`, `board.add`, `board.update`, `board.write`); a task handed off with `item`
 //! moves that item (see [`crate::board`]).
 //!
 //! The calls are ordinary actions: each becomes an invocation in the delegating agent's
@@ -46,6 +46,9 @@ pub const UNSCHEDULE: &str = "agents.unschedule";
 pub const BOARD_LIST: &str = "board.list";
 pub const BOARD_ADD: &str = "board.add";
 pub const BOARD_UPDATE: &str = "board.update";
+pub const BOARD_WRITE: &str = "board.write";
+/// How much of a board's page the list of boards shows; the board named in full shows it all.
+const PAGE_LISTED: usize = 600;
 
 /// Who the person's conversation is on the board.
 pub const CHAT: &str = "chat";
@@ -1577,7 +1580,12 @@ impl Adapter for BoardTools {
             ),
         };
         vec![
-            list.with_input_schema(json!({ "type": "object", "properties": {} })),
+            list.with_input_schema(json!({
+                "type": "object",
+                "properties": {
+                    "board": { "type": "string", "description": "b-…: only this board, with its whole page" }
+                }
+            })),
             ActionDescriptor::new(
                 BOARD_ADD,
                 match self.writer {
@@ -1599,6 +1607,7 @@ impl Adapter for BoardTools {
                             "properties": {
                                 "title": { "type": "string", "description": "short, what is done when it is done" },
                                 "note": { "type": "string" },
+                                "due": { "type": "string", "description": "YYYY-MM-DD" },
                                 "owner": { "type": "string", "description": match self.writer {
                                     BoardWriter::Chat => "an agent, or user for the person",
                                     BoardWriter::Agent(_) => "yourself, or user for the person",
@@ -1629,6 +1638,21 @@ impl Adapter for BoardTools {
                     "title": { "type": "string" }
                 }
             })),
+            ActionDescriptor::new(
+                BOARD_WRITE,
+                "write on a board's page, the note the person reads beside its items: what is known and decided. `add` puts a paragraph at the end; `old` and `new` change exact words",
+                RiskTier::Observe,
+            )
+            .with_input_schema(json!({
+                "type": "object",
+                "required": ["board"],
+                "properties": {
+                    "board": { "type": "string", "description": "b-…" },
+                    "add": { "type": "string", "description": "Markdown" },
+                    "old": { "type": "string" },
+                    "new": { "type": "string" }
+                }
+            })),
         ]
     }
 
@@ -1650,7 +1674,18 @@ impl Adapter for BoardTools {
         match action {
             BOARD_LIST => {
                 let all = orch.board();
-                let boards = orch.boards();
+                let mut boards = orch.boards();
+                let one = opt(&input, "board").filter(|id| !id.is_empty());
+                if let Some(id) = &one {
+                    boards.retain(|b| b.id == *id);
+                    if boards.is_empty() {
+                        return Err(AdapterError::bad_input(action, format!("no board `{id}`")));
+                    }
+                }
+                let page = |b: &board::Board| match &one {
+                    Some(_) => b.body.clone(),
+                    None => crate::brief::clip(&b.body, PAGE_LISTED),
+                };
                 let mut room = BOARD_LISTED;
                 let listed: Vec<Value> = boards
                     .iter()
@@ -1669,6 +1704,7 @@ impl Adapter for BoardTools {
                         json!({
                             "board": b.id,
                             "goal": b.goal,
+                            "page": page(b),
                             "items": open.iter().take(shown).map(|w| item_json(w)).collect::<Vec<_>>(),
                             "more_open": open.len() - shown,
                             "done": done.iter().take(DONE_LISTED).map(|w| item_json(w)).collect::<Vec<_>>(),
@@ -1731,6 +1767,7 @@ impl Adapter for BoardTools {
                     let change = WorkChange {
                         note: opt(it, "note").filter(|n| !n.is_empty()),
                         owner: opt(it, "owner").filter(|n| !n.is_empty()),
+                        due: opt(it, "due").filter(|n| !n.is_empty()),
                         board: Some(board.id.clone()),
                         ..Default::default()
                     };
@@ -1768,6 +1805,45 @@ impl Adapter for BoardTools {
                 }
                 .map_err(bad)?;
                 Ok(ActionOutput::json(json!({ "updated": item_json(&w) })))
+            }
+            BOARD_WRITE => {
+                let id = opt(&input, "board").unwrap_or_default();
+                let board = orch
+                    .boards()
+                    .into_iter()
+                    .find(|b| b.id == id)
+                    .ok_or_else(|| AdapterError::bad_input(action, format!("no board `{id}`")))?;
+                let text = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or_default();
+                let body = match (text("add").trim(), text("old")) {
+                    ("", "") => {
+                        return Err(AdapterError::bad_input(
+                            action,
+                            "say what to `add`, or the `old` words and the `new` ones",
+                        ))
+                    }
+                    ("", old) if board.body.matches(old).count() == 1 => {
+                        board.body.replacen(old, text("new"), 1)
+                    }
+                    ("", _) => {
+                        return Err(AdapterError::bad_input(
+                            action,
+                            "`old` must be on the page exactly once; read it with board.list and its `board`",
+                        ))
+                    }
+                    (add, _) if board.body.trim().is_empty() => add.to_string(),
+                    (add, _) => format!("{}\n\n{add}", board.body.trim_end()),
+                };
+                let change = board::BoardChange {
+                    body: Some(body),
+                    was: Some(board.body),
+                    ..Default::default()
+                };
+                let board = orch
+                    .change_board(self.writer.by(), &id, change)
+                    .map_err(bad)?;
+                Ok(ActionOutput::json(
+                    json!({ "board": board.id, "goal": board.goal, "page": board.body }),
+                ))
             }
             other => Err(AdapterError::UnknownAction(other.to_string())),
         }
@@ -1857,6 +1933,11 @@ pub(crate) fn board_distiller() -> Distiller {
                     };
                     let (open, done) = (part("items"), part("done"));
                     s.push_str(&format!("\n\nBoard {}:", board_name(&b)));
+                    if let Some(page) = b.get("page").and_then(Value::as_str) {
+                        if !page.is_empty() {
+                            s.push_str(&format!("\nPage:\n{page}\nItems:"));
+                        }
+                    }
                     for v in &open {
                         s.push_str(&format!("\n{}", item_line(v)));
                     }
@@ -1876,6 +1957,14 @@ pub(crate) fn board_distiller() -> Distiller {
                 }
                 Some((s, all))
             }
+            BOARD_WRITE => Some((
+                format!("wrote on the page of {}", board_name(out)),
+                out.get("board")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .into_iter()
+                    .collect(),
+            )),
             BOARD_ADD => {
                 let added = lines("added");
                 let s = added.iter().map(item_line).collect::<Vec<_>>().join("\n");

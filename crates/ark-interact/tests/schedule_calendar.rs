@@ -208,3 +208,84 @@ async fn board_items_with_a_due_day_are_all_day_deadlines_in_the_calendars_zone(
     o.change_work(PERSON, &post.id, due("")).unwrap();
     assert!(read().as_array().unwrap().is_empty());
 }
+
+/// An item with a time that an agent owns starts at that time, through one schedule that follows
+/// the item: moved with it, gone with its owner, its time or the item.
+#[tokio::test]
+async fn an_agents_item_with_a_time_starts_then() {
+    use ark_interact::orchestration::{control, Control, ControlOutcome};
+    use ark_orchestrate::WorkChange;
+    let dir = tempfile::tempdir().unwrap();
+    let ark = Ark::builder().store_root(dir.path()).build().unwrap();
+    let project = ark.create_project("Board", "test").unwrap();
+    let o = Orchestrator::builder(&ark, &project).build().unwrap();
+    for name in ["writer", "editor"] {
+        o.spawn(AgentSpec::new(name)).await.unwrap();
+    }
+    let zone = "Europe/Madrid";
+    let day = jiff::Zoned::now()
+        .date()
+        .checked_add(jiff::Span::new().days(3))
+        .unwrap();
+    let at = |time: &str| format!("{day}T{time}[{zone}]");
+    let change = |change: WorkChange| {
+        let o = &o;
+        move |item: String| async move { control(o, Control::ChangeWork { item, change }).await }
+    };
+    let made = control(
+        &o,
+        Control::AddWork {
+            title: "Call the supplier".into(),
+            change: WorkChange::default().due(at("15:00")).owner("writer"),
+        },
+    )
+    .await
+    .unwrap();
+    let ControlOutcome::Work(work) = made else {
+        panic!("not an item")
+    };
+    assert!(work
+        .due
+        .as_deref()
+        .unwrap()
+        .starts_with(&format!("{day}T15:00")));
+    let start = o.schedules();
+    assert_eq!(start.len(), 1);
+    assert_eq!(start[0].agent, "writer");
+    assert_eq!(start[0].when.at.as_deref(), Some("15:00"));
+    assert_eq!(start[0].when.tz.as_deref(), Some(zone));
+
+    // On the calendar once, as the start and not also as a deadline.
+    let from = start[0].next_ms.unwrap() - 60_000;
+    let read = || schedule_calendar(&o, from, from + 86_400_000, zone).unwrap()["events"].clone();
+    assert_eq!(read().as_array().unwrap().len(), 1, "{}", read());
+    assert_eq!(read()[0]["delivery"], "agent_run");
+
+    // A note changes nothing; a move and another owner carry it along.
+    let id = work.id.clone();
+    change(WorkChange::default().note("ask for the invoice"))(id.clone())
+        .await
+        .unwrap();
+    assert_eq!(o.schedules()[0].id, start[0].id);
+    change(WorkChange::default().due(at("16:30")).owner("editor"))(id.clone())
+        .await
+        .unwrap();
+    let moved = o.schedules();
+    assert_eq!(moved.len(), 1);
+    assert_eq!(moved[0].agent, "editor");
+    assert_eq!(moved[0].when.at.as_deref(), Some("16:30"));
+
+    // Mine: a timed item of the person starts nothing and shows as a deadline at its time.
+    change(WorkChange::default().owner("user"))(id.clone())
+        .await
+        .unwrap();
+    assert!(o.schedules().is_empty());
+    assert_eq!(read()[0]["delivery"], "deadline");
+    assert_eq!(read()[0]["all_day"], false);
+    change(WorkChange::default().owner("writer"))(id.clone())
+        .await
+        .unwrap();
+    assert_eq!(o.schedules().len(), 1);
+    control(&o, Control::RemoveWork { item: id }).await.unwrap();
+    assert!(o.schedules().is_empty());
+}

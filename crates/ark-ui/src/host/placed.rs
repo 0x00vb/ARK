@@ -778,6 +778,33 @@ impl Host {
         Ok((chat, here.iter().map(|p| p.record.name.clone()).collect()))
     }
 
+    /// The boards of a project's copy on `place`, as last changed there: all of them when the
+    /// project is that computer's own, else only what its placed agents own.
+    pub(super) async fn placed_board(&self, project: &str, place: &str) -> anyhow::Result<Value> {
+        let (chat, names) = self.place_chat_of(project, place)?;
+        let asked = self.place_op(&chat, ResourceOperationKind::Board, json!({}));
+        let Ok(view) = tokio::time::timeout(READ, asked).await else {
+            anyhow::bail!("{place} did not answer in time");
+        };
+        let mut view = view?;
+        if !ark_interact::held::is_mirror(&self.engine, project) {
+            if let Some(items) = view["items"].as_array_mut() {
+                items.retain(|item| names.iter().any(|n| item["owner"] == n.as_str()));
+            }
+            let used: Vec<Value> = view["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|item| item["board"].clone())
+                .collect();
+            if let Some(boards) = view["boards"].as_array_mut() {
+                boards.retain(|board| used.contains(&board["id"]));
+            }
+        }
+        view["read_only"] = json!(true);
+        Ok(view)
+    }
+
     /// `folder_schedule` for the agents of a folder that run on `place`: read and changed
     /// through the chat held there. The schedules are that computer's; only the folder's
     /// agents placed there are listed.

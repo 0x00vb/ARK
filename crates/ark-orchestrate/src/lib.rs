@@ -52,7 +52,7 @@ pub mod schedule;
 mod spec;
 mod tools;
 
-pub use board::{WorkChange, WorkItem, WorkState, WorkStep};
+pub use board::{BoardChange, Due, WorkChange, WorkItem, WorkState, WorkStep};
 pub use brief::Brief;
 pub use contacts::{agent_contacts, mark_schedule_agents, AgentContact};
 pub use event::{EventKind, OrchEvent};
@@ -80,8 +80,8 @@ pub use spec::{
     AgentSpec, Budget, TaskSpec, UNATTENDED_MINUTES, UNATTENDED_MODEL_CALLS, UNATTENDED_TOKENS,
 };
 pub use tools::{
-    BOARD_ADD, BOARD_LIST, BOARD_UPDATE, CHAT, CREATE, DELEGATE, GROUPS_SET, MESSAGE, OPEN_CHAT,
-    SCHEDULE, START, UNSCHEDULE, WAIT, WORK_LATER,
+    BOARD_ADD, BOARD_LIST, BOARD_UPDATE, BOARD_WRITE, CHAT, CREATE, DELEGATE, GROUPS_SET, MESSAGE,
+    OPEN_CHAT, SCHEDULE, START, UNSCHEDULE, WAIT, WORK_LATER,
 };
 
 #[derive(Debug, thiserror::Error)]

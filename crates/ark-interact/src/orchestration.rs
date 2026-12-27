@@ -6,8 +6,8 @@
 
 use ark_orchestrate::board::{Board, PERSON};
 use ark_orchestrate::{
-    AgentState, EventKind, Graph, OrchEvent, Origin, TaskNode, TaskRecord, TaskState, WorkChange,
-    WorkItem, WorkState,
+    AgentState, BoardChange, Due, EventKind, Graph, OrchEvent, Origin, TaskNode, TaskRecord,
+    TaskState, WorkChange, WorkItem, WorkState,
 };
 use ark_sdk::prelude::ark_model::SessionState;
 use ark_sdk::prelude::ApprovalDecision;
@@ -113,6 +113,8 @@ pub struct ScheduleView {
     pub admission_retry_ms: Option<u64>,
     pub id: String,
     pub agent: String,
+    /// The board item it starts, when it is one.
+    pub item: Option<String>,
     pub objective: String,
     pub context: String,
     /// When, in words: `every day at 02:00`.
@@ -283,6 +285,56 @@ pub fn set_schedule(
     Ok(schedule_view(o, &rec))
 }
 
+/// An item an agent owns starts at its time: one schedule per item, made, moved and removed with
+/// the item. An item with only a day, or one that is the person's, starts nothing.
+/// Work under way keeps the run it has.
+fn start_on_time(o: &ark_orchestrate::Orchestrator, work: &WorkItem) -> anyhow::Result<()> {
+    if work.state == WorkState::Doing {
+        return Ok(());
+    }
+    let at = match work.due.as_deref().and_then(Due::parse) {
+        Some(Due::At(at)) if work.state == WorkState::Todo && at > jiff::Zoned::now() => at,
+        _ => return drop_start(o, &work.id),
+    };
+    let Some(agent) = work.owner.as_deref().filter(|owner| *owner != PERSON) else {
+        return drop_start(o, &work.id);
+    };
+    let when = ark_orchestrate::When {
+        at: Some(at.strftime("%H:%M").to_string()),
+        date: Some(at.date().to_string()),
+        tz: at.time_zone().iana_name().map(str::to_string),
+        once: true,
+        ..Default::default()
+    }
+    .normalized()
+    .map_err(anyhow::Error::msg)?;
+    if o.schedules().iter().any(|s| {
+        s.task.item.as_deref() == Some(work.id.as_str())
+            && s.next_ms.is_some()
+            && s.agent == agent
+            && s.when == when
+            && s.task.objective == work.title
+    }) {
+        return Ok(());
+    }
+    drop_start(o, &work.id)?;
+    let mut task = ark_orchestrate::TaskSpec::new(work.title.clone())
+        .item(work.id.clone())
+        .report_to(o.default_thread(agent)?);
+    task.reply = true;
+    o.schedule_within(agent, task, when, Default::default(), PERSON_SCHEDULES)?;
+    Ok(())
+}
+
+fn drop_start(o: &ark_orchestrate::Orchestrator, item: &str) -> anyhow::Result<()> {
+    for schedule in o.schedules() {
+        if schedule.task.item.as_deref() == Some(item) {
+            o.unschedule(&schedule.id)?;
+        }
+    }
+    Ok(())
+}
+
 /// One run of a schedule, newest first in [`schedule_runs`].
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct RunView {
@@ -370,6 +422,12 @@ pub fn schedule_calendar(
         }
     }
     let records = snapshot.schedules;
+    // An item its agent starts at its time shows once, as that start.
+    let starts: std::collections::HashSet<String> = records
+        .iter()
+        .filter(|record| record.next_ms.is_some())
+        .filter_map(|record| record.task.item.clone())
+        .collect();
     anyhow::ensure!(
         records.len() <= 1000,
         "Too many schedules for one calendar snapshot"
@@ -497,8 +555,19 @@ pub fn schedule_calendar(
         let Some(due) = item.due.as_deref() else {
             continue;
         };
-        let day: jiff::civil::Date = due.parse()?;
-        if day < first || day > last {
+        let due = Due::parse(due).ok_or_else(|| anyhow::anyhow!("Invalid stored due date"))?;
+        let (start, end, inside) = match &due {
+            Due::Day(day) => (
+                day.to_string(),
+                day.tomorrow()?.to_string(),
+                *day >= first && *day <= last,
+            ),
+            Due::At(at) => {
+                let ms = u64::try_from(at.timestamp().as_millisecond())?;
+                (instant(ms)?, instant(ms + 1)?, ms >= from && ms < to)
+            }
+        };
+        if !inside || starts.contains(&item.id) {
             continue;
         }
         anyhow::ensure!(
@@ -510,8 +579,8 @@ pub fn schedule_calendar(
             _ if item.needs_person() => "needs_you",
             _ => "planned",
         };
-        let mut event = json!({"id": format!("work-{}", item.id), "title": title(&item.title), "start": due,
-            "end": day.tomorrow()?.to_string(), "all_day": true, "state": state, "delivery": "deadline",
+        let mut event = json!({"id": format!("work-{}", item.id), "title": title(&item.title), "start": start,
+            "end": end, "all_day": matches!(due, Due::Day(_)), "end_known": matches!(due, Due::Day(_)), "state": state, "delivery": "deadline",
             "source_record": item.id});
         if let Some(owner) = item.owner.filter(|owner| owner != PERSON) {
             event["agent"] = json!(owner);
@@ -570,6 +639,7 @@ pub fn schedule_view(
         admission_retry_ms: s.admission_retry_ms,
         id: s.id.clone(),
         agent: s.agent.clone(),
+        item: s.task.item.clone(),
         objective: s.task.objective.clone(),
         context: s.task.context.clone(),
         says: s.says.clone(),
@@ -1217,10 +1287,14 @@ pub enum Control {
         item: String,
         agent: String,
     },
-    /// Give a board another goal.
+    /// Start a board for a goal, or get the one that has it.
+    AddBoard {
+        goal: String,
+    },
+    /// Change a board's goal or its page.
     ChangeBoard {
         board: String,
-        goal: String,
+        change: BoardChange,
     },
     /// Remove a board and its items.
     RemoveBoard {
@@ -1369,13 +1443,18 @@ pub async fn control(
             }
         }
         Control::AddWork { title, change } => {
-            ControlOutcome::Work(Box::new(o.add_work(PERSON, &title, change)?))
+            let work = o.add_work(PERSON, &title, change)?;
+            start_on_time(o, &work)?;
+            ControlOutcome::Work(Box::new(work))
         }
         Control::ChangeWork { item, change } => {
-            ControlOutcome::Work(Box::new(o.change_work(PERSON, &item, change)?))
+            let work = o.change_work(PERSON, &item, change)?;
+            start_on_time(o, &work)?;
+            ControlOutcome::Work(Box::new(work))
         }
         Control::RemoveWork { item } => {
             let w = o.remove_work(&item)?;
+            drop_start(o, &w.id)?;
             ControlOutcome::Done(format!("removed \"{}\"", clip(&w.title, 60)))
         }
         Control::Answer { task, decision } => {
@@ -1389,17 +1468,30 @@ pub async fn control(
                 }
             ))
         }
-        Control::ChangeBoard { board, goal } => {
-            ControlOutcome::Board(Box::new(o.change_board(PERSON, &board, &goal)?))
+        Control::AddBoard { goal } => {
+            ControlOutcome::Board(Box::new(o.add_board(PERSON, &goal, None)?))
+        }
+        Control::ChangeBoard { board, change } => {
+            ControlOutcome::Board(Box::new(o.change_board(PERSON, &board, change)?))
         }
         Control::RemoveBoard { board } => {
+            let items: Vec<String> = o
+                .board()
+                .into_iter()
+                .filter(|item| item.board == board)
+                .map(|item| item.id)
+                .collect();
             let b = o.remove_board(&board)?;
+            for item in &items {
+                drop_start(o, item)?;
+            }
             ControlOutcome::Done(format!("removed the board \"{}\"", clip(&b.goal, 60)))
         }
         Control::GiveWork { item, agent } => {
             let w = o
                 .work_item(&item)
                 .ok_or_else(|| anyhow::anyhow!("no board item `{item}`"))?;
+            drop_start(o, &w.id)?;
             let task = ark_orchestrate::TaskSpec::new(w.title.clone()).item(w.id.clone());
             ControlOutcome::Submitted {
                 task: o.submit(&agent, task)?,

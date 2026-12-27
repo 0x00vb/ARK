@@ -682,6 +682,7 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
                 None => format!("Adding to {board}"),
             }
         }
+        ark_orchestrate::BOARD_WRITE => format!("Writing the page of {}", s("board")),
         ark_orchestrate::BOARD_UPDATE => match s("state") {
             "done" => format!("Marking {} done", s("item")),
             "doing" => format!("Moving {} to In progress", s("item")),

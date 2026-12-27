@@ -902,6 +902,79 @@ async fn a_scheduled_run_posts_its_result_in_the_chat_and_the_window_shows_it() 
     );
 }
 
+/// The window reads and changes the boards of any project, whichever one it shows: items, the
+/// board's page (never over a change it did not read), and a board made for a goal.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_folder_board_call_changes_a_project_the_window_does_not_show() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn ark_model::Provider> = Arc::new(MockProvider::new("m", vec![]));
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .provider(provider)
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let app = App::new("Test").ark(ark).orchestrate(|ark, project, gate| {
+        Ok(Orchestrator::builder(ark, project)
+            .approvals(gate)
+            .build()?)
+    });
+    let host = Client(ArkUi::new(app).open().await.unwrap().0);
+    let shown = host.0.call("summary", json!({})).await.unwrap()["location"]["project"].clone();
+    host.0
+        .call("add_project", json!({ "name": "Book", "path": "" }))
+        .await
+        .unwrap();
+    let other = host.0.call("summary", json!({})).await.unwrap()["location"]["project"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(shown, other);
+    host.0
+        .call("open_project", json!({ "id": shown }))
+        .await
+        .unwrap();
+    let board = |op: &str, input: Value| {
+        let call = json!({ "project": other, "op": op, "input": input });
+        let host = &host.0;
+        async move { host.call("folder_board", call).await }
+    };
+
+    let made = board("board_add", json!({ "goal": "Chapter 7" }))
+        .await
+        .unwrap();
+    let id = made["id"].clone();
+    let item = board(
+        "add",
+        json!({ "title": "Second pass", "board": id, "due": "2026-12-28" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(item["due"], "2026-12-28");
+    let done = board(
+        "change",
+        json!({ "item": item["id"], "change": { "state": "done" } }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(done["state"], "done");
+    let page = json!({ "board": id, "change": { "body": "The storm stays.", "was": "" } });
+    board("board_change", page.clone()).await.unwrap();
+    let stale = board("board_change", page).await.unwrap_err();
+    assert!(stale.to_string().contains("changed since"), "{stale}");
+
+    let listed = board("list", json!({})).await.unwrap();
+    assert_eq!(listed["boards"][0]["body"], "The storm stays.");
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+    let call = json!({ "project": shown, "op": "list" });
+    let here = host.0.call("folder_board", call).await.unwrap();
+    assert_eq!(here["items"], json!([]), "another project keeps its own");
+    board("board_remove", json!({ "board": id })).await.unwrap();
+    assert_eq!(board("list", json!({})).await.unwrap()["items"], json!([]));
+    assert!(board("rename", json!({})).await.is_err());
+}
+
 /// The Schedules view's window call: every operation on a top folder, whichever chat is shown,
 /// and plain refusals for a folder, an operation or a schedule that is not there.
 #[tokio::test(flavor = "multi_thread")]

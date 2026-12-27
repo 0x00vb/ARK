@@ -1456,9 +1456,14 @@ impl Orchestrator {
         self.inner.add_board(by, goal, chat)
     }
 
-    /// Give a board another goal.
-    pub fn change_board(&self, by: &str, id: &str, goal: &str) -> Result<Board, OrchError> {
-        self.inner.change_board(by, id, goal)
+    /// Change a board's goal or its page.
+    pub fn change_board(
+        &self,
+        by: &str,
+        id: &str,
+        change: board::BoardChange,
+    ) -> Result<Board, OrchError> {
+        self.inner.change_board(by, id, change)
     }
 
     /// Remove a board and its items. Tasks run for them stay as they are.

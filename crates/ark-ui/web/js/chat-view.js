@@ -36,7 +36,7 @@ function reserveDocks() {
 }
 addEventListener("resize", reserveDocks);
 
-export function chatView(el, base, { submit, stop, call, placeholder = "", model = null, files = null, location = null, fileLocation = null, exchanges = null } = {}) {
+export function chatView(el, base, { submit, stop, call, placeholder = "", model = null, files = null, location = null, fileLocation = null, exchanges = null, chat = null } = {}) {
   if (typeof submit !== "function") throw new Error("ark.chatView needs `submit`");
   const api = Object.create(base);
   // A location of this chat's own: same computer and project as the window, its own session.
@@ -69,10 +69,11 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   // with `attachImages`), and whether the text is only their file names. A message that is not
   // taken now puts them back.
   const keep = (text, options) => {
+    options?.context?.kept();
     if (!options?.named) composer.set(text);
     if (options?.images?.length) composer.addImages(options.images);
   };
-  api.submit = (text, options) => shared(text) ? undefined : submitDisabled ? keep(text, options) : submit(text, options);
+  api.submit = (text, options) => shared(text) ? options?.context?.kept() : submitDisabled ? keep(text, options) : submit(text, options);
   api.send = api.submit;
   api.steer = (text) => api.submit(text);
   api.cancel = () => {};
@@ -89,7 +90,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
 
   const inspect = typeof call === "function" ? (turn, row) => call(turn.key, row.dataset.call, Number(row.dataset.n)) : false;
   const thread = new Thread(root, scroller, api, { inspect });
-  const composer = new Composer(api, { ...elements, modelOpen: model?.open, captureOrigin: files?.captureOrigin });
+  const composer = new Composer(api, { ...elements, modelOpen: model?.open, captureOrigin: files?.captureOrigin, chat });
   composer.placeholder = placeholder;
   let views = new Map();
   let drawn = false;
@@ -100,13 +101,13 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   // The chat's Stop: the send button while the run goes on and nothing is typed. Typed text
   // still goes to `submit`; there is no queue.
   const label = () => {
-    const stopping = running && !input.value.trim();
+    const stopping = running && !input.value.trim() && !composer.hasChips();
     send.setAttribute("aria-label", stopping ? "Stop" : "Send");
     send.disabled = unavailable || (!stopping && submitDisabled);
   };
   new MutationObserver(label).observe(form, { attributes: true, attributeFilter: ["data-empty"] });
   send.addEventListener("click", (e) => {
-    if (!running || input.value.trim()) return;
+    if (!running || input.value.trim() || composer.hasChips()) return;
     e.preventDefault();
     stop();
   });
@@ -362,6 +363,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
         composer.placeholder = words;
         input.placeholder = words;
       }
+      composer.paintChips();
       if (blocked != null) submitDisabled = !!blocked;
       if (disabled != null) unavailable = !!disabled;
       label();

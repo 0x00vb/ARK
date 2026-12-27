@@ -75,6 +75,10 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      text is only their file names. Answer `attachImages` from `ark.at(location).taskImages()`, with
 //                      the chat's own location.
 //                      `uploads` is this view's upload container.
+//                      Optional `chat()` returns `{ id, runtime, project }` (or null) naming the chat
+//                      for attached context (`ark.setChip`). `submit` then gets
+//                      `options.context` when chips go with a message: append `context.text` to it,
+//                      call `context.sent()` once accepted, `context.kept()` otherwise.
 //                      Optional `location()` returns the chat's own resource location
 //                      (`{ runtime, project, session }`, same runtime and project as the window).
 //                      Optional `fileLocation()` returns where the chat's files are: an agent's chat
@@ -97,6 +101,14 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      detail (`task_call`'s shape) so its row opens; with `stop` and
 //                      `setComposer({ running: true })` the send button is Stop while
 //                      nothing is typed.
+//   ark.currentChat()  `{ id, runtime, project }` of the chat the person is in, or null.
+//                      `ark:chat` says it changed.
+//   ark.setChip(chat, id, chip)
+//                      context attached to the chat `chat` (an id of `currentChat()`): one chip
+//                      over its message field per id, `{ label, text, sent?(), removed?() }`, or
+//                      null to take it away. `text` leaves with that chat's next message, after
+//                      what the person typed, and never with another chat's. `sent()`: the
+//                      message was accepted; `removed()`: the person removed the chip.
 //   ark.approvals()    the questions waiting for an answer (`ark:approval` messages), also
 //                      those asked before the app's code ran
 //   ark.onSubmit(fn)  `fn(text)` sees each message before it is sent (typed, queued or a

@@ -91,7 +91,13 @@ pub enum CredentialScope {
     /// The runtime this computer joined (ADR 0138, amended): kept apart from every other token,
     /// read only by [`Tokens::check_hub`].
     Hub,
+    /// A program the person connected to run a team (ADR 0163): kept apart from every other
+    /// token, read only by [`Tokens::check_operator`], good only on the operator socket.
+    Operator,
 }
+
+/// What an operator token starts with.
+pub const OPERATOR_TOKEN_PREFIX: &str = "arko_";
 
 /// What a hub token starts with: a runtime refuses a join whose token does not (ADR 0138).
 pub const HUB_TOKEN_PREFIX: &str = "arkh_";
@@ -176,6 +182,10 @@ struct File {
     /// hub rather than give it an owner's power).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     hub_tokens: Vec<Entry>,
+    /// Programs connected to this runtime ([`Tokens::create_operator`]). Kept apart: only
+    /// [`Tokens::check_operator`] reads them, and an older binary ignores them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    operator_tokens: Vec<Entry>,
 }
 
 /// Wrong typed codes allowed in [`PAIR_WINDOW_MS`] before every open code ends.
@@ -190,6 +200,7 @@ impl File {
             CredentialScope::Owner => &mut self.tokens,
             CredentialScope::ExternalClient => &mut self.client_tokens,
             CredentialScope::Hub => &mut self.hub_tokens,
+            CredentialScope::Operator => &mut self.operator_tokens,
         }
     }
 
@@ -198,7 +209,7 @@ impl File {
         match scope {
             CredentialScope::Owner => &self.links,
             CredentialScope::ExternalClient => &self.client_links,
-            CredentialScope::Hub => &[],
+            CredentialScope::Hub | CredentialScope::Operator => &[],
         }
     }
 
@@ -206,7 +217,7 @@ impl File {
         match scope {
             CredentialScope::Owner => Some(&mut self.links),
             CredentialScope::ExternalClient => Some(&mut self.client_links),
-            CredentialScope::Hub => None,
+            CredentialScope::Hub | CredentialScope::Operator => None,
         }
     }
 
@@ -217,6 +228,7 @@ impl File {
                 CredentialScope::Owner => owner_tokens.push(token),
                 CredentialScope::ExternalClient => self.client_tokens.push(token),
                 CredentialScope::Hub => self.hub_tokens.push(token),
+                CredentialScope::Operator => self.operator_tokens.push(token),
             }
         }
         self.tokens = owner_tokens;
@@ -225,7 +237,7 @@ impl File {
             match link.scope {
                 CredentialScope::Owner => owner_links.push(link),
                 CredentialScope::ExternalClient => self.client_links.push(link),
-                CredentialScope::Hub => {}
+                CredentialScope::Hub | CredentialScope::Operator => {}
             }
         }
         self.links = owner_links;
@@ -238,6 +250,8 @@ impl File {
         self.hub_tokens.extend(hub);
         self.hub_tokens
             .retain(|token| token.info.scope == CredentialScope::Hub);
+        self.operator_tokens
+            .retain(|token| token.info.scope == CredentialScope::Operator);
     }
 
     /// Whether a saved token, session or hub token is named `name`.
@@ -246,6 +260,7 @@ impl File {
             .iter()
             .chain(&self.client_tokens)
             .chain(&self.hub_tokens)
+            .chain(&self.operator_tokens)
             .any(|t| t.info.name == name)
     }
 
@@ -353,6 +368,46 @@ impl Tokens {
         file.hub_tokens
             .into_iter()
             .find(|t| same(&t.sha256, &h) && t.info.scope == CredentialScope::Hub)
+            .map(|t| t.info)
+    }
+
+    /// Connect the program `name`: a token that opens only the operator calls (ADR 0163). A
+    /// program has one, so this replaces its last. Not stored and cannot be shown again.
+    pub fn create_operator(&self, name: &str) -> anyhow::Result<String> {
+        let name = name.trim();
+        if name.is_empty() {
+            anyhow::bail!("a token needs a name");
+        }
+        self.update(|file| {
+            file.operator_tokens.retain(|t| t.info.name != name);
+            if file.named(name) {
+                anyhow::bail!("a token named `{name}` exists; revoke it first");
+            }
+            let token = secret(OPERATOR_TOKEN_PREFIX);
+            file.operator_tokens.push(Entry {
+                info: TokenInfo {
+                    name: name.to_string(),
+                    created_ms: now_ms(),
+                    expires_ms: None,
+                    scope: CredentialScope::Operator,
+                    installation_id: None,
+                },
+                sha256: hash(&token),
+            });
+            Ok(token)
+        })
+    }
+
+    /// The connected program `token` is. The only reader of operator tokens.
+    pub fn check_operator(&self, token: &str) -> Option<TokenInfo> {
+        if !token.starts_with(OPERATOR_TOKEN_PREFIX) {
+            return None;
+        }
+        let h = hash(token);
+        let file = self.read().ok()?;
+        file.operator_tokens
+            .into_iter()
+            .find(|t| same(&t.sha256, &h) && t.info.scope == CredentialScope::Operator)
             .map(|t| t.info)
     }
 
@@ -483,7 +538,7 @@ impl Tokens {
         scope: CredentialScope,
     ) -> anyhow::Result<Option<Session>> {
         let code = code.trim();
-        if code.is_empty() || scope == CredentialScope::Hub {
+        if code.is_empty() || matches!(scope, CredentialScope::Hub | CredentialScope::Operator) {
             return Ok(None);
         }
         // A typed code: any case, with or without its dash and spaces.
@@ -497,7 +552,9 @@ impl Tokens {
         self.update(|file| {
             let other_scope = match scope {
                 CredentialScope::Owner => CredentialScope::ExternalClient,
-                CredentialScope::ExternalClient | CredentialScope::Hub => CredentialScope::Owner,
+                CredentialScope::ExternalClient
+                | CredentialScope::Hub
+                | CredentialScope::Operator => CredentialScope::Owner,
             };
             let known_other_scope = file
                 .links(other_scope)
@@ -714,6 +771,7 @@ impl Tokens {
             .into_iter()
             .chain(file.client_tokens)
             .chain(file.hub_tokens)
+            .chain(file.operator_tokens)
             .map(|token| token.info)
             .filter(|token| token.live(now))
             .collect();
@@ -732,6 +790,7 @@ impl Tokens {
                 file.tokens.len()
                     + file.client_tokens.len()
                     + file.hub_tokens.len()
+                    + file.operator_tokens.len()
                     + file.links.len()
                     + file.client_links.len()
             };
@@ -739,6 +798,7 @@ impl Tokens {
             file.tokens.retain(|t| !gone(&t.info.name));
             file.client_tokens.retain(|t| !gone(&t.info.name));
             file.hub_tokens.retain(|t| t.info.name != name);
+            file.operator_tokens.retain(|t| t.info.name != name);
             file.links.retain(|l| !gone(&l.name));
             file.client_links.retain(|l| !gone(&l.name));
             Ok(count(file) != before)
@@ -940,6 +1000,7 @@ impl Tokens {
     pub fn check_scope(&self, token: &str, scope: CredentialScope) -> Option<TokenInfo> {
         match scope {
             CredentialScope::Hub => self.check_hub(token),
+            CredentialScope::Operator => self.check_operator(token),
             _ => self.info(token).filter(|info| info.scope == scope),
         }
     }

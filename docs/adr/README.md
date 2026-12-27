@@ -204,3 +204,4 @@ Local integration decisions:
 - [0157-the-computer-runs-unattended-under-a-bounded-grant](0157-the-computer-runs-unattended-under-a-bounded-grant.md)
 - [0158-a-model-falls-back-to-the-next-one-in-its-chain](0158-a-model-falls-back-to-the-next-one-in-its-chain.md)
 - [0159-a-job-is-a-task-with-declared-outputs](0159-a-job-is-a-task-with-declared-outputs.md)
+- [0163-another-agent-runs-a-team](0163-another-agent-runs-a-team.md)

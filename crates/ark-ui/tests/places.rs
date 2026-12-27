@@ -4901,3 +4901,106 @@ async fn a_wake_ends_the_waits_and_notices_a_dead_link() {
     assert!(noticed < Duration::from_secs(5), "{noticed:?}");
     println!("wake: linked again in {back:?}, dead link noticed in {noticed:?}");
 }
+
+/// Keys to a terminal on another computer do not wait for each other: the computer that holds
+/// it puts them in order, once each, so typed keys arrive in about one round trip.
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_to_a_far_terminal_arrive_in_about_one_round_trip() {
+    let (dir_a, dir_b, work) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let (through, wire) = Wire::to(port).await;
+    let a = linked(dir_a.path(), through, &token, Arc::new(AtomicUsize::new(0))).await;
+    let summary = a
+        .call(
+            "add_project",
+            json!({ "name": "typed", "path": work.path() }),
+        )
+        .await
+        .unwrap();
+    let project = summary["project"]["id"].as_str().unwrap();
+    let opened = a
+        .call(
+            "project_terminal_open",
+            json!({ "project": project, "place": "vps", "cols": 80, "rows": 24, "big": true }),
+        )
+        .await
+        .unwrap();
+    let write = |data: String, sequence: u64| {
+        let (a, reference) = (a.clone(), opened["ref"].clone());
+        async move {
+            a.call(
+                "resource",
+                json!({ "ref": reference, "operation": { "kind": "terminal_write",
+                        "input": { "data": data, "sequence": sequence, "stream": "s1" } } }),
+            )
+            .await
+        }
+    };
+    let typed = write(
+        "stty -echo; printf '\\nready\\n'; read line; echo \"got:$line\"\n".into(),
+        1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(typed["ordered"], true, "{typed}");
+    let screen = || async {
+        a.call(
+            "resource",
+            json!({ "ref": opened["ref"], "operation": { "kind": "terminal_read",
+                    "input": { "generation": opened["generation"], "after": 0 } } }),
+        )
+        .await
+        .unwrap()["data"]
+            .as_str()
+            .unwrap_or("")
+            .to_string()
+    };
+    until("the shell to wait for a line", async || {
+        screen().await.contains("\nready")
+    })
+    .await;
+
+    // 50 ms each way. The keys leave 5 ms apart, the last one first to show they are put back.
+    wire.delay(Duration::from_millis(50));
+    let keys = "abcdefg\n";
+    let began = std::time::Instant::now();
+    let sent: Vec<_> = keys
+        .chars()
+        .enumerate()
+        .map(|(i, key)| {
+            let write = write(key.to_string(), i as u64 + 2);
+            let late = if i == 0 { 40 } else { 5 * i as u64 };
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(late)).await;
+                write.await
+            })
+        })
+        .collect();
+    for one in sent {
+        one.await.unwrap().unwrap();
+    }
+    let together = began.elapsed();
+    assert!(together < Duration::from_millis(300), "{together:?}");
+
+    let began = std::time::Instant::now();
+    for (i, key) in keys.chars().enumerate() {
+        write(key.to_string(), i as u64 + 10).await.unwrap();
+    }
+    let one_by_one = began.elapsed();
+    assert!(one_by_one > Duration::from_millis(700), "{one_by_one:?}");
+    println!(
+        "8 keys at 100 ms round trip: {together:?} without waiting, {one_by_one:?} one by one"
+    );
+
+    wire.delay(Duration::ZERO);
+    until("the line, in the order typed", async || {
+        screen().await.contains("got:abcdefg")
+    })
+    .await;
+    let again = write("x".into(), 3).await.unwrap_err().to_string();
+    assert!(again.contains("duplicate or out of order"), "{again}");
+}

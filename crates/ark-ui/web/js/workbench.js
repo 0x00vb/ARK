@@ -13,6 +13,7 @@ import { KIND_ICON } from "./file.js";
 import { processes, watchProcesses } from "./processes.js";
 import { mod } from "./keys.js";
 import { openOutside } from "./links.js";
+import { terminalKeys } from "./term-write.js";
 
 /// What the agent may put at the prompt: one line, no control characters, so it cannot run
 /// a command itself (that would skip approval). The person presses Enter.
@@ -49,41 +50,27 @@ function terminal(el, params, ark) {
   const project = params?.project;
   const place = params?.place || "";
   const s = {
-    session: null, ref: null, generation: null, cursor: 0, sequence: 1,
-    term: null, fit: null, pending: params?.locator || "", pendingWrite: "",
-    writing: false, offs: [], ended: false, connected: false, alive: true,
+    session: null, ref: null, generation: null, cursor: 0,
+    term: null, fit: null, pending: params?.locator || "",
+    offs: [], ended: false, connected: false, alive: true,
   };
   const gap = h("div.term-gap", { role: "status", hidden: true }, "Earlier output unavailable");
   const reopen = h("button.btn.small.term-reopen", { type: "button", hidden: true }, "Reopen");
   el.append(gap, reopen);
   const call = (kind, data = {}) => ark.resource(s.ref, kind, data);
-  const pumpWrite = async () => {
-    if (s.writing || !s.pendingWrite || !s.ref || s.ended || !s.connected) return;
-    const data = s.pendingWrite;
-    s.pendingWrite = "";
-    s.writing = true;
-    const sequence = s.sequence++;
-    try { await call("terminal_write", { data, sequence }); }
-    catch {
-      s.connected = false;
-      s.pendingWrite = "";
-      if (s.term) s.term.options.disableStdin = true;
-    }
-    finally {
-      s.writing = false;
-      pumpWrite();
-    }
-  };
+  const keys = terminalKeys((write) => call("terminal_write", write), () => {
+    s.connected = false;
+    if (s.term) s.term.options.disableStdin = true;
+  });
   const write = (data) => {
     if (!s.ref || s.ended || !s.connected) return;
-    s.pendingWrite += data;
-    pumpWrite();
+    keys.write(data);
   };
   const ended = () => {
     if (s.ended) return;
     s.ended = true;
     s.connected = false;
-    s.pendingWrite = "";
+    keys.restart();
     if (s.term) s.term.options.disableStdin = true;
     s.term?.write("\r\n\x1b[2m[shell exited]\x1b[0m\r\n");
     reopen.hidden = false;
@@ -93,7 +80,7 @@ function terminal(el, params, ark) {
     s.ref = info.ref;
     s.generation = info.generation;
     s.cursor = info.cursor || 0;
-    s.sequence = 1;
+    keys.restart();
     s.ended = false;
     s.connected = true;
     reopen.hidden = true;
@@ -234,7 +221,7 @@ function terminal(el, params, ark) {
   s.offs.push(ark.on("ark:connected", replay));
   s.offs.push(ark.on("ark:disconnected", () => {
     s.connected = false;
-    s.pendingWrite = "";
+    keys.restart();
     if (s.term) s.term.options.disableStdin = true;
   }));
   return {
@@ -246,7 +233,7 @@ function terminal(el, params, ark) {
     dispose: () => {
       s.alive = false;
       s.connected = false;
-      s.pendingWrite = "";
+      keys.restart();
       cancelAnimationFrame(fitFrame);
       ro.disconnect();
       removeEventListener("ark:theme", retheme);

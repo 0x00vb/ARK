@@ -6,6 +6,7 @@
 
 import { h, icon, clear, $ } from "./dom.js";
 import { xterm } from "./workbench.js";
+import { terminalKeys } from "./term-write.js";
 
 export class Places {
   constructor(api) {
@@ -285,15 +286,19 @@ export async function terminalSheet(api, title, sub, open, done, options = {}) {
   }, h("div.program-head", heading, h("span.menu-sub", sub), close), hint, box, controls);
   const overlay = h("div.program-overlay", sheet);
   document.body.append(overlay);
-  const s = { id: null, ref: null, term: null, offs: [], pendingWrite: "", writing: false, closed: false, opening: false, running: false, succeeded: false };
+  const s = { id: null, ref: null, term: null, offs: [], closed: false, opening: false, running: false, succeeded: false };
   const resource = (kind, input = {}) => {
     if (!s.ref) return Promise.reject(new Error("The terminal has no resource location"));
     return api.resource(s.ref, kind, input);
   };
+  const keys = terminalKeys(
+    (write) => resource("terminal_write", { session: s.id, ...write }),
+    (error) => term.write(`\r\n\x1b[31m${error.message || "The computer is not answering"}\x1b[0m\r\n`),
+  );
   const end = (success = s.succeeded) => {
     if (s.closed) return;
     s.closed = true;
-    s.pendingWrite = "";
+    keys.restart();
     for (const off of s.offs) off();
     if (s.ref) resource("terminal_close", { session: s.id }).catch(() => {});
     s.term?.dispose();
@@ -377,25 +382,9 @@ export async function terminalSheet(api, title, sub, open, done, options = {}) {
   s.offs.push(window.ark.on("ark:disconnected", () => {
     if (s.running) failed("Disconnected");
   }));
-  const pumpWrite = async () => {
-    if (s.writing || !s.pendingWrite || !s.ref || s.closed || !s.running) return;
-    const data = s.pendingWrite;
-    s.pendingWrite = "";
-    s.writing = true;
-    try {
-      await resource("terminal_write", { session: s.id, data });
-    } catch (error) {
-      s.pendingWrite = "";
-      term.write(`\r\n\x1b[31m${error.message || "The computer is not answering"}\x1b[0m\r\n`);
-    } finally {
-      s.writing = false;
-      pumpWrite();
-    }
-  };
   const dataInput = term.onData((data) => {
     if (!s.ref || s.closed || !s.running) return;
-    s.pendingWrite += data;
-    pumpWrite();
+    keys.write(data);
   });
   s.offs.push(() => dataInput.dispose());
   const start = async () => {
@@ -405,6 +394,7 @@ export async function terminalSheet(api, title, sub, open, done, options = {}) {
     s.id = null;
     s.ref = null;
     s.succeeded = false;
+    keys.restart();
     retry.hidden = true;
     finish.hidden = true;
     status.textContent = "Opening…";

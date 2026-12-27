@@ -1880,7 +1880,7 @@ async fn a_schedule_runs_its_task_at_its_times_and_survives_a_restart() {
             )
             .unwrap();
         assert_eq!(s.says, "every 10 minutes");
-        let next = s.next_ms.unwrap();
+        let next = s.next_ms().unwrap();
         // Not due yet.
         assert!(o.tick_schedules(next - 1).await.is_empty());
         let started = o.tick_schedules(next).await;
@@ -1889,7 +1889,7 @@ async fn a_schedule_runs_its_task_at_its_times_and_survives_a_restart() {
         assert_eq!(done.result.as_deref(), Some("first digest"));
         assert_eq!(done.schedule.as_deref(), Some(s.id.as_str()));
         let after = o.schedules()[0].clone();
-        assert_eq!((after.runs, after.next_ms), (1, Some(next + 10 * 60_000)));
+        assert_eq!((after.runs, after.next_ms()), (1, Some(next + 10 * 60_000)));
         assert_eq!(o.graph().schedules.len(), 1);
         assert_eq!(
             o.graph().task(&started[0]).unwrap().schedule,
@@ -1901,12 +1901,12 @@ async fn a_schedule_runs_its_task_at_its_times_and_survives_a_restart() {
     let o = orch(&f, vec![("m", m.clone())], vec![]);
     let s = o.schedules();
     assert_eq!(s.len(), 1);
-    let late = s[0].next_ms.unwrap() + 5 * 60 * 60_000;
+    let late = s[0].next_ms().unwrap() + 5 * 60 * 60_000;
     let started = o.tick_schedules(late).await;
     assert_eq!(started.len(), 1);
     assert!(o.tick_schedules(late).await.is_empty());
     o.wait(&started[0]).await.unwrap();
-    assert_eq!(o.schedules()[0].next_ms, Some(late + 10 * 60_000));
+    assert_eq!(o.schedules()[0].next_ms(), Some(late + 10 * 60_000));
     // Stopped for good, also after a restart.
     o.unschedule(&id).unwrap();
     assert!(o.schedules().is_empty() && o.graph().schedules.is_empty());
@@ -1934,7 +1934,7 @@ async fn a_scheduled_run_is_skipped_while_the_last_one_is_still_open() {
         scheduled_projects(&f.ark.engine().store),
         vec![f.project.id.to_string()]
     );
-    let t0 = s.next_ms.unwrap();
+    let t0 = s.next_ms().unwrap();
     let first = o.tick_schedules(t0).await;
     assert_eq!(first.len(), 1);
     // Still running at the next time: skipped, and the time moves on.
@@ -1961,7 +1961,7 @@ async fn a_scheduled_run_is_skipped_while_the_last_one_is_still_open() {
         .schedule("w", TaskSpec::new("again"), When::every_minutes(5))
         .unwrap();
     o.unschedule(&due.id).unwrap();
-    assert!(o.tick_schedules(due.next_ms.unwrap()).await.is_empty());
+    assert!(o.tick_schedules(due.next_ms().unwrap()).await.is_empty());
     assert_eq!(o.schedules().len(), 1);
     o.terminate("w").await.unwrap();
     assert!(o.schedules().is_empty());
@@ -2023,7 +2023,7 @@ async fn a_scheduled_run_posts_its_result_in_the_chat_that_asked() {
     let s = o.schedules();
     assert_eq!(s[0].task.report_to.as_deref(), Some(id.as_str()));
 
-    let run = o.tick_schedules(s[0].next_ms.unwrap()).await;
+    let run = o.tick_schedules(s[0].next_ms().unwrap()).await;
     let done = o.wait(&run[0]).await.unwrap();
     assert_eq!(done.report_to.as_deref(), Some(id.as_str()));
     let posts = ark_runtime::session::posts(ark.engine(), &id, 0, 10).unwrap();

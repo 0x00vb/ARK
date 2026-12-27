@@ -605,8 +605,8 @@ impl Inner {
                 .schedules
                 .values()
                 .filter(|s| s.task.item.as_deref() == Some(item.id.as_str()))
-                .filter(|s| s.when.once && s.next_ms.is_some())
-                .filter(|s| !starts(s, item) || (timed && s.next_ms != at))
+                .filter(|s| s.when.once && s.next_ms().is_some())
+                .filter(|s| !starts(s, item) || (timed && s.next_ms() != at))
                 .map(|s| s.id.clone())
                 .collect()
         };

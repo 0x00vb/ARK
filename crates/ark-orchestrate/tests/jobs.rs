@@ -455,8 +455,8 @@ async fn a_run_missing_its_file_that_made_progress_continues_and_is_not_a_failur
         "it carries on from the first"
     );
     let after = &o.schedules()[0];
-    assert_eq!(after.failures, 0);
-    assert!(!after.paused);
+    assert_eq!(after.failures(), 0);
+    assert!(!after.paused());
 }
 
 #[tokio::test]
@@ -497,9 +497,9 @@ async fn a_run_stopped_by_the_daily_cap_with_a_file_missing_is_not_continued_and
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(o.schedule_runs(&s.id, 10).len(), 1, "no continuation");
     let after = &o.schedules()[0];
-    assert_eq!(after.failures, 0, "not a failure of the schedule");
-    assert!(!after.paused);
-    assert_eq!(after.continuations, 0);
+    assert_eq!(after.failures(), 0, "not a failure of the schedule");
+    assert!(!after.paused());
+    assert_eq!(after.continuations(), 0);
 }
 
 #[tokio::test]
@@ -519,18 +519,19 @@ async fn a_run_that_stops_short_every_time_counts_when_its_third_continuation_st
     o.run_schedule_now(&s.id).await.unwrap();
     until("the fourth run ends and counts", || {
         let runs = o.schedule_runs(&s.id, 10);
-        runs.len() == 4 && runs.iter().all(|r| r.state.is_final()) && o.schedules()[0].failures == 1
+        runs.len() == 4
+            && runs.iter().all(|r| r.state.is_final())
+            && o.schedules()[0].failures() == 1
     })
     .await;
     let after = &o.schedules()[0];
-    assert_eq!(after.continuations, 3);
+    assert_eq!(after.continuations(), 3);
     assert!(
         after
-            .partial
-            .as_deref()
+            .partial()
             .is_some_and(|p| p.contains("not continued after 3 tries")),
         "{:?}",
-        after.partial
+        after.partial()
     );
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(o.schedule_runs(&s.id, 10).len(), 4, "no fifth run");
@@ -559,8 +560,8 @@ async fn a_run_that_stops_short_after_the_person_paused_the_schedule_is_not_coun
     assert_eq!(run.end(), Some(End::Incomplete));
     tokio::time::sleep(Duration::from_millis(300)).await;
     let after = &o.schedules()[0];
-    assert_eq!(after.failures, 0, "their choice, not a failure");
-    assert!(after.paused);
+    assert_eq!(after.failures(), 0, "their choice, not a failure");
+    assert!(after.paused());
     assert_eq!(o.schedule_runs(&s.id, 10).len(), 1, "not continued");
 }
 
@@ -590,15 +591,17 @@ async fn a_continuation_that_cannot_start_counts_as_a_failure() {
     o.run_schedule_now(&s.id).await.unwrap();
     // The run made progress, so it is to continue; the link now leaves the folder, so the
     // continuation is refused at admission.
-    until("the failure is counted", || o.schedules()[0].failures == 1).await;
+    until("the failure is counted", || {
+        o.schedules()[0].failures() == 1
+    })
+    .await;
     let after = &o.schedules()[0];
     assert!(
         after
-            .partial
-            .as_deref()
+            .partial()
             .is_some_and(|p| p.starts_with("could not continue")),
         "{:?}",
-        after.partial
+        after.partial()
     );
     assert_eq!(o.schedule_runs(&s.id, 10).len(), 1);
 }
@@ -617,7 +620,7 @@ async fn a_missing_file_with_no_progress_is_a_failure_not_a_continuation() {
         )
         .unwrap();
     o.run_schedule_now(&s.id).await.unwrap();
-    until("the run ends", || o.schedules()[0].failures == 1).await;
+    until("the run ends", || o.schedules()[0].failures() == 1).await;
     assert_eq!(
         o.schedule_runs(&s.id, 10).len(),
         1,

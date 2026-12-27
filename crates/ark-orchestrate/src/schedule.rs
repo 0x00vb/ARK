@@ -520,6 +520,124 @@ impl ScheduleState {
     }
 }
 
+/// Where a schedule stands on its times. Read from the record; [`transition`] says how it moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lifecycle {
+    /// Has a next time and runs at it.
+    Active,
+    /// Kept, runs nothing until resumed. Has no next time.
+    Paused,
+    /// Has no next time and is not paused: a one-time schedule that ran.
+    Spent,
+}
+
+impl Lifecycle {
+    fn as_str(self) -> &'static str {
+        match self {
+            Lifecycle::Active => "active",
+            Lifecycle::Paused => "paused",
+            Lifecycle::Spent => "spent",
+        }
+    }
+}
+
+/// How a run that ended counts toward the failures in a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Count {
+    Failure,
+    Success,
+    Skip,
+}
+
+/// What a run that ended does to `partial` and the continuations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Partial {
+    Unchanged,
+    /// The run finished: nothing is left of an earlier stop.
+    Cleared,
+    /// It stopped on a limit and another run carries on.
+    Continue {
+        why: String,
+    },
+    /// It stopped on a limit and nothing carries on.
+    Halt {
+        why: String,
+    },
+}
+
+/// What happens to a schedule. [`transition`] says which lifecycle each leads to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ScheduleEvent {
+    /// Keep it, run nothing.
+    Pause,
+    /// Run again from `next`; none: no time is left.
+    Resume { next: Option<u64> },
+    /// Its times changed; `next` is the first still to come. A paused schedule stays paused.
+    Retime { next: Option<u64> },
+    /// The run for a time was handled; `next` is the time after it, none for a one-time schedule.
+    Fire { next: Option<u64> },
+    /// A run started: a continuation that was about to is no longer pending.
+    Start,
+    /// A run ended.
+    RunEnded {
+        run: String,
+        count: Count,
+        /// The run did not carry on from an earlier one.
+        first: bool,
+        partial: Partial,
+    },
+    /// A continuation that was about to start will not run. `failed`: the run it was to carry
+    /// on was not counted as a failure because it was to continue, so it counts now.
+    ContinuationEnded { why: String, failed: bool },
+}
+
+/// A change no row of [`transition`] allows.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a {} schedule cannot take {event:?}", .from.as_str())]
+pub(crate) struct ScheduleRefused {
+    pub(crate) from: Lifecycle,
+    pub(crate) event: ScheduleEvent,
+}
+
+impl ScheduleRefused {
+    /// A refusal at a call site that has no one to tell: log it and keep the state. Never call
+    /// it while a lock is held, so the `debug_assert` cannot poison it.
+    pub(crate) fn report(&self, schedule: &str) {
+        tracing::error!(schedule, state = self.from.as_str(), event = ?self.event, "schedule change refused");
+        debug_assert!(false, "schedule {schedule}: {self}");
+    }
+}
+
+impl From<ScheduleRefused> for crate::OrchError {
+    fn from(refused: ScheduleRefused) -> Self {
+        crate::OrchError::NotAllowed(refused.to_string())
+    }
+}
+
+/// The one place that says how a schedule moves between lifecycles. A paused schedule has no
+/// next time; a time handled is one the schedule had.
+pub(crate) fn transition(
+    from: Lifecycle,
+    event: &ScheduleEvent,
+) -> Result<Lifecycle, ScheduleRefused> {
+    use Lifecycle as L;
+    use ScheduleEvent as E;
+    let to = match (from, event) {
+        (_, E::Pause) => Some(L::Paused),
+        (_, E::Resume { next: Some(_) }) => Some(L::Active),
+        (L::Paused, E::Retime { .. }) => Some(L::Paused),
+        (_, E::Retime { next: Some(_) }) => Some(L::Active),
+        (L::Active, E::Fire { next: Some(_) }) => Some(L::Active),
+        (L::Active, E::Fire { next: None }) => Some(L::Spent),
+        (from, E::Start | E::RunEnded { .. } | E::ContinuationEnded { .. }) => Some(from),
+        _ => None,
+    };
+    to.ok_or_else(|| ScheduleRefused {
+        from,
+        event: event.clone(),
+    })
+}
+
 /// A task an agent runs on a schedule. Stored per project; see the module docs.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ScheduleRecord {
@@ -550,7 +668,7 @@ pub struct ScheduleRecord {
     pub says: String,
     /// The next run (Unix ms); `None` while paused, and once a one-time schedule ran.
     #[serde(default)]
-    pub next_ms: Option<u64>,
+    next_ms: Option<u64>,
     pub created_ms: u64,
     #[serde(default)]
     pub last_ms: Option<u64>,
@@ -567,7 +685,7 @@ pub struct ScheduleRecord {
     pub missed: u32,
     /// Kept, but runs nothing until resumed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub paused: bool,
+    paused: bool,
     #[serde(default)]
     pub if_missed: IfMissed,
     /// A due run starts even while the previous one is open (it queues behind it).
@@ -581,19 +699,19 @@ pub struct ScheduleRecord {
     pub own_agent: bool,
     /// Runs in a row that ended failed; at 3 the schedule pauses itself.
     #[serde(default)]
-    pub failures: u32,
+    failures: u32,
     /// The last run counted in `failures`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub counted: Option<String>,
+    counted: Option<String>,
     /// Continuations queued since the last run that ended on its own ([`MAX_CONTINUATIONS`]).
     #[serde(default)]
-    pub continuations: u32,
+    continuations: u32,
     /// A continuation is about to start: the schedule stays until it does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub continue_next: bool,
+    continue_next: bool,
     /// Why the last run stopped before it finished, and what the schedule did about it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub partial: Option<String>,
+    partial: Option<String>,
 }
 
 /// Runs queued one after another to finish the work of one slot that stopped on a limit.
@@ -726,18 +844,136 @@ impl ScheduleRecord {
         self.next_ms.map(|n| self.when.label(n))
     }
 
-    /// Move past the run for time `slot`, handled at `now`: the next time still to come, or
-    /// none for a one-time schedule. An interval counts from its time, not from the tick that
-    /// noticed it, so it does not drift.
-    pub(crate) fn advance(&mut self, slot: u64, now: u64) {
-        self.next_ms = if self.when.once {
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// The next run (Unix ms); `None` while paused, and once a one-time schedule ran.
+    pub fn next_ms(&self) -> Option<u64> {
+        self.next_ms
+    }
+
+    /// A continuation is about to start: the schedule stays until it does.
+    pub fn continue_next(&self) -> bool {
+        self.continue_next
+    }
+
+    /// Runs in a row that ended failed; at three the schedule pauses itself.
+    pub fn failures(&self) -> u32 {
+        self.failures
+    }
+
+    /// The last run counted in `failures`.
+    pub fn counted(&self) -> Option<&str> {
+        self.counted.as_deref()
+    }
+
+    /// Continuations queued since the last run that ended on its own ([`MAX_CONTINUATIONS`]).
+    pub fn continuations(&self) -> u32 {
+        self.continuations
+    }
+
+    /// Why the last run stopped before it finished, and what the schedule did about it.
+    pub fn partial(&self) -> Option<&str> {
+        self.partial.as_deref()
+    }
+
+    fn lifecycle(&self) -> Lifecycle {
+        if self.paused {
+            Lifecycle::Paused
+        } else if self.next_ms.is_some() {
+            Lifecycle::Active
+        } else {
+            Lifecycle::Spent
+        }
+    }
+
+    /// Change the schedule by `event`. Every write of `paused`, `next_ms`, `failures` and the
+    /// continuation fields is here. A refused event leaves the schedule as it was.
+    pub(crate) fn apply(&mut self, event: ScheduleEvent) -> Result<(), ScheduleRefused> {
+        let to = transition(self.lifecycle(), &event)?;
+        match event {
+            ScheduleEvent::Pause => {
+                self.paused = true;
+                self.next_ms = None;
+            }
+            ScheduleEvent::Resume { next } => {
+                self.paused = false;
+                self.failures = 0;
+                self.next_ms = next;
+            }
+            ScheduleEvent::Retime { next } => {
+                if to == Lifecycle::Active {
+                    self.next_ms = next;
+                }
+            }
+            ScheduleEvent::Fire { next } => self.next_ms = next,
+            ScheduleEvent::Start => self.continue_next = false,
+            ScheduleEvent::RunEnded {
+                run,
+                count,
+                first,
+                partial,
+            } => {
+                if first {
+                    self.continuations = 0;
+                }
+                self.counted = Some(run);
+                match count {
+                    Count::Failure => self.failures = self.failures.saturating_add(1),
+                    Count::Success => self.failures = 0,
+                    Count::Skip => {}
+                }
+                match partial {
+                    Partial::Unchanged => {}
+                    Partial::Cleared => self.partial = None,
+                    Partial::Continue { why } => {
+                        self.continuations += 1;
+                        self.continue_next = true;
+                        self.partial = Some(format!(
+                            "stopped ({why}); continuing, {} of {MAX_CONTINUATIONS}",
+                            self.continuations
+                        ));
+                    }
+                    Partial::Halt { why } => {
+                        self.partial = Some(format!(
+                            "stopped ({why}); not continued after {} tries",
+                            self.continuations
+                        ));
+                    }
+                }
+            }
+            ScheduleEvent::ContinuationEnded { why, failed } => {
+                self.continue_next = false;
+                self.partial = Some(why);
+                if failed {
+                    self.failures = self.failures.saturating_add(1);
+                }
+            }
+        }
+        debug_assert_eq!(self.lifecycle(), to);
+        Ok(())
+    }
+
+    /// The time after the run for time `slot`, handled at `now`: the next still to come, or none
+    /// for a one-time schedule. An interval counts from its time, not from the tick that noticed
+    /// it, so it does not drift.
+    pub(crate) fn following(&self, slot: u64, now: u64) -> Option<u64> {
+        if self.when.once {
             None
         } else {
             match self.when.next_after(slot) {
                 Some(n) if n > now => Some(n),
                 _ => self.when.next_after(now),
             }
-        };
+        }
+    }
+
+    /// Move past the run for time `slot`, handled at `now`.
+    pub(crate) fn advance(&mut self, slot: u64, now: u64) -> Result<(), ScheduleRefused> {
+        self.apply(ScheduleEvent::Fire {
+            next: self.following(slot, now),
+        })
     }
 }
 
@@ -1022,7 +1258,7 @@ mod tests {
         assert!(s.active() && !s.due(s.created_ms));
         let at = s.next_ms.unwrap();
         assert!(s.due(at));
-        s.advance(at, at);
+        s.advance(at, at).unwrap();
         assert!(!s.active());
     }
 
@@ -1043,6 +1279,232 @@ mod tests {
         let s: ScheduleRecord = serde_json::from_value(old).unwrap();
         assert!(!s.paused && !s.overlap && s.if_missed == IfMissed::Once);
         assert_eq!(s.retries, DEFAULT_RETRIES);
+    }
+
+    fn record(next: Option<u64>, paused: bool) -> ScheduleRecord {
+        let mut s = ScheduleRecord::new("p", "a", TaskSpec::new("x"), When::every_minutes(30));
+        s.next_ms = next;
+        s.paused = paused;
+        s
+    }
+
+    fn at(lifecycle: Lifecycle) -> ScheduleRecord {
+        match lifecycle {
+            Lifecycle::Active => record(Some(10), false),
+            Lifecycle::Paused => record(None, true),
+            Lifecycle::Spent => record(None, false),
+        }
+    }
+
+    fn ended() -> ScheduleEvent {
+        ScheduleEvent::RunEnded {
+            run: "t-1".into(),
+            count: Count::Failure,
+            first: false,
+            partial: Partial::Unchanged,
+        }
+    }
+
+    fn continuation_ended() -> ScheduleEvent {
+        ScheduleEvent::ContinuationEnded {
+            why: "x".into(),
+            failed: true,
+        }
+    }
+
+    #[test]
+    fn every_lifecycle_takes_every_event_as_the_table_says() {
+        use Lifecycle::{Active as A, Paused as P, Spent as S};
+        use ScheduleEvent as E;
+        let events = [
+            E::Pause,
+            E::Resume { next: Some(5) },
+            E::Resume { next: None },
+            E::Retime { next: Some(5) },
+            E::Retime { next: None },
+            E::Fire { next: Some(5) },
+            E::Fire { next: None },
+            E::Start,
+            ended(),
+            continuation_ended(),
+        ];
+        let table: [(Lifecycle, [Option<Lifecycle>; 10]); 3] = [
+            (
+                A,
+                [
+                    Some(P),
+                    Some(A),
+                    None,
+                    Some(A),
+                    None,
+                    Some(A),
+                    Some(S),
+                    Some(A),
+                    Some(A),
+                    Some(A),
+                ],
+            ),
+            (
+                P,
+                [
+                    Some(P),
+                    Some(A),
+                    None,
+                    Some(P),
+                    Some(P),
+                    None,
+                    None,
+                    Some(P),
+                    Some(P),
+                    Some(P),
+                ],
+            ),
+            (
+                S,
+                [
+                    Some(P),
+                    Some(A),
+                    None,
+                    Some(A),
+                    None,
+                    None,
+                    None,
+                    Some(S),
+                    Some(S),
+                    Some(S),
+                ],
+            ),
+        ];
+        for (from, row) in table {
+            for (event, want) in events.iter().zip(row) {
+                let got = transition(from, event);
+                let mut s = at(from);
+                let before = serde_json::to_value(&s).unwrap();
+                let applied = s.apply(event.clone());
+                match want {
+                    Some(to) => {
+                        assert_eq!(got, Ok(to), "{from:?} takes {event:?}");
+                        assert_eq!(applied, Ok(()));
+                        assert_eq!(s.lifecycle(), to, "{from:?} then {event:?}");
+                    }
+                    None => {
+                        let refused = ScheduleRefused {
+                            from,
+                            event: event.clone(),
+                        };
+                        assert_eq!(got, Err(refused.clone()), "{from:?} refuses {event:?}");
+                        assert_eq!(applied, Err(refused));
+                        assert_eq!(
+                            serde_json::to_value(&s).unwrap(),
+                            before,
+                            "a refused {event:?} leaves a {from:?} schedule as it was"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_paused_schedule_has_no_next_time_and_resuming_clears_its_failures() {
+        let mut s = at(Lifecycle::Active);
+        s.failures = 3;
+        s.apply(ScheduleEvent::Pause).unwrap();
+        assert!(s.paused() && s.next_ms().is_none());
+        s.apply(ScheduleEvent::Retime { next: Some(7) }).unwrap();
+        assert!(
+            s.paused() && s.next_ms().is_none(),
+            "a new time keeps it paused"
+        );
+        s.apply(ScheduleEvent::Resume { next: Some(9) }).unwrap();
+        assert!(!s.paused());
+        assert_eq!((s.next_ms(), s.failures()), (Some(9), 0));
+    }
+
+    #[test]
+    fn a_run_that_ends_counts_once_and_a_stop_on_a_limit_continues_or_halts() {
+        let mut s = at(Lifecycle::Active);
+        let end = |count, first, partial| ScheduleEvent::RunEnded {
+            run: "t-1".into(),
+            count,
+            first,
+            partial,
+        };
+        s.apply(end(Count::Failure, true, Partial::Unchanged))
+            .unwrap();
+        s.apply(end(Count::Failure, false, Partial::Unchanged))
+            .unwrap();
+        assert_eq!((s.failures(), s.counted()), (2, Some("t-1")));
+        s.apply(end(
+            Count::Skip,
+            false,
+            Partial::Continue {
+                why: "tokens".into(),
+            },
+        ))
+        .unwrap();
+        assert_eq!(
+            (s.failures(), s.continuations(), s.continue_next()),
+            (2, 1, true)
+        );
+        assert_eq!(s.partial(), Some("stopped (tokens); continuing, 1 of 3"));
+        s.apply(ScheduleEvent::Start).unwrap();
+        assert!(!s.continue_next());
+        s.apply(end(
+            Count::Skip,
+            false,
+            Partial::Halt { why: "time".into() },
+        ))
+        .unwrap();
+        assert_eq!(
+            s.partial(),
+            Some("stopped (time); not continued after 1 tries")
+        );
+        s.apply(end(Count::Success, true, Partial::Cleared))
+            .unwrap();
+        assert_eq!((s.failures(), s.continuations(), s.partial()), (0, 0, None));
+        s.apply(ScheduleEvent::ContinuationEnded {
+            why: "could not continue".into(),
+            failed: true,
+        })
+        .unwrap();
+        assert_eq!((s.failures(), s.partial()), (1, Some("could not continue")));
+    }
+
+    /// What `serde_json::to_string` wrote for a `ScheduleRecord` before its state fields went
+    /// private (1fa1cc5). Records saved then load and save back byte for byte.
+    const ACTIVE: &str = r#"{"target":null,"target_since_ms":0,"version":0,"admission_failures":0,"id":"s-1","project":"p","agent":"a","task":{"objective":"x","context":"","artifacts":[],"after":[],"budget":null,"max_attempts":null,"rules":[]},"when":{"at":"09:00","tz":"UTC"},"says":"","next_ms":1700000000000,"created_ms":0,"last_ms":null,"last_task":null,"runs":0,"skipped":0,"missed":0,"if_missed":"once","retries":2,"failures":0,"continuations":0}"#;
+
+    const PAUSED: &str = r#"{"target":null,"target_since_ms":0,"version":0,"admission_failures":0,"id":"s-1","project":"p","agent":"a","task":{"objective":"x","context":"","artifacts":[],"after":[],"budget":null,"max_attempts":null,"rules":[]},"when":{"at":"09:00","tz":"UTC"},"says":"","next_ms":null,"created_ms":0,"last_ms":null,"last_task":null,"runs":0,"skipped":0,"missed":0,"paused":true,"if_missed":"once","retries":2,"failures":0,"continuations":0}"#;
+
+    const FAILING: &str = r#"{"target":null,"target_since_ms":0,"version":0,"admission_failures":0,"id":"s-1","project":"p","agent":"a","task":{"objective":"x","context":"","artifacts":[],"after":[],"budget":null,"max_attempts":null,"rules":[]},"when":{"at":"09:00","tz":"UTC"},"says":"","next_ms":1700000000000,"created_ms":0,"last_ms":null,"last_task":null,"runs":0,"skipped":0,"missed":0,"if_missed":"once","retries":2,"failures":2,"counted":"t-2","continuations":0}"#;
+
+    const PARTIAL: &str = r#"{"target":null,"target_since_ms":0,"version":0,"admission_failures":0,"id":"s-1","project":"p","agent":"a","task":{"objective":"x","context":"","artifacts":[],"after":[],"budget":null,"max_attempts":null,"rules":[]},"when":{"at":"09:00","tz":"UTC"},"says":"","next_ms":1700000000000,"created_ms":0,"last_ms":null,"last_task":null,"runs":0,"skipped":0,"missed":0,"if_missed":"once","retries":2,"failures":0,"continuations":1,"continue_next":true,"partial":"stopped (tokens); continuing, 1 of 3"}"#;
+
+    const SPENT: &str = r#"{"target":null,"target_since_ms":0,"version":0,"admission_failures":0,"id":"s-1","project":"p","agent":"a","task":{"objective":"x","context":"","artifacts":[],"after":[],"budget":null,"max_attempts":null,"rules":[]},"when":{"at":"09:00","tz":"UTC"},"says":"","next_ms":null,"created_ms":0,"last_ms":null,"last_task":null,"runs":0,"skipped":0,"missed":0,"if_missed":"once","retries":2,"failures":0,"continuations":0}"#;
+
+    #[test]
+    fn a_schedule_stored_in_each_lifecycle_loads_and_saves_back_unchanged() {
+        let cases = [
+            (Lifecycle::Active, ACTIVE),
+            (Lifecycle::Paused, PAUSED),
+            (Lifecycle::Active, FAILING),
+            (Lifecycle::Active, PARTIAL),
+            (Lifecycle::Spent, SPENT),
+        ];
+        for (lifecycle, frozen) in cases {
+            let loaded: ScheduleRecord = serde_json::from_str(frozen).unwrap();
+            assert_eq!(loaded.lifecycle(), lifecycle, "{frozen}");
+            assert_eq!(serde_json::to_string(&loaded).unwrap(), frozen);
+        }
+        let failing: ScheduleRecord = serde_json::from_str(FAILING).unwrap();
+        assert_eq!((failing.failures(), failing.counted()), (2, Some("t-2")));
+        let partial: ScheduleRecord = serde_json::from_str(PARTIAL).unwrap();
+        assert!(partial.continue_next() && partial.kept());
+        assert_eq!(
+            partial.partial(),
+            Some("stopped (tokens); continuing, 1 of 3")
+        );
     }
 }
 

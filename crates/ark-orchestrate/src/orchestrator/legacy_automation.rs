@@ -15,7 +15,7 @@ pub(super) fn config_digest(record: &ScheduleRecord) -> Result<String, serde_jso
             record.overlap,
             record.retries,
             record.own_agent,
-            record.paused
+            record.paused()
         ))?)
         .to_hex()
     ))

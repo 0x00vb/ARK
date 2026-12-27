@@ -491,12 +491,12 @@ async fn three_failed_runs_pause_it_and_the_chat_is_told() {
     let chat = w.o.agent("ceo").unwrap().session.unwrap();
     let id = w.o.schedules()[0].id.clone();
     for _ in 0..3 {
-        let at = w.o.schedules()[0].next_ms.unwrap();
+        let at = w.o.schedules()[0].next_ms().unwrap();
         let run = w.o.tick_schedules(at).await;
         assert_eq!(run.len(), 1);
         assert_eq!(w.o.wait(&run[0]).await.unwrap().state, TaskState::Failed);
     }
-    until("paused", || w.o.schedule_record(&id).unwrap().paused).await;
+    until("paused", || w.o.schedule_record(&id).unwrap().paused()).await;
     let all = chat_posts(&w, &chat);
     let failed: Vec<_> = all
         .iter()
@@ -560,7 +560,7 @@ async fn a_schedule_the_person_made_for_the_agent_is_not_the_agents_to_change_st
         .await
         .unwrap();
     let kept = w.o.schedule_record(&theirs.id).expect("still there");
-    assert!(!kept.paused);
+    assert!(!kept.paused());
     assert_eq!(kept.task.objective, "the person's report");
     // And it is not listed in what the model is told it can stop.
     let told = offered(&w, &theirs.id, "");

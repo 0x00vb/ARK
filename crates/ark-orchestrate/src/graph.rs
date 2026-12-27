@@ -369,7 +369,7 @@ pub(crate) fn build(inner: &Inner) -> Graph {
         });
     }
     let mut schedules: Vec<crate::ScheduleRecord> = st.schedules.values().cloned().collect();
-    schedules.sort_by_key(|s| (s.next_ms, s.created_ms));
+    schedules.sort_by_key(|s| (s.next_ms(), s.created_ms));
     Graph {
         project: inner.project.id.to_string(),
         seq,

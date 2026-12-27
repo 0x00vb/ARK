@@ -15,6 +15,9 @@
 - `ark_orchestrate::WorkItem::state` and `done_ms` are private: read them with `state()` and
   `done_ms()`. Columns change only through the crate's `move_to` and `set_state`.
 - Removed `ark_interact::orchestration::task_tone`; use `ark_interact::state_view::task(state).tone`.
+- `ark_orchestrate::ScheduleRecord::{paused, next_ms, failures, counted, continuations,
+  continue_next, partial}` are private: read them with the getters of the same names. They change
+  only through `apply(ScheduleEvent)`. Stored JSON is unchanged.
 
 ### Changed
 

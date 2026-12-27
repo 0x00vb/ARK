@@ -197,10 +197,10 @@ async fn a_schedule_pauses_resumes_changes_and_runs_now_and_a_pause_survives_a_r
         )
         .unwrap();
     assert_eq!(s.says, "every day at 02:00");
-    let at = s.next_ms.unwrap();
+    let at = s.next_ms().unwrap();
 
     let p = o.pause_schedule(&s.id).unwrap();
-    assert!(p.paused && p.next_ms.is_none());
+    assert!(p.paused() && p.next_ms().is_none());
     assert_eq!(o.schedule_state(&p), ScheduleState::Paused);
     assert!(
         o.tick_schedules(at).await.is_empty(),
@@ -211,10 +211,10 @@ async fn a_schedule_pauses_resumes_changes_and_runs_now_and_a_pause_survives_a_r
     let o = app.orch(&m);
     let kept = o.schedules();
     assert_eq!(kept.len(), 1);
-    assert!(kept[0].paused, "a pause survives a restart");
+    assert!(kept[0].paused(), "a pause survives a restart");
 
     let r = o.resume_schedule(&s.id).unwrap();
-    assert!(!r.paused && r.next_ms.is_some());
+    assert!(!r.paused() && r.next_ms().is_some());
     assert_eq!(o.schedule_state(&r), ScheduleState::Scheduled);
 
     let c = o
@@ -247,10 +247,10 @@ async fn a_schedule_pauses_resumes_changes_and_runs_now_and_a_pause_survives_a_r
     assert!(e.to_string().contains("has passed"), "{e}");
     assert_eq!(o.schedules()[0].says, "every day at 03:30");
 
-    let next = o.schedules()[0].next_ms;
+    let next = o.schedules()[0].next_ms();
     let run = o.run_schedule_now(&s.id).await.unwrap();
     let after = o.schedules()[0].clone();
-    assert_eq!(after.next_ms, next, "run now keeps the next time");
+    assert_eq!(after.next_ms(), next, "run now keeps the next time");
     assert_eq!(after.last_task.as_deref(), Some(run.as_str()));
     // One at a time: a second run now is refused while the first is open.
     let e = o.run_schedule_now(&s.id).await.unwrap_err();
@@ -289,7 +289,7 @@ async fn a_run_started_before_a_crash_is_not_started_again() {
     let s = o
         .schedule("w", TaskSpec::new("poll"), When::every_minutes(10))
         .unwrap();
-    let slot = s.next_ms.unwrap();
+    let slot = s.next_ms().unwrap();
     drop(o);
     // The process made the run for this time and died before it saved the schedule.
     app.ark
@@ -316,7 +316,7 @@ async fn a_run_started_before_a_crash_is_not_started_again() {
     assert_eq!(after.runs, 1);
     assert_eq!(after.last_task.as_deref(), Some("t-made0001"));
     assert_eq!(
-        after.next_ms,
+        after.next_ms(),
         Some(slot + 10 * 60_000),
         "an interval does not drift"
     );
@@ -372,7 +372,7 @@ async fn a_scheduled_run_waits_to_try_again_and_the_wait_survives_a_restart() {
     let s = o
         .schedule("w", TaskSpec::new("poll"), When::every_minutes(10))
         .unwrap();
-    let run = o.tick_schedules(s.next_ms.unwrap()).await.remove(0);
+    let run = o.tick_schedules(s.next_ms().unwrap()).await.remove(0);
     let rec = o.task(&run).unwrap();
     assert_eq!(rec.max_attempts, 1 + schedule::DEFAULT_RETRIES);
     assert_eq!(rec.retry_delay_ms, Some(schedule::RETRY_DELAY_MS));
@@ -430,12 +430,12 @@ async fn a_missed_run_runs_once_or_is_let_go_and_overlap_queues_one_more() {
         )
         .unwrap();
     // The computer was off for two hours.
-    let late = once.next_ms.unwrap().max(skip.next_ms.unwrap()) + 2 * 3_600_000;
+    let late = once.next_ms().unwrap().max(skip.next_ms().unwrap()) + 2 * 3_600_000;
     let started = o.tick_schedules(late).await;
     assert_eq!(started.len(), 1, "only the one that runs missed times");
     let s = o.schedule_record(&skip.id).unwrap();
     assert_eq!((s.runs, s.missed), (0, 1));
-    assert!(s.next_ms.unwrap() > late);
+    assert!(s.next_ms().unwrap() > late);
     let first = o.task(&started[0]).unwrap();
     assert!(
         first.context.contains("It starts late"),
@@ -455,7 +455,7 @@ async fn a_missed_run_runs_once_or_is_let_go_and_overlap_queues_one_more() {
             },
         )
         .unwrap();
-    let t0 = both.next_ms.unwrap();
+    let t0 = both.next_ms().unwrap();
     assert_eq!(o.tick_schedules(t0).await.len(), 1);
     assert_eq!(
         o.tick_schedules(t0 + 10 * 60_000).await.len(),
@@ -486,7 +486,7 @@ async fn three_failed_runs_in_a_row_pause_the_schedule_and_the_chat_is_told() {
             When::every_minutes(10),
         )
         .unwrap();
-    let mut at = s.next_ms.unwrap();
+    let mut at = s.next_ms().unwrap();
     for _ in 0..3 {
         let run = o.tick_schedules(at).await;
         assert_eq!(run.len(), 1);
@@ -496,7 +496,7 @@ async fn three_failed_runs_in_a_row_pause_the_schedule_and_the_chat_is_told() {
     // Paused when the third ends, not at the next time.
     let _ = at;
     let p = o.schedules()[0].clone();
-    assert!(p.paused, "{p:?}");
+    assert!(p.paused(), "{p:?}");
     let posts = ark_runtime::session::posts(app.ark.engine(), &chat, 0, 10).unwrap();
     assert!(
         posts
@@ -505,7 +505,7 @@ async fn three_failed_runs_in_a_row_pause_the_schedule_and_the_chat_is_told() {
         "{posts:?}"
     );
     // Resumed, it counts again from zero.
-    assert_eq!(o.resume_schedule(&s.id).unwrap().failures, 0);
+    assert_eq!(o.resume_schedule(&s.id).unwrap().failures(), 0);
 }
 
 #[tokio::test]
@@ -516,7 +516,7 @@ async fn a_schedule_keeps_work_results_and_bounds_the_history_page() {
     let s = o
         .schedule("w", TaskSpec::new("poll"), When::every_minutes(5))
         .unwrap();
-    let mut at = s.next_ms.unwrap();
+    let mut at = s.next_ms().unwrap();
     let mut first = None;
     for _ in 0..53 {
         let run = o.tick_schedules(at).await.remove(0);
@@ -649,7 +649,7 @@ async fn the_chat_schedules_without_naming_an_agent_and_manages_it_in_words() {
     assert_eq!(o.schedules()[0].says, "every day at 03:00");
     assert_eq!(o.schedules()[0].when.tz.as_deref(), Some("Asia/Tokyo"));
     say(&ark, &o, &mut s, Some("Asia/Tokyo"), "pause it").await;
-    assert!(o.schedules()[0].paused);
+    assert!(o.schedules()[0].paused());
     say(
         &ark,
         &o,
@@ -659,7 +659,7 @@ async fn the_chat_schedules_without_naming_an_agent_and_manages_it_in_words() {
     )
     .await;
     let now = o.schedules()[0].clone();
-    assert!(!now.paused && now.last_task.is_some());
+    assert!(!now.paused() && now.last_task.is_some());
     let run = o.wait(now.last_task.as_ref().unwrap()).await.unwrap();
     // The run's agent was never offered the schedule tools: only the chat makes standing work.
     let offered = m.tools.lock().unwrap().clone();
@@ -746,7 +746,7 @@ async fn an_unknown_schedule_is_refused_at_once() {
         );
     }
     // The timer still runs.
-    let next = o.schedules()[0].next_ms.unwrap();
+    let next = o.schedules()[0].next_ms().unwrap();
     assert_eq!(o.tick_schedules(next).await.len(), 1);
 }
 
@@ -763,7 +763,7 @@ async fn a_one_time_schedule_stays_until_its_run_ends() {
             When::every_minutes(10).once(),
         )
         .unwrap();
-    let run = o.tick_schedules(s.next_ms.unwrap()).await.remove(0);
+    let run = o.tick_schedules(s.next_ms().unwrap()).await.remove(0);
     let kept = o.schedules();
     assert_eq!(kept.len(), 1, "shown while its run works");
     assert_eq!(o.schedule_state(&kept[0]), ScheduleState::Running);

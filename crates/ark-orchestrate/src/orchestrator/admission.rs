@@ -737,7 +737,7 @@ impl Inner {
                     if let Some(schedule) = &scheduled {
                         let expected = schedule.expected;
                         let mut current: ScheduleRecord = serde_json::from_value(tx.get_record(SCHEDULE, &expected.id)?.ok_or_else(|| OrchError::NotAllowed("the schedule was removed before admission".into()))?)?;
-                        if current.version != expected.version || current.target.is_some() || current.agent != agent.name || schedule.due && (current.paused || current.next_ms != Some(schedule.slot)) {
+                        if current.version != expected.version || current.target.is_some() || current.agent != agent.name || schedule.due && (current.paused() || current.next_ms() != Some(schedule.slot)) {
                             return Err(OrchError::NotAllowed("the scheduled target or occurrence changed before admission".into()));
                         }
                         let open = tx.records_matching(TASK, "schedule", &current.id)?.into_iter().map(serde_json::from_value::<TaskRecord>).collect::<Result<Vec<_>, _>>()?.into_iter().filter(|task| !task.state.is_final()).count();
@@ -745,23 +745,23 @@ impl Inner {
                         let admitted_at = now_ms().max(schedule.now);
                         if schedule.due && current.if_missed == IfMissed::Skip && admitted_at.saturating_sub(schedule.slot) > crate::schedule::LATE_MS { return Err(OrchError::NotAllowed("the occurrence expired while preparing its model".into())); }
                         if let Some(last) = &current.last_task {
-                            if current.counted.as_ref() != Some(last) {
+                            if current.counted() != Some(last.as_str()) {
                                 if let Some(value) = tx.get_record(TASK, last)? {
                                     let last: TaskRecord = serde_json::from_value(value)?;
                                     if last.state.is_final() {
-                                        current.counted = Some(last.id);
-                                        current.failures = if last.state == TaskState::Failed { current.failures.saturating_add(1) } else { 0 };
+                                        let count = if last.state == TaskState::Failed { Count::Failure } else { Count::Success };
+                                        current.apply(ScheduleEvent::RunEnded { run: last.id, count, first: false, partial: Partial::Unchanged })?;
                                     }
                                 }
                             }
                         }
-                        if schedule.due && current.failures >= MAX_FAILURES { return Err(OrchError::NotAllowed("the previous executions failed repeatedly; review and resume this schedule".into())); }
+                        if schedule.due && current.failures() >= MAX_FAILURES { return Err(OrchError::NotAllowed("the previous executions failed repeatedly; review and resume this schedule".into())); }
                         current.admission_error = None; current.admission_retry_ms = None; current.admission_failures = 0;
                         if schedule.due { current.admission_slot_ms = None; }
-                        current.continue_next = false;
+                        current.apply(ScheduleEvent::Start)?;
                         task.schedule = Some(current.id.clone()); task.slot = Some(schedule.slot);
                         current.runs = current.runs.saturating_add(1); current.last_ms = Some(schedule.now); current.last_task = Some(task.id.clone());
-                        if schedule.due { current.advance(schedule.slot, admitted_at); }
+                        if schedule.due { current.advance(schedule.slot, admitted_at)?; }
                         current.version = current.version.checked_add(1).ok_or_else(|| OrchError::NotAllowed("the schedule version limit was reached".into()))?;
                         if let Some(request) = schedule.request {
                             let key = crate::schedule::manual_receipt_id(project, &current.id, request)?;

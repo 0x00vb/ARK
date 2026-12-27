@@ -45,7 +45,10 @@ use crate::record::{
     Question, Refused, Step, TaskEvent, TaskRecord, TaskState, ToolCallRecord, Usage, DAILY_LIMIT,
     TOOL_CALLS_KEPT,
 };
-use crate::schedule::{IfMissed, ScheduleChange, ScheduleRecord, When, SCHEDULE};
+use crate::schedule::{
+    Count, IfMissed, Partial, ScheduleChange, ScheduleEvent, ScheduleRecord, ScheduleRefused, When,
+    SCHEDULE,
+};
 use crate::spec::{AgentSpec, TaskSpec};
 use crate::tools::{self, AgentTools};
 use crate::OrchError;
@@ -1088,7 +1091,7 @@ impl Orchestrator {
         }
         task.expect = self.inner.admit_schedule_expect(agent, &task.expect)?;
         let mut rec = ScheduleRecord::new(self.inner.project.id.as_str(), agent, task, when);
-        if rec.next_ms.is_none() {
+        if rec.next_ms().is_none() {
             return Err(OrchError::NotAllowed(format!(
                 "{} has passed; give a time still to come",
                 rec.says
@@ -1121,7 +1124,7 @@ impl Orchestrator {
     pub fn schedules(&self) -> Vec<ScheduleRecord> {
         let st = self.inner.state.lock().unwrap();
         let mut v: Vec<ScheduleRecord> = st.schedules.values().cloned().collect();
-        v.sort_by_key(|s| (s.next_ms.is_none(), s.next_ms, s.created_ms));
+        v.sort_by_key(|s| (s.next_ms().is_none(), s.next_ms(), s.created_ms));
         v
     }
 
@@ -1150,7 +1153,7 @@ impl Orchestrator {
                     _ => {}
                 }
             }
-            if s.paused {
+            if s.paused() {
                 return ScheduleState::Paused;
             }
             return match last.map(|run| run.phase) {
@@ -1250,8 +1253,7 @@ impl Orchestrator {
     /// already working goes on; one only waiting to try again is cancelled.
     pub fn pause_schedule(&self, id: &str) -> Result<ScheduleRecord, OrchError> {
         let rec = self.inner.change(id, |s| {
-            s.paused = true;
-            s.next_ms = None;
+            s.apply(ScheduleEvent::Pause)?;
             s.admission_slot_ms = None;
             Ok(())
         })?;
@@ -1263,22 +1265,19 @@ impl Orchestrator {
     /// not run.
     pub fn resume_schedule(&self, id: &str) -> Result<ScheduleRecord, OrchError> {
         self.inner.change(id, |s| {
-            s.paused = false;
-            s.failures = 0;
             s.admission_error = None;
             s.admission_failures = 0;
             s.admission_retry_ms = None;
-            s.next_ms = s
+            let next = s
                 .admission_slot_ms
                 .take()
                 .or_else(|| s.when.next_after(now_ms().max(s.last_ms.unwrap_or(0))));
-            if s.next_ms.is_none() {
-                return Err(OrchError::NotAllowed(format!(
+            s.apply(ScheduleEvent::Resume { next }).map_err(|_| {
+                OrchError::NotAllowed(format!(
                     "{} has passed; change its time to run it again",
                     s.says
-                )));
-            }
-            Ok(())
+                ))
+            })
         })
     }
 
@@ -1330,7 +1329,8 @@ impl Orchestrator {
                 if w.tz.is_none() && w.every_minutes.is_none() {
                     w.tz = s.when.tz.clone().or_else(crate::schedule::system_zone);
                 }
-                if w.next_after(now_ms()).is_none() {
+                let now = now_ms();
+                if w.next_after(now).is_none() {
                     return Err(OrchError::NotAllowed(format!(
                         "{} has passed; give a time still to come",
                         w.describe()
@@ -1342,9 +1342,13 @@ impl Orchestrator {
                 s.admission_error = None;
                 s.admission_failures = 0;
                 s.admission_retry_ms = None;
-                if !s.paused {
-                    s.next_ms = s.when.next_after(now_ms());
-                }
+                let next = s.when.next_after(now);
+                s.apply(ScheduleEvent::Retime { next }).map_err(|_| {
+                    OrchError::NotAllowed(format!(
+                        "{} has passed; give a time still to come",
+                        s.says
+                    ))
+                })?;
             }
             change.policies(s);
             Ok(())
@@ -2078,7 +2082,7 @@ impl Inner {
             schedule: s.id.clone(),
             agent: s.agent.clone(),
             says: s.says.clone(),
-            paused: s.paused,
+            paused: s.paused(),
         });
         Ok(s)
     }
@@ -2282,70 +2286,77 @@ impl Inner {
     /// in its chat), or clear the count; an ended one-time schedule goes.
     fn run_ended(&self, run: &TaskRecord) {
         let Some(id) = &run.schedule else { return };
-        let _one = self.ticks.lock().unwrap();
+        let one = self.ticks.lock().unwrap();
         let found = self.state.lock().unwrap().schedules.get(id).cloned();
         let Some(mut s) = found else { return };
         if s.last_task.as_deref() != Some(run.id.as_str()) {
             return;
         }
-        if run.previous_run.is_none() {
-            s.continuations = 0;
-        }
+        let mut refused = Vec::new();
+        let first = run.previous_run.is_none();
+        let held = if first { 0 } else { s.continuations() };
         let partial = partial_stop(run);
         let continuing =
-            partial.is_some() && s.continuations < crate::schedule::MAX_CONTINUATIONS && !s.paused;
-        if s.counted.as_deref() != Some(run.id.as_str()) {
-            s.counted = Some(run.id.clone());
+            partial.is_some() && held < crate::schedule::MAX_CONTINUATIONS && !s.paused();
+        let count = if s.counted() == Some(run.id.as_str()) {
+            Count::Skip
+        } else {
             match run.state {
-                TaskState::Failed if run.daily_capped() || continuing => {}
+                TaskState::Failed if run.daily_capped() || continuing => Count::Skip,
                 // Paused by the person while it ran: their choice, not a failure of the run.
-                TaskState::Failed if s.paused && partial.is_some() => {}
-                TaskState::Failed => s.failures += 1,
-                TaskState::Done => s.failures = 0,
-                _ => {}
+                TaskState::Failed if s.paused() && partial.is_some() => Count::Skip,
+                TaskState::Failed => Count::Failure,
+                TaskState::Done => Count::Success,
+                _ => Count::Skip,
             }
+        };
+        let stop = match &partial {
+            Some(why) if continuing => Partial::Continue { why: why.clone() },
+            Some(why) => Partial::Halt { why: why.clone() },
+            None if run.state == TaskState::Done => Partial::Cleared,
+            None => Partial::Unchanged,
+        };
+        if let Err(r) = s.apply(ScheduleEvent::RunEnded {
+            run: run.id.clone(),
+            count,
+            first,
+            partial: stop,
+        }) {
+            refused.push(r);
         }
         let mut next = None;
         match &partial {
             Some(why) if continuing => {
-                s.continuations += 1;
-                s.continue_next = true;
-                s.partial = Some(format!(
-                    "stopped ({why}); continuing, {} of {}",
-                    s.continuations,
-                    crate::schedule::MAX_CONTINUATIONS
-                ));
                 self.note(
                     &s,
                     format!(
                         "Stopped before it finished ({why}). It continues now, {} of {}.",
-                        s.continuations,
+                        s.continuations(),
                         crate::schedule::MAX_CONTINUATIONS
                     ),
                 );
                 next = Some(Continuation::of(run, why, &s));
             }
-            Some(why) => {
-                s.partial = Some(format!(
-                    "stopped ({why}); not continued after {} tries",
-                    s.continuations
-                ));
-                self.note(
-                    &s,
-                    format!(
-                        "Stopped before it finished ({why}), and it is not continued again. Ask to run it again to carry on."
-                    ),
-                );
-            }
-            None if run.state == TaskState::Done => s.partial = None,
+            Some(why) => self.note(
+                &s,
+                format!(
+                    "Stopped before it finished ({why}), and it is not continued again. Ask to run it again to carry on."
+                ),
+            ),
             None => {}
         }
-        let pause = s.failures >= MAX_FAILURES && !s.paused && s.active();
+        let pause = s.failures() >= MAX_FAILURES && !s.paused() && s.active();
         if pause {
-            self.pause_failing(&mut s);
+            if let Err(r) = self.pause_failing(&mut s) {
+                refused.push(r);
+            }
         }
         let id = s.id.clone();
         self.keep_schedule(s);
+        drop(one);
+        for r in refused {
+            r.report(&id);
+        }
         if let Some(next) = next {
             let me = self.arc();
             tokio::spawn(async move { me.continue_schedule(&id, next).await });
@@ -2365,7 +2376,7 @@ impl Inner {
                         .map_err(Into::into)
                 });
         let mut s = match durable {
-            Ok(Some(s)) if !s.paused => s,
+            Ok(Some(s)) if !s.paused() => s,
             Ok(_) => {
                 self.end_continuation(id, "its schedule was stopped".into(), false);
                 return;
@@ -2389,35 +2400,35 @@ impl Inner {
     /// as a failure because it was to continue, so it counts now (ADR 0159).
     fn end_continuation(&self, id: &str, why: String, failed: bool) {
         let Ok(changed) = self.change(id, |s| {
-            s.continue_next = false;
-            s.partial = Some(why);
-            if failed {
-                s.failures += 1;
-            }
+            s.apply(ScheduleEvent::ContinuationEnded { why, failed })?;
             Ok(())
         }) else {
             return;
         };
-        if !failed || changed.failures < MAX_FAILURES {
+        if !failed || changed.failures() < MAX_FAILURES {
             return;
         }
-        let _one = self.ticks.lock().unwrap();
+        let one = self.ticks.lock().unwrap();
         let found = self.state.lock().unwrap().schedules.get(id).cloned();
-        if let Some(mut s) = found.filter(|s| !s.paused && s.active()) {
-            self.pause_failing(&mut s);
-            self.keep_schedule(s);
+        let Some(mut s) = found.filter(|s| !s.paused() && s.active()) else {
+            return;
+        };
+        let refused = self.pause_failing(&mut s).err();
+        self.keep_schedule(s);
+        drop(one);
+        if let Some(r) = refused {
+            r.report(id);
         }
     }
 
     /// Pause a schedule whose runs keep failing, and say so in its chat.
-    fn pause_failing(&self, s: &mut ScheduleRecord) {
-        s.paused = true;
-        s.next_ms = None;
+    fn pause_failing(&self, s: &mut ScheduleRecord) -> Result<(), ScheduleRefused> {
+        s.apply(ScheduleEvent::Pause)?;
         self.note(
             s,
             format!(
                 "Paused after {} runs in a row did not finish. Ask to resume it when the cause is fixed.",
-                s.failures
+                s.failures()
             ),
         );
         self.emit(EventKind::ScheduleChanged {
@@ -2426,6 +2437,7 @@ impl Inner {
             says: s.says.clone(),
             paused: true,
         });
+        Ok(())
     }
 
     /// A schedule stopped or paused: its run that only waits to try again is cancelled; one
@@ -2502,7 +2514,7 @@ impl Inner {
                 }
                 continue;
             }
-            let Some(slot) = s.next_ms else { continue };
+            let Some(slot) = s.next_ms() else { continue };
             let (last, open, made) = {
                 let st = self.state.lock().unwrap();
                 if !st.schedules.contains_key(&s.id) {
@@ -2533,21 +2545,30 @@ impl Inner {
             }
             // Failures in a row: each finished run counts once, when the next one is due.
             if let Some(l) =
-                last.filter(|l| l.state.is_final() && Some(&l.id) != s.counted.as_ref())
+                last.filter(|l| l.state.is_final() && Some(l.id.as_str()) != s.counted())
             {
-                s.counted = Some(l.id.clone());
-                if l.state == TaskState::Failed {
-                    s.failures += 1;
+                let count = if l.state == TaskState::Failed {
+                    Count::Failure
                 } else {
-                    s.failures = 0;
+                    Count::Success
+                };
+                if let Err(r) = s.apply(ScheduleEvent::RunEnded {
+                    run: l.id.clone(),
+                    count,
+                    first: false,
+                    partial: Partial::Unchanged,
+                }) {
+                    r.report(&s.id);
                 }
             }
             if let Some(id) = made {
                 s.runs += 1;
                 s.last_ms = Some(slot);
                 s.last_task = Some(id);
-            } else if s.failures >= MAX_FAILURES {
-                self.pause_failing(&mut s);
+            } else if s.failures() >= MAX_FAILURES {
+                if let Err(r) = self.pause_failing(&mut s) {
+                    r.report(&s.id);
+                }
                 self.keep_schedule(s);
                 continue;
             } else if now.saturating_sub(slot) > crate::schedule::LATE_MS
@@ -2582,15 +2603,18 @@ impl Inner {
                             ),
                         ));
                         if s.admission_failures >= MAX_FAILURES {
-                            s.paused = true;
-                            s.next_ms = None;
+                            if let Err(r) = s.apply(ScheduleEvent::Pause) {
+                                r.report(&s.id);
+                            }
                         }
                         self.keep_schedule(s);
                         continue;
                     }
                 }
             }
-            s.advance(slot, now);
+            if let Err(r) = s.advance(slot, now) {
+                r.report(&s.id);
+            }
             self.keep_schedule(s);
         }
         started
@@ -3834,7 +3858,7 @@ impl Inner {
                         let schedule = self.state.lock().unwrap().tasks.get(id).and_then(|task| task.record.schedule.clone());
                         if let Some(schedule) = schedule {
                             match self.engine.store.get_record(SCHEDULE, &schedule).and_then(|value| value.map(serde_json::from_value::<ScheduleRecord>).transpose().map_err(Into::into)) {
-                                Ok(Some(schedule)) if !schedule.paused => {},
+                                Ok(Some(schedule)) if !schedule.paused() => {},
                                 Ok(_) => { self.stop(id, Stop::Cancel); return false; },
                                 Err(error) => { self.stop(id, Stop::Limit(format!("could not read the schedule before retry: {error}"))); return false; },
                             }

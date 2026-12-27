@@ -74,7 +74,7 @@ pub fn schedules_table(g: &Graph) -> Table {
             s.says.clone(),
             match s.next_label() {
                 Some(n) => n,
-                None if s.paused => "paused".into(),
+                None if s.paused() => "paused".into(),
                 None => "-".into(),
             },
             s.runs.to_string(),
@@ -292,7 +292,7 @@ fn start_on_time(o: &ark_orchestrate::Orchestrator, work: &WorkItem) -> anyhow::
     .map_err(anyhow::Error::msg)?;
     if o.schedules().iter().any(|s| {
         s.task.item.as_deref() == Some(work.id.as_str())
-            && s.next_ms.is_some()
+            && s.next_ms().is_some()
             && s.agent == agent
             && s.when == when
             && s.task.objective == work.title
@@ -407,7 +407,7 @@ pub fn schedule_calendar(
     // An item its agent starts at its time shows once, as that start.
     let starts: std::collections::HashSet<String> = records
         .iter()
-        .filter(|record| record.next_ms.is_some())
+        .filter(|record| record.next_ms().is_some())
         .filter_map(|record| record.task.item.clone())
         .collect();
     anyhow::ensure!(
@@ -436,8 +436,8 @@ pub fn schedule_calendar(
             }
             Ok(())
         };
-        if !record.paused {
-            if let Some(mut next) = record.next_ms {
+        if !record.paused() {
+            if let Some(mut next) = record.next_ms() {
                 if next < from && !record.when.once {
                     next = if let Some(minutes) = record.when.every_minutes {
                         let step = u64::from(minutes) * 60_000;
@@ -608,9 +608,9 @@ pub fn schedule_view(
         says: s.says.clone(),
         tz: s.when.tz.clone(),
         when: s.when.clone(),
-        next_ms: s.next_ms,
+        next_ms: s.next_ms(),
         next: s.next_label(),
-        paused: s.paused,
+        paused: s.paused(),
         state,
         view: state_view::schedule(state),
         status,

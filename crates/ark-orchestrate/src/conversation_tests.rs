@@ -3369,7 +3369,7 @@ async fn automation_schedule_admits_revision_and_advances_occurrence_atomically_
         .unwrap();
     let schedule_id = head.schedule.unwrap();
     let record = o.schedule_record(&schedule_id).unwrap();
-    let slot = record.next_ms.unwrap();
+    let slot = record.next_ms().unwrap();
     assert_eq!(record.target.as_deref(), Some(saved.automation.as_str()));
     let runs = observer.tick_schedules(slot).await;
     assert_eq!(runs.len(), 1);
@@ -3379,14 +3379,14 @@ async fn automation_schedule_admits_revision_and_advances_occurrence_atomically_
     assert!(o.tick_schedules(slot).await.is_empty());
     let next = o.schedule_record(&schedule_id).unwrap();
     assert_eq!(next.runs, 1);
-    assert!(next.next_ms.unwrap() > slot);
+    assert!(next.next_ms().unwrap() > slot);
     assert_eq!(next.last_task.as_deref(), Some(runs[0].as_str()));
     draft.trigger = Trigger::Manual;
     let changed = o
         .save_automation("draft-two", Some(&saved.automation), Some(1), draft)
         .unwrap();
     assert_eq!(changed.revision, 2);
-    let second = o.tick_schedules(next.next_ms.unwrap()).await;
+    let second = o.tick_schedules(next.next_ms().unwrap()).await;
     assert_eq!(second.len(), 1);
     assert_eq!(
         wait_automation(&o, &second[0], RunPhase::Completed)
@@ -3402,12 +3402,12 @@ async fn automation_schedule_admits_revision_and_advances_occurrence_atomically_
     o.activate_automation(&saved.automation, &prepared.id, &prepared.digest)
         .unwrap();
     assert!(observer
-        .tick_schedules(next.next_ms.unwrap() + 600_000)
+        .tick_schedules(next.next_ms().unwrap() + 600_000)
         .await
         .is_empty());
     let stopped = observer.schedule_record(&schedule_id).unwrap();
-    assert!(stopped.paused);
-    assert!(stopped.next_ms.is_none());
+    assert!(stopped.paused());
+    assert!(stopped.next_ms().is_none());
     assert_eq!(stopped.runs, 2);
     assert!(observer.run_schedule_now(&schedule_id).await.is_err());
     assert_eq!(
@@ -3440,7 +3440,7 @@ async fn stale_legacy_schedule_dispatch_cannot_cross_adopted_target() {
             Ok(())
         })
         .unwrap();
-    let slot = record.next_ms.unwrap();
+    let slot = record.next_ms().unwrap();
     assert!(o
         .inner
         .start_run(&mut record, slot, slot, true, None)
@@ -3455,7 +3455,7 @@ async fn stale_legacy_schedule_dispatch_cannot_cross_adopted_target() {
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(durable.next_ms, Some(slot));
+    assert_eq!(durable.next_ms(), Some(slot));
     assert_eq!(durable.runs, 0);
     assert_eq!(durable.target.as_deref(), Some("adopted-definition"));
 }
@@ -3492,7 +3492,7 @@ async fn automation_schedule_rollback_keeps_occurrence_and_leaves_no_partial_wor
     let schedule = o
         .schedule_record(head.schedule.as_deref().unwrap())
         .unwrap();
-    let slot = schedule.next_ms.unwrap();
+    let slot = schedule.next_ms().unwrap();
     let connection = rusqlite::Connection::open(dir.path().join("meta.db")).unwrap();
     let count = |table: &str| {
         connection
@@ -3513,7 +3513,7 @@ async fn automation_schedule_rollback_keeps_occurrence_and_leaves_no_partial_wor
         .build()
         .unwrap();
     let retained = reopened.schedule_record(&schedule.id).unwrap();
-    assert_eq!(retained.next_ms, Some(slot));
+    assert_eq!(retained.next_ms(), Some(slot));
     assert_eq!(retained.runs, 0);
     assert!(retained.last_task.is_none());
     assert!(reopened
@@ -3568,7 +3568,11 @@ async fn automation_schedule_cutover_skips_unadmitted_old_slot_with_same_when() 
         .transact_records::<_, OrchError>(project.id.as_str(), |tx| {
             let mut record: ScheduleRecord =
                 serde_json::from_value(tx.get_record(SCHEDULE, &schedule_id)?.unwrap())?;
-            record.next_ms = Some(old_slot);
+            record
+                .apply(ScheduleEvent::Retime {
+                    next: Some(old_slot),
+                })
+                .unwrap();
             record.target_since_ms = old_slot - 300_000;
             tx.put_record(SCHEDULE, &schedule_id, &serde_json::to_value(&record)?)?;
             Ok(())
@@ -3591,8 +3595,8 @@ async fn automation_schedule_cutover_skips_unadmitted_old_slot_with_same_when() 
     let after = o.schedule_record(&schedule_id).unwrap();
     assert_eq!(after.runs, 0);
     assert_eq!(after.skipped, 1);
-    assert!(after.next_ms.unwrap() > after.target_since_ms);
-    let runs = o.tick_schedules(after.next_ms.unwrap()).await;
+    assert!(after.next_ms().unwrap() > after.target_since_ms);
+    let runs = o.tick_schedules(after.next_ms().unwrap()).await;
     assert_eq!(runs.len(), 1);
     let completed = wait_automation(&o, &runs[0], RunPhase::Completed).await;
     assert_eq!(completed.revision.number, 2);
@@ -3631,13 +3635,13 @@ async fn automation_schedule_run_now_is_idempotent_and_never_moves_next_occurren
         .activate_automation(&saved.automation, &grant.id, &grant.digest)
         .unwrap();
     let schedule_id = head.schedule.unwrap();
-    let next = o.schedule_record(&schedule_id).unwrap().next_ms;
+    let next = o.schedule_record(&schedule_id).unwrap().next_ms();
     let id = o
         .run_schedule_now_with_key(&schedule_id, "one click")
         .await
         .unwrap();
     wait_automation(&o, &id, RunPhase::Completed).await;
-    assert_eq!(o.schedule_record(&schedule_id).unwrap().next_ms, next);
+    assert_eq!(o.schedule_record(&schedule_id).unwrap().next_ms(), next);
     assert_eq!(
         o.run_schedule_now_with_key(&schedule_id, "one click")
             .await
@@ -3652,8 +3656,8 @@ async fn automation_schedule_run_now_is_idempotent_and_never_moves_next_occurren
         .unwrap();
     wait_automation(&o, &other, RunPhase::Completed).await;
     let after = o.schedule_record(&schedule_id).unwrap();
-    assert!(after.paused);
-    assert_eq!(after.next_ms, paused.next_ms);
+    assert!(after.paused());
+    assert_eq!(after.next_ms(), paused.next_ms());
     draft.trigger = Trigger::Manual;
     o.save_automation("edit", Some(&saved.automation), Some(1), draft)
         .unwrap();
@@ -3755,8 +3759,8 @@ async fn legacy_schedule_run_now_key_is_shared_across_concurrent_instances_and_r
     assert_eq!(receipt.request, "same click");
     assert_eq!(receipt.kind, crate::ScheduleExecutionKind::Task);
     assert_eq!(
-        reopened.schedule_record(&schedule.id).unwrap().next_ms,
-        schedule.next_ms
+        reopened.schedule_record(&schedule.id).unwrap().next_ms(),
+        schedule.next_ms()
     );
     assert_eq!(reopened.schedule_record(&schedule.id).unwrap().runs, 1);
     assert_eq!(reopened.tasks().len(), 1);
@@ -3794,7 +3798,11 @@ async fn activation_cutover_rejects_an_occurrence_at_the_exact_watermark() {
         .transact_records::<_, OrchError>(project.id.as_str(), |tx| {
             let mut record: ScheduleRecord =
                 serde_json::from_value(tx.get_record(SCHEDULE, &schedule_id)?.unwrap())?;
-            record.next_ms = Some(watermark);
+            record
+                .apply(ScheduleEvent::Retime {
+                    next: Some(watermark),
+                })
+                .unwrap();
             tx.put_record(SCHEDULE, &schedule_id, &serde_json::to_value(record)?)?;
             Ok(())
         })
@@ -3803,7 +3811,7 @@ async fn activation_cutover_rejects_an_occurrence_at_the_exact_watermark() {
     let after = o.schedule_record(&schedule_id).unwrap();
     assert_eq!(after.runs, 0);
     assert_eq!(after.skipped, 1);
-    assert!(after.next_ms.unwrap() > watermark);
+    assert!(after.next_ms().unwrap() > watermark);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5869,8 +5877,8 @@ async fn legacy_schedule_runs_keep_one_item_and_independent_conversations_with_e
         .is_err());
     assert_eq!(o.tasks().len(), before);
     assert_eq!(
-        o.schedule_record(&schedule.id).unwrap().next_ms,
-        schedule.next_ms
+        o.schedule_record(&schedule.id).unwrap().next_ms(),
+        schedule.next_ms()
     );
 }
 
@@ -5901,10 +5909,10 @@ async fn legacy_schedule_preflight_failure_retains_due_occurrence_and_durable_ba
     let schedule = o
         .schedule("scheduled", TaskSpec::new("Report"), When::every_minutes(5))
         .unwrap();
-    let slot = schedule.next_ms.unwrap();
+    let slot = schedule.next_ms().unwrap();
     assert!(o.tick_schedules(slot).await.is_empty());
     let retained = o.schedule_record(&schedule.id).unwrap();
-    assert_eq!(retained.next_ms, Some(slot));
+    assert_eq!(retained.next_ms(), Some(slot));
     assert_eq!(retained.runs, 0);
     assert_eq!(retained.skipped, 0);
     assert_eq!(retained.admission_failures, 1);
@@ -5928,7 +5936,7 @@ async fn legacy_schedule_preflight_failure_retains_due_occurrence_and_durable_ba
         .unwrap();
     let persisted = observer.schedule_record(&schedule.id).unwrap();
     assert_eq!(persisted.admission_retry_ms, retained.admission_retry_ms);
-    assert_eq!(persisted.next_ms, Some(slot));
+    assert_eq!(persisted.next_ms(), Some(slot));
     assert!(observer
         .tick_schedules(persisted.admission_retry_ms.unwrap())
         .await
@@ -5939,7 +5947,7 @@ async fn legacy_schedule_preflight_failure_retains_due_occurrence_and_durable_ba
         .await
         .is_empty());
     let paused = observer.schedule_record(&schedule.id).unwrap();
-    assert!(paused.paused);
+    assert!(paused.paused());
     assert_eq!(paused.admission_slot_ms, Some(slot));
     assert_eq!(paused.admission_failures, 3);
     let reopened = Orchestrator::builder(&ark, &project)
@@ -5947,8 +5955,8 @@ async fn legacy_schedule_preflight_failure_retains_due_occurrence_and_durable_ba
         .build()
         .unwrap();
     let resumed = reopened.resume_schedule(&schedule.id).unwrap();
-    assert!(!resumed.paused);
-    assert_eq!(resumed.next_ms, Some(slot));
+    assert!(!resumed.paused());
+    assert_eq!(resumed.next_ms(), Some(slot));
     assert_eq!(resumed.admission_failures, 0);
     assert!(resumed.admission_error.is_none());
 }
@@ -6165,7 +6173,7 @@ async fn legacy_adoption_is_explicit_revisioned_and_preserves_policies_history_a
         .unwrap();
     let unchanged = o.schedule_record(&schedule.id).unwrap();
     assert_eq!(unchanged.target, None);
-    assert_eq!(unchanged.next_ms, original.next_ms);
+    assert_eq!(unchanged.next_ms(), original.next_ms());
     assert_eq!(unchanged.version, original.version);
     assert!(unchanged.own_agent);
     let r1 = o.automation(&saved.automation).unwrap();
@@ -6201,8 +6209,8 @@ async fn legacy_adoption_is_explicit_revisioned_and_preserves_policies_history_a
     let current = o.schedule_record(&schedule.id).unwrap();
     assert!(current.own_agent);
     assert_eq!(current.retries, 0);
-    assert_eq!(current.next_ms, original.next_ms);
-    let first = o.tick_schedules(current.next_ms.unwrap()).await.remove(0);
+    assert_eq!(current.next_ms(), original.next_ms());
+    let first = o.tick_schedules(current.next_ms().unwrap()).await.remove(0);
     let completed = wait_automation(&o, &first, RunPhase::Completed).await;
     assert_eq!(completed.revision.number, 1);
     assert_eq!(completed.output.text, "R1 COMPLETE");
@@ -6249,7 +6257,7 @@ async fn legacy_adoption_is_explicit_revisioned_and_preserves_policies_history_a
     o.activate_automation(&saved.automation, &grant.id, &grant.digest)
         .unwrap();
     let current = o.schedule_record(&schedule.id).unwrap();
-    let second = o.tick_schedules(current.next_ms.unwrap()).await.remove(0);
+    let second = o.tick_schedules(current.next_ms().unwrap()).await.remove(0);
     let completed = wait_automation(&o, &second, RunPhase::Completed).await;
     assert_eq!(completed.revision.number, 2);
     assert_eq!(completed.output.text, "R2 COMPLETE");
@@ -6266,7 +6274,7 @@ async fn legacy_adoption_is_explicit_revisioned_and_preserves_policies_history_a
         2
     );
     assert_eq!(o.schedule_record(&schedule.id).unwrap().runs, 2);
-    assert_eq!(o.schedule_record(&schedule.id).unwrap().failures, 0);
+    assert_eq!(o.schedule_record(&schedule.id).unwrap().failures(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -6360,23 +6368,32 @@ async fn adopted_schedule_counts_root_failures_once_pauses_and_resumes_with_succ
         .unwrap();
     for expected in 1..=3 {
         let schedule = o.schedule_record(&original.id).unwrap();
-        let id = o.tick_schedules(schedule.next_ms.unwrap()).await.remove(0);
+        let id = o
+            .tick_schedules(schedule.next_ms().unwrap())
+            .await
+            .remove(0);
         wait_automation(&o, &id, RunPhase::Failed).await;
         let settled = o.schedule_record(&original.id).unwrap();
-        assert_eq!(settled.failures, expected);
-        assert_eq!(settled.counted.as_deref(), Some(id.as_str()));
+        assert_eq!(settled.failures(), expected);
+        assert_eq!(settled.counted(), Some(id.as_str()));
         o.execute_automation_run(&id).unwrap();
-        assert_eq!(o.schedule_record(&original.id).unwrap().failures, expected);
+        assert_eq!(
+            o.schedule_record(&original.id).unwrap().failures(),
+            expected
+        );
     }
     let paused = o.schedule_record(&original.id).unwrap();
-    assert!(paused.paused);
-    assert!(paused.next_ms.is_none());
+    assert!(paused.paused());
+    assert!(paused.next_ms().is_none());
     assert!(!o.automation(&saved.automation).unwrap().definition.enabled);
     let reopened = Orchestrator::builder(&ark, &project)
         .models(models)
         .build()
         .unwrap();
-    assert_eq!(reopened.schedule_record(&original.id).unwrap().failures, 3);
+    assert_eq!(
+        reopened.schedule_record(&original.id).unwrap().failures(),
+        3
+    );
     failing.store(false, Ordering::SeqCst);
     let grant = reopened
         .prepare_automation_activation(&saved.automation, 1)
@@ -6386,13 +6403,16 @@ async fn adopted_schedule_counts_root_failures_once_pauses_and_resumes_with_succ
         .activate_automation(&saved.automation, &grant.id, &grant.digest)
         .unwrap();
     let resumed = reopened.schedule_record(&original.id).unwrap();
-    assert_eq!(resumed.failures, 0);
+    assert_eq!(resumed.failures(), 0);
     let id = reopened
-        .tick_schedules(resumed.next_ms.unwrap())
+        .tick_schedules(resumed.next_ms().unwrap())
         .await
         .remove(0);
     wait_automation(&reopened, &id, RunPhase::Completed).await;
-    assert_eq!(reopened.schedule_record(&original.id).unwrap().failures, 0);
+    assert_eq!(
+        reopened.schedule_record(&original.id).unwrap().failures(),
+        0
+    );
     assert_eq!(reopened.schedule_record(&original.id).unwrap().runs, 4);
 }
 
@@ -6566,7 +6586,7 @@ async fn legacy_cutover_refuses_changed_configuration_but_allows_cursor_progress
         .prepare_automation_activation(&saved.automation, 1)
         .await
         .is_err());
-    assert!(o.schedule_record(&schedule.id).unwrap().paused);
+    assert!(o.schedule_record(&schedule.id).unwrap().paused());
     assert!(o.schedule_record(&schedule.id).unwrap().target.is_none());
     o.resume_schedule(&schedule.id).unwrap();
     ark.engine()
@@ -7286,4 +7306,354 @@ async fn a_refused_move_runs_nothing_and_saves_nothing() {
             .try_move("no-such-task", |_| TaskEvent::Queue, |_| {}),
         Err(NotMoved::Unknown)
     ));
+}
+
+async fn schedule_fixture() -> (tempfile::TempDir, Orchestrator, String) {
+    let (dir, ark, project) = fixture();
+    let o = Orchestrator::builder(&ark, &project)
+        .models(test_models())
+        .build()
+        .unwrap();
+    o.spawn(AgentSpec::new("first")).await.unwrap();
+    let schedule = o
+        .schedule("first", TaskSpec::new("work"), When::every_minutes(5))
+        .unwrap();
+    (dir, o, schedule.id)
+}
+
+async fn run_of(o: &Orchestrator, schedule: &str, end: Final) -> String {
+    let id = o
+        .inner
+        .create_task("first", TaskSpec::new("work"), Origin::External, None)
+        .unwrap();
+    o.inner
+        .update_task(&id, |t| t.schedule = Some(schedule.to_string()));
+    o.inner
+        .change(schedule, |s| {
+            s.last_task = Some(id.clone());
+            Ok(())
+        })
+        .unwrap();
+    o.inner.finish(&id, end).await;
+    id
+}
+
+#[tokio::test]
+async fn a_pause_keeps_the_schedule_without_a_next_time_and_a_resume_runs_it_again() {
+    let (_dir, o, id) = schedule_fixture().await;
+    o.inner
+        .change(&id, |s| {
+            s.admission_slot_ms = Some(5);
+            Ok(())
+        })
+        .unwrap();
+    let paused = o.pause_schedule(&id).unwrap();
+    assert!(paused.paused() && paused.next_ms().is_none());
+    assert_eq!(paused.admission_slot_ms, None);
+    assert!(o.schedule_record(&id).unwrap().paused());
+    let resumed = o.resume_schedule(&id).unwrap();
+    assert!(!resumed.paused() && resumed.next_ms().is_some());
+    assert_eq!(resumed.failures(), 0);
+}
+
+#[tokio::test]
+async fn a_run_that_fails_counts_and_one_that_succeeds_clears_the_count() {
+    let (_dir, o, id) = schedule_fixture().await;
+    let failed = run_of(&o, &id, Final::failed("no")).await;
+    let s = o.schedule_record(&id).unwrap();
+    assert_eq!((s.failures(), s.counted()), (1, Some(failed.as_str())));
+    let done = run_of(&o, &id, Final::done("yes".into())).await;
+    let s = o.schedule_record(&id).unwrap();
+    assert_eq!((s.failures(), s.counted()), (0, Some(done.as_str())));
+    assert_eq!(s.partial(), None);
+    assert!(!s.paused() && s.next_ms().is_some());
+}
+
+#[tokio::test]
+async fn three_failed_runs_in_a_row_pause_the_schedule_and_a_resume_forgets_them() {
+    let (_dir, o, id) = schedule_fixture().await;
+    for failures in 1..=3 {
+        run_of(&o, &id, Final::failed("no")).await;
+        assert_eq!(o.schedule_record(&id).unwrap().failures(), failures);
+    }
+    let s = o.schedule_record(&id).unwrap();
+    assert!(s.paused() && s.next_ms().is_none());
+    let resumed = o.resume_schedule(&id).unwrap();
+    assert!(!resumed.paused() && resumed.failures() == 0);
+}
+
+#[tokio::test]
+async fn a_run_that_ends_while_the_schedule_is_paused_is_counted_and_keeps_it_paused() {
+    let (_dir, o, id) = schedule_fixture().await;
+    o.pause_schedule(&id).unwrap();
+    let done = run_of(&o, &id, Final::done("yes".into())).await;
+    let s = o.schedule_record(&id).unwrap();
+    assert_eq!(s.counted(), Some(done.as_str()));
+    assert!(s.paused() && s.next_ms().is_none());
+}
+
+#[tokio::test]
+async fn a_retimed_schedule_gets_its_next_time_and_a_paused_one_stays_paused() {
+    let (_dir, o, id) = schedule_fixture().await;
+    let change = || ScheduleChange {
+        when: Some(When::every_minutes(10)),
+        ..Default::default()
+    };
+    let moved = o.change_schedule(&id, change()).unwrap();
+    assert!(moved.next_ms().is_some() && !moved.paused());
+    o.pause_schedule(&id).unwrap();
+    let still = o.change_schedule(&id, change()).unwrap();
+    assert!(still.paused() && still.next_ms().is_none());
+}
+
+fn fail_twice(s: &mut ScheduleRecord) -> Result<(), OrchError> {
+    for run in ["seed-1", "seed-2"] {
+        s.apply(ScheduleEvent::RunEnded {
+            run: run.into(),
+            count: Count::Failure,
+            first: false,
+            partial: Partial::Unchanged,
+        })?;
+    }
+    Ok(())
+}
+
+/// A run that ended before the schedule named it, as when a process died in between: only the
+/// tick and the admission count it.
+async fn unseen_run(o: &Orchestrator, schedule: &str, end: Final) {
+    let id = o
+        .inner
+        .create_task("first", TaskSpec::new("work"), Origin::External, None)
+        .unwrap();
+    o.inner
+        .update_task(&id, |t| t.schedule = Some(schedule.to_string()));
+    o.inner.finish(&id, end).await;
+    o.inner
+        .change(schedule, |s| {
+            s.last_task = Some(id.clone());
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn failing(o: &Orchestrator, schedule: &str) {
+    o.inner.change(schedule, fail_twice).unwrap();
+}
+
+fn schedule_changes(o: &Orchestrator) -> usize {
+    o.events(0, 5000)
+        .unwrap()
+        .iter()
+        .filter(|e| matches!(e.kind, EventKind::ScheduleChanged { .. }))
+        .count()
+}
+
+#[tokio::test]
+async fn q1_resuming_a_schedule_that_is_not_paused_moves_its_time_and_clears_failures() {
+    let (_dir, o, id) = schedule_fixture().await;
+    failing(&o, &id);
+    o.inner
+        .change(&id, |s| {
+            Ok(s.apply(ScheduleEvent::Retime { next: Some(1) })?)
+        })
+        .unwrap();
+    let s = o.resume_schedule(&id).unwrap();
+    assert!(!s.paused());
+    assert_eq!((s.failures(), s.next_ms() > Some(1)), (0, true));
+}
+
+#[tokio::test]
+async fn q2_a_cancelled_run_clears_failures_in_the_tick_and_admission_not_when_it_ends() {
+    let (_dir, o, id) = schedule_fixture().await;
+    failing(&o, &id);
+    run_of(&o, &id, Final::cancelled("stopped")).await;
+    assert_eq!(o.schedule_record(&id).unwrap().failures(), 2);
+
+    let (_dir, o, id) = schedule_fixture().await;
+    failing(&o, &id);
+    unseen_run(&o, &id, Final::cancelled("stopped")).await;
+    let slot = o.schedule_record(&id).unwrap().next_ms().unwrap();
+    o.tick_schedules(slot).await;
+    assert_eq!(o.schedule_record(&id).unwrap().failures(), 0);
+
+    let (_dir, o, id) = schedule_fixture().await;
+    failing(&o, &id);
+    unseen_run(&o, &id, Final::cancelled("stopped")).await;
+    o.run_schedule_now(&id).await.unwrap();
+    assert_eq!(o.schedule_record(&id).unwrap().failures(), 0);
+}
+
+#[tokio::test]
+async fn q3_pausing_a_spent_one_time_schedule_keeps_it_paused_with_no_time() {
+    let (_dir, o, id) = schedule_fixture().await;
+    o.inner
+        .change(&id, |s| {
+            s.when.once = true;
+            Ok(s.apply(ScheduleEvent::Fire { next: None })?)
+        })
+        .unwrap();
+    let spent = o.schedule_record(&id).unwrap();
+    assert!(!spent.paused() && spent.next_ms().is_none());
+    let p = o.pause_schedule(&id).unwrap();
+    assert!(p.paused() && p.next_ms().is_none());
+    assert!(o.schedule_record(&id).unwrap().paused());
+}
+
+#[tokio::test]
+async fn q4_only_pause_schedule_clears_the_admission_slot() {
+    let (_dir, o, id) = schedule_fixture().await;
+    failing(&o, &id);
+    o.inner
+        .change(&id, |s| {
+            s.admission_slot_ms = Some(5);
+            Ok(())
+        })
+        .unwrap();
+    let mut automatic = o.schedule_record(&id).unwrap();
+    o.inner.pause_failing(&mut automatic).unwrap();
+    assert!(automatic.paused() && automatic.next_ms().is_none());
+    assert_eq!(automatic.admission_slot_ms, Some(5));
+    let p = o.pause_schedule(&id).unwrap();
+    assert_eq!((p.admission_slot_ms, p.failures()), (None, 2));
+}
+
+async fn scheduled_automation(o: &Orchestrator) -> (String, String) {
+    use crate::automation::*;
+    let mut draft = sequence_draft();
+    draft.trigger = Trigger::Schedule {
+        when: When::every_minutes(5),
+    };
+    draft.steps = vec![Step {
+        id: "result".into(),
+        name: "Result".into(),
+        action: StepAction::Result {
+            inputs: vec![Binding::Literal {
+                text: "done".into(),
+            }],
+        },
+    }];
+    let saved = o.save_automation("create", None, None, draft).unwrap();
+    let grant = o
+        .prepare_automation_activation(&saved.automation, 1)
+        .await
+        .unwrap();
+    let head = o
+        .activate_automation(&saved.automation, &grant.id, &grant.digest)
+        .unwrap();
+    (saved.automation, head.schedule.unwrap())
+}
+
+fn seed_automation_schedule(o: &Orchestrator, id: &str) {
+    o.inner
+        .engine
+        .store
+        .transact_records::<_, OrchError>(o.project().id.as_str(), |tx| {
+            let mut s: ScheduleRecord =
+                serde_json::from_value(tx.get_record(SCHEDULE, id)?.unwrap())?;
+            s.admission_slot_ms = Some(5);
+            fail_twice(&mut s)?;
+            tx.put_record(SCHEDULE, id, &serde_json::to_value(&s)?)?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn q4_q5_pausing_or_revoking_an_automation_keeps_slot_and_failures_activating_clears_them() {
+    let (_dir, ark, project) = fixture();
+    let o = Orchestrator::builder(&ark, &project)
+        .models(test_models())
+        .build()
+        .unwrap();
+    let (automation, schedule) = scheduled_automation(&o).await;
+    seed_automation_schedule(&o, &schedule);
+    o.pause_automation(&automation).unwrap();
+    let s = o.schedule_record(&schedule).unwrap();
+    assert!(s.paused() && s.next_ms().is_none());
+    assert_eq!((s.admission_slot_ms, s.failures()), (Some(5), 2));
+    let grant = o
+        .prepare_automation_activation(&automation, 1)
+        .await
+        .unwrap();
+    o.activate_automation(&automation, &grant.id, &grant.digest)
+        .unwrap();
+    let s = o.schedule_record(&schedule).unwrap();
+    assert!(!s.paused() && s.next_ms().is_some());
+    assert_eq!(s.failures(), 0);
+    seed_automation_schedule(&o, &schedule);
+    o.revoke_automation_activation(&grant.id, &grant.digest)
+        .unwrap();
+    let s = o.schedule_record(&schedule).unwrap();
+    assert!(s.paused() && s.next_ms().is_none());
+    assert_eq!((s.admission_slot_ms, s.failures()), (Some(5), 2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn settle_counts_an_automation_run_once_and_a_completed_one_clears_failures() {
+    let (_dir, ark, project) = fixture();
+    let o = Orchestrator::builder(&ark, &project)
+        .models(test_models())
+        .build()
+        .unwrap();
+    let (_, schedule) = scheduled_automation(&o).await;
+    seed_automation_schedule(&o, &schedule);
+    let slot = o.schedule_record(&schedule).unwrap().next_ms().unwrap();
+    let run = o.tick_schedules(slot).await.remove(0);
+    wait_automation(&o, &run, crate::automation::RunPhase::Completed).await;
+    let counted = async {
+        loop {
+            let s = o.schedule_record(&schedule).unwrap();
+            if s.counted() == Some(run.as_str()) {
+                return s;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let s = tokio::time::timeout(Duration::from_secs(5), counted)
+        .await
+        .unwrap();
+    assert_eq!((s.failures(), s.paused()), (0, false));
+}
+
+#[tokio::test]
+async fn q6_the_tick_pauses_at_three_failures_but_a_run_ending_leaves_a_paused_one_alone() {
+    let (_dir, o, id) = schedule_fixture().await;
+    failing(&o, &id);
+    o.inner
+        .change(&id, |s| {
+            Ok(s.apply(ScheduleEvent::RunEnded {
+                run: "seed-3".into(),
+                count: Count::Failure,
+                first: false,
+                partial: Partial::Unchanged,
+            })?)
+        })
+        .unwrap();
+    let slot = o.schedule_record(&id).unwrap().next_ms().unwrap();
+    assert!(o.tick_schedules(slot).await.is_empty());
+    assert!(o.schedule_record(&id).unwrap().paused());
+
+    let (_dir, o, id) = schedule_fixture().await;
+    failing(&o, &id);
+    let before = schedule_changes(&o);
+    run_of(&o, &id, Final::failed("no")).await;
+    let s = o.schedule_record(&id).unwrap();
+    assert!(s.paused() && s.failures() == 3);
+    let paused_by_the_run = schedule_changes(&o) - before;
+
+    let (_dir, o, id) = schedule_fixture().await;
+    failing(&o, &id);
+    o.pause_schedule(&id).unwrap();
+    let before = schedule_changes(&o);
+    run_of(&o, &id, Final::failed("no")).await;
+    assert_eq!(o.schedule_record(&id).unwrap().failures(), 3);
+    assert_eq!(
+        schedule_changes(&o) - before,
+        paused_by_the_run - 1,
+        "no second pause"
+    );
+    let before = schedule_changes(&o);
+    o.inner.end_continuation(&id, "stopped".into(), true);
+    assert_eq!(o.schedule_record(&id).unwrap().failures(), 4);
+    assert_eq!(schedule_changes(&o) - before, 1, "no second pause");
 }

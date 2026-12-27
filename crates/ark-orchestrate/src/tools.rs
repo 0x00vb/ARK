@@ -1088,7 +1088,7 @@ impl Scheduling<'_> {
                     let mut rec = self.orch.change_schedule(id, opts).map_err(|e| {
                         AdapterError::bad_input(action, format!("{e}. {}", self.scheduled()))
                     })?;
-                    if flag("resume") == Some(true) && rec.paused {
+                    if flag("resume") == Some(true) && rec.paused() {
                         rec = self.orch.resume_schedule(id).map_err(bad)?;
                     }
                     let mut v = schedule_json(&rec);
@@ -2014,7 +2014,7 @@ fn schedule_json(s: &crate::ScheduleRecord) -> Value {
         "when": s.says,
         "tz": s.when.tz,
         "next": s.next_label(),
-        "paused": s.paused,
+        "paused": s.paused(),
     })
 }
 

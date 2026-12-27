@@ -279,7 +279,7 @@ async fn chat_and_started_work_have_40_steps_and_an_explicit_limit_wins() {
 
 async fn scheduled(w: &World, agent: &str, spec: TaskSpec) -> (String, TaskRecord) {
     let s = w.o.schedule(agent, spec, When::every_minutes(10)).unwrap();
-    let id = w.o.tick_schedules(s.next_ms.unwrap()).await.remove(0);
+    let id = w.o.tick_schedules(s.next_ms().unwrap()).await.remove(0);
     (s.id, w.o.wait(&id).await.unwrap())
 }
 
@@ -398,15 +398,14 @@ async fn a_run_that_stops_on_its_limit_continues_up_to_three_times() {
     let schedule = w.o.schedules().remove(0);
     assert!(
         schedule
-            .partial
-            .as_deref()
+            .partial()
             .is_some_and(|p| p.contains("not continued")),
         "{:?}",
-        schedule.partial
+        schedule.partial()
     );
-    assert_eq!(schedule.continuations, 3);
-    assert_eq!(schedule.failures, 0, "a partial run is not a failure");
-    assert!(!schedule.paused);
+    assert_eq!(schedule.continuations(), 3);
+    assert_eq!(schedule.failures(), 0, "a partial run is not a failure");
+    assert!(!schedule.paused());
 }
 
 #[tokio::test]
@@ -447,7 +446,7 @@ async fn a_run_that_crosses_the_daily_cap_stops_there_and_is_not_continued() {
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     assert_eq!(w.o.schedule_runs(&sid, 20).len(), 1, "no continuation");
     let schedule = w.o.schedules().remove(0);
-    assert_eq!(schedule.failures, 0, "not a failure of the schedule");
+    assert_eq!(schedule.failures(), 0, "not a failure of the schedule");
 }
 
 #[tokio::test]
@@ -498,8 +497,8 @@ async fn the_daily_token_cap_stops_the_agents_next_scheduled_run() {
     );
     assert_eq!(*w.m.loops.lock().unwrap(), 0, "the model was not called");
     let schedule = w.o.schedules().remove(0);
-    assert_eq!(schedule.failures, 0, "not a failure of the schedule");
-    assert!(!schedule.paused);
+    assert_eq!(schedule.failures(), 0, "not a failure of the schedule");
+    assert!(!schedule.paused());
     let chat =
         w.o.run("ceo", TaskSpec::new("zzshort started"))
             .await
@@ -522,8 +521,8 @@ async fn a_schedule_saved_before_continuations_loads() {
         old.as_object_mut().unwrap().remove(key);
     }
     let loaded: ScheduleRecord = serde_json::from_value(old).unwrap();
-    assert_eq!(loaded.continuations, 0);
-    assert!(!loaded.continue_next);
-    assert_eq!(loaded.partial, None);
+    assert_eq!(loaded.continuations(), 0);
+    assert!(!loaded.continue_next());
+    assert_eq!(loaded.partial(), None);
     assert_eq!(loaded.id, s.id);
 }

@@ -887,7 +887,7 @@ async fn a_scheduled_run_posts_its_result_in_the_chat_and_the_window_shows_it() 
         .to_string();
 
     let o = built.lock().unwrap().clone().unwrap();
-    let next = o.schedules()[0].next_ms.unwrap();
+    let next = o.schedules()[0].next_ms().unwrap();
     let run = o.tick_schedules(next).await;
     o.wait(&run[0]).await.unwrap();
     let post = wait_for(&mut rx, "the post", |v| v["kind"] == "post").await;

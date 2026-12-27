@@ -180,20 +180,25 @@ impl Orchestrator {
                                     "this schedule belongs to another automation".into(),
                                 ));
                             }
-                            if record.paused {
-                                record.failures = 0;
+                            let no_time = || {
+                                OrchError::NotAllowed(
+                                    "the schedule has no future occurrence".into(),
+                                )
+                            };
+                            let next = when.next_after(now_ms().max(record.last_ms.unwrap_or(0)));
+                            if record.paused() {
                                 record.admission_error = None;
                                 record.admission_failures = 0;
                                 record.admission_retry_ms = None;
-                            }
-                            if record.when != *when || record.paused {
-                                record.next_ms =
-                                    when.next_after(now_ms().max(record.last_ms.unwrap_or(0)));
-                            }
-                            if record.next_ms.is_none() {
-                                return Err(OrchError::NotAllowed(
-                                    "the schedule has no future occurrence".into(),
-                                ));
+                                record
+                                    .apply(ScheduleEvent::Resume { next })
+                                    .map_err(|_| no_time())?;
+                            } else if record.when != *when {
+                                record
+                                    .apply(ScheduleEvent::Retime { next })
+                                    .map_err(|_| no_time())?;
+                            } else if !record.active() {
+                                return Err(no_time());
                             }
                             record.when = when.clone();
                             record.says = when.describe();
@@ -201,7 +206,6 @@ impl Orchestrator {
                             if new_activation {
                                 record.target_since_ms = now_ms();
                             }
-                            record.paused = false;
                             record.version = record.version.checked_add(1).ok_or_else(|| {
                                 OrchError::NotAllowed(
                                     "the schedule version limit was reached".into(),
@@ -217,8 +221,7 @@ impl Orchestrator {
                                     OrchError::NotAllowed("the schedule is unavailable".into())
                                 })?,
                             )?;
-                            record.paused = true;
-                            record.next_ms = None;
+                            record.apply(ScheduleEvent::Pause)?;
                             record.version = record.version.checked_add(1).ok_or_else(|| {
                                 OrchError::NotAllowed(
                                     "the schedule version limit was reached".into(),
@@ -270,8 +273,7 @@ impl Orchestrator {
                             let mut schedule: ScheduleRecord = serde_json::from_value(
                                 tx.get_record(SCHEDULE, id)?.ok_or_else(unavailable)?,
                             )?;
-                            schedule.paused = true;
-                            schedule.next_ms = None;
+                            schedule.apply(ScheduleEvent::Pause)?;
                             schedule.version =
                                 schedule.version.checked_add(1).ok_or_else(|| {
                                     OrchError::NotAllowed(
@@ -331,8 +333,7 @@ impl Orchestrator {
                             let mut record: ScheduleRecord = serde_json::from_value(
                                 tx.get_record(SCHEDULE, id)?.ok_or_else(unavailable)?,
                             )?;
-                            record.paused = true;
-                            record.next_ms = None;
+                            record.apply(ScheduleEvent::Pause)?;
                             record.version = record.version.checked_add(1).ok_or_else(|| {
                                 OrchError::NotAllowed(
                                     "the schedule version limit was reached".into(),
@@ -2306,8 +2307,8 @@ impl Inner {
                         )?;
                         if head.schedule.as_ref() != Some(schedule)
                             || record.target.as_deref() != Some(automation)
-                            || record.paused
-                            || record.next_ms != Some(*slot_ms)
+                            || record.paused()
+                            || record.next_ms() != Some(*slot_ms)
                             || *slot_ms <= record.target_since_ms
                             || now < *slot_ms
                         {
@@ -2334,7 +2335,7 @@ impl Inner {
                         record.runs = record.runs.saturating_add(1);
                         record.last_ms = Some(now);
                         record.last_task = Some(id.clone());
-                        record.advance(*slot_ms, now);
+                        record.advance(*slot_ms, now)?;
                         record.version = record.version.checked_add(1).ok_or_else(|| {
                             OrchError::NotAllowed("the schedule version limit was reached".into())
                         })?;

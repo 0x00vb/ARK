@@ -256,7 +256,7 @@ async fn an_agents_item_with_a_time_starts_then() {
     assert_eq!(start[0].when.tz.as_deref(), Some(zone));
 
     // On the calendar once, as the start and not also as a deadline.
-    let from = start[0].next_ms.unwrap() - 60_000;
+    let from = start[0].next_ms().unwrap() - 60_000;
     let read = || schedule_calendar(&o, from, from + 86_400_000, zone).unwrap()["events"].clone();
     assert_eq!(read().as_array().unwrap().len(), 1, "{}", read());
     assert_eq!(read()[0]["delivery"], "agent_run");
@@ -361,7 +361,7 @@ async fn an_agents_item_with_a_time_starts_then() {
     o.submit("writer", TaskSpec::new("Call now").item(id.clone()))
         .unwrap();
     assert_eq!(o.work_item(&id).unwrap().state(), WorkState::Doing);
-    let started = o.tick_schedules(start.next_ms.unwrap()).await;
+    let started = o.tick_schedules(start.next_ms().unwrap()).await;
     assert!(started.is_empty(), "{started:?}");
     assert!(o.schedules().is_empty());
 

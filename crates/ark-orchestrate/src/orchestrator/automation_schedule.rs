@@ -28,7 +28,7 @@ impl Inner {
                     if !record.due(now) || !head.enabled {
                         return Ok::<_, OrchError>((record, None));
                     }
-                    let slot = record.next_ms.ok_or_else(|| {
+                    let slot = record.next_ms().ok_or_else(|| {
                         OrchError::NotAllowed("the schedule has no due occurrence".into())
                     })?;
                     let active = tx
@@ -54,7 +54,7 @@ impl Inner {
                         } else {
                             record.skipped = record.skipped.saturating_add(1);
                         }
-                        record.advance(slot, now.max(record.target_since_ms));
+                        record.advance(slot, now.max(record.target_since_ms))?;
                         record.version = record.version.checked_add(1).ok_or_else(|| {
                             OrchError::NotAllowed("the schedule version limit was reached".into())
                         })?;
@@ -95,7 +95,7 @@ impl Inner {
         let origin = RunOrigin::Schedule {
             schedule: id.into(),
             slot_ms: schedule
-                .next_ms
+                .next_ms()
                 .ok_or_else(|| OrchError::NotAllowed("the schedule occurrence changed".into()))?,
         };
         let inputs = Default::default();
@@ -298,19 +298,23 @@ pub(super) fn settle(
     let mut schedule: ScheduleRecord = serde_json::from_value(value)?;
     if schedule.target.as_deref() != Some(&run.automation)
         || schedule.last_task.as_deref() != Some(&run.id)
-        || schedule.counted.as_deref() == Some(&run.id)
+        || schedule.counted() == Some(run.id.as_str())
     {
         return Ok(None);
     }
-    schedule.counted = Some(run.id.clone());
-    match run.phase {
-        automation::RunPhase::Failed => schedule.failures = schedule.failures.saturating_add(1),
-        automation::RunPhase::Completed => schedule.failures = 0,
-        _ => {}
-    }
-    if schedule.failures >= MAX_FAILURES && !schedule.paused {
-        schedule.paused = true;
-        schedule.next_ms = None;
+    let count = match run.phase {
+        automation::RunPhase::Failed => Count::Failure,
+        automation::RunPhase::Completed => Count::Success,
+        _ => Count::Skip,
+    };
+    schedule.apply(ScheduleEvent::RunEnded {
+        run: run.id.clone(),
+        count,
+        first: false,
+        partial: Partial::Unchanged,
+    })?;
+    if schedule.failures() >= MAX_FAILURES && !schedule.paused() {
+        schedule.apply(ScheduleEvent::Pause)?;
         let mut head: Definition = serde_json::from_value(
             tx.get_record(automation::DEFINITION, &run.automation)?
                 .ok_or_else(|| OrchError::NotAllowed("the automation is unavailable".into()))?,

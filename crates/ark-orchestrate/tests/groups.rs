@@ -424,7 +424,7 @@ async fn it_is_offered_only_on_the_persons_own_turn() {
         .schedule("lead", said("a scheduled request"), When::every_minutes(10))
         .unwrap();
     let before = m.count();
-    let run = o.tick_schedules(s.next_ms.unwrap()).await.remove(0);
+    let run = o.tick_schedules(s.next_ms().unwrap()).await.remove(0);
     settled(&o, "lead").await;
     assert!(
         o.task(&run).unwrap().person,

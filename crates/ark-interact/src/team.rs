@@ -235,6 +235,7 @@ pub async fn check(
     models: &Arc<dyn ModelResolver>,
     engine: &Engine,
     project_name: &str,
+    program: &str,
     mut setup: TeamSetup,
 ) -> Result<Checked> {
     setup.goal = setup.goal.trim().to_string();
@@ -329,6 +330,14 @@ pub async fn check(
             _ => false,
         })
     };
+    // Why a program cannot change this agent, if so.
+    let kept = |n: &str| -> Result<Option<&str>> {
+        if unasked(n)? {
+            return Ok(Some("acts without asking in ARK"));
+        }
+        let theirs = live(n) && existing[n].spec.made_by != program;
+        Ok(theirs.then_some("is the person's own agent"))
+    };
     let added = setup.agents.iter().filter(|m| !live(&m.name)).count();
     let held = existing
         .values()
@@ -370,7 +379,7 @@ pub async fn check(
             // completes when it is made again.
             None => !live(&m.name) || current_group.is_empty(),
         };
-        if joins && !unasked(&m.name)? {
+        if joins && kept(&m.name)?.is_none() {
             group.push(m.name.clone());
         }
     }
@@ -380,12 +389,15 @@ pub async fn check(
     if !has_group {
         group.clear();
     }
-    for member in &current_group {
-        ensure!(
-            setup.rules.is_none() || !unasked(member)?,
-            "the team `{}` has `{member}`, which acts without asking: a program cannot change its rules",
-            setup.team
-        );
+    if setup.rules.is_some() {
+        for member in &current_group {
+            if let Some(why) = kept(member)? {
+                bail!(
+                    "the team `{}` has `{member}`, which {why}: a program cannot change its rules",
+                    setup.team
+                );
+            }
+        }
     }
     let rules = setup.rules.clone().unwrap_or_default();
 
@@ -414,7 +426,11 @@ pub async fn check(
         let own_rules: &[String] = if in_group { &[] } else { &rules };
         let mut spec = match record {
             Some(r) => r.spec.clone(),
-            None => AgentSpec::new(m.name.clone()),
+            None => {
+                let mut new = AgentSpec::new(m.name.clone());
+                new.made_by = program.to_string();
+                new
+            }
         };
         if let Some(role) = &m.role {
             spec.role = role.trim().to_string();
@@ -464,14 +480,16 @@ pub async fn check(
             leaves_group,
             note: None,
         };
-        if unasked(&m.name)? && (changed || folder_changes || leaves_group || joins_now) {
-            member.spec = None;
-            member.folder = None;
-            member.leaves_group = false;
-            member.note = Some(format!(
-                "{} acts without asking in ARK, so a program cannot change it",
-                m.name
-            ));
+        if let Some(why) = kept(&m.name)? {
+            if changed || folder_changes || leaves_group || joins_now {
+                member.spec = None;
+                member.folder = None;
+                member.leaves_group = false;
+                member.note = Some(format!(
+                    "{} {why}, so a program cannot change it. It can be given work",
+                    m.name
+                ));
+            }
         }
         members.push(member);
     }

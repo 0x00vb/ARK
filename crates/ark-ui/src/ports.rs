@@ -62,6 +62,9 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     still: impl Fn() -> bool,
     ark: Option<bool>,
 ) -> anyhow::Result<()> {
+    let Ok(_place) = CARRIED.try_acquire() else {
+        return answer(&mut sock, "503 Service Unavailable", r#"{"error":"busy"}"#).await;
+    };
     let there = dial(port).await;
     if !upgrade {
         let body = serde_json::json!({ "listening": there.is_some(), "ark": ark }).to_string();
@@ -70,9 +73,6 @@ pub(crate) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
     let Some(mut there) = there else {
         let body = serde_json::json!({ "error": "nothing answers on that port" }).to_string();
         return answer(&mut sock, "502 Bad Gateway", &body).await;
-    };
-    let Ok(_place) = CARRIED.try_acquire() else {
-        return answer(&mut sock, "503 Service Unavailable", r#"{"error":"busy"}"#).await;
     };
     sock.write_all(
         b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ark-port\r\n\r\n",

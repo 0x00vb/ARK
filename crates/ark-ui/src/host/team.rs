@@ -198,7 +198,8 @@ impl Host {
                 .clone(),
         };
         let name = found.as_ref().map_or(named, |(_, n)| n.as_str());
-        let checked = team::check(here.as_ref(), &models, &self.engine, name, setup).await?;
+        let checked =
+            team::check(here.as_ref(), &models, &self.engine, name, program, setup).await?;
         let (id, name, made) = match found {
             Some((id, name)) => (id, name, false),
             None => {

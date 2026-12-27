@@ -92,6 +92,10 @@ pub struct AgentSpec {
     /// `profile` it is stored, so a front-end can choose it and it survives a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_name: Option<String>,
+    /// The program outside ARK that made it (ADR 0163), empty for the person's own agents. A
+    /// program changes only agents it made.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub made_by: String,
     /// A full profile (capabilities, distillers, knowledge) instead of the orchestrator's
     /// base profile. `instructions` still replaces its persona when set. Not persisted.
     #[serde(skip)]
@@ -137,6 +141,7 @@ impl AgentSpec {
             planner: None,
             critic: None,
             profile_name: None,
+            made_by: String::new(),
             profile: None,
             skills: Vec::new(),
             groups: Vec::new(),

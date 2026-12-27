@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
 import { terminalKeys } from "../../web/js/term-write.js";
+
+// No test waits for, or leaves behind, the time limit of a write.
+beforeEach(() => { mock.timers.reset(); mock.timers.enable({ apis: ["setTimeout"] }); });
 
 /// A far terminal: each write is answered when the test says.
 function far() {
@@ -55,4 +58,19 @@ test("a write that fails drops what waited and starts a new run", async () => {
   assert.equal(sent.length, 4);
   assert.equal(sent[3].write.sequence, 1);
   assert.notEqual(sent[3].write.stream, sent[0].write.stream);
+});
+
+test("a write nobody answers fails, and the keys after it are not kept", async () => {
+  const { sent, send } = far();
+  const errors = [];
+  const keys = terminalKeys(send, (error) => errors.push(error.message));
+  keys.write("a");
+  keys.write("rm b");
+  mock.timers.tick(20001);
+  await settle();
+  assert.deepEqual(errors, ["The Terminal is not answering"]);
+  assert.equal(sent.length, 1, "what waited is dropped");
+  keys.write("c");
+  assert.equal(sent.at(-1).write.data, "c");
+  assert.equal(sent.at(-1).write.sequence, 1);
 });

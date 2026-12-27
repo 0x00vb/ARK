@@ -4,6 +4,14 @@
 
 // The most writes on their way. A browser holds only a few connections to one address.
 const IN_FLIGHT = 8;
+/// A write with no answer by then failed: the keys after it are not kept to land much later.
+const LATE = 20000;
+
+const inTime = (sent) => {
+  let timer;
+  const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error("The Terminal is not answering")), LATE); });
+  return Promise.race([sent, late]).finally(() => clearTimeout(timer));
+};
 
 /// `send({data, sequence, stream})` makes one write; `failed(error)` hears the first that did
 /// not work. What was still waiting is dropped then, never sent again.
@@ -18,7 +26,7 @@ export function terminalKeys(send, failed) {
       const mine = run;
       pending = "";
       flying += 1;
-      send({ data, sequence: mine.sequence++, stream: mine.stream }).then(
+      inTime(send({ data, sequence: mine.sequence++, stream: mine.stream })).then(
         (answer) => { mine.ordered = answer?.ordered === true; },
         (error) => {
           if (mine !== run) return;

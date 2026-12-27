@@ -16,7 +16,7 @@ lowest **cost per successful task** for any app built on it.
 | [`ROADMAP.md`](ROADMAP.md) | where ARK is going, limits, rejected ideas | before starting a change |
 | [`CHANGELOG.md`](CHANGELOG.md) | what shipped, per version | when touching public API |
 | [`docs/adr/`](docs/adr/README.md) | why key decisions were made | before changing a boundary |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | layers, crates, one turn | when the task needs it |
+| [`docs/README.md`](docs/README.md) | which doc holds what; start with `docs/ARCHITECTURE.md` (layers, crates, one turn) | when the task needs it |
 | [`../WORKSPACE.md`](../WORKSPACE.md) | the other repos and cross-repo rules | when a change crosses repos |
 
 Commands: [`CONTRIBUTING.md`](CONTRIBUTING.md). Releases and upgrades:

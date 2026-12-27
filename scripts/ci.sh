@@ -33,6 +33,9 @@ run cargo fmt --all --check
 step "generated protocol contract"
 run scripts/protocol.sh
 
+step "docs match the code"
+run node scripts/docs-crates.mjs --check
+
 step "version and release state"
 run scripts/check-version.sh
 

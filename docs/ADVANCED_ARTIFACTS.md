@@ -4,7 +4,7 @@ Plan for maps, 3D models, CAD and later domain files to open in ARK without addi
 destination or setup flow. A1 to A3 are released in v0.24.0. ARK Desktop implements A4 (CAD)
 and A5 (IFC) as its own capabilities; no signed Desktop release includes them yet.
 
-Development evidence is in [`ADVANCED_ARTIFACTS_A0.md`](ADVANCED_ARTIFACTS_A0.md). A0 passed
+Development evidence is in [`archive/ADVANCED_ARTIFACTS_A0.md`](archive/ADVANCED_ARTIFACTS_A0.md). A0 passed
 independent QA. A1 to A3 pass full repository checks, real WebKit interaction and code QA.
 The packaged Mac app covers local files and renderer-crash Retry. A Linux ARM64 runtime serves
 maps and models to that window; a source edit saves on Linux and renders the new name. The owner

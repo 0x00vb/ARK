@@ -113,8 +113,8 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
   let timer;
   const soon = () => { clearTimeout(timer); timer = setTimeout(() => { if (alive && !el.hidden) void refresh(); }, 300); };
   document.addEventListener("ark:scope", redraw);
-  for (const name of ["ark:approval", "ark:approval_closed"]) ark.on(name, () => queueMicrotask(redraw));
-  for (const name of ["ark:turn_finished", "ark:working"]) ark.on(name, soon);
+  for (const name of ["ark:approval", "ark:approval_closed"]) offs.push(ark.on(name, () => queueMicrotask(redraw)));
+  for (const name of ["ark:turn_finished", "ark:working"]) offs.push(ark.on(name, soon));
   store.recall();
   agents = store.agents;
   void refresh();

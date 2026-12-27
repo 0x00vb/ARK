@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ark_core::{ActionDescriptor, RiskTier};
+use ark_os::text::cut as clip;
 use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -354,15 +355,6 @@ pub fn distill(action: &str, out: &Value) -> Option<(String, Vec<String>)> {
         }
         _ => None,
     }
-}
-
-fn clip(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        return s.to_string();
-    }
-    let mut out: String = s.chars().take(max).collect();
-    out.push('…');
-    out
 }
 
 fn is_text(kind: &str) -> bool {

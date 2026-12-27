@@ -20,6 +20,7 @@ use crate::approval::{approval_choices, approval_title, Choice};
 use crate::fmt::clip;
 use crate::labels::Labels;
 use crate::report::{Cell, Report, Row, Table, Tone};
+use ark_os::time::now_ms;
 use ark_sdk::prelude::ark_runtime::scrub_text as scrub;
 
 /// How long a failure or a result stays in the list unless it is cleared or opened.
@@ -736,11 +737,4 @@ pub fn text(engine: &Engine, item: &Item) -> Option<String> {
 
 fn short(id: &str) -> &str {
     &id[..id.len().min(8)]
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }

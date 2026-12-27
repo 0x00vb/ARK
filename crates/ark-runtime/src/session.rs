@@ -19,6 +19,7 @@
 //! carries the posts that arrived since the last answer, at most [`POSTS_CARRIED`], clipped.
 
 use ark_core::{ExecutionMode, ProjectId, SessionId};
+use ark_os::text::clip;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -1720,18 +1721,6 @@ fn write_block(out: &mut String, label: &str, text: &str) {
 
 fn flat(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn clip(s: &str, max: usize) -> String {
-    let f = flat(s);
-    if f.chars().count() <= max {
-        f
-    } else {
-        format!(
-            "{}…",
-            f.chars().take(max.saturating_sub(1)).collect::<String>()
-        )
-    }
 }
 
 #[cfg(test)]

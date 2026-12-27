@@ -12,8 +12,9 @@
 //! | [`open`] | a link or a file in the person's default app, never through a shell |
 //! | [`ports`] | the TCP ports this runtime listens on itself |
 //! | [`fs`] | replacing a file atomically; names every OS accepts; files only their owner reads; folders only their owner changes |
-//! | [`time`] | the local UTC offset |
+//! | [`time`] | the current Unix time; the local UTC offset |
 //! | [`shell`] | the person's interactive shell, for a terminal |
+//! | [`text`] | cutting text to a length for display |
 //!
 //! Supported: macOS, Windows, and other Unix systems (Linux) through the Unix code.
 
@@ -24,4 +25,5 @@ pub mod open;
 pub mod ports;
 pub mod process;
 pub mod shell;
+pub mod text;
 pub mod time;

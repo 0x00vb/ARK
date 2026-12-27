@@ -12,13 +12,7 @@ use crate::spec::{AgentSpec, Budget, TaskSpec};
 /// the schedule, and it is not continued.
 pub(crate) const DAILY_LIMIT: &str = "Daily token limit reached";
 
-/// Unix time in milliseconds.
-pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
+pub use ark_os::time::now_ms;
 
 /// What an agent is for. Stored on the agent when it is made, so every list reads it from the
 /// agent itself (ADR 0120, amended 2026-11-28).

@@ -1,5 +1,13 @@
 //! Local time.
 
+/// Unix time in milliseconds, `0` when the clock is before 1970.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 /// Seconds east of UTC in local time at Unix time `secs`, daylight saving included. `0` when
 /// the system cannot say.
 pub fn local_offset(secs: i64) -> i64 {

@@ -2772,12 +2772,7 @@ fn markup_arguments(reply: &mut Value, tools: &[ToolDef]) {
 }
 
 fn clip(s: &str) -> String {
-    let s = s.trim();
-    if s.chars().count() > 300 {
-        format!("{}…", s.chars().take(300).collect::<String>())
-    } else {
-        s.to_string()
-    }
+    ark_os::text::cut(s.trim(), 300)
 }
 
 pub async fn refresh_codex_usage(account: Option<&crate::accounts::ModelAccount>) -> Result<()> {

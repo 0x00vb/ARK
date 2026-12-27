@@ -391,14 +391,7 @@ pub fn generic_summary(out: &serde_json::Value) -> (String, Vec<String>) {
 }
 
 /// Truncate a string to `max` chars with an ellipsis. Exposed for domain distillers.
-pub fn short(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        let t: String = s.chars().take(max).collect();
-        format!("{t}…")
-    }
-}
+pub use ark_os::text::cut as short;
 
 #[cfg(test)]
 mod tests {

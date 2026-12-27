@@ -28,6 +28,7 @@ use async_trait::async_trait;
 
 use super::*;
 use crate::computers::Computers;
+use ark_os::time::now_ms;
 
 /// The most calls a computer lends in a day (UTC), counted when each starts.
 pub(crate) const LEND_DAILY: u64 = 300;
@@ -80,13 +81,6 @@ fn day() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() / 86_400)
-        .unwrap_or(0)
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
 

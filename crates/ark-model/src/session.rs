@@ -27,7 +27,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,7 @@ use crate::{
     estimate_tokens, Completion, Message, Provider, ProviderError, Result, Role, TextSink, ToolDef,
     WebHit,
 };
+use ark_os::time::now_ms;
 
 /// What a resumed vendor session has not seen yet.
 #[derive(Clone, Debug, Default)]
@@ -1294,13 +1295,6 @@ pub fn split_spec(spec: &str) -> (&str, &str) {
         Some((p, m)) => (p.trim(), m.trim()),
         None => (spec.trim(), ""),
     }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 /// FNV-1a: stable across processes and Rust versions, unlike the std hasher.

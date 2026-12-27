@@ -14,18 +14,7 @@ pub fn tokens(n: u64) -> String {
     }
 }
 
-/// Collapse whitespace and clip to `max` characters, ending in `…` when cut.
-pub fn clip(s: &str, max: usize) -> String {
-    let flat: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    if flat.chars().count() <= max {
-        flat
-    } else {
-        format!(
-            "{}…",
-            flat.chars().take(max.saturating_sub(1)).collect::<String>()
-        )
-    }
-}
+pub use ark_os::text::clip;
 
 /// `3m ago`, `2h ago`, `4d ago`.
 pub fn ago(t: OffsetDateTime) -> String {

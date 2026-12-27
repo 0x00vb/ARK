@@ -14,6 +14,7 @@ use sha2::{Digest as _, Sha256};
 use tauri::Manager as _;
 
 use crate::assets::{Assets, ReleasedAssets};
+use crate::copy::hex;
 
 const MAX_MANIFEST: usize = 512 * 1024;
 const MAX_ARCHIVE: usize = 32 * 1024 * 1024;
@@ -630,10 +631,6 @@ fn read_high_water(root: &Path) -> anyhow::Result<u64> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
         Err(error) => Err(error.into()),
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 pub(crate) fn apply(app: tauri::AppHandle) -> anyhow::Result<Option<Status>> {

@@ -10,8 +10,8 @@
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use ark_os::time::now_ms;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -95,13 +95,6 @@ pub(crate) fn record_account(account: &crate::accounts::ModelAccount, report: Su
             account: Some(account.clone()),
         },
     );
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 fn percent(p: f64) -> u32 {

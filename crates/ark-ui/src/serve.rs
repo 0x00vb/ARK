@@ -32,6 +32,7 @@ use tokio::net::TcpListener;
 use crate::access::{CredentialScope, Tokens};
 use crate::assets::Assets;
 use crate::host::Host;
+use ark_os::time::now_ms;
 
 /// Who may call the server.
 #[derive(Clone, Debug, Default)]
@@ -3778,13 +3779,6 @@ async fn write_resync_event<S: AsyncWrite + Unpin>(sock: &mut S, after: u64) -> 
     sock.write_all(format!("id: {}\ndata: {body}\n\n", event.id).as_bytes())
         .await?;
     Ok(())
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 #[cfg(test)]

@@ -174,12 +174,7 @@ pub fn short_id(id: &str) -> &str {
 }
 
 pub fn clip(s: &str, max: usize) -> String {
-    let s = s.trim();
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        format!("{}…", s.chars().take(max).collect::<String>())
-    }
+    ark_os::text::cut(s.trim(), max)
 }
 
 #[cfg(test)]

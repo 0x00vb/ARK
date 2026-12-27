@@ -99,6 +99,7 @@ impl Host {
         json!({
             "name": chat.place,
             "state": state.map(|s| json!(s)).unwrap_or(json!("gone")),
+            "ports": self.links.ports(&chat.place),
         })
     }
 
@@ -1067,7 +1068,9 @@ impl Host {
             | "places"
             | "computers"
             | "computer_hosts"
+            | "computer_tailnet"
             | "computer_invite"
+            | "port_open"
             | "hub_leave"
             | "hub_agents"
             | "hub_reached_done"

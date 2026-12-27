@@ -1,3 +1,12 @@
+# A server on another computer opens here as localhost (2026-12-27)
+
+| Item | State |
+|---|---|
+| Where | Merged into `calendar`. Not released |
+| Change | `GET /ports/v1/<port>` carries a loopback port over the link; `port_open` listens here for this computer's window; Add a computer lists tailnet computers (ADR 0164) |
+| Not verified | Two real computers, a real SSH tunnel, a Windows or Linux computer, the button and the tailnet row seen in a real window, a real `tailscale status` |
+| Next | qa review, merge, dogfood between two computers |
+
 # Now, Plan, Notes, one search; projects of other computers (2026-12-27)
 
 | Item | State |
@@ -5,7 +14,8 @@
 | Where | Branch `calendar`, worktree `ark-calendar`. Not pushed, not released (the owner approved the release once built and reviewed) |
 | Change | ADR 0160 (tasks, schedules and calendars in one plan; a page per board; an agent's task starts at its time), ADR 0161 (projects of other computers with their folder), quiet failures of other computers |
 | Side by side | Merged from `beside`: up to three agent chats in columns, context attached to a message (ADR 0162). Desktop's half (diff comments) is on its branch `beside`. |
-| Being built | Branch `operator` (another agent sets up and runs a team, ADR 0163). It merges into `calendar` |
+| Outside agents | Merged from `operator`: another agent sets up and runs a team; its work always asks (ADR 0163) |
+| Being built | Branch `fit`: every screen at every size (brief: board evidence `fit-20261227`) |
 | Auto | The request is the permission, and what a turn hands on follows it (ADR 0107 amendment) |
 | Gates | qa (haiku) implementation: fail (a timed task could start twice; refused changes undoing later ones; note words lost), fixed with tests. Two findings not taken: a joined computer could already read schedules, and folders travel only between the person's own computers |
 | Needs | Every joined computer and ARK Cloud on this version before their folders, tasks and notes appear |

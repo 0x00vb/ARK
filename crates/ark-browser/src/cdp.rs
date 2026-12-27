@@ -182,6 +182,8 @@ impl Drop for PendingCall {
 
 /// A running browser and the connection to it. Dropping it stops the browser.
 pub struct Chrome {
+    /// The DevTools port: nothing forwards to it (ADR 0164).
+    _devtools: Option<ark_os::ports::Held>,
     child: Mutex<Option<tokio::process::Child>>,
     /// The browser with its helper processes, which hold the profile's files until they end.
     tree: Mutex<ark_os::process::Tree>,
@@ -247,6 +249,11 @@ impl Chrome {
             .spawn()
             .map_err(|e| format!("could not start {}: {e}", bin.display()))?;
         let ws = wait_for_port(&port_file).await?;
+        let devtools = ws
+            .split(['/', ':'])
+            .filter_map(|part| part.parse().ok())
+            .next()
+            .map(ark_os::ports::hold);
         let (stream, _) = tokio_tungstenite::connect_async(&ws)
             .await
             .map_err(|e| format!("could not connect to the browser: {e}"))?;
@@ -302,6 +309,7 @@ impl Chrome {
             next: AtomicU64::new(1),
             pipe_closed: None,
             pipe_slots: None,
+            _devtools: devtools,
         })
     }
 
@@ -474,6 +482,7 @@ impl Chrome {
             next: AtomicU64::new(1),
             pipe_closed: Some(closed),
             pipe_slots: Some(Arc::new(tokio::sync::Semaphore::new(2))),
+            _devtools: None,
         })
     }
 

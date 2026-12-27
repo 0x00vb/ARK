@@ -67,6 +67,9 @@ export function processes(el, params, ark) {
     const p = s.list.find((x) => x.id === s.id);
     if (!p) return;
     const open = p.url ? h("button.icon-btn", { type: "button", title: "Open in the Browser", "aria-label": "Open in the Browser", onclick: () => ark.openPanel("browser", { locator: p.url }) }, icon("globe")) : "";
+    // A server on another computer also opens in this one's browser.
+    const openHere = p.url && running(p) && ark.location && ark.portOpener?.(ark.location);
+    const here = openHere ? h("button.icon-btn", { type: "button", title: "Open in your browser", "aria-label": "Open in your browser", onclick: () => openHere(p.url) }, icon("external")) : "";
     const stopBtn = running(p)
       ? h("button.proc-stop", { type: "button", onclick: (e) => stop(p.id, e.currentTarget) }, icon("stop"), "Stop")
       : "";
@@ -74,6 +77,7 @@ export function processes(el, params, ark) {
       h("span.proc-url", p.url || (p.folder ? `${p.project}/${p.folder}` : p.project)),
       h("span.spacer"),
       open,
+      here,
       stopBtn,
     );
   };

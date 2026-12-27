@@ -556,7 +556,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Conn for T {}
 
 /// Where the server listens. The accept task owns it: a socket file goes when the task does.
 enum Listener {
-    Tcp(TcpListener),
+    /// Listed as ARK's own, so nothing forwards to it (ADR 0164).
+    Tcp(TcpListener, #[allow(dead_code)] ark_os::ports::Held),
     #[cfg(unix)]
     Unix(tokio::net::UnixListener, SocketFile),
 }
@@ -564,7 +565,9 @@ enum Listener {
 impl Listener {
     async fn bind(addr: &str, access: &Access) -> anyhow::Result<Listener> {
         let Some(path) = addr.strip_prefix("unix:") else {
-            return Ok(Listener::Tcp(TcpListener::bind(addr).await?));
+            let listener = TcpListener::bind(addr).await?;
+            let held = ark_os::ports::hold(listener.local_addr()?.port());
+            return Ok(Listener::Tcp(listener, held));
         };
         if matches!(access, Access::OneTime) {
             anyhow::bail!("a Unix socket serves with saved access tokens only");
@@ -582,7 +585,7 @@ impl Listener {
 
     fn port(&self) -> u16 {
         match self {
-            Listener::Tcp(l) => l.local_addr().map(|a| a.port()).unwrap_or(0),
+            Listener::Tcp(l, _) => l.local_addr().map(|a| a.port()).unwrap_or(0),
             #[cfg(unix)]
             Listener::Unix(..) => 0,
         }
@@ -590,7 +593,7 @@ impl Listener {
 
     fn url(&self) -> String {
         match self {
-            Listener::Tcp(l) => match l.local_addr() {
+            Listener::Tcp(l, _) => match l.local_addr() {
                 Ok(a) => format!("http://{a}/"),
                 Err(_) => String::new(),
             },
@@ -601,7 +604,7 @@ impl Listener {
 
     async fn accept(&self) -> std::io::Result<Box<dyn Conn>> {
         match self {
-            Listener::Tcp(l) => Ok(Box::new(l.accept().await?.0)),
+            Listener::Tcp(l, _) => Ok(Box::new(l.accept().await?.0)),
             #[cfg(unix)]
             Listener::Unix(l, _) => Ok(Box::new(l.accept().await?.0)),
         }
@@ -1313,6 +1316,63 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 return busy(&mut sock).await;
             }
             lend_stream(sock, &host, &req.body).await
+        }
+        // A port of this computer for the runtime that links it (ADR 0164): an owner or hub
+        // token in the header. Never a cookie, a query token, a client or a computer.
+        ("GET", path)
+            if surface == ListenerSurface::Full && path.starts_with(crate::ports::PATH) =>
+        {
+            let Check::Tokens(tokens) = check else {
+                return respond(&mut sock, "404 Not Found", "text/plain", b"not found").await;
+            };
+            let bearer = req.bearer_token().to_string();
+            if !hub_authed
+                && tokens
+                    .check_scope(&bearer, CredentialScope::Owner)
+                    .is_none()
+            {
+                return respond(&mut sock, "401 Unauthorized", "text/plain", b"token").await;
+            }
+            let Some(port) = path[crate::ports::PATH.len()..]
+                .parse::<u16>()
+                .ok()
+                .filter(|_| req.query.is_empty())
+            else {
+                return respond(
+                    &mut sock,
+                    "400 Bad Request",
+                    "application/json",
+                    br#"{"error":"only a port of this computer"}"#,
+                )
+                .await;
+            };
+            if let Some(why) = crate::ports::refusal(port) {
+                let body = json!({ "error": why }).to_string();
+                return respond(
+                    &mut sock,
+                    "403 Forbidden",
+                    "application/json",
+                    body.as_bytes(),
+                )
+                .await;
+            }
+            let upgrade = req
+                .header("upgrade")
+                .is_some_and(|u| u.eq_ignore_ascii_case("ark-port"));
+            let ark = if upgrade {
+                None
+            } else {
+                host.process_serves(port).await
+            };
+            places.release();
+            let tokens = tokens.clone();
+            let still = move || {
+                tokens.check_hub(&bearer).is_some()
+                    || tokens
+                        .check_scope(&bearer, CredentialScope::Owner)
+                        .is_some()
+            };
+            crate::ports::serve(sock, port, upgrade, still, ark).await
         }
         ("GET", "/client/bootstrap") => {
             let body =
@@ -3073,9 +3133,16 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             }
             // Only the app's own window goes to another runtime's page; a browser here would
             // move that window instead of itself (it shows the item's words).
+            // Listening here is for this computer's own window: the app's, or the page its
+            // one-time token opened. A saved token or session may be a phone or another runtime.
+            let elsewhere = method == "port_open" && matches!(check, Check::Tokens(_));
             let out = match if method == "attention_go" {
                 Err(anyhow::anyhow!(
                     "only this computer's window opens another runtime's page"
+                ))
+            } else if elsewhere {
+                Err(anyhow::anyhow!(
+                    "only this computer's window opens a port here"
                 ))
             } else if authed {
                 host.call(&method, params).await

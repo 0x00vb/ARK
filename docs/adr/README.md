@@ -208,3 +208,4 @@ Local integration decisions:
 - [0161-projects-of-other-computers](0161-projects-of-other-computers.md)
 - [0162-chats-side-by-side](0162-chats-side-by-side.md)
 - [0163-another-agent-runs-a-team](0163-another-agent-runs-a-team.md)
+- [0164-a-server-on-another-computer-opens-here-as-localhost](0164-a-server-on-another-computer-opens-here-as-localhost.md)

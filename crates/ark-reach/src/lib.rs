@@ -10,6 +10,7 @@
 //! | [`target`] | a checked `host` or `user@host` ([`Target`]); the one quoting function |
 //! | [`ssh`] | the `ssh` program and one connection per setup ([`Session`]) |
 //! | [`setup`] | the steps: connect, look, install, start, pair; [`setup()`](setup::setup) and [`remove`] |
+//! | [`tailnet`] | the computers on the person's Tailscale network, read only |
 //! | [`tunnel`] | a local Unix socket forwarded to the computer's, kept up ([`Tunnel`]) |
 //!
 //! What ARK installs there is the app's: it gives a [`ServeContract`] (the program's name, how
@@ -31,6 +32,7 @@ use serde::Serialize;
 pub mod config;
 pub mod setup;
 pub mod ssh;
+pub mod tailnet;
 pub mod target;
 pub mod tunnel;
 

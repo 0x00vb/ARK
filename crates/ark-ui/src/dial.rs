@@ -1132,10 +1132,10 @@ mod tests {
     /// The runtime side with nothing opened by the computer: version 1's behavior.
     fn hub_only(chan: &mut Chan) -> Ends<'_> {
         Ends {
+            woken: None,
             carry: Some(chan),
             first: 2,
             serve: None,
-            woken: None,
         }
     }
 
@@ -1271,6 +1271,7 @@ mod tests {
             run(
                 hub,
                 Ends {
+                    woken: None,
                     carry: None,
                     first: 2,
                     serve: None,
@@ -1291,6 +1292,7 @@ mod tests {
         most: usize,
     ) -> Ends<'_> {
         Ends {
+            woken: None,
             carry: Some(chan),
             first: 2,
             serve: Some(Serve {
@@ -1304,6 +1306,7 @@ mod tests {
     /// The computer side of version 2: it also opens streams (odd ids).
     fn computer_opening(chan: &mut Chan, to: mpsc::Sender<tokio::io::DuplexStream>) -> Ends<'_> {
         Ends {
+            woken: None,
             carry: Some(chan),
             first: 1,
             serve: Some(Serve {
@@ -1545,6 +1548,7 @@ mod tests {
                 accept_tx,
                 state.clone(),
                 team.clone(),
+                watch::Sender::new(0).subscribe(),
             ));
             for _ in 0..50 {
                 if *state.lock().unwrap() == DialState::Ok {
@@ -1632,6 +1636,7 @@ mod tests {
             accept_tx,
             state,
             team.clone(),
+            watch::Sender::new(0).subscribe(),
         ));
         let waits = async |log: &[&'static str]| {
             for _ in 0..100 {
@@ -1673,6 +1678,7 @@ mod tests {
             accept_tx,
             Arc::new(Mutex::new(DialState::None)),
             team.clone(),
+            watch::Sender::new(0).subscribe(),
         ));
         for _ in 0..50 {
             if !team.log.lock().unwrap().is_empty() {

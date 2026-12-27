@@ -1,0 +1,124 @@
+#!/bin/sh
+# Locks the rules the cleanup set. Each rule is a search that must find nothing outside its home.
+# A violation prints one line: file:line: the rule. Runs in a few seconds; scripts/ci.sh runs it.
+#
+#   scripts/hygiene.sh
+#
+# Rule text for agents: the "Code rules" table in AGENTS.md.
+set -eu
+cd "$(dirname "$0")/.."
+export LC_ALL=C
+
+# Allowlists. One entry per line: "path|text on the line|reason". An empty text allows the file.
+# An entry with "debt" in its reason is a known miss to fix, not a home. Delete it with the fix.
+
+# Rule 3: helpers defined outside ark_os::time and ark_os::text.
+ALLOW_HELPERS='
+crates/ark-orchestrate/src/brief.rs||clip trims, then calls ark_os::text::cut
+crates/ark-model/src/cli.rs||clip fixes the width at 300, then calls ark_os::text::cut
+crates/ark-runtime/src/approval.rs||clip flattens newlines to a return mark
+crates/ark-runtime/src/budget.rs||clip collapses whitespace
+crates/ark-runtime/src/skills.rs||clip keeps the ellipsis inside the length
+crates/ark-runtime/src/evidence.rs||clip appends a truncation note for the model
+crates/ark-interact/src/groups.rs||clip ends with three dots
+crates/ark-ui/src/host/webhooks.rs||now_ms returns a Result
+crates/ark-browser/src/accounts.rs||now_ms is the clock seam of a trait, faked in tests
+crates/ark-ui/src/host/placed.rs||debt: same meaning as ark_os::time::now_ms
+crates/ark-orchestrate/tests/chat_mode.rs||debt: same body as ark_os::time::now_ms
+crates/ark-orchestrate/tests/computer_unattended.rs||debt: same body as ark_os::time::now_ms
+crates/ark-ui/tests/attention.rs||debt: same body as ark_os::time::now_ms
+'
+
+# Rule 4: state words in the page outside js/state.js.
+ALLOW_PAGE='
+crates/ark-ui/web/js/processes.js|p.state === "running"|a process of the Processes list, not a task, agent or schedule
+crates/ark-ui/web/js/conversation.js|row.dataset.status === "running"|a tool call row in a chat, not a task
+crates/ark-ui/web/js/recent.js|row.mark === "asking"|mark is the attention word of a row, not a state
+crates/ark-ui/web/js/app.js|item.mark === "asking"|mark is the attention word of a row, not a state
+crates/ark-ui/web/js/sidebar.js|mark === "asking"|mark is the attention word of a row, not a state
+crates/ark-ui/web/js/sidebar.js|this.mark(entry) === "asking"|mark is the attention word of a row, not a state
+crates/ark-ui/web/js/sidebar.js|["running", "waiting"].includes(entry.state)|debt: an agent state table, use viewOf
+crates/ark-ui/web/js/now.js|c.mark !== "asking"|mark is the attention word of a row, not a state
+crates/ark-ui/web/js/now.js|a.state === "running"|debt: an agent state compare, use viewOf
+crates/ark-ui/web/js/plan.js|r.state === "asking"|debt: a schedule state compare, use viewOf
+crates/ark-ui/web/js/board.js|t.state === "running"|debt: a task state word, send it from state_view.rs
+'
+
+fails=0
+report() {
+  if [ -n "$1" ]; then
+    printf '%s\n' "$1"
+    fails=$(( fails + $(printf '%s\n' "$1" | wc -l) ))
+  fi
+}
+
+# scan RULE REGEX ALLOW FILE...: print file:line: RULE for each matching line not allowed.
+# In a Rust file, SKIP_TESTS=1 stops at a #[cfg(test)] block (not at `#[cfg(test)] mod x;`).
+scan() {
+  rule=$1 re=$2 allow=$3
+  shift 3
+  printf '%s\n' "$@" | tr '\n' '\0' | RE="$re" RULE="$rule" ALLOW="$allow" SKIP_TESTS="${SKIP_TESTS:-}" xargs -0 awk '
+    BEGIN {
+      re = ENVIRON["RE"]; n = split(ENVIRON["ALLOW"], lines, "\n"); m = 0
+      for (i = 1; i <= n; i++) if (lines[i] != "") { split(lines[i], p, "|"); m++; apath[m] = p[1]; atext[m] = p[2] }
+    }
+    FNR == 1 { skip = 0; pending = 0 }
+    ENVIRON["SKIP_TESTS"] != "" {
+      if (pending) { pending = 0; if ($0 !~ /^(pub(\([a-z]+\))? )?mod [a-z_0-9]+;/) skip = 1 }
+      if ($0 ~ /^#\[cfg\(test\)\]/) pending = 1
+      if (skip) next
+    }
+    $0 ~ /^[[:space:]]*\/\// { next }
+    $0 ~ re {
+      for (i = 1; i <= m; i++) if (apath[i] == FILENAME && (atext[i] == "" || index($0, atext[i]))) next
+      printf "%s:%d: %s\n", FILENAME, FNR, ENVIRON["RULE"]
+    }' | sort -u
+}
+
+rust_src=$(find crates examples -name '*.rs' -not -path '*/target/*' -not -path '*/tests/*' -not -path '*/benches/*' -not -name '*_tests.rs' 2>/dev/null)
+rust_all=$(find crates examples -name '*.rs' -not -path '*/target/*' 2>/dev/null)
+
+# 1. A task changes state only through TaskRecord::apply (record.rs).
+# shellcheck disable=SC2086
+report "$(SKIP_TESTS=1 scan "task state is written outside crates/ark-orchestrate/src/record.rs: use TaskRecord::apply" \
+  '(\.state[[:space:]]*=[[:space:]]*TaskState::|state:[[:space:]]*TaskState::|task\.record\.state[[:space:]]*=[^=])' \
+  'crates/ark-orchestrate/src/record.rs|' $rust_src)"
+
+# 2. A work item changes state only through WorkItem::move_to (board.rs).
+# shellcheck disable=SC2086
+report "$(SKIP_TESTS=1 scan "work item state is written outside board.rs: use WorkItem::move_to" \
+  '(\.state[[:space:]]*=[[:space:]]*WorkState::|state:[[:space:]]*WorkState::)' \
+  'crates/ark-orchestrate/src/board.rs|' $rust_src)"
+report "$(awk '
+  /^#\[cfg\(test\)\]/ { exit }
+  /^[[:space:]]*(pub(\([a-z]+\))? )?fn [a-z_0-9]+/ { name = $0; sub(/.*fn /, "", name); sub(/[^a-z_0-9].*/, "", name) }
+  /^[[:space:]]*\/\// { next }
+  /\.state[[:space:]]*=[^=]/ && !/= Some\(/ && name != "move_to" {
+    printf "%s:%d: work item state is written outside WorkItem::move_to\n", FILENAME, FNR
+  }' crates/ark-orchestrate/src/board.rs)"
+
+# 3. One home for now_ms and clip: ark_os::time and ark_os::text.
+# shellcheck disable=SC2086
+report "$(scan "now_ms or clip defined again: call ark_os::time::now_ms or ark_os::text::clip" \
+  'fn[[:space:]]+(now_ms|clip)[[:space:]]*[(<]' \
+  "$ALLOW_HELPERS
+crates/ark-os/src/time.rs|
+crates/ark-os/src/text.rs|" $rust_all)"
+
+# 4. The page keeps no state tables: the runtime sends the state view (state_view.rs, js/state.js).
+page=$(find crates/ark-ui/web/js -name '*.js' -not -name state.js)
+# shellcheck disable=SC2086
+report "$(scan "state words in the page: use viewOf from js/state.js, the runtime sends the words" \
+  '(\[("(done|failed|cancelled|running|waiting|asking|queued|pending|suspended)",? ?)+\]|(===|!==)[[:space:]]*"(running|asking)"|"(running|asking)"[[:space:]]*(===|!==))' \
+  "$ALLOW_PAGE" $page)"
+
+# 5. Writing rule: no em or en dashes in the docs.
+# shellcheck disable=SC2046
+report "$(grep -nE '—|–' AGENTS.md $(find docs -name '*.md') 2>/dev/null |
+  awk -F: '{ printf "%s:%s: em or en dash in a doc: use a period, comma, colon or parentheses\n", $1, $2 }')"
+
+if [ "$fails" -gt 0 ]; then
+  printf 'hygiene: %s violation(s). The rules are in AGENTS.md, "Code rules".\n' "$fails"
+  exit 1
+fi
+echo "hygiene: ok"

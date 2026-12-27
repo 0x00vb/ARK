@@ -15,7 +15,7 @@ is cached only as a whole. Two captured ARK system prompts were identical except
 
 | Part | Why it changed |
 |---|---|
-| `Project: <name> — <target>` and the artifact list | one per project |
+| `Project: <name> to <target>` and the artifact list | one per project |
 | one of 30 tool entries | the 2 actions preloaded for the task (`catalog::matching_actions`) |
 
 Either difference makes the whole prompt a cache write at twice the input price.

@@ -110,6 +110,22 @@ Understand -> Change -> Test -> Benchmark (when relevant) -> Dogfood -> Docs/roa
 | a domain tool, prompt or distiller | the consuming app, not ARK |
 | why a boundary or format was chosen | `docs/adr/` |
 
+## Code rules
+
+A violation of a rule checked by `scripts/hygiene.sh` prints `file:line` and the rule;
+`scripts/ci.sh` runs it. An exception goes in the allowlist at the top of that script with a
+reason, never a silent skip.
+
+| Rule | Means | Example | Check |
+|---|---|---|---|
+| Data shape before logic | Write the struct, enum and stored form first, then the code that moves them | `TaskRecord`, `WorkItem` | review |
+| One home per helper | Call the shared one; never define `now_ms` or `clip` again | `ark_os::time::now_ms`, `ark_os::text::clip` | `hygiene.sh` |
+| Explicit state machines | `enum State`, `enum Event`, one pure transition; state is written only through it | `TaskRecord::apply` (`record.rs`), `WorkItem::move_to` (`board.rs`) | `hygiene.sh` |
+| State words come from the runtime | `state_view.rs` decides ended, working, needs you; the page keeps no state table | `state.js` `viewOf` | `hygiene.sh` |
+| Typed enums over status strings | Keep the serde names, so stored data and the protocol do not change | `TaskState`, `WorkState` | review |
+| No dead code | Delete it; never comment it out or keep it "for later" | | clippy `-D warnings`, review |
+| No dashes in docs | The writing style below, in `AGENTS.md` and `docs/` | | `hygiene.sh` |
+
 ## Writing style (docs, comments, commit messages, reports)
 
 Write like an engineer explaining something to a colleague.

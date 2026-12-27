@@ -104,7 +104,7 @@ What changed from the plan, and why:
 | `/attention`, "Needs you" | `/waiting`, "Waiting for you" | one plain word in both front-ends |
 | A sidebar section listing questions too | rows in the tray; questions stay cards | a question twice on one screen (design review blocker) |
 | Numbers per list | numbers bound to the list printed last | a number must never answer different work (design review blocker) |
-| — | an agent's question card names its project when the window is elsewhere | the dogfood: both projects had an agent called editor, and "Always in this project" pointed at the wrong one |
+| (not planned) | an agent's question card names its project when the window is elsewhere | the dogfood: both projects had an agent called editor, and "Always in this project" pointed at the wrong one |
 
 Evidence: `crates/ark-ui/tests/attention.rs` (one list across projects in both front-ends; the
 terminal answers a question in another project; cleared survives a restart, a retry is new,

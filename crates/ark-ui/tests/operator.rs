@@ -7,8 +7,8 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ark_interact::ark_orchestrate::Orchestrator;
-use ark_interact::App;
+use ark_interact::ark_orchestrate::{AgentSpec, AgentState, Orchestrator};
+use ark_interact::{team as setup, App};
 use ark_sdk::prelude::ark_model::mock::Recorded;
 use ark_sdk::prelude::ark_model::{Completion, MockProvider, Role, ToolCall, Usage};
 use ark_sdk::prelude::*;
@@ -429,6 +429,82 @@ async fn a_program_adds_nobody_to_a_group_of_the_persons() {
         2,
         "{groups}"
     );
+}
+
+/// The person acts between the check of a program's setup and its writes.
+#[tokio::test]
+async fn what_the_person_did_meanwhile_stands() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider: Arc<dyn ark_model::Provider> =
+        Arc::new(MockProvider::new("m", vec![]).with_fallback(answer));
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .provider(provider)
+        .build()
+        .unwrap();
+    let project = ark.create_project("Shop", "").unwrap();
+    let o = Orchestrator::builder(&ark, &project).build().unwrap();
+    let person = |name: &str| AgentSpec::new(name.to_string());
+    let checked = |input: Value| {
+        let (o, ark) = (&o, &ark);
+        async move {
+            let input = serde_json::from_value(input).unwrap();
+            setup::check(
+                Some(o),
+                o.models(),
+                ark.engine(),
+                "Shop",
+                "claude-code",
+                input,
+            )
+            .await
+        }
+    };
+    let write = |plan| setup::apply(&o, ark.engine(), "claude-code", plan);
+    let two = json!({ "agents": [{ "name": "A", "role": "One" }, { "name": "B" }] });
+
+    // The person makes an agent with the name first.
+    let plan = checked(two.clone()).await.unwrap();
+    o.spawn(person("B")).await.unwrap();
+    let refused = write(plan).await.unwrap_err().to_string();
+    assert!(refused.contains("`B` changed in ARK"), "{refused}");
+    assert!(
+        o.agent("A").is_none(),
+        "nothing is written before the refusal"
+    );
+    assert_eq!(o.agent("B").unwrap().spec.made_by, "");
+
+    // The person changes, then ends, an agent of the program.
+    let three =
+        json!({ "team": "Crew", "agents": [{ "name": "C", "role": "One" }, { "name": "D" }] });
+    write(checked(three).await.unwrap()).await.unwrap();
+    let again = json!({ "team": "Crew", "agents": [{ "name": "C", "role": "Two" }] });
+    let plan = checked(again.clone()).await.unwrap();
+    let mut edited = o.agent("C").unwrap().spec;
+    edited.role = "The person's words".into();
+    o.spawn(edited).await.unwrap();
+    assert!(write(plan).await.is_err());
+    assert_eq!(o.agent("C").unwrap().spec.role, "The person's words");
+    let plan = checked(again).await.unwrap();
+    o.terminate("C").await.unwrap();
+    assert!(write(plan).await.is_err());
+    assert_eq!(o.agent("C").unwrap().state, AgentState::Terminated);
+
+    // The person puts an agent of theirs in the program's group.
+    let rules = json!({ "team": "Crew", "agents": [{ "name": "E" }], "rules": ["Be brief"] });
+    let plan = checked(rules.clone()).await.unwrap();
+    o.set_group("Crew", &["B".into()], None).await.unwrap();
+    assert!(write(plan).await.is_err());
+    let crew = o.group_members("Crew").unwrap();
+    assert!(
+        crew.contains(&"B".into()) && !crew.contains(&"E".into()),
+        "{crew:?}"
+    );
+
+    // Ended, it can be restored: the group is still the person's.
+    o.terminate("B").await.unwrap();
+    assert!(o.group_members("Crew").unwrap().contains(&"B".into()));
+    assert!(checked(rules).await.is_err());
 }
 
 #[tokio::test]

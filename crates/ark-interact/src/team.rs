@@ -124,10 +124,35 @@ struct CheckedMember {
     name: String,
     /// The spec to spawn; `None`: the agent stays as it is.
     spec: Option<AgentSpec>,
-    new: bool,
+    /// The agent as [`check`] saw it, and whether it was ended; `None`: a new one.
+    was: Option<(bool, AgentSpec)>,
     folder: Option<PathBuf>,
     leaves_group: bool,
     note: Option<String>,
+}
+
+impl CheckedMember {
+    /// Refuses an agent made, ended or taken over since the check; `whole`: or changed at all.
+    fn unchanged(&self, o: &Orchestrator, whole: bool) -> Result<()> {
+        let now = o
+            .agent(&self.name)
+            .map(|a| (a.state == AgentState::Terminated, a.spec));
+        let same = match (&self.was, &now) {
+            (None, None) => true,
+            (Some((ended, was)), Some((ended_now, now))) => {
+                ended == ended_now
+                    && was.made_by == now.made_by
+                    && (!whole || serde_json::to_value(was)? == serde_json::to_value(now)?)
+            }
+            _ => false,
+        };
+        ensure!(
+            same,
+            "`{}` changed in ARK meanwhile: read the team and try again",
+            self.name
+        );
+        Ok(())
+    }
 }
 
 fn person(agent: &str) -> bool {
@@ -335,7 +360,8 @@ pub async fn check(
         if unasked(n)? {
             return Ok(Some("acts without asking in ARK"));
         }
-        let theirs = live(n) && existing[n].spec.made_by != program;
+        // Also one that was ended: it can be restored.
+        let theirs = existing.get(n).is_some_and(|a| a.spec.made_by != program);
         Ok(theirs.then_some("is the person's own agent"))
     };
     let added = setup.agents.iter().filter(|m| !live(&m.name)).count();
@@ -480,7 +506,7 @@ pub async fn check(
         let mut member = CheckedMember {
             name: m.name.clone(),
             spec: changed.then_some(spec),
-            new: record.is_none(),
+            was: record.map(|r| (r.state == AgentState::Terminated, r.spec.clone())),
             folder: dir.filter(|_| folder_changes),
             leaves_group,
             note: None,
@@ -663,6 +689,11 @@ pub async fn apply(
         group,
         order,
     } = checked;
+    // What the person did since the check stands. Asked of every agent before the first write,
+    // and of each again before its own.
+    for m in &members {
+        m.unchanged(o, true)?;
+    }
     let mut report = TeamReport::default();
     for m in members {
         if let Some(note) = m.note {
@@ -670,14 +701,11 @@ pub async fn apply(
             continue;
         }
         let changed = m.spec.is_some() || m.folder.is_some() || m.leaves_group;
+        if changed {
+            m.unchanged(o, false)?;
+        }
+        let is_new = m.was.is_none();
         if let Some(spec) = m.spec {
-            // Made or taken over by the person since the check: theirs now.
-            let now = o.agent(&m.name).map(|a| a.spec.made_by);
-            ensure!(
-                now.as_deref() == (!m.new).then_some(program),
-                "`{}` changed in ARK meanwhile: read the team and try again",
-                m.name
-            );
             o.spawn(spec).await?;
         }
         if let Some(dir) = m.folder {
@@ -690,7 +718,7 @@ pub async fn apply(
             o.leave_group_named(&setup.team, std::slice::from_ref(&m.name))?;
         }
         let line = format!("agent {}", m.name);
-        match (m.new, changed) {
+        match (is_new, changed) {
             (true, _) => report.made.push(line),
             (false, true) => report.changed.push(line),
             (false, false) => report.left_alone.push(line),
@@ -698,6 +726,14 @@ pub async fn apply(
     }
     let has_group = !o.group_members(&setup.team)?.is_empty() || group.len() >= 2;
     if has_group && (!group.is_empty() || setup.rules.is_some()) {
+        for member in o.group_members(&setup.team)? {
+            let own = o.agent(&member).is_some_and(|a| a.spec.made_by == program);
+            ensure!(
+                own && !o.acts_unasked(&member)?,
+                "the team `{}` changed in ARK meanwhile: read it and try again",
+                setup.team
+            );
+        }
         let change = o
             .set_group(&setup.team, &group, setup.rules.clone())
             .await?;

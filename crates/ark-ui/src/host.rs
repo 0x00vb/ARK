@@ -503,6 +503,7 @@ fn board_view(o: &ark_interact::ark_orchestrate::Orchestrator) -> Value {
         .map(|(id, task)| {
             let shown = json!({
                 "owner": task.owner, "state": task.state,
+                "view": ark_interact::state_view::task(task.state),
                 "objective": task.objective, "result": task.result,
                 "error": task.error, "outputs": task.outputs,
                 "finished_ms": task.finished_ms, "question": task.question,
@@ -515,7 +516,8 @@ fn board_view(o: &ark_interact::ark_orchestrate::Orchestrator) -> Value {
         .into_iter()
         .filter(|a| a.state != ark_interact::ark_orchestrate::AgentState::Terminated)
         .map(|a| {
-            json!({ "name": a.name, "title": a.spec.title, "look": a.spec.look, "role": a.spec.role, "state": a.state })
+            json!({ "name": a.name, "title": a.spec.title, "look": a.spec.look, "role": a.spec.role, "state": a.state,
+                "view": ark_interact::state_view::agent(a.state) })
         })
         .collect();
     json!({ "boards": o.boards(), "items": items, "tasks": tasks, "agents": agents })

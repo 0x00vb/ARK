@@ -59,7 +59,7 @@ export function writeWhen(form, tz) {
 
 /// Running or waiting first, then the soonest next run, paused last.
 export function order(rows) {
-  const rank = (r) => (r.state === "running" || r.state === "asking") ? 0 : r.paused ? 2 : 1;
+  const rank = (r) => (r.view?.working || r.view?.needs_you) ? 0 : r.paused ? 2 : 1;
   return [...rows].sort((a, b) => rank(a) - rank(b) || (a.next_ms ?? Infinity) - (b.next_ms ?? Infinity) || a.objective.localeCompare(b.objective));
 }
 

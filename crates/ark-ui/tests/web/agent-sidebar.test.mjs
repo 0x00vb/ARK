@@ -1379,7 +1379,8 @@ test("an agent on a computer that does not answer shows at once, and a later cli
 }));
 
 // Schedules (one list of every schedule, ../board/evidence/agent-suite-20261215).
-const sched = (id, agent, objective, extra = {}) => ({ id, agent, objective, says: "every day at 09:00", when: { at: "09:00", days: [], tz: "UTC" }, next_ms: now + HOUR, next: "Mon 09:00", paused: false, state: "scheduled", status: "next Mon 09:00", chat: `default-${agent}`, ...extra });
+const viewOf = (state) => ({ word: state, tone: "normal", needs_you: state === "asking", ended: ["done", "failed", "cancelled"].includes(state), working: state === "running" });
+const sched = (id, agent, objective, extra = {}) => ({ id, agent, objective, says: "every day at 09:00", when: { at: "09:00", days: [], tz: "UTC" }, next_ms: now + HOUR, next: "Mon 09:00", paused: false, state: "scheduled", status: "next Mon 09:00", chat: `default-${agent}`, view: viewOf(extra.state || "scheduled"), ...extra });
 const twoFolders = () => ({
   a: [sched("s-1", "Mia", "Sum up the week", { next_ms: now + 5 * HOUR, status: "next Fri 09:00" }), sched("s-2", "Mia", "Weekly invoices", { paused: true, state: "paused", status: "paused", next_ms: null })],
   b: [sched("s-3", "Writer", "Check the site is up", { says: "every 30 minutes", when: { every_minutes: 30 }, next_ms: now + HOUR / 2, status: "next 14:30" }), sched("s-4", "Writer", "Draft the newsletter", { state: "running", status: "running now" })],
@@ -1405,6 +1406,12 @@ test("Schedules lists every folder's schedules, running first, then soonest, pau
   assert.doesNotMatch(text, /\b(tool|session|MCP|cron|harness|worker)\b/i);
   await shot(page, "schedules-list-light");
 }, { scheds: twoFolders() }));
+
+test("Schedules order by the state the runtime sent, not by a state name the page knows", () => fixture(async (page) => {
+  await openSchedules(page);
+  await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 4);
+  assert.equal((await rowTexts(page))[0], "Check the site is up");
+}, { scheds: (() => { const rows = twoFolders(); rows.b[0].view = { ...rows.b[0].view, working: true }; rows.b[1].view = { ...rows.b[1].view, working: false }; return rows; })() }));
 
 test("a row opens in place: change the words, pause, run now; Esc closes and keeps focus", () => fixture(async (page, { control }) => {
   await openSchedules(page);
@@ -2172,7 +2179,7 @@ const boardsOf = () => ({
       work("w-doing", "Research prices", { state: "doing", owner: "Mia" }), work("w-ask", "Book the venue", { state: "doing", owner: "Mia", tasks: ["t-1"], board: "b-launch" }),
       work("w-done", "Open the account", { state: "done", done_ms: now }),
     ],
-    tasks: { "t-1": { state: "running", owner: "Mia", question: { id: "q1", title: "Mia wants to book the venue" } } } },
+    tasks: { "t-1": { state: "running", view: viewOf("running"), owner: "Mia", question: { id: "q1", title: "Mia wants to book the venue" } } } },
   b: { boards: [], items: [], tasks: {} },
 });
 const seed = async (page, control, view) => {

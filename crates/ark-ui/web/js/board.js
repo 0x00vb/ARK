@@ -63,12 +63,12 @@ const store = sharedStore;
 const loadShared = () => load();
 const item = (id) => store.items.find((w) => w.id === id);
 const task = (id) => store.tasks[id];
-const openTask = (w) => [...(w.tasks || [])].reverse().map((t) => [t, task(t)]).find(([, t]) => t && !["done", "failed", "cancelled"].includes(t.state));
-const running = (w) => (w.tasks || []).some((t) => task(t)?.state === "running");
+const openTask = (w) => [...(w.tasks || [])].reverse().map((t) => [t, task(t)]).find(([, t]) => t && !t.view?.ended);
+const running = (w) => (w.tasks || []).some((t) => task(t)?.view?.working);
 /// One of its tasks waits for the person's answer: the runtime keeps the question on the task.
 const asking = (w) => (w.tasks || []).some((t) => {
   const r = task(t);
-  return r && r.question && !r.question.answer && !["done", "failed", "cancelled"].includes(r.state);
+  return r && r.question && !r.question.answer && !r.view?.ended;
 });
 /// Waiting for the person: an agent asks a question on it, or it is blocked and theirs.
 export const needsYou = (w) => w.state !== "done" && (asking(w) || (!!w.blocked && w.owner === PERSON));
@@ -258,9 +258,9 @@ export function boardView(el, params, context = null) {
   const aggregate = !!params?.aggregate;
   const item = id => store.items.find(w => w.id === id);
   const task = id => store.tasks[id];
-  const running = w => w.tasks.some(id => task(id)?.state === "running");
-  const asking = w => w.tasks.some(id => { const t = task(id); return t?.question && !t.question.answer && !["done", "failed", "cancelled"].includes(t.state); });
-  const needsYou = w => store.derived?.get(w.id)?.state === "attention" || w.state !== "done" && (asking(w) || !!w.blocked && w.owner === PERSON);
+  const running = w => w.tasks.some(id => task(id)?.view?.working);
+  const asking = w => w.tasks.some(id => { const t = task(id); return t?.question && !t.question.answer && !t.view?.ended; });
+  const needsYou = w => store.derived?.get(w.id)?.view?.needs_you || w.state !== "done" && (asking(w) || !!w.blocked && w.owner === PERSON);
   const boardOf = id => store.boards.find(b => b.id === id);
   const itemsOn = id => store.items.filter(w => w.board === id);
   const upsert = w => { const at = store.items.findIndex(x => x.id === w.id); if (at < 0) store.items.push(w); else store.items[at] = w; };
@@ -547,7 +547,7 @@ export function boardView(el, params, context = null) {
 
   /// Move `w` to column `state`, before item `before` (or at the end; Done at the top).
   function move(w, state, before, { animate = true, from = null } = {}) {
-    if (w.conversation && ["attention", "in_progress", "waiting"].includes(store.derived?.get(w.id)?.state) || running(w)) { ark.toast("Wait for this execution to finish before moving it"); return; }
+    if (w.conversation && store.derived?.get(w.id)?.view?.ended === false || running(w)) { ark.toast("Wait for this execution to finish before moving it"); return; }
     const rest = store.items.filter((x) => x.id !== w.id);
     const moved = { ...w, state, done_ms: state === "done" ? (w.state === "done" ? w.done_ms : Date.now()) : null };
     let at = before ? rest.findIndex((x) => x.id === before) : -1;
@@ -761,11 +761,11 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
   const item = (key) => panel.items.find((work) => work.id === key);
   const task = (key) => panel.tasks[key];
   const openTask = (work) => [...(work.tasks || [])].reverse().map((key) => [key, task(key)])
-    .find(([, run]) => run && !["done", "failed", "cancelled"].includes(run.state));
-  const running = (work) => (work.tasks || []).some((key) => task(key)?.state === "running");
+    .find(([, run]) => run && !run.view?.ended);
+  const running = (work) => (work.tasks || []).some((key) => task(key)?.view?.working);
   const asking = (work) => (work.tasks || []).some((key) => {
     const run = task(key);
-    return run && run.question && !run.question.answer && !["done", "failed", "cancelled"].includes(run.state);
+    return run && run.question && !run.question.answer && !run.view?.ended;
   });
   const byName = (by) => (by === PERSON ? "You" : by === "chat" ? "Chat" : by);
   async function loadPanel() {
@@ -921,7 +921,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
     message.value = draft.text;
     const send = h("button.btn.ghost", { type: "submit", "aria-label": "Send message", title: "Send message" }, icon("arrow-up"));
     const form = h("form.bd-p-chat-compose", message, send);
-    const unavailable = draft.sending || !draft.attempt && !!w.conversation && ["attention", "in_progress", "waiting"].includes(detail?.state);
+    const unavailable = draft.sending || !draft.attempt && !!w.conversation && detail?.view?.ended === false;
     send.disabled = unavailable || !draft.text.trim();
     message.addEventListener("keydown", event => {
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); form.requestSubmit(); }

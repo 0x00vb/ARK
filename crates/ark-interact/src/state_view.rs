@@ -12,14 +12,13 @@ use crate::work::State;
 
 /// What a state reads as. `word` is the person's word for it, `tone` how it is drawn,
 /// `needs_you` that the person has to act, `ended` that nothing more will happen to it.
-/// `working` and `live` are for the runtime's own checks and are not sent.
+/// `working` says it is being worked on now. `live` is for the runtime's own checks and is not sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct StateView {
     pub word: &'static str,
     pub tone: Tone,
     pub needs_you: bool,
     pub ended: bool,
-    #[serde(skip)]
     pub working: bool,
     #[serde(skip)]
     pub live: bool,
@@ -403,5 +402,13 @@ mod tests {
                 "{state:?} {person}"
             );
         }
+    }
+
+    #[test]
+    fn the_wire_carries_word_tone_and_the_flags() {
+        assert_eq!(
+            serde_json::to_value(task(TaskState::Running)).unwrap(),
+            serde_json::json!({"word": "Working", "tone": "accent", "needs_you": false, "ended": false, "working": true})
+        );
     }
 }

@@ -9,7 +9,6 @@ const LAST = "ark.plan.last";
 const DRAFTS = "ark.plan.drafts";
 /// The board of tasks that belong to no note.
 const LIST = "Tasks";
-const ENDED = ["done", "failed", "cancelled"];
 export const PERSON = "user";
 
 export class PlanStore {
@@ -280,7 +279,7 @@ const source = (project, place) => `${project}\n${place || ""}`;
 /// The first hour an agent starts work given only a day.
 export const startOn = (day) => `${day}T09:00[${Intl.DateTimeFormat().resolvedOptions().timeZone}]`;
 
-const live = (w, tasks) => (w.tasks || []).map((id) => tasks[id]).filter((t) => t && !ENDED.includes(t.state));
+const live = (w, tasks) => (w.tasks || []).map((id) => tasks[id]).filter((t) => t && !t.view?.ended);
 const question = (w, tasks) => live(w, tasks).find((t) => t.question && !t.question.answer)?.question || null;
 
 /// `todo`, `doing`, `ask` (it waits for the person) or `done`.

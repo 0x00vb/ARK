@@ -109,6 +109,7 @@ pub struct ScheduleView {
     pub paused: bool,
     /// `scheduled`, `running`, `asking`, `retrying`, `succeeded`, `failed`, `paused`.
     pub state: ark_orchestrate::ScheduleState,
+    pub view: state_view::StateView,
     /// The state in words, what matters first: "waits for you", "trying again at 02:10",
     /// "did not finish Thu 02:00", "running now", "paused", else the next run ("next Thu 02:00").
     pub status: String,
@@ -611,6 +612,7 @@ pub fn schedule_view(
         next: s.next_label(),
         paused: s.paused,
         state,
+        view: state_view::schedule(state),
         status,
         last: ended,
         chat: s.task.report_to.clone(),

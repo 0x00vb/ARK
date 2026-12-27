@@ -1,3 +1,12 @@
+# Link a computer from Windows; copy and drop in a far Terminal (2026-12-27)
+
+| Item | State |
+|---|---|
+| Where | Branch `anyos`, worktree `ark-anyos`. Not merged, not released |
+| Change | A port of 127.0.0.1 as the tunnel's end where there are no Unix sockets; OSC 52 copy; a file dropped on a Terminal (ADR 0052, amendment) |
+| Not verified | Any Windows machine, two real computers, Desktop's window (WKWebView may ask for the Copy button on every copy; Tauri's own drag handling), the Docker `sshd` and `computers` tests |
+| Next | ark-desktop: build ARK's computers on Windows (it must pin this ARK) |
+
 # A server on another computer opens here as localhost (2026-12-27)
 
 | Item | State |

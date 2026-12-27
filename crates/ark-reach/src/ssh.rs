@@ -29,6 +29,8 @@ pub struct Ssh {
     config: Option<PathBuf>,
     /// ARK's key: [`ark_key`] unless [`Ssh::key`] says otherwise.
     key: Option<PathBuf>,
+    /// Commands of a setup share one connection (`ControlMaster`). Windows' `ssh` cannot.
+    shared: bool,
 }
 
 impl Ssh {
@@ -39,6 +41,7 @@ impl Ssh {
             program: ark_os::find::program("ssh")?,
             config,
             key: ark_key(),
+            shared: cfg!(unix),
         })
     }
 
@@ -47,7 +50,14 @@ impl Ssh {
             program,
             config,
             key: ark_key(),
+            shared: cfg!(unix),
         }
+    }
+
+    /// Every command makes its own connection, as on Windows.
+    pub fn unshared(mut self) -> Ssh {
+        self.shared = false;
+        self
     }
 
     /// ARK's key at `path` instead of `~/.ssh/ark_ed25519`.
@@ -213,7 +223,7 @@ impl Session {
             .unwrap_or_default();
         let control = dir.join(short_hash(&[&target.to_string(), &config]));
         let len = control.as_os_str().len();
-        if len > CONTROL_MAX {
+        if ssh.shared && len > CONTROL_MAX {
             return Err(std::io::Error::other(format!(
                 "The folder for connections is too long for a socket ({len} bytes, at most {CONTROL_MAX}): {}",
                 control.display()
@@ -241,6 +251,9 @@ impl Session {
     }
 
     fn control_options(&self) -> Vec<OsString> {
+        if !self.ssh.shared {
+            return Vec::new();
+        }
         let mut path = OsString::from("ControlPath=");
         path.push(self.control.as_os_str());
         vec![
@@ -393,7 +406,8 @@ impl Session {
         let mut f = Failure::new(step, kind.clone(), words);
         f.terminal = match kind {
             Kind::NeedsTerminal => Some(self.terminal_connect()),
-            Kind::AuthRefused => Some(self.terminal_authorize()),
+            // Without a shared connection a password typed once helps no later command.
+            Kind::AuthRefused if self.ssh.shared => Some(self.terminal_authorize()),
             _ => None,
         };
         f
@@ -446,6 +460,9 @@ impl Session {
 
     /// Close the master connection now instead of after `ControlPersist`.
     pub async fn close(&self) {
+        if !self.ssh.shared {
+            return;
+        }
         let mut c = self.ssh.command();
         c.args(self.control_options())
             .args(["-O", "exit", "--"])

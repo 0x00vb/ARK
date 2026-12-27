@@ -615,3 +615,38 @@ change of network they kept a link down, or let a dead one look alive, for up to
 | Held chat events | A stream that does not ping within 16 s of its last word is opened again |
 | A dialed computer | It pings at once and dials again without an answer within 5 s |
 | SSH tunnels | A waiting one retries; one that is up and does not answer within 5 s is replaced |
+
+## Amendment 2026-12-27: linking from Windows, and a far Terminal that feels near
+
+### This computer's end of the tunnel
+
+| System | End | `ssh` |
+|---|---|---|
+| Unix | a socket in a 0700 folder, as before | unchanged |
+| No Unix sockets (Windows) | a port of 127.0.0.1 | `-L 127.0.0.1:PORT:/remote.sock`, no `ControlMaster` |
+
+The far end stays the Unix socket, so the far runtime cannot tell which one carried a request
+and needs no change.
+
+| Risk of a port | What holds it |
+|---|---|
+| Another user or a web page here connects to it | The far runtime refuses everything that matters without its token. No route trusts that a request came over the socket: the operator socket is not forwarded, `port_open` is refused on every token listener, and a socket listener never takes the one-time token |
+| What is open without a token | The same as on any runtime served over TCP: the page's files, `/health`, the bootstrap, and trading a short code, where wrong codes burn it |
+| DNS rebinding | A token listener has no `Host` check (a reverse proxy in front of a socket sends its own name). A foreign page holds no token and no cookie of this origin; a change with a cookie still needs `Origin` to match `Host` |
+| Another program takes `ssh`'s port after `ssh` ends, and is sent the token | Callers never get `ssh`'s port. ARK binds its own for the life of the tunnel and relays each connection to `ssh`'s only while that `ssh` runs. While it does not, the connection is closed |
+| Another program takes `ssh`'s port before `ssh` binds it | `ssh` ends (`ExitOnForwardFailure`). The tunnel is not Up until `ssh -v` says `Entering interactive session`, which comes after the bind |
+| A proxy set for web traffic gets the token | The client never uses a proxy for a loopback address |
+
+The port is picked free and is not secret. No token is ever put in it or logged with it.
+
+Windows' `ssh` cannot share a connection (`ControlMaster`), so each setup step connects on
+its own, and a computer that takes only a password cannot be added from Windows: typing the
+password once would help no later step. A key or an agent works.
+
+### The Terminal
+
+| What | Rule |
+|---|---|
+| Copy | A program's OSC 52 write puts its text on this computer's clipboard only from the Terminal that has the focus, at most 100 KB. A read is never answered. History written again copies nothing. Where the browser writes on a click only, the Terminal shows Copy |
+| Drop | Files dropped on a Terminal go into its project with `upload_add` and their quoted paths are typed, never entered. Control characters are typed as escapes, so no Enter is sent. A page is not told where a local file is, so a local Terminal gets a copy too |
+

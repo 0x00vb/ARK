@@ -41,7 +41,8 @@ pub(crate) async fn start(host: Arc<Host>, store: &Path) -> anyhow::Result<()> {
     let (listener, addr) = {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let addr = format!("http://{}", listener.local_addr()?);
-        (Listener::Tcp(listener), addr)
+        let held = ark_os::ports::hold(listener.local_addr()?.port());
+        (Listener::Tcp(listener, held), addr)
     };
     let endpoint = json!({ "addr": addr, "pid": std::process::id() });
     ark_os::fs::write_atomic(

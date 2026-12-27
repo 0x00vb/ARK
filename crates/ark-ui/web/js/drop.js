@@ -58,20 +58,14 @@ export function acceptDrops(api, captureDraft, zone, { accepts, captureOrigin } 
     if (!ours(e)) return;
     e.preventDefault();
     show(false);
-    // The dropped items are readable only during this event: take them now.
-    const entries = [...(e.dataTransfer.items || [])].map((i) => i.kind === "file" && i.webkitGetAsEntry?.()).filter(Boolean);
-    const files = [...e.dataTransfer.files];
-    // Entries see into folders. Files that have no place on a disk (made by a page) cannot be
-    // read through them: then the files as dropped.
-    const plain = () => files.map((file) => ({ path: file.name, file }));
+    const dropped = droppedItems(e.dataTransfer);
     const target = captureOrigin ? null : api.at(api.summary().location);
     const origin = captureOrigin ? captureOrigin() : { uploadApi: target, appendDraft: captureDraft(target.location), attachImages: true };
     if (!origin) return;
     once(origin.uploadApi, async () => {
       origin.started?.();
       try {
-        await addToProject(origin.uploadApi, origin.appendDraft,
-          entries.length ? await walkAll(entries).catch(plain) : plain(), origin.progressTarget, origin.attachImages);
+        await addToProject(origin.uploadApi, origin.appendDraft, await dropped(), origin.progressTarget, origin.attachImages);
       } finally { origin.finished?.(); }
     });
   });
@@ -100,6 +94,35 @@ export function addFiles(api, captureDraft, files, { captureOrigin, progressTarg
         files.map((file) => ({ path: file.name, file })), origin.progressTarget, origin.attachImages);
     } finally { origin.finished?.(); }
   });
+}
+
+/// What was dropped goes into the project, and `done` gets the runtime's answer. Progress is
+/// shown in `progressTarget`.
+export function dropIntoProject(api, dataTransfer, progressTarget, done) {
+  // Read now: the dropped items are readable only during the event.
+  const dropped = droppedItems(dataTransfer);
+  once(api, async () => {
+    const list = await dropped();
+    if (!list.length) return api.toast("There is nothing to add: only files are added, and the folders had none.");
+    const progress = new Progress(list, "Adding", undefined, progressTarget);
+    try {
+      done(await send(api, list, progress, { method: "upload_add", params: {} }));
+    } catch (e) {
+      api.toast(progress.stopped ? "Stopped. Nothing was added." : `The files were not added: ${e.message}`);
+    } finally {
+      progress.remove();
+    }
+  });
+}
+
+/// The files of a drop, taken during the event; the list comes when asked. Entries see into
+/// folders. Files that have no place on a disk (made by a page) cannot be read through them:
+/// then the files as dropped.
+function droppedItems(dataTransfer) {
+  const entries = [...(dataTransfer.items || [])].map((i) => i.kind === "file" && i.webkitGetAsEntry?.()).filter(Boolean);
+  const files = [...dataTransfer.files];
+  const plain = () => files.map((file) => ({ path: file.name, file }));
+  return async () => (entries.length ? walkAll(entries).catch(plain) : plain());
 }
 
 /// A folder from this device becomes a new project on the runtime, wherever it runs (ADR 0030

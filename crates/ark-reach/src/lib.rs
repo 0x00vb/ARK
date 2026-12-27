@@ -11,7 +11,7 @@
 //! | [`ssh`] | the `ssh` program and one connection per setup ([`Session`]) |
 //! | [`setup`] | the steps: connect, look, install, start, pair; [`setup()`](setup::setup) and [`remove`] |
 //! | [`tailnet`] | the computers on the person's Tailscale network, read only |
-//! | [`tunnel`] | a local Unix socket forwarded to the computer's, kept up ([`Tunnel`]) |
+//! | [`tunnel`] | a local socket (or port) forwarded to the computer's socket, kept up ([`Tunnel`]) |
 //!
 //! What ARK installs there is the app's: it gives a [`ServeContract`] (the program's name, how
 //! it serves on a socket, makes and revokes a token, says its version).
@@ -68,7 +68,7 @@ pub use config::{hosts, KnownHost};
 pub use setup::{remove, setup, Build, Facts, Plan, ServeContract, Setup, Started};
 pub use ssh::{private_dir, Session, Ssh};
 pub use target::{quote, Target};
-pub use tunnel::{Tunnel, TunnelState};
+pub use tunnel::{LocalEnd, Tunnel, TunnelState};
 
 /// A step of setting up a computer, in order. Reported as each one begins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

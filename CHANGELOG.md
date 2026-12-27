@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- `ark_reach::Tunnel::socket()` is now `Tunnel::local()`, a `LocalEnd`.
 - Going to a column of an agent on another computer no longer hides the chats for a moment, and what is typed meanwhile stays in that chat.
 - `TaskSpec` and `TaskRecord` gain the public field `outside`. Code that builds either with a
   struct literal adds it.
@@ -16,6 +17,11 @@
 
 ### Added
 
+- Linking a computer over SSH no longer needs Unix sockets here: on Windows the tunnel is a port
+  of 127.0.0.1 (ADR 0052, amendment). `ark_reach::Tunnel::open_port`, `LocalEnd`, `Ssh::unshared`.
+- A program in a Terminal can copy to this computer's clipboard (OSC 52), and a file dropped on
+  a Terminal is copied into its project with its path typed at the prompt. `upload_add` also
+  answers `root`, the project folder.
 - Another agent can run a team (ADR 0163, `docs/OPERATOR.md`): an operator socket
   (`ArkUi::operator`), a credential scope that opens only the `team` calls, and an MCP server
   (`ark_ui::mcp`) with six tools. Work it starts asks before it changes anything.

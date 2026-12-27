@@ -54,4 +54,8 @@ Found: an agent told to read the person's data asked for permission in words, th
 | Handed on | Work an agent delegates or starts runs in Auto when the task it came from does, through any number of hand-offs, the Computer included (amends 0123 and [0128](0128-the-computer-asks-once-and-not-in-auto.md)). The mode is read when the work starts |
 | Not changed | Scheduled runs, automations, group turns and work that only a shared group allows ask. Work handed on from another computer asks. The list under "What still asks in Auto" stays |
 
+In every mode the prompt still tells the agent to call the action, that the host asks when it must, and never to say it is read-only.
+
+Measured, simulated: same success, cost per success +0.5% over all workloads. The five workloads of named agents take about 85 more tokens a request; `board` costs 20% more, most of it the new board actions (a due date, a page). Whether live models ask less is not measured.
+
 Cost: a page or file that misleads an agent in an Auto chat can now also reach the agents it may hand work to. The limits are the sandbox, each agent's tools and folder, and what always asks.

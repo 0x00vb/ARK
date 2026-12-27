@@ -1,3 +1,12 @@
+# Chats side by side and attached context, not released (2026-12-27)
+
+| Item | State |
+|---|---|
+| Where | Branch `beside` (worktree `ark-beside`), on the unreleased `calendar` branch |
+| Change | Up to three agent chats in columns (ADR 0161, `web/js/beside.js`); `ark.setChip`, `ark.currentChat`, `ark:chat` (`context-chips.js`) |
+| Waits | Release, then Desktop's pin (its diff comments and columns need it) |
+| Not proven | The real app with a live model; a column in another project gets no streamed text |
+
 # Client protocol 1.12: what a paired phone can change (2026-12-23)
 
 | Item | State |

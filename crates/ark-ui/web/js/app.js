@@ -11,6 +11,7 @@ import { Composer } from "./composer.js";
 import { createChatSurface } from "./chat-surface.js";
 import { chatView } from "./chat-view.js";
 import { acceptDrops, uploadFolder } from "./drop.js";
+import { besideViews, besideDrag } from "./beside.js";
 import { setChip, withContext } from "./context-chips.js";
 import { Sidebar, ARK, agentKey, hiddenProjects, sidebarGrip } from "./sidebar.js";
 import { openRecent } from "./recent.js";
@@ -1215,6 +1216,48 @@ function setAgent(agent) {
 }
 
 const hasAgentView = () => [...registry.views.values()].some(view => view.agentConversation);
+/// The host of the agents' chats side by side, once one was opened.
+const besideHost = () => views.get([...registry.views.values()].find(view => view.agentConversation)?.id)?.ctl;
+let besideMove = Promise.resolve(), besideWanted = null, besideMoves = 0;
+const besideDeps = {
+  locate: () => ({ ...currentLocation() }),
+  scoped: (location) => scopedApi(location),
+  runtime: () => state.runtime,
+  rows: () => sidebar?.agents?.filter((row) => !hiddenProjects().has(row.project)) ?? null,
+  /// A saved location as it is now: its chat may be gone, or its whole folder.
+  async located(location) {
+    if (location?.runtime !== state.runtime) return location;
+    const chats = await transport.call("sessions", { project: location.project }).catch(() => []);
+    if (!chats?.length) return null;
+    return chats.some(chat => chat.id === location.session) ? location : { ...location, session: chats[0].id };
+  },
+  open: (row) => openEntry(row),
+  /// One move at a time, to the column focused last: a second focus must not read where the
+  /// window was before the first one landed.
+  arrive(column) {
+    besideWanted = column;
+    besideMoves++;
+    besideMove = besideMove.then(async () => {
+      try {
+        if (besideWanted !== column) return;
+        const { name, project, location, params } = column, at = currentLocation();
+        if (at.runtime === location.runtime && at.project === location.project) return;
+        if (location.runtime === state.runtime) await arriveAt(location.project);
+        else await api.openAgentChat(name, { project, session: location.session, conversation: params.conversation });
+      } catch (error) { toast(error.message); }
+      finally { besideMoves--; }
+    });
+  },
+  arriving: () => besideMoves > 0,
+  focused(agent) {
+    setAgent(agent);
+    pane?.restoreConversation();
+    showTitle();
+    reportFocus();
+  },
+  popover: (...args) => popover(...args),
+  toast: (text) => toast(text),
+};
 /// The app's view of a group's chat (`groupConversation: true`), if it draws them.
 const groupView = () => [...registry.views.values()].find(view => view.groupConversation)?.id || null;
 
@@ -1468,14 +1511,16 @@ function applySummary(s) {
   showTitle();
   if (projectChanged || runtimeChanged) {
     for (const [id, entry] of views) {
-      if (!registry.views.get(id)?.resourceScoped) continue;
+      const kept = registry.views.get(id);
+      if (!kept?.resourceScoped || kept.agentConversation) continue;
       retireResourceView(id, entry);
       views.delete(id);
     }
   }
   if ((projectChanged || runtimeChanged) && state.view) {
     const view = registry.views.get(state.view);
-    if (view?.resourceScoped) showConversation(false);
+    if (view?.agentConversation && views.get(state.view)?.ctl?.holds?.(s.location)) {}
+    else if (view?.resourceScoped) showConversation(false);
     else if (view?.projectScoped) views.get(state.view)?.ctl?.update?.({ project: s.project });
   }
   composer.setModel(s.model);
@@ -1856,7 +1901,7 @@ async function showView(id, params) {
   if ((v.projectScoped || v.resourceScoped) && params === undefined) params = { project: api.project() };
   const location = { ...currentLocation() };
   let entry = views.get(id);
-  if (entry && v.resourceScoped && (entry.location.runtime !== location.runtime || entry.location.project !== location.project)) {
+  if (entry && v.resourceScoped && !v.agentConversation && (entry.location.runtime !== location.runtime || entry.location.project !== location.project)) {
     retireResourceView(id, entry);
     views.delete(id);
     entry = null;
@@ -1878,7 +1923,8 @@ async function showView(id, params) {
     entry = { el, ctl: null, location };
     views.set(id, entry);
     try {
-      entry.ctl = v.render(el, params, v.resourceScoped ? scopedApi(location) : window.ark) || {};
+      entry.ctl = (v.agentConversation ? besideViews(v, el, params, besideDeps)
+        : v.render(el, params, v.resourceScoped ? scopedApi(location) : window.ark)) || {};
     } catch (e) {
       console.error(e);
       el.append(h("div.insp-empty", String(e)));
@@ -2630,7 +2676,7 @@ async function start() {
       // A project is its folder; a new agent there goes into this top folder.
       return made ? { id: made.workspace || made.id, name: made.name, project: made.id, fresh: true } : null;
     },
-    settled: (entries) => void agentsSettled(entries),
+    settled: (entries) => { besideHost()?.prune(besideDeps.rows()); void agentsSettled(entries); },
     toast,
     newChatWith,
     history: (entry) => openHistory(entry),
@@ -2640,6 +2686,7 @@ async function start() {
     },
   });
   sidebarGrip(appEl, $("#sidebar-grip"), toggleSidebar, toast);
+  besideDrag($(".main"), besideDeps.rows, agentKey, () => (registry.views.get(state.view)?.agentConversation ? views.get(state.view)?.ctl : null));
   waiting = new Waiting(api, transport, () => state.sessionId, popover);
   topbar = new Topbar(api, sidebar);
   identity = new Identity(api, chatIdentity, recentMenu);

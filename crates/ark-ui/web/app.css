@@ -3075,3 +3075,18 @@ button.ticket-property:disabled { cursor: default; }
 @keyframes reader-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes reader-fade { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .reader { animation-name: reader-fade; } }
+
+/* ---- agents' chats side by side (ADR 0161) ------------------------------------------------ */
+.view.beside { display: flex; height: 100%; min-height: 0; }
+.beside-col { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.beside-col + .beside-col { box-shadow: -1px 0 0 var(--hair); }
+.beside[data-narrow] .beside-col:not([data-focused]) { display: none; }
+.beside-body { flex: 1; min-height: 0; overflow: auto; }
+.beside-head { display: flex; align-items: center; gap: 8px; padding: 2px 10px 6px 16px; color: var(--text-2); }
+.beside-head[hidden] { display: none; }
+.beside-col[data-focused] .beside-head { color: var(--text); }
+.beside-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 13.5px; }
+.beside-head .icon-btn { width: 28px; height: 28px; flex: none; }
+.beside-pick.menu-item { justify-content: flex-start; align-items: center; gap: 10px; }
+.beside-split[hidden] { display: none; }
+@media (pointer: coarse) { .beside-head .icon-btn { width: 44px; height: 44px; } }

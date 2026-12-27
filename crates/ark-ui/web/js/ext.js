@@ -23,6 +23,9 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      (`conversation`: a chat of that agent, "new" for one started on the first
 //                      message, none for its first chat). Its identity() may add
 //                      `agent: { name, project, conversation, program }` and `rename(title)`.
+//                      Up to three are shown side by side (ADR 0161): the view is rendered once
+//                      per column, each with its own api, so it keeps no state for "the" chat.
+//                      It takes the focus only when the person is already in its element.
 //   ark.setting({ id, title, icon, advanced, render(el, api) })
 //                      a section of the Settings page: the app's or the account's
 //                      configuration, not one project's. `advanced` lists it under Advanced.

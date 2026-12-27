@@ -7,6 +7,9 @@
 - Client protocol 1.12: a paired phone can rename a chat or an agent, stop a running reply, delete
   and restore an agent, pause, resume, run and delete schedules, and send files with a message
   (`POST /client/v1/uploads`, `chat.send` with `uploadId`). See `docs/MOBILE.md`.
+- Up to three agents' chats side by side in one window: a split button in the title bar, or drag
+  an agent from the sidebar onto the chat (ADR 0161). Apps with an `agentConversation` view get it;
+  the view must allow more than one instance.
 - Page API: `ark.setChip(chat, id, chip)` attaches context to a chat's next message as a chip over
   its field, `ark.currentChat()` names the focused chat, `ark:chat` says it changed. `chatView`
   takes `chat()` and passes `options.context` to `submit`.

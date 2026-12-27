@@ -54,6 +54,8 @@ impl Client {
             .redirect(reqwest::redirect::Policy::none());
         let (base, builder) = match addr.strip_prefix("unix:") {
             Some(path) => unix_socket(builder, path),
+            // This computer is never behind a proxy, and the token must not go to one.
+            None if on_this_computer(&addr) => (addr.clone(), builder.no_proxy()),
             None => (addr.clone(), builder),
         };
         Client {
@@ -479,6 +481,12 @@ impl Client {
             s => anyhow::bail!("the ARK runtime at {} answered HTTP {s}", self.addr),
         }
     }
+}
+
+/// Whether `addr` names this computer's loopback, such as the near end of a tunnel.
+fn on_this_computer(addr: &str) -> bool {
+    reqwest::Url::parse(addr)
+        .is_ok_and(|u| matches!(u.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
 }
 
 /// Requests go to the Unix socket at `path`; the URL's host only fills the `Host` header.

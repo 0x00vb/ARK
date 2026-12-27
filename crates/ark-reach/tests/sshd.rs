@@ -8,14 +8,15 @@
 //!
 //! The container has no systemd, so the Start step takes its fallback (a background process
 //! with a pid file) and reports lingering as off.
+#![cfg(unix)]
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use ark_reach::{
-    hosts, remove, setup, Build, Kind, Plan, ServeContract, Session, Ssh, Step, Target, Tunnel,
-    TunnelState,
+    hosts, remove, setup, Build, Kind, LocalEnd, Plan, ServeContract, Session, Ssh, Step, Target,
+    Tunnel, TunnelState,
 };
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -181,6 +182,13 @@ fn build(dir: &Path, version: &str) -> Build {
 }
 
 /// GET / over a Unix socket; the response body.
+fn socket_of(tunnel: &Tunnel) -> &Path {
+    match tunnel.local() {
+        LocalEnd::Socket(path) => path,
+        LocalEnd::Port(port) => panic!("a port here: {port}"),
+    }
+}
+
 async fn get(socket: &Path, token: Option<&str>) -> String {
     let mut s = tokio::net::UnixStream::connect(socket).await.unwrap();
     let auth = token
@@ -505,10 +513,13 @@ async fn reach_against_sshd() {
     let tunnel = Tunnel::open(&ssh, &target, &dir.join("t"), &done.started.socket).unwrap();
     tunnel.wait_up(Duration::from_secs(30)).await.unwrap();
     assert_eq!(
-        get(tunnel.socket(), Some(token.expose())).await,
+        get(socket_of(&tunnel), Some(token.expose())).await,
         "hello yes"
     );
-    assert_eq!(get(tunnel.socket(), Some("fake_wrong")).await, "hello no");
+    assert_eq!(
+        get(socket_of(&tunnel), Some("fake_wrong")).await,
+        "hello no"
+    );
 
     // sshd restarts (every sshd process ends): the tunnel goes down and comes back.
     c.exec("pkill -x sshd || true");
@@ -516,7 +527,7 @@ async fn reach_against_sshd() {
     eprintln!("after sshd restart: {s:?}");
     wait_state(&tunnel, 60, |s| *s == TunnelState::Up).await;
     assert_eq!(
-        get(tunnel.socket(), Some(token.expose())).await,
+        get(socket_of(&tunnel), Some(token.expose())).await,
         "hello yes"
     );
 
@@ -610,7 +621,7 @@ async fn a_systemd_user_service() {
     let tunnel = Tunnel::open(&ssh, &target, &dir.join("t"), &done.started.socket).unwrap();
     tunnel.wait_up(Duration::from_secs(30)).await.unwrap();
     assert_eq!(
-        get(tunnel.socket(), Some(token.expose())).await,
+        get(socket_of(&tunnel), Some(token.expose())).await,
         "hello yes"
     );
     drop(tunnel);

@@ -1,7 +1,16 @@
-//! A local Unix socket forwarded to the computer's (`ssh -N -L local:remote`), kept up.
+//! This computer's end of a tunnel to the computer's Unix socket (`ssh -N -L local:remote`),
+//! kept up.
 //!
-//! Unix sockets on both ends, not a TCP port: another user on either computer cannot reach
-//! a socket in a 0700 folder. `ssh` gives the local one mode 0600 (`StreamLocalBindMask`).
+//! | This end | Where | What holds it |
+//! |---|---|---|
+//! | [`LocalEnd::Socket`] | Unix | `ssh` makes it, mode 0600, in a 0700 folder: no other user reaches it |
+//! | [`LocalEnd::Port`] | where there are no Unix sockets (Windows) | a port of 127.0.0.1 (ADR 0052, amendment) |
+//!
+//! A port is open to every user of this computer and to its web pages, so the far runtime's
+//! token is what guards it. It must also never change hands: `ssh`'s own listener is freed
+//! each time `ssh` ends, and whoever binds it next would be sent the token. So the port callers
+//! get is bound here for the whole life of the [`Tunnel`], and each connection to it is relayed
+//! to `ssh`'s port only while that `ssh` is running.
 //!
 //! `-L` forwards are opened per connection, so a refusal (an `sshd` that turns socket
 //! forwarding off, or a service that is not there) shows only when something connects. Each
@@ -10,14 +19,19 @@
 //! the computer: if it does, `sshd` is what refuses.
 
 use std::collections::VecDeque;
+use std::future::Future;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWrite, BufReader};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{watch, Notify};
+use tokio::task::JoinSet;
 
 use crate::ssh::{last_line, private_dir, short_hash, Ssh, SOCKET_MAX};
 use crate::target::{command_line, Target};
@@ -27,15 +41,34 @@ use crate::target::{command_line, Target};
 pub enum TunnelState {
     /// The first `ssh` is starting.
     Connecting,
-    /// Connections to [`Tunnel::socket`] reach the computer's socket.
+    /// Connections to [`Tunnel::local`] reach the computer's socket.
     Up,
     /// Not answering, in words the window can show. It tries again with backoff.
     Down(String),
 }
 
-/// A tunnel kept up in the background. Dropping it stops `ssh` and removes the socket.
+/// This computer's end of a [`Tunnel`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LocalEnd {
+    /// A Unix socket in a folder only this user opens.
+    Socket(PathBuf),
+    /// A port of 127.0.0.1.
+    Port(u16),
+}
+
+impl LocalEnd {
+    /// The address an HTTP client of the runtime takes: `unix:/path` or `http://127.0.0.1:port`.
+    pub fn address(&self) -> String {
+        match self {
+            LocalEnd::Socket(path) => format!("unix:{}", path.display()),
+            LocalEnd::Port(port) => format!("http://127.0.0.1:{port}"),
+        }
+    }
+}
+
+/// A tunnel kept up in the background. Dropping it stops `ssh` and closes this end.
 pub struct Tunnel {
-    socket: PathBuf,
+    local: LocalEnd,
     state: watch::Receiver<TunnelState>,
     task: tokio::task::JoinHandle<()>,
     wake: Arc<Notify>,
@@ -46,9 +79,10 @@ const FIRST_WAIT: Duration = Duration::from_secs(1);
 const MAX_WAIT: Duration = Duration::from_secs(60);
 
 impl Tunnel {
-    /// Forward a socket in `local_dir` (made 0700) to `remote_socket` on `target`. Fails when
-    /// a path is too long for a Unix socket or has a `:` in it. Returns at once; watch
-    /// [`state`](Self::state) or call [`wait_up`](Self::wait_up).
+    /// Forward to `remote_socket` on `target`: from a socket in `local_dir` (made 0700), or
+    /// from a port of 127.0.0.1 where there are no Unix sockets. Fails when a path is too long
+    /// for a Unix socket or has a `:` in it. Returns at once; watch [`state`](Self::state) or
+    /// call [`wait_up`](Self::wait_up).
     pub fn open(
         ssh: &Ssh,
         target: &Target,
@@ -56,10 +90,7 @@ impl Tunnel {
         remote_socket: &str,
     ) -> std::io::Result<Tunnel> {
         if cfg!(not(unix)) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                "Linking a computer over SSH is not available on Windows yet",
-            ));
+            return Tunnel::open_port(ssh, target, remote_socket);
         }
         private_dir(local_dir)?;
         let config = ssh
@@ -70,30 +101,61 @@ impl Tunnel {
             "{}.sock",
             short_hash(&[&target.to_string(), &config, remote_socket])
         ));
-        let local = socket.to_string_lossy().into_owned();
-        for p in [local.as_str(), remote_socket] {
-            if p.len() > SOCKET_MAX || p.contains(':') || !p.starts_with('/') {
-                return Err(std::io::Error::other(format!(
-                    "This path cannot be a socket for the tunnel: {p}"
-                )));
-            }
-        }
+        socket_path(&socket.to_string_lossy())?;
+        socket_path(remote_socket)?;
+        let local = LocalEnd::Socket(socket.clone());
+        Ok(Self::start(
+            ssh,
+            target,
+            remote_socket,
+            local,
+            Near::Socket(socket),
+        ))
+    }
+
+    /// [`open`](Self::open) with a port of 127.0.0.1 as this computer's end, on any system.
+    pub fn open_port(ssh: &Ssh, target: &Target, remote_socket: &str) -> std::io::Result<Tunnel> {
+        socket_path(remote_socket)?;
+        let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        listener.set_nonblocking(true)?;
+        let listener = TcpListener::from_std(listener)?;
+        let port = listener.local_addr()?.port();
+        let near = Near::Port {
+            listener,
+            _held: ark_os::ports::hold(port),
+        };
+        Ok(Self::start(
+            ssh,
+            target,
+            remote_socket,
+            LocalEnd::Port(port),
+            near,
+        ))
+    }
+
+    fn start(
+        ssh: &Ssh,
+        target: &Target,
+        remote_socket: &str,
+        local: LocalEnd,
+        near: Near,
+    ) -> Tunnel {
         let (tx, state) = watch::channel(TunnelState::Connecting);
         let wake = Arc::new(Notify::new());
         let job = Job {
             wake: wake.clone(),
             ssh: ssh.clone(),
             target: target.clone(),
-            local: socket.clone(),
+            near,
             remote: remote_socket.to_string(),
         };
         let task = tokio::spawn(job.keep(tx));
-        Ok(Tunnel {
-            socket,
+        Tunnel {
+            local,
             state,
             task,
             wake,
-        })
+        }
     }
 
     /// The network may have changed: retry now when waiting, and replace an `ssh` whose
@@ -102,9 +164,9 @@ impl Tunnel {
         self.wake.notify_waiters();
     }
 
-    /// The local socket: connect here to reach the computer's.
-    pub fn socket(&self) -> &Path {
-        &self.socket
+    /// This computer's end: connect here to reach the computer's socket.
+    pub fn local(&self) -> &LocalEnd {
+        &self.local
     }
 
     /// The state now and every change.
@@ -139,14 +201,70 @@ impl Tunnel {
 impl Drop for Tunnel {
     fn drop(&mut self) {
         self.task.abort();
-        let _ = std::fs::remove_file(&self.socket);
+        if let LocalEnd::Socket(socket) = &self.local {
+            let _ = std::fs::remove_file(socket);
+        }
+    }
+}
+
+/// Refuse a path `ssh -L` cannot take as a socket.
+fn socket_path(p: &str) -> std::io::Result<()> {
+    if p.len() > SOCKET_MAX || p.contains(':') || !p.starts_with('/') {
+        return Err(std::io::Error::other(format!(
+            "This path cannot be a socket for the tunnel: {p}"
+        )));
+    }
+    Ok(())
+}
+
+/// What the running job holds of this end.
+enum Near {
+    Socket(PathBuf),
+    Port {
+        listener: TcpListener,
+        _held: ark_os::ports::Held,
+    },
+}
+
+/// Where one `ssh` run listens.
+enum At {
+    #[cfg_attr(not(unix), allow(dead_code))]
+    Socket(PathBuf),
+    Port(u16),
+}
+
+trait Conn: tokio::io::AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + AsyncWrite + Unpin + Send> Conn for T {}
+
+/// Run `f`, closing every connection that comes to the port meanwhile: nothing is there to
+/// take it, so it fails at once, as a connection to a socket that is not there does.
+async fn refusing<F: Future>(near: &Near, f: F) -> F::Output {
+    tokio::pin!(f);
+    loop {
+        tokio::select! {
+            out = &mut f => return out,
+            _ = accept(near) => {}
+        }
+    }
+}
+
+async fn accept(near: &Near) -> TcpStream {
+    let Near::Port { listener, .. } = near else {
+        return std::future::pending().await;
+    };
+    loop {
+        match listener.accept().await {
+            Ok((s, _)) => return s,
+            // Out of file descriptors or similar: pause instead of spinning.
+            Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
     }
 }
 
 struct Job {
     ssh: Ssh,
     target: Target,
-    local: PathBuf,
+    near: Near,
     remote: String,
     wake: Arc<Notify>,
 }
@@ -172,10 +290,17 @@ impl Job {
                     tx.send_replace(TunnelState::Down(why));
                 }
             }
-            tokio::select! {
-                _ = tokio::time::sleep(wait) => wait = (wait * 2).min(MAX_WAIT),
-                _ = self.wake.notified() => wait = FIRST_WAIT,
-            }
+            let woken = async {
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => false,
+                    _ = self.wake.notified() => true,
+                }
+            };
+            wait = if refusing(&self.near, woken).await {
+                FIRST_WAIT
+            } else {
+                (wait * 2).min(MAX_WAIT)
+            };
         }
     }
 
@@ -222,24 +347,45 @@ impl Job {
     }
 
     async fn once(&self, tx: &watch::Sender<TunnelState>) -> Ended {
-        let _ = std::fs::remove_file(&self.local);
-        let mut forward = self.local.to_string_lossy().into_owned();
-        forward.push(':');
-        forward.push_str(&self.remote);
+        // A port for this run of `ssh`, free now. If another program takes it first, `ssh`
+        // ends (`ExitOnForwardFailure`) before it says it is ready.
+        let (at, forward, _held) = match &self.near {
+            Near::Socket(path) => {
+                let _ = std::fs::remove_file(path);
+                let forward = format!("{}:{}", path.to_string_lossy(), self.remote);
+                (At::Socket(path.clone()), forward, None)
+            }
+            Near::Port { .. } => {
+                let free = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+                    .and_then(|l| l.local_addr());
+                let port = match free {
+                    Ok(a) => a.port(),
+                    Err(e) => return Ended::Before(format!("No free port here: {e}")),
+                };
+                let forward = format!("127.0.0.1:{port}:{}", self.remote);
+                (At::Port(port), forward, Some(ark_os::ports::hold(port)))
+            }
+        };
+        let port = matches!(at, At::Port(_));
         let mut c = self.ssh.command();
         c.args(["-N", "-T"])
             .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=15"])
             .args(["-o", "ControlMaster=no", "-o", "ControlPath=none"])
             .args(["-o", "ExitOnForwardFailure=yes"])
-            .args(["-o", "StreamLocalBindUnlink=yes"])
             .args([
                 "-o",
                 "ServerAliveInterval=15",
                 "-o",
                 "ServerAliveCountMax=3",
             ])
-            .args(["-o", "RemoteCommand=none"])
-            .arg("-L")
+            .args(["-o", "RemoteCommand=none"]);
+        if port {
+            // `ssh` says when its listener is its own: see `ready` below.
+            c.arg("-v");
+        } else {
+            c.args(["-o", "StreamLocalBindUnlink=yes"]);
+        }
+        c.arg("-L")
             .arg(&forward)
             .arg("--")
             .arg(self.target.to_string())
@@ -251,11 +397,20 @@ impl Job {
         };
         let mut tree = ark_os::process::Tree::of(child.id());
         let lines = Arc::new(Mutex::new(VecDeque::<String>::new()));
+        // A socket is in a folder of ours, so whatever answers it is `ssh`. A port is not
+        // `ssh`'s until it has bound it, which this line comes after.
+        let ready = Arc::new(AtomicBool::new(!port));
         if let Some(err) = child.stderr.take() {
-            let lines = lines.clone();
+            let (lines, ready) = (lines.clone(), ready.clone());
             tokio::spawn(async move {
                 let mut r = BufReader::new(err).lines();
                 while let Ok(Some(l)) = r.next_line().await {
+                    if l.contains("Entering interactive session") {
+                        ready.store(true, Ordering::SeqCst);
+                    }
+                    if port && chatter(&l) {
+                        continue;
+                    }
                     let mut v = lines.lock().unwrap();
                     v.push_back(l);
                     if v.len() > 20 {
@@ -268,43 +423,64 @@ impl Job {
             lines.lock().unwrap().iter().cloned().collect()
         };
 
-        // Wait for the local socket to take connections, or for ssh to end.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
-        let probe = loop {
-            if let Ok(Some(_)) = child.try_wait() {
-                tree.disarm();
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                return Ended::Before(self.reason(&seen(&lines)));
-            }
-            if self.local.exists() {
-                if let Some(s) = probe(&self.local).await {
-                    break s;
+        // Wait for `ssh`'s end to take connections, or for `ssh` to end.
+        let start = async {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
+            loop {
+                if let Ok(Some(_)) = child.try_wait() {
+                    tree.disarm();
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    return Err(self.reason(&seen(&lines)));
                 }
+                if ready.load(Ordering::SeqCst) {
+                    if let Some(s) = probe(&at).await {
+                        break Ok(s);
+                    }
+                }
+                if tokio::time::Instant::now() > deadline {
+                    return Err(format!("{} did not answer", self.name()));
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            if tokio::time::Instant::now() > deadline {
-                return Ended::Before(format!("{} did not answer", self.name()));
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        let first = match refusing(&self.near, start).await {
+            Ok(s) => s,
+            Err(why) => return Ended::Before(why),
         };
 
         // ssh closes the connection at once when the far end refuses it. A server that
         // took it waits for a request instead.
-        if refused(probe).await {
+        if refusing(&self.near, refused(first)).await {
             tokio::time::sleep(Duration::from_millis(100)).await;
             drop(child);
             let mut why = self.reason(&seen(&lines));
-            if !why.contains("forwarding") && self.answers_there().await {
+            if !why.contains("forwarding") && refusing(&self.near, self.answers_there()).await {
                 why = self.refused_words();
             }
             return Ended::Before(why);
         }
         tx.send_replace(TunnelState::Up);
+        // Connections relayed from the port; they end with this `ssh`.
+        let mut relayed = JoinSet::new();
         loop {
             tokio::select! {
                 _ = child.wait() => break,
+                mut here = accept(&self.near) => {
+                    let At::Port(to) = at else { continue };
+                    let to = SocketAddr::from((Ipv4Addr::LOCALHOST, to));
+                    let Ok(mut there) = TcpStream::connect(to).await else { continue };
+                    // Still running after the connect: the port was `ssh`'s when it was taken.
+                    if !matches!(child.try_wait(), Ok(None)) {
+                        continue;
+                    }
+                    relayed.spawn(async move {
+                        let _ = tokio::io::copy_bidirectional(&mut here, &mut there).await;
+                    });
+                }
+                Some(_) = relayed.join_next() => {}
                 _ = self.wake.notified() => {
                     // Dropping the tree ends this `ssh`.
-                    if !answers(&self.local).await {
+                    if !answers(&at).await {
                         return Ended::AfterUp(format!("{} did not answer", self.name()));
                     }
                 }
@@ -316,23 +492,43 @@ impl Job {
     }
 }
 
-/// One connection to the local end of the tunnel.
-#[cfg(unix)]
-async fn probe(local: &Path) -> Option<tokio::net::UnixStream> {
-    tokio::net::UnixStream::connect(local).await.ok()
+/// What `ssh -v` says that is not about why it failed.
+fn chatter(line: &str) -> bool {
+    [
+        "debug",
+        "OpenSSH_",
+        "Authenticated to ",
+        "Transferred: ",
+        "Bytes per second",
+    ]
+    .iter()
+    .any(|p| line.starts_with(p))
 }
 
-/// Tokio has no Unix sockets off Unix, and [`Tunnel::open`] refuses there before a job starts.
-#[cfg(not(unix))]
-async fn probe(_local: &Path) -> Option<tokio::io::Empty> {
-    None
+/// One connection to `ssh`'s end of the tunnel.
+async fn probe(at: &At) -> Option<Box<dyn Conn>> {
+    match at {
+        #[cfg(unix)]
+        At::Socket(path) => {
+            let s = tokio::net::UnixStream::connect(path).await.ok()?;
+            Some(Box::new(s))
+        }
+        #[cfg(not(unix))]
+        At::Socket(_) => None,
+        At::Port(port) => {
+            let s = TcpStream::connect((Ipv4Addr::LOCALHOST, *port))
+                .await
+                .ok()?;
+            Some(Box::new(s))
+        }
+    }
 }
 
 /// Whether something answers a request through the tunnel soon.
-async fn answers(local: &Path) -> bool {
+async fn answers(at: &At) -> bool {
     use tokio::io::AsyncWriteExt;
     let asked = async {
-        let mut s = probe(local).await?;
+        let mut s = probe(at).await?;
         s.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
             .await
             .ok()?;
@@ -413,7 +609,7 @@ mod tests {
         let job = Job {
             ssh: Ssh::new("ssh".into(), None),
             target: Target::parse("vps").unwrap(),
-            local: "/x".into(),
+            near: Near::Socket("/x".into()),
             remote: "/y".into(),
             wake: Default::default(),
         };

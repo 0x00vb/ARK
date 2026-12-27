@@ -6,7 +6,7 @@
 //! |---|---|
 //! | a record per computer: name, `user@host`, its socket there | the store (`computer`) |
 //! | its token | the app's [`Secrets`] (the keychain on a Mac), never on screen |
-//! | the tunnel's sockets and `ssh`'s control sockets | a short 0700 folder of this user's |
+//! | the tunnel's sockets and `ssh`'s control sockets (Unix) | a short 0700 folder of this user's |
 //!
 //! The app supplies what to install: a [`ServeContract`] and the build for a computer's
 //! system ([`ComputerSetup`]). ARK never names the program.
@@ -484,11 +484,8 @@ impl Computers {
             .secrets
             .get(&secret_name(&r.name))?
             .ok_or_else(|| anyhow::anyhow!("no token kept for {}", r.name))?;
-        self.links.add(Link::new(
-            r.name.clone(),
-            format!("unix:{}", tunnel.socket().display()),
-            token,
-        ));
+        self.links
+            .add(Link::new(r.name.clone(), tunnel.local().address(), token));
         self.tunnels.lock().unwrap().insert(r.name.clone(), tunnel);
         Ok(())
     }

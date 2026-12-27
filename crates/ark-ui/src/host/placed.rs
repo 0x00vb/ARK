@@ -1304,6 +1304,18 @@ mod tests {
     }
 
     #[test]
+    fn a_worker_is_offered_only_when_its_state_is_ready() {
+        let offers = json!([
+            {"spec":"agent:codex","state":"ready","models":[]},
+            {"spec":"agent:claude","state":"signed_out","models":[]},
+            {"spec":"agent:gemini","state":"ready","models":[{"spec":"agent:gemini:pro"}]},
+        ]);
+        assert!(spec_offered("agent:codex", &offers));
+        assert!(!spec_offered("agent:claude", &offers));
+        assert!(spec_offered("agent:gemini:pro", &offers));
+    }
+
+    #[test]
     fn a_model_is_offered_only_when_its_backend_is_ready_and_lists_it() {
         let models = json!([
             {"provider":"codex","ready":true,"models":["gpt-6-luna"]},

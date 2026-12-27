@@ -162,6 +162,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn as_str_matches_the_serialized_name() {
+        for state in [ReportState::Pending, ReportState::Delivered] {
+            assert_eq!(serde_json::json!(state), state.as_str());
+        }
+    }
+
+    #[test]
     fn a_saved_delivery_loads_and_saves_the_same_json() {
         for state in ["pending", "delivered"] {
             let saved = serde_json::json!({

@@ -2025,6 +2025,68 @@ async fn cancelled_general_receipt_survives_reopen_and_cannot_claim_a_later_turn
     );
 }
 
+#[tokio::test]
+async fn a_cancelled_general_item_goes_back_to_todo_without_a_done_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let provider = Arc::new(ark_model::MockProvider::new(
+        "test",
+        vec![ark_model::Completion {
+            content: "never read".into(),
+            tool_calls: vec![],
+            usage: Default::default(),
+        }],
+    ));
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .provider(provider.clone())
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let project = ark.create_project("project", "test").unwrap();
+    let models = Arc::new(
+        crate::Models::builder()
+            .default_model("test")
+            .provider("test", provider.clone())
+            .build(),
+    );
+    let o = Orchestrator::builder(&ark, &project)
+        .models(models)
+        .build()
+        .unwrap();
+    let receipt = o
+        .admit_work(
+            crate::WorkTarget::General { model: None },
+            TaskSpec::new("cancel me"),
+            "desktop",
+            "cancel",
+        )
+        .await
+        .unwrap();
+    let crate::GeneralWorkStart::Ready { input, .. } = o.begin_general_work(&receipt.id).unwrap()
+    else {
+        panic!("expected one initial turn");
+    };
+    let cancel = ark_runtime::CancelToken::new();
+    cancel.cancel();
+    let mut session = ark.open_session(&receipt.conversation).unwrap().unwrap();
+    ark.ask_session(
+        &mut session,
+        &input,
+        ark_sdk::TurnOptions {
+            cancel: Some(cancel),
+            ..Default::default()
+        },
+        |_| {},
+    )
+    .await
+    .unwrap();
+    let result = o.settle_general_work(&receipt.id).unwrap().unwrap();
+    assert_eq!(result.state, crate::GeneralWorkState::Cancelled);
+    let item = o.work_item(&receipt.work).unwrap();
+    assert_eq!((item.state(), item.done_ms()), (WorkState::Todo, None));
+}
+
 fn sequence_draft() -> crate::automation::Draft {
     use crate::automation::*;
     Draft {

@@ -12,8 +12,8 @@
   `Orchestrator::webhook_connection_id`, `Recorder::cache_writes`,
   `ark_account::pairing::SharedRuntimePairingVerifier`.
 - `ark_files::snapshot::Progress::phase` is a `Phase` enum, not a `&'static str`.
-- `ark_orchestrate::WorkItem::state` is private: read it with `state()`. Columns change only
-  through the crate's `move_to` and `set_state`.
+- `ark_orchestrate::WorkItem::state` and `done_ms` are private: read them with `state()` and
+  `done_ms()`. Columns change only through the crate's `move_to` and `set_state`.
 - Removed `ark_interact::orchestration::task_tone`; use `ark_interact::state_view::task(state).tone`.
 
 ### Changed

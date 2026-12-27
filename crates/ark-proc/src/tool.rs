@@ -306,3 +306,43 @@ mod guard_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod distill_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn distilled(action: &str, out: Json) -> String {
+        distill()(action, &out).unwrap().0
+    }
+
+    #[test]
+    fn the_agent_reads_each_state_in_words() {
+        let p = |state: &str| json!({"id": "p1", "command": "npm run dev", "folder": "web", "state": state, "url": "http://localhost:3000/", "code": 2});
+        assert_eq!(
+            distilled(LIST, p("ready")),
+            "p1 npm run dev (in web): ready at http://localhost:3000/"
+        );
+        assert_eq!(
+            distilled(LIST, p("exited")),
+            "p1 npm run dev (in web): ended, exit 2"
+        );
+        assert_eq!(
+            distilled(LIST, p("stopped")),
+            "p1 npm run dev (in web): stopped"
+        );
+        assert_eq!(
+            distilled(LIST, p("running")),
+            "p1 npm run dev (in web): running, address http://localhost:3000/"
+        );
+    }
+
+    #[test]
+    fn a_start_still_running_says_no_address_answers() {
+        let out = json!({"id": "p1", "command": "npm run dev", "folder": "", "state": "running"});
+        assert_eq!(
+            distilled(START, out),
+            "p1 npm run dev: running; no address answers yet (process.list with its id shows its output later)"
+        );
+    }
+}

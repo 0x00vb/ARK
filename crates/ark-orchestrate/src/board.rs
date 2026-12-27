@@ -250,7 +250,7 @@ pub struct WorkItem {
     #[serde(default)]
     pub updated_ms: u64,
     #[serde(default)]
-    pub done_ms: Option<u64>,
+    done_ms: Option<u64>,
     /// Made from a hand-off's brief alone (ADR 0134), not by the person or a planner.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub handed: bool,
@@ -307,6 +307,10 @@ impl WorkItem {
 
     pub fn state(&self) -> WorkState {
         self.state
+    }
+
+    pub fn done_ms(&self) -> Option<u64> {
+        self.done_ms
     }
 
     /// The one place an item changes column: `done_ms` is when it finished, kept only in Done.
@@ -525,7 +529,7 @@ mod tests {
     fn item(id: &str, state: WorkState, rank: f64) -> WorkItem {
         let mut w = WorkItem::new("p", "b", PERSON, id);
         w.id = id.into();
-        w.state = state;
+        w.move_to(state, None);
         w.rank = rank;
         w
     }
@@ -543,10 +547,10 @@ mod tests {
 
     #[test]
     fn the_board_is_ordered_by_column_then_place_and_done_latest_first() {
-        let mut d1 = item("d1", WorkState::Done, 0.0);
-        d1.done_ms = Some(1);
-        let mut d2 = item("d2", WorkState::Done, 0.0);
-        d2.done_ms = Some(2);
+        let mut d1 = item("d1", WorkState::Todo, 0.0);
+        d1.move_to(WorkState::Done, Some(1));
+        let mut d2 = item("d2", WorkState::Todo, 0.0);
+        d2.move_to(WorkState::Done, Some(2));
         let v = ordered(vec![
             d1,
             item("t2", WorkState::Todo, 2.0),
@@ -568,7 +572,7 @@ mod tests {
         w.set_owner("writer", Some(PERSON.into()));
         assert!(w.needs_person());
         w.set_state(PERSON, WorkState::Done);
-        assert!(w.blocked.is_none() && w.done_ms.is_some() && !w.needs_person());
+        assert!(w.blocked.is_none() && w.done_ms().is_some() && !w.needs_person());
         let steps: Vec<&str> = w.log.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(
             steps,
@@ -596,7 +600,7 @@ mod tests {
         let mut a = WorkItem::new("p", &site.id, "chat", "Write the copy");
         a.blocked = Some("needs the logo".into());
         let mut b = WorkItem::new("p", &book.id, "chat", "Draft it");
-        b.state = WorkState::Done;
+        b.move_to(WorkState::Done, None);
         assert_eq!(
             summary(&[site.clone(), book], &[a, b]),
             "Boards: \"Launch the site\" (1 to do, 0 in progress, 0 done, 1 blocked); \"Chapter 3\" (0 to do, 0 in progress, 1 done)."
@@ -610,8 +614,20 @@ mod tests {
     fn done_ms_is_kept_only_while_an_item_is_done() {
         let mut w = item("a", WorkState::Todo, 0.0);
         w.move_to(WorkState::Done, Some(7));
-        assert_eq!((w.state(), w.done_ms), (WorkState::Done, Some(7)));
+        assert_eq!((w.state(), w.done_ms()), (WorkState::Done, Some(7)));
         w.move_to(WorkState::Doing, Some(9));
-        assert_eq!((w.state(), w.done_ms), (WorkState::Doing, None));
+        assert_eq!((w.state(), w.done_ms()), (WorkState::Doing, None));
+    }
+
+    #[test]
+    fn an_item_saved_before_private_columns_loads_and_saves_the_same_json() {
+        for (state, done) in [("todo", None), ("doing", None), ("done", Some(7u64))] {
+            let mut saved = serde_json::to_value(item("a", WorkState::Todo, 2.0)).unwrap();
+            saved["state"] = serde_json::json!(state);
+            saved["done_ms"] = serde_json::json!(done);
+            let loaded: WorkItem = serde_json::from_value(saved.clone()).unwrap();
+            assert_eq!(loaded.done_ms(), done);
+            assert_eq!(serde_json::to_value(loaded).unwrap(), saved);
+        }
     }
 }

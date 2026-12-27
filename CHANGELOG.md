@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Window: views and the side pane are laid out by their own width (container queries), so a narrow
+  pane or column in a wide window folds as a narrow window does. A table in a chat or a file scrolls
+  in its box instead of breaking words into letters. A code block's language no longer sits on its
+  first line. Touch rows are at least 40 px. Buttons and switches are capsules (BRAND.md section 13).
+
 ### Added
 
 - Client protocol 1.12: a paired phone can rename a chat or an agent, stop a running reply, delete

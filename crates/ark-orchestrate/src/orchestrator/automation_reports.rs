@@ -3,6 +3,22 @@ use crate::automation::{Run, RunPhase};
 use serde::{Deserialize, Serialize};
 
 pub(super) const REPORT: &str = "automation_result_post";
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ReportState {
+    Pending,
+    Delivered,
+}
+
+impl ReportState {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Delivered => "delivered",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub(super) struct ReportDelivery {
     pub run: String,
@@ -11,7 +27,7 @@ pub(super) struct ReportDelivery {
     pub title: String,
     pub text: String,
     pub ok: bool,
-    pub state: String,
+    pub state: ReportState,
     pub attempts: u32,
     pub retry_ms: u64,
     pub error: Option<String>,
@@ -67,7 +83,7 @@ pub(super) fn prepare(tx: &ark_store::RecordTransaction<'_>, run: &Run) -> Resul
             title: clip(&run.revision.draft.name, 80),
             text,
             ok: run.phase == RunPhase::Completed,
-            state: "pending".into(),
+            state: ReportState::Pending,
             attempts: 0,
             retry_ms: 0,
             error: None,
@@ -82,11 +98,18 @@ impl Inner {
             self.engine
                 .store
                 .transact_records::<_, OrchError>(self.project.id.as_str(), |tx| {
-                    tx.records_matching_due(REPORT, "state", "pending", "retry_ms", now_ms(), 100)?
-                        .into_iter()
-                        .map(serde_json::from_value::<ReportDelivery>)
-                        .collect::<Result<Vec<_>, _>>()
-                        .map_err(Into::into)
+                    tx.records_matching_due(
+                        REPORT,
+                        "state",
+                        ReportState::Pending.as_str(),
+                        "retry_ms",
+                        now_ms(),
+                        100,
+                    )?
+                    .into_iter()
+                    .map(serde_json::from_value::<ReportDelivery>)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(Into::into)
                 })?;
         for report in reports
             .into_iter()
@@ -104,12 +127,12 @@ impl Inner {
                         serde_json::from_value(tx.get_record(REPORT, &report.run)?.ok_or_else(
                             || OrchError::NotAllowed("the result delivery is unavailable".into()),
                         )?)?;
-                    if current.state != "pending" {
+                    if current.state != ReportState::Pending {
                         return Ok(());
                     }
                     match &sent {
                         Ok(_) => {
-                            current.state = "delivered".into();
+                            current.state = ReportState::Delivered;
                             current.error = None;
                         }
                         Err(error) => {
@@ -131,5 +154,22 @@ impl Inner {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_delivery_loads_and_saves_the_same_json() {
+        for state in ["pending", "delivered"] {
+            let saved = serde_json::json!({
+                "run": "r1", "session": "s1", "from": "a", "title": "t", "text": "x",
+                "ok": true, "state": state, "attempts": 2, "retry_ms": 9, "error": "late",
+            });
+            let loaded: ReportDelivery = serde_json::from_value(saved.clone()).unwrap();
+            assert_eq!(serde_json::to_value(loaded).unwrap(), saved);
+        }
     }
 }

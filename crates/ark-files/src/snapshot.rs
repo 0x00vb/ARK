@@ -18,9 +18,18 @@ pub struct Snapshot {
     pub size: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Opening,
+    Retrying,
+    Copying,
+    Verifying,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Progress {
-    pub phase: &'static str,
+    pub phase: Phase,
     pub bytes: u64,
     pub size: u64,
 }
@@ -78,7 +87,7 @@ impl Snapshot {
         for attempt in 0..3 {
             if attempt > 0 {
                 progress(Progress {
-                    phase: "retrying",
+                    phase: Phase::Retrying,
                     bytes: 0,
                     size: 0,
                 });
@@ -100,7 +109,7 @@ impl Snapshot {
                 cancel,
                 &mut |bytes| {
                     progress(Progress {
-                        phase: "copying",
+                        phase: Phase::Copying,
                         bytes,
                         size: before.size,
                     })
@@ -116,7 +125,7 @@ impl Snapshot {
                 cancel,
                 &mut |bytes| {
                     progress(Progress {
-                        phase: "verifying",
+                        phase: Phase::Verifying,
                         bytes,
                         size: before.size,
                     })
@@ -201,7 +210,7 @@ mod tests {
             .unwrap()
             .set_len(CHUNK_BYTES as u64)
             .unwrap();
-        for phase in ["copying", "verifying"] {
+        for phase in [Phase::Copying, Phase::Verifying] {
             let cancel = AtomicBool::new(false);
             let result =
                 Snapshot::open_progress(root.path(), "model", MAX_BYTES, &cancel, |progress| {

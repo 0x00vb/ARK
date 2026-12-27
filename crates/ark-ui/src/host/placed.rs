@@ -13,6 +13,7 @@ use crate::resource::{
 use ark_interact::ark_orchestrate::{AgentRecord, AgentState};
 use ark_interact::held::HeldChat;
 use ark_interact::links::State;
+use ark_sdk::prelude::ark_runtime::worker::WorkerState;
 
 const PLACED: &str = "placed_agent";
 
@@ -1198,7 +1199,8 @@ fn spec_offered(spec: &str, list: &Value) -> bool {
     };
     if spec.starts_with("agent:") {
         return rows.iter().any(|offer| {
-            offer["state"] == "ready"
+            serde_json::from_value::<WorkerState>(offer["state"].clone())
+                .is_ok_and(|state| state == WorkerState::Ready)
                 && (offer["spec"] == spec
                     || offer["models"]
                         .as_array()

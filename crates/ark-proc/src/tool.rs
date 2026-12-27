@@ -8,7 +8,7 @@ use ark_tools::{ActionOutput, Adapter, AdapterError, RunCtx};
 use async_trait::async_trait;
 use serde_json::{json, Value as Json};
 
-use crate::{Info, Processes, Start};
+use crate::{Info, Processes, Start, State};
 
 pub const START: &str = "process.start";
 pub const LIST: &str = "process.list";
@@ -243,7 +243,7 @@ pub fn distill() -> ark_runtime::distill::Distiller {
         if out["already_running"] == true {
             t.push_str(" (it was already running)");
         }
-        if out["state"] == "running" && action == START {
+        if state_of(out) == Some(State::Running) && action == START {
             t.push_str(
                 "; no address answers yet (process.list with its id shows its output later)",
             );
@@ -257,6 +257,10 @@ pub fn distill() -> ark_runtime::distill::Distiller {
     })
 }
 
+fn state_of(p: &Json) -> Option<State> {
+    serde_json::from_value(p.get("state")?.clone()).ok()
+}
+
 /// `p1 npm run dev (in web): ready at http://localhost:3000/`
 fn line(p: &Json) -> String {
     let s = |k: &str| p.get(k).and_then(Json::as_str).unwrap_or("");
@@ -265,10 +269,10 @@ fn line(p: &Json) -> String {
         t.push_str(&format!(" (in {})", s("folder")));
     }
     t.push_str(": ");
-    t.push_str(&match s("state") {
-        "ready" => format!("ready at {}", s("url")),
-        "exited" => format!("ended, exit {}", p["code"].as_i64().unwrap_or(-1)),
-        "stopped" => "stopped".into(),
+    t.push_str(&match state_of(p) {
+        Some(State::Ready) => format!("ready at {}", s("url")),
+        Some(State::Exited) => format!("ended, exit {}", p["code"].as_i64().unwrap_or(-1)),
+        Some(State::Stopped) => "stopped".into(),
         _ if !s("url").is_empty() => format!("running, address {}", s("url")),
         _ => "running".into(),
     });

@@ -73,6 +73,24 @@ struct DeliveryBody {
     kind: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DeliveryState {
+    Retry,
+    Unknown,
+    Sending,
+    Refused,
+    Accepted,
+}
+
+/// A state the relay named, or a word this version does not know (ignored).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+enum ReceiptState {
+    Known(DeliveryState),
+    Other(String),
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct Delivery {
     registration: String,
@@ -80,7 +98,7 @@ struct Delivery {
     notice_id: String,
     chat_id: Option<String>,
     body: DeliveryBody,
-    state: String,
+    state: DeliveryState,
     attempts: u8,
     next_attempt: u64,
 }
@@ -89,7 +107,7 @@ struct Delivery {
 #[serde(rename_all = "camelCase")]
 struct Receipt {
     receipt_id: String,
-    state: String,
+    state: ReceiptState,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -421,12 +439,12 @@ impl NativePush {
                             expiry: r.expires.min(now_seconds() + 3600),
                             kind: kind.clone(),
                         },
-                        state: "retry".into(),
+                        state: DeliveryState::Retry,
                         attempts: 0,
                         next_attempt: 0,
                     },
                 };
-                if delivery.state != "retry"
+                if delivery.state != DeliveryState::Retry
                     || delivery.attempts >= 3
                     || delivery.body.expiry <= now_seconds()
                 {
@@ -444,7 +462,7 @@ impl NativePush {
                     return Ok(false);
                 }
                 // A crash or ambiguous transport result cannot prove the relay did not accept it.
-                delivery.state = "unknown".into();
+                delivery.state = DeliveryState::Unknown;
                 delivery.attempts += 1;
                 self.save(&key, &delivery)?;
                 if !tokens.external_client_hash_live(&r.owner)
@@ -462,12 +480,15 @@ impl NativePush {
                 let url = format!("{}/v1/self-hosted-push/deliveries/{}", c.origin, r.id);
                 if let Some(receipt) = self.send(&url, &capability, &delivery.body).await {
                     if uuid::Uuid::parse_str(&receipt.receipt_id).is_ok() {
-                        match receipt.state.as_str() {
-                            "accepted" | "unknown" | "refused" | "sending" => {
-                                delivery.state = receipt.state
-                            }
-                            "retry" if delivery.attempts < 3 => {
-                                delivery.state = "retry".into();
+                        match receipt.state {
+                            ReceiptState::Known(
+                                state @ (DeliveryState::Accepted
+                                | DeliveryState::Unknown
+                                | DeliveryState::Refused
+                                | DeliveryState::Sending),
+                            ) => delivery.state = state,
+                            ReceiptState::Known(DeliveryState::Retry) if delivery.attempts < 3 => {
+                                delivery.state = DeliveryState::Retry;
                                 delivery.next_attempt = now_seconds() + 60;
                                 pending = true;
                             }
@@ -594,7 +615,7 @@ mod tests {
         }
     }
 
-    fn record_sends(push: &NativePush, state: &'static str) -> Arc<Mutex<Vec<DeliveryBody>>> {
+    fn record_sends(push: &NativePush, state: DeliveryState) -> Arc<Mutex<Vec<DeliveryBody>>> {
         let sent = Arc::new(Mutex::new(Vec::new()));
         let saved = sent.clone();
         assert!(push
@@ -603,7 +624,7 @@ mod tests {
                 saved.lock().unwrap().push(body.clone());
                 Receipt {
                     receipt_id: uuid::Uuid::new_v4().to_string(),
-                    state: state.into(),
+                    state: ReceiptState::Known(state),
                 }
             }))
             .is_ok());
@@ -727,7 +748,7 @@ mod tests {
         let (_dir, push, tokens, owner) = setup();
         let input = request();
         push.register(&owner, "route-a", input).unwrap();
-        let sent = record_sends(&push, "accepted");
+        let sent = record_sends(&push, DeliveryState::Accepted);
         let notices = [notice(crate::notify::now_ms())];
         push.look(&notices, Some(&tokens), 0).await.unwrap();
         push.look(&notices, Some(&tokens), 0).await.unwrap();
@@ -755,7 +776,7 @@ mod tests {
         let input = request();
         let id = input.registration_id.clone();
         push.register(&owner, "route-a", input).unwrap();
-        let sent = record_sends(&push, "accepted");
+        let sent = record_sends(&push, DeliveryState::Accepted);
         push.look(&[notice(1)], Some(&tokens), 0).await.unwrap();
         assert!(sent.lock().unwrap().is_empty());
         push.present(
@@ -783,14 +804,18 @@ mod tests {
 
     #[tokio::test]
     async fn uncertain_and_sending_receipts_are_not_retried() {
-        for state in ["unknown", "sending", "refused"] {
+        for state in [
+            DeliveryState::Unknown,
+            DeliveryState::Sending,
+            DeliveryState::Refused,
+        ] {
             let (_dir, push, tokens, owner) = setup();
             push.register(&owner, "route-a", request()).unwrap();
             let sent = record_sends(&push, state);
             let notices = [notice(crate::notify::now_ms())];
             push.look(&notices, Some(&tokens), 0).await.unwrap();
             push.look(&notices, Some(&tokens), 0).await.unwrap();
-            assert_eq!(sent.lock().unwrap().len(), 1, "{state}");
+            assert_eq!(sent.lock().unwrap().len(), 1, "{state:?}");
         }
     }
 
@@ -808,7 +833,7 @@ mod tests {
                 saved.lock().unwrap().push(url.to_string());
                 Receipt {
                     receipt_id: uuid::Uuid::new_v4().to_string(),
-                    state: "accepted".into(),
+                    state: ReceiptState::Known(DeliveryState::Accepted),
                 }
             }))
             .is_ok());
@@ -856,7 +881,7 @@ mod tests {
                 .format(&Rfc3339)
                 .unwrap();
         push.register(&owner, "route-a", input).unwrap();
-        let sent = record_sends(&push, "accepted");
+        let sent = record_sends(&push, DeliveryState::Accepted);
         push.look(&[notice(crate::notify::now_ms())], Some(&tokens), 0)
             .await
             .unwrap();
@@ -871,7 +896,7 @@ mod tests {
         let input = request();
         let id = input.registration_id.clone();
         push.register(&owner, "route-a", input).unwrap();
-        let sent = record_sends(&push, "accepted");
+        let sent = record_sends(&push, DeliveryState::Accepted);
         push.clear();
         assert!(!push.has_devices());
         push.look(&[notice(crate::notify::now_ms())], Some(&tokens), 0)
@@ -893,7 +918,7 @@ mod tests {
         let input = request();
         let id = input.registration_id.clone();
         push.register(&owner, "route-a", input).unwrap();
-        let sent = record_sends(&push, "accepted");
+        let sent = record_sends(&push, DeliveryState::Accepted);
         push.configure("https://other-relay.example.com", "route-a")
             .unwrap();
         push.look(&[notice(crate::notify::now_ms())], Some(&tokens), 0)
@@ -920,7 +945,7 @@ mod tests {
             .store
             .put_record(REGISTRATIONS, &id, "", &old)
             .unwrap();
-        let sent = record_sends(&push, "accepted");
+        let sent = record_sends(&push, DeliveryState::Accepted);
         push.look(&[notice(crate::notify::now_ms())], Some(&tokens), 0)
             .await
             .unwrap();
@@ -943,7 +968,7 @@ mod tests {
                 *config.write().unwrap() = None;
                 Receipt {
                     receipt_id: uuid::Uuid::new_v4().to_string(),
-                    state: "accepted".into(),
+                    state: ReceiptState::Known(DeliveryState::Accepted),
                 }
             }))
             .is_ok());
@@ -965,7 +990,7 @@ mod tests {
     async fn explicit_retry_reuses_every_field_and_is_bounded() {
         let (_dir, push, tokens, owner) = setup();
         push.register(&owner, "route-a", request()).unwrap();
-        let sent = record_sends(&push, "retry");
+        let sent = record_sends(&push, DeliveryState::Retry);
         let notices = [notice(crate::notify::now_ms())];
         for _ in 0..5 {
             push.look(&notices, Some(&tokens), 0).await.unwrap();
@@ -992,7 +1017,7 @@ mod tests {
         restarted
             .configure("https://relay.example.com", "route-a")
             .unwrap();
-        let sent = record_sends(&restarted, "accepted");
+        let sent = record_sends(&restarted, DeliveryState::Accepted);
         restarted.look(&[], Some(&tokens), 0).await.unwrap();
         restarted.look(&[], Some(&tokens), 0).await.unwrap();
         assert_eq!(sent.lock().unwrap().len(), 1);
@@ -1319,5 +1344,28 @@ mod tests {
                 .status(),
             401
         );
+    }
+
+    #[test]
+    fn a_saved_delivery_loads_and_saves_the_same_json() {
+        for state in ["retry", "unknown", "sending", "refused", "accepted"] {
+            let saved = serde_json::json!({
+                "registration": "r", "owner": "o", "notice_id": "n", "chat_id": "c",
+                "body": {
+                    "requestId": "q", "attentionId": "a", "collapseId": "k",
+                    "expiry": 5, "kind": "completed",
+                },
+                "state": state, "attempts": 1, "next_attempt": 7,
+            });
+            let loaded: Delivery = serde_json::from_value(saved.clone()).unwrap();
+            assert_eq!(serde_json::to_value(loaded).unwrap(), saved);
+        }
+    }
+
+    #[test]
+    fn a_receipt_state_this_version_does_not_know_still_reads() {
+        let receipt: Receipt =
+            serde_json::from_str(r#"{"receiptId":"x","state":"deferred"}"#).unwrap();
+        assert_eq!(receipt.state, ReceiptState::Other("deferred".into()));
     }
 }

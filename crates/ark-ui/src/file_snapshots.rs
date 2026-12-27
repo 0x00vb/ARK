@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use ark_sdk::prelude::ark_files::{
     self,
-    snapshot::{Progress, Snapshot, CHUNK_BYTES},
+    snapshot::{Phase, Progress, Snapshot, CHUNK_BYTES},
 };
 use base64::Engine as _;
 use serde_json::{json, Value};
@@ -130,7 +130,7 @@ impl Snapshots {
             cancel: AtomicBool::new(false),
             reads: tokio::sync::Semaphore::new(2),
             state: Mutex::new(State::Opening(Progress {
-                phase: "opening",
+                phase: Phase::Opening,
                 bytes: 0,
                 size: 0,
             })),
@@ -176,7 +176,7 @@ impl Snapshots {
                     Snapshot::open_progress(&root, path, size, &entry.cancel, |progress| {
                         *entry.state.lock().unwrap() = State::Opening(progress);
                         #[cfg(test)]
-                        if progress.phase == "copying" {
+                        if progress.phase == Phase::Copying {
                             if let Some((gate, arrived)) = pause.take() {
                                 arrived.fetch_add(1, Ordering::SeqCst);
                                 gate.wait();

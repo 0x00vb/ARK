@@ -11,6 +11,7 @@
   `ark_runtime::notebook::write_session_log`, `ark_interact::orchestration::task_report`,
   `Orchestrator::webhook_connection_id`, `Recorder::cache_writes`,
   `ark_account::pairing::SharedRuntimePairingVerifier`.
+- `ark_files::snapshot::Progress::phase` is a `Phase` enum, not a `&'static str`.
 - Removed `ark_interact::orchestration::task_tone`; use `ark_interact::state_view::task(state).tone`.
 
 ### Changed

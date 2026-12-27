@@ -118,6 +118,9 @@ function stateLine(entry, mark) {
   return n > 1 ? `${n} working` : n === 1 ? "Working" : null;
 }
 
+/// The person's own views, as rows over the agents; an app's views sit in the foot.
+const MAIN = ["now", "plan", "notes"];
+
 export class Sidebar {
   /// `nav` is the window's side of it: `runtime()`, `hasAgents()`, `loadAgents()`, `arkName()`,
   /// `arkFace(size)`, `open(entry)` (false when it could not), `newChat()`,
@@ -131,6 +134,7 @@ export class Sidebar {
     this.top = $("#sidebar-ext");
     this.settings = $("#open-settings");
     this.views = $("#sidebar-views");
+    this.rows = $("#sidebar-rows");
     this.newButton = $("#new-agent");
     this.scopeButton = $("#agents-scope");
     this.agents = null;
@@ -196,22 +200,42 @@ export class Sidebar {
   markView(id) {
     this.view = id;
     this.settings.setAttribute("aria-current", String(id === SETTINGS));
-    for (const button of this.views.children) {
+    for (const button of [...this.views.children, ...this.rows.children]) {
       if (button.dataset.view === id) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     }
+    this.paintCurrent();
+  }
+
+  /// How many wait behind a row; `hot` when one needs the person.
+  countRow(id, count, hot) {
+    this.counts = { ...this.counts, [id]: [count, hot] };
+    const mark = this.rows.querySelector(`[data-view="${id}"] .side-row-count`);
+    if (!mark) return;
+    mark.hidden = !count;
+    mark.textContent = count > 99 ? "99+" : String(count);
+    mark.toggleAttribute("data-hot", !!hot);
+    mark.parentElement.setAttribute("aria-label", `${mark.previousElementSibling.textContent}${count ? `, ${count} ${hot ? "waiting for you" : "new"}` : ""}`);
   }
 
   /// The app's views (`nav` views of the shown folder), as buttons beside the profile.
   setViews(views) {
     clear(this.views);
+    clear(this.rows);
     for (const view of views) {
       const label = view.nav === true ? view.title : view.nav;
+      if (MAIN.includes(view.id)) {
+        this.rows.append(h("button.side-row", {
+          type: "button", "data-view": view.id, onclick: () => this.nav.openView(view.id),
+        }, icon(view.icon), h("span.side-row-name", label), h("span.side-row-count", { hidden: true })));
+        continue;
+      }
       this.views.append(h("button.icon-btn.sidebar-view", {
         type: "button", "data-view": view.id, title: label, "aria-label": label,
         onclick: () => this.nav.openView(view.id),
       }, icon(view.icon || "box")));
     }
+    for (const [id, [count, hot]] of Object.entries(this.counts || {})) this.countRow(id, count, hot);
     this.markView(this.view);
   }
 
@@ -567,6 +591,13 @@ export class Sidebar {
     this.draw();
   }
 
+  /// The agent under a dragged thing: `{ element, agent }`, or null.
+  agentAt(under) {
+    const button = under.closest?.(".sidebar button[data-key]");
+    const entry = button && this.find(button.dataset.key);
+    return entry && !entry.ark && !entry.group && !entry.chat && !entry.program ? { element: button, agent: entry } : null;
+  }
+
   button(key) {
     return this.items.get(key)?.firstElementChild || null;
   }
@@ -576,7 +607,8 @@ export class Sidebar {
   }
 
   paintCurrent() {
-    const current = this.pending || this.current;
+    // One place is current: a view of the person's work, or an agent.
+    const current = this.pending || (MAIN.includes(this.view) ? null : this.current);
     for (const [key, item] of this.items) {
       if (key === current) item.firstElementChild.setAttribute("aria-current", "true");
       else item.firstElementChild.removeAttribute("aria-current");

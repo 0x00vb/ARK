@@ -38,6 +38,8 @@ export class Waiting {
     // Rows opened here that have no chat: their text shows under the row until closed.
     this.open = new Map();
     this.gen = 0;
+    this.loaded = false;
+    this.listeners = new Set();
     this.chat = chat;
     document.addEventListener("visibilitychange", () => {
       const chat = this.chat();
@@ -50,6 +52,12 @@ export class Waiting {
   seen(chat) {
     if (document.visibilityState !== "visible") return;
     this.transport.call("attention_seen", { session: chat }).catch(() => {});
+  }
+
+  /// `fn()` after each change of what waits. Returns a function that stops it.
+  on(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
   }
 
   async refresh() {
@@ -66,6 +74,7 @@ export class Waiting {
     this.questions = items.filter((i) => i.kind === "question" && i.runtime);
     this.notes = all?.notes || [];
     this.away = new Set(all?.away || []);
+    this.loaded = true;
     this.draw();
   }
 
@@ -86,13 +95,15 @@ export class Waiting {
     this.drawButton(rows.length, this.notes.length);
     this.drawCards(tray);
     if (focused) this.box.querySelector(`.wait-row[data-id="${CSS.escape(focused)}"]`)?.focus();
+    for (const fn of this.listeners) fn();
   }
 
   /// The button says how many wait and opens them; with nothing waiting it goes, and so does
   /// an open list.
   drawButton(rows, notes) {
     const any = rows + notes > 0;
-    this.button.hidden = !any;
+    // An app with agents has Now, which lists the same.
+    this.button.hidden = !any || this.inNow?.();
     this.count.textContent = rows > 99 ? "99+" : rows ? String(rows) : "";
     this.count.hidden = !rows;
     this.button.setAttribute("aria-label", rows ? `Notifications, ${rows}` : "Notifications");

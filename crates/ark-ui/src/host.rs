@@ -6101,6 +6101,10 @@ impl Host {
                         item: text("item"),
                         change: serde_json::from_value(input["change"].clone())?,
                     },
+                    "give" => Control::GiveWork {
+                        item: text("item"),
+                        agent: text("agent"),
+                    },
                     "remove" => Control::RemoveWork { item: text("item") },
                     "board_add" => Control::AddBoard { goal: text("goal") },
                     "board_change" => Control::ChangeBoard {

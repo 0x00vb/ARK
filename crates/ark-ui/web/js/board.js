@@ -18,6 +18,7 @@ import { markdown } from "./md.js";
 import { registry } from "./ext.js";
 import { ticketShell, ticketProperty, ticketMenu } from "./ticket.js";
 import { emptyState } from "./empty.js";
+import { dayFrom, dueWords, isLate, readDue } from "./due.js";
 
 const COLUMNS = [
   { state: "todo", label: "To do" },
@@ -130,24 +131,11 @@ function upsertBoard(b) {
 const boardOf = (id) => store.boards.find((b) => b.id === id);
 const itemsOn = (id) => store.items.filter((w) => w.board === id);
 
-/// The date `days` from today, `YYYY-MM-DD`, on this computer's clock.
-function dayFrom(days) {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-function dueWords(date, plain = false) {
-  if (!plain && date === dayFrom(0)) return "Today";
-  if (!plain && date === dayFrom(1)) return "Tomorrow";
-  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", ...(date.slice(0, 4) === dayFrom(0).slice(0, 4) ? {} : { year: "numeric" }) }).format(new Date(`${date}T00:00:00`));
-}
-
 export function registerBoard(ark) {
   store.ark = ark;
   ark.on("ark:orch", (m) => {
-    if (m.ref) return;
     const ev = m.event || {};
+    if (m.ref || (ev.project && store.project && ev.project !== store.project)) return;
     if (ev.type === "board") {
       const made = !boardOf(ev.board.id);
       upsertBoard(ev.board);
@@ -369,7 +357,7 @@ export function boardView(el, params, context = null) {
     const tags = [];
     if (needs) tags.push(h("span.bd-tag.you", "Needs you"));
     else if (w.blocked && w.state !== "done") tags.push(h("span.bd-tag.blocked", { title: w.blocked }, "Blocked"));
-    if (w.due && w.state !== "done") tags.push(h("span.bd-tag.due", { "data-late": w.due < dayFrom(0) ? "true" : null }, dueWords(w.due)));
+    if (w.due && w.state !== "done") tags.push(h("span.bd-tag.due", { "data-late": isLate(w.due) ? "true" : null }, dueWords(w.due)));
     const who = avatar(w.owner);
     const node = boardCard({
       tabindex: "0",
@@ -882,10 +870,10 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
       { label: "No due date", current: !w.due, run: () => change(id, { due: "" }) },
       ...[["Today", 0], ["Tomorrow", 1], ["In a week", 7]].map(([label, days]) => ({ label, sub: dueWords(dayFrom(days), true), current: w.due === dayFrom(days), run: () => change(id, { due: dayFrom(days) }) })),
       { label: "Pick a date", run: () => setTimeout(() => {
-        const input = h("input.sched-input", { type: "date", value: w.due || dayFrom(0), "aria-label": "Due date" });
+        const input = h("input.sched-input", { type: "date", value: readDue(w.due)?.day || dayFrom(0), "aria-label": "Due date" });
         const menu = ark.popover(due.firstElementChild, [input], { end: true });
         input.onkeydown = (e) => { if (e.key === "Enter" && input.value) { menu.close(); change(id, { due: input.value }); } };
-        input.onblur = () => { if (input.value && input.value !== (w.due || dayFrom(0))) change(id, { due: input.value }); };
+        input.onblur = () => { if (input.value && input.value !== (readDue(w.due)?.day || dayFrom(0))) change(id, { due: input.value }); };
         input.focus();
       }) },
     ] });

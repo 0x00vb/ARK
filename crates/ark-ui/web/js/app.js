@@ -25,7 +25,12 @@ import { registerMarketplace } from "./marketplace.js";
 import { registerSkills } from "./skills.js";
 import { registerBoard, boardWaiting } from "./board.js";
 import { registerCalendar } from "./calendar.js";
-import { registerSchedules } from "./schedules.js";
+import { registerPlan } from "./plan.js";
+import { registerNotes } from "./notes.js";
+import { registerNow } from "./now.js";
+import { PlanStore, PERSON } from "./plan-store.js";
+import { quickAdd } from "./quick-add.js";
+import { dueWords } from "./due.js";
 import { emptyState, echo } from "./empty.js";
 import { Waiting } from "./waiting.js";
 import { registerDevices, keepInStep, openItems, deviceName } from "./devices.js";
@@ -2049,12 +2054,9 @@ function panelShown(panel, project = api.project()) {
   }
 }
 
-function palette() {
-  const overlay = $("#overlay");
-  if (!overlay.hidden) return closePalette();
-  const input = h("input.palette-input", { placeholder: "Search commands, views and actions", "aria-label": "Search" });
-  const list = h("div.palette-list", { role: "listbox" });
-  const items = [
+/// What the window can do, as rows of the search: `{ label, hint, run }`.
+function commands() {
+  return [
     { label: "New chat", hint: label("⌘N"), run: () => api.newSession() },
     ...((api.canPickFolder || api.isLocal()) ? [{ label: "Open folder…", hint: "folder", run: () => void openFolder() }] : []),
     ...(!api.canPickFolder ? [{ label: "Upload a folder…", hint: "folder", run: () => uploadFolder({
@@ -2074,33 +2076,6 @@ function palette() {
       .filter((c) => composer.commandAvailable(`/${c.name}`))
       .map((c) => ({ label: `/${c.name}${c.usage ? " " + c.usage : ""}`, hint: c.summary, run: () => (c.usage && !c.usage.startsWith("[") ? composer.set(`/${c.name} `) : runCommand(`/${c.name}`)) })),
   ];
-  let sel = 0;
-  const paint = () => {
-    const q = input.value.toLowerCase();
-    const shown = items.filter((i) => !q || i.label.toLowerCase().includes(q) || (i.hint || "").toLowerCase().includes(q));
-    sel = Math.min(sel, Math.max(0, shown.length - 1));
-    clear(list);
-    shown.slice(0, 40).forEach((it, i) => {
-      const row = h("div.palette-item", { role: "option", "aria-selected": String(i === sel) }, h("span", it.label), h("span.palette-hint", it.hint || ""));
-      row.addEventListener("mousedown", (e) => { e.preventDefault(); closePalette(); it.run(); });
-      list.append(row);
-    });
-    return shown;
-  };
-  input.addEventListener("input", () => { sel = 0; paint(); });
-  input.addEventListener("keydown", (e) => {
-    const shown = paint();
-    if (e.key === "ArrowDown") { sel = (sel + 1) % shown.length; paint(); e.preventDefault(); }
-    if (e.key === "ArrowUp") { sel = (sel + shown.length - 1) % shown.length; paint(); e.preventDefault(); }
-    // preventDefault: closing moves focus to the composer, which would get the line break.
-    if (e.key === "Enter" && shown[sel]) { e.preventDefault(); closePalette(); shown[sel].run(); }
-    if (e.key === "Escape") { e.stopPropagation(); closePalette(); }
-  });
-  clear(overlay).append(h("div.palette-box", input, list));
-  overlay.hidden = false;
-  overlay.onmousedown = (e) => e.target === overlay && closePalette();
-  paint();
-  input.focus();
 }
 
 function closePalette() {
@@ -2109,8 +2084,38 @@ function closePalette() {
   composer.focus();
 }
 
+/// The agents, tasks and notes this window shows, as rows of the search.
+function known() {
+  if (!work) return [];
+  const people = (sidebar?.entries() || []).filter((entry) => !entry.ark && !entry.group && !entry.program);
+  return [
+    ...people.map((entry) => ({ title: entry.label, description: entry.place || entry.role || "", face: (size) => sidebar.face(entry, size),
+      open: () => api.openAgentChat(entry.name, { project: entry.project, ...(entry.place ? { session: entry.session } : {}) }) })),
+    ...work.items().filter((w) => w.state !== "done").map((w) => ({ title: w.title, description: dueWords(w.due), icon: "check", kind: "Task", open: () => showView("plan", { task: w.id }) })),
+    ...work.notes().map((n) => ({ title: n.goal, description: work.projectName(n.project), icon: "file", kind: "Note", open: () => showView("notes", { note: n.id }) })),
+  ];
+}
+
+/// The words of the search as a task to add, with the day, time and agent they name; or null.
+function taskOf(words) {
+  if (!work || !hasAgentView()) return null;
+  const people = work.mine(), found = quickAdd(words, people), project = found.agent?.project || work.target();
+  if (!found.title || !project) return null;
+  return {
+    title: found.title, icon: "plus", kind: "Add task",
+    description: [dueWords(found.due), found.agent && (found.agent.title || found.agent.name)].filter(Boolean).join(" · "),
+    open: async () => {
+      const made = await work.add(project, found.title, { owner: found.agent?.name || PERSON, ...(found.due ? { due: found.due } : {}) });
+      if (found.agent && !found.due) await work.give(made, found.agent);
+      toast(found.agent && !found.due ? `${found.agent.title || found.agent.name} has it` : "Task added", { action: { label: "Open", run: () => showView("plan", { task: made.id }) } });
+    },
+  };
+}
+
+/// The chats found last, shown at once the next time.
+let lastFound = null;
 let searchGeneration = 0;
-/// ⇧⌘F: chats and the app's results across folders. With `scope` (an agent, or ARK), only that
+/// ⌘K and ⇧⌘F: one field to find an agent, a chat, a task, a note or an action, or to add a task. With `scope` (an agent, or ARK), only that
 /// agent's chats (`/history`, All chats), filtered by `words`.
 async function searchChats({ scope = null, words = "" } = {}) {
   const overlay = $("#overlay");
@@ -2119,14 +2124,15 @@ async function searchChats({ scope = null, words = "" } = {}) {
   const generation = ++searchGeneration;
   const location = { ...currentLocation() };
   const searchRuntime = state.runtime;
-  const placeholder = scope ? `Search chats with ${scope.label || scope.name}` : "Search chats and agents";
+  const placeholder = scope ? `Search chats with ${scope.label || scope.name}` : hasAgentView() ? "Search or add a task" : "Search chats and agents";
   const input = h("input.palette-input", { placeholder, "aria-label": placeholder, role: "combobox", "aria-autocomplete": "list", "aria-controls": "chat-search-results", "aria-expanded": "true" });
   input.value = words;
   const list = h("div.palette-list", { id: "chat-search-results", role: "listbox", "aria-busy": "true" }, h("div.palette-empty", "Searching…"));
   // One live region for the whole search, changed in place: a fresh node per keystroke is announced again each time.
   const said = h("div.sr-only", { role: "status" });
   const say = (text) => { if (said.textContent !== text) said.textContent = text; };
-  let items = [];
+  const local = scope ? [] : [...known(), ...commands().map((c) => ({ title: c.label, kind: c.hint, open: c.run }))];
+  let items = !scope && lastFound?.runtime === searchRuntime ? lastFound.items : [];
   let failedProjects = 0;
   let loadState = "loading";
   let loadError = "";
@@ -2173,17 +2179,21 @@ async function searchChats({ scope = null, words = "" } = {}) {
   };
   const paint = () => {
     const query = input.value.trim().toLocaleLowerCase();
-    const shown = items.filter((item) => !query || [item.title, item.description, item.project?.name].some(text => text?.toLocaleLowerCase().includes(query))).slice(0, 100);
+    const has = (item) => [item.title, item.description, item.project?.name].some(text => text?.toLocaleLowerCase().includes(query));
+    const starts = (item) => item.title?.toLocaleLowerCase().startsWith(query) ? 0 : 1;
+    const shown = scope ? items.filter((item) => !query || has(item)).slice(0, 100)
+      : !query ? [...items.slice(0, 20), ...local.filter((item) => item.kind && !["Task", "Note"].includes(item.kind))]
+      : [...[...local, ...items].filter(has).sort((a, b) => starts(a) - starts(b)).slice(0, 60), taskOf(input.value)].filter(Boolean);
     selected = Math.min(selected, Math.max(0, shown.length - 1));
     clear(list);
     list.setAttribute("aria-busy", String(loadState === "loading"));
-    if (loadState === "loading") {
+    if (loadState === "loading" && !shown.length) {
       say("");
       list.append(h("div.palette-empty", "Searching…"));
       input.removeAttribute("aria-activedescendant");
       return [];
     }
-    if (loadState === "error") {
+    if (loadState === "error" && !shown.length) {
       say("");
       list.append(h("div.palette-empty", { role: "status" }, loadError || "Search is not available", h("button.dk-btn", { type: "button", onclick: () => void loadResults() }, "Try again")));
       input.removeAttribute("aria-activedescendant");
@@ -2200,13 +2210,13 @@ async function searchChats({ scope = null, words = "" } = {}) {
     }
     say(message);
     shown.forEach((item, index) => {
-      const face = item.face ? item.face(28) : item.source ? item.source.face?.(item.entry, 28) || null : arkFace(28);
+      const face = item.icon ? icon(item.icon) : item.kind ? null : item.face ? item.face(28) : item.source ? item.source.face?.(item.entry, 28) || null : arkFace(28);
       const row = h("div.palette-item", { id: `chat-search-${index}`, role: "option", "aria-selected": String(index === selected) },
         face ? h("span.palette-face", { "aria-hidden": "true" }, face) : null,
         h("span.palette-item-main", h("span", item.title || "Untitled"), h("span.palette-hint", [item.project?.name, item.description].filter(Boolean).join(" · "))),
         item.mark === "asking" ? h("span.palette-hint.palette-mark", "Needs you")
           : item.mark === "working" ? h("span.palette-hint.palette-mark", h("span.working-dot", { "aria-hidden": "true" }), "Working")
-            : h("span.palette-hint", item.source ? (item.source.label || "") : item.updated_at ? ago(item.updated_at) : ""));
+            : h("span.palette-hint", item.kind ? item.kind : item.source ? (item.source.label || "") : item.updated_at ? ago(item.updated_at) : ""));
       row.addEventListener("mousedown", (event) => { event.preventDefault(); void open(item); });
       list.append(row);
     });
@@ -2285,6 +2295,7 @@ async function searchChats({ scope = null, words = "" } = {}) {
       for (let i = 0; i < agents.length; i += 4) groups.push(...await Promise.all(agents.slice(i, i + 4).map(chatsOf)));
       if (generation !== searchGeneration) return;
       items = groups.flat().sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0));
+      lastFound = { runtime: searchRuntime, items };
       loadState = "ready";
       paint();
     } catch (error) {
@@ -2325,7 +2336,7 @@ function appLike() {
 // panel's own view has the keyboard (ADR 0044). When the page had the keyboard it acted on the
 // key already: a menu key right after the page's own press of it, with no key between, is not
 // acted on twice.
-const MENU_KEYS = { k: () => palette(), n: () => api.newSession() };
+const MENU_KEYS = { k: () => void searchChats(), n: () => api.newSession() };
 const pressed = { key: "", at: 0 };
 addEventListener("keydown", (e) => {
   Object.assign(pressed, e.metaKey || e.ctrlKey ? { key: e.key.toLowerCase(), at: performance.now() } : { key: "", at: 0 });
@@ -2510,10 +2521,7 @@ async function bootOnce(again) {
     registerBoard(window.ark);
     boardWaiting((count) => sidebar.setBoardWaiting(count));
     registerCalendar(window.ark);
-    // One list of every schedule, when the app runs agents.
-    registerSchedules(window.ark, { runtime: () => state.runtime, newAgent: (anchor) => void newAgent(anchor), hasAgents: hasAgentView, loadAgents: () => transport.call("agents", { all: true }),
-    openBoard: async (project) => { try { await arriveAt(project); } catch (error) { toast(error.message); return; } api.openPanel("board", {}); },
-    folder: (project, op, input, place) => transport.call("folder_schedule", { project, op, input, ...(place ? { place } : {}) }), scopeFilter: () => sidebar ? sidebar.scopeFilter() : () => true });
+    registerWork();
   }
   if (detachedWindow) {
     secondaryChats.get(detachedSession)?.dispose();
@@ -2549,6 +2557,48 @@ async function bootOnce(again) {
   } else if (!detachedWindow) setRunning(false);
   if (!detachedWindow) for (const a of hello.approvals || []) onEvent({ kind: "approval", ...a });
   waiting.refresh();
+}
+
+/// Every project's agents. `shared` takes the list asked for a moment ago, so that a window that
+/// opens asks its runtime once.
+let listing = null;
+function listAgents(shared = false) {
+  if (!shared || !listing || Date.now() - listing.at > 2000) {
+    const asked = listing = { at: Date.now(), rows: transport.call("agents", { all: true }) };
+    asked.rows.catch(() => { if (listing === asked) listing = null; });
+  }
+  return listing.rows;
+}
+
+/// The person's work across projects, when the app runs agents: Now, Plan and Notes, over one
+/// store. Each is read ahead, so opening one shows it at once.
+let work = null;
+function registerWork() {
+  const loadAgents = () => listAgents(true);
+  const scopeFilter = () => sidebar.scopeFilter();
+  const store = work = new PlanStore({
+    call: (method, params) => transport.call(method, params), runtime: () => state.runtime, loadAgents,
+    hidden: () => window.ark.hiddenFolders(), scopeFilter, picked: () => sidebar.picked(), toast,
+  });
+  const shared = { store, hasAgents: hasAgentView };
+  registerNow(window.ark, { ...shared, waiting, loadAgents, approvals: () => [...state.approvals.values()], decide });
+  registerPlan(window.ark, { ...shared, runtime: () => state.runtime, loadAgents, scopeFilter, agentAt: (element) => sidebar.agentAt(element),
+    folder: (project, op, input, place) => transport.call("folder_schedule", { project, op, input, ...(place ? { place } : {}) }) });
+  registerNotes(window.ark, shared);
+  waiting.inNow = hasAgentView;
+  const count = () => {
+    const asked = state.approvals.size + waiting.questions.length + store.items().filter((w) => w.status === "ask" && !w.question).length;
+    sidebar.countRow("now", asked + waiting.items.length, asked > 0);
+  };
+  store.on(count);
+  waiting.on(count);
+  for (const name of ["ark:approval", "ark:approval_closed"]) window.ark.on(name, () => queueMicrotask(count));
+  document.addEventListener("ark:scope", count);
+  window.ark.on("ark:orch", (m) => { if (!m.ref) store.heard(m); });
+  for (const name of ["ark:orch_lagged", "ark:connected"]) window.ark.on(name, () => void store.refresh());
+  store.recall();
+  count();
+  (window.requestIdleCallback || ((run) => setTimeout(run, 400)))(() => { if (hasAgentView()) void store.refresh(); });
 }
 
 async function start() {
@@ -2587,7 +2637,7 @@ async function start() {
   sidebar = new Sidebar(api, {
     runtime: () => state.runtime,
     hasAgents: hasAgentView,
-    loadAgents: () => transport.call("agents", { all: true }),
+    loadAgents: () => listAgents(),
     loadGroups: () => groupView() ? transport.call("groups") : Promise.resolve([]),
     assistant: () => registry.newAgent?.assistant !== false,
     arkName,

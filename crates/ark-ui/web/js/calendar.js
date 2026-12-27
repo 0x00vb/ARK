@@ -1,4 +1,5 @@
 import { h, clear, icon } from './dom.js';
+import { draggable } from './drag.js';
 import { readCalendar, calendarRange, dateInZone, shiftDate, eventsOnDay, layoutDay, minuteOfDay } from './calendar-data.js';
 
 const DELIVERY = { deadline: 'Deadline', manual_reminder: 'Manual reminder', agent_run: 'Scheduled work', provider_schedule: 'Service schedule', event: 'Event' };
@@ -34,13 +35,14 @@ export function registerCalendar(ark) {
 const dated = (date, options) => new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', ...options }).format(new Date(`${date}T00:00:00Z`));
 const clock = minutes => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
-/// The one calendar of the page: a `*.calendar.json` file and the Schedules view both draw it.
+/// The one calendar of the page: a `*.calendar.json` file and the Plan view both draw it.
 /// A file passes its `text`. A view passes `options`:
 /// `head`: where the period and its arrows go; the view then owns the Month, Week, Day switch
 /// (`setMode`, `onMode`) and the page has no title or snapshot line.
 /// `range(from, to)`: the dates now shown, `to` excluded. `select(event, button)`: an event was
 /// opened; without it the details open in place. `slot(date, time)`: an empty half hour was
-/// picked. `face(event)`: the mark before an event's words.
+/// picked. `face(event)`: the mark before an event's words. `drag(event)`: what dragging it does
+/// (drag.js), or null.
 export function calendarView(el, file, sourceLabel = 'Source', options = {}) {
   const root = h('section.cal', { 'aria-label': 'Calendar', 'data-embedded': options.head ? 'true' : null });
   el.append(root);
@@ -102,6 +104,8 @@ export function calendarView(el, file, sourceLabel = 'Source', options = {}) {
     }, options.face?.(event) || h('span.cal-dot', { 'aria-hidden': 'true' }),
       h('span.cal-event-title', event.title),
       h('span.cal-event-time', event.count ? `\u00d7${event.count}` : event.all_day ? '' : time(event.start_ms, false)));
+    const drag = options.drag?.(event);
+    if (drag) draggable(button, drag);
     eventButtons.set(event.id, button);
     return button;
   }

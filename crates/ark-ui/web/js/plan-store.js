@@ -1,0 +1,273 @@
+// Every task and note this window shows: the boards of the person's projects, read once and
+// shared by Plan, Notes, Now and Search. What was last read is painted at once and read again
+// behind it; a change shows before the runtime answers, and goes back if it is refused.
+
+import { dayFrom, readDue } from "./due.js";
+
+const LAST = "ark.plan.last";
+/// The board of tasks that belong to no note.
+const LIST = "Tasks";
+const ENDED = ["done", "failed", "cancelled"];
+export const PERSON = "user";
+
+export class PlanStore {
+  /// `call(method, params)`, `runtime()`, `loadAgents()`, `hidden()` the hidden folders,
+  /// `scopeFilter()` and `target()` the sidebar's picked project, `toast(words)`.
+  constructor(deps) {
+    this.deps = deps;
+    this.parts = new Map();
+    this.agents = [];
+    this.projects = [];
+    this.loaded = false;
+    this.listeners = new Set();
+    this.removing = new Set();
+    this.reading = null;
+    this.changes = 0;
+  }
+
+  on(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  changed() {
+    for (const fn of this.listeners) fn();
+  }
+
+  /// What this computer read last, before anything answers.
+  recall() {
+    if (this.parts.size) return;
+    try {
+      const last = JSON.parse(localStorage.getItem(LAST) || "{}")[this.deps.runtime()];
+      if (!last) return;
+      this.parts = new Map(last.parts);
+      this.agents = last.agents;
+      this.projects = last.projects;
+    } catch { /* nothing kept that can be read: the runtime answers below */ }
+  }
+
+  keep() {
+    try {
+      localStorage.setItem(LAST, JSON.stringify({ [this.deps.runtime()]: { parts: [...this.parts], agents: this.agents, projects: this.projects } }));
+    } catch { localStorage.removeItem(LAST); }
+  }
+
+  /// Reads every project again; asks at the same time share one read.
+  refresh() {
+    this.reading ||= this.read().finally(() => { this.reading = null; });
+    return this.reading;
+  }
+
+  async read() {
+    this.recall();
+    const [all, listed] = await Promise.all([this.deps.loadAgents(), this.deps.call("projects", {}).catch(() => this.projects)]);
+    const hidden = new Set(this.deps.hidden());
+    this.agents = all.filter((a) => !a.program && !hidden.has(a.project));
+    this.projects = (listed || []).filter((p) => !hidden.has(p.id)).map(({ id, name, current }) => ({ id, name, current: !!current }));
+    const sources = new Map();
+    for (const a of this.agents) sources.set(source(a.project, a.place), { project: a.project, place: a.place, away: a.online === false });
+    for (const p of this.projects) if (!sources.has(source(p.id))) sources.set(source(p.id), { project: p.id });
+    for (const key of this.parts.keys()) if (!sources.has(key)) this.parts.delete(key);
+    await Promise.all([...sources].map(async ([key, s]) => {
+      if (!s.away) await this.readOne(s.project, s.place, key);
+    }));
+    this.loaded = true;
+    this.keep();
+    this.changed();
+  }
+
+  async readOne(project, place, key = source(project, place)) {
+    const before = this.changes;
+    try {
+      const got = await this.deps.call("folder_board", { project, op: "list", ...(place ? { place } : {}) });
+      // A change made while it was read is newer than the answer.
+      if (before !== this.changes && this.parts.has(key)) return;
+      const next = { project, place, boards: got.boards || [], items: got.items || [], tasks: got.tasks || {} };
+      if (JSON.stringify(next) === JSON.stringify(this.parts.get(key))) return;
+      this.parts.set(key, next);
+      this.changed();
+    } catch { /* it did not answer: what it last said stays */ }
+  }
+
+  /// One orchestrator event: only its own project is read again.
+  heard(message) {
+    const type = message?.event?.type || "";
+    const project = message?.event?.project;
+    if (!project || !/^(board|work|task|agent_state)/.test(type)) return;
+    const part = this.parts.get(source(project));
+    if (type.startsWith("task") && !part?.items.length) return;
+    clearTimeout(this.soon);
+    (this.stale ||= new Set()).add(project);
+    this.soon = setTimeout(() => {
+      const stale = this.stale;
+      this.stale = null;
+      for (const id of stale) if (this.parts.has(source(id))) void this.readOne(id);
+    }, 200);
+  }
+
+  // ---- reading -------------------------------------------------------------------------------
+
+  /// Whether an item of `part` shows under the project picked in the sidebar.
+  shows(part, owner) {
+    const picked = this.deps.picked();
+    if (!picked) return true;
+    const agent = owner && owner !== PERSON ? this.agent(part.project, owner) : null;
+    return agent ? this.deps.scopeFilter()(agent) : part.project === (picked.project || picked.id);
+  }
+
+  items() {
+    return [...this.parts.values()].flatMap((part) => part.items
+      .filter((w) => !this.removing.has(w.id) && this.shows(part, w.owner))
+      .map((w) => ({ ...w, project: part.project, place: part.place, status: status(w, part.tasks), question: question(w, part.tasks) })));
+  }
+
+  notes() {
+    return [...this.parts.values()].flatMap((part) => part.boards
+      .filter((b) => b.goal !== LIST && !this.removing.has(b.id) && (this.shows(part, null) || part.items.some((w) => w.board === b.id && this.shows(part, w.owner))))
+      .map((b) => ({ ...b, project: part.project, place: part.place })))
+      .sort((a, b) => (b.created_ms || 0) - (a.created_ms || 0));
+  }
+
+  /// What the person decided on a note's tasks, oldest first.
+  decisions(note) {
+    const part = this.parts.get(source(note.project, note.place));
+    return (part?.items || []).filter((w) => w.board === note.id).flatMap((w) => (w.tasks || []).map((id) => part.tasks[id])
+      .filter((t) => t?.question?.answer).map((t) => ({ item: w, owner: t.owner, question: t.question })));
+  }
+
+  agent(project, name) {
+    return this.agents.find((a) => a.project === project && a.name === name);
+  }
+
+  /// The agents a task can be given to here, under the picked project.
+  mine() {
+    const inScope = this.deps.scopeFilter();
+    return this.agents.filter((a) => !a.place && inScope(a));
+  }
+
+  /// Where a new task or note goes: the picked project, else the one in view.
+  target() {
+    const picked = this.deps.picked();
+    return picked?.project || (picked?.place ? null : this.projects.find((p) => p.current)?.id || this.projects[0]?.id || null);
+  }
+
+  projectName(id) {
+    return this.projects.find((p) => p.id === id)?.name || this.agents.find((a) => a.project === id)?.project_name || "";
+  }
+
+  // ---- changing ------------------------------------------------------------------------------
+
+  op(project, op, input) {
+    return this.deps.call("folder_board", { project, op, input });
+  }
+
+  /// Shows `next` over the item or board at once, asks the runtime, and keeps its answer.
+  async over(kind, thing, next, ask) {
+    const part = this.parts.get(source(thing.project));
+    const at = () => part[kind].findIndex((x) => x.id === thing.id);
+    const before = part[kind][at()];
+    if (!before) return false;
+    this.changes++;
+    part[kind][at()] = { ...before, ...next };
+    this.changed();
+    try {
+      const got = await ask();
+      if (got?.id && at() >= 0) part[kind][at()] = got;
+      return true;
+    } catch (error) {
+      if (at() >= 0) part[kind][at()] = before;
+      this.deps.toast(words(error));
+      return false;
+    } finally {
+      this.changes++;
+      this.keep();
+      this.changed();
+    }
+  }
+
+  change(item, change) {
+    return this.over("items", item, change, () => this.op(item.project, "change", { item: item.id, change }));
+  }
+
+  changeNote(note, change) {
+    return this.over("boards", note, change, () => this.op(note.project, "board_change", { board: note.id, change }));
+  }
+
+  /// A task goes on the board it names, else on the project's own list.
+  async add(project, title, change = {}) {
+    const board = change.board || (this.parts.get(source(project))?.boards.find((b) => b.goal === LIST) || await this.op(project, "board_add", { goal: LIST })).id;
+    const made = await this.op(project, "add", { title, ...change, board });
+    this.changes++;
+    this.put(project, "items", made);
+    // Its board may be new.
+    if (!this.parts.get(source(project)).boards.some((b) => b.id === made.board)) void this.readOne(project);
+    return { ...made, project };
+  }
+
+  async addNote(project, goal) {
+    const made = await this.op(project, "board_add", { goal });
+    this.changes++;
+    this.put(project, "boards", made);
+    return { ...made, project };
+  }
+
+  put(project, kind, thing) {
+    const key = source(project);
+    const part = this.parts.get(key) || { project, boards: [], items: [], tasks: {} };
+    this.parts.set(key, part);
+    const at = part[kind].findIndex((x) => x.id === thing.id);
+    if (at < 0) part[kind].push(thing); else part[kind][at] = thing;
+    this.keep();
+    this.changed();
+  }
+
+  /// Hands a task to an agent. With a time ahead it starts then; else it starts now.
+  async give(item, agent) {
+    if (item.project !== agent.project) return false;
+    const due = readDue(item.due);
+    if (due && due.day > dayFrom(0)) return this.change(item, { owner: agent.name, ...(due.at ? {} : { due: startOn(due.day) }) });
+    if (!await this.over("items", item, { owner: agent.name, state: "doing" }, () => this.op(item.project, "give", { item: item.id, agent: agent.name }))) return false;
+    void this.readOne(item.project);
+    return true;
+  }
+
+  /// Hides it now and deletes it once its Undo time is over. Returns the undo.
+  remove(thing, op, ms) {
+    this.removing.add(thing.id);
+    this.changed();
+    const back = () => { clearTimeout(timer); removeEventListener("pagehide", send); this.removing.delete(thing.id); this.changed(); };
+    const send = async () => {
+      clearTimeout(timer);
+      removeEventListener("pagehide", send);
+      try {
+        await this.op(thing.project, op, op === "remove" ? { item: thing.id } : { board: thing.id });
+        await this.readOne(thing.project);
+        this.removing.delete(thing.id);
+      } catch (error) { back(); this.deps.toast(words(error)); }
+    };
+    const timer = setTimeout(send, ms);
+    addEventListener("pagehide", send);
+    return back;
+  }
+}
+
+const source = (project, place) => `${project}\n${place || ""}`;
+
+/// The first hour an agent starts work given only a day.
+export const startOn = (day) => `${day}T09:00[${Intl.DateTimeFormat().resolvedOptions().timeZone}]`;
+
+const live = (w, tasks) => (w.tasks || []).map((id) => tasks[id]).filter((t) => t && !ENDED.includes(t.state));
+const question = (w, tasks) => live(w, tasks).find((t) => t.question && !t.question.answer)?.question || null;
+
+/// `todo`, `doing`, `ask` (it waits for the person) or `done`.
+function status(w, tasks) {
+  if (w.state === "done") return "done";
+  if (question(w, tasks) || (w.blocked && w.owner === PERSON)) return "ask";
+  return w.state;
+}
+
+/// The host's own refusals are plain sentences; anything else did not reach it.
+function words(error) {
+  const text = String(error?.message || "");
+  return /\s/.test(text) && text.length < 160 && !/[{}]|error|fetch|timed? ?out|HTTP/i.test(text) ? text[0].toUpperCase() + text.slice(1) : "Not saved. Try again.";
+}

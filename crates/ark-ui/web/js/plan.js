@@ -12,7 +12,7 @@ import { calendarView } from "./calendar.js";
 import { openOutside } from "./links.js";
 import { dateInZone, joinCalendars, minuteOfDay, startOfDate } from "./calendar-data.js";
 import { dayFrom, readDue, writeDue } from "./due.js";
-import { viewOf } from "./state.js";
+import { scheduleTone, viewOf } from "./state.js";
 import { firstHour, taskCard, taskForm, taskRow, timeFields, STATES } from "./task-form.js";
 
 // Minutes a run may work: up to what an unattended run may have (ADR 0154).
@@ -463,7 +463,7 @@ function plan(el, ark, deps, params) {
   function row(r) {
     const known = agents.some((a) => a.project === r.project && a.name === r.agent);
     const state = !known ? "its agent was deleted" : r.away ? r.place : r.paused ? "paused" : r.status;
-    const tone = r.state === "failed" ? "err" : r.state === "asking" ? "warn" : "";
+    const tone = scheduleTone(r);
     const b = h(`button.sched-row${r.paused || r.away || !known ? ".dim" : ""}`, { type: "button", role: "listitem", "data-id": r.id },
       agentFace(r.agent, 32, r.look),
       h("span.sched-main",

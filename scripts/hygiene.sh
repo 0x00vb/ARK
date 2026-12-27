@@ -37,10 +37,7 @@ crates/ark-ui/web/js/recent.js|row.mark === "asking"|mark is the attention word 
 crates/ark-ui/web/js/app.js|item.mark === "asking"|mark is the attention word of a row, not a state
 crates/ark-ui/web/js/sidebar.js|mark === "asking"|mark is the attention word of a row, not a state
 crates/ark-ui/web/js/sidebar.js|this.mark(entry) === "asking"|mark is the attention word of a row, not a state
-crates/ark-ui/web/js/sidebar.js|["running", "waiting"].includes(entry.state)|debt: an agent state table, use viewOf
 crates/ark-ui/web/js/now.js|c.mark !== "asking"|mark is the attention word of a row, not a state
-crates/ark-ui/web/js/now.js|a.state === "running"|debt: an agent state compare, use viewOf
-crates/ark-ui/web/js/plan.js|r.state === "asking"|debt: a schedule state compare, use viewOf
 crates/ark-ui/web/js/board.js|t.state === "running"|debt: a task state word, send it from state_view.rs
 '
 

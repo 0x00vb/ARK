@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { asking, openTask, running, viewOf } = await import("../../web/js/state.js");
+const { agentBusy, asking, openTask, running, scheduleTone, viewOf } = await import("../../web/js/state.js");
 
 const view = (extra) => ({ word: "x", tone: "normal", needs_you: false, ended: false, working: false, ...extra });
 const ask = { id: "q", title: "Which?" };
@@ -37,4 +37,31 @@ test("an item's tasks, with and without a view", () => {
   assert.equal(running({ tasks: ["fresh", "live"] }, task), true);
   assert.equal(openTask({ tasks: ["next", "old"] }, task)[0], "next");
   assert.equal(openTask({ tasks: ["old", "fresh"] }, task), undefined);
+});
+
+test("an agent is busy when it runs or waits, with or without a view", () => {
+  const busy = { idle: false, running: true, waiting: true, suspended: false, terminated: false };
+  for (const [state, expected] of Object.entries(busy)) {
+    assert.equal(agentBusy({ state }), expected, state);
+    assert.equal(viewOf({ state }).working, state === "running", `${state} working`);
+  }
+  assert.equal(agentBusy({ state: "running", view: view({ working: true }) }), true);
+  assert.equal(agentBusy({ state: "waiting", view: view({ tone: "warning" }) }), true);
+  assert.equal(agentBusy({ state: "idle", view: view() }), false);
+});
+
+test("a schedule line is red when it failed, amber when it waits for the person, else plain", () => {
+  const rows = {
+    scheduled: ["normal", false, ""],
+    running: ["accent", false, ""],
+    asking: ["warning", true, "warn"],
+    retrying: ["warning", false, ""],
+    succeeded: ["success", false, ""],
+    failed: ["error", false, "err"],
+    paused: ["muted", false, ""],
+  };
+  for (const [state, [tone, needs_you, expected]] of Object.entries(rows)) {
+    assert.equal(scheduleTone({ state }), expected, `${state} from the state name`);
+    assert.equal(scheduleTone({ state, view: view({ tone, needs_you }) }), expected, `${state} from the view`);
+  }
 });

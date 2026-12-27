@@ -6,6 +6,7 @@ import { h, clear, icon, clip, agentFace } from "./dom.js";
 import { approvalCard } from "./conversation.js";
 import { emptyState } from "./empty.js";
 import { dayFrom, readDue } from "./due.js";
+import { viewOf } from "./state.js";
 
 export function registerNow(ark, deps) {
   ark.view({ id: "now", title: "Now", icon: "bell", nav: "Now", when: () => deps.hasAgents(), render: (el) => now(el, ark, deps) });
@@ -56,7 +57,7 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
     const inScope = store.deps.scopeFilter();
     const today = dayFrom(0), items = store.items();
     const asked = questions().filter((q) => !q.agent || q.where || agents.some((a) => a.name === q.agent && inScope(a)));
-    const working = agents.filter((a) => inScope(a) && !a.program && (a.running?.length || a.state === "running") && !asked.some((q) => q.agent === a.name));
+    const working = agents.filter((a) => inScope(a) && !a.program && (a.running?.length || viewOf(a).working) && !asked.some((q) => q.agent === a.name));
     return {
       asked,
       waits: items.filter((w) => w.status === "ask" && !w.question),

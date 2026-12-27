@@ -10,6 +10,7 @@ import { personName } from "./greeting.js";
 import { SETTINGS } from "./settings.js";
 import { label as keyLabel } from "./keys.js";
 import { cap } from "./text.js";
+import { agentBusy } from "./state.js";
 
 export const ARK = "ark";
 const HIDDEN_PROJECTS = "ark-hidden-projects";
@@ -457,7 +458,7 @@ export class Sidebar {
       return this.working.size ? "working" : null;
     }
     if (entry.asking || this.attention.some((item) => item.request?.agent === entry.name && (!item.project?.id || item.project.id === entry.project))) return "asking";
-    return ["running", "waiting"].includes(entry.state) || entry.running?.length ? "working" : null;
+    return agentBusy(entry) || entry.running?.length ? "working" : null;
   }
 
   draw() {

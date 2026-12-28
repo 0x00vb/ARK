@@ -437,7 +437,7 @@ test("a line drawn again after Undo says what was put back, and Undo reads as so
   const undo = page.locator(".agent-change button");
   const look = (el) => { const s = getComputedStyle(el); return { line: s.textDecorationLine, color: s.color }; };
   const button = await undo.evaluate(look);
-  const words = await page.locator(".agent-change span").evaluate(look);
+  const words = await page.locator(".agent-change span").first().evaluate(look);
   assert.equal(button.line, "underline", "Undo is underlined, as the toast's Undo");
   assert.notEqual(button.color, words.color, "Undo is not the grey of the words beside it");
   // The same call drawn again, after it was put back (a reload): the kept change says so.

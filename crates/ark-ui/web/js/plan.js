@@ -429,8 +429,13 @@ function plan(el, ark, deps, params) {
     }
     const id = focused?.closest("[data-id]")?.dataset.id, part = focused?.className.split(" ")[0];
     const sel = focused && "selectionStart" in focused && focused.selectionStart != null ? [focused.selectionStart, focused.selectionEnd] : null;
+    // A schedule's form is made again on every draw: the field in use is found by its place in it.
+    const fields = (root) => [...root?.querySelectorAll(".sched-form :is(textarea, input, select, button)") ?? []];
+    const field = fields(list).indexOf(focused);
     list.replaceChildren(...next);
+    const again = field < 0 ? null : fields(list)[field];
     if (focused?.isConnected) { focused.focus({ preventScroll: true }); if (sel) focused.setSelectionRange(...sel); }
+    else if (again && again.className === focused.className && again.textContent === focused.textContent) { again.focus({ preventScroll: true }); if (sel) again.setSelectionRange(...sel); }
     else if (id) list.querySelector(`[data-id="${CSS.escape(id)}"]${part && part !== "sched-row" ? ` .${part}` : ""}`)?.focus({ preventScroll: true });
   }
 
@@ -562,7 +567,7 @@ function plan(el, ark, deps, params) {
     // Saved: a list that then fails to read says so, not that the save failed.
     open = null;
     await refresh();
-    focusRow(f.row.id);
+    if (!open) focusRow(f.row.id);
   }
 
   const FAILED = { schedule_pause: "It could not be paused.", schedule_resume: "It could not be resumed.", schedule_run: "It could not be started." };

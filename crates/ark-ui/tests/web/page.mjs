@@ -597,7 +597,37 @@ const scenarios = {
     const gap = () => scroller.evaluate((s) => s.scrollHeight - s.scrollTop - s.clientHeight);
     const arrow = page.locator(".chat-surface.primary .jump-end");
     assert.ok(await scroller.evaluate((s) => s.scrollHeight > s.clientHeight * 2), "long enough to scroll");
-    assert.ok(await gap() < 4, "at the end after the last answer");
+    // The page follows the last answer a frame or more after the turn ends.
+    const settled = () => page.waitForFunction(() => { const s = document.querySelector("#scroller"); return s.scrollHeight - s.scrollTop - s.clientHeight < 4; }, null, { timeout: 2000 });
+    await settled();
+    // Content that shrinks and grows again (a step closes, an answer is drawn) moves the thread by
+    // itself: that is not the person going up, and the end stays in view.
+    await scroller.evaluate(async (s) => {
+      const turn = s.querySelector(".turn");
+      // WebKit's own scroll anchoring would hide the move; older web views have none.
+      s.style.overflowAnchor = "none";
+      const before = s.scrollTop;
+      turn.style.display = "none";
+      if (s.scrollTop >= before) throw new Error("the thread did not move");
+      turn.style.display = "";
+      const more = document.createElement("div");
+      more.style.height = "200px";
+      turn.parentElement.append(more);
+      for (let frame = 0; frame < 3; frame++) await new Promise((ok) => requestAnimationFrame(ok));
+    });
+    await settled();
+    // A key that goes up while the answer grows is the person: the end lets go.
+    const away = await scroller.evaluate(async (s) => {
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "PageUp", bubbles: true }));
+      s.scrollTop -= 300;
+      const more = document.createElement("div");
+      more.style.height = "200px";
+      s.querySelector(".turn").parentElement.append(more);
+      for (let frame = 0; frame < 3; frame++) await new Promise((ok) => requestAnimationFrame(ok));
+      s.style.overflowAnchor = "";
+      return s.scrollHeight - s.scrollTop - s.clientHeight;
+    });
+    assert.ok(away > 400, `a key up lets go of the end: gap ${away}`);
     // Read from the top, then open the chat again.
     await scroller.hover();
     await page.mouse.wheel(0, -100000);

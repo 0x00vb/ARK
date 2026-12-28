@@ -227,6 +227,9 @@ done
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::env::set_var("ARK_CLAUDE_BIN", &script);
+        // What this computer has installed is no part of these tests: starting it takes seconds.
+        std::env::set_var("ARK_CODEX_BIN", "/usr/bin/false");
+        std::env::set_var("ARK_OPENCODE_BIN", "/usr/bin/false");
         Fake { dir }
     }
 

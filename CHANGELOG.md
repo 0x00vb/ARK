@@ -52,6 +52,11 @@
   sentence, else the newest lesson, or all that share a word with what they name, and tells the
   agent what it forgot (`Harness::forgot`, `Harness::lessons_from`).
 
+### Fixed
+
+- A chat stays at its newest message when a step closes or an answer is redrawn. The page took that move for the person scrolling up.
+- The field in use in a schedule's form keeps the focus and the caret when the list updates behind it.
+
 ## [0.72.0] - 2026-12-27
 
 ### Breaking

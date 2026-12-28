@@ -40,7 +40,7 @@ flowchart LR
 | 3 | Pick the version (see the table above) and set it in the root `Cargo.toml`: `workspace.package.version` and the eleven internal `ark-*` dependency versions | `Cargo.toml` |
 | 4 | Rename `## [Unreleased]` in `CHANGELOG.md` to `## [X.Y.Z] - YYYY-MM-DD` | `CHANGELOG.md` |
 | 5 | Update `ROADMAP.md` (current version, state, limits) and the tag in the README install block | `ROADMAP.md`, `README.md` |
-| 6 | Full check on the release commit, page tests included. Normal tests use the machine; WebKit tests serialize | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` |
+| 6 | Full check on the release commit, page tests included. Tests run side by side with `cargo-nextest` (`brew install cargo-nextest`; without it, `cargo test` one program at a time), WebKit tests four at a time | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` |
 | 7 | Commit `vX.Y.Z: <one line>`, then tag that commit | `git tag -a vX.Y.Z -m vX.Y.Z` |
 | 8 | Push | `git push origin main vX.Y.Z && git push github main vX.Y.Z` |
 | 9 | Verify as a consumer gets it: clone at the tag into an empty directory, check the tag matches the version, run every check. `--quick` builds everything from the clone but skips the test run when step 6 already passed on exactly the tag's tree (`target/ci-passed-tree`) | `scripts/verify-release.sh --quick vX.Y.Z` |

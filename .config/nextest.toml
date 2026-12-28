@@ -1,0 +1,33 @@
+[profile.default]
+# Tests that time real programs miss their limits when every core is taken.
+test-threads = 8
+fail-fast = false
+failure-output = "final"
+status-level = "fail"
+final-status-level = "slow"
+slow-timeout = { period = "10s", terminate-after = 30 }
+
+# The longest tests start first, so none of them runs alone at the end.
+[[profile.default.overrides]]
+filter = '''
+binary(suite)
+| test(gui_and_cli_send_the_same_context_for_500_turns)
+| test(five_hundred_turns_keep_a_flat_prompt)
+| test(a_result_waits_at_most_fifty_seconds)
+| test(a_schedule_made_in_the_chat_survives_a_kill_and_runs_at_its_time)
+'''
+priority = 100
+
+# A computer must say what it lends within 4 seconds.
+[test-groups]
+lending = { max-threads = 2 }
+
+[[profile.default.overrides]]
+filter = 'binary(lend)'
+priority = 90
+test-group = 'lending'
+
+# A page scenario takes seconds. One that hangs fails after a minute.
+[[profile.default.overrides]]
+filter = 'package(ark-ui) & binary(page)'
+slow-timeout = { period = "10s", terminate-after = 6 }

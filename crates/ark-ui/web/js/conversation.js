@@ -50,6 +50,7 @@ export class Thread {
     this.stick = true;
     this.queued = false;
     this.top = scroller.scrollTop;
+    this.height = scroller.scrollHeight;
     // The person's hand on the scroller lets go of the end at once: a snap already queued
     // would otherwise land after the scroll event that says they moved.
     const release = () => { this.stick = false; };
@@ -68,13 +69,24 @@ export class Thread {
     }, { passive: true });
     // A press on the scrollbar (the margins beside the thread are the scroller too).
     scroller.addEventListener("pointerdown", (e) => { if (e.target === scroller && e.offsetX >= scroller.clientWidth) release(); });
+    // A key that goes up counts as the person even while an answer grows.
+    this.keyed = (e) => {
+      const up = ["ArrowUp", "PageUp", "Home"].includes(e.key) || (e.key === " " && e.shiftKey);
+      if (up && !e.target.closest?.("input, textarea, [contenteditable]")) this.keyAt = performance.now();
+    };
+    this.keyAt = -Infinity;
+    document.addEventListener("keydown", this.keyed, { passive: true, capture: true });
     // Up lets go; back to the bottom (or down to near it) follows again.
     scroller.addEventListener("scroll", () => {
       const s = scroller;
       const gap = s.scrollHeight - s.scrollTop - s.clientHeight;
+      // Content that changed height in this frame moved the thread by itself; the person did not go up.
+      const resized = s.scrollHeight !== this.height && performance.now() - this.keyAt > 500;
       if (gap < 4 || (s.scrollTop > this.top && gap < 80)) this.stick = true;
+      else if (resized && !this.closed) this.scroll();
       else if (s.scrollTop < this.top) this.stick = false;
       this.top = s.scrollTop;
+      this.height = s.scrollHeight;
       this.showEnd();
     }, { passive: true });
     // Away from the newest message, a round arrow above the composer goes back to it.
@@ -84,6 +96,7 @@ export class Thread {
     // Content that grows on its own (an image loads, a block opens) and a window that changes
     // size keep the end in view.
     const resized = this.resized = new ResizeObserver(() => {
+      this.height = this.scroller.scrollHeight;
       if (this.stick) this.scroller.scrollTop = this.scroller.scrollHeight;
       this.showEnd();
     });
@@ -113,7 +126,9 @@ export class Thread {
   /// A closed chat stops watching its size.
   dispose() {
     this.reader.close();
+    this.closed = true;
     this.resized.disconnect();
+    document.removeEventListener("keydown", this.keyed, { capture: true });
   }
 
   clear() {
@@ -128,7 +143,7 @@ export class Thread {
     this.queued = true;
     requestAnimationFrame(() => {
       this.queued = false;
-      if (this.stick) this.scroller.scrollTop = this.scroller.scrollHeight;
+      if (this.stick && !this.closed) this.scroller.scrollTop = this.scroller.scrollHeight;
     });
   }
 

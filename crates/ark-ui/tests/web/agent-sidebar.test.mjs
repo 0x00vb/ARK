@@ -481,6 +481,8 @@ test("⌘N, the tile menu and /new start a chat with the agent in view", () => f
   await page.keyboard.press("Escape");
   // Back to ARK: /new is a new ARK chat.
   await page.locator('#agents .agent-btn[data-key="ark"]').click();
+  // The tile opens ARK's latest chat; /new before that ends is another case.
+  await page.waitForFunction(() => window.ark.summary().session.id === "chat-a");
   await page.locator("#input").waitFor();
   await page.locator("#input").fill("/new");
   await page.locator("#input").press("Enter");
@@ -2040,6 +2042,23 @@ test("a Save whose answer is lost after the schedule was made shows that one, an
   assert.equal(await page.locator(".sched-form").getByRole("button", { name: "Add" }).isDisabled(), false);
   assert.equal(await page.locator(".sched-form textarea").inputValue(), "Water the plants");
 }, { scheds: {} }));
+
+test("words typed in a schedule's form keep the focus and the caret when the list updates behind it", () => fixture(async (page) => {
+  await openSchedules(page);
+  await page.locator('.sched-row[data-id="s-1"]').click();
+  await page.waitForFunction(() => document.activeElement?.matches(".sched-form textarea"));
+  await page.keyboard.press("Meta+A");
+  await page.keyboard.type("Sum up");
+  await page.keyboard.press("ArrowLeft");
+  await page.evaluate(async () => {
+    const list = document.querySelector(".sched-form").parentElement;
+    const drawn = new Promise((ok) => new MutationObserver(ok).observe(list, { childList: true }));
+    document.dispatchEvent(new CustomEvent("ark:scope"));
+    await drawn;
+  });
+  await page.keyboard.type("X");
+  assert.equal(await page.locator(".sched-form textarea").inputValue(), "Sum uXp");
+}, { scheds: twoFolders() }));
 
 test("keyboard only: open a row, change it, pause, run now, delete and undo; focus stays on the row", () => fixture(async (page, { control }) => {
   await openSchedules(page);

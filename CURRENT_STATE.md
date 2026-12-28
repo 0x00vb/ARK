@@ -7,7 +7,8 @@
 | Breaking | `state_view::task_calendar` takes whether the run stopped early; `TaskNode.stopped` is a new public field |
 | Gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh`, 655 s: fmt, protocol, docs, hygiene, version, macOS 11, clippy, release build pass; Rust 2372 of 2372; node 56 of 56; WebKit 394 of 394; simulated bench no regression; page scenarios 72 of 73. The one, `an_unreadable_image_keeps_its_named_file_card`, was fixed after (8 of 8 file and picture scenarios). Log `../board/evidence/ui-round-20261228/ark-ci.log` |
 | Reviews | qa (haiku) on ADR 0172: fail (3 blockers: early ends counted as done, a red dependent, Continue on Desktop), the first two fixed, the third shown to work with a test on the drawn page |
-| Not verified | Two real computers; a live model that stops early; a phone |
+| Dogfood | Desktop debug build on this code, `--serve --tokens`, empty store: an agent on Haiku wrote a file; its record set to the old "budget exceeded: time: 3600s" reads "It stopped here before it was done." with Continue, light, dark and 390 px; Continue, live, knew the file was done and did not write it again. `../board/evidence/ui-round-20261228/early-end/` |
+| Not verified | Two real computers; a run that a limit really ends with a live model; a phone; the native window |
 | Next | Sections slices 1 and 2, then row 8 (an agent manages agents), then one release (`../board/evidence/unattended-20261228/PLAN.md`) |
 
 # Core 0.73.0: an agent learns from what the person does (2026-12-28)

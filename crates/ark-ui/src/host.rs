@@ -2508,19 +2508,32 @@ impl Host {
     /// Rebuild the cached views from the current interaction (call while it is free).
     /// The window opened `chat` while an agent worked in it: what the agent wrote is shown now.
     async fn catch_up(self: Arc<Self>, chat: String) {
-        let _one = self.switching.lock().await;
-        let conv = self.cur();
-        if conv.session() != chat || conv.is_running() {
+        let Some(conv) = self.conv_of(&chat) else {
             return;
+        };
+        let mut ix = conv.ix.lock().await;
+        if ix.session().id().as_str() == chat
+            && self.read_again(&conv, &mut ix)
+            && self.is_current(&conv)
+        {
+            self.refresh_with(&ix).await;
+            self.seen();
         }
-        let read = conv.ix.lock().await.catch_up();
-        match read {
-            Ok(false) => {}
+    }
+
+    /// Whether `conv` was behind what is stored; windows that show it read it again.
+    fn read_again(&self, conv: &Arc<Conv>, ix: &mut Interaction) -> bool {
+        match ix.catch_up() {
+            Ok(false) => false,
             Ok(true) => {
-                self.refresh().await;
+                conv.note(ix);
                 self.emit(json!({ "kind": "resync" }));
+                true
             }
-            Err(error) => tracing::warn!(%error, chat, "a chat was not read again"),
+            Err(error) => {
+                tracing::warn!(%error, "a chat was not read again");
+                false
+            }
         }
     }
 
@@ -7830,6 +7843,7 @@ impl Host {
         self.emit(json!({ "kind": "turn_started", "input": input, "session": session }));
         self.emit_working();
         let mut ix = conv.ix.lock().await;
+        self.read_again(&conv, &mut ix);
         if let Some(focus) = conv.focus.lock().unwrap().take() {
             ix.set_focus(focus);
         }

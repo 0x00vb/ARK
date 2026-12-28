@@ -1323,14 +1323,16 @@ impl Interaction {
         Ok(true)
     }
 
-    /// Reads this chat again when another run wrote turns to it since it was opened. Whether it did.
+    /// Reads this chat again when another run wrote turns to it since it was opened: a turn on the
+    /// old copy could not be stored. What the person allowed in it stays. Whether it was behind.
     pub fn catch_up(&mut self) -> anyhow::Result<bool> {
-        let id = self.session.id().to_string();
-        let behind = match self.ark.open_session(&id)? {
-            Some(stored) => stored.turn_count() > self.session.turn_count(),
-            None => false,
-        };
-        Ok(behind && self.resume(&id)?)
+        match self.ark.open_session(self.session.id().as_str())? {
+            Some(stored) if stored.turn_count() > self.session.turn_count() => {
+                self.session = stored;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
     }
 
     /// Sessions, most recent first: this project's, or every project's.

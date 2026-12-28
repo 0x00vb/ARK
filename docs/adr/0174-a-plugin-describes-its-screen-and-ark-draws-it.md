@@ -51,7 +51,7 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 
 | Point | Rule |
 |---|---|
-| Linking | Two tables of a plugin are never the same section. Installing links each role to a section of the person and each needed field to a field of the same kind. A missing field, or a missing section, is an offer the person saves (ADR 0173). The code sees its own names only |
+| Linking | Two tables of a plugin are never the same section. Installing links each role to a section of the person and each needed field to a field of the same kind. What is missing (a section, a field, an option) is made with the plugin, all or nothing, and the sheet says so before. A section is suggested only when it has the table's name or every field. The code sees its own names only |
 | Calls | `rows` (by role: exact value of a field, search, sort, page), `write`, `print`, `keep` |
 | Write | Add, set and increase, on the fields it named of roles with `Write`. No removal. The section of each row is read in the same transaction. A row added in a write has a name in it, so a line can link to its sale. A number field can ask for `next`: the highest plus one, given in the transaction, so two windows never give one sale number |
 | Read | Only linked sections and named fields. Every row of a linked section is there; a field or an option it did not name is left out of it. An error carries only the field and the reason |

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use ark_interact::ark_orchestrate::board::PERSON;
 use ark_sdk::prelude::ark_core::plugin::{suggest, Links, Plugin, PluginError};
+use ark_sdk::prelude::ark_core::section::Currency;
 use ark_store::plugins::{Installed, PluginWrite, PluginsError, Version};
 use ark_store::sections::Search;
 use serde::Deserialize;
@@ -38,9 +39,12 @@ enum Operation {
     Suggest {
         plugin: Plugin,
     },
+    /// What `links` leaves out is made, with the plugin or not at all.
     Install {
         plugin: Plugin,
         links: Links,
+        #[serde(default)]
+        currency: Option<Currency>,
     },
     /// Goes back to the version before.
     Restore {
@@ -137,7 +141,10 @@ impl Host {
         }))?;
         let o = self.plugins_of(project)?;
         let (store, scope) = (&self.engine.store, project);
-        let changes_rows = matches!(operation, Operation::UndoSince { .. });
+        let changes_sections = matches!(
+            operation,
+            Operation::UndoSince { .. } | Operation::Install { .. }
+        );
         let done = match operation {
             Operation::List {} => store.plugins(scope).map(|plugins| {
                 let row = |installed: &Installed| {
@@ -174,9 +181,13 @@ impl Host {
                 }
                 Ok(json!({ "links": links, "installed": old.map(|old| told(&old.now)) }))
             })(),
-            Operation::Install { plugin, links } => {
+            Operation::Install {
+                plugin,
+                links,
+                currency,
+            } => {
                 let id = plugin.id.clone();
-                let done = store.install_plugin(scope, plugin, links);
+                let done = store.install_plugin(scope, plugin, links, currency);
                 done.map(|done| self.closed(project, &id, told(&done.now)))
             }
             Operation::Restore { plugin } => {
@@ -198,7 +209,7 @@ impl Host {
             }
             Operation::Open { plugin } => self.open_plugin(project, &plugin),
         };
-        if changes_rows && done.is_ok() {
+        if changes_sections && done.is_ok() {
             o.change_sections(PERSON, |_, _| Ok(()))?;
         }
         refusal(done)

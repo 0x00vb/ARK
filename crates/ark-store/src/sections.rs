@@ -650,7 +650,7 @@ impl RecordTransaction<'_> {
     }
 
     /// By title, so an edit does not move one in a list.
-    fn sections(&self) -> Result<Vec<Section>> {
+    pub(crate) fn sections(&self) -> Result<Vec<Section>> {
         let mut sections: Vec<Section> = self.all(SECTION)?;
         sections.retain(|section| !section.removed);
         sections.sort_by_key(|section| section.title.to_lowercase());
@@ -669,6 +669,18 @@ impl RecordTransaction<'_> {
             self.gone(PAST, &past_id(old))?;
         }
         self.put(SECTION, &shape.id, shape)
+    }
+
+    /// Saves shapes that may link to each other.
+    pub(crate) fn save_shapes(&self, shapes: &[Section]) -> Result<()> {
+        for shape in shapes {
+            if self.one::<Section>(SECTION, &shape.id)?.is_none() {
+                self.check_room()?;
+            }
+            self.check_title(shape)?;
+            self.reshape(shape)?;
+        }
+        shapes.iter().try_for_each(|s| self.check_targets(s))
     }
 
     /// Empties the links of a section to rows that went while it was out of sight.

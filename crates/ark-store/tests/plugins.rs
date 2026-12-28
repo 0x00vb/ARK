@@ -82,7 +82,7 @@ fn desk() -> Plugin {
 fn installed() -> Kept {
     let store = library();
     let links = suggest(&desk(), &store.sections(SCOPE).unwrap());
-    store.install_plugin(SCOPE, desk(), links).unwrap();
+    store.install_plugin(SCOPE, desk(), links, None).unwrap();
     store
 }
 
@@ -241,7 +241,7 @@ fn it_changes_nothing_it_was_not_given() {
     let mut reader = desk();
     reader.tables[0].access = Default::default();
     let links = suggest(&reader, &store.sections(SCOPE).unwrap());
-    store.install_plugin(SCOPE, reader, links).unwrap();
+    store.install_plugin(SCOPE, reader, links, None).unwrap();
     let ops = json!([{ "op": "increase", "row": "start-1", "field": "copies", "by": "1" }]);
     assert_eq!(
         refused(write(&store, "e", ops)),
@@ -361,11 +361,8 @@ fn links_of_the_wrong_kind_or_twice_the_same_are_refused() {
     let wrong = |change: &dyn Fn(&mut Links)| {
         let mut links = good.clone();
         change(&mut links);
-        refused(store.install_plugin(SCOPE, desk(), links))
+        refused(store.install_plugin(SCOPE, desk(), links, None))
     };
-    wrong(&|links| {
-        links.remove("loans");
-    });
     let field = |role: &'static str, name: &'static str, id: &'static str| {
         move |links: &mut Links| {
             let fields = &mut links.get_mut(role).unwrap().fields;
@@ -391,12 +388,12 @@ fn another_version_keeps_the_one_before_and_another_source_is_another_plugin() {
     next.version = "2".into();
     let links = store.plugins(SCOPE).unwrap()[0].now.links.clone();
     let now = store
-        .install_plugin(SCOPE, next.clone(), links.clone())
+        .install_plugin(SCOPE, next.clone(), links.clone(), None)
         .unwrap();
     assert_eq!(now.before.unwrap().plugin.version, "1");
     let mut other = next;
     other.source = "elsewhere".into();
-    let why = refused(store.install_plugin(SCOPE, other, links));
+    let why = refused(store.install_plugin(SCOPE, other, links, None));
     assert_eq!(why, PluginError::OtherSource("desk".into()));
     let back = store.restore_plugin(SCOPE, "desk").unwrap();
     assert_eq!(back.now.plugin.version, "1");
@@ -425,7 +422,7 @@ fn a_write_sent_again_after_a_new_install_is_still_the_same_write() {
     let added = write(&store, "sale-1", ops.clone()).unwrap();
     let links = store.plugins(SCOPE).unwrap()[0].now.links.clone();
     store.remove_plugin(SCOPE, "desk").unwrap();
-    store.install_plugin(SCOPE, desk(), links).unwrap();
+    store.install_plugin(SCOPE, desk(), links, None).unwrap();
     assert_eq!(write(&store, "sale-1", ops.clone()).unwrap(), added);
     assert_eq!(rows(&store, "loans", json!({})).unwrap().count, 1);
     let key = store.plugin_changes(SCOPE, "desk", u64::MAX, 1).unwrap()[0]
@@ -437,5 +434,78 @@ fn a_write_sent_again_after_a_new_install_is_still_the_same_write() {
         why,
         SectionError::Stale.into(),
         "undone, it is not said to be there"
+    );
+}
+
+/// A stall that needs what a library does not have, and a field and an option it lacks.
+fn stall() -> Plugin {
+    serde_json::from_value(json!({
+        "id": "stall", "name": "Stall", "version": "1", "source": "here", "code": "ark.send(1)",
+        "tables": [
+            { "role": "lines", "title": "Lines", "access": "write", "fields": [
+                { "name": "what", "label": "Name", "kind": "text" },
+                { "name": "of", "label": "Ticket", "kind": "link", "role": "tickets" },
+                { "name": "book", "label": "Book", "kind": "link", "role": "books" }] },
+            { "role": "books", "title": "Books", "access": "write", "fields": [
+                { "name": "title", "label": "Name", "kind": "text" },
+                { "name": "price", "label": "Price", "kind": "money" },
+                { "name": "state", "label": "State", "kind": "choice", "options": [
+                    { "name": "out", "label": "Out" }, { "name": "sold", "label": "Sold" }] }] },
+            { "role": "tickets", "title": "Members", "access": "write", "fields": [
+                { "name": "name", "label": "Name", "kind": "text" },
+                { "name": "left", "label": "Left", "kind": "number", "min": "0", "total": true }] }] }))
+    .unwrap()
+}
+
+#[test]
+fn an_install_makes_what_is_missing_or_nothing() {
+    let store = library();
+    let before = store.sections(SCOPE).unwrap();
+    let mut links = suggest(&stall(), &before);
+    // The person wants new tickets, not their members.
+    links.remove("tickets");
+    let euros = || Some("EUR".to_string().try_into().unwrap());
+
+    let why = refused(store.install_plugin(SCOPE, stall(), links.clone(), None));
+    let price = PluginError::NotLinked {
+        table: "Books".into(),
+        field: Some("Price".into()),
+    };
+    assert_eq!(why, price, "an amount needs its currency");
+    let mut twice = links.clone();
+    twice.insert("tickets".into(), links["books"].clone());
+    refused(store.install_plugin(SCOPE, stall(), twice, euros()));
+    assert_eq!(
+        store.sections(SCOPE).unwrap(),
+        before,
+        "nothing is left half made"
+    );
+    assert!(store.plugins(SCOPE).unwrap().is_empty());
+
+    store
+        .install_plugin(SCOPE, stall(), links, euros())
+        .unwrap();
+    let now = store.sections(SCOPE).unwrap();
+    let titles: Vec<&str> = now.iter().map(|s| s.title.as_str()).collect();
+    assert_eq!(titles.len(), before.len() + 2);
+    assert!(titles.contains(&"Lines") && titles.contains(&"Members (Stall)"));
+    let books = serde_json::to_value(now.iter().find(|s| s.id == "s-books").unwrap()).unwrap();
+    assert_eq!(books["fields"][4]["currency"], "EUR");
+    assert_eq!(books["fields"][3]["options"][2]["label"], "Sold");
+    assert_eq!(books["fields"].as_array().unwrap().len(), 5);
+    let tickets = now.iter().find(|s| s.title == "Members (Stall)").unwrap();
+    let tickets = serde_json::to_value(tickets).unwrap();
+    assert_eq!(tickets["fields"][1]["min"], "0");
+
+    let ops = json!([
+        { "op": "add", "role": "tickets", "name": "t", "values": { "name": { "is": { "text": "1" } }, "left": { "is": { "number": "3" } } } },
+        { "op": "add", "role": "lines", "values": { "what": { "is": { "text": "Atlas" } }, "of": { "added": "t" } } }]);
+    let write = serde_json::from_value(json!({ "key": "k", "ops": ops })).unwrap();
+    assert_eq!(
+        store
+            .write_plugin_rows(SCOPE, "stall", &write, NOW)
+            .unwrap()
+            .len(),
+        2
     );
 }

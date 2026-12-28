@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::section::{
-    check_id, check_label, same_name, Decimal, Field, FieldKind, Row, Section, SectionError, Value,
-    Values, ViewKind,
+    check_id, check_label, same_name, Currency, Decimal, Field, FieldKind, Row, Section,
+    SectionError, Value, Values, ViewKind,
 };
 
 pub const MAX_CODE: usize = 256 << 10;
@@ -96,8 +96,17 @@ pub struct Need {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NeedKind {
     Text,
-    Number,
-    Money,
+    /// `min` and `total` are for a field that is made for it, not asked of one there is.
+    Number {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        min: Option<Decimal>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        total: bool,
+    },
+    Money {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        total: bool,
+    },
     Date,
     Choice {
         options: Vec<Named>,
@@ -269,8 +278,8 @@ impl Need {
     fn over(&self, field: &Field, bound: &Bound, links: &Links) -> Option<FieldKind> {
         match (&self.kind, &field.kind) {
             (NeedKind::Text, FieldKind::Text)
-            | (NeedKind::Number, FieldKind::Number { .. })
-            | (NeedKind::Money, FieldKind::Money { .. })
+            | (NeedKind::Number { .. }, FieldKind::Number { .. })
+            | (NeedKind::Money { .. }, FieldKind::Money { .. })
             | (NeedKind::Date, FieldKind::Date) => Some(field.kind.clone()),
             (NeedKind::Link { role }, FieldKind::Link { section }) => {
                 (links.get(role)?.section == *section).then(|| FieldKind::Link {
@@ -301,13 +310,16 @@ impl Need {
 
 impl NeedKind {
     fn wish(&self) -> FieldKind {
-        let number = FieldKind::Number {
-            min: None,
-            total: false,
-        };
         match self {
+            Self::Number { min, total } => FieldKind::Number {
+                min: *min,
+                total: *total,
+            },
             // An amount's currency is the person's: it has none until it is linked.
-            Self::Number | Self::Money => number,
+            Self::Money { total } => FieldKind::Number {
+                min: None,
+                total: *total,
+            },
             Self::Text => FieldKind::Text,
             Self::Date => FieldKind::Date,
             Self::Link { role } => FieldKind::Link {
@@ -424,22 +436,23 @@ impl Opened<'_> {
     }
 }
 
-/// A first guess of the links: for each table the section with most of its fields by name and
-/// kind. What it does not find is left for the person.
+/// A first guess of the links: for each table the section of its name, or one that has all of its
+/// fields by label and kind. What it does not find is left for the person.
 pub fn suggest(plugin: &Plugin, sections: &[Section]) -> Links {
     let mut links = Links::new();
     let mut taken = BTreeSet::new();
     for table in &plugin.tables {
         let score = |section: &Section| {
             let named = same_name(&section.title, &table.title);
-            (alike(table, section).len(), named)
+            (named, alike(table, section).len())
         };
         let free = sections
             .iter()
             .filter(|s| !s.removed && !taken.contains(&s.id));
         let Some(best) = free
+            // A name alone says nothing: every section has one.
+            .filter(|s| score(s).0 || score(s).1 == table.fields.len().max(2))
             .max_by_key(|s| score(s))
-            .filter(|s| score(s) > (0, false))
         else {
             continue;
         };
@@ -467,14 +480,135 @@ pub fn suggest(plugin: &Plugin, sections: &[Section]) -> Links {
     links
 }
 
+/// Gives every table, field and option `links` leaves out a new one. Answers the sections to save,
+/// new or with what was added. New amounts are in `currency`.
+pub fn make(
+    plugin: &Plugin,
+    links: &mut Links,
+    sections: &[Section],
+    currency: Option<Currency>,
+) -> Result<Vec<Section>> {
+    let id = || uuid::Uuid::new_v4().to_string();
+    // The sections first, so a link has where to go.
+    let mut fresh = BTreeSet::new();
+    for table in &plugin.tables {
+        let bound = links.entry(table.role.clone()).or_default();
+        if bound.section.is_empty() {
+            bound.section = id();
+            fresh.insert(table.role.as_str());
+        }
+    }
+    let target = links.clone();
+    let mut titles: Vec<String> = sections
+        .iter()
+        .filter(|s| !s.removed)
+        .map(|s| s.title.clone())
+        .collect();
+    let mut made = Vec::new();
+    for table in &plugin.tables {
+        let Some(bound) = links.get_mut(&table.role) else {
+            continue;
+        };
+        let mut section = if fresh.contains(table.role.as_str()) {
+            let title = free(&table.title, &plugin.name, &titles);
+            titles.push(title.clone());
+            Section {
+                id: bound.section.clone(),
+                title,
+                fields: Vec::new(),
+                ..table.shape()
+            }
+        } else {
+            let mut known = sections.iter();
+            let found = known.find(|s| s.id == bound.section && !s.removed);
+            found.cloned().ok_or_else(|| PluginError::NotLinked {
+                table: table.title.clone(),
+                field: None,
+            })?
+        };
+        let before = section.clone();
+        for need in &table.fields {
+            if !bound.fields.contains_key(&need.name) {
+                let labels: Vec<String> = section.shown().map(|f| f.label.clone()).collect();
+                let kind = match &need.kind {
+                    NeedKind::Money { total } => FieldKind::Money {
+                        currency: currency.clone().ok_or_else(|| PluginError::NotLinked {
+                            table: table.title.clone(),
+                            field: Some(need.label.clone()),
+                        })?,
+                        total: *total,
+                    },
+                    NeedKind::Link { role } => FieldKind::Link {
+                        section: target[role].section.clone(),
+                    },
+                    // Its options come below.
+                    NeedKind::Choice { .. } => FieldKind::Choice {
+                        options: Vec::new(),
+                    },
+                    other => other.wish(),
+                };
+                let field = Field {
+                    id: id(),
+                    label: free(&need.label, &plugin.name, &labels),
+                    kind,
+                    removed: false,
+                };
+                bound.fields.insert(need.name.clone(), field.id.clone());
+                section.fields.push(field);
+            }
+            let NeedKind::Choice { options } = &need.kind else {
+                continue;
+            };
+            let field = &bound.fields[&need.name];
+            let Some(FieldKind::Choice { options: theirs }) = section
+                .fields
+                .iter_mut()
+                .find(|f| f.id == *field)
+                .map(|f| &mut f.kind)
+            else {
+                continue;
+            };
+            let named = bound.options.entry(need.name.clone()).or_default();
+            for option in options {
+                if named.contains_key(&option.name) {
+                    continue;
+                }
+                let labels: Vec<String> = theirs.iter().map(|o| o.label.clone()).collect();
+                let new = id();
+                named.insert(option.name.clone(), new.clone());
+                theirs.push(crate::section::ChoiceOption {
+                    id: new,
+                    label: free(&option.label, &plugin.name, &labels),
+                    tone: Default::default(),
+                    removed: false,
+                });
+            }
+        }
+        if section != before || fresh.contains(table.role.as_str()) {
+            section.rev += 1;
+            section.check()?;
+            made.push(section);
+        }
+    }
+    Ok(made)
+}
+
+/// `label`, or with whose it is when something has that name.
+fn free(label: &str, whose: &str, taken: &[String]) -> String {
+    match taken.iter().any(|t| same_name(t, label)) {
+        true => format!("{label} ({whose})"),
+        false => label.to_string(),
+    }
+}
+
 /// The needs of `table` that `section` has a field for, by label and kind.
 fn alike<'a>(table: &'a Table, section: &'a Section) -> Vec<(&'a Need, &'a Field)> {
     let kind = |need: &NeedKind, field: &FieldKind| {
         matches!(
             (need, field),
             (NeedKind::Text, FieldKind::Text)
-                | (NeedKind::Number, FieldKind::Number { .. })
-                | (NeedKind::Money, FieldKind::Money { .. })
+                | (NeedKind::Number { .. }, FieldKind::Number { .. })
+                | (NeedKind::Money { .. }, FieldKind::Money { .. })
                 | (NeedKind::Date, FieldKind::Date)
                 | (NeedKind::Choice { .. }, FieldKind::Choice { .. })
                 | (NeedKind::Link { .. }, FieldKind::Link { .. })

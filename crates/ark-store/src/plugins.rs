@@ -5,8 +5,8 @@
 
 use std::collections::BTreeMap;
 
-use ark_core::plugin::{Links, Opened, Plugin, PluginError, PluginOp, Put};
-use ark_core::section::{Decimal, Row, Section, SectionError, Value, Values, Wrote};
+use ark_core::plugin::{make, Links, Opened, Plugin, PluginError, PluginOp, Put};
+use ark_core::section::{Currency, Decimal, Row, Section, SectionError, Value, Values, Wrote};
 use ark_core::ArtifactId;
 use serde::{Deserialize, Serialize};
 
@@ -95,9 +95,19 @@ struct Use {
 
 impl Store {
     /// Installs a plugin, another version of it, or other links for it. Only for the person.
-    pub fn install_plugin(&self, scope: &str, plugin: Plugin, links: Links) -> Result<Installed> {
+    /// Each section, field and option `links` leaves out is made with it, all of it or nothing;
+    /// new amounts are in `currency`.
+    pub fn install_plugin(
+        &self,
+        scope: &str,
+        plugin: Plugin,
+        mut links: Links,
+        currency: Option<Currency>,
+    ) -> Result<Installed> {
         plugin.check()?;
         self.transact_records(scope, |tx| {
+            let made = make(&plugin, &mut links, &tx.sections()?, currency)?;
+            tx.save_shapes(&made)?;
             let old: Option<Installed> = tx.one(PLUGIN, &plugin.id)?;
             let before = match old {
                 Some(old) if old.now.plugin.source != plugin.source => {

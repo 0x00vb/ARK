@@ -60,6 +60,21 @@ async function openModelMenu(page) {
   await page.locator('.identity-row[data-row="model"]').click();
 }
 
+/// The scenarios read numbers as written in one country, whatever this computer is set to. What the
+/// runtime said is kept in `saidRegion`.
+const inTheStates = () => {
+  const pin = () => {
+    const root = document.documentElement;
+    if (!root?.hasAttribute("data-region") || window.saidRegion !== undefined) return;
+    window.saidRegion = root.dataset.region;
+    root.dataset.region = "US";
+    seen.disconnect();
+  };
+  const seen = new MutationObserver(pin);
+  seen.observe(document, { childList: true });
+  pin();
+};
+
 const scenarios = {
   async "product-followups"(page) {
     const calls=[];page.on('request',request=>{if(request.method()==='POST'&&new URL(request.url()).pathname==='/rpc') calls.push(request.postDataJSON());});
@@ -1403,6 +1418,7 @@ async function files(page) {
   });
   await page.getByRole("tab", { name: "Charts" }).click();
   await page.getByRole("heading", { name: "Quarterly sales" }).waitFor();
+  await page.locator('.sh-chart svg[role="img"]').waitFor();
   assert.equal(await page.locator('.sh-chart svg[role="img"]').count(), 1);
   assert.equal(await page.locator('.sh-chart table[aria-label="Quarterly sales data"]').count(), 1);
   await shot(page, "office-charts-wide");
@@ -3357,6 +3373,7 @@ async function linked(page) {
 
   // The other computer's page, as a window opens it: the token leaves the address, the item stays.
   const there = await page.context().browser().newPage();
+  await there.addInitScript(inTheStates);
   await there.addInitScript(() => {
     window.__addresses = [];
     const replace = history.replaceState.bind(history);
@@ -3838,6 +3855,7 @@ scenarios["section-chart"] = async (page) => {
 
 scenarios.sections = async (page) => {
   await page.waitForFunction(() => window.ark.summary()?.location?.project);
+  if (process.platform !== "linux") assert.match(await page.evaluate(() => window.saidRegion), /^[A-Z]{2}$/, "the page knows this computer's country");
   const op = (op, input = {}) => page.evaluate(([op, input]) => window.ark.call("folder_sections", { project: window.ark.summary().location.project, op, input }), [op, input]);
   const view = page.locator(".sect:visible"), panel = view.locator(".sched-panel"), bar = view.locator(".sect-bar"), toast = page.locator("#toast");
   const row = (words) => view.locator(".sect-row", { hasText: words });
@@ -4620,6 +4638,7 @@ try {
   const reload = page.reload.bind(page);
   page.reload = async (options) => { await globalThis.rpcIdle(); return reload(options); };
   if (scenario === 'file-viewer-consumer') page.on('console', message => { if (message.type() === 'error') console.error('consumer console:', message.text()); });
+  await page.addInitScript(inTheStates);
   if (inits[scenario]) await page.addInitScript(inits[scenario]);
   if (scenario === "dictation") {
     let firstStatus = true;

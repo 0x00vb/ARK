@@ -1961,6 +1961,7 @@ async function browserview(page) {
   const until = (what) => page.waitForFunction((w) => window.calls.at(-1)?.[0] === w, what);
 
   // A local address typed without a scheme opens over http, at the panel's place in the pane.
+  await page.waitForFunction(() => window.ark.location?.session);
   await page.evaluate(() => window.ark.openPanel("browser", { locator: "localhost:3000" }));
   await page.waitForFunction(() => window.calls.some((c) => c[0] === "show" && c[2] === "http://localhost:3000"));
   // Wait for the pane to finish opening, then compare the last place with the pane.

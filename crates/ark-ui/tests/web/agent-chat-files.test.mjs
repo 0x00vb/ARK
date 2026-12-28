@@ -138,6 +138,7 @@ test("a file link in an agent chat opens in the agent's chat location", () => fi
   await draw(page);
   await page.locator(".chat-view a.file-link").click();
   await page.locator("textarea.wb-editor, .fv-body").first().waitFor();
+  for (let i = 0; i < 100 && !files(calls, "file_read").length; i++) await page.waitForTimeout(20);
   await settle();
   const reads = files(calls, "file_read");
   assert.ok(reads.length > 0, "the file was read");

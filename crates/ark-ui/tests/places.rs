@@ -5652,9 +5652,8 @@ async fn an_agent_here_puts_an_agent_on_the_linked_computer_in_ask_first() {
     assert_eq!(
         ask["request"]["items"],
         json!([{
-            "agent": "scout", "title": "scout", "look": "", "place": "vps",
-            "chats": [{ "title": title, "before": "", "after": "Ask first" }],
-            "more": 0, "note": null
+            "agent": "scout", "title": "scout", "place": "vps",
+            "chats": [{ "title": title, "before": "", "after": "Ask first" }]
         }]),
         "{ask}"
     );

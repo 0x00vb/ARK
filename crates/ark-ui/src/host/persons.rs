@@ -1291,7 +1291,9 @@ mod tests {
                 to: true,
             },
         };
-        let result = host.apply_permissions(&by, vec![valid, itself]).await;
+        let result = host
+            .apply_permissions(&by, vec![valid, itself], Vec::new())
+            .await;
         assert_eq!(result.err(), Some(AgentsError::Itself));
         let stored: SessionRecord =
             serde_json::from_value(host.engine.store.get_session(&chat).unwrap().unwrap()).unwrap();
@@ -1341,7 +1343,7 @@ mod tests {
             want: Want::ActsAlone { to: Acts::Alone },
         };
         assert_eq!(
-            host.resolve_permissions(&by, &[ask("Bot")]).err(),
+            host.resolve_permissions(&by, &[ask("Bot")]).await.err(),
             Some(AgentsError::SameName)
         );
         // The two are told apart by what agents.list gives them, never by guessing.
@@ -1352,7 +1354,10 @@ mod tests {
             .map(|a| a.id.clone().unwrap())
             .collect();
         assert_eq!(ids.len(), 2, "{ids:?}");
-        let one = host.resolve_permissions(&by, &[ask(&ids[0])]).unwrap();
+        let one = host
+            .resolve_permissions(&by, &[ask(&ids[0])])
+            .await
+            .unwrap();
         assert_eq!(
             one.items
                 .iter()
@@ -1360,7 +1365,10 @@ mod tests {
                 .collect::<Vec<_>>(),
             [ids[0].as_str()]
         );
-        let one = host.resolve_permissions(&by, &[ask("bot-a")]).unwrap();
+        let one = host
+            .resolve_permissions(&by, &[ask("bot-a")])
+            .await
+            .unwrap();
         assert_eq!(
             one.items
                 .iter()
@@ -1370,11 +1378,11 @@ mod tests {
         );
         // "helper" is one agent's name and the other's title: refused, not guessed.
         assert_eq!(
-            host.resolve_permissions(&by, &[ask("helper")]).err(),
+            host.resolve_permissions(&by, &[ask("helper")]).await.err(),
             Some(AgentsError::SameName)
         );
         for (asked, agent) in [("desk-2", "desk-2"), ("Desk", "helper")] {
-            let one = host.resolve_permissions(&by, &[ask(asked)]).unwrap();
+            let one = host.resolve_permissions(&by, &[ask(asked)]).await.unwrap();
             assert_eq!(
                 one.items
                     .iter()
@@ -1384,7 +1392,7 @@ mod tests {
             );
         }
         assert_eq!(
-            host.resolve_permissions(&by, &[ask("nobody")]).err(),
+            host.resolve_permissions(&by, &[ask("nobody")]).await.err(),
             Some(AgentsError::NoSuchAgent)
         );
     }
@@ -1664,10 +1672,15 @@ mod tests {
             want: Want::Folder { to: path.into() },
         };
 
-        let refused = host.resolve_permissions(&alfred(), &[ask(&dirs_home())]);
+        let refused = host
+            .resolve_permissions(&alfred(), &[ask(&dirs_home())])
+            .await;
         assert_eq!(refused.err(), Some(AgentsError::Folder));
 
-        let resolved = host.resolve_permissions(&alfred(), &[ask(&to)]).unwrap();
+        let resolved = host
+            .resolve_permissions(&alfred(), &[ask(&to)])
+            .await
+            .unwrap();
         assert_eq!(resolved.changes.len(), 1);
         assert_eq!(resolved.items[0].chats[0].title, "Folder");
         assert_eq!(resolved.items[0].chats[0].after, to);
@@ -1678,7 +1691,7 @@ mod tests {
         );
 
         let applied = host
-            .apply_permissions(&alfred(), resolved.changes)
+            .apply_permissions(&alfred(), resolved.changes, Vec::new())
             .await
             .unwrap();
         assert_eq!(applied.changed.len(), 1);
@@ -1688,7 +1701,9 @@ mod tests {
         );
 
         let undo = applied.changed[0].reversed();
-        host.apply_permissions(&alfred(), vec![undo]).await.unwrap();
+        host.apply_permissions(&alfred(), vec![undo], Vec::new())
+            .await
+            .unwrap();
         assert_eq!(host.own_folder(&scope).unwrap(), None);
     }
 

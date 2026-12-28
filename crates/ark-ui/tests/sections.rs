@@ -290,7 +290,7 @@ async fn a_table_is_shown_before_it_comes_in_and_goes_with_one_undo() {
     let import = import(shown["digest"].as_str().unwrap());
     for _ in 0..2 {
         let done = w.person("import", import.clone()).await.unwrap();
-        assert_eq!(done, json!({ "count": 2, "wrong_count": 1 }));
+        assert_eq!(done, json!({}));
     }
     let rows = w.person("rows", all.clone()).await.unwrap();
     assert_eq!(rows["totals"]["fee"], json!({ "money": 124250 }));
@@ -302,10 +302,34 @@ async fn a_table_is_shown_before_it_comes_in_and_goes_with_one_undo() {
     let again = json!({ "section": id, "text": file["text"] });
     let shown = w.person("preview", again).await.unwrap();
     assert_eq!(
-        (&shown["count"], &shown["wrong_count"]),
-        (&json!(2), &json!(0))
+        (&shown["count"], &shown["same"]),
+        (&json!(0), &json!(2)),
+        "nothing comes in twice"
     );
-    assert_eq!(shown["rows"][0]["fee"], json!({ "money": 123000 }));
+    // The same list with one amount more changes that row, and one Undo takes only that back.
+    let next = json!({ "section": id, "text": "Name;Fee\nOpening;1.300\nNight;12,50\n", "by": { "field": "name" } });
+    let shown = w.person("preview", next.clone()).await.unwrap();
+    assert_eq!(
+        (&shown["count"], &shown["change_count"], &shown["same"]),
+        (&json!(0), &json!(1), &json!(1)),
+        "{shown}"
+    );
+    let mut import = next;
+    import["key"] = json!("next");
+    import["digest"] = shown["digest"].clone();
+    for _ in 0..2 {
+        w.person("import", import.clone()).await.unwrap();
+    }
+    let rows = w.person("rows", all.clone()).await.unwrap();
+    assert_eq!(
+        (&rows["count"], &rows["totals"]["fee"]),
+        (&json!(2), &json!({ "money": 131250 }))
+    );
+    w.person("undo_write", json!({ "key": "next" }))
+        .await
+        .unwrap();
+    let rows = w.person("rows", all.clone()).await.unwrap();
+    assert_eq!(rows["totals"]["fee"], json!({ "money": 124250 }));
     w.person("undo_write", json!({ "key": "in" }))
         .await
         .unwrap();

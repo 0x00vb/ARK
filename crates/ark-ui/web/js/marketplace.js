@@ -246,7 +246,7 @@ function marketplace(el, ark) {
       const host = h("div.market-plugin-settings");
       clear(body).append(h("div.market-detail-head", back),
         h("section.market-detail", entryIcon(entry), h("div", h("h2", entry.name), h("p", entry.summary))),
-        entry.skills?.length ? h("section", h("h3.market-heading", "Included skills"), h("ul.market-includes", entry.skills.map(skill => h("li", skill.name)))) : null,
+        ...(entry.skills?.length ? [h("section", h("h3.market-heading", "Included skills"), h("ul.market-includes", entry.skills.map(skill => h("li", skill.name))))] : []),
         host);
       mountedAppId = entry.id;
       try { detailControl = entry.render(host, ark) || null; }
@@ -273,7 +273,7 @@ function marketplace(el, ark) {
       h("div.market-detail-actions", primary,
         h("p.market-state", entry.unavailable ? entry.unavailableReason : connection?.state === "connected" ? "Connected" : "Continue in your browser")),
       h("dl.market-facts", h("div", h("dt", "Connection"), h("dd", entry.source === "managed" ? "Requires an ARK Account" : "Stored on this computer")), h("div", h("dt", "Data"), h("dd", data))),
-      connection?.state === "connected" ? h("button.btn.ghost.small.market-remove-detail", { type: "button", onclick: () => disconnect(entry) }, "Disconnect") : null,
+      ...(connection?.state === "connected" ? [h("button.btn.ghost.small.market-remove-detail", { type: "button", onclick: () => disconnect(entry) }, "Disconnect")] : []),
       ...catalogStatus(),
       notice,
     );

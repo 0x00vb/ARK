@@ -20,6 +20,7 @@ export const SECTION = "section:";
 const WIDTH = { text: [120, "1fr"], link: [120, "1fr"], file: [120, "1fr"], choice: [112, "0.7fr"], date: [96, "96px"], number: [96, "110px"], money: [120, "130px"] };
 const NAME = 180;
 const NARROW = 560;
+const MATCHED = "ark.sections.matched:";
 
 const looks = () => { try { return JSON.parse(localStorage.getItem(LOOK)) || {}; } catch { return {}; } };
 
@@ -202,34 +203,43 @@ function sectionView(el, ark, store, kept, id, params, count) {
   chosen.onchange = async () => {
     const file = chosen.files[0];
     chosen.value = "";
-    if (file) await preview({ text: await file.text(), columns: null, key: crypto.randomUUID() });
+    if (file) await preview({ text: await file.text(), key: crypto.randomUUID() });
   };
   el.addEventListener("dragover", (e) => { if (at && !at.unsaved && !at.away && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); e.stopPropagation(); } });
   el.addEventListener("drop", async (e) => {
     const file = [...e.dataTransfer?.files || []].find((f) => /\.(csv|tsv|txt)$/i.test(f.name));
     if (!file || !at || at.unsaved || at.away) return;
     e.preventDefault(); e.stopPropagation();
-    await preview({ text: await file.text(), columns: null, key: crypto.randomUUID() });
+    await preview({ text: await file.text(), key: crypto.randomUUID() });
   });
+
+  /// Where the columns of a file like this one went the last time.
+  const matched = () => { try { return JSON.parse(localStorage.getItem(MATCHED + id)); } catch { return null; } };
+  const heads = (columns) => JSON.stringify(columns.map((c) => c.head));
 
   async function preview(next) {
     close();
+    const read = (columns, by) => ask("preview", { section: id, text: next.text, ...(columns ? { columns } : {}), ...(by ? { by } : {}) });
     try {
-      const got = await ask("preview", { section: id, text: next.text, ...(next.columns ? { columns: next.columns } : {}) });
+      let got = await read(next.columns, next.by);
+      const was = next.columns ? null : matched();
+      // A field that went since is matched again.
+      if (was?.heads === heads(got.columns)) got = await read(was.columns, next.by).catch(() => got);
       bring = { ...next, ...got, picks: got.columns.map(({ field, style }) => ({ field, style })) };
       draw();
     } catch (error) { failed(error); }
   }
 
   async function bringIn() {
-    const { key, digest, text, picks } = bring;
+    const { key, digest, text, picks, by, count: added, change_count: changed } = bring;
     bar.querySelector(".primary").disabled = true;
     try {
-      const got = await ask("import", { key, digest, section: id, text, columns: picks });
+      await ask("import", { key, digest, section: id, text, columns: picks, by });
+      localStorage.setItem(MATCHED + id, JSON.stringify({ heads: heads(bring.columns), columns: picks.map(({ field }) => ({ field })) }));
       bring = null;
-      done(key, `${count.format(got.count)} added`);
+      done(key, [added || !changed ? `${count.format(added)} added` : "", changed ? `${count.format(changed)} changed` : ""].filter(Boolean).join(", "));
     } catch (error) {
-      if (error instanceof Refused && error.refused.code === "stale") return preview({ text, key, columns: picks });
+      if (error instanceof Refused && error.refused.code === "stale") return preview({ text, key, columns: picks, by });
       failed(error); drawBar();
     }
   }
@@ -240,6 +250,13 @@ function sectionView(el, ark, store, kept, id, params, count) {
     clear(matches);
     if (!bring) return;
     const again = (i, change) => { const picks = bring.picks.map((p, n) => (n === i ? { ...p, ...change } : p)); void preview({ text: bring.text, key: bring.key, columns: picks }); };
+    const labelOf = (fid) => at.section.fields.find((f) => f.id === fid)?.label;
+    if (bring.keys.length) {
+      const pick = h("select.sched-input", { "aria-label": "Rows already here", onchange: () => void preview({ text: bring.text, key: bring.key, columns: bring.picks, by: pick.value ? { field: pick.value } : "add" }) },
+        bring.keys.map((fid) => h("option", { value: fid }, `Change by ${labelOf(fid)}`)), h("option", { value: "" }, "Add again"));
+      pick.value = bring.by.field || "";
+      matches.append(h("div.sect-match", h("span.sect-found-name", { "data-wide": "" }, "Rows already here"), pick));
+    }
     // A column named as its field, and read for sure, needs no look.
     matches.append(...bring.columns.map((c, i) => {
       const field = at.section.fields.find((f) => f.id === c.field);
@@ -248,7 +265,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
         h("option", { value: "" }, "Leave out"), shownFields(at.section).map((f) => h("option", { value: f.id, disabled: f.id !== c.field && bring.picks.some((p) => p.field === f.id) }, f.label)));
       pick.value = c.field || "";
       const ways = c.unsure && c.style ? (c.style.startsWith("decimal") ? ["decimal_point", "decimal_comma"] : ["day_first", "month_first"]) : [];
-      return h("div.sect-match", h("span.sect-found-name", c.head || "No name"), pick,
+      return h("div.sect-match", h("span.sect-found-name", c.head || "No name"), h("span.sect-sample", c.sample), pick,
         ways.length ? h("div.segs", { role: "group", "aria-label": `How ${c.head} is written` }, ways.map((w) => h("button.seg", { type: "button", "aria-pressed": String(w === c.style), onclick: () => again(i, { style: w }) }, STYLES[w]))) : null);
     }).filter(Boolean));
     matches.hidden = !matches.childElementCount;
@@ -279,9 +296,11 @@ function sectionView(el, ark, store, kept, id, params, count) {
     clear(bar);
     const button = (words, run, kind = "ghost") => h(`button.btn.${kind}.small`, { type: "button", onclick: run }, words);
     if (bring) {
-      bar.append(h("span.sect-says", bring.wrong_count ? `${count.format(bring.wrong_count)} left out` : ""), button("Discard", () => { bring = null; draw(); }),
-        button(`Bring in ${count.format(bring.count)}`, () => void bringIn(), "primary"));
-      bar.querySelector(".primary").disabled = !bring.count;
+      const { count: added, change_count: changed, same, wrong_count: wrong } = bring;
+      const says = [same ? `${count.format(same)} the same` : "", wrong ? `${count.format(wrong)} left out` : ""].filter(Boolean).join(", ");
+      const does = changed ? `Change ${count.format(changed)}${added ? `, add ${count.format(added)}` : ""}` : `Bring in ${count.format(added)}`;
+      bar.append(h("span.sect-says", says), button("Discard", () => { bring = null; draw(); }), button(does, () => void bringIn(), "primary"));
+      bar.querySelector(".primary").disabled = !added && !changed;
     } else if (at.offer) {
       const { offer, shape } = at.offer;
       const words = at.unsaved ? `Keep “${at.section.title}”?` : changes(at.offer).join(". ");
@@ -316,20 +335,28 @@ function sectionView(el, ark, store, kept, id, params, count) {
     return Math.max(WIDTH[field.kind][0], ...held(field).map((value) => show(field, value, inColumn(field)).length * 9));
   }
 
-  const held = (field) => (bring ? bring.rows.map((values) => values[field.id]) : [...found.rows.map((r) => r.values[field.id]), found.totals[field.id]]);
+  /// The rows a table would leave: those it changes with what they hold now, then the new ones.
+  const brought = () => [...bring.changes.map(({ row, values }) => ({ values: { ...row.values, ...values }, was: row.values, changed: values })), ...bring.rows.map((values) => ({ values }))];
+  const held = (field) => (bring ? [...bring.changes.flatMap(({ row, values }) => [row.values[field.id], values[field.id]]), ...bring.rows.map((values) => values[field.id])] : [...found.rows.map((r) => r.values[field.id]), found.totals[field.id]]);
   /// A column writes its cents when one of its amounts has some, so the digits line up.
   const inColumn = (field) => ({ ...by(), short: held(field).every((value) => isRound(field, value, by())) });
 
   const choiceMark = (field, value) => { const o = value && optionOf(field, value.choice); return o ? [h("span.sect-dot", { "data-tone": o.tone }), o.label] : ""; };
-  const cell = (field, row, words = (f, value) => show(f, value, inColumn(f))) => h("span.sect-cell", { role: "gridcell", "data-kind": field.kind, "data-new": isNew(field) ? "" : null }, field.kind === "choice" ? choiceMark(field, row.values[field.id]) : words(field, row.values[field.id]));
+  const isChanged = (field, row) => !!row.changed && field.id in row.changed;
+  const cell = (field, row, words = (f, value) => show(f, value, inColumn(f))) => {
+    const holds = (value) => (field.kind === "choice" ? choiceMark(field, value) : words(field, value));
+    const changed = isChanged(field, row);
+    return h("span.sect-cell", { role: "gridcell", "data-kind": field.kind, "data-new": isNew(field) || changed ? "" : null, "data-changed": changed ? "" : null },
+      changed && row.was[field.id] ? h("del.sect-was", holds(row.was[field.id])) : null, changed ? h("span", holds(row.values[field.id])) : holds(row.values[field.id]));
+  };
   const alone = (field, value) => showNamed(field, value, inColumn(field));
 
   function listRow(row, fields, shown, i) {
     const wide = width >= NARROW;
-    const others = fields.slice(1), amount = others.find((f) => f.kind === "money" && row.values[f.id]) || others.find((f) => isAmount(f) && row.values[f.id]) || others.find((f) => f.kind === "date" && row.values[f.id]);
-    const under = others.find((f) => f !== amount && row.values[f.id]);
-    const line = h("div.sect-row", { role: "row", tabindex: "-1", "data-id": row.id || null, "aria-rowindex": String(i + 2), "data-in": bring ? "" : null },
-      wide ? shown.map((f) => cell(f, row)) : [h("span.sect-two", cell(fields[0], row), under ? cell(under, row, alone) : null), amount ? h("span.sect-cell", { role: "gridcell", "data-kind": amount.kind }, alone(amount, row.values[amount.id])) : null]);
+    const others = fields.slice(1), amount = others.find((f) => isAmount(f) && isChanged(f, row)) || others.find((f) => f.kind === "money" && row.values[f.id]) || others.find((f) => isAmount(f) && row.values[f.id]) || others.find((f) => f.kind === "date" && row.values[f.id]);
+    const under = others.find((f) => f !== amount && isChanged(f, row)) || others.find((f) => f !== amount && row.values[f.id]);
+    const line = h("div.sect-row", { role: "row", tabindex: "-1", "data-id": row.id || null, "aria-rowindex": String(i + 2), "data-in": bring && !row.was ? "" : null },
+      wide ? shown.map((f) => cell(f, row)) : [h("span.sect-two", cell(fields[0], row), under ? cell(under, row, alone) : null), amount ? cell(amount, row, alone) : null]);
     if (bring || at.unsaved) return line;
     line.onclick = () => openRow(row);
     bindContextMenu(line, () => [{ label: "Open", run: () => openRow(row) }, at.away ? null : { label: "Delete", danger: true, run: () => void removeRow(row) }]);
@@ -343,8 +370,8 @@ function sectionView(el, ark, store, kept, id, params, count) {
     table.style.setProperty("--cols", shown.map((f, i) => (i ? `minmax(${least(f)}px, ${isAmount(f) ? `${Math.max(least(f), parseInt(WIDTH[f.kind][1], 10))}px` : WIDTH[f.kind][1]})` : `minmax(${NAME}px, 2fr)`)).join(" "));
     table.setAttribute("aria-label", section.title);
     const from = bring || found;
-    const rows = bring ? bring.rows.map((values) => ({ values })) : found.rows;
-    table.setAttribute("aria-rowcount", String((from.count || 0) + 1));
+    const rows = bring ? brought() : found.rows;
+    table.setAttribute("aria-rowcount", String((from.count || 0) + (from.change_count || 0) + 1));
     const heads = h("div.sect-heads", { role: "row", hidden: !wide }, shown.map((f) => {
       const on = sort?.field === f.id;
       return h("button.sect-headcell", { type: "button", role: "columnheader", "data-kind": f.kind, "data-new": isNew(f) ? "" : null, disabled: !!bring || isNew(f), "aria-sort": on ? (sort.down ? "descending" : "ascending") : null, onclick: () => {
@@ -355,7 +382,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
       } }, h("span.sect-found-name", f.kind === "money" ? `${f.label} ${mark(f.currency)}` : f.label), on ? icon(sort.down ? "arrow-down" : "arrow-up") : null);
     }));
     const totals = !bring && shown.some((f) => found.totals[f.id]) && rows.length > 1 ? h("div.sect-totals", { role: "row" }, shown.map((f, i) => h("span.sect-cell", { role: "gridcell", "data-kind": f.kind }, i ? (found.totals[f.id] ? show(f, found.totals[f.id], inColumn(f)) : "") : count.format(found.count)))) : null;
-    const wrong = bring ? bring.wrong.map((w) => h("div.sect-row.sect-wrong", { role: "row" }, h("span.sect-cell", { role: "gridcell" }, `Line ${w.line}: ${w.why.code === "unknown_row" ? `there is no “${w.why.about}” to link to` : refusal(w.why, section).words}`))) : [];
+    const wrong = bring ? bring.wrong.map((w) => h("div.sect-row.sect-wrong", { role: "row" }, h("span.sect-cell", { role: "gridcell" }, `Line ${w.line}: ${w.why.code === "unknown_row" ? `there is no “${w.why.about}” to link to` : w.why.code === "unknown_option" ? `“${w.why.about}” is not one of the options` : w.why.code === "taken" ? `“${w.why.about}” is there more than once` : refusal(w.why, section).words}`))) : [];
     const top = table.scrollTop;
     table.replaceChildren(heads, ...rows.map((r, i) => listRow(r, fields, shown, i)), ...wrong, ...(from.more ? [h("button.sect-more", { type: "button", onclick: () => void load(found.rows.at(-1).id) }, "Show more")] : []), ...(totals ? [totals] : []));
     table.scrollTop = top;
@@ -423,8 +450,9 @@ function sectionView(el, ark, store, kept, id, params, count) {
     if (none && !words) { find.hidden = add.hidden = views.hidden = true; }
     table.hidden = none || as !== "list"; lanes.hidden = none || as !== "board"; stage.hidden = !none;
     if (none) {
-      const action = words ? { label: "Clear search", ghost: true, run: () => { find.value = ""; find.focus(); void load(); } } : { label: "New", run: () => openRow(null) };
+      const action = words ? { label: "Clear search", ghost: true, run: () => { find.value = ""; find.focus(); void load(); } } : at.away ? undefined : { label: "New", run: () => openRow(null) };
       stage.replaceChildren(emptyState({ pose: words ? undefined : "organizes", line: words ? `Nothing for ${echo(words)}` : `Nothing in ${at.section.title} yet`, action, status: !!words }));
+      if (!words && !at.away) stage.querySelector(".empty-action").after(h("button.btn.ghost.empty-action", { type: "button", onclick: () => chosen.click() }, "Import"));
     } else if (as === "board") drawBoard();
     else if (width) drawList(drawn());
     seen = new Map(found?.rows.map((r) => [r.id, r.rev]) || []);

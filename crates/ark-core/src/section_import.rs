@@ -1,7 +1,7 @@
 //! A table someone brings from elsewhere, read as rows of a section. Every guess is in the
 //! answer, so the person sees it before anything is written.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -36,8 +36,29 @@ pub struct Column {
     /// `None`: the column is left out.
     pub field: Option<String>,
     pub style: Option<Style>,
-    /// The values read well both ways, so the person should look.
+    /// A guess the values did not settle, so the person should look.
     pub unsure: bool,
+    /// The first value under it.
+    pub sample: String,
+}
+
+/// The field that says a line and a row are the same thing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum By {
+    /// A text that no two rows share and no two lines repeat, when the section has some already.
+    #[default]
+    Guess,
+    /// None: every line is a new row.
+    Add,
+    Field(String),
+}
+
+/// A row that is there, and what a line writes over it.
+#[derive(Clone, Debug, Serialize)]
+pub struct Change {
+    pub row: Row,
+    pub values: Values,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -50,20 +71,121 @@ pub struct Wrong {
 #[derive(Clone, Debug, Serialize)]
 pub struct Import {
     pub columns: Vec<Column>,
+    /// Never `Guess`.
+    pub by: By,
+    /// The fields `by` can be: those with a line for a row that is there.
+    pub keys: Vec<String>,
+    /// New rows.
     pub rows: Vec<Values>,
+    pub changes: Vec<Change>,
+    /// Lines that say what their row holds.
+    pub same: usize,
     pub wrong: Vec<Wrong>,
 }
 
 /// Rows of the linked sections, by section and name in lower case. `None`: several share it.
 pub type Names = BTreeMap<String, BTreeMap<String, Option<String>>>;
 
+/// Names of columns that mean the same, as lists from elsewhere write them.
+const ALIKE: &[&[&str]] = &[
+    &["name", "nombre", "nome", "nom"],
+    &[
+        "code",
+        "código",
+        "codigo",
+        "cod",
+        "sku",
+        "barcode",
+        "código de barras",
+        "codigo de barras",
+        "ean",
+        "codice",
+        "référence",
+        "referencia",
+        "referência",
+    ],
+    &[
+        "price",
+        "precio",
+        "preço",
+        "preco",
+        "prix",
+        "preis",
+        "prezzo",
+        "unit price",
+        "precio unitario",
+        "precio de venta",
+    ],
+    &["stock", "existencias", "estoque", "bestand", "inventory"],
+    &[
+        "quantity",
+        "qty",
+        "cantidad",
+        "quantidade",
+        "quantité",
+        "menge",
+        "quantità",
+    ],
+    &["date", "fecha", "data", "datum"],
+    &[
+        "amount", "importe", "monto", "valor", "montant", "betrag", "importo",
+    ],
+    &[
+        "phone",
+        "teléfono",
+        "telefono",
+        "telefone",
+        "téléphone",
+        "telefon",
+        "celular",
+        "mobile",
+    ],
+    &[
+        "email",
+        "e-mail",
+        "mail",
+        "correo",
+        "correo electrónico",
+        "correo electronico",
+    ],
+    &[
+        "address",
+        "dirección",
+        "direccion",
+        "endereço",
+        "endereco",
+        "adresse",
+        "indirizzo",
+        "domicilio",
+    ],
+    &[
+        "city",
+        "ciudad",
+        "cidade",
+        "ville",
+        "stadt",
+        "città",
+        "localidad",
+    ],
+    &[
+        "notes",
+        "notas",
+        "note",
+        "notizen",
+        "observaciones",
+        "observações",
+    ],
+];
+
 /// Reads `table`, whose first line has the names. With no `picks`, columns go to the fields
-/// they are named after.
+/// they are named after. `rows` are the section's: `by` says which lines change one of them.
 pub fn read(
     section: &Section,
     table: &[Vec<String>],
     picks: Option<&[Pick]>,
     names: &Names,
+    rows: &[Row],
+    by: &By,
 ) -> Result<Import, SectionError> {
     let Some((heads, lines)) = table.split_first() else {
         return Err(SectionError::NameField);
@@ -74,6 +196,10 @@ pub fn read(
     heads.resize(width, String::new());
     let mut columns = Vec::new();
     let mut fields: Vec<Option<&Field>> = Vec::new();
+    let guessed = match picks {
+        Some(_) => None,
+        None => guess_name(section, &heads, lines),
+    };
     for (at, head) in heads.iter().enumerate() {
         let pick = picks.map(|picks| picks.get(at).cloned().unwrap_or_default());
         let field = match &pick {
@@ -82,7 +208,8 @@ pub fn read(
                 .as_deref()
                 .map(|id| section.named(id))
                 .transpose()?,
-            None => section.shown().find(|field| is_named(field, head)),
+            None if guessed == Some(at) => section.shown().next(),
+            None => named_as(section, head),
         };
         // Two columns cannot fill one field.
         let field = field.filter(|field| {
@@ -90,26 +217,26 @@ pub fn read(
             !fields.iter().any(taken)
         });
         let values = lines.iter().filter_map(|line| line.get(at));
-        let (guess, unsure) = field.map_or((None, false), |field| style(field, values));
         let said = pick.and_then(|pick| pick.style);
+        let sample = values.clone().find(|cell| !cell.trim().is_empty());
+        let sample = sample.map_or(String::new(), |cell| cell.chars().take(80).collect());
+        let (guess, unsure) = field.map_or((None, false), |field| style(field, values));
         columns.push(Column {
             head: head.clone(),
             field: field.map(|field| field.id.clone()),
             style: said.or(guess),
-            unsure: unsure && said.is_none(),
+            unsure: (unsure && said.is_none()) || guessed == Some(at),
+            sample,
         });
         fields.push(field);
     }
-    let mut import = Import {
-        columns,
-        rows: Vec::new(),
-        wrong: Vec::new(),
-    };
+    let mut wrong = Vec::new();
+    let mut read: Vec<(usize, Values)> = Vec::new();
     for (at, line) in lines.iter().enumerate() {
         if line.iter().all(|cell| cell.trim().is_empty()) {
             continue;
         }
-        let cells = fields.iter().zip(&import.columns).zip(line);
+        let cells = fields.iter().zip(&columns).zip(line);
         let values: Result<Values, SectionError> = cells
             .filter_map(|((field, column), cell)| Some(((*field)?, column.style, cell.trim())))
             .filter(|(_, _, cell)| !cell.is_empty())
@@ -117,12 +244,162 @@ pub fn read(
                 Ok((field.id.clone(), Some(value(field, style, cell, names)?)))
             })
             .collect();
-        match values.and_then(|values| fits(section, values)) {
-            Ok(values) => import.rows.push(values),
-            Err(why) => import.wrong.push(Wrong { line: at + 2, why }),
+        match values {
+            Ok(values) => read.push((at + 2, values)),
+            Err(why) => wrong.push(Wrong { line: at + 2, why }),
         }
     }
+    let used = fields.iter().flatten().map(|field| field.id.as_str());
+    let keys: Vec<Key> = section
+        .shown()
+        .filter(|field| field.kind == FieldKind::Text && used.clone().any(|id| id == field.id))
+        .map(|field| Key::new(&field.id, &read, rows))
+        .filter(|key| key.met > 0)
+        .collect();
+    let by = match by {
+        By::Guess => guess_key(section, &keys, read.len()).map_or(By::Add, By::Field),
+        By::Field(id) => By::Field(section.named(id)?.id.clone()),
+        By::Add => By::Add,
+    };
+    let key = match &by {
+        By::Field(id) => Some(Key::new(id, &read, rows)),
+        By::Add | By::Guess => None,
+    };
+    let mut import = Import {
+        columns,
+        by: by.clone(),
+        keys: keys.iter().map(|key| key.field.to_string()).collect(),
+        rows: Vec::new(),
+        changes: Vec::new(),
+        same: 0,
+        wrong,
+    };
+    let mut told = BTreeSet::new();
+    for (line, values) in read {
+        let word = key.as_ref().and_then(|key| word_of(&values, key.field));
+        let there = match (&key, &word) {
+            (Some(key), Some(word)) => key.rows.get(word),
+            _ => None,
+        };
+        // Which of two is meant cannot be known.
+        let twice = word.filter(|word| there == Some(&None) || !told.insert(word.clone()));
+        let done = match (twice, there) {
+            (Some(word), _) => Err(SectionError::Taken(word)),
+            (None, Some(Some(row))) => over(section, row, values).map(|change| match change {
+                Some(change) => import.changes.push(change),
+                None => import.same += 1,
+            }),
+            (None, _) => fits(section, values).map(|values| import.rows.push(values)),
+        };
+        if let Err(why) = done {
+            import.wrong.push(Wrong { line, why });
+        }
+    }
+    import.wrong.sort_by_key(|wrong| wrong.line);
     Ok(import)
+}
+
+/// A text field read as what tells rows apart.
+struct Key<'a> {
+    field: &'a str,
+    /// The section's rows by what they hold there. `None`: several hold it.
+    rows: BTreeMap<String, Option<&'a Row>>,
+    /// Lines that hold what a row does.
+    met: usize,
+    /// No two rows and no two lines hold the same.
+    sure: bool,
+}
+
+impl<'a> Key<'a> {
+    fn new(field: &'a str, lines: &[(usize, Values)], all: &'a [Row]) -> Self {
+        let mut rows = BTreeMap::new();
+        for row in all {
+            if let Some(Value::Text(text)) = row.values.get(field) {
+                let held = rows.entry(word(text)).or_insert(Some(row));
+                if held.is_some_and(|held| held.id != row.id) {
+                    *held = None;
+                }
+            }
+        }
+        let words: Vec<String> = lines
+            .iter()
+            .filter_map(|(_, values)| word_of(values, field))
+            .collect();
+        let once = words.iter().collect::<BTreeSet<_>>().len() == words.len();
+        Self {
+            field,
+            met: words.iter().filter(|word| rows.contains_key(*word)).count(),
+            sure: once && rows.values().all(Option::is_some),
+            rows,
+        }
+    }
+}
+
+fn word(text: &str) -> String {
+    text.trim().to_lowercase()
+}
+
+fn word_of(values: &Values, field: &str) -> Option<String> {
+    match values.get(field) {
+        Some(Some(Value::Text(text))) => Some(word(text)),
+        _ => None,
+    }
+}
+
+/// What rows are told apart by, only where it is plain. Names repeat by chance, so they count
+/// when at least half of the lines are there already.
+fn guess_key(section: &Section, keys: &[Key], lines: usize) -> Option<String> {
+    let name = section.shown().next().map(|field| field.id.as_str());
+    let sure = keys.iter().filter(|key| key.sure);
+    let (names, others): (Vec<_>, Vec<_>) = sure.partition(|key| Some(key.field) == name);
+    let other = others.into_iter().max_by_key(|key| key.met);
+    let named = names.into_iter().find(|key| key.met * 2 >= lines);
+    other.or(named).map(|key| key.field.to_string())
+}
+
+/// What `values` change in `row`. An empty cell says nothing, so it takes nothing out.
+fn over(section: &Section, row: &Row, values: Values) -> Result<Option<Change>, SectionError> {
+    let differs = |(id, value): &(String, Option<Value>)| row.values.get(id) != value.as_ref();
+    let values: Values = values.into_iter().filter(differs).collect();
+    section.write(&mut row.clone(), values.clone())?;
+    let change = Change {
+        row: row.clone(),
+        values,
+    };
+    Ok((!change.values.is_empty()).then_some(change))
+}
+
+/// The field a column is named after, or one whose name means the same.
+fn named_as<'a>(section: &'a Section, head: &str) -> Option<&'a Field> {
+    let has = |group: &[&str], name: &str| group.iter().any(|one| same_name(one, name));
+    let bare = head.rsplit_once(" (").map_or(head, |(name, _)| name);
+    let alike = |field: &&Field| {
+        let mut groups = ALIKE.iter();
+        groups.any(|group| has(group, bare) && has(group, &field.label))
+    };
+    section
+        .shown()
+        .find(|field| is_named(field, head))
+        .or_else(|| section.shown().find(alike))
+}
+
+/// The column of the names when none is called that: the first with words in every line.
+fn guess_name(section: &Section, heads: &[String], lines: &[Vec<String>]) -> Option<usize> {
+    let name = &section.shown().next()?.id;
+    let of = |head: &String| named_as(section, head).map(|field| &field.id);
+    if heads.iter().any(|head| of(head) == Some(name)) {
+        return None;
+    }
+    let full = |line: &&Vec<String>| line.iter().any(|cell| !cell.trim().is_empty());
+    let words = |at: usize| {
+        let mut lines = lines.iter().filter(full).peekable();
+        let reads = |line: &Vec<String>| {
+            let cell = line.get(at).map_or("", |cell| cell.trim());
+            cell.chars().any(char::is_alphabetic)
+        };
+        lines.peek().is_some() && lines.all(reads)
+    };
+    (0..heads.len()).find(|at| of(&heads[*at]).is_none() && words(*at))
 }
 
 /// `Fee`, or `Fee (USD)` as an export writes it.
@@ -333,7 +610,7 @@ mod tests {
                 .iter()
                 .map(|cell| vec!["x".to_string(), cell.to_string()]),
         );
-        read(&section(), &lines, picks, &Names::new()).unwrap()
+        read(&section(), &lines, picks, &Names::new(), &[], &By::Guess).unwrap()
     }
 
     fn values(import: &Import, field: &str) -> Vec<serde_json::Value> {
@@ -471,7 +748,7 @@ mod tests {
             ("twin".to_string(), None),
         ];
         let names = Names::from([("places".to_string(), BTreeMap::from(pier))]);
-        let import = read(&section(), &lines, None, &names).unwrap();
+        let import = read(&section(), &lines, None, &names, &[], &By::Guess).unwrap();
         let fields: Vec<_> = import.columns.iter().map(|c| c.field.as_deref()).collect();
         assert_eq!(fields, [Some("name"), Some("place"), None, None, None]);
         assert_eq!(import.rows.len(), 2);
@@ -482,5 +759,113 @@ mod tests {
             import.wrong[0].why,
             SectionError::UnknownRow("Nowhere".into())
         );
+    }
+
+    fn goods(rows: &[(&str, &str, &str, i64)]) -> (Section, Vec<Row>) {
+        let section = serde_json::from_value(json!({ "id": "s", "title": "S", "fields": [
+            { "id": "name", "label": "Name", "kind": "text" },
+            { "id": "code", "label": "Code", "kind": "text" },
+            { "id": "price", "label": "Price", "kind": "money", "currency": "USD" }] }))
+        .unwrap();
+        let row = |(id, name, code, price): &(&str, &str, &str, i64)| {
+            serde_json::from_value(json!({ "id": id, "section": "s", "seq": 1, "rev": 3, "by": "user",
+                "values": { "name": { "text": name }, "code": { "text": code }, "price": { "money": price } } }))
+            .unwrap()
+        };
+        (section, rows.iter().map(row).collect())
+    }
+
+    #[test]
+    fn a_second_list_changes_the_rows_with_its_codes_and_adds_the_rest() {
+        let (section, rows) = goods(&[("a", "Lamp", "A1", 100), ("b", "Desk", "B2", 200)]);
+        let lines = table(&[
+            &["C\u{f3}digo", "Precio"],
+            &["a1", "1.50"],
+            &["B2", "2.00"],
+            &["C3", "9.00"],
+            &["A1", "7.00"],
+        ]);
+        let read = |lines: &[Vec<String>], by| {
+            super::read(&section, lines, None, &Names::new(), &rows, &by).unwrap()
+        };
+        // A code twice in the file is not taken for sure, but the person can say so.
+        assert_eq!(read(&lines, By::Guess).by, By::Add);
+        let import = read(&lines, By::Field("code".into()));
+        assert_eq!(import.keys, ["code"]);
+        assert_eq!((import.changes.len(), import.same), (1, 1));
+        assert_eq!(import.changes[0].row.id, "a");
+        let values = serde_json::to_value(&import.changes[0].values).unwrap();
+        assert_eq!(values["price"], json!({ "money": 150 }));
+        // A new row needs its name, and which of the two A1 is meant is not known.
+        let wrong: Vec<_> = import.wrong.iter().map(|w| (w.line, &w.why)).collect();
+        let twice = SectionError::Taken("a1".into());
+        assert_eq!(wrong, [(4, &SectionError::NameField), (5, &twice)]);
+        assert_eq!(read(&lines[..4], By::Guess).by, By::Field("code".into()));
+        let two = [
+            rows[0].clone(),
+            Row {
+                id: "z".into(),
+                ..rows[0].clone()
+            },
+        ];
+        let import = super::read(&section, &lines[..3], None, &Names::new(), &two, &By::Guess);
+        assert_eq!(import.unwrap().by, By::Add);
+    }
+
+    #[test]
+    fn a_name_that_is_there_by_chance_is_a_new_row() {
+        let (section, rows) = goods(&[("a", "Rent", "A1", 100), ("b", "Food", "B2", 200)]);
+        let by = |lines: &[&[&str]]| {
+            let read = super::read(
+                &section,
+                &table(lines),
+                None,
+                &Names::new(),
+                &rows,
+                &By::Guess,
+            );
+            read.unwrap().by
+        };
+        let one = by(&[
+            &["Name", "Price"],
+            &["Rent", "9"],
+            &["Bus", "2"],
+            &["Tea", "1"],
+        ]);
+        assert_eq!(one, By::Add);
+        let most = by(&[
+            &["Name", "Price"],
+            &["Rent", "9"],
+            &["Food", "2"],
+            &["Tea", "1"],
+        ]);
+        assert_eq!(most, By::Field("name".into()));
+    }
+
+    #[test]
+    fn columns_in_other_words_find_their_field() {
+        let (section, _) = goods(&[]);
+        let lines = table(&[
+            &["Ref", "SKU", "Art\u{ed}culo", "PRECIO (ARS)"],
+            &["9", "A1", "Mate 1", "1.500,50"],
+        ]);
+        let import = super::read(&section, &lines, None, &Names::new(), &[], &By::Guess).unwrap();
+        let read: Vec<_> = import
+            .columns
+            .iter()
+            .map(|c| (c.field.as_deref(), c.unsure))
+            .collect();
+        let price = (Some("price"), false);
+        assert_eq!(
+            read,
+            [
+                (None, false),
+                (Some("code"), false),
+                (Some("name"), true),
+                price
+            ]
+        );
+        assert_eq!(import.columns[3].sample, "1.500,50");
+        assert_eq!(import.rows.len(), 1);
     }
 }

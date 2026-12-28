@@ -59,9 +59,9 @@ enum Operation {
     Remove {
         section: String,
     },
-    /// What `text` (CSV) would add, before anything is written.
+    /// What `text` (CSV) would add and change, before anything is written.
     Preview(Table),
-    /// Adds the lines that fit, all or none. `undo_write` with `key` takes them all back.
+    /// Writes the lines that fit, all or none. `undo_write` with `key` takes them all back.
     Import {
         key: String,
         /// The preview's. When the lines read otherwise now, nothing comes in.
@@ -78,6 +78,9 @@ struct Table {
     /// What the person changed about each column.
     #[serde(default)]
     columns: Option<Vec<import::Pick>>,
+    /// Which lines change a row that is there.
+    #[serde(default)]
+    by: import::By,
 }
 
 impl Table {
@@ -92,8 +95,18 @@ impl Table {
         }
         let section = find(store, scope, &self.section)?;
         let names = store.names_to_link(scope, &section)?;
+        let rows = store
+            .find_rows(scope, &section.id, &Search::default(), MAX_ROWS)?
+            .rows;
         let table = ark_files::csv_rows(&self.text);
-        let import = import::read(&section, &table, self.columns.as_deref(), &names)?;
+        let import = import::read(
+            &section,
+            &table,
+            self.columns.as_deref(),
+            &names,
+            &rows,
+            &self.by,
+        )?;
         let digest = ark_core::ArtifactId::of_bytes(&serde_json::to_vec(&import)?).0;
         Ok((import, digest))
     }
@@ -215,24 +228,46 @@ pub(super) fn on(
         Operation::Preview(table) => o.read_sections(|store, scope| {
             let (mut import, digest) = table.read(store, scope)?;
             let (fits, wrong) = (import.rows.len(), import.wrong.len());
+            let changed = import.changes.len();
             import.rows.truncate(PREVIEW);
+            import.changes.truncate(PREVIEW);
             import.wrong.truncate(PREVIEW);
             let mut told = serde_json::to_value(&import)?;
             told["count"] = json!(fits);
+            told["change_count"] = json!(changed);
             told["wrong_count"] = json!(wrong);
             told["digest"] = json!(digest);
-            let cells = import.rows.iter().flat_map(BTreeMap::values).flatten();
-            told["names"] = json!(store.row_names(scope, cells.filter_map(linked))?);
+            let over = import.changes.iter().map(|change| &change.values);
+            let cells = import
+                .rows
+                .iter()
+                .chain(over)
+                .flat_map(BTreeMap::values)
+                .flatten();
+            let held = import
+                .changes
+                .iter()
+                .flat_map(|change| change.row.values.values());
+            told["names"] = json!(store.row_names(scope, cells.chain(held).filter_map(linked))?);
             Ok(told)
         }),
         Operation::Import { key, digest, table } => o.change_sections(PERSON, |store, scope| {
+            if store.has_batch(scope, &key)? {
+                return Ok(json!({}));
+            }
             let (import, now) = table.read(store, scope)?;
             if now != digest {
                 return Err(SectionError::Stale.into());
             }
-            let (count, wrong) = (import.rows.len(), import.wrong.len());
-            store.import_rows(scope, &table.section, &key, PERSON, import.rows)?;
-            Ok(json!({ "count": count, "wrong_count": wrong }))
+            store.import_rows(
+                scope,
+                &table.section,
+                &key,
+                PERSON,
+                import.rows,
+                import.changes,
+            )?;
+            Ok(json!({}))
         }),
     };
     match done {

@@ -29,7 +29,7 @@ beforeEach(async () => {
   await page.evaluate(async () => {
     const { pluginScreen } = await import("/js/plugin-screen.js");
     window.events = [];
-    window.screen_ = pluginScreen(document.querySelector(".pl-screen"), { decimals: { USD: 2 }, event: (e) => { events.push(e); window.answer?.(e); } });
+    window.screen_ = pluginScreen(document.querySelector(".pl-screen"), { decimals: { USD: 2 }, event: (e) => { events.push(e); window.answer?.(e); }, open: (role) => events.push({ open: role }) });
     window.draw = (body) => { try { screen_.draw({ body }); return "drawn"; } catch (e) { return e.constructor.name; } };
   });
 });
@@ -201,4 +201,28 @@ test("only a press prints: the paper alone, black on white in the dark, on a rol
     if (process.env.ARK_UI_SHOTS) await page.screenshot({ path: `${process.env.ARK_UI_SHOTS}/paper-${width}.png` });
   }
   for (const wrong of [{ name: "A", body: [{ is: "field", key: "a", label: "A" }] }, { name: "A", body: [{ is: "button", key: "a", text: "A" }] }, { name: 3, body: [] }, { name: "A" }]) assert.equal(await draw(screen(wrong)), "Unreadable");
+});
+
+test("a live field is heard while it is typed, once, and a button opens a list", async () => {
+  const paid = (live) => [{ is: "field", key: "paid", label: "Paid", kind: "money", currency: "USD", live, value: null }, { is: "button", key: "go", text: "Items", open: "items" }];
+  await draw(paid(true));
+  const field = page.getByRole("textbox", { name: "Paid" });
+  await field.pressSequentially("200");
+  await page.waitForFunction(() => events.length);
+  assert.deepEqual(await events(), [{ on: "typing", key: "paid", value: { money: 20000 } }]);
+  await draw(paid(true));
+  assert.equal(await field.inputValue(), "200", "what is typed stays");
+  await field.pressSequentially("0");
+  await field.press("Escape");
+  assert.deepEqual((await events()).at(-1), { on: "typing", key: "paid", value: null }, "and what is taken back is said");
+  await field.fill("5");
+  await field.press("Tab");
+  await page.waitForTimeout(200);
+  assert.deepEqual(await events(), [{ on: "change", key: "paid", value: { money: 500 } }], "leaving it says it once");
+  await page.getByRole("button", { name: "Items" }).click();
+  assert.deepEqual(await events(), [{ open: "items" }]);
+  await draw(paid(false));
+  await field.fill("7");
+  await page.waitForTimeout(200);
+  assert.deepEqual(await events(), []);
 });

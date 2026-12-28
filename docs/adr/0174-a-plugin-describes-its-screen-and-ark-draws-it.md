@@ -41,6 +41,8 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 | Point | Rule |
 |---|---|
 | Components | `column`, `row`, `text`, `button`, `field`, `choice`, `list`, `total`. Each has a key. An unknown one draws nothing. Text is text: no HTML, no address. No password field and no autofill |
+| Open a list | A property of a `button`: the role of one of its tables. The person's press shows that list, never another, and the code does not hear it |
+| Typing | A `field` with `live` tells the code each value that can be read while it is typed (`on: "typing"`). Other fields tell it only when the person leaves them or presses Enter |
 | Print | A property of a `button`: what goes on the paper, described with `column`, `row`, `text`, `list` and `total`. The person's press opens the system's print window, so code never opens it by itself, and it does not hear the press |
 | Events | `press`, `change`, `enter`, each with the component's key and its typed value. A scanner types and ends with Enter, so it is a `field` that keeps the focus |
 | Focus | Drawn again by key, so typing and focus stay. Focus does not leave the plugin by a redraw |

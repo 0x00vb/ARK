@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ark_core::section::{
     self, Change, Decimal, FieldKind, Row, Section, SectionError, Value, Values, Wrote,
 };
-use ark_core::section_import::Names;
+use ark_core::section_import::{self, Names};
 use ark_core::ArtifactId;
 use ark_os::text::plain;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -414,7 +414,14 @@ impl Store {
         self.transact_records(scope, |tx| tx.run_batch(batch, MAX_OPS, MAX_BATCH_BYTES))
     }
 
-    /// Adds rows read from elsewhere, as one batch with one undo.
+    /// Whether the batch of `key` is in: sent again, what it was read from may read otherwise.
+    pub fn has_batch(&self, scope: &str, key: &str) -> Result<bool> {
+        self.transact_records(scope, |tx| {
+            Ok(tx.one::<Ran>(RAN, key)?.is_some_and(|ran| !ran.undone))
+        })
+    }
+
+    /// Rows read from elsewhere, new and changed, as one batch with one undo.
     pub fn import_rows(
         &self,
         scope: &str,
@@ -422,8 +429,16 @@ impl Store {
         key: &str,
         by: &str,
         rows: Vec<Values>,
+        changes: Vec<section_import::Change>,
     ) -> Result<()> {
-        let batch = adding(section, key, by, rows);
+        let mut batch = adding(section, key, by, rows);
+        batch
+            .ops
+            .extend(changes.into_iter().map(|change| RowOp::Set {
+                row: change.row.id,
+                rev: change.row.rev,
+                values: change.values,
+            }));
         self.transact_records(scope, |tx| tx.run_batch(&batch, MAX_ROWS, MAX_IMPORT_BYTES))
     }
 

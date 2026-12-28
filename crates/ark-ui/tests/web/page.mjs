@@ -3673,6 +3673,32 @@ scenarios.sections = async (page) => {
   await view.getByRole("button", { name: "List", exact: true }).click();
   await view.locator(".sect-totals", { hasText: "14,001,784.65" }).waitFor();
   await shot(page, "sections-list");
+
+  // The same list again, in other words: what changes is seen beside what it was, and one Undo.
+  const second = "Trabajo,Cliente,Importe,Due,State\nLogo,Ana Torres,500.00,03/02/2027,Paid\nHosting,Ana Torres,99.90,28/02/2027,Late\nPrinting,,20.00,,Waiting\n";
+  await view.locator('input[type="file"]').first().setInputFiles({ name: "p.csv", mimeType: "text/csv", buffer: Buffer.from(second) });
+  await view.getByLabel("Cliente").selectOption({ label: "Client" });
+  await bar.getByRole("button", { name: "Change 1, add 1" }).waitFor();
+  assert.match(await view.locator(".sect-says").innerText(), /1 the same/);
+  assert.equal(await view.getByLabel("Trabajo").inputValue(), "name");
+  assert.equal(await view.locator('.sect-row [data-changed][data-kind="money"]').innerText(), "450\n500");
+  await shot(page, "sections-import-again");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await view.locator(".sect-two [data-kind], .sect-row > [data-changed]").first().waitFor();
+  await view.locator(".sect-two").first().waitFor();
+  await shot(page, "sections-import-again-phone");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await view.getByLabel("Rows already here").selectOption({ label: "Add again" });
+  await bar.getByRole("button", { name: "Bring in 3" }).waitFor();
+  await view.getByLabel("Rows already here").selectOption({ label: "Change by Concept" });
+  await bar.getByRole("button", { name: "Change 1, add 1" }).click();
+  await view.locator(".sect-totals", { hasText: "14,001,854.65" }).waitFor();
+  await view.locator('input[type="file"]').first().setInputFiles({ name: "p.csv", mimeType: "text/csv", buffer: Buffer.from(second) });
+  await view.locator(".sect-says", { hasText: "3 the same" }).waitFor();
+  assert.equal(await view.getByLabel("Cliente").locator("option:checked").innerText(), "Client", "the same columns are remembered");
+  await bar.getByRole("button", { name: "Discard" }).click();
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await view.locator(".sect-totals", { hasText: "14,001,784.65" }).waitFor();
   await view.getByRole("columnheader", { name: /Amount/ }).click();
   await view.locator(".sect-row:nth-child(2)", { hasText: "Retainer" }).waitFor();
   await view.getByRole("columnheader", { name: /Amount/ }).click();

@@ -610,7 +610,7 @@ fn a_full_table_comes_in_and_goes_at_once() {
     };
     let rows: Vec<_> = (0..MAX_ROWS - 1).map(row).collect();
     let started = std::time::Instant::now();
-    let import = || store.import_rows(SCOPE, "places", "all", "user", rows.clone());
+    let import = || store.import_rows(SCOPE, "places", "all", "user", rows.clone(), Vec::new());
     import().unwrap();
     import().unwrap();
     eprintln!("{} rows in: {:?}", rows.len(), started.elapsed());

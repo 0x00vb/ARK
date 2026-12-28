@@ -5,6 +5,8 @@ import { h, icon } from "./dom.js";
 import { inputs } from "./section-inputs.js";
 import { parse, show, showWhole } from "./section-values.js";
 
+/// How long after a key the code hears of it.
+const TYPING = 120;
 /// The most a pressed button waits for the code to draw.
 const BUSY = 5000;
 const NODES = 2000, DEEP = 6, LONG = 4000, SHORT = 80;
@@ -44,8 +46,8 @@ const NODE = {
   column: (n, read) => ({ of: listOf(n.of, NODES).map(read) }),
   row: (n, read) => ({ of: listOf(n.of, 4).map(read) }),
   text: (n) => ({ text: text(n.text, LONG), as: Object.hasOwn(AS, n.as ?? "plain") ? n.as ?? "plain" : no("a look") }),
-  button: (n, _, paper) => ({ text: text(n.text), main: flag(n.main), off: flag(n.off), print: n.print == null ? null : { name: text(n.print.name), body: paper(n.print.body) } }),
-  field: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), inside: flag(n.inside) }; },
+  button: (n, _, paper) => ({ text: text(n.text), main: flag(n.main), off: flag(n.off), open: n.open == null ? null : text(n.open), print: n.print == null ? null : { name: text(n.print.name), body: paper(n.print.body) } }),
+  field: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), live: flag(n.live), inside: flag(n.inside) }; },
   choice: (n) => ({ field: { id: "value", kind: "choice", label: text(n.label), options: listOf(n.options, 50).map((o) => ({ id: text(o.id), label: text(o.label), tone: TONES.includes(o.tone) ? o.tone : null })) }, value: n.value == null ? "" : text(n.value) }),
   total: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), quiet: flag(n.quiet) }; },
   list: (n) => {
@@ -87,16 +89,17 @@ function place(el, wanted) {
 }
 
 /// A control over one value. `sent(value, how)` when the person is done with it: `enter`, or
-/// `change` when they leave it.
-function control(field, by, sent) {
-  let words = "", held = "", dirty = false;
+/// `change` when they leave it. `typing(value)` while they type, once it can be read.
+function control(field, by, sent, typing = null) {
+  let words = "", held = "", dirty = false, soon = 0;
   const wrong = h("p.sched-why", { role: "alert" });
   const say = (said) => { wrong.textContent = said; element.toggleAttribute("data-wrong", !!said); };
   const { control: element, put } = inputs[field.kind](field, {
     typed: () => words, by, wrong: (said) => say(said),
-    set: (now) => { words = now; dirty = words !== held; say(""); if (field.kind === "choice" || field.kind === "date") done("change"); },
+    set: (now) => { words = now; dirty = words !== held; say(""); if (field.kind === "choice" || field.kind === "date") done("change"); else if (typing && dirty) { clearTimeout(soon); soon = setTimeout(() => { const got = parse(field, words, by); if (!got.wrong) typing(got.value); }, TYPING); } },
   });
   const done = (how) => {
+    clearTimeout(soon);
     const got = field.kind === "choice" ? { value: words ? { choice: words } : null } : parse(field, words, by);
     if (got.wrong) return say(got.wrong);
     if (!dirty && how === "change") return;
@@ -107,7 +110,7 @@ function control(field, by, sent) {
   element.addEventListener("keydown", (e) => {
     if (e.isComposing) return;
     if (e.key === "Enter" && !e.target.closest("button, select")) { e.preventDefault(); done("enter"); }
-    if (e.key === "Escape" && dirty) { e.preventDefault(); e.stopPropagation(); words = held; dirty = false; say(""); put(); }
+    if (e.key === "Escape" && dirty) { e.preventDefault(); e.stopPropagation(); clearTimeout(soon); words = held; dirty = false; say(""); put(); typing?.(parse(field, words, by).value); }
   });
   return {
     element, wrong,
@@ -118,7 +121,7 @@ function control(field, by, sent) {
       if (said || !dirty) say(said);
       return !dirty;
     },
-    clear: () => { held = words = ""; dirty = false; put(); },
+    clear: () => { clearTimeout(soon); held = words = ""; dirty = false; put(); },
   };
 }
 
@@ -136,7 +139,8 @@ async function print({ name, body }, by) {
 }
 
 /// The screen of a plugin in `el`. `event` gets what the person did: `{ on, key, row, value }`.
-export function pluginScreen(el, { decimals = {}, event }) {
+/// `open(role)` shows the list a table of the plugin is.
+export function pluginScreen(el, { decimals = {}, event, open }) {
   const by = { decimals };
   let parts = new Map(), sender = null;
   /// What the person did last goes back to the field that waits, unless they went elsewhere.
@@ -147,13 +151,13 @@ export function pluginScreen(el, { decimals = {}, event }) {
     row: () => { const element = h("div.pl-row"); return { element, put: (n) => place(element, n.of.map((c) => { const child = draw(c); child.toggleAttribute("data-side", c.side); return child; })) }; },
     text: (n) => { const element = h(`${AS[n.as]}.pl-text`, { "data-as": n.as }); return { element, put: (now) => { if (element.textContent !== now.text) element.textContent = now.text; } }; },
     button: (n) => {
-      let busy = 0, off = false, paper = null;
-      const element = h("button.btn", { type: "button", class: n.main ? "primary" : "", onclick: () => { if (paper) return void print(paper, by); element.disabled = true; clearTimeout(busy); busy = setTimeout(() => { element.disabled = off; }, BUSY); send({ on: "press", key: n.key }, true); } });
-      return { element, put: (now) => { clearTimeout(busy); element.textContent = now.text; element.disabled = off = now.off; paper = now.print; } };
+      let busy = 0, off = false, paper = null, list = null;
+      const element = h("button.btn", { type: "button", class: n.main ? "primary" : "", onclick: () => { if (paper) return void print(paper, by); if (list) return void open(list); element.disabled = true; clearTimeout(busy); busy = setTimeout(() => { element.disabled = off; }, BUSY); send({ on: "press", key: n.key }, true); } });
+      return { element, put: (now) => { clearTimeout(busy); element.textContent = now.text; element.disabled = off = now.off; paper = now.print; list = now.open; } };
     },
     field: (n) => {
       let now = n;
-      const held = control(n.field, by, (value, how) => { if (how === "enter" && now.empties) held.clear(); send({ on: how, key: n.key, value }, how === "enter"); });
+      const held = control(n.field, by, (value, how) => { if (how === "enter" && now.empties) held.clear(); send({ on: how, key: n.key, value }, how === "enter"); }, n.live ? (value) => send({ on: "typing", key: n.key, value }) : null);
       // Its name is in it while it is empty: for the one field a screen turns around.
       if (n.inside) held.input().placeholder = n.field.label;
       const element = h("div.sect-field.pl-field", { "data-inside": n.inside ? "" : null }, h("span.sect-label", { "aria-hidden": "true" }, n.field.label), held.element, held.wrong);
@@ -168,7 +172,7 @@ export function pluginScreen(el, { decimals = {}, event }) {
       const held = control(n.field, by, (value) => send({ on: "change", key: n.key, value }));
       return { element: h("div.sect-field.pl-field", h("span.sect-label", { "aria-hidden": "true" }, n.field.label), held.element), put: (now) => held.take(now.value) };
     },
-    total: (n) => { const label = h("span.pl-label"), value = h("output.pl-value"); return { element: h("div.pl-total", { "data-quiet": n.quiet ? "" : null }, label, value), put: (now) => { label.textContent = now.field.label; value.textContent = showWhole(now.field, now.value, by); value.setAttribute("aria-label", `${now.field.label} ${value.textContent}`); } }; },
+    total: (n) => { const label = h("span.pl-label"), value = h("output.pl-value"); return { element: h("div.pl-total", { "data-quiet": n.quiet ? "" : null }, label, value), put: (now) => { label.textContent = now.field.label; value.textContent = showWhole(now.field, now.value, { ...by, short: false }); value.setAttribute("aria-label", `${now.field.label} ${value.textContent}`); } }; },
     list,
   };
 
@@ -221,7 +225,7 @@ export function pluginScreen(el, { decimals = {}, event }) {
   }
 
   /// What cannot change in a part: another of these is another part.
-  const shape = ({ is, field, as, main, inside, quiet, columns, press, remove }) => JSON.stringify([is, field && { ...field, label: is === "total" ? "" : field.label }, as, main, inside, quiet, columns, press, remove]);
+  const shape = ({ is, field, as, main, live, inside, quiet, columns, press, remove }) => JSON.stringify([is, field && { ...field, label: is === "total" ? "" : field.label }, as, main, live, inside, quiet, columns, press, remove]);
   let next = null;
   function draw(node) {
     const key = `${node.key}\n${shape(node)}`;

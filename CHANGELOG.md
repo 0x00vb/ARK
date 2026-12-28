@@ -24,7 +24,7 @@
 - The window shows a plugin as a row of the sidebar with a page of its own: its code describes the
   screen and ARK draws it. `ark.addPlugin(plugin, project)` shows the sheet that adds one; its menu
   has what it changed, each with Undo, its lists, the version before and Remove. A button of a
-  plugin can print a part of it.
+  plugin can print a part of it or open one of its lists; a `live` field is heard while it is typed.
 - `agents.list` (ADR 0175): on the person's own chat turn, an agent lists every agent the person has, in every project and on every computer, with its project, folder, model, chats and their mode, whether it acts alone, its groups and its computer. It is loaded on demand. `ark_orchestrate::persons_agents` has the seam `PersonsAgents`, with `PersonAgent`, `ChatMode` and the typed `AgentsError`; the app fills it with `Orchestrator::set_persons_agents` or `OrchestratorSet::set_persons_agents`, and `ark-ui` does for every project from what the host keeps (no call to another computer; a chat on another computer shows no mode, an agent on one that does not answer is marked `away`). At most 50 agents at once, with `more` for the rest. `SessionRecord::mode` is the mode the next turn runs in. Without a seam no agent is offered the action.
 - Sections (ADR 0173): lists a person keeps, with their own typed fields, described as data.
   `ark_core::section`, `ark_store::sections`, the window call `folder_sections`, and for agents
@@ -54,6 +54,9 @@
   by any field, what links to a row, refusals as `{refused: {code, about}}` with the rows as they
   are now after a stale write, `remove` with its undo, and `preview` and `import` of CSV text.
 - A `file` field: the path of a file in the project.
+- A list imported again changes the rows it already has, by a code or a name, and adds the rest:
+  both values are seen before saving, and one Undo takes it back. Columns with common names in
+  other languages find their field, and the ones a person matched are remembered.
 - `ark_core::section_import` reads a table as rows: how a column writes amounts and dates is
   guessed from its values, told, and the person can change it.
 - `ark_files::csv_rows`: the cells of CSV text as they are written (`1.230` is not read as 1.23).

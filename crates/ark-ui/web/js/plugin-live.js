@@ -15,9 +15,9 @@ const WORDS = { failed: "This stopped working.", "too much": "This stopped worki
 
 /// `open()` answers the plugin with its code and a handle, `call(handle, op, input)` what the
 /// runtime says, both `{ refused }` for a no. `kept` reads and writes what the code keeps.
-/// `refused(why)` when it cannot open. Returns `{ element, changed, stop, restart }`: `changed()` says that
+/// `refused(why)` when it cannot open, `list(role)` shows one of its lists. Returns `{ element, changed, stop, restart }`: `changed()` says that
 /// rows it may show are others now.
-export function livePlugin({ open, call, kept, refused }) {
+export function livePlugin({ open, call, kept, refused, list }) {
   const screenEl = h("div.pl-screen");
   const again = h("button.btn.small", { type: "button", onclick: () => void start() }, "Reopen");
   const words = h("span");
@@ -53,7 +53,7 @@ export function livePlugin({ open, call, kept, refused }) {
     line.hidden = true;
     // What was on screen stays until there is something to draw.
     screenEl.inert = true;
-    screen = pluginScreen(screenEl, { decimals: got.decimals, event: (event) => tell({ event }) });
+    screen = pluginScreen(screenEl, { decimals: got.decimals, event: (event) => tell({ event }), open: list });
     const live = runPlugin(got.code, { onSaid: (said) => { if (run === live) hear(said); }, onEnded: (why) => { if (run === live) over(why); } });
     run = live;
     tell({ start: { shapes: got.shapes, kept: kept.read() } });

@@ -102,12 +102,18 @@ async fn the_first_message_says_what_the_session_has() {
 async fn the_first_message_says_the_day_and_its_weekday() {
     let (_, text) = first_request(registry(&[]), MockProvider::new("m", vec![answer()])).await;
     let l = line(&text);
-    let today = l.strip_prefix("today: ").and_then(|r| r.split_once('.'));
-    let (name, date) = today.and_then(|(d, _)| d.split_once(' ')).expect(&l);
-    let form = time::macros::format_description!("[year]-[month]-[day]");
-    let date = time::Date::parse(date, form).expect(&l);
-    assert_eq!(name, &date.weekday().to_string()[..3], "{l}");
-    let apart = date - time::OffsetDateTime::now_utc().date();
+    let days = l.strip_prefix("today: ").and_then(|r| r.split_once('.'));
+    let days = days.and_then(|(d, _)| d.split_once(", tomorrow: "));
+    let (today, tomorrow) = days.expect(&l);
+    let read = |day: &str| {
+        let (name, date) = day.split_once(' ').expect(&l);
+        let form = time::macros::format_description!("[year]-[month]-[day]");
+        let date = time::Date::parse(date, form).expect(&l);
+        assert_eq!(name, &date.weekday().to_string()[..3], "{l}");
+        date
+    };
+    assert_eq!(read(today).next_day(), Some(read(tomorrow)), "{l}");
+    let apart = read(today) - time::OffsetDateTime::now_utc().date();
     assert!(apart.whole_days().abs() <= 1, "{l}");
 }
 

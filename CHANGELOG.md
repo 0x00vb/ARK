@@ -68,7 +68,7 @@
 
 ### Fixed
 
-- An agent knows what day it is: each turn says the local date and its weekday. It guessed both
+- An agent knows what day it is: each turn says today and tomorrow with their weekdays. It guessed both
   before ("tomorrow, Sunday" on a Monday).
 - A chat no longer lets go of its end while an answer is drawn, and a message sent in an app's chat
   view comes into view wherever the person was reading.

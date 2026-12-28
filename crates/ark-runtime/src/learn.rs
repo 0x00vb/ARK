@@ -195,10 +195,13 @@ fn local(ms: u64) -> time::OffsetDateTime {
         .unwrap_or(time::OffsetDateTime::UNIX_EPOCH)
 }
 
-/// The local day of `ms` with its weekday, `Mon 2026-12-28`: a model that is told only the date
-/// gets the weekday wrong.
+/// The local day of `ms` and the next with their weekdays, `Mon 2026-12-28, tomorrow: Tue
+/// 2026-12-29`: a small model that is told only the date gets the weekday wrong.
 pub(crate) fn local_today(ms: u64) -> String {
-    format!("{:.3} {}", local(ms).weekday().to_string(), local_day(ms))
+    let at = local(ms);
+    let next = at + time::Duration::DAY;
+    let day = |d: time::OffsetDateTime| format!("{:.3} {}", d.weekday().to_string(), d.date());
+    format!("{}, tomorrow: {}", day(at), day(next))
 }
 
 /// The local date of `ms`, `YYYY-MM-DD`.

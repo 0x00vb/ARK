@@ -738,8 +738,31 @@ impl Host {
         })?;
         if target.new {
             std::fs::create_dir(&target.dir).map_err(unavailable)?;
+            self.keep_made(path, &target)?;
         }
         Ok(())
+    }
+
+    /// A folder just made is kept only where the rules were read: a part of its path that became
+    /// a link between the check and the make sends it elsewhere, so the empty folder made there
+    /// is removed and the move refused.
+    fn keep_made(
+        &self,
+        path: &str,
+        target: &ark_interact::team::Target,
+    ) -> Result<(), AgentsError> {
+        match ark_interact::team::folder_or_new(&self.engine, path) {
+            Ok(made) if !made.new && made.dir == target.dir => Ok(()),
+            read => {
+                if let Err(error) = &read {
+                    tracing::warn!(%error, "a folder made for an agent is outside the rules");
+                }
+                if let Err(error) = std::fs::remove_dir(&target.dir) {
+                    tracing::warn!(%error, "a folder made for an agent could not be removed");
+                }
+                Err(AgentsError::Folder)
+            }
+        }
     }
 
     /// The title the person gave an agent of a top project, else its name. An agent no longer
@@ -2011,6 +2034,68 @@ mod tests {
             .unwrap();
         assert_eq!(applied.changed.len(), 1, "{:?}", applied.left);
         assert!(fresh.is_dir());
+    }
+
+    /// A new folder is inside the work root when the runtime has one, as an existing one is.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_folder_outside_the_work_root_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = two_projects(dir.path()).await;
+        let root = tempfile::tempdir().unwrap();
+        host.engine.set_work_root(root.path()).unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside = std::fs::canonicalize(outside.path()).unwrap().join("fresh");
+        assert_eq!(
+            host.resolve_permissions(&alfred(), &[move_to(&outside.to_string_lossy())])
+                .await
+                .err(),
+            Some(AgentsError::Folder)
+        );
+        let inside = std::fs::canonicalize(root.path()).unwrap().join("fresh");
+        let resolved = host
+            .resolve_permissions(&alfred(), &[move_to(&inside.to_string_lossy())])
+            .await
+            .unwrap();
+        assert_eq!(resolved.items[0].note.as_deref(), Some(NEW_FOLDER));
+        assert!(!outside.exists() && !inside.exists());
+    }
+
+    /// A folder made where a part of its path had become a link, after the rules were read, is
+    /// removed and the move refused: to a hidden folder, and to another folder the rules allow.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_folder_made_through_a_link_swapped_in_after_the_check_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = two_projects(dir.path()).await;
+        let home = std::path::PathBuf::from(dirs_home());
+        let under = tempfile::Builder::new()
+            .prefix("ark-made-folder-test-")
+            .tempdir_in(&home)
+            .unwrap();
+        let under_path = std::fs::canonicalize(under.path()).unwrap();
+        let hidden = under_path.join(".attic");
+        let other = under_path.join("other");
+        for (name, elsewhere) in [("to-hidden", &hidden), ("to-other", &other)] {
+            std::fs::create_dir(elsewhere).unwrap();
+            let checked = under_path.join(name).join("later");
+            let target = ark_interact::team::Target {
+                dir: checked.clone(),
+                new: true,
+            };
+            // The parent was a plain folder at the check; it is a link when the folder is made.
+            std::os::unix::fs::symlink(elsewhere, under_path.join(name)).unwrap();
+            std::fs::create_dir(&checked).unwrap();
+            assert_eq!(
+                host.keep_made(&checked.to_string_lossy(), &target),
+                Err(AgentsError::Folder),
+                "{name}"
+            );
+            assert!(
+                !elsewhere.join("later").exists(),
+                "{name}: the folder made there is gone"
+            );
+            std::fs::remove_dir(elsewhere).unwrap();
+        }
     }
 
     /// The person's agents `alfred` (project `test`) and `redagro-cmo` (project `redagro`), the

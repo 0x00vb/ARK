@@ -840,6 +840,11 @@ async fn a_page_that_refuses_frames_says_so_in_a_browser() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_browser_that_is_still_being_fetched_shows_a_bar_and_keeps_the_typed_address() {
+    drive("browserget", vec![], Duration::ZERO).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_window_on_a_runtime_elsewhere_has_its_controls_and_a_way_back() {
     drive("visit", vec![], Duration::ZERO).await;
 }

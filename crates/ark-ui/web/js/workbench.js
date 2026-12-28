@@ -334,8 +334,30 @@ function browser(el, params, ark) {
   // keeps what was typed.
   const downText = h("p");
   const down = h("div.wb-empty.wb-refused", { hidden: true }, downText, h("button.btn", { type: "button", onclick: () => (nav.retry || nav.reload)() }, icon("reload"), "Try again"));
+  // The computer is still getting its own browser (nothing before 300 ms: a quick one never
+  // flashes), or cannot: the one thing a person can do is said by the refusal block.
+  const gettingBar = h("progress", { max: 100, "aria-label": "Getting the browser ready" });
+  const opening = h("div.opening.opening-center", { hidden: true, role: "status", "aria-live": "polite" }, gettingBar, h("span", "Getting the browser ready"));
+  let reveal = 0;
+  const computer = () => ark.computer?.() || "this computer";
   const ui = {
     shown: (u) => shown((s.shown = u)),
+    unready: (u) => {
+      const getting = u.state === "getting";
+      back.disabled = reload.disabled = getting;
+      opening.toggleAttribute("data-stalled", getting && u.stalled);
+      const words = u.why === "no_space" ? `Free up 1 GB on ${computer()} for the Browser.` : !getting || u.stuck ? `Install Chrome on ${computer()} to use the Browser.` : "";
+      ui.down(words && "remote://browser", words);
+      if (getting) gettingBar.value = u.percent;
+      if (words || !opening.hidden || reveal) return;
+      reveal = setTimeout(() => (opening.hidden = false), 300);
+    },
+    ready: () => {
+      clearTimeout(reveal);
+      reveal = 0;
+      opening.hidden = true;
+      back.disabled = reload.disabled = false;
+    },
     failed,
     restore,
     down: (u, message) => {
@@ -351,7 +373,7 @@ function browser(el, params, ark) {
     ? remoteBrowser(host, ark, ui)
     : view ? nativeBrowser(host, view, ui) : framedBrowser(host, ark, out);
   host.append(blank);
-  if (view || ark.destinationBrowser || ark.remoteResource) host.append(down);
+  if (view || ark.destinationBrowser || ark.remoteResource) host.append(opening, down);
 
   const go = (u) => {
     u = String(u || "").trim();
@@ -385,7 +407,7 @@ function remoteBrowser(host, ark, ui) {
     "aria-description": "Press Control Option Escape to return keyboard control to ARK",
   });
   host.append(image, status);
-  const s = { alive: true, loading: false, timer: 0, width: 1280, height: 900, captured: false, url: "", sequence: 0, navigation: "ready" };
+  const s = { alive: true, loading: false, timer: 0, width: 1280, height: 900, captured: false, url: "", queued: "", sequence: 0, navigation: "ready" };
   const call = (kind, input = {}) => ark.resource(ref, kind, input);
   const size = () => {
     const r = host.getBoundingClientRect();
@@ -394,6 +416,12 @@ function remoteBrowser(host, ark, ui) {
   const point = (e) => {
     const r = image.getBoundingClientRect();
     return { x: (e.clientX - r.left) * s.width / Math.max(1, r.width), y: (e.clientY - r.top) * s.height / Math.max(1, r.height) };
+  };
+  // The computer is getting its browser: what was typed waits and opens when it is ready.
+  const waiting = (why) => {
+    ui.unready(why);
+    ui.loading(false);
+    status.textContent = "";
   };
   const poll = async () => {
     if (!s.alive || s.loading || s.navigation !== "ready") return;
@@ -412,6 +440,14 @@ function remoteBrowser(host, ark, ui) {
       }
       const frame = await call("browser_snapshot", dims);
       if (!s.alive || sequence !== s.sequence || s.navigation !== "ready") return;
+      if (frame.state) return waiting(frame);
+      ui.ready();
+      if (s.queued) {
+        const url = s.queued;
+        s.queued = "";
+        load(url);
+        return;
+      }
       if (frame.image) image.src = `data:${frame.media_type};base64,${frame.image}`;
       s.width = frame.width; s.height = frame.height;
       ui.loading(frame.loading);
@@ -438,9 +474,15 @@ function remoteBrowser(host, ark, ui) {
     ui.loading(true);
     status.textContent = `Loading ${url}`;
     try {
-      await call(operation, input);
+      const answer = await call(operation, input);
       if (!s.alive || sequence !== s.sequence) return;
       s.navigation = "ready";
+      if (answer?.state) {
+        s.queued = url;
+        waiting(answer);
+        await poll();
+        return;
+      }
       ui.down("");
       await poll();
       if (s.alive && sequence === s.sequence) image.focus();
@@ -483,7 +525,7 @@ function remoteBrowser(host, ark, ui) {
   poll();
   return {
     load,
-    retry: () => s.url && load(s.url),
+    retry: () => (s.url ? load(s.url) : navigate("browser_reload")),
     back: () => navigate("browser_back"),
     reload: () => navigate("browser_reload"),
     reconnect: poll,

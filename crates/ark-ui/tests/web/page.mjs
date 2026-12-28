@@ -2191,6 +2191,126 @@ async function framerefused(page) {
 }
 scenarios.framerefused = framerefused;
 
+// A computer with no browser of its own gets one on first need. The pane says so with a bar,
+// keeps what was typed until the browser is there, and says the one thing a person can do.
+async function browserget(page) {
+  await page.evaluate(() => window.ark.ready());
+  const picture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+  const fixture = { calls: [], unready: { state: "getting", percent: 42, stalled: false, stuck: false } };
+  await page.route("**/rpc", async route => {
+    const { method, params } = route.request().postDataJSON();
+    if (method !== "resource" || params.ref?.kind !== "browser") return route.fallback();
+    fixture.calls.push(params);
+    const kind = params.operation.kind;
+    const result = fixture.unready && ["browser_snapshot", "browser_navigate", "browser_open", "browser_reload"].includes(kind)
+      ? fixture.unready
+      : kind === "browser_snapshot"
+        ? { image: picture, media_type: "image/png", width: 1, height: 1, url: "http://localhost:4000/", title: "Fixture", loading: false }
+        : {};
+    await route.fulfill({ json: { ok: true, result } });
+  });
+  const navigations = () => fixture.calls.filter(call => call.operation.kind === "browser_navigate");
+  await page.evaluate(() => {
+    window.timing = {};
+    new MutationObserver(() => {
+      const host = document.querySelector(".wb-frame-host");
+      const opening = document.querySelector(".wb-frame-host > .opening");
+      if (host) window.timing.host ??= performance.now();
+      if (opening && !opening.hidden) window.timing.shown ??= performance.now();
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["hidden"] });
+    window.ark.openPanel("browser", {});
+  });
+  const opening = page.locator(".wb-frame-host > .opening");
+  const bar = opening.locator("progress");
+  await bar.waitFor();
+  const timing = await page.evaluate(() => window.timing);
+  assert.ok(timing.shown - timing.host >= 250, `nothing for the first 300 ms, shown after ${timing.shown - timing.host}`);
+
+  // Getting: a named bar and one line, no runtime words, Back and Reload held.
+  assert.equal(await opening.getAttribute("role"), "status");
+  assert.equal(await bar.getAttribute("aria-label"), "Getting the browser ready");
+  assert.equal(await bar.evaluate(el => el.value), 42);
+  assert.equal(await opening.innerText(), "Getting the browser ready");
+  assert.equal(await page.getByRole("button", { name: "Back" }).isDisabled(), true);
+  assert.equal(await page.getByRole("button", { name: "Reload" }).isDisabled(), true);
+  assert.equal(await page.locator(".wb-refused").isVisible(), false, "no install line while it is going");
+  await shot(page, "getting-light");
+
+  // Slow: the bar dims, and moves on with the next number.
+  fixture.unready = { state: "getting", percent: 61, stalled: true, stuck: false };
+  await opening.and(page.locator("[data-stalled]")).waitFor();
+  await page.waitForFunction(() => document.querySelector(".opening progress").value === 61);
+  await page.waitForFunction(() => +getComputedStyle(document.querySelector(".opening progress")).opacity < 0.6);
+  await shot(page, "stalled-light");
+
+  // An address typed meanwhile stays in the bar and is opened once the browser is there.
+  const address = page.getByLabel("Address");
+  await address.fill("localhost:4000");
+  await address.press("Enter");
+  await page.waitForFunction(() => document.querySelector(".wb-input").value === "http://localhost:4000");
+  while (navigations().length < 1) await page.waitForTimeout(25);
+  await page.waitForTimeout(600);
+  assert.equal(navigations().length, 1, "it waits and does not ask again while the browser is not there");
+  assert.equal(await address.inputValue(), "http://localhost:4000");
+  assert.equal(await page.locator("img.remote-browser").getAttribute("src"), null, "no page yet");
+  await shot(page, "queued-light");
+
+  // The browser is there: the typed address opens, the controls come back.
+  fixture.unready = null;
+  await page.locator("img.remote-browser[src^='data:image/png']").waitFor();
+  await opening.waitFor({ state: "hidden" });
+  assert.equal(navigations().length, 2, "the typed address is opened once");
+  assert.equal(navigations()[1].operation.input.url, "http://localhost:4000");
+  assert.equal(await page.getByRole("button", { name: "Reload" }).isDisabled(), false);
+
+  // Ten minutes without a byte: the one thing a person can do, with Try again.
+  fixture.unready = { state: "getting", percent: 61, stalled: true, stuck: true };
+  const line = page.locator(".wb-refused");
+  await line.waitFor();
+  assert.equal(await line.locator("p").innerText(), "Install Chrome on this computer to use the Browser.");
+  await shot(page, "install-light");
+  const before = navigations().length;
+  await line.getByRole("button", { name: "Try again" }).focus();
+  assert.equal(await page.evaluate(() => document.activeElement.matches(".wb-refused button")), true, "reachable by keyboard");
+  await page.keyboard.press("Enter");
+  while (navigations().length === before) await page.waitForTimeout(25);
+
+  // Not enough room: what to free, nothing about a bar.
+  fixture.unready = { state: "unavailable", why: "no_space" };
+  await page.waitForFunction(() => document.querySelector(".wb-refused p").textContent.startsWith("Free up"));
+  assert.equal(await line.locator("p").innerText(), "Free up 1 GB on this computer for the Browser.");
+  fixture.unready = { state: "unavailable", why: "install" };
+  await page.waitForFunction(() => document.querySelector(".wb-refused p").textContent.startsWith("Install Chrome"));
+
+  // Every state in the dark and on a phone's width: the words fit, nothing runs outside.
+  const ground = () => page.evaluate(() => getComputedStyle(document.querySelector(".wb-frame-host > .opening")).backgroundColor);
+  const light = await ground();
+  await page.evaluate(() => window.arkTheme.set("dark"));
+  await page.waitForFunction((light) => getComputedStyle(document.querySelector(".wb-frame-host > .opening")).backgroundColor !== light, light);
+  await page.waitForTimeout(400);
+  await shot(page, "install-dark");
+  fixture.unready = { state: "getting", percent: 30, stalled: false, stuck: false };
+  await line.waitFor({ state: "hidden" });
+  await shot(page, "getting-dark");
+  await page.evaluate(() => window.arkTheme.set("light"));
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.waitForTimeout(300);
+  const fits = async () => page.evaluate(() => {
+    const view = document.documentElement.clientWidth;
+    return [...document.querySelectorAll(".opening > *:not([hidden]), .wb-refused:not([hidden]) p, .wb-refused:not([hidden]) button")].every(el => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.right <= view;
+    });
+  });
+  assert.equal(await fits(), true, "the bar fits 320 px");
+  await shot(page, "getting-320");
+  fixture.unready = { state: "unavailable", why: "install" };
+  await line.waitFor();
+  assert.equal(await fits(), true, "the line and its button fit 320 px");
+  await shot(page, "install-320");
+}
+scenarios.browserget = browserget;
+
 // An app's Settings pages come first, ARK's own after; Advanced holds the advanced sections
 // (the app's, then ARK's Skills and Tool servers). A section added while Settings is open joins
 // its page. Appearance › Dark darkens the page and is remembered. `ark.compose` fills the

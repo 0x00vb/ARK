@@ -268,7 +268,7 @@ Browser is used (ADR 0177). Installed browsers come first.
 | Where | `<store>/browser/chrome/<version>-<platform>/`, mode 0700. `.get-<id>/` folders are a fetch in progress |
 | Size | About 200 to 220 MB to download, 395 to 476 MB unpacked, per platform (measured, ADR 0177) |
 | Turn off | `ARK_BROWSER_GET=off`: the Browser says Install when no browser is installed. `scripts/ci.sh` sets it |
-| Use another | `ARK_BROWSER_BIN=/path/to/browser`. A path that is not a file means no browser, with no fallback |
+| Use another | `ARK_BROWSER_BIN=/path/to/browser`. A path that is not a file is ignored with one warning, and ARK looks for an installed browser, then uses its own copy |
 | Stuck | A person sees "Install Chrome on {computer} to use the Browser." after 10 minutes with no new byte |
 | Remove it | Delete `<store>/browser/chrome/`. The next need fetches it again |
 | Live check | `ARK_BROWSER_LIVE_GET=1 cargo test -p ark-browser --test get_live -- --ignored --nocapture` on a computer with no browser |

@@ -3419,6 +3419,7 @@ button.ticket-property:disabled { cursor: default; }
 .sect-head > * { order: 2; }
 .sect-head > .sect-find { flex: 0 1 240px; order: 0; }
 .sect-head > [hidden], .sect-matches[hidden], .sect-bar[hidden], .sect-body > [hidden] { display: none; }
+.sect-head[data-waits] > * { visibility: hidden; }
 .sect-head[hidden] ~ .sect-body { padding-top: 12px; }
 .sect-body { --above: 64px; position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sect[data-old="true"] :is(.sect-table, .sect-cols, .sect-chart) { opacity: 0.55; }

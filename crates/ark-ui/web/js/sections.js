@@ -494,6 +494,8 @@ function sectionView(el, ark, store, kept, id, params, count) {
     add.disabled = !!at.away;
     head.hidden = !!at.unsaved || !!bring;
     more.hidden = !!at.unsaved || !!bring;
+    // An empty one has its button in the middle: none shows here before that is known.
+    head.toggleAttribute("data-waits", !found && !bring && !at.away);
     drawMatches(); drawBar();
     if (!found && !bring) return;
     // What was shown stays until what this look needs is read.

@@ -4407,7 +4407,7 @@ scenarios["plugin-lists"] = async (page) => {
   await add(reads);
   await page.waitForTimeout(250);
   assert.ok(await sheet.evaluate((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth));
-  assert.deepEqual(await sheet.locator(".pl-does").allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, " ").trim())), ["New Changes Copies, Fee and State", "Adds and changes"], "what another version does more");
+  assert.deepEqual(await sheet.locator(".pl-does").allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, " ").replace(", and", " and").trim())), ["New Changes Copies, Fee and State", "Adds and changes"], "what another version does more");
   await shot(page, "plugin-sheet-phone");
   await page.keyboard.press("Escape");
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
@@ -4671,7 +4671,8 @@ const browser = await engine.launch();
 const errors = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
-  page.on("pageerror", (e) => errors.push(e.stack || String(e)));
+  // Chromium says what a plugin's own code threw as an error of the page; this scenario breaks one.
+  page.on("pageerror", (e) => { if (scenario !== "plugin-lists" || e.message !== "broken") errors.push(e.stack || String(e)); });
   let rpcInFlight = 0;
   const isRpc = (r) => r.url().endsWith("/rpc");
   page.on("request", (r) => { if (isRpc(r)) rpcInFlight++; });

@@ -6,7 +6,8 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
 
-const { webkit } = createRequire(import.meta.url)("playwright-core");
+// `ARK_UI_BROWSER=chromium` uses the engine behind WebView2 on Windows.
+const engine = createRequire(import.meta.url)("playwright-core")[process.env.ARK_UI_BROWSER || "webkit"];
 const web = new URL("../../web/", import.meta.url);
 let browser, server, page;
 
@@ -18,7 +19,7 @@ before(async () => {
     answer.end(path ? await readFile(new URL(path, web)).catch(() => "") : `<!doctype html><link rel="stylesheet" href="/app.css"><body>`);
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
-  browser = await webkit.launch({ headless: true });
+  browser = await engine.launch({ headless: true });
 });
 after(async () => { await browser?.close(); server.close(); });
 beforeEach(async () => { await page?.close(); page = await browser.newPage({ locale: "en-US" }); await page.goto(`http://127.0.0.1:${server.address().port}/`); });

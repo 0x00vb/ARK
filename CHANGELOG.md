@@ -124,6 +124,8 @@
 
 ### Fixed
 
+- A plugin runs in Chromium too, the engine of the window on Windows: a constant there that cannot be
+  deleted (`TEMPORARY`) stopped every one. A new list no longer shows a New button that goes away.
 - Search finds a row of a list by any of its fields, and a note by its text, with or without accents.
 - Enter in the name of a new note goes on to its text.
 - A menu is placed by its real width and height: on a phone the New agent sheet is all in view.

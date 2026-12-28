@@ -21,10 +21,12 @@ function clean(keep) {
   const { constructor: Real } = {}, all = this;
   const { JSON: { stringify: text, parse: read } } = all;
   const post = all.postMessage.bind(all), listen = all.addEventListener.bind(all), later = all.setTimeout.bind(all);
+  // Chromium has some that can be neither taken away nor changed (`TEMPORARY`, a number): they reach nothing.
+  const constant = ({ value, writable }) => writable === false && Real(value) !== value;
   for (let at = all; at && at !== Real.prototype; at = Real.getPrototypeOf(at)) {
     for (const name of [...Real.getOwnPropertyNames(at), ...Real.getOwnPropertySymbols(at)]) {
       if (keep.includes(name) || name === "constructor") continue;
-      if (!delete at[name]) Real.defineProperty(at, name, { value: undefined });
+      if (!delete at[name] && !constant(Real.getOwnPropertyDescriptor(at, name))) Real.defineProperty(at, name, { value: undefined });
       if (Real(all[name]) === all[name]) throw "not clean";
     }
   }

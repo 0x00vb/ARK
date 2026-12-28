@@ -3246,8 +3246,8 @@ button.ticket-property:disabled { cursor: default; }
 .note-where { max-width: 96px; font-size: 12px; color: var(--text-3); }
 .note-found { grid-column: 1 / -1; font-size: 12px; line-height: 16px; color: var(--text-3); }
 .note-none { margin: 0; padding: 6px 10px; font-size: 13px; color: var(--text-3); }
-.note-crumb { display: flex; align-items: center; gap: 6px; width: fit-content; margin: 0 0 6px -8px; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-3); font: 13px var(--font); cursor: pointer; }
-.note-page > .note-crumb { margin-inline: max(-8px, calc((100% - 680px) / 2 - 8px)) auto; }
+.note-crumb { display: flex; align-items: center; gap: 6px; width: fit-content; margin-left: -8px; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-3); font: 13px var(--font); cursor: pointer; }
+.note-where { display: flex; align-items: center; margin-bottom: 6px; }
 .note-crumb:disabled { cursor: default; }
 .note-crumb .ico { width: 14px; height: 14px; display: inline-flex; }
 .note-crumb .ico svg { width: 100%; height: 100%; }
@@ -3317,7 +3317,8 @@ button.ticket-property:disabled { cursor: default; }
   .plan-body > .sched-panel, .notes > .sched-panel { right: 16px; }
   .notes { grid-template-columns: 1fr; }
   .notes[data-reading="true"] .note-list, .notes[data-reading="false"]:not([data-bare="true"]) .note-page { display: none; }
-  .note-back { display: grid; }
+  .note-back { display: grid; margin-left: -12px; }
+  .note-back + .note-crumb { margin-left: 0; }
   .note-page { padding: 16px 20px 80px; }
   .now-col { padding: 16px 12px 64px; }
 }

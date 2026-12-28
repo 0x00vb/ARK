@@ -218,7 +218,7 @@ function notes(el, ark, store, params) {
     };
     const decided = h("div.note-decided");
     const mentions = h("div.note-mentions");
-    page.append(where, h("header.note-head", back, title, more), body, tasks, ...(far ? [] : [h("label.note-adding", icon("plus"), adding)]), decided, mentions);
+    page.append(h("div.note-where", back, where), h("header.note-head", title, more), body, tasks, ...(far ? [] : [h("label.note-adding", icon("plus"), adding)]), decided, mentions);
     offerLinks(body, () => store.notes().filter((n) => n.id !== note.id).map((n) => n.goal));
     const draft = store.draft(note.id);
     let base = draft?.base ?? (note.body || "");

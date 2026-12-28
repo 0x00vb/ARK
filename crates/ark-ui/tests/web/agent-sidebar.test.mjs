@@ -2388,6 +2388,21 @@ test("a note is a page with its tasks: written in place, with what an agent wrot
   assert.equal(control.boardCalls.at(-1).input.board, "b-launch");
 }, { scheds: {} }));
 
+test("on a phone the way back sits with the folder, and the title starts where the page does", () => fixture(async (page, { control }) => {
+  control.boards = noteBoards();
+  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  await page.locator(".note-item", { hasText: "Acme" }).click();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.waitForTimeout(100);
+  const box = (at) => page.locator(at).boundingBox();
+  await page.locator(".note-back").waitFor();
+  const [back, crumb, title, body] = await Promise.all([box(".note-back"), box(".note-crumb"), box(".note-title"), box(".note-body")]);
+  assert.equal(title.x, body.x);
+  assert.ok(back.x + back.width <= crumb.x && Math.abs(back.y + back.height / 2 - crumb.y - crumb.height / 2) < 1 && back.y + back.height <= title.y, JSON.stringify({ back, crumb, title }));
+  await page.getByRole("button", { name: "All notes" }).click();
+  await page.locator(".note-list").waitFor();
+}, { scheds: {} }));
+
 const noteBoards = () => {
   const boards = boardsOf();
   boards.a.boards.push({ id: "b-acme", goal: "Acme", created_ms: 3, folder: "Clients", body: "They want the [[Launch]] moved. See [[Prices]]." }, { id: "b-bolt", goal: "Bolt", created_ms: 4, folder: "Clients", body: "" },

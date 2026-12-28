@@ -527,20 +527,23 @@ impl Host {
                 )
             }
             Want::Folder { to } => {
-                let target = ark_interact::team::folder_or_new(&self.engine, to).map_err(|error| {
-                    tracing::warn!(%error, "an agent was asked to move to a folder that cannot be used");
-                    AgentsError::Folder
-                })?;
-                let new = target.new;
-                let to = target.dir.to_string_lossy().into_owned();
                 let scope = ProjectId(agent.scope.clone());
-                let own = self.own_folder(&scope)?;
                 let now = self
                     .engine
                     .workspace_dir(&scope)
                     .map_err(unavailable)?
                     .to_string_lossy()
                     .into_owned();
+                let target = ark_interact::team::folder_or_new(&self.engine, to).map_err(|error| {
+                    tracing::warn!(%error, "an agent was asked to move to a folder that cannot be used");
+                    AgentsError::FolderStays {
+                        agent: self.title_of(entry.project.id.as_str(), &agent.name),
+                        now: now.clone(),
+                    }
+                })?;
+                let new = target.new;
+                let to = target.dir.to_string_lossy().into_owned();
+                let own = self.own_folder(&scope)?;
                 (
                     (own.as_deref() != Some(to.as_str())).then(|| Fixed::Folder {
                         from: own,
@@ -1789,9 +1792,11 @@ mod tests {
             "projects/ark-trial".to_string(),
             dirs_home(),
         ] {
-            assert_eq!(
-                resolve(refused.clone()).await.err(),
-                Some(AgentsError::Folder),
+            assert!(
+                matches!(
+                    resolve(refused.clone()).await.err(),
+                    Some(AgentsError::FolderStays { .. })
+                ),
                 "{refused}"
             );
         }
@@ -1871,10 +1876,16 @@ mod tests {
             want: Want::Folder { to: path.into() },
         };
 
+        let first = host.engine.workspace_dir(&scope).unwrap();
+        let first = first.to_string_lossy().into_owned();
+        let stays = AgentsError::FolderStays {
+            agent: "redagro-cmo".into(),
+            now: first.clone(),
+        };
         let refused = host
             .resolve_permissions(&alfred(), &[ask(&dirs_home())])
             .await;
-        assert_eq!(refused.err(), Some(AgentsError::Folder));
+        assert_eq!(refused.err(), Some(stays.clone()));
 
         let resolved = host
             .resolve_permissions(&alfred(), &[ask(&to)])
@@ -1904,6 +1915,13 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(host.own_folder(&scope).unwrap(), None);
+        let refused = host
+            .resolve_permissions(&alfred(), &[ask(&dirs_home())])
+            .await;
+        assert_eq!(refused.err(), Some(stays.clone()), "after Undo");
+        assert!(stays
+            .to_string()
+            .ends_with(&format!("redagro-cmo works in {first}")));
     }
 
     fn move_to(path: &str) -> Ask {
@@ -1991,11 +2009,13 @@ mod tests {
             under.path().join("a").join("..").join("new"),
         ] {
             let shown = text(refused.clone());
-            assert_eq!(
-                host.resolve_permissions(&alfred(), &[move_to(&shown)])
-                    .await
-                    .err(),
-                Some(AgentsError::Folder),
+            assert!(
+                matches!(
+                    host.resolve_permissions(&alfred(), &[move_to(&shown)])
+                        .await
+                        .err(),
+                    Some(AgentsError::FolderStays { .. })
+                ),
                 "{shown}"
             );
         }
@@ -2045,12 +2065,12 @@ mod tests {
         host.engine.set_work_root(root.path()).unwrap();
         let outside = tempfile::tempdir().unwrap();
         let outside = std::fs::canonicalize(outside.path()).unwrap().join("fresh");
-        assert_eq!(
+        assert!(matches!(
             host.resolve_permissions(&alfred(), &[move_to(&outside.to_string_lossy())])
                 .await
                 .err(),
-            Some(AgentsError::Folder)
-        );
+            Some(AgentsError::FolderStays { .. })
+        ));
         let inside = std::fs::canonicalize(root.path()).unwrap().join("fresh");
         let resolved = host
             .resolve_permissions(&alfred(), &[move_to(&inside.to_string_lossy())])

@@ -116,8 +116,12 @@ pub enum AgentsError {
     /// the home folder or above it, private to the person (Library, or a hidden part in its
     /// path), or outside the work root. The words give every rule, so the model can tell which
     /// applies to the person.
-    #[error("that folder cannot be used. It must already exist, given by its full path (a move may also name a new last folder whose parent exists). Refused: the home folder or one above it, ARK's own data, Library, any folder with a hidden part in its path (a name starting with a dot, such as .attic), and, where the work is kept in one folder, any folder outside it")]
+    #[error("{FOLDER_RULES}")]
     Folder,
+    /// A move to a folder that cannot be used, with the folder the agent works in, read when
+    /// refused: the person may have undone an earlier move.
+    #[error("{FOLDER_RULES}. {agent} works in {now}")]
+    FolderStays { agent: String, now: String },
     /// A second move in one turn.
     #[error("agents are moved once in a turn; the person asks again for another move")]
     OncePerTurn,
@@ -128,6 +132,8 @@ pub enum AgentsError {
     #[error("{agent} is in Auto for work from other agents; use agents.start to ask it for work")]
     ActsAlone { agent: String },
 }
+
+const FOLDER_RULES: &str = "that folder cannot be used. It must already exist, given by its full path (a move may also name a new last folder whose parent exists). Refused: the home folder or one above it, ARK's own data, Library, any folder with a hidden part in its path (a name starting with a dot, such as .attic), and, where the work is kept in one folder, any folder outside it";
 
 impl AgentsError {
     /// An agent a call left as it was, for a front-end to word: the agent, why (`changed`,

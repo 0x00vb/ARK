@@ -2961,7 +2961,6 @@ async function chatWorkspacePolish(page) {
     }));
     localStorage.setItem("ark-open-chats", JSON.stringify({ version: 1, ids: [id, "missing-chat"] }));
   }, initial);
-  await rpcIdle();
   await page.reload();
   await page.locator("#input").waitFor();
   await page.evaluate(() => window.ark.ready());
@@ -4061,6 +4060,8 @@ try {
       quiet = rpcInFlight === 0 ? quiet + 1 : 0;
     }
   };
+  const reload = page.reload.bind(page);
+  page.reload = async (options) => { await globalThis.rpcIdle(); return reload(options); };
   if (scenario === 'file-viewer-consumer') page.on('console', message => { if (message.type() === 'error') console.error('consumer console:', message.text()); });
   if (inits[scenario]) await page.addInitScript(inits[scenario]);
   if (scenario === "dictation") {

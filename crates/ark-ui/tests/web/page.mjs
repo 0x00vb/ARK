@@ -5025,6 +5025,7 @@ scenarios["plugin-offer"] = async (page) => {
   const who = inside.getByRole("textbox", { name: "Who" });
   await who.waitFor();
   assert.match(await by.innerText(), /on a copy\. Nothing is kept\./);
+  await thing(inside, "Ladder").waitFor();
   await inside.getByRole("textbox", { name: "Search" }).pressSequentially("dri");
   await thing(inside, "Ladder").waitFor({ state: "detached" });
   await who.fill("Ada");
@@ -5078,7 +5079,18 @@ scenarios["plugin-offer"] = async (page) => {
   await view.getByRole("textbox", { name: "Who" }).fill("Bo");
   await page.keyboard.press("Tab");
   await thing(view, "Ladder").click();
+  // Its answer is lost: what was typed stays, and trying again keeps one loan.
+  let lost = 0;
+  const lose = async (route) => { if (lost || !(route.request().postData() || "").includes('"op":"write"')) return route.continue(); lost++; await route.fetch(); await route.abort(); };
+  await page.route("**/*", lose);
   await view.getByRole("button", { name: "Lend" }).click();
+  await view.getByText("Not known if it was saved").waitFor();
+  assert.equal(await view.getByRole("textbox", { name: "Who" }).inputValue(), "Bo");
+  await page.unroute("**/*", lose);
+  await view.getByRole("button", { name: "Try again" }).click();
+  await view.getByRole("button", { name: "Lend" }).waitFor();
+  assert.equal(await lent(view, "Ladder").count(), 1, "kept once");
+  assert.equal(await view.getByText("Not known if it was saved").count(), 0);
   await lent(view, "Ladder").waitFor();
   await shot(page, "offer-added");
   await view.getByRole("button", { name: /Remove/ }).click();

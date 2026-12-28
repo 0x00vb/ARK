@@ -547,6 +547,33 @@ async fn a_computer_that_does_not_lend_refuses() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lent_call_is_refused_while_the_app_closes_to_restart() {
+    let _one = ONE.lock().await;
+    let fake = Fake::new("closing", "Done.");
+    let hub = hub().await;
+    let mac = mac(&hub, "mac").await;
+    let as_hub = Client::new(
+        &hub.host.links().page("mac").unwrap().0,
+        &hub_token(&hub, "mac"),
+    );
+    ark_interact::ark_orchestrate::admission().restart_when(
+        || true,
+        || {
+            let answered = tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(events(&as_hub, &call_body("claude")))
+            })
+            .unwrap();
+            assert_eq!(error_code(&answered).as_deref(), Some(code::BUSY));
+        },
+    );
+    assert_eq!(fake.starts(), 0, "no CLI ran while the app closed");
+    assert_eq!(lent_today(&mac).await, 0);
+    let answered = events(&as_hub, &call_body("claude")).await.unwrap();
+    assert_eq!(error_code(&answered), None, "it is lent again once open");
+    assert!(fake.starts() >= 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn only_claude_codex_and_their_accounts_are_lent() {
     let _one = ONE.lock().await;
     let fake = Fake::new("kinds", "unused");

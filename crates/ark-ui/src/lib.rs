@@ -73,7 +73,7 @@ use serde_json::Value;
 pub use ark_reach;
 pub use assets::Assets;
 pub use host::{
-    Emitter, Handler, Host, ProjectHandlerCtx, Theme, UiInfo, Welcome, WindowHandlerCtx,
+    Blocker, Emitter, Handler, Host, ProjectHandlerCtx, Theme, UiInfo, Welcome, WindowHandlerCtx,
 };
 pub use serve::{Access, AccountPairing, ClientListener, ClientServer, Served};
 

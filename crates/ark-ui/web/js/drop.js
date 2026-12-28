@@ -9,6 +9,7 @@
 // folder the same way, so the conversation and the agent find them there.
 
 import { h, icon, $ } from "./dom.js";
+import { holder } from "./hold.js";
 
 /// The most bytes one call carries (base64 adds a third), and the most files.
 const CALL = 2 * 1024 * 1024;
@@ -278,6 +279,8 @@ class Progress {
     this.total = list.reduce((n, f) => n + f.file.size, 0);
     this.done = 0;
     this.stopped = false;
+    this.holding = holder();
+    this.holding(true);
     this.text = h("span.queued-t");
     this.what = what || (list.length === 1 ? list[0].path : `${list.length} files`);
     this.el = h("div.queued.adding", h("span.queued-k", verb), this.text,
@@ -301,6 +304,7 @@ class Progress {
   }
   remove() {
     this.el.remove();
+    this.holding(false);
   }
 }
 

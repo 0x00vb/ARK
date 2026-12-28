@@ -31,6 +31,21 @@ function onWake(retry, call) {
   globalThis.document?.addEventListener("visibilitychange", wake);
 }
 
+const INPUT_EVERY_MS = 30000;
+
+/// Tell the native side the person is at work (a key, a click, a scroll), at most once every 30
+/// seconds. A restart for an update waits for them to stop.
+export function reportInput(updates, target = window, now = () => Date.now()) {
+  let last = -INPUT_EVERY_MS;
+  const note = () => {
+    const at = now();
+    if (at - last < INPUT_EVERY_MS) return;
+    last = at;
+    updates.input().catch(console.error);
+  };
+  for (const kind of ["keydown", "pointerdown", "wheel"]) target.addEventListener(kind, note, { capture: true, passive: true });
+}
+
 export function connect() {
   const tauri = window.__TAURI__;
   if (tauri && tauri.core && ownPage()) {
@@ -57,6 +72,22 @@ export function connect() {
         status: () => tauri.core.invoke("ark_update_status"),
         check: () => tauri.core.invoke("ark_update_check"),
         restart: () => tauri.core.invoke("ark_update_restart"),
+        // The person's switch: true or false, or null where the app cannot restart itself.
+        auto: () => tauri.core.invoke("ark_update_auto"),
+        setAuto: (on) => tauri.core.invoke("ark_update_set_auto", { on }),
+        // The person is at work in this window (see `reportInput`).
+        input: () => tauri.core.invoke("ark_update_input"),
+        // Keeps a restart from happening while something is open that it would lose. Call the
+        // returned function when it is closed or done. A reload of the page gives it back.
+        hold() {
+          tauri.core.invoke("ark_update_hold", { on: true }).catch(console.error);
+          let held = true;
+          return () => {
+            if (!held) return;
+            held = false;
+            tauri.core.invoke("ark_update_hold", { on: false }).catch(console.error);
+          };
+        },
         listen(fn) {
           const ch = new tauri.core.Channel();
           ch.onmessage = fn;

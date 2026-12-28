@@ -151,6 +151,9 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      when the packaged app did not opt in. A packaged but unsupported OS
 //                      returns `{ state: "unavailable", reason: "platform" }`. No release input
 //                      comes from JS.
+//                      `auto()` is the person's switch to restart on its own when nothing works (null
+//                      where the app cannot), `setAuto(on)` changes it; `hold()` returns a function
+//                      that gives the hold back: while one is held, a restart for an update waits.
 //   ark.pageUpdates    signed page-only updates: `status()`, `check()`, `apply()`, `listen(fn)`.
 //                      The native app fixes the endpoint, key and compatibility contract. The
 //                      object is undefined outside its own native page.

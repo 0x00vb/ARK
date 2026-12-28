@@ -16,7 +16,7 @@ const SHARED = {
 };
 /// The order of the pages; an app's own come before them, Advanced closes the list.
 const ORDER = ["account", "general", "agents", "models", "computers", "devices", "advanced"];
-const PARTS = ["appearance", "startup", "instructions", "permissions"];
+const PARTS = ["appearance", "startup", "instructions", "permissions", "updates"];
 
 const byOrder = (order) => (a, b) => order.indexOf(a.id) - order.indexOf(b.id);
 
@@ -194,6 +194,32 @@ export function registerAppearance(ark) {
       if (document.querySelector('.app[data-shell="desktop"][data-os="macos"]'))
         el.append(h("div.appearance-section", h("h3", "Window"), materialGroup));
       return { dispose: () => window.removeEventListener("ark:theme", themeChanged) };
+    },
+  });
+}
+
+/// Settings › Updates: whether ARK restarts on its own to finish an update. Only where the app
+/// can (`ark.updates.auto()` is null elsewhere).
+export async function registerUpdates(ark) {
+  let on = await ark.updates?.auto().catch((e) => { console.error(e); return null; });
+  if (on == null) return;
+  ark.setting({
+    id: "updates",
+    title: "Updates",
+    page: "general",
+    builtin: true,
+    render(el) {
+      const name = "Update automatically";
+      const control = switchControl(name, on, async (want) => {
+        try {
+          await ark.updates.setAuto(want);
+          on = want;
+        } catch (e) {
+          console.error(e);
+          control.querySelector("input").checked = !want;
+        }
+      });
+      el.append(settingRow(name, null, control));
     },
   });
 }

@@ -41,6 +41,7 @@ mod cron;
 mod event;
 mod execution;
 mod expect;
+mod gate;
 mod graph;
 pub mod group;
 pub mod models;
@@ -60,6 +61,7 @@ pub use board::{names_the_person, BoardChange, Due, WorkChange, WorkItem, WorkSt
 pub use brief::Brief;
 pub use contacts::{agent_contacts, mark_schedule_agents, AgentContact};
 pub use event::{EventKind, OrchEvent};
+pub use gate::{admission, Admission, Ticket};
 pub use graph::{AgentNode, ContextUse, Edge, EdgeKind, Graph, MessageEdge, TaskNode};
 pub use models::{AgentModels, ModelResolver, Models, ModelsBuilder, StoreLedger};
 pub use orchestrator::{
@@ -99,6 +101,9 @@ pub enum OrchError {
     Terminated(String),
     #[error("{0}")]
     NotAllowed(String),
+    /// The process is closing to restart: nothing new starts.
+    #[error("ARK is restarting")]
+    Restarting,
     #[error(transparent)]
     Runtime(#[from] ark_runtime::AgentError),
     #[error(transparent)]

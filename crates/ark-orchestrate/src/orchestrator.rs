@@ -735,6 +735,7 @@ impl Orchestrator {
 
     /// Create a task for `agent` and schedule it. Returns its id at once.
     pub fn submit(&self, agent: &str, spec: TaskSpec) -> Result<String, OrchError> {
+        let _admitted = crate::admission().enter().ok_or(OrchError::Restarting)?;
         let id = self
             .inner
             .create_task(agent, spec, Origin::External, None)?;
@@ -768,6 +769,7 @@ impl Orchestrator {
             }
             return Ok(task.id);
         }
+        let _admitted = crate::admission().enter().ok_or(OrchError::Restarting)?;
         let id = self
             .inner
             .create_run(agent, spec, Origin::External, None, Some(&key))?;
@@ -2577,7 +2579,11 @@ impl Inner {
         }
         let guard = Reflecting(self.arc());
         if let Some(agent) = self.next_reflect(now) {
+            let Some(ticket) = crate::admission().enter() else {
+                return;
+            };
             tokio::spawn(async move {
+                let _admitted = ticket;
                 if let Err(error) = guard.0.reflect_agent(&agent, now).await {
                     tracing::error!(%error, agent, "could not reflect on what the person did");
                 }
@@ -3777,6 +3783,7 @@ impl Inner {
     }
 
     fn start(&self, id: &str) -> Result<(), OrchError> {
+        let _admitted = crate::admission().enter().ok_or(OrchError::Restarting)?;
         let lease = {
             let mut state = self.state.lock().unwrap();
             let task = state

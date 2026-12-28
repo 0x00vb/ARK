@@ -70,7 +70,7 @@ impl tauri::Assets<Wry> for UiAssets {
     }
 }
 
-struct State(Arc<Host>);
+pub(crate) struct State(pub(crate) Arc<Host>);
 
 /// The window (and its own page's webview).
 const MAIN: &str = "main";
@@ -805,6 +805,66 @@ fn ark_update_events(
     Ok(())
 }
 
+/// The person's switch for restarting on its own to finish an update. `None` where the app
+/// cannot restart itself (development, Windows, an app that did not opt in): the page shows no
+/// switch.
+#[tauri::command]
+fn ark_update_auto(webview: tauri::Webview) -> Result<Option<bool>, String> {
+    from_own_page(&webview)?;
+    #[cfg(all(
+        feature = "desktop-updater",
+        not(debug_assertions),
+        not(target_os = "windows")
+    ))]
+    return Ok(Some(crate::updates::auto()));
+    #[cfg(any(
+        not(feature = "desktop-updater"),
+        debug_assertions,
+        target_os = "windows"
+    ))]
+    Ok(None)
+}
+
+#[tauri::command]
+fn ark_update_set_auto(webview: tauri::Webview, on: bool) -> Result<(), String> {
+    from_own_page(&webview)?;
+    #[cfg(all(
+        feature = "desktop-updater",
+        not(debug_assertions),
+        not(target_os = "windows")
+    ))]
+    return crate::updates::set_auto(webview.app_handle(), on).map_err(|e| format!("{e:#}"));
+    #[cfg(any(
+        not(feature = "desktop-updater"),
+        debug_assertions,
+        target_os = "windows"
+    ))]
+    {
+        let _ = on;
+        Err("native restart is unavailable".into())
+    }
+}
+
+/// A window saw the person's key, click or scroll: a restart waits two minutes after it.
+#[tauri::command]
+fn ark_update_input(webview: tauri::Webview, state: tauri::State<'_, State>) -> Result<(), String> {
+    from_own_page(&webview)?;
+    state.0.person_input();
+    Ok(())
+}
+
+/// Something in this window is open that a restart would lose (`on`), or is done with it.
+#[tauri::command]
+fn ark_update_hold(
+    webview: tauri::Webview,
+    state: tauri::State<'_, State>,
+    on: bool,
+) -> Result<(), String> {
+    from_own_page(&webview)?;
+    state.0.hold(webview.label(), on);
+    Ok(())
+}
+
 #[tauri::command]
 fn ark_page_update_status(webview: tauri::Webview) -> Result<Option<serde_json::Value>, String> {
     from_own_page(&webview)?;
@@ -978,6 +1038,10 @@ pub(crate) fn run(
             ark_update_check,
             ark_update_restart,
             ark_update_events,
+            ark_update_auto,
+            ark_update_set_auto,
+            ark_update_input,
+            ark_update_hold,
             ark_page_update_status,
             ark_page_update_check,
             ark_page_update_apply,
@@ -996,6 +1060,11 @@ pub(crate) fn run(
                 && matches!(p.event(), PageLoadEvent::Started)
             {
                 PAGE_LOADS.fetch_add(1, Ordering::SeqCst);
+                webview
+                    .app_handle()
+                    .state::<State>()
+                    .0
+                    .window_gone(webview.label());
                 if let Some(view) = webview
                     .app_handle()
                     .get_webview(&browser_label(webview.label()))
@@ -1009,6 +1078,9 @@ pub(crate) fn run(
         })
         .on_menu_event(|app, ev| menu_key_to_page(app, ev.id().as_ref()))
         .on_window_event(move |w, ev| {
+            if matches!(ev, WindowEvent::Destroyed) {
+                w.state::<State>().0.window_gone(w.label());
+            }
             if let WindowEvent::CloseRequested { api, .. } = ev {
                 if keep_running && w.label() == MAIN {
                     api.prevent_close();

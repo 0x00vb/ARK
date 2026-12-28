@@ -13,6 +13,7 @@ use std::sync::Arc;
 use serde_json::{json, Value};
 
 use super::{Conv, Host};
+use ark_interact::ark_orchestrate::OrchError;
 use ark_interact::ark_sdk::prelude::ark_core::ExecutionMode;
 
 const QUEUE: &str = "chat_queue";
@@ -164,6 +165,15 @@ impl Host {
             .unwrap_or_default())
     }
 
+    /// Whether a message waits in any chat's queue.
+    pub(super) fn any_queued(&self) -> anyhow::Result<bool> {
+        Ok(!self
+            .engine
+            .store
+            .transact_records::<_, anyhow::Error>("", |tx| Ok(tx.list_records(QUEUE)?))?
+            .is_empty())
+    }
+
     /// Whether any message waits in `session`'s queue.
     pub(super) fn is_any_queued(&self, session: &str) -> anyhow::Result<bool> {
         Ok(!self.queue_items(session)?.is_empty())
@@ -269,6 +279,14 @@ impl Host {
         let text = m.text.clone();
         let started = self.start_message(conv.clone(), m).await;
         if let Err(error) = &started {
+            // The app is closing to restart: the message stays queued and starts after the
+            // relaunch (`resume_chat_queues`).
+            if matches!(
+                error.downcast_ref::<OrchError>(),
+                Some(OrchError::Restarting)
+            ) {
+                return;
+            }
             let mut ix = conv.ix.lock().await;
             if let Err(error) = ix.record_unsent(&text, &error.to_string()) {
                 tracing::warn!(%session, %error, "could not keep a message that did not start");

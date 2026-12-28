@@ -2559,6 +2559,16 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                     )
                     .await
                 }
+                Err(crate::host::ClientMutationError::Restarting) => {
+                    client_error_retry(
+                        &mut sock,
+                        "mutation_unavailable",
+                        "Could not confirm this change. Retry the same request.",
+                        "503 Service Unavailable",
+                        Some(5),
+                    )
+                    .await
+                }
                 Err(crate::host::ClientMutationError::InvalidCounter) => {
                     client_error(
                         &mut sock,

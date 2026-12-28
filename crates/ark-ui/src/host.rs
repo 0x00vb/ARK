@@ -84,6 +84,8 @@ mod lower;
 mod persons;
 pub(crate) mod placed;
 mod plugins;
+mod quiet;
+pub use quiet::Blocker;
 mod reach;
 mod sections;
 mod send;
@@ -940,6 +942,8 @@ pub struct Host {
     orchs: ark_interact::OrchestratorSet,
     /// One shell per project, for the Terminal panel.
     terminals: crate::terminal::Terminals,
+    /// What the windows say about the person, for a restart that waits for quiet.
+    presence: quiet::Presence,
     /// Session-bound pane aliases for shared terminal and process resources.
     resource_subscribers: Arc<ResourceSubscribers>,
     file_snapshots: Arc<crate::file_snapshots::Snapshots>,
@@ -1029,6 +1033,7 @@ pub(crate) enum ClientMutationError {
     Unsupported,
     ModelUnavailable,
     ChatBusy,
+    Restarting,
     Store(anyhow::Error),
 }
 
@@ -1495,6 +1500,7 @@ impl Host {
             orch: Mutex::new(None),
             orchs: ix.orchestrators(),
             terminals: crate::terminal::Terminals::new(resource_subscribers.clone()),
+            presence: Default::default(),
             resource_subscribers,
             file_snapshots: crate::file_snapshots::Snapshots::new(),
             project_resource_routes: Mutex::new(HashMap::new()),
@@ -1928,6 +1934,9 @@ impl Host {
             | "attention.answer" => return Err(ClientMutationError::Unsupported),
             _ => return Err(ClientMutationError::Unsupported),
         }
+        let _admitted = ark_interact::ark_orchestrate::admission()
+            .enter()
+            .ok_or(ClientMutationError::Restarting)?;
         let _serial = self.client_mutations.lock().await;
         let counter = request
             .counter
@@ -7680,6 +7689,9 @@ impl Host {
         ask: bool,
         attachments: ark_interact::Attachments,
     ) -> anyhow::Result<()> {
+        let _admitted = ark_interact::ark_orchestrate::admission()
+            .enter()
+            .ok_or(ark_interact::ark_orchestrate::OrchError::Restarting)?;
         {
             let about = conv.about.lock().unwrap();
             if let Some(o) = &about.orch {

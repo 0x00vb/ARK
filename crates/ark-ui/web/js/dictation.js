@@ -1,5 +1,6 @@
 // Capture belongs to one composer. Every recording keeps the computer chosen at its start.
 import { icon } from "./dom.js";
+import { holder } from "./hold.js";
 
 const OUT_RATE = 16000;
 const MAX_SAMPLES = 8 * 60 * OUT_RATE;
@@ -31,6 +32,7 @@ export class DictationController {
   constructor({ api, button, status, insert, live, beginLive, endLive }) {
     Object.assign(this, { api, button, status });
     this.options = { insert, live, beginLive, endLive };
+    this.holding = holder();
     this.token = 0;
     this.checkToken = 0;
     this.onClick = () => void this.toggle();
@@ -95,6 +97,7 @@ export class DictationController {
     if (this.disposed) return;
     this.phase = phase;
     const active = ["requesting", "recording", "finishing"].includes(phase);
+    this.holding(active);
     this.button.replaceChildren(icon(active ? "stop" : "mic"));
     this.button.setAttribute("aria-label", phase === "recording" ? "Stop dictation" : active ? "Cancel dictation" : phase === "unavailable" ? "Dictation unavailable" : "Start dictation");
     this.button.setAttribute("aria-pressed", String(phase === "recording"));

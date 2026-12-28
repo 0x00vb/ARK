@@ -244,12 +244,17 @@ pub struct TurnOptions {
 }
 
 /// Tools a front-end adds to one turn, such as an orchestrator's for the person's own
-/// conversation. Their actions are offered directly, without a discovery step.
+/// conversation. Their actions are offered directly, without a discovery step, unless
+/// `on_demand`.
 #[derive(Clone)]
 pub struct TurnTools {
     pub adapter: Arc<dyn Adapter>,
     /// Writes the evidence cards of the adapter's results.
     pub distiller: Option<Distiller>,
+    /// The capability index names the actions and the model loads the ones it needs, so a turn
+    /// that needs none does not carry their schemas. An app's own catalog does not list them,
+    /// so there they are offered directly.
+    pub on_demand: bool,
 }
 
 /// The effective runtime configuration, for display.
@@ -825,6 +830,7 @@ impl Ark {
             .map(|p| TurnTools {
                 adapter: p.for_owner(owner),
                 distiller: p.distiller(),
+                on_demand: false,
             })
             .collect()
     }
@@ -840,6 +846,7 @@ impl Ark {
                     provider: reason.clone(),
                 }),
                 distiller: None,
+                on_demand: false,
             });
         }
         all.extend(self.agent_tools(&Owner {
@@ -902,8 +909,9 @@ impl Ark {
         let mut profile = self.profile.clone();
         for t in tools {
             registry = registry.with(t.adapter.clone());
+            let direct = !t.on_demand || !profile.capabilities.is_empty();
             for a in t.adapter.actions() {
-                if !profile.core_actions.contains(&a.name) {
+                if direct && !profile.core_actions.contains(&a.name) {
                     profile.core_actions.push(a.name);
                 }
             }

@@ -1,0 +1,241 @@
+//! Sections through the window's own call: what an agent offers, only the person saves.
+
+use std::sync::Arc;
+
+use ark_interact::ark_orchestrate::Orchestrator;
+use ark_interact::App;
+use ark_sdk::prelude::ark_core::ArtifactId;
+use ark_sdk::prelude::ark_model::{MockProvider, Provider};
+use ark_sdk::prelude::ark_tools::{self, BlobResolver, RunCtx};
+use ark_sdk::prelude::*;
+use ark_ui::{ArkUi, Host};
+use serde_json::{json, Value};
+
+struct NoBlobs;
+impl BlobResolver for NoBlobs {
+    fn path(&self, _: &ArtifactId) -> Option<std::path::PathBuf> {
+        None
+    }
+    fn read(&self, id: &ArtifactId) -> ark_tools::Result<Vec<u8>> {
+        Err(ark_tools::AdapterError::ArtifactNotFound(id.to_string()))
+    }
+}
+
+struct Window {
+    _dir: tempfile::TempDir,
+    host: Arc<Host>,
+    project: String,
+    orch: Orchestrator,
+}
+
+impl Window {
+    async fn open() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let ark = Ark::builder()
+            .store_root(dir.path())
+            .provider(Arc::new(MockProvider::new("mock", vec![])) as Arc<dyn Provider>)
+            .planner(false)
+            .critic(false)
+            .build()
+            .unwrap();
+        let kept: Arc<std::sync::Mutex<Option<Orchestrator>>> = Default::default();
+        let keep = kept.clone();
+        let app = App::new("Test")
+            .ark(ark)
+            .orchestrate(move |ark, project, gate| {
+                let o = Orchestrator::builder(ark, project)
+                    .approvals(gate)
+                    .build()?;
+                *keep.lock().unwrap() = Some(o.clone());
+                Ok(o)
+            });
+        let host = ArkUi::new(app).open().await.unwrap().0;
+        let summary = host.call("summary", json!({})).await.unwrap();
+        let project = summary["location"]["project"].as_str().unwrap().to_string();
+        let list = json!({ "project": project, "op": "list" });
+        host.call("folder_sections", list).await.unwrap();
+        let orch = kept.lock().unwrap().clone().unwrap();
+        Window {
+            _dir: dir,
+            host,
+            project,
+            orch,
+        }
+    }
+
+    async fn person(&self, op: &str, input: Value) -> anyhow::Result<Value> {
+        let call = json!({ "project": self.project, "op": op, "input": input });
+        self.host.call("folder_sections", call).await
+    }
+
+    async fn agent(&self, action: &str, input: Value) -> Result<Value, String> {
+        self.call(&uuid::Uuid::new_v4().to_string(), action, input)
+            .await
+    }
+
+    /// The call `id`, as the runtime runs it.
+    async fn call(&self, id: &str, action: &str, input: Value) -> Result<Value, String> {
+        let ctx = RunCtx::new(&NoBlobs).with_invocation(id);
+        let tools = self.orch.section_tools();
+        let run = tools.adapter.run(action, input, &ctx).await;
+        run.map(|out| out.output).map_err(|e| e.to_string())
+    }
+
+    async fn scenes(&self) -> Value {
+        let shape = json!({ "id": "x", "title": "Scenes", "fields": [
+            { "id": "name", "label": "Name", "kind": "text" },
+            { "id": "fee", "label": "Fee", "kind": "money", "currency": "USD" }] });
+        let offered = self
+            .person("offer", json!({ "proposal": "new", "shape": shape }))
+            .await
+            .unwrap();
+        let saved = self
+            .person("save", json!({ "offer": offered["offer"]["id"] }))
+            .await
+            .unwrap();
+        saved["section"].clone()
+    }
+}
+
+#[tokio::test]
+async fn an_agent_offers_and_only_the_person_saves() {
+    let w = Window::open().await;
+    let scenes = w.scenes().await;
+    assert_ne!(scenes["id"], "x", "the host makes the id");
+    let offered = w
+        .agent(
+            "sections.offer",
+            json!({ "section": "scenes", "add": [{ "label": "State", "kind": "choice", "options": [{ "label": "Draft", "tone": "waiting" }, { "label": "Final" }] }], "view": "State" }),
+        )
+        .await
+        .unwrap();
+    let listed = w.person("list", json!({})).await.unwrap();
+    assert_eq!(listed["sections"][0]["section"], scenes);
+    assert_eq!(listed["offers"][0]["shape"]["fields"][2]["label"], "State");
+    for action in ["sections.save", "sections.undo", "sections.remove"] {
+        assert!(w.agent(action, json!({})).await.is_err(), "{action}");
+    }
+    let saved = w.person("save", json!({ "offer": offered["offer"] })).await;
+    let saved = saved.unwrap()["section"].clone();
+    assert_eq!(saved["view"]["by"], saved["fields"][2]["id"]);
+    let back = w.person("undo", json!({ "section": scenes["id"] })).await;
+    assert_eq!(back.unwrap()["section"]["view"]["view"], "list");
+}
+
+#[tokio::test]
+async fn an_agent_writes_plain_words_and_a_wrong_one_writes_nothing() {
+    let w = Window::open().await;
+    let scenes = w.scenes().await;
+    let rows = json!([{ "values": { "Name": "Opening", "Fee": "10.50" } }, { "values": { "Name": "Night", "Fee": "ten" } }]);
+    let why = w
+        .agent(
+            "sections.write",
+            json!({ "section": "Scenes", "rows": rows }),
+        )
+        .await
+        .unwrap_err();
+    assert!(why.contains("`Fee` takes an amount"), "{why}");
+    let all = json!({ "section": scenes["id"] });
+    let found = w.person("rows", all.clone()).await.unwrap();
+    assert_eq!(found["rows"], json!([]));
+
+    let rows = json!([{ "values": { "Name": "Opening", "Fee": "10.50" } }]);
+    let wrote = w
+        .agent(
+            "sections.write",
+            json!({ "section": "Scenes", "rows": rows }),
+        )
+        .await
+        .unwrap();
+    let read = w
+        .agent(
+            "sections.read",
+            json!({ "section": "Scenes", "search": "OPEN" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(read["rows"][0]["values"]["Fee"], "10.50");
+    let found = w.person("rows", all.clone()).await.unwrap();
+    assert_eq!(found["rows"][0]["values"]["fee"], json!({ "money": 1050 }));
+    assert_eq!(found["rows"][0]["by"], "chat");
+    w.person("undo_write", json!({ "key": wrote["undo"] }))
+        .await
+        .unwrap();
+    assert_eq!(w.person("rows", all).await.unwrap()["rows"], json!([]));
+}
+
+#[tokio::test]
+async fn a_second_edit_is_told_and_an_export_runs_nothing() {
+    let w = Window::open().await;
+    let scenes = w.scenes().await;
+    let add = json!([{ "op": "add", "section": scenes["id"], "row": "k1-0", "values": { "name": { "text": "=1+1, \"x\"" }, "fee": { "money": -5 } } }]);
+    w.person("write", json!({ "key": "k1", "ops": add }))
+        .await
+        .unwrap();
+    let set = |name: &str| json!([{ "op": "set", "row": "k1-0", "rev": 1, "values": { "name": { "text": name } } }]);
+    let first = json!({ "key": "k2", "ops": set("=2") });
+    assert_eq!(w.person("write", first).await.unwrap(), json!({}));
+    let second = json!({ "key": "k3", "ops": set("Dusk") });
+    assert_eq!(
+        w.person("write", second).await.unwrap(),
+        json!({ "stale": true })
+    );
+    let file = w
+        .person("export", json!({ "section": scenes["id"] }))
+        .await
+        .unwrap();
+    assert_eq!(file["name"], "Scenes.csv");
+    assert_eq!(
+        file["text"],
+        "\u{feff}\"Name\",\"Fee (USD)\"\r\n\"'=2\",-0.05\r\n"
+    );
+    assert!(w.person("drop_everything", json!({})).await.is_err());
+}
+
+#[tokio::test]
+async fn a_call_run_twice_writes_once_and_a_wrong_one_says_what_to_give() {
+    let w = Window::open().await;
+    let scenes = w.scenes().await;
+    let write = |rows: Value| json!({ "section": "scenes", "rows": rows });
+    let add = write(json!([{ "values": { "Name": "Opening" } }]));
+    let first = w.call("one", "sections.write", add.clone()).await.unwrap();
+    assert_eq!(w.call("one", "sections.write", add).await.unwrap(), first);
+    let all = json!({ "section": scenes["id"] });
+    let found = w.person("rows", all).await.unwrap();
+    assert_eq!(found["rows"].as_array().unwrap().len(), 1);
+
+    let row = &first["written"][0];
+    for (rows, says) in [
+        (json!([{ "row": row, "values": {} }]), "give the `rev`"),
+        (json!([{ "rev": 1, "values": {} }]), "give `row`"),
+        (json!([{ "values": { "Name": ["a"] } }]), "one value"),
+    ] {
+        let why = w.agent("sections.write", write(rows)).await.unwrap_err();
+        assert!(why.contains(says), "{why}");
+    }
+}
+
+#[tokio::test]
+async fn a_title_reads_the_same_in_any_case_and_a_number_may_have_a_lowest() {
+    let w = Window::open().await;
+    let add = json!([{ "label": "Name", "kind": "text" }, { "label": "Copies", "kind": "number", "min": "0" }]);
+    let offered = w
+        .agent(
+            "sections.offer",
+            json!({ "title": "\u{d1}and\u{fa}", "add": add }),
+        )
+        .await
+        .unwrap();
+    w.person("save", json!({ "offer": offered["offer"] }))
+        .await
+        .unwrap();
+    let rows = json!([{ "values": { "Name": "One", "Copies": -1 } }]);
+    let why = w
+        .agent(
+            "sections.write",
+            json!({ "section": "\u{f1}and\u{fa}", "rows": rows }),
+        )
+        .await
+        .unwrap_err();
+    assert!(why.contains("cannot go below 0"), "{why}");
+}

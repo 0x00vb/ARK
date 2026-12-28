@@ -49,6 +49,7 @@ pub mod others;
 mod participants;
 mod record;
 pub mod schedule;
+mod section_tools;
 mod spec;
 mod tools;
 
@@ -100,9 +101,12 @@ pub enum OrchError {
     #[error(transparent)]
     Store(#[from] ark_store::StoreError),
     #[error(transparent)]
+    Sections(#[from] ark_store::sections::SectionsError),
+    #[error(transparent)]
     Provider(#[from] ark_model::ProviderError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
 }
 
 pub use schedule::ScheduleRunReceipt;
+pub use section_tools::{SECTIONS_LIST, SECTIONS_OFFER, SECTIONS_READ, SECTIONS_WRITE};

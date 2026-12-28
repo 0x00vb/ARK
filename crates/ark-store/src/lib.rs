@@ -32,6 +32,7 @@ mod memory;
 mod power;
 mod records;
 mod scrub;
+pub mod sections;
 mod writer;
 pub use error::StoreError;
 pub use index::Hit;
@@ -487,6 +488,9 @@ impl Store {
              CREATE INDEX IF NOT EXISTS notes_by_time ON notes(project_id, created_at);
              CREATE INDEX IF NOT EXISTS records_by_scope ON records(kind, scope, updated_at);
              CREATE INDEX IF NOT EXISTS records_by_scope_id ON records(kind, scope, id);
+             CREATE INDEX IF NOT EXISTS section_rows ON records(scope,
+                 json_extract(json,'$.section'), json_extract(json,'$.seq') DESC, id)
+                 WHERE kind='section_row';
              CREATE INDEX IF NOT EXISTS events_by_stream ON events(stream, seq);",
             )?;
             migrate_research_state(&db)?;

@@ -217,3 +217,4 @@ Local integration decisions:
 - [0170-the-persons-work-crosses-between-their-computers](0170-the-persons-work-crosses-between-their-computers.md)
 - [0171-what-the-person-tells-every-agent](0171-what-the-person-tells-every-agent.md)
 - [0172-a-run-ends-for-silence-not-by-the-clock](0172-a-run-ends-for-silence-not-by-the-clock.md)
+- [0173-sections-are-data-and-only-the-person-changes-their-shape](0173-sections-are-data-and-only-the-person-changes-their-shape.md)

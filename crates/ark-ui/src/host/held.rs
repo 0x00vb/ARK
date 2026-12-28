@@ -1132,6 +1132,7 @@ impl Host {
             | "agent_chats"
             | "folder_schedule"
             | "folder_board"
+            | "folder_sections"
             | "calendar_events"
             | "attention_clear"
             | "attention_open"

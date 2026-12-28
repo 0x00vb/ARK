@@ -682,6 +682,13 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
                 None => format!("Adding to {board}"),
             }
         }
+        ark_orchestrate::SECTIONS_LIST => "Reading the sections".into(),
+        ark_orchestrate::SECTIONS_READ => format!("Reading {}", clip(s("section"), 40)),
+        ark_orchestrate::SECTIONS_WRITE => format!("Writing in {}", clip(s("section"), 40)),
+        ark_orchestrate::SECTIONS_OFFER => match s("section") {
+            "" => format!("Proposing the section {}", clip(s("title"), 40)),
+            section => format!("Proposing a change to {}", clip(section, 40)),
+        },
         ark_orchestrate::BOARD_WRITE => format!("Writing the page of {}", s("board")),
         ark_orchestrate::BOARD_UPDATE => match s("state") {
             "done" => format!("Marking {} done", s("item")),

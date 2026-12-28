@@ -2,8 +2,18 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `OrchError::Sections` and `EventKind::Sections`: a `match` over either needs the new case.
+- `TurnTools` has a new field, `on_demand`: `false` keeps what it did, `true` leaves the actions
+  to the capability index until the model loads one.
+
 ### Added
 
+- Sections (ADR 0173): lists a person keeps, with their own typed fields, described as data.
+  `ark_core::section`, `ark_store::sections`, the window call `folder_sections`, and for agents
+  `sections.list`, `sections.read`, `sections.write` and `sections.offer`. An offer changes nothing
+  until the person saves it. No page draws them yet.
 - Notes sit in folders. Drag a note onto a folder, or use Move to folder in its menu. A folder exists while a note is in it. `Board::folder` and `BoardChange::folder` hold its name.
 - Search in Notes, over titles, folders and what the notes say.
 - Notes link each other with `[[Name]]`. Typing `[[` offers the notes, a click opens the note or makes it, the linked note lists where it is mentioned, and links follow a new name.

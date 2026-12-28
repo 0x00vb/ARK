@@ -21,6 +21,7 @@ pub(crate) fn turn_tools(current: ExecutionMode, requested: Requested) -> TurnTo
         distiller: Some(Arc::new(|action: &str, out: &Value| {
             (action == SET).then(|| (out["result"].as_str().unwrap_or("").to_string(), Vec::new()))
         })),
+        on_demand: false,
     }
 }
 

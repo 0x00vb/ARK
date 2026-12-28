@@ -22,6 +22,7 @@
 //!   that keeps the agent's context small and its answers cited.
 //! - [`WorkspaceContext`] / [`Focus`] / [`PresentDirective`] — what the user is looking at,
 //!   and what the agent asks a UI to show.
+//! - [`Section`](section::Section) — a typed list a person keeps, described as data.
 //! - [`RuleSet`] / [`RuleBinding`] — a project's standards, versioned and bound to scopes.
 
 pub mod action;
@@ -35,6 +36,7 @@ pub mod memory;
 pub mod project;
 pub mod research;
 pub mod rules;
+pub mod section;
 pub mod surface;
 
 pub use action::{ActionDescriptor, ExecutionMode, GrantKey, Reuse, RiskTier};

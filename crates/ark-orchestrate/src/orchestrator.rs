@@ -606,6 +606,7 @@ impl Orchestrator {
                 zone,
             }),
             distiller: Some(tools::distiller()),
+            on_demand: false,
         }
     }
 
@@ -618,7 +619,42 @@ impl Orchestrator {
                 writer: tools::BoardWriter::Chat,
             }),
             distiller: Some(tools::board_distiller()),
+            on_demand: false,
         }
+    }
+
+    /// The project's sections for the person's conversation (see [`crate::section_tools`]).
+    pub fn section_tools(&self) -> ark_sdk::TurnTools {
+        ark_sdk::TurnTools {
+            adapter: Arc::new(crate::section_tools::SectionTools {
+                orch: Arc::downgrade(&self.inner),
+                by: tools::CHAT.to_string(),
+            }),
+            distiller: None,
+            on_demand: true,
+        }
+    }
+
+    /// Runs `change` on the project's sections and tells every window to read them again.
+    pub fn change_sections<T>(
+        &self,
+        by: &str,
+        change: impl FnOnce(&ark_store::Store, &str) -> Result<T, ark_store::sections::SectionsError>,
+    ) -> Result<T, OrchError> {
+        let result = change(&self.inner.engine.store, self.inner.project.id.as_str())?;
+        self.inner.emit(EventKind::Sections { by: by.to_string() });
+        Ok(result)
+    }
+
+    /// Reads the project's sections.
+    pub fn read_sections<T>(
+        &self,
+        read: impl FnOnce(&ark_store::Store, &str) -> Result<T, ark_store::sections::SectionsError>,
+    ) -> Result<T, OrchError> {
+        Ok(read(
+            &self.inner.engine.store,
+            self.inner.project.id.as_str(),
+        )?)
     }
 
     /// The tool namespaces an agent can be given (`web`, `browser`, `mail`, the app's own), in
@@ -4593,12 +4629,16 @@ impl Inner {
                     .iter()
                     .any(|p| action_matches(p, tools::OPEN_CHAT)),
         }));
-        // The project's board, as far as its `tools` allow;
+        // The project's board and sections, as far as its `tools` allow.
         let mut board = Registry::new();
         if !crate::board::names_the_person(owner) {
             board.register(Arc::new(tools::BoardTools {
                 orch: self.me.clone(),
                 writer: tools::BoardWriter::Agent(owner.to_string()),
+            }));
+            board.register(Arc::new(crate::section_tools::SectionTools {
+                orch: self.me.clone(),
+                by: owner.to_string(),
             }));
         }
         let board = board.filtered(|a| spec.tools.iter().any(|p| action_matches(p, a)));

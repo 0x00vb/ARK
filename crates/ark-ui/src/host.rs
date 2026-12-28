@@ -81,6 +81,7 @@ mod hub;
 mod lend;
 pub(crate) mod placed;
 mod reach;
+mod sections;
 mod send;
 mod team;
 mod turn;
@@ -330,6 +331,10 @@ async fn forward_attention(
         }
         if let EventKind::Group { group } = &ev.kind {
             host.emitter().emit("ark:group", json!({ "id": group }));
+        }
+        if let EventKind::Sections { .. } = &ev.kind {
+            host.emitter()
+                .emit("ark:sections", json!({ "project": ev.project }));
         }
         if let EventKind::Posted { session, post, .. } = &ev.kind {
             if post.kind == ark_sdk::prelude::ark_runtime::PostKind::Message {
@@ -6075,6 +6080,7 @@ impl Host {
                     _ => Ok(json!({})),
                 }
             }
+            "folder_sections" => self.folder_sections(&s("project"), params).await,
             // The person's connected calendar for the Schedules calendar, read only. `connect`
             // is the one state only the person can end: no account, or a sign-in to make again.
             "calendar_events" => self.connected_calendar(&s("from"), &s("to")).await,

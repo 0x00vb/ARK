@@ -157,7 +157,10 @@ async fn the_conversation_plans_on_the_board_and_the_items_follow_the_work() {
     let chat = Script::new(
         "chat",
         vec![
-            calls(vec![("board.list", json!({}))]),
+            calls(vec![
+                ("board.list", json!({})),
+                ("load_action", json!({ "name": "sections.write" })),
+            ]),
             // An id that names no board is refused, not taken for a goal.
             calls(vec![(
                 "board.add",
@@ -197,7 +200,7 @@ async fn the_conversation_plans_on_the_board_and_the_items_follow_the_work() {
     .unwrap();
     let mut session = f.ark.start_session(&f.project.id).unwrap();
     let opts = || TurnOptions {
-        tools: vec![o.chat_tools(), o.board_tools()],
+        tools: vec![o.chat_tools(), o.board_tools(), o.section_tools()],
         ..Default::default()
     };
     f.ark
@@ -206,6 +209,10 @@ async fn the_conversation_plans_on_the_board_and_the_items_follow_the_work() {
         .unwrap();
     // The boards read as a summary in their tool's description; none at first.
     let offered = chat.tools.lock().unwrap()[0].clone();
+    // Sections are loaded when a turn needs them: their schemas are not in every request.
+    assert!(!offered.iter().any(|t| t.name.starts_with("sections.")));
+    let loaded = chat.tools.lock().unwrap()[1].clone();
+    assert!(loaded.iter().any(|t| t.name == "sections.write"));
     let list = offered.iter().find(|t| t.name == "board.list").unwrap();
     assert!(
         list.description.contains("There are no boards yet."),

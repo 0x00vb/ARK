@@ -7,7 +7,7 @@ use crate::{rfc, Result, Store, StoreError};
 /// Calling Store again from the callback would acquire the same database mutex.
 pub struct RecordTransaction<'a> {
     tx: Transaction<'a>,
-    scope: &'a str,
+    pub(crate) scope: &'a str,
 }
 
 impl Store {
@@ -510,6 +510,45 @@ impl RecordTransaction<'_> {
             |row| row.get::<_, String>(0),
         )?;
         rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    }
+
+    /// Rows of a section, newest first, after the row at `(seq, id)`. The query spells out what
+    /// the index `section_rows` holds, or SQLite reads every row of the project.
+    pub(crate) fn section_rows(
+        &self,
+        section: &str,
+        after: Option<(u64, String)>,
+        limit: usize,
+    ) -> Result<Vec<Value>> {
+        let (seq, id) = after.map_or((i64::MAX, None), |(seq, id)| (seq as i64, Some(id)));
+        let mut statement = self.tx.prepare_cached(
+            "SELECT json FROM records WHERE kind='section_row' AND scope=?1
+             AND json_extract(json,'$.section')=?2 AND json_extract(json,'$.seq')<=?3
+             AND (?4 IS NULL OR json_extract(json,'$.seq')<?3 OR id>?4)
+             ORDER BY json_extract(json,'$.seq') DESC,id LIMIT ?5",
+        )?;
+        let rows = statement.query_map(
+            rusqlite::params![self.scope, section, seq, id, limit as i64],
+            |row| row.get::<_, String>(0),
+        )?;
+        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    }
+
+    pub(crate) fn count_section_rows(&self, section: &str) -> Result<usize> {
+        Ok(self.tx.query_row(
+            "SELECT COUNT(*) FROM records WHERE kind='section_row' AND scope=?1
+             AND json_extract(json,'$.section')=?2",
+            [self.scope, section],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(crate) fn last_record_id(&self, kind: &str) -> Result<Option<String>> {
+        Ok(self.tx.query_row(
+            "SELECT MAX(id) FROM records WHERE kind=?1 AND scope=?2",
+            [kind, self.scope],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn list_records(&self, kind: &str) -> Result<Vec<Value>> {

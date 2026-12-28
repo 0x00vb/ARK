@@ -161,6 +161,10 @@ pub enum EventKind {
         board: String,
         goal: String,
     },
+    /// The project's sections, their rows or their offers changed: read them again.
+    Sections {
+        by: String,
+    },
     /// A task's result was posted into the chat it reports to (`session`).
     Posted {
         session: String,
@@ -250,6 +254,7 @@ impl EventKind {
                 event: HarnessEvent::TextDelta { .. },
                 ..
             } | EventKind::Group { .. }
+                | EventKind::Sections { .. }
         )
     }
 }

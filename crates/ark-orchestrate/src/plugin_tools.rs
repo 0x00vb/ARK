@@ -140,7 +140,7 @@ impl Adapter for PluginTools {
     }
 
     fn summary(&self) -> Option<&str> {
-        Some("a screen of its own over their sections, when a list is not enough; plugins.guide first")
+        Some("a screen, form, button or small app the person asks for, in their sidebar, over their sections: a till, a booking desk, a counter. Use it, not a web page or a section alone; plugins.guide first")
     }
 
     fn actions(&self) -> Vec<ActionDescriptor> {

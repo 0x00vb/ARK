@@ -1,4 +1,4 @@
-A plugin is a page of its own over the person's lists: a form that writes in several lists, a counter, a desk. Offer one only when a list with fields (sections.offer) is not enough. You write `tables` and `code`. ARK draws the page with its own look.
+A plugin is a page of its own over the person's lists: a form that writes in several lists, a counter, a desk. Offer one when the person asks for a screen, a form or a button; to only keep records, a list with fields (sections.offer) is enough. You write `tables` and `code`. ARK draws the page with its own look.
 
 # Tables
 What it reads and writes. The person picks which of their lists each one is, and what is missing is made for it.
@@ -12,7 +12,7 @@ Plain JavaScript in a worker. It has `ark.send`, `ark.on` and the language. No p
 It hears: `{ start: { shapes, kept } }`, `{ changed: true }` (rows are others now: read again), `{ event }`, `{ answer: n, value }` or `{ answer: n, refused: { code } }`.
 It says: `{ screen: { body: [...] } }` (the whole screen, each time), `{ ask: n, op, input }`, `{ keep: value }` (given back in `start.kept`).
 
-Values are typed: { "text": "Ana" }, { "number": "1.5" } (a string), { "money": 1250 } (whole cents), { "date": "2027-01-31" }, { "choice": "<name>" }, { "link": "<row id>" }. No value is null or not there. Add amounts as whole cents, never as decimals. The currency of a money field is in `shapes` (one for each table: `id` is the role, `fields` with `id`, `currency`).
+Values are typed: { "text": "Ana" }, { "number": "1.5" } (a string), { "money": 1250 } (whole cents), { "date": "2027-01-31" }, { "choice": "<name>" }, { "link": "<row id>" }. So `is` and `equals` never take a bare string or number: `{ is: { text: "Ana" } }`. No value is null or not there. Add amounts as whole cents, never as decimals. The currency of a money field is in `shapes` (one for each table: `id` is the role, `fields` with `id`, `currency`).
 
 Reading: op "rows", { role, search, equals: { field: value }, sort: { field, down }, after: "<row id>" }. Answers at most 200: { rows: [{ id, rev, values }], count, more, names: { "<linked row id>": "its name" } }.
 Writing: op "write", { key, ops }. All or nothing. The same `key` writes once.

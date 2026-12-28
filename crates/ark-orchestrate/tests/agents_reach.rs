@@ -145,6 +145,8 @@ struct Desk {
     started: Mutex<Vec<StartCall>>,
     messaged: Mutex<Vec<(Named, String)>>,
     refusing: Mutex<Option<AgentsError>>,
+    /// What `list` gives: the person's agents.
+    listed: Mutex<Vec<PersonAgent>>,
     /// Where `create_in` really makes the agent, when a test needs it counted.
     makes_in: Mutex<Option<Orchestrator>>,
     reads: AtomicUsize,
@@ -171,7 +173,7 @@ impl Desk {
 #[async_trait::async_trait]
 impl PersonsAgents for Desk {
     async fn list(&self) -> Result<Vec<PersonAgent>, AgentsError> {
-        Ok(Vec::new())
+        Ok(self.listed.lock().unwrap().clone())
     }
 
     async fn resolve_permissions(&self, _: &Asker, asks: &[Ask]) -> Result<Resolved, AgentsError> {
@@ -304,6 +306,21 @@ fn create_args() -> Value {
         "name": "ops-bot", "role": "keeps the books",
         "project": "redagro", "folder": "/work/redagro/ops"
     })
+}
+
+fn person_agent(name: &str, project: &str) -> PersonAgent {
+    PersonAgent {
+        name: name.into(),
+        id: None,
+        project: project.into(),
+        folder: None,
+        model: None,
+        chats: Vec::new(),
+        acts_alone: false,
+        groups: Vec::new(),
+        computer: "this computer".into(),
+        away: false,
+    }
 }
 
 fn start_args() -> Value {
@@ -791,4 +808,64 @@ async fn a_request_that_made_the_limit_in_another_project_cannot_make_one_more_h
     );
     let last = m.said_in(m.count() - 1);
     assert!(last.contains("this request may create 1 agents"), "{last}");
+}
+
+/// Everything the model read by its last request, with the quotes of a JSON string unescaped.
+fn read_last(m: &Seen) -> String {
+    m.said_in(m.count() - 1).replace("\\\"", "\"")
+}
+
+/// Alone in its project, an agent calls start and message with the bare name of an agent of
+/// another project: the error names the form that reaches it, and nothing is resolved without it.
+#[tokio::test]
+async fn a_bare_name_of_an_agent_in_another_project_is_answered_with_the_form_that_reaches_it() {
+    let m = Seen::new(vec![
+        loads("agents.start"),
+        call(
+            "agents.start",
+            json!({ "to": "redagro-cmo", "objective": "report", "context": "" }),
+        ),
+        loads("agents.message"),
+        call(
+            "agents.message",
+            json!({ "to": "redagro-cmo", "text": "the report is due" }),
+        ),
+        answer("done"),
+    ]);
+    let desk = Desk::new();
+    *desk.listed.lock().unwrap() = vec![person_agent("redagro-cmo", "redagro")];
+    let (_dir, _ark, o, _person) = setup(m.clone(), desk.clone());
+    alfred(&o).await;
+    let t = o.run("alfred", said("ask the cmo")).await.unwrap();
+    assert!(t.error.is_none(), "{:?}", t.error);
+    let read = read_last(&m);
+    let hint = r#"`redagro-cmo` is in redagro: write to: "redagro-cmo in redagro""#;
+    assert_eq!(read.matches(hint).count(), 2, "start and message: {read}");
+    assert!(desk.untouched(), "a bare name reaches nothing");
+}
+
+#[tokio::test]
+async fn a_bare_name_that_is_in_several_projects_lists_each() {
+    let m = Seen::new(vec![
+        loads("agents.start"),
+        call(
+            "agents.start",
+            json!({ "to": "bookkeeper", "objective": "report", "context": "" }),
+        ),
+        answer("done"),
+    ]);
+    let desk = Desk::new();
+    *desk.listed.lock().unwrap() = vec![
+        person_agent("bookkeeper", "redagro"),
+        person_agent("bookkeeper", "censu"),
+        person_agent("redagro-cmo", "redagro"),
+    ];
+    let (_dir, _ark, o, _person) = setup(m.clone(), desk.clone());
+    alfred(&o).await;
+    o.run("alfred", said("ask the bookkeeper")).await.unwrap();
+    let said = read_last(&m);
+    assert!(said.contains("bookkeeper in redagro"), "{said}");
+    assert!(said.contains("bookkeeper in censu"), "{said}");
+    assert!(!said.contains("redagro-cmo"), "{said}");
+    assert!(desk.untouched());
 }

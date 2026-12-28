@@ -12,7 +12,7 @@ use ark_interact::ark_orchestrate::persons_agents::{
     PersonAgent, PersonsAgents, Resolved, Started, Want, AGENTS_LISTED,
 };
 use ark_interact::ark_orchestrate::{group, AgentRecord, AgentState};
-use ark_interact::labels::{acts_word, mode_word};
+use ark_interact::labels::{acts_word, mode_word, ACTS_ROW, CHATS_ROW};
 use ark_interact::links::State;
 use ark_sdk::prelude::ark_core::{ApprovalItem, ItemChange};
 use ark_sdk::prelude::ark_runtime::session::{Session, SessionRecord};
@@ -251,6 +251,29 @@ pub(super) fn chat_title(chat: &SessionRecord) -> String {
     }
 }
 
+/// Several chats that change the same way are one line, "In its chats"; one chat keeps its
+/// title, and chats that change differently keep theirs.
+fn merge_chat_rows(item: &mut ApprovalItem) {
+    let chats: Vec<&ItemChange> = item.chats.iter().filter(|c| c.title != ACTS_ROW).collect();
+    let [first, rest @ ..] = chats.as_slice() else {
+        return;
+    };
+    if rest.is_empty()
+        || rest
+            .iter()
+            .any(|c| (&c.before, &c.after) != (&first.before, &first.after))
+    {
+        return;
+    }
+    let merged = ItemChange {
+        title: CHATS_ROW.to_string(),
+        before: first.before.clone(),
+        after: first.after.clone(),
+    };
+    item.chats.retain(|c| c.title == ACTS_ROW);
+    item.chats.insert(0, merged);
+}
+
 fn unavailable(error: impl std::fmt::Display) -> AgentsError {
     tracing::warn!(%error, "could not change the person's agents");
     AgentsError::Unavailable
@@ -412,6 +435,9 @@ impl Host {
             row.chats.push(line);
             changes.push(change);
         }
+        rows_of
+            .values()
+            .for_each(|at| merge_chat_rows(&mut items[*at]));
         if changes.is_empty() && lowerings.is_empty() {
             return Err(match elsewhere {
                 Some(place) => AgentsError::Refused { place },
@@ -517,7 +543,7 @@ impl Host {
                 (
                     (from != to).then_some(Fixed::ActsAlone { from, to }),
                     ItemChange {
-                        title: String::new(),
+                        title: ACTS_ROW.to_string(),
                         before: acts_word(from).to_string(),
                         after: acts_word(to).to_string(),
                     },
@@ -1652,6 +1678,106 @@ mod tests {
         assert!(host
             .message_in(&alfred(), &named("redagro-cmo", "redagro"), "hi")
             .is_ok());
+    }
+
+    /// ADR 0175: a folder of the person's work under the home folder is accepted. What stays
+    /// refused is private (a hidden part in the path, Library), missing, relative, or the home.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_ordinary_folder_under_home_is_accepted_and_a_hidden_missing_or_home_one_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = two_projects(dir.path()).await;
+        let home = std::path::PathBuf::from(dirs_home());
+        let under = tempfile::Builder::new()
+            .prefix("ark-folder-test-")
+            .tempdir_in(&home)
+            .unwrap();
+        let ordinary = under.path().join("projects").join("ark-trial");
+        let hidden = under.path().join(".attic").join("ark-trial");
+        for made in [&ordinary, &hidden] {
+            std::fs::create_dir_all(made).unwrap();
+        }
+        let resolve = |path: String| {
+            let host = host.clone();
+            async move {
+                host.resolve_permissions(
+                    &alfred(),
+                    &[Ask {
+                        agent: "redagro-cmo".into(),
+                        project: "redagro".into(),
+                        want: Want::Folder { to: path },
+                    }],
+                )
+                .await
+            }
+        };
+
+        let accepted = resolve(ordinary.to_string_lossy().into_owned())
+            .await
+            .unwrap();
+        assert_eq!(
+            accepted.items[0].chats[0].after,
+            std::fs::canonicalize(&ordinary)
+                .unwrap()
+                .to_string_lossy()
+                .as_ref()
+        );
+        for refused in [
+            hidden.to_string_lossy().into_owned(),
+            under.path().join("new").to_string_lossy().into_owned(),
+            "projects/ark-trial".to_string(),
+            dirs_home(),
+        ] {
+            assert_eq!(
+                resolve(refused.clone()).await.err(),
+                Some(AgentsError::Folder),
+                "{refused}"
+            );
+        }
+        let words = AgentsError::Folder.to_string();
+        assert!(
+            words.contains("hidden part in its path") && words.contains("already exist"),
+            "{words}"
+        );
+    }
+
+    #[test]
+    fn chats_that_change_the_same_way_are_one_row_and_acting_alone_is_its_own() {
+        let line = |title: &str, before: &str, after: &str| ItemChange {
+            title: title.into(),
+            before: before.into(),
+            after: after.into(),
+        };
+        let item = |chats: Vec<ItemChange>| ApprovalItem {
+            agent: "a".into(),
+            title: String::new(),
+            look: String::new(),
+            place: None,
+            chats,
+            more: 0,
+            note: None,
+        };
+        let mut same = item(vec![
+            line("General", "Ask first", "Auto"),
+            line("Weekly", "Ask first", "Auto"),
+            line(ACTS_ROW, "Ask first", "Auto"),
+        ]);
+        merge_chat_rows(&mut same);
+        assert_eq!(
+            same.chats,
+            vec![
+                line(CHATS_ROW, "Ask first", "Auto"),
+                line(ACTS_ROW, "Ask first", "Auto")
+            ]
+        );
+        let mut one = item(vec![line("General", "Ask first", "Auto")]);
+        merge_chat_rows(&mut one);
+        assert_eq!(one.chats, vec![line("General", "Ask first", "Auto")]);
+        let mut differ = item(vec![
+            line("General", "Ask first", "Auto"),
+            line("Weekly", "Auto", "Plan"),
+        ]);
+        merge_chat_rows(&mut differ);
+        assert_eq!(differ.chats.len(), 2);
     }
 
     #[tokio::test(flavor = "multi_thread")]

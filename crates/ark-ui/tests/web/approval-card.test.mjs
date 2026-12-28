@@ -230,7 +230,7 @@ test("rows name the agent, the computer and each chat that changes, and say why 
   await ask(page, {
     items: [
       row("redagro-cmo", [change("General"), change("Weekly plan", "Auto", "Plan")]),
-      row("redagro-ceo", [change("", "Asks before acting", "Acts alone")], { place: "macbook" }),
+      row("redagro-ceo", [change("Scheduled work and work from other agents", "Ask first", "Auto")], { place: "macbook" }),
       row("redagro-sales", [], { place: "macbook", note: "Ask from a chat on macbook" }),
       row("redagro-ops", [change("General")], { more: 12 }),
     ],
@@ -239,7 +239,7 @@ test("rows name the agent, the computer and each chat that changes, and say why 
   const rows = page.locator(".approval-item");
   assert.equal(await rows.count(), 4);
   assert.match(await rows.nth(0).innerText(), /General\s*Ask first → Auto[\s\S]*Weekly plan\s*Auto → Plan/);
-  assert.match(await rows.nth(1).innerText(), /redagro-ceo\s*· macbook\s*Asks before acting → Acts alone/);
+  assert.match(await rows.nth(1).innerText(), /redagro-ceo\s*· macbook\s*Scheduled work and work from other agents\s*Ask first → Auto/);
   assert.equal(await rows.nth(2).getAttribute("data-unsendable"), "");
   assert.match(await rows.nth(2).innerText(), /Ask from a chat on macbook/);
   assert.match(await rows.nth(3).innerText(), /and 12 more chats/);

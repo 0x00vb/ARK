@@ -81,7 +81,7 @@ pub enum AgentsError {
     )]
     SameName,
     /// The asking agent: it never changes its own chats, whichever chat it is asked in.
-    #[error("an agent cannot change its own chats or whether it acts alone. Another agent can, when the person asks it in that agent's chat")]
+    #[error("an agent cannot change its own chats or its scheduled work and work from other agents. Another agent can, when the person asks it in that agent's chat")]
     Itself,
     /// The value was not the one the person was shown when the change applied.
     #[error("{agent} was changed since the person was asked, so it was left as it is")]
@@ -108,9 +108,11 @@ pub enum AgentsError {
     /// The agent moved to another computer after the person was asked.
     #[error("{agent} is on {place} now, so it was left as it is")]
     MovedTo { agent: String, place: String },
-    /// The folder is not one an agent may work in: not a folder, outside the work root, the whole
-    /// home folder, or private to the person.
-    #[error("that folder cannot be used: name a folder of the work, not the home folder or a private one")]
+    /// The folder is not one an agent may work in: missing or not a full path, ARK's own data,
+    /// the home folder or above it, private to the person (Library, or a hidden part in its
+    /// path), or outside the work root. The words give every rule, so the model can tell which
+    /// applies to the person.
+    #[error("that folder cannot be used. It must already exist, given by its full path. Refused: the home folder or one above it, ARK's own data, Library, any folder with a hidden part in its path (a name starting with a dot, such as .attic), and, where the work is kept in one folder, any folder outside it")]
     Folder,
     /// A second move in one turn.
     #[error("agents are moved once in a turn; the person asks again for another move")]
@@ -119,7 +121,7 @@ pub enum AgentsError {
     #[error("{agent} already exists in that project; use agents.start to give it work")]
     Exists { agent: String },
     /// A note to an agent that changes things without asking: new work asks, a note would not.
-    #[error("{agent} acts without asking; use agents.start to ask it for work")]
+    #[error("{agent} is in Auto for work from other agents; use agents.start to ask it for work")]
     ActsAlone { agent: String },
 }
 

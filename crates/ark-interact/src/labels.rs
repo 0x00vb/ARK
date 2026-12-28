@@ -45,11 +45,17 @@ pub fn mode_word(mode: ExecutionMode) -> &'static str {
 /// Whether an agent may change things with nobody in its chat, in the words a person reads.
 pub fn acts_word(alone: bool) -> &'static str {
     if alone {
-        "Acts alone"
+        ExecutionMode::Auto.word()
     } else {
-        "Asks before acting"
+        ExecutionMode::Manual.word()
     }
 }
+
+/// The card's own line for whether an agent is Ask first or Auto outside the chats the person is in.
+pub const ACTS_ROW: &str = "Scheduled work and work from other agents";
+
+/// The card's line for several chats that change the same way.
+pub const CHATS_ROW: &str = "In its chats";
 
 /// Custom wording for a consumer's tools. Every method is optional; `None` falls back to the
 /// default.
@@ -252,8 +258,6 @@ fn agents_approval(request: &ApprovalRequest) -> Option<String> {
     after.sort_unstable();
     after.dedup();
     Some(match after.as_slice() {
-        [only] if *only == acts_word(true) => format!("Let {who} act alone"),
-        [only] if *only == acts_word(false) => format!("Have {who} ask before acting"),
         [only] => format!("Put {who} in {only}"),
         _ => format!("Change {who}"),
     })
@@ -1002,8 +1006,8 @@ mod tests {
             "Change 2 agents"
         );
         assert_eq!(
-            line(&[("a", "Asks before acting", "Acts alone")]),
-            "Let a act alone"
+            line(&[("a", acts_word(false), acts_word(true))]),
+            "Put a in Auto"
         );
         assert_eq!(mode_word(ExecutionMode::Manual), "Ask first");
     }

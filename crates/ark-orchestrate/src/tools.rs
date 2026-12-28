@@ -459,6 +459,56 @@ impl AgentTools {
         }
     }
 
+    /// The words for a bare `name` that matched no agent here, when it is an agent of one of the
+    /// person's other projects: the one form that reaches it, which asks first (ADR 0175). `None`
+    /// when this turn may not reach them, or no agent of another project goes by `name`.
+    async fn elsewhere_hint(&self, orch: &Inner, action: &str, name: &str) -> Option<String> {
+        let seam = self.reaches_agents.as_ref()?;
+        if !orch.may_use_persons_agents(&self.task, &self.agent, action) {
+            return None;
+        }
+        let agents = match seam.list().await {
+            Ok(agents) => agents,
+            Err(error) => {
+                tracing::warn!(%error, "could not look for a bare name among the person's agents");
+                return None;
+            }
+        };
+        let others: Vec<_> = agents
+            .iter()
+            .filter(|a| !orch.is_own_project(&a.project))
+            .collect();
+        let key =
+            |a: &crate::persons_agents::PersonAgent| a.id.clone().unwrap_or_else(|| a.name.clone());
+        let keys: Vec<(String, &str)> = others.iter().map(|a| (key(a), a.name.as_str())).collect();
+        let pairs: Vec<(&str, &str)> = keys.iter().map(|(k, n)| (k.as_str(), *n)).collect();
+        let picked: Vec<&str> = match crate::names::pick(name, &pairs) {
+            Ok(one) => vec![one],
+            Err(tied) => tied,
+        };
+        let matched: Vec<_> = others
+            .iter()
+            .filter(|a| picked.contains(&key(a).as_str()))
+            .collect();
+        match matched.as_slice() {
+            [] => None,
+            [one] => Some(format!(
+                "`{name}` is in {}: write to: \"{} in {}\"",
+                one.project, one.name, one.project
+            )),
+            many => {
+                let each: Vec<String> = many
+                    .iter()
+                    .map(|a| format!("\"{} in {}\"", a.name, a.project))
+                    .collect();
+                Some(format!(
+                    "`{name}` is in several projects: write to one of {}",
+                    each.join(", ")
+                ))
+            }
+        }
+    }
+
     /// What `to` may also be when the person's agents of other projects are reached.
     fn across_note(&self) -> &'static str {
         if self.reaches_agents.is_some() {
@@ -515,7 +565,7 @@ impl Adapter for AgentTools {
                 }
             });
             if self.reaches_agents.is_some() {
-                schema["properties"]["project"] = json!({ "type": "string", "description": "make it in another of the person's projects, as agents.list names it; its first chat asks first and it never acts alone" });
+                schema["properties"]["project"] = json!({ "type": "string", "description": "make it in another of the person's projects, as agents.list names it; its first chat asks first and its scheduled work and work from other agents ask first too" });
                 schema["properties"]["folder"] = json!({ "type": "string", "description": "the full path of the folder it works in" });
             }
             v.push(ActionDescriptor::new(
@@ -622,7 +672,7 @@ impl Adapter for AgentTools {
             v.push(
                 ActionDescriptor::new(
                     AGENTS_LIST,
-                    "list every agent the person has, in every project and on every computer: its name as the person knows it, its project, folder, model, its chats with their mode (Plan, Ask first or Auto; none when the chat is on another computer), `acts_alone` only on an agent that changes things without asking in work nobody watches (schedules, work handed to it), whatever the modes of its chats, its groups, its computer and whether that computer is away; at most 50, most recent first, and `more` says how many were left out. Use these names and words when you tell the person",
+                    "list every agent the person has, in every project and on every computer: its name as the person knows it, its project, folder, model, its chats with their mode (Plan, Ask first or Auto; none when the chat is on another computer), `acts_alone` only on an agent that is in Auto for its scheduled work and work from other agents, whatever the modes of its chats, its groups, its computer and whether that computer is away; at most 50, most recent first, and `more` says how many were left out. Use these names and words when you tell the person",
                     RiskTier::Observe,
                 )
                 .volatile(),
@@ -632,7 +682,7 @@ impl Adapter for AgentTools {
             v.push(
                 ActionDescriptor::new(
                     AGENTS_PERMISSIONS,
-                    "change what the person's agents may do, after the person allows it on one card: a chat's mode (Plan, Ask first or Auto) or whether an agent acts alone. Name each agent by the name or id and each project as agents.list gave them, and each chat by its title. Never the agent you are. Of an agent on another computer only a chat from Auto to Ask first can be changed from here; the person asks for any other change there in a chat on that computer. A change applies only if the agent was left as listed",
+                    "change what the person's agents may do, after the person allows it on one card: two settings, each Ask first or Auto: a chat's mode (Plan, Ask first or Auto), and an agent's scheduled work and work from other agents (`acts_alone`). When the person asks for Auto for an agent that has a schedule or gets work from other agents, ask for both settings; when the person limits it (\"only in this chat\"), ask for the chat's mode only. Name each agent by the name or id and each project as agents.list gave them, and each chat by its title. Never the agent you are. Of an agent on another computer only a chat from Auto to Ask first can be changed from here; the person asks for any other change there in a chat on that computer. A change applies only if the agent was left as listed",
                     RiskTier::Mutate,
                 )
                 .person_only()
@@ -652,7 +702,7 @@ impl Adapter for AgentTools {
                                 "to": {
                                     "type": "string",
                                     "enum": ["plan", "manual", "auto", "alone", "ask"],
-                                    "description": "chat_mode: plan, manual (Ask first) or auto. acts_alone: alone, or ask to have it ask first"
+                                    "description": "chat_mode: plan, manual (Ask first) or auto. acts_alone: alone for Auto, or ask for Ask first"
                                 }
                             }
                         }
@@ -664,7 +714,7 @@ impl Adapter for AgentTools {
             v.push(
                 ActionDescriptor::new(
                     AGENTS_MOVE,
-                    "move one of the person's agents to another folder on this computer, after the person allows it on one card. Name the agent and its project as agents.list gave them and the folder's full path. Once in a turn. Never the agent you are, and not an agent on another computer",
+                    "move one of the person's agents to another folder on this computer, after the person allows it on one card. Name the agent and its project as agents.list gave them and the folder's full path, a folder that already exists and has no hidden part (a name starting with a dot) in its path. Once in a turn. Never the agent you are, and not an agent on another computer",
                     RiskTier::Mutate,
                 )
                 .person_only()
@@ -808,7 +858,7 @@ impl Adapter for AgentTools {
                         "agent": made.agent,
                         "project": made.project,
                         "folder": made.folder,
-                        "note": "Its first chat asks first and it never acts alone. Give it work with agents.start.",
+                        "note": "Its first chat, its scheduled work and its work from other agents ask first. Give it work with agents.start.",
                     })));
                 }
                 let a = orch
@@ -1011,7 +1061,10 @@ impl Adapter for AgentTools {
                                 "comes_back": self.comes_back,
                             })));
                         }
-                        None => return Err(AdapterError::bad_input(action, words)),
+                        None => {
+                            let hint = self.elsewhere_hint(&orch, action, &to_name).await;
+                            return Err(AdapterError::bad_input(action, hint.unwrap_or(words)));
+                        }
                     },
                 };
                 let id = orch
@@ -1142,7 +1195,10 @@ impl Adapter for AgentTools {
                                 "delivered": format!("sent to {}", other.place),
                             })));
                         }
-                        None => return Err(AdapterError::bad_input(action, words)),
+                        None => {
+                            let hint = self.elsewhere_hint(&orch, action, &to_name).await;
+                            return Err(AdapterError::bad_input(action, hint.unwrap_or(words)));
+                        }
                     },
                 };
                 let to = to.as_str();
@@ -1151,7 +1207,7 @@ impl Adapter for AgentTools {
                 if orch.group_only(&self.agent, to) && orch.acts_alone(to) {
                     return Err(AdapterError::bad_input(
                         action,
-                        format!("`{to}` acts without asking; use agents.start to ask it for work"),
+                        format!("`{to}` is in Auto for work from other agents; use agents.start to ask it for work"),
                     ));
                 }
                 // On the person's own turn, a message to an agent with nothing open waits unread

@@ -5737,7 +5737,7 @@ async fn a_computer_that_is_away_is_a_dimmed_row_and_the_local_rows_still_change
     assert_eq!(scout["note"], "vps is away", "{ask}");
     assert_eq!(scout["chats"], json!([]));
     assert_eq!(
-        ask["line"], "Let pal act alone",
+        ask["line"], "Put pal in Auto",
         "the dimmed row is not counted"
     );
 

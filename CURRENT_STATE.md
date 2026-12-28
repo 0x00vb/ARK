@@ -5,6 +5,7 @@
 | Plan | `../board/evidence/agent-manages-agents-20261228/PLAN-D.md`. Branch `handed-d`, worktree `ark-handed-d`, on top of slice C |
 | Change | `agents.permissions` also puts the chats of an agent this runtime placed on a linked computer from Auto to Ask first: `Lowering` in the seam, `lower_agents` resource operation (single-use 128-bit id kept as `agent_change_seen`, 60 s clock window, Auto to Ask first only), `agent_change` flag in `hello`, `Links::rehello`, dimmed reasons, the line without Undo. Hub: `crosses` is false |
 | Tests | MacBook, 2026-12-28: `places` 67 pass, 1 known fail (`resources_keep_the_opening_chat_location_after_the_window_moves`, that machine); `hub` 41, `ark-ui` lib 152, `ark-orchestrate` and `ark-interact` all pass; clippy `-D warnings` clean. 5 mutations each fail their test (seen id, clock, `to: Manual`, `mode() == Auto`, hub `crosses`) |
+| Live fixes (2) | A bare name of an agent in another project answers with `"name in project"` (`elsewhere_hint`, `tools.rs`); Ask first and Auto are the only words for acting alone, with a second card row for scheduled work and work from other agents; the folder refusal lists its rules. Page test edited, not run |
 | Not verified | The page tests (`approval-card.test.mjs`), WebKit, `scripts/ci.sh` |
 
 # An agent moves, makes and reaches across projects, slice C (ADR 0175) (2026-12-28)

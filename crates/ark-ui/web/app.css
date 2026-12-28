@@ -2676,7 +2676,10 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .empty .pair-form { margin-top: 4px; }
 .empty .pair-why { margin: 0; }
 .empty .pair-why:empty { display: none; }
-.sched-list > .empty[data-kind="stage"] { margin-top: 14vh; }
+/* An empty page has its picture at one height, whatever the page keeps above it. */
+:is(.now-calm:only-child, .note-page, .sched-list, .docs-stage, .sect-stage) > .empty[data-kind="stage"]:only-child {
+  position: absolute; inset: calc(26% - var(--above, 0px) * 0.74) 0 auto; padding-bottom: 0;
+}
 .bd-main[data-blank="true"] { align-items: center; }
 .bd-main[data-blank="true"] > .bd-head { align-self: stretch; }
 .bd-main[data-blank="true"] > .bd-stage, .bd-main[data-blank="true"] > .empty { margin-top: auto; padding-bottom: 0; width: auto; }
@@ -3199,7 +3202,7 @@ button.ticket-property:disabled { cursor: default; }
 .plan-view > .sched-head, .plan-body > .sched-list { width: 100%; }
 .task-form > .segs { align-self: flex-start; }
 .plan-view[data-shows="board"] .sched-head, .plan-view[data-shows="calendar"] .sched-head { max-width: none; width: 100%; }
-.plan-body { flex: 1; min-height: 0; position: relative; }
+.plan-body { --above: 64px; flex: 1; min-height: 0; position: relative; }
 .plan-view[data-shows="calendar"] .plan-body { display: flex; }
 .plan-view[data-shows="calendar"] .sched-calendar { flex: 1; min-width: 0; }
 .plan-body > .sched-panel { position: absolute; z-index: 5; top: 8px; right: 24px; width: min(380px, calc(100% - 32px)); max-height: calc(100% - 16px); overflow: auto; border-radius: 14px; background: var(--card); box-shadow: var(--shadow-float); }
@@ -3416,7 +3419,7 @@ button.ticket-property:disabled { cursor: default; }
 .sect-head > .sect-find { flex: 0 1 240px; order: 0; }
 .sect-head > [hidden], .sect-matches[hidden], .sect-bar[hidden], .sect-body > [hidden] { display: none; }
 .sect-head[hidden] ~ .sect-body { padding-top: 12px; }
-.sect-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sect-body { --above: 64px; position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sect[data-old="true"] :is(.sect-table, .sect-cols, .sect-chart) { opacity: 0.55; }
 .sect-table { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 24px; }
 .sect-heads, .sect-row, .sect-totals { display: grid; grid-template-columns: var(--cols); align-items: center; column-gap: 16px; padding: 0 12px; }
@@ -3472,7 +3475,7 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 @media (hover: hover) { button.chart-pick:hover, .chart-loose:hover { background: var(--hover); } }
 @media (max-width: 640px) { .sect-chart { padding-inline: 16px; } .sect-head { flex-wrap: wrap; } .sect-head::before { content: none; } .sect-head > .sect-find { flex: 1 1 60px; } .sect-head > .sect-only { order: 3; max-width: 100%; } }
 @media (pointer: coarse) { .chart-pick, .chart-loose, .sect-only { min-height: 40px; } }
-.sect-stage { flex: 1; display: grid; place-items: center; }
+.sect-stage { flex: 1; }
 .sect-bar { display: flex; align-items: center; gap: 8px; margin: 0 24px 20px; padding: 8px 8px 8px 16px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow-menu); }
 .sect-says { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
 .sect-matches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); gap: 8px 32px; padding: 12px 24px; max-height: 30%; overflow-y: auto; }
@@ -3536,7 +3539,7 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 .docs-head > .docs-find { flex: 0 1 240px; }
 .docs-head > [hidden], .docs-rows[hidden], .docs-stage[hidden] { display: none; }
 .docs-rows { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 24px; }
-.docs-stage { flex: 1; min-height: 0; display: grid; place-items: center; }
+.docs-stage { flex: 1; min-height: 0; }
 .docs-row { display: grid; grid-template-columns: 20px minmax(0, 1fr) minmax(0, 0.5fr) 72px; align-items: center; column-gap: 12px; width: 100%; height: 40px; padding: 0 12px; box-sizing: border-box; border: 0; border-radius: 10px; background: transparent; color: var(--text); font: 14px var(--font); text-align: left; cursor: pointer; }
 .docs-row .ico { width: 16px; height: 16px; color: var(--text-3); }
 .docs-row:disabled { opacity: 0.5; cursor: default; }

@@ -79,7 +79,7 @@ function documents(el, ark, { call, loadAgents, hidden, kept, open }) {
     if (none) {
       stage.replaceChildren(emptyState(missed ? { line: "Not everything answered", status: true, action: { label: "Look again", ghost: true, run: () => { void read(); draw(); } } } : words
         ? { line: `Nothing for ${echo(words)}`, status: true, action: { label: "Clear search", ghost: true, run: () => { find.value = ""; find.focus(); void read(); } } }
-        : { pose: "organizes", line: "No documents yet", action: { label: "Ask ARK for one", run: () => void ark.compose("Write a document about ") } }));
+        : { pose: "organizes", line: "No documents yet", action: { label: "Ask for one", run: () => void ark.compose("Write a document about ") } }));
       return;
     }
     if (!rows.length) {

@@ -2682,3 +2682,17 @@ test("Search finds a row of a list by any of its fields and a note by its text, 
   await page.locator('.sect input, .sect textarea').filter({ visible: true }).first().waitFor();
   assert.ok(await page.evaluate(() => [...document.querySelectorAll(".sect input, .sect textarea")].some((e) => e.value === "Óptica Lúmina")), "the row is open");
 }));
+
+test("an empty page has its picture at one height, and names nobody the person does not have", () => fixture(async (page) => {
+  const tops = {};
+  for (const view of ["now", "plan", "notes", "documents"]) {
+    await page.evaluate((view) => window.ark.openView(view), view);
+    const empty = page.locator(".empty").filter({ visible: true }).first();
+    await empty.waitFor();
+    await page.waitForTimeout(400);
+    tops[view] = Math.round((await empty.boundingBox()).y);
+    if (view === "documents") assert.doesNotMatch(await empty.innerText(), /ARK/);
+  }
+  const all = Object.values(tops);
+  assert.ok(Math.max(...all) - Math.min(...all) <= 2, JSON.stringify(tops));
+}));

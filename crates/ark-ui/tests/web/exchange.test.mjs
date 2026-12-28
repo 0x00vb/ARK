@@ -185,6 +185,8 @@ test("hover raises the line to text and a press scales it to 0.98", async () => 
 
 test("the line is reached with Tab, Enter opens the view over the chat, Esc returns to the same scroll and the line", async () => {
   const page = await open({ height: 360 });
+  // The person scrolls a chat that is drawn: while it still grows it stays on its end.
+  await page.waitForTimeout(300);
   await page.evaluate(() => { const s = document.querySelector(".chat-surface .scroller"); s.scrollTop = 90; });
   const before = await page.evaluate(() => document.querySelector(".chat-surface .scroller").scrollTop);
   await page.locator(".xline").first().focus();

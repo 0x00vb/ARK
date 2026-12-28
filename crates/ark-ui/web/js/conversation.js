@@ -77,13 +77,22 @@ export class Thread {
       if (up && !e.target.closest?.("input, textarea, [contenteditable]")) this.keyAt = performance.now();
     };
     this.keyAt = -Infinity;
+    // Set from a drawing to the end of the next frame, whose scroll event comes before its callbacks.
+    this.drawn = false;
+    this.redrawn = new MutationObserver(() => {
+      if (this.drawn) return;
+      this.drawn = true;
+      requestAnimationFrame(() => { this.drawn = false; });
+    });
+    this.redrawn.observe(root, { childList: true, subtree: true });
     document.addEventListener("keydown", this.keyed, { passive: true, capture: true });
     // Up lets go; back to the bottom (or down to near it) follows again.
     scroller.addEventListener("scroll", () => {
       const s = scroller;
       const gap = s.scrollHeight - s.scrollTop - s.clientHeight;
-      // Content that changed height in this frame moved the thread by itself; the person did not go up.
-      const resized = s.scrollHeight !== this.height && performance.now() - this.keyAt > 500;
+      // Content that changed height, or was just drawn again (short for a moment), moved the thread
+      // by itself; the person did not go up.
+      const resized = (s.scrollHeight !== this.height || this.drawn) && performance.now() - this.keyAt > 500;
       if (gap < 4 || (s.scrollTop > this.top && gap < 80)) this.stick = true;
       else if (resized && !this.closed) this.scroll();
       else if (s.scrollTop < this.top) this.stick = false;
@@ -130,6 +139,7 @@ export class Thread {
     this.reader.close();
     this.closed = true;
     this.resized.disconnect();
+    this.redrawn.disconnect();
     document.removeEventListener("keydown", this.keyed, { capture: true });
   }
 

@@ -218,3 +218,23 @@ test("a closed conversation stops following its size", async () => {
   assert.equal(await page.evaluate(() => scroller.scrollTop), top);
   await page.close();
 });
+
+test("text drawn again at the same height does not let go of the end", async () => {
+  const page = await browser.newPage({ viewport: { width: 700, height: 600 } });
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready && window.thread.stick && scroller.scrollTop > 100);
+  await page.waitForTimeout(200);
+  // Drawn after the frame's snap to the end: the view is cut to the short height for a moment.
+  await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => {
+    const last = window.thread.root.querySelector(".prose");
+    const html = last.innerHTML;
+    last.innerHTML = "<p>short</p>";
+    void scroller.scrollTop;
+    last.innerHTML = html;
+    ok();
+  })));
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => window.thread.stick), true, "the thread still follows");
+  assert.ok(await gap(page) < 4, `at the end: gap ${await gap(page)}`);
+  await page.close();
+});

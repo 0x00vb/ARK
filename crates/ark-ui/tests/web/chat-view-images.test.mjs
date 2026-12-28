@@ -243,3 +243,22 @@ test("a runtime without the flag keeps today's line: the file is named in the dr
   await page.waitForFunction(() => window.view.input.value.includes("Added to the project: shot.png"));
   assert.equal(await chips(page).count(), 0);
 }, { images: false }));
+
+test("a message the person sends comes into view, wherever they were reading", () => fixture(async (page) => {
+  const turns = Array.from({ length: 12 }, (_, i) => ({ key: `t${i}`, index: i, input: `Question ${i}`, answer: "One.\n\nTwo.\n\nThree.\n\nFour." }));
+  await page.evaluate((turns) => {
+    document.querySelector(".chat-view .scroller").style.cssText = "height:300px;flex:none";
+    window.view.render(turns);
+  }, turns);
+  const gap = () => page.evaluate(() => { const s = document.querySelector(".chat-view .scroller"); return s.scrollHeight - s.scrollTop - s.clientHeight; });
+  await page.waitForFunction(() => document.querySelector(".chat-view .scroller").scrollTop > 300);
+  await page.locator(".chat-view .scroller").hover();
+  await page.mouse.wheel(0, -500);
+  await page.waitForTimeout(300);
+  assert.ok(await gap() > 200, "the person reads further up");
+  await field(page).fill("One more");
+  await field(page).press("Enter");
+  await page.evaluate((turns) => window.view.render(turns), [...turns, { key: "new", index: 12, input: "One more", answer: "" }]);
+  await page.waitForTimeout(300);
+  assert.ok(await gap() < 4, `the new message is in sight: gap ${await gap()}`);
+}));

@@ -60,6 +60,8 @@
 
 ### Fixed
 
+- A chat no longer lets go of its end while an answer is drawn, and a message sent in an app's chat
+  view comes into view wherever the person was reading.
 - Deleting an agent that runs on ARK Cloud no longer says "not open to a computer that joined".
 - A chat stays at its newest message when a step closes or an answer is redrawn. The page took that move for the person scrolling up.
 - The field in use in a schedule's form keeps the focus and the caret when the list updates behind it.

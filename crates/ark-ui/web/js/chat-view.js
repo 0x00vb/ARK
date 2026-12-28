@@ -73,7 +73,13 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     if (!options?.named) composer.set(text);
     if (options?.images?.length) composer.addImages(options.images);
   };
-  api.submit = (text, options) => shared(text) ? options?.context?.kept() : submitDisabled ? keep(text, options) : submit(text, options);
+  api.submit = (text, options) => {
+    if (shared(text)) return options?.context?.kept();
+    if (submitDisabled) return keep(text, options);
+    // The person's own message is always in sight, wherever they were reading.
+    thread.scroll(true);
+    return submit(text, options);
+  };
   api.send = api.submit;
   api.steer = (text) => api.submit(text);
   api.cancel = () => {};

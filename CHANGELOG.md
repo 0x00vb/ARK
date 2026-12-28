@@ -9,6 +9,8 @@
 - `AgentsError` has new variants (`NoSuchAgent`, `Itself`, `ChangedSince`, `Refused`, `Unchanged`, `Ended`, `MovedTo`): a `match` over it needs them.
 - `section::Row` has a new field, `wrote`: `None` for a row you build. `sections::Search` has
   `equals`: add `..Search::default()`.
+- `section::Field` and `plugin::Need` have a new field, `also`: other names for its column in a
+  list from elsewhere. `Vec::new()` keeps what it did.
 - `OrchError::Sections` and `EventKind::Sections`: a `match` over either needs the new case.
 - `TurnTools` has a new field, `on_demand`: `false` keeps what it did, `true` leaves the actions
   to the capability index until the model loads one.

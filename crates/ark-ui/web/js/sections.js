@@ -382,7 +382,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
       } }, h("span.sect-found-name", f.kind === "money" ? `${f.label} ${mark(f.currency)}` : f.label), on ? icon(sort.down ? "arrow-down" : "arrow-up") : null);
     }));
     const totals = !bring && shown.some((f) => found.totals[f.id]) && rows.length > 1 ? h("div.sect-totals", { role: "row" }, shown.map((f, i) => h("span.sect-cell", { role: "gridcell", "data-kind": f.kind }, i ? (found.totals[f.id] ? show(f, found.totals[f.id], inColumn(f)) : "") : count.format(found.count)))) : null;
-    const wrong = bring ? bring.wrong.map((w) => h("div.sect-row.sect-wrong", { role: "row" }, h("span.sect-cell", { role: "gridcell" }, `Line ${w.line}: ${w.why.code === "unknown_row" ? `there is no “${w.why.about}” to link to` : w.why.code === "unknown_option" ? `“${w.why.about}” is not one of the options` : w.why.code === "taken" ? `“${w.why.about}” is there more than once` : refusal(w.why, section).words}`))) : [];
+    const wrong = bring ? bring.wrong.map((w) => h("div.sect-row.sect-wrong", { role: "row" }, h("span.sect-cell", { role: "gridcell" }, `Line ${w.line}: ${w.why.code === "unknown_row" ? `there is no “${w.why.about}” to link to` : w.why.code === "unknown_option" ? `“${w.why.about}” is not one of the options` : w.why.code === "no_key" ? `it has no ${w.why.about}` : w.why.code === "taken" ? `“${w.why.about}” is there more than once` : refusal(w.why, section).words}`))) : [];
     const top = table.scrollTop;
     table.replaceChildren(heads, ...rows.map((r, i) => listRow(r, fields, shown, i)), ...wrong, ...(from.more ? [h("button.sect-more", { type: "button", onclick: () => void load(found.rows.at(-1).id) }, "Show more")] : []), ...(totals ? [totals] : []));
     table.scrollTop = top;

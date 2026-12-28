@@ -16,6 +16,7 @@ pub const MAX_FIELDS: usize = 30;
 pub const MAX_FIELDS_KEPT: usize = 100;
 pub const MAX_OPTIONS: usize = 50;
 pub const MAX_LABEL: usize = 80;
+pub const MAX_ALSO: usize = 20;
 pub const MAX_TEXT: usize = 4000;
 pub const MAX_ID: usize = 64;
 /// The largest amount a page (IEEE doubles) reads exactly.
@@ -52,6 +53,8 @@ pub enum SectionError {
     TooMany { what: &'static str, max: usize },
     #[error("it changed since you opened it")]
     Stale,
+    #[error("it has no `{0}` to find its row by")]
+    NoKey(String),
     #[error("a section with rows cannot be removed")]
     NotEmpty,
     #[error("`{0}` is linked from other rows or sections")]
@@ -248,6 +251,9 @@ pub struct Field {
     /// Not shown any more. Its values stay in the rows.
     #[serde(default)]
     pub removed: bool,
+    /// Other names a list from elsewhere may give its column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -489,6 +495,13 @@ impl Section {
                 .map(|f| (f.id.as_str(), f.label.as_str(), f.removed)),
         )?;
         for field in &self.fields {
+            if field.also.len() > MAX_ALSO {
+                return Err(SectionError::TooMany {
+                    what: "names of a column",
+                    max: MAX_ALSO,
+                });
+            }
+            field.also.iter().try_for_each(|name| check_label(name))?;
             match &field.kind {
                 FieldKind::Choice { options } => {
                     if options.len() > MAX_OPTIONS {
@@ -783,6 +796,7 @@ mod tests {
             label: "Draft".into(),
             kind: FieldKind::File,
             removed: false,
+            also: Vec::new(),
         };
         let takes = |path: &str| field.check(&field.read(path).unwrap()).is_ok();
         assert!(takes("drafts/Chapter 1.docx"));
@@ -822,6 +836,7 @@ mod tests {
             label: label.into(),
             kind: FieldKind::Text,
             removed: false,
+            also: Vec::new(),
         }
     }
 

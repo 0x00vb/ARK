@@ -131,7 +131,7 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
         write: (value) => { try { localStorage.setItem(slot, JSON.stringify(value)); } catch { localStorage.removeItem(slot); } },
       },
       refused,
-      list: (role) => { const id = at?.links[role]?.section; if (id) void ark.openView(SECTION + id); },
+      list: (role) => { const id = at?.tables.some((t) => t.role === role) && at.links[role]?.section; if (id) void ark.openView(SECTION + id); },
     });
     clear(stage).append(live.element);
   };

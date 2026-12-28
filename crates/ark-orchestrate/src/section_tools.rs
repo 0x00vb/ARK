@@ -202,6 +202,7 @@ fn field(input: FieldInput, sections: &[Section]) -> Result<Field, SectionError>
         label: input.label,
         kind,
         removed: false,
+        also: Vec::new(),
     })
 }
 

@@ -110,7 +110,7 @@ function control(field, by, sent, typing = null) {
   element.addEventListener("keydown", (e) => {
     if (e.isComposing) return;
     if (e.key === "Enter" && !e.target.closest("button, select")) { e.preventDefault(); done("enter"); }
-    if (e.key === "Escape" && dirty) { e.preventDefault(); e.stopPropagation(); clearTimeout(soon); words = held; dirty = false; say(""); put(); typing?.(parse(field, words, by).value); }
+    if (e.key === "Escape" && dirty) { e.preventDefault(); e.stopPropagation(); clearTimeout(soon); words = held; dirty = false; say(""); put(); const back = parse(field, words, by); if (!back.wrong) typing?.(back.value); }
   });
   return {
     element, wrong,

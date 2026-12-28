@@ -1,3 +1,14 @@
+# A list imported again changes the rows it has; what the till's first walk found (2026-12-28)
+
+| Item | State |
+|---|---|
+| Where | Branch `plugins`, not tagged |
+| Found | The session that builds Desktop walked the till: a second price list doubled the products, Spanish columns were not matched, first use had nothing to press, the change was not said while typing, "null" on a plugin's page |
+| Change | Import by a text field, both values seen, one Undo (ADR 0173); `Field::also`, names of a column that come with the app; a `live` field and a button that opens a list (ADR 0174) |
+| Review | qa (haiku), by reading: fail. Fixed with a test: a code twice in the file changed the row with its first line; a line with no code was added again each time; words of one trade were in `ark-core`. Fixed without: a button opens only a list of the version in use. Not taken: two sends of one import both writing (the batch key is checked in the transaction, `a_full_table_comes_in_and_goes_at_once`). Accents count on purpose. The fixes were not reviewed again |
+| Walk | ARK Desktop debug build, `--serve`, empty store, WebKit: add, import, sell, missing amount, a second list in Spanish by code, Undo of the sale. 9 of 9 steps |
+| Not verified | A real print window, Desktop's window, Windows, a phone |
+
 # Plugins with their own code: the wall (2026-12-28)
 
 | Item | State |

@@ -86,7 +86,8 @@ pub struct Import {
 /// Rows of the linked sections, by section and name in lower case. `None`: several share it.
 pub type Names = BTreeMap<String, BTreeMap<String, Option<String>>>;
 
-/// Names of columns that mean the same, as lists from elsewhere write them.
+/// Names of columns that mean the same in any list. Those of one trade come with the field
+/// (`Field::also`).
 const ALIKE: &[&[&str]] = &[
     &["name", "nombre", "nome", "nom"],
     &[
@@ -94,29 +95,11 @@ const ALIKE: &[&[&str]] = &[
         "código",
         "codigo",
         "cod",
-        "sku",
-        "barcode",
-        "código de barras",
-        "codigo de barras",
-        "ean",
         "codice",
         "référence",
         "referencia",
         "referência",
     ],
-    &[
-        "price",
-        "precio",
-        "preço",
-        "preco",
-        "prix",
-        "preis",
-        "prezzo",
-        "unit price",
-        "precio unitario",
-        "precio de venta",
-    ],
-    &["stock", "existencias", "estoque", "bestand", "inventory"],
     &[
         "quantity",
         "qty",
@@ -274,7 +257,13 @@ pub fn read(
         same: 0,
         wrong,
     };
-    let mut told = BTreeSet::new();
+    let mut told: BTreeMap<String, usize> = BTreeMap::new();
+    for word in key.iter().flat_map(|key| {
+        read.iter()
+            .filter_map(|(_, values)| word_of(values, key.field))
+    }) {
+        *told.entry(word).or_default() += 1;
+    }
     for (line, values) in read {
         let word = key.as_ref().and_then(|key| word_of(&values, key.field));
         let there = match (&key, &word) {
@@ -282,14 +271,17 @@ pub fn read(
             _ => None,
         };
         // Which of two is meant cannot be known.
-        let twice = word.filter(|word| there == Some(&None) || !told.insert(word.clone()));
-        let done = match (twice, there) {
-            (Some(word), _) => Err(SectionError::Taken(word)),
-            (None, Some(Some(row))) => over(section, row, values).map(|change| match change {
+        let twice = |word: &String| there == Some(&None) || told[word] > 1;
+        let done = match (&key, word, there) {
+            (Some(key), None, _) => section
+                .field(key.field)
+                .and_then(|field| Err(SectionError::NoKey(field.label.clone()))),
+            (_, Some(word), _) if twice(&word) => Err(SectionError::Taken(word)),
+            (_, _, Some(Some(row))) => over(section, row, values).map(|change| match change {
                 Some(change) => import.changes.push(change),
                 None => import.same += 1,
             }),
-            (None, _) => fits(section, values).map(|values| import.rows.push(values)),
+            _ => fits(section, values).map(|values| import.rows.push(values)),
         };
         if let Err(why) = done {
             import.wrong.push(Wrong { line, why });
@@ -336,7 +328,8 @@ impl<'a> Key<'a> {
 }
 
 fn word(text: &str) -> String {
-    text.trim().to_lowercase()
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words.join(" ").to_lowercase()
 }
 
 fn word_of(values: &Values, field: &str) -> Option<String> {
@@ -380,6 +373,10 @@ fn named_as<'a>(section: &'a Section, head: &str) -> Option<&'a Field> {
     section
         .shown()
         .find(|field| is_named(field, head))
+        .or_else(|| {
+            let also = |field: &&Field| field.also.iter().any(|one| same_name(one, bare));
+            section.shown().find(also)
+        })
         .or_else(|| section.shown().find(alike))
 }
 
@@ -764,8 +761,8 @@ mod tests {
     fn goods(rows: &[(&str, &str, &str, i64)]) -> (Section, Vec<Row>) {
         let section = serde_json::from_value(json!({ "id": "s", "title": "S", "fields": [
             { "id": "name", "label": "Name", "kind": "text" },
-            { "id": "code", "label": "Code", "kind": "text" },
-            { "id": "price", "label": "Price", "kind": "money", "currency": "USD" }] }))
+            { "id": "code", "label": "Code", "kind": "text", "also": ["SKU"] },
+            { "id": "price", "label": "Price", "kind": "money", "currency": "USD", "also": ["Precio"] }] }))
         .unwrap();
         let row = |(id, name, code, price): &(&str, &str, &str, i64)| {
             serde_json::from_value(json!({ "id": id, "section": "s", "seq": 1, "rev": 3, "by": "user",
@@ -783,7 +780,9 @@ mod tests {
             &["a1", "1.50"],
             &["B2", "2.00"],
             &["C3", "9.00"],
-            &["A1", "7.00"],
+            &[" A1 ", "7.00"],
+            &["", "3.00"],
+            &["0B2", "4.00"],
         ]);
         let read = |lines: &[Vec<String>], by| {
             super::read(&section, lines, None, &Names::new(), &rows, &by).unwrap()
@@ -792,15 +791,21 @@ mod tests {
         assert_eq!(read(&lines, By::Guess).by, By::Add);
         let import = read(&lines, By::Field("code".into()));
         assert_eq!(import.keys, ["code"]);
-        assert_eq!((import.changes.len(), import.same), (1, 1));
+        // Which of the two A1 is meant is not known, so neither changes the row.
+        assert_eq!((import.changes.len(), import.same), (0, 1));
+        let wrong: Vec<_> = import.wrong.iter().map(|w| (w.line, &w.why)).collect();
+        let twice = SectionError::Taken("a1".into());
+        let none = SectionError::NoKey("Code".into());
+        let name = SectionError::NameField;
+        assert_eq!(
+            wrong,
+            [(2, &twice), (4, &name), (5, &twice), (6, &none), (7, &name)]
+        );
+        let import = read(&lines[..4], By::Guess);
+        assert_eq!(import.by, By::Field("code".into()));
         assert_eq!(import.changes[0].row.id, "a");
         let values = serde_json::to_value(&import.changes[0].values).unwrap();
         assert_eq!(values["price"], json!({ "money": 150 }));
-        // A new row needs its name, and which of the two A1 is meant is not known.
-        let wrong: Vec<_> = import.wrong.iter().map(|w| (w.line, &w.why)).collect();
-        let twice = SectionError::Taken("a1".into());
-        assert_eq!(wrong, [(4, &SectionError::NameField), (5, &twice)]);
-        assert_eq!(read(&lines[..4], By::Guess).by, By::Field("code".into()));
         let two = [
             rows[0].clone(),
             Row {

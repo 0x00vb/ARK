@@ -90,6 +90,9 @@ pub struct Need {
     /// It only reads this one, in a table it may write.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fixed: bool,
+    /// As `Field::also`, for a field that is made for it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<String>,
     #[serde(flatten)]
     pub kind: NeedKind,
 }
@@ -241,6 +244,7 @@ impl Plugin {
                 label: need.name.clone(),
                 kind,
                 removed: false,
+                also: Vec::new(),
             });
         }
         let shape = Section {
@@ -263,6 +267,7 @@ impl Table {
             label: need.label.clone(),
             kind: need.kind.wish(),
             removed: false,
+            also: need.also.clone(),
         };
         Section {
             id: self.role.clone(),
@@ -571,6 +576,7 @@ pub fn make(
                     label: free(&need.label, &plugin.name, &labels),
                     kind,
                     removed: false,
+                    also: need.also.clone(),
                 };
                 bound.fields.insert(need.name.clone(), field.id.clone());
                 section.fields.push(field);

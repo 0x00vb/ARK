@@ -1,3 +1,13 @@
+# Small fixes from live runs with a cheap model (2026-12-28)
+
+| Item | State |
+|---|---|
+| Change | The session line names today and tomorrow with their weekdays; a new CSV holds the results of its formulas; a chat keeps its end while an answer is drawn, and a sent message comes into view |
+| Live | Haiku through ARK Desktop `--serve`, an empty store each run. "Mañana" named with the wrong weekday: today only 2 of 6, today and tomorrow 0 of 6; the date saved was right in all. Clients, sales and repairs, with 0b943338: section offered, linked and totalled 12 of 12 (offered 4 of 6 before, over five requests). Requests for a file: no section 9 of 9 |
+| Tests | `session_line.rs`, `a_new_csv_holds_results_and_an_edited_one_keeps_its_formulas`, `thread-scroll.test.mjs`, `chat-view-images.test.mjs` |
+| Not verified | The CSV and the scroll with a live model after the change |
+| Known | `icons-family.test.mjs` expects 56 icons and finds 68; it is not in `ci.sh` |
+
 # An agent changes the person's other agents, slice B (ADR 0175) (2026-12-28)
 
 | Item | State |

@@ -1,8 +1,18 @@
+# What a person met walking every screen (2026-12-28)
+
+| Item | State |
+|---|---|
+| Where | Branch `polish`, on `plugin-keeps`, with the Excel import under it. The list of 20: `../board/evidence/product-pass-20261228/README.md`, pictures after in `fixed/` |
+| Change | Defects 3, 4, 5, 9, 11, 15, 16, 19 here (page only); 13, 14, 17, 18 in ark-desktop, branch `polish` |
+| Tests | One each in `agent-sidebar.test.mjs`; every one fails on the page before |
+| Review | qa (haiku), by reading: fail, for pictures it was not given and edge cases. Fixed: a slow list held up the others, the choice moved while rows arrived (both with a test), 60 matches hid the rows, a menu that grows, an empty page in a short window. Not reviewed again |
+| Not verified | The full gate, the native window, a phone, right to left |
+
 # Import from Excel into a section (2026-12-28)
 
 | Item | State |
 |---|---|
-| Where | Branch `xlsx-import`, not merged. Plan `../board/evidence/sections-20261228/PLAN-XLSX.md`, ADR 0173 |
+| Where | Branch `polish`, not merged. Plan `../board/evidence/sections-20261228/PLAN-XLSX.md`, ADR 0173 |
 | Change | `Cell` keeps the type a file gives; `ark_files::book_tables` reads every row of every sheet; the line with the names is looked for; a Sheet picker; `NoTable`; codes with zeros before them (`Fmt::Padded`); 512 MB at most once unpacked |
 | Tests | `section_import` 11, `table` 2, `a_small_file_that_unpacks_to_too_much_is_refused`, `number_formats`, `sections` `a_workbook_comes_in_by_the_type_of_its_cells_and_one_undo_takes_it_back`, page scenario `section-excel` on a workbook written by openpyxl. The page scenarios `section-excel` and `sections` ran in Chromium on the other MacBook (macOS 27, where WebKit hangs). Pictures `../board/evidence/sections-20261228/xlsx/` |
 | Not verified | WebKit, the full gate, a workbook saved by Excel itself, two real computers, a phone |

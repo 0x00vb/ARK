@@ -349,6 +349,10 @@ function browser(el, params, ark) {
       const words = u.why === "no_space" ? `Free up 1 GB on ${computer()} for the Browser.` : !getting || u.stuck ? `Install Chrome on ${computer()} to use the Browser.` : "";
       ui.down(words && "remote://browser", words);
       if (getting) gettingBar.value = u.percent;
+      if (words) {
+        clearTimeout(reveal);
+        reveal = 0;
+      }
       if (words || !opening.hidden || reveal) return;
       reveal = setTimeout(() => (opening.hidden = false), 300);
     },

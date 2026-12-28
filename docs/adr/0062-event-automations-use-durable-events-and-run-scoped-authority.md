@@ -50,7 +50,7 @@ sends follow ADR 0056: an uncertain effect is not retried as if it failed.
 The first Mail feed polls Gmail history from an outbound connection, so a NAS needs no public
 port. The first WhatsApp feed is the official Business Platform webhook through a public HTTPS
 route the person supplies. Personal WhatsApp and screen scraping are excluded. Full design,
-states, scale path and delivery gates: [`../AUTOMATIONS.md`](../AUTOMATIONS.md).
+states, scale path and delivery gates: `AUTOMATIONS.md` (removed).
 
 ## Consequences
 
@@ -68,7 +68,7 @@ states, scale path and delivery gates: [`../AUTOMATIONS.md`](../AUTOMATIONS.md).
 
 ## Check
 
-The first implementation follows A0 to A4 in `docs/AUTOMATIONS.md`. Required checks include
+The first implementation follows A0 to A4 in `docs/AUTOMATIONS.md` (removed). Required checks include
 duplicate and out-of-order delivery, activation cutovers, cursor expiry, every crash boundary,
 authority escape attempts, prompt injection, reply loops, overflow, disconnect and disk full.
 Mail and WhatsApp fixtures must pass through the same event and automation APIs.

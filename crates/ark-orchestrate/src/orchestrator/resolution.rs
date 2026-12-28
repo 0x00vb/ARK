@@ -6,8 +6,15 @@ const RESOLUTION: &str = "orch_work_resolution";
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkRunRef {
-    Task { task: String },
-    General { receipt: String },
+    Task {
+        task: String,
+    },
+    General {
+        receipt: String,
+    },
+    /// What a stored reference to a removed kind of run reads as (ADR 0169). Never written.
+    #[serde(other)]
+    Retired,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -40,6 +47,7 @@ fn failure(
     run: WorkRunRef,
 ) -> Result<Option<WorkFailure>, OrchError> {
     let (value, error, interrupted) = match &run {
+        WorkRunRef::Retired => return Ok(None),
         WorkRunRef::Task { task } => {
             let Some(value) = tx.get_record(TASK, task)? else {
                 return Ok(None);
@@ -125,6 +133,7 @@ pub(super) fn failures(
 ) -> Result<Vec<WorkFailure>, OrchError> {
     let refs = tasks
         .iter()
+        .filter(|task| task.run.is_none())
         .map(|task| WorkRunRef::Task {
             task: task.id.clone(),
         })
@@ -167,6 +176,7 @@ impl Orchestrator {
                 .get(work)
                 .ok_or_else(|| OrchError::NotAllowed("the work item is unavailable".into()))?;
             let belongs = match &run {
+                WorkRunRef::Retired => false,
                 WorkRunRef::Task { task } => {
                     let mut cursor = Some(task.as_str());
                     let mut seen = std::collections::HashSet::new();

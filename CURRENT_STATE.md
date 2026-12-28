@@ -1,3 +1,14 @@
+# Automations and webhooks removed (2026-12-27)
+
+| Item | State |
+|---|---|
+| Where | Branch `clean`, three commits over 7a78aa8 (S1 commit 10), not pushed, not released |
+| Change | The Automation runtime, the webhook listener and route, 21 resource operations, `ark_tools::events` and `ClientListener::webhook_origin` are gone (ADR 0169). Schedules, Work, approvals and the ADR 0154 bounds are unchanged |
+| Old stores | Nothing migrated. `EventKind::Retired` and `WorkRunRef::Retired` read old events and Work references; a schedule with `target` and a task with `run` are skipped, also in the calendar, Work failures and manual runs |
+| Tests | `a_store_with_automation_records_opens_and_runs_only_plain_schedules` (old events, a Work submission with an automation parent, a resolution, a failed legacy task, a retired schedule and its manual key); `legacy_schedule_run_now_key_is_shared_across_concurrent_instances_and_restart` |
+| Consumers | Desktop `mobile.rs` uses `webhook_origin`: change it in the commit that moves the ARK pin. The protocol schema is unchanged |
+| Next | `ark_runtime::guard::CallGuard` has only a test implementor: remove it in a later change |
+
 # Core 0.71.0: one plan, one place for every computer, a team run from outside (2026-12-27)
 
 | Item | State |

@@ -307,6 +307,7 @@ impl WorkEntry {
         self.receipts
             .retain(|receipt| receipt.conversation == selected.conversation);
         self.failures.retain(|failure| match &failure.run {
+            WorkRunRef::Retired => false,
             WorkRunRef::Task { task } => tasks.contains(task),
             WorkRunRef::General { receipt } => self
                 .receipts

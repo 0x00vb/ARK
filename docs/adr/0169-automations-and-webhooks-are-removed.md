@@ -29,11 +29,15 @@ Nothing is migrated and nothing is deleted. The records stay in the store and ar
 
 | Stored | Now |
 |---|---|
-| `automation_definition`, `automation_run` and the other `automation_*` records | Unread. Records are read by kind, so they do no harm |
+| `automation_definition`, `automation_run` and the other `automation_*` records | Never read, never written. They stay in the store |
 | A stored event with `"type":"automation"` | Reads as `EventKind::Retired` (`#[serde(other)]`), never written. `events` and `task_trace` still open an old trace |
-| A schedule with `target` set (an Automation's schedule) | Not loaded, listed or run. `ScheduleRecord::retired` says so. Its record stays |
-| A task with `run` set | Not loaded when a project opens and left out of listings. `TaskRecord.run` stays as that marker and is written by no code |
-| `WorkItem.run`, `ScheduleRunReceipt.kind`, other removed fields | Ignored when read, not written again |
+| A stored Work reference `{"kind":"automation","run":...}`, in a submission's `parent` or a resolution's `run` | Reads as `WorkRunRef::Retired` (`#[serde(other)]`), never written. A submission with a parent stays out of Work lists as before, and a resolution that names it matches nothing |
+| A schedule with `target` set (an Automation's schedule) | Not loaded, listed, run or shown in the calendar. A manual run of it is refused, also with an old key. `ScheduleRecord::retired` says so. Its record stays |
+| A task with `run` set | Not loaded when a project opens and left out of Work failures. `TaskRecord.run` stays as that marker and is written by no code |
+| `WorkItem.run`, `ScheduleRunReceipt.kind`, `TaskRecord.execution_step`, other removed fields | Ignored when read, not written again |
+
+The test `a_store_with_automation_records_opens_and_runs_only_plain_schedules` builds such a
+store, reopens it and runs a plain schedule and new Work on it.
 
 ## Kept
 

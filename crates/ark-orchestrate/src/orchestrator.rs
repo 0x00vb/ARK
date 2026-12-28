@@ -1332,22 +1332,18 @@ impl Orchestrator {
         id: &str,
         request: Option<&str>,
     ) -> Result<String, OrchError> {
-        if let Some(request) = request {
-            if let Some(receipt) = self.schedule_run_receipt(id, request)? {
-                return Ok(receipt.execution);
-            }
-        }
-        let durable = self
-            .inner
-            .engine
-            .store
-            .transact_records::<_, OrchError>(self.project().id.as_str(), |tx| {
+        let durable = self.inner.engine.store.transact_records::<_, OrchError>(
+            self.project().id.as_str(),
+            |tx| {
                 tx.get_record(SCHEDULE, id)?
                     .map(serde_json::from_value::<ScheduleRecord>)
                     .transpose()
                     .map_err(Into::into)
-            })?
-            .filter(|record| !record.retired());
+            },
+        )?;
+        if durable.as_ref().is_some_and(ScheduleRecord::retired) {
+            return Err(self.inner.no_schedule(id));
+        }
         if let Some(request) = request {
             if let Some(receipt) = self.schedule_run_receipt(id, request)? {
                 return Ok(receipt.execution);
@@ -1410,6 +1406,7 @@ impl Orchestrator {
                     .records_page(SCHEDULE, "created_ms", None, 1001)?
                     .into_iter()
                     .map(serde_json::from_value::<ScheduleRecord>)
+                    .filter(|schedule| schedule.as_ref().map_or(true, |s| !s.retired()))
                     .collect::<Result<Vec<_>, _>>()?;
                 let tasks = tx
                     .records_overlapping(

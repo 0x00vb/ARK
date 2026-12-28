@@ -3273,6 +3273,60 @@ async fn a_store_with_automation_records_opens_and_runs_only_plain_schedules() {
             }),
         )
         .unwrap();
+    let target = crate::WorkTarget::Agent {
+        name: "first".into(),
+    };
+    let receipt = first
+        .admit_work(target.clone(), TaskSpec::new("old step"), "desktop", "one")
+        .await
+        .unwrap();
+    let mut submission = store
+        .get_record("orch_work_submission", &receipt.id)
+        .unwrap()
+        .unwrap();
+    submission["receipt"]["parent"] = serde_json::json!({"kind": "automation", "run": "r-1"});
+    store
+        .put_record("orch_work_submission", &receipt.id, &pid, &submission)
+        .unwrap();
+    store
+        .put_record(
+            "orch_work_resolution",
+            "wf-old",
+            &pid,
+            &serde_json::json!({
+                "work": receipt.work, "user": "me",
+                "run": {"kind": "automation", "run": "r-1"},
+                "digest": "v1:x", "at_ms": 1
+            }),
+        )
+        .unwrap();
+    let failed_work = first
+        .admit_work(
+            target.clone(),
+            TaskSpec::new("failed step"),
+            "desktop",
+            "two",
+        )
+        .await
+        .unwrap();
+    let failed_id = failed_work.task.clone().unwrap();
+    let mut task = store.get_record(TASK, &failed_id).unwrap().unwrap();
+    task["run"] = serde_json::json!("r-1");
+    task["state"] = serde_json::json!("failed");
+    task["error"] = serde_json::json!("old failure");
+    store.put_record(TASK, &failed_id, &pid, &task).unwrap();
+    let retired_key = crate::schedule::manual_receipt_id(&pid, &retired.id, "k").unwrap();
+    store
+        .put_record(
+            crate::schedule::MANUAL_RECEIPT,
+            &retired_key,
+            &pid,
+            &serde_json::json!({
+                "schedule": retired.id, "request": "k", "execution": "t-old",
+                "created_ms": 1
+            }),
+        )
+        .unwrap();
     let due = plain.next_ms().unwrap().max(retired.next_ms().unwrap());
     drop(first);
 
@@ -3299,6 +3353,97 @@ async fn a_store_with_automation_records_opens_and_runs_only_plain_schedules() {
         Some(plain.id.as_str())
     );
     assert!(o.run_schedule_now(&retired.id).await.is_err());
+    assert!(o.run_schedule_now_with_key(&retired.id, "k").await.is_err());
+    let window = o.calendar_snapshot(0, 62 * 86_400_000).unwrap();
+    let in_calendar: Vec<&str> = window.schedules.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(in_calendar, [plain.id.as_str()]);
+    let page = o.work_page("me", false, None, 50).unwrap();
+    assert!(!page.entries.is_empty());
+    assert!(page.entries.iter().all(|e| e.failures.is_empty()));
+    let work = o
+        .admit_work(target, TaskSpec::new("new work"), "desktop", "three")
+        .await
+        .unwrap();
+    assert!(o.execute_work(&work.id).is_ok());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn legacy_schedule_run_now_key_is_shared_across_concurrent_instances_and_restart() {
+    let (_dir, ark, project) = fixture();
+    let o = Orchestrator::builder(&ark, &project)
+        .models(test_models())
+        .build()
+        .unwrap();
+    o.spawn(AgentSpec::new("worker")).await.unwrap();
+    let schedule = o
+        .schedule_with(
+            "worker",
+            TaskSpec::new("legacy run"),
+            When::every_minutes(5),
+            ScheduleChange {
+                overlap: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let other = Orchestrator::builder(&ark, &project)
+        .models(test_models())
+        .build()
+        .unwrap();
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let left = o.clone();
+    let right = other.clone();
+    let one_id = schedule.id.clone();
+    let two_id = one_id.clone();
+    let b1 = barrier.clone();
+    let b2 = barrier;
+    let h1 = tokio::runtime::Handle::current();
+    let h2 = h1.clone();
+    let first = std::thread::spawn(move || {
+        let _entered = h1.enter();
+        b1.wait();
+        h1.block_on(left.run_schedule_now_with_key(&one_id, "same click"))
+    });
+    let second = std::thread::spawn(move || {
+        let _entered = h2.enter();
+        b2.wait();
+        h2.block_on(right.run_schedule_now_with_key(&two_id, "same click"))
+    });
+    let id = first.join().unwrap().unwrap();
+    assert_eq!(id, second.join().unwrap().unwrap());
+    let owner = if o.task(&id).is_some() { &o } else { &other };
+    tokio::time::timeout(Duration::from_secs(5), owner.wait(&id))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        o.run_schedule_now_with_key(&schedule.id, "same click")
+            .await
+            .unwrap(),
+        id
+    );
+    let reopened = Orchestrator::builder(&ark, &project)
+        .models(test_models())
+        .build()
+        .unwrap();
+    assert_eq!(
+        reopened
+            .run_schedule_now_with_key(&schedule.id, "same click")
+            .await
+            .unwrap(),
+        id
+    );
+    let receipt = reopened
+        .schedule_run_receipt(&schedule.id, "same click")
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.request, "same click");
+    assert_eq!(
+        reopened.schedule_record(&schedule.id).unwrap().next_ms(),
+        schedule.next_ms()
+    );
+    assert_eq!(reopened.schedule_record(&schedule.id).unwrap().runs, 1);
+    assert_eq!(reopened.tasks().len(), 1);
 }
 
 async fn schedule_fixture() -> (tempfile::TempDir, Orchestrator, String) {

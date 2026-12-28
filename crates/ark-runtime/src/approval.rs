@@ -51,6 +51,10 @@ pub struct ApprovalRequest {
     /// person is asked whatever was granted, and the answer is not remembered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut_short: bool,
+    /// The things the call changes, one row each, when it touches several named ones. The
+    /// adapter builds them before the person is asked ([`ark_tools::Adapter::prepare`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<ark_core::ApprovalItem>,
 }
 
 /// A human's answer to an [`ApprovalRequest`].
@@ -303,6 +307,7 @@ mod tests {
             task: None,
             ask_each_time: false,
             cut_short: false,
+            items: Vec::new(),
         }
     }
 

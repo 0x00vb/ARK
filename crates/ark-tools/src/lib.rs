@@ -15,7 +15,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ark_core::{ActionDescriptor, ArtifactId, ArtifactKind};
+use ark_core::{ActionDescriptor, ApprovalItem, ArtifactId, ArtifactKind};
 use async_trait::async_trait;
 
 pub mod diagram;
@@ -314,6 +314,19 @@ pub trait Adapter: Send + Sync {
         ctx: &RunCtx<'_>,
     ) -> Result<ActionOutput>;
 
+    /// Before the person is asked about a change: its input completed with what the adapter
+    /// reads now, and the rows the question lists. The call runs with `input` when allowed, so
+    /// what the adapter reads here is what the person saw. `Err`: the call is refused without
+    /// asking; the text is told to the model. It runs before the approval gate, even where no one
+    /// can answer, so it only reads: it must not change state. Default: nothing to complete.
+    async fn prepare(
+        &self,
+        _action: &str,
+        _input: serde_json::Value,
+    ) -> std::result::Result<Option<Prepared>, String> {
+        Ok(None)
+    }
+
     /// For a model continuing `works` (runs that stopped before they finished, see
     /// [`RunCtx::continues`]): one line per record this adapter keeps from them that the model
     /// should know about (work handed off and still under way). Default: none.
@@ -327,6 +340,14 @@ pub trait Adapter: Send + Sync {
     fn summary(&self) -> Option<&str> {
         None
     }
+}
+
+/// A call as the person is asked about it (see [`Adapter::prepare`]).
+#[derive(Clone, Debug)]
+pub struct Prepared {
+    /// The input the call runs with when allowed.
+    pub input: serde_json::Value,
+    pub items: Vec<ApprovalItem>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -441,6 +462,18 @@ impl Registry {
         out
     }
 
+    /// What the person is asked about before an action runs (see [`Adapter::prepare`]).
+    pub async fn prepare(
+        &self,
+        action: &str,
+        input: serde_json::Value,
+    ) -> std::result::Result<Option<Prepared>, String> {
+        match self.adapter_for(action) {
+            Some(adapter) => adapter.prepare(action, input).await,
+            None => Ok(None),
+        }
+    }
+
     /// Run an action by full name.
     pub async fn run(
         &self,
@@ -487,6 +520,16 @@ impl Adapter for Filtered {
     }
     async fn health(&self) -> AdapterHealth {
         self.inner.health().await
+    }
+    async fn prepare(
+        &self,
+        action: &str,
+        input: serde_json::Value,
+    ) -> std::result::Result<Option<Prepared>, String> {
+        if !self.allowed.iter().any(|a| a == action) {
+            return Ok(None);
+        }
+        self.inner.prepare(action, input).await
     }
     async fn run(
         &self,

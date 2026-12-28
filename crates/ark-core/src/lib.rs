@@ -40,7 +40,10 @@ pub mod section;
 pub mod section_import;
 pub mod surface;
 
-pub use action::{ActionDescriptor, ExecutionMode, GrantKey, Reuse, RiskTier};
+pub use action::{
+    ActionDescriptor, ApprovalItem, ExecutionMode, GrantKey, ItemChange, Reuse, RiskTier,
+    ITEMS_MAX, ITEM_CHANGES_MAX,
+};
 pub use artifact::{Artifact, ArtifactKind, Provenance};
 pub use capability::{Capability, CapabilityCatalog, CapabilitySpec};
 pub use context::WorkspaceContext;

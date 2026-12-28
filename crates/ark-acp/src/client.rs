@@ -660,6 +660,7 @@ pub fn request(call: &Value, folder: &Path, by: &str) -> ApprovalRequest {
                 agent: None,
                 task: None,
                 cut_short: false,
+                items: Vec::new(),
             }
         };
     match (kind, command) {

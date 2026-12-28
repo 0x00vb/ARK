@@ -120,6 +120,7 @@ mod tests {
             ("tokens", "computer_remove"),
             ("agent create or delete", "agent_move"),
             ("agent create or delete", "agent_end"),
+            ("agent permissions", "agent_change_undo"),
             ("schedules", "folder_schedule"),
             ("sections", "folder_sections"),
             ("files", "folder_documents"),

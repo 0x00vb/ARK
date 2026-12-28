@@ -137,6 +137,7 @@ mod tests {
             task: None,
             ask_each_time: false,
             cut_short: false,
+            items: Vec::new(),
         }
     }
 

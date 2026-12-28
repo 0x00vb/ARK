@@ -29,7 +29,8 @@ agent there could have used any action the person's turn has.
 | Slice | Built | Later |
 |---|---|---|
 | A (built) | `agents.list`, offered only on `own_chat_turn()` and loaded on demand; the seam `PersonsAgents::list` filled by the `ark-ui` host for every project; `POWER_WORDS`. `AgentsError` has the two kinds this slice produces: `NotPersonTurn` and `Unavailable` (a store or host failure, kept in the log, told to the model as "the list of agents is not available now") | |
-| Later | | `agents.permissions` with its card and Undo, `agents.move`, the widened `agents.create`, `agents.start` and `agents.message`, and the remote op `agent_change`. Each brings the `AgentsError` kinds it produces (`NoSuchAgent`, `NotYours`, `Itself`, `ChangedSince`, `Ended`, `MovedTo`, `Away`, `NeedsUpdate`, `Refused`) and the fields of the call that need them, with its own tests |
+| B (built) | `agents.permissions` for this computer: one card, no Always, `Itself` refused for every chat, each value applied only if unchanged since shown; the `agent_change` record kept 30 days and the window call `agent_change_undo` (with Redo); the card's `items`, `safe_default` and card-level Escape; `Adapter::prepare`, which refuses or completes a call before the card. `AgentsError` gained `NoSuchAgent`, `Itself`, `ChangedSince`, `Refused`, `Unchanged`, `Ended` and `MovedTo` | |
+| Later | | `agents.move`, the widened `agents.create`, `agents.start` and `agents.message`, the remote op `agent_change`, and raising or lowering on other computers. Each brings the `AgentsError` kinds it produces (`NotYours`, `Away`, `NeedsUpdate`) and the fields of the call that need them, with its own tests |
 
 `agents.list` gives at most 50 agents, most recent first, and says how many more there are. Only
 those are given their chats (10 each at most). A chat on another computer shows no mode, because

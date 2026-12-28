@@ -5,9 +5,9 @@
 //! The orchestrator checks that it is the person's own turn before every call, so a seam is not
 //! reached by work that only looks like it.
 
-use ark_core::ExecutionMode;
+use ark_core::{ApprovalItem, ExecutionMode};
 use async_trait::async_trait;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// One chat of an agent and the mode it runs in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -49,6 +49,166 @@ pub enum AgentsError {
     NotPersonTurn,
     #[error("the list of agents is not available now")]
     Unavailable,
+    /// A project, agent or chat the person has no live agent for, or one named twice.
+    #[error("no agent, project or chat of the person has that name; read agents.list again")]
+    NoSuchAgent,
+    /// The asking agent: it never changes its own chats, whichever chat it is asked in.
+    #[error("an agent cannot change its own chats or its own acting alone; the person does")]
+    Itself,
+    /// The value was not the one the person was shown when the change applied.
+    #[error("{agent} was changed since the person was asked, so it was left as it is")]
+    ChangedSince { agent: String },
+    /// An agent on another computer: its changes are asked there. Every row of the call was.
+    #[error("those agents are on {place}: the person asks for this in a chat on {place}")]
+    Refused { place: String },
+    /// Every agent is already as asked.
+    #[error("every agent is already as asked; nothing to change")]
+    Unchanged,
+    /// The agent was deleted after the person was asked.
+    #[error("{agent} was deleted, so it was left as it is")]
+    Ended { agent: String },
+    /// The agent moved to another computer after the person was asked.
+    #[error("{agent} is on {place} now, so it was left as it is")]
+    MovedTo { agent: String, place: String },
+}
+
+impl AgentsError {
+    /// An agent a call left as it was, for a front-end to word: the agent, why (`changed`,
+    /// `ended` or `moved`) and where it is now. The model reads `why` too, never the kind alone.
+    pub fn left_json(&self) -> serde_json::Value {
+        use serde_json::json;
+        match self {
+            AgentsError::ChangedSince { agent } => {
+                json!({ "agent": agent, "kind": "changed", "why": self.to_string() })
+            }
+            AgentsError::Ended { agent } => {
+                json!({ "agent": agent, "kind": "ended", "why": self.to_string() })
+            }
+            AgentsError::MovedTo { agent, place } => {
+                json!({ "agent": agent, "kind": "moved", "place": place, "why": self.to_string() })
+            }
+            other => json!({ "why": other.to_string() }),
+        }
+    }
+}
+
+/// Who asks: the agent, its top project and the chat the person typed in.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asker {
+    pub project: String,
+    pub agent: String,
+    pub chat: Option<String>,
+}
+
+/// One change as a model names it: the agent and what it should become, never what it is now.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Ask {
+    pub agent: String,
+    /// The project as `agents.list` gives it.
+    pub project: String,
+    #[serde(flatten)]
+    pub want: Want,
+}
+
+/// What a model wants changed.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "setting", rename_all = "snake_case")]
+pub enum Want {
+    /// A chat of the agent, named as `agents.list` gives it.
+    ChatMode {
+        chat: String,
+        to: ExecutionMode,
+    },
+    ActsAlone {
+        to: Acts,
+    },
+}
+
+/// Whether an agent may change things with nobody in its chat, as a model says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Acts {
+    Alone,
+    Ask,
+}
+
+impl Acts {
+    pub fn alone(self) -> bool {
+        self == Acts::Alone
+    }
+}
+
+/// One change as the person is shown it and as it applies: what it is now (`from`), and what
+/// the person allows it to become (`to`). It applies only while the value is still `from`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    pub agent: String,
+    /// The id of the agent's top project.
+    pub project: String,
+    #[serde(flatten)]
+    pub what: Fixed,
+}
+
+impl Change {
+    /// The change that puts the value back: `from` and `to` swapped.
+    pub fn reversed(&self) -> Change {
+        let what = match &self.what {
+            Fixed::ChatMode {
+                chat,
+                chat_id,
+                from,
+                to,
+            } => Fixed::ChatMode {
+                chat: chat.clone(),
+                chat_id: chat_id.clone(),
+                from: *to,
+                to: *from,
+            },
+            Fixed::ActsAlone { from, to } => Fixed::ActsAlone {
+                from: *to,
+                to: *from,
+            },
+        };
+        Change {
+            agent: self.agent.clone(),
+            project: self.project.clone(),
+            what,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "setting", rename_all = "snake_case")]
+pub enum Fixed {
+    ChatMode {
+        chat: String,
+        /// The chat's id, so a title that changes or repeats names no other chat.
+        chat_id: String,
+        from: ExecutionMode,
+        to: ExecutionMode,
+    },
+    ActsAlone {
+        from: bool,
+        to: bool,
+    },
+}
+
+/// A call read against the agents as they are now: the changes that can apply, and the rows the
+/// person is asked about (a row for an agent on another computer says why it is not changed).
+#[derive(Clone, Debug)]
+pub struct Resolved {
+    pub changes: Vec<Change>,
+    pub items: Vec<ApprovalItem>,
+}
+
+/// What a call changed, and the agents it left as they were.
+#[derive(Clone, Debug)]
+pub struct Applied {
+    /// The kept record that Undo reads. `None` when nothing changed.
+    pub record: Option<String>,
+    pub changed: Vec<Change>,
+    /// One [`AgentsError::ChangedSince`] per agent left as it was.
+    pub left: Vec<AgentsError>,
 }
 
 /// Agents `agents.list` gives at once; the answer says how many more there are.
@@ -62,4 +222,18 @@ pub trait PersonsAgents: Send + Sync {
     /// changed first. Of this computer's agents only the first [`AGENTS_LISTED`] have their
     /// chats read from the store; an agent elsewhere carries the chat titles kept in memory.
     async fn list(&self) -> Result<Vec<PersonAgent>, AgentsError>;
+
+    /// Read the asked changes against the agents now: every name must be one of the person's
+    /// live agents on this or another computer, and none the asker's own. Changes to an agent on
+    /// another computer are not sent: its row says where to ask. `Err(Refused)` when every row is
+    /// one of those.
+    async fn resolve_permissions(&self, by: &Asker, asks: &[Ask]) -> Result<Resolved, AgentsError>;
+
+    /// Apply changes as [`Self::resolve_permissions`] gave them, each only while its value is
+    /// still `from`, and keep one record of what changed for Undo.
+    async fn apply_permissions(
+        &self,
+        by: &Asker,
+        changes: Vec<Change>,
+    ) -> Result<Applied, AgentsError>;
 }

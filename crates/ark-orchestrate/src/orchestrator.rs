@@ -1677,16 +1677,12 @@ pub(crate) struct State {
     pub work: HashMap<String, WorkItem>,
 }
 
-/// Whether `agent` may list the person's agents on `task` (ADR 0175): only on the person's own
-/// chat turn, never on an agent program, and only when its tools name the action.
-pub(crate) fn may_list_agents(task: &TaskRecord, agent: &AgentRecord) -> bool {
+/// Whether `agent` may use `action` on the person's agents on `task` (ADR 0175): only on the
+/// person's own chat turn, never on an agent program, and only when its tools name the action.
+pub(crate) fn may_use_persons_agents(task: &TaskRecord, agent: &AgentRecord, action: &str) -> bool {
     task.own_chat_turn()
         && !agent.on_program()
-        && agent
-            .spec
-            .tools
-            .iter()
-            .any(|p| action_matches(p, tools::AGENTS_LIST))
+        && agent.spec.tools.iter().any(|p| action_matches(p, action))
 }
 
 /// What [`Inner::creation_room`] tells a creating turn.
@@ -2649,6 +2645,9 @@ impl Inner {
     /// waits for it, so a pause or a change made meanwhile is never undone. See
     /// [`crate::schedule`] for the rules.
     async fn tick_schedules(&self, now: u64) -> Vec<String> {
+        if let Err(error) = crate::agent_change::expire(&self.engine.store, now) {
+            tracing::warn!(%error, "could not delete the agent change records past their time");
+        }
         self.start_reflect(now);
         let fresh = self
             .engine
@@ -4659,9 +4658,13 @@ impl Inner {
         let schedule = chat_turn
             .then(|| self.schedule_offer(spec, &task, &agent))
             .flatten();
-        let lists_agents = may_list_agents(&task, &agent)
-            .then(|| self.persons_agents.read().unwrap().clone())
-            .flatten();
+        let persons_agents = |action: &str| {
+            may_use_persons_agents(&task, &agent, action)
+                .then(|| self.persons_agents.read().unwrap().clone())
+                .flatten()
+        };
+        let lists_agents = persons_agents(tools::AGENTS_LIST);
+        let manages_agents = persons_agents(tools::AGENTS_PERMISSIONS);
         registry.register(Arc::new(AgentTools {
             orch: self.me.clone(),
             agent: owner.to_string(),
@@ -4678,6 +4681,7 @@ impl Inner {
                     .iter()
                     .any(|p| action_matches(p, tools::OPEN_CHAT)),
             lists_agents,
+            manages_agents,
         }));
         // The project's board and sections, as far as its `tools` allow.
         let mut board = Registry::new();

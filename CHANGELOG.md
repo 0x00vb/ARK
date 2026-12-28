@@ -4,12 +4,18 @@
 
 ### Breaking
 
+- `ApprovalRequest` has a new public field, `items`, and `Choice` a new one, `safe_default`: a struct literal of either needs them (`Vec::new()`, `false`).
+- `PersonsAgents` has two new required methods, `resolve_permissions` and `apply_permissions`: an implementation outside ark-ui needs them (return `AgentsError::Unavailable` to offer nothing).
+- `AgentsError` has new variants (`NoSuchAgent`, `Itself`, `ChangedSince`, `Refused`, `Unchanged`, `Ended`, `MovedTo`): a `match` over it needs them.
 - `OrchError::Sections` and `EventKind::Sections`: a `match` over either needs the new case.
 - `TurnTools` has a new field, `on_demand`: `false` keeps what it did, `true` leaves the actions
   to the capability index until the model loads one.
 
 ### Added
 
+- `agents.permissions` (ADR 0175, slice B): on the person's own chat turn, an agent asks to change the mode of another agent's chats on this computer (Plan, Ask first, Auto) or whether it acts alone. One approval card lists every agent, its chats, and before and after. There is no Always choice, a value changed since the card was shown is left as it is and named, and an agent never changes itself. Each call is kept 30 days as an `agent_change` record, and the page's Undo (window call `agent_change_undo`, Redo for 10 seconds) puts the values back by the same rule. An agent on another computer shows on the card as not sendable. `PersonsAgents` gained `resolve_permissions` and `apply_permissions`, and `AgentsError` the kinds this slice produces.
+- Approval card for a request that lists what it changes: `ApprovalRequest::items` (`ark_core::ApprovalItem`, at most 50 rows with 20 changes each, `more` counts the rest) and `Choice::safe_default`. The page shows one row per agent with its face, scrolls the list inside the card, focuses Not now, gives Allow no `↩`, and answers Escape only when focus is inside the card. A card the runtime could not take gives the buttons back with "Not sent. Try again."
+- `Adapter::prepare` and `Registry::prepare` (ark-tools): an adapter may complete a call with the current values and list what it will change before the person is asked, or refuse it so no card is shown. The call then runs with what was shown. Default: no change.
 - `agents.list` (ADR 0175): on the person's own chat turn, an agent lists every agent the person has, in every project and on every computer, with its project, folder, model, chats and their mode, whether it acts alone, its groups and its computer. It is loaded on demand. `ark_orchestrate::persons_agents` has the seam `PersonsAgents`, with `PersonAgent`, `ChatMode` and the typed `AgentsError`; the app fills it with `Orchestrator::set_persons_agents` or `OrchestratorSet::set_persons_agents`, and `ark-ui` does for every project from what the host keeps (no call to another computer; a chat on another computer shows no mode, an agent on one that does not answer is marked `away`). At most 50 agents at once, with `more` for the rest. `SessionRecord::mode` is the mode the next turn runs in. Without a seam no agent is offered the action.
 - Sections (ADR 0173): lists a person keeps, with their own typed fields, described as data.
   `ark_core::section`, `ark_store::sections`, the window call `folder_sections`, and for agents

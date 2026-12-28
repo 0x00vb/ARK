@@ -48,6 +48,10 @@ pub struct Choice {
     /// A short note beside the label (what "for this session" covers).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hint: Option<String>,
+    /// The answer a key press lands on: no other answer is marked as the default. A request that
+    /// lists what it changes is never answered by a stray Enter.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub safe_default: bool,
 }
 
 /// The answers to offer, in order; the first is the default. A request to connect a capability
@@ -57,6 +61,7 @@ pub fn approval_choices(req: &ApprovalRequest) -> Vec<Choice> {
         label: label.into(),
         decision,
         hint,
+        safe_default: false,
     };
     if req.action == "acquire_capability" {
         // A source words its question ("Connect Google", "Install Node.js"); its first word is
@@ -85,7 +90,10 @@ pub fn approval_choices(req: &ApprovalRequest) -> Vec<Choice> {
     // back. A call that asks each time has nothing to remember either.
     let mut choices = vec![
         choice("Allow", ApprovalDecision::AllowOnce, None),
-        choice("Not now", ApprovalDecision::Deny, None),
+        Choice {
+            safe_default: !req.items.is_empty(),
+            ..choice("Not now", ApprovalDecision::Deny, None)
+        },
     ];
     if req.class != COMPUTER && !req.ask_each_time {
         // A grant narrower than the action names what it covers: one command. The question
@@ -180,6 +188,7 @@ mod tests {
             task: None,
             ask_each_time: false,
             cut_short: false,
+            items: Vec::new(),
         }
     }
 
@@ -284,6 +293,32 @@ mod tests {
                     ApprovalDecision::AllowAlways
                 )
             ]
+        );
+    }
+
+    /// A request that lists what it changes has no key default: Not now is the answer a key
+    /// press lands on, and the others are not marked.
+    #[test]
+    fn a_request_that_lists_what_it_changes_defaults_to_not_now() {
+        use ark_sdk::prelude::ark_core::ApprovalItem;
+        let mut listed = req();
+        listed.ask_each_time = true;
+        assert!(approval_choices(&listed).iter().all(|c| !c.safe_default));
+        listed.items = vec![ApprovalItem {
+            agent: "redagro-cmo".into(),
+            look: String::new(),
+            place: None,
+            chats: Vec::new(),
+            more: 0,
+            note: None,
+        }];
+        let safe: Vec<_> = approval_choices(&listed)
+            .into_iter()
+            .map(|c| (c.label, c.safe_default))
+            .collect();
+        assert_eq!(
+            safe,
+            [("Allow".to_string(), false), ("Not now".to_string(), true)]
         );
     }
 }

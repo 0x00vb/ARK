@@ -28,7 +28,7 @@ use serde_json::{json, Value};
 use crate::board::{self, WorkChange, WorkItem, WorkState};
 use crate::group::{self, Candidate, Request};
 use crate::orchestrator::{valid_name, Inner};
-use crate::persons_agents::{AgentsError, PersonsAgents, AGENTS_LISTED};
+use crate::persons_agents::{AgentsError, Ask, Asker, Change, PersonsAgents, AGENTS_LISTED};
 use crate::record::{AgentState, TaskRecord};
 use crate::spec::{AgentSpec, TaskSpec};
 use crate::Orchestrator;
@@ -43,6 +43,7 @@ pub const WORK_LATER: &str = "work.later";
 pub const START: &str = "agents.start";
 pub const OPEN_CHAT: &str = "agents.open_chat";
 pub const AGENTS_LIST: &str = "agents.list";
+pub const AGENTS_PERMISSIONS: &str = "agents.permissions";
 pub const SCHEDULE: &str = "agents.schedule";
 pub const UNSCHEDULE: &str = "agents.unschedule";
 pub const BOARD_LIST: &str = "board.list";
@@ -382,6 +383,21 @@ pub(crate) struct AgentTools {
     pub opens_chat: bool,
     /// On the person's own chat turn: the person's agents in every project (ADR 0175).
     pub lists_agents: Option<Arc<dyn PersonsAgents>>,
+    /// On the person's own chat turn: change the person's agents, asking the person (ADR 0175).
+    pub manages_agents: Option<Arc<dyn PersonsAgents>>,
+}
+
+/// The changes a model asked `agents.permissions` for.
+fn asked_changes(input: &Value) -> std::result::Result<Vec<Ask>, String> {
+    let asks: Vec<Ask> = serde_json::from_value(input["changes"].clone())
+        .map_err(|e| format!("invalid input for `{AGENTS_PERMISSIONS}`: {e}"))?;
+    if asks.is_empty() || asks.len() > ark_core::ITEMS_MAX {
+        return Err(format!(
+            "invalid input for `{AGENTS_PERMISSIONS}`: name 1 to {} changes",
+            ark_core::ITEMS_MAX
+        ));
+    }
+    Ok(asks)
 }
 
 /// The schedule tools a chat turn of a named agent has.
@@ -393,6 +409,15 @@ pub(crate) struct ScheduleOffer {
 }
 
 impl AgentTools {
+    /// Who asks, for the seam.
+    fn asker(&self, orch: &Inner) -> Asker {
+        Asker {
+            project: orch.project.id.as_str().to_string(),
+            agent: self.agent.clone(),
+            chat: orch.chat_of_turn(&self.task),
+        }
+    }
+
     fn contact_list(&self) -> String {
         let pairs: Vec<(&str, &str)> = self
             .contacts
@@ -548,11 +573,73 @@ impl Adapter for AgentTools {
                 .volatile(),
             );
         }
+        if self.manages_agents.is_some() {
+            v.push(
+                ActionDescriptor::new(
+                    AGENTS_PERMISSIONS,
+                    "change what the person's agents may do, after the person allows it on one card: a chat's mode (plan, manual is Ask first, auto) or whether an agent acts alone. Name each agent and project as agents.list gave them, and each chat by its title. Never the agent you are, and not agents on another computer. A change applies only if the agent was left as listed",
+                    RiskTier::Mutate,
+                )
+                .person_only()
+                .with_input_schema(json!({
+                    "type": "object",
+                    "required": ["changes"],
+                    "properties": { "changes": {
+                        "type": "array", "minItems": 1, "maxItems": 50,
+                        "items": {
+                            "type": "object",
+                            "required": ["agent", "project", "setting"],
+                            "properties": {
+                                "agent": { "type": "string" },
+                                "project": { "type": "string" },
+                                "setting": { "type": "string", "enum": ["chat_mode", "acts_alone"] },
+                                "chat": { "type": "string", "description": "the chat's title; for chat_mode" },
+                                "to": {
+                                    "type": "string",
+                                    "enum": ["plan", "manual", "auto", "alone", "ask"],
+                                    "description": "chat_mode: plan, manual or auto. acts_alone: alone, or ask to have it ask first"
+                                }
+                            }
+                        }
+                    } }
+                })),
+            );
+        }
         v.extend(
             self.scheduling(|view, offer| view.actions(offer.schedule, offer.unschedule))
                 .unwrap_or_default(),
         );
         v
+    }
+
+    async fn prepare(
+        &self,
+        action: &str,
+        input: Value,
+    ) -> std::result::Result<Option<ark_tools::Prepared>, String> {
+        if action != AGENTS_PERMISSIONS {
+            return Ok(None);
+        }
+        let seam = self
+            .manages_agents
+            .as_ref()
+            .ok_or_else(|| AdapterError::UnknownAction(action.to_string()).to_string())?;
+        let orch = self
+            .orch
+            .upgrade()
+            .ok_or_else(|| AgentsError::Unavailable.to_string())?;
+        if !orch.is_own_turn_of(&self.task, &self.agent) {
+            return Err(AgentsError::NotPersonTurn.to_string());
+        }
+        let asks = asked_changes(&input)?;
+        let resolved = seam
+            .resolve_permissions(&self.asker(&orch), &asks)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(Some(ark_tools::Prepared {
+            input: json!({ "changes": resolved.changes }),
+            items: resolved.items,
+        }))
     }
 
     async fn run(
@@ -632,6 +719,32 @@ impl Adapter for AgentTools {
                 } else {
                     json!({ "agents": agents, "more": more })
                 }))
+            }
+            AGENTS_PERMISSIONS => {
+                let seam = self
+                    .manages_agents
+                    .as_ref()
+                    .ok_or_else(|| AdapterError::UnknownAction(action.to_string()))?;
+                let error = |e: AgentsError| AdapterError::Tool(e.to_string());
+                if !orch.is_own_turn_of(&self.task, &self.agent) {
+                    return Err(error(AgentsError::NotPersonTurn));
+                }
+                let changes: Vec<Change> = serde_json::from_value(input["changes"].clone())
+                    .map_err(|_| AdapterError::bad_input(action, "the person was not asked"))?;
+                if changes.is_empty() {
+                    return Err(AdapterError::bad_input(action, "no change was named"));
+                }
+                let by = self.asker(&orch);
+                let applied = seam.apply_permissions(&by, changes).await.map_err(error)?;
+                let mut agents: Vec<&str> =
+                    applied.changed.iter().map(|c| c.agent.as_str()).collect();
+                agents.dedup();
+                let left: Vec<Value> = applied.left.iter().map(AgentsError::left_json).collect();
+                Ok(ActionOutput::json(json!({
+                    "change": applied.record,
+                    "agents": agents,
+                    "left": left,
+                })))
             }
             OPEN_CHAT => {
                 if !self.opens_chat {
@@ -2304,6 +2417,22 @@ mod tests {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(Vec::new())
         }
+
+        async fn resolve_permissions(
+            &self,
+            _: &Asker,
+            _: &[Ask],
+        ) -> Result<crate::persons_agents::Resolved, AgentsError> {
+            Err(AgentsError::Unavailable)
+        }
+
+        async fn apply_permissions(
+            &self,
+            _: &Asker,
+            _: Vec<Change>,
+        ) -> Result<crate::persons_agents::Applied, AgentsError> {
+            Err(AgentsError::Unavailable)
+        }
     }
 
     async fn world() -> (tempfile::TempDir, Orchestrator) {
@@ -2358,6 +2487,7 @@ mod tests {
             comes_back: false,
             opens_chat: false,
             lists_agents: Some(roster.clone()),
+            manages_agents: None,
         };
         let ctx = || ark_tools::RunCtx::new(&NoBlobs);
         let own = turn(&o, "own").await;
@@ -2381,6 +2511,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn agents_permissions_is_prepared_and_run_only_on_the_persons_own_turn() {
+        let (_dir, o) = world().await;
+        o.spawn(AgentSpec::new("alfred").model("m")).await.unwrap();
+        let roster = Arc::new(Roster(Default::default()));
+        let on = |task: &TaskRecord| AgentTools {
+            orch: Arc::downgrade(&o.inner),
+            agent: "alfred".into(),
+            task: task.id.clone(),
+            delegates: Vec::new(),
+            contacts: Vec::new(),
+            can_create: false,
+            schedule: None,
+            comes_back: false,
+            opens_chat: false,
+            lists_agents: None,
+            manages_agents: Some(roster.clone()),
+        };
+        let ctx = || ark_tools::RunCtx::new(&NoBlobs);
+        let asked = json!({ "changes": [{
+            "agent": "bot", "project": "p", "setting": "acts_alone", "to": "alone"
+        }] });
+        let own = turn(&o, "own").await;
+        let reached = on(&own).prepare(AGENTS_PERMISSIONS, asked.clone()).await;
+        assert_eq!(
+            reached.err(),
+            Some(AgentsError::Unavailable.to_string()),
+            "the seam was asked"
+        );
+        for kind in ["handed", "group"] {
+            let t = turn(&o, kind).await;
+            let refused = on(&t).prepare(AGENTS_PERMISSIONS, asked.clone()).await;
+            assert_eq!(
+                refused.err(),
+                Some(AgentsError::NotPersonTurn.to_string()),
+                "{kind}"
+            );
+            let change = json!({ "changes": [] });
+            match on(&t).run(AGENTS_PERMISSIONS, change, &ctx()).await {
+                Err(AdapterError::Tool(said)) => {
+                    assert_eq!(said, AgentsError::NotPersonTurn.to_string(), "{kind}")
+                }
+                other => panic!("{kind}: {:?}", other.map(|o| o.output)),
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn only_the_persons_own_turn_of_an_agent_the_tools_name_may_list_agents() {
         let (_dir, o) = world().await;
         let alfred = o.spawn(AgentSpec::new("alfred").model("m")).await.unwrap();
@@ -2391,13 +2568,28 @@ mod tests {
         let mut program = alfred.clone();
         program.spec.model = Some("agent:claude".into());
         let own = turn(&o, "own").await;
-        assert!(crate::orchestrator::may_list_agents(&own, &alfred));
-        assert!(!crate::orchestrator::may_list_agents(&own, &limited));
+        assert!(crate::orchestrator::may_use_persons_agents(
+            &own,
+            &alfred,
+            AGENTS_LIST
+        ));
+        assert!(!crate::orchestrator::may_use_persons_agents(
+            &own,
+            &limited,
+            AGENTS_LIST
+        ));
         assert!(program.on_program(), "the model names an agent program");
-        assert!(!crate::orchestrator::may_list_agents(&own, &program));
+        assert!(!crate::orchestrator::may_use_persons_agents(
+            &own,
+            &program,
+            AGENTS_LIST
+        ));
         for kind in ["handed", "group"] {
             let t = turn(&o, kind).await;
-            assert!(!crate::orchestrator::may_list_agents(&t, &alfred), "{kind}");
+            assert!(
+                !crate::orchestrator::may_use_persons_agents(&t, &alfred, AGENTS_LIST),
+                "{kind}"
+            );
         }
     }
 }

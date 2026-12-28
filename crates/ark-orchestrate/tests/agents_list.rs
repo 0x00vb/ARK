@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use ark_core::ExecutionMode;
 use ark_model::{Completion, Message, Provider, ToolCall, ToolDef, Usage};
-use ark_orchestrate::persons_agents::{AgentsError, ChatMode, PersonAgent, PersonsAgents};
+use ark_orchestrate::persons_agents::{
+    AgentsError, Applied, Ask, Asker, Change, ChatMode, PersonAgent, PersonsAgents, Resolved,
+};
 use ark_orchestrate::*;
 use ark_sdk::prelude::*;
 use serde_json::{json, Value};
@@ -142,6 +144,14 @@ impl PersonsAgents for Roster {
     async fn list(&self) -> Result<Vec<PersonAgent>, AgentsError> {
         self.asked.fetch_add(1, Ordering::SeqCst);
         self.result.clone()
+    }
+
+    async fn resolve_permissions(&self, _: &Asker, _: &[Ask]) -> Result<Resolved, AgentsError> {
+        Err(AgentsError::Unavailable)
+    }
+
+    async fn apply_permissions(&self, _: &Asker, _: Vec<Change>) -> Result<Applied, AgentsError> {
+        Err(AgentsError::Unavailable)
     }
 }
 

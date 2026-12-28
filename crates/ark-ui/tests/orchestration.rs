@@ -2926,3 +2926,337 @@ async fn an_agent_on_the_persons_turn_sees_their_agents_of_every_project() {
         assert!(listed.contains(expected), "{expected}: {listed}");
     }
 }
+
+/// A model that does nothing unless the person's message holds `zzchange`, and then asks to put
+/// `agent` of `project` in Auto in its chat `Weekly plan`, and says what the call gave.
+fn changes_permissions(agent: &'static str, project: &'static str) -> Arc<MockProvider> {
+    Arc::new(MockProvider::new("m", vec![]).with_fallback(move |req| {
+        let asked = req.messages.iter().any(|m| {
+            m.role == ark_sdk::prelude::ark_model::Role::User && m.content.contains("zzchange")
+        });
+        let results: Vec<String> = req
+            .messages
+            .iter()
+            .filter(|m| m.tool_call_id.is_some())
+            .map(|m| m.content.clone())
+            .collect();
+        let call = |name: &str, arguments: Value| Completion {
+            content: String::new(),
+            tool_calls: vec![ToolCall {
+                id: format!("c{}", results.len()),
+                name: name.into(),
+                arguments,
+            }],
+            usage: Usage::default(),
+        };
+        let say = |text: String| Completion {
+            content: text,
+            tool_calls: vec![],
+            usage: Usage::default(),
+        };
+        if !asked {
+            return say("ok".into());
+        }
+        match results.len() {
+            0 => call("load_action", json!({ "name": "agents.permissions" })),
+            1 => call(
+                "agents.permissions",
+                json!({ "changes": [{
+                    "agent": agent, "project": project, "setting": "chat_mode",
+                    "chat": "Weekly plan", "to": "auto"
+                }] }),
+            ),
+            _ => say(results[1].clone()),
+        }
+    }))
+}
+
+/// Alfred in the first project; `redagro-cmo` in `redagro`, with a chat named `Weekly plan` that
+/// asks before every change. Returns the host and that chat's id.
+async fn the_persons_two_projects(
+    dir: &std::path::Path,
+    model: Arc<MockProvider>,
+) -> (Client, String) {
+    let host = open_with(dir, Arc::new(AtomicUsize::new(0)), model).await;
+    host.call("spawn_agent", json!({"spec":{"name":"alfred"}}))
+        .await
+        .unwrap();
+    host.call("switch_project", json!({"name":"redagro"}))
+        .await
+        .unwrap();
+    host.call("spawn_agent", json!({"spec":{"name":"redagro-cmo"}}))
+        .await
+        .unwrap();
+    let chat = asking_chat(&host, "redagro-cmo").await;
+    let bot = host
+        .call(
+            "submit_task",
+            json!({"agent":"redagro-cmo","request_id":"b1","task":{"objective":"hi","thread":chat}}),
+        )
+        .await
+        .unwrap()["task"]
+        .clone();
+    finished_task(&host, &bot).await;
+    host.call(
+        "chat_rename",
+        json!({"session": chat, "title": "Weekly plan"}),
+    )
+    .await
+    .unwrap();
+    host.call("switch_project", json!({"name":"test"}))
+        .await
+        .unwrap();
+    (host, chat)
+}
+
+/// What the store holds of a chat's mode: its name and revision.
+fn mode_of(dir: &std::path::Path, chat: &str) -> (String, u64) {
+    let store = ark_store::Store::open(dir).unwrap();
+    let record = store
+        .get_session(chat)
+        .unwrap()
+        .expect("the chat is stored");
+    (
+        record["execution_mode"].as_str().unwrap().to_string(),
+        record["execution_mode_revision"].as_u64().unwrap(),
+    )
+}
+
+async fn alfred_is_asked(host: &Client) -> Value {
+    host.call(
+        "submit_task",
+        json!({"agent":"alfred","request_id":"p1","task":{"objective":"zzchange: redagro in auto"}}),
+    )
+    .await
+    .unwrap()["task"]
+        .clone()
+}
+
+/// The card lists the agent and its chat with before and after, gives no lasting answer and
+/// makes Not now the answer a key lands on. Allow changes the chat, Undo puts it back while it
+/// is still as the call left it, and a value changed since is left and named (ADR 0175).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_allowed_change_shows_one_card_and_can_be_put_back_until_it_is_changed_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, chat) =
+        the_persons_two_projects(dir.path(), changes_permissions("redagro-cmo", "redagro")).await;
+    let mut rx = host.subscribe();
+    assert_eq!(mode_of(dir.path(), &chat).0, "manual");
+
+    let task = alfred_is_asked(&host).await;
+    let ask = wait_for(&mut rx, "the card", |v| v["kind"] == "approval").await;
+    let row = &ask["request"]["items"][0];
+    assert_eq!(row["agent"], "redagro-cmo");
+    assert_eq!(
+        row["chats"],
+        json!([{ "title": "Weekly plan", "before": "Ask first", "after": "Auto" }])
+    );
+    assert_eq!(ask["line"], "Put redagro-cmo in Auto");
+    let choices = ask["choices"].as_array().unwrap();
+    let decisions: Vec<_> = choices.iter().map(|c| c["decision"].clone()).collect();
+    assert_eq!(decisions, [json!("allow_once"), json!("deny")], "no Always");
+    assert_eq!(choices[1]["safe_default"], true);
+    assert!(choices[0].get("safe_default").is_none());
+    assert_eq!(
+        mode_of(dir.path(), &chat).0,
+        "manual",
+        "nothing changes before Allow"
+    );
+
+    host.call(
+        "approve",
+        json!({ "id": ask["id"], "decision": "allow_once" }),
+    )
+    .await
+    .unwrap();
+    finished_task(&host, &task).await;
+    assert_eq!(mode_of(dir.path(), &chat).0, "auto");
+    let store = ark_store::Store::open(dir.path()).unwrap();
+    let kept = store.list_records("agent_change", None).unwrap();
+    assert_eq!(kept.len(), 1, "one record for the call");
+    let id = kept[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(kept[0]["by"]["agent"], "alfred");
+
+    let undone = host
+        .call("agent_change_undo", json!({ "change": id }))
+        .await
+        .unwrap();
+    assert_eq!(undone["agents"], json!(["redagro-cmo"]));
+    assert_eq!(undone["left"], json!([]));
+    assert_eq!(mode_of(dir.path(), &chat).0, "manual");
+
+    let redone = host
+        .call("agent_change_undo", json!({ "change": id, "redo": true }))
+        .await
+        .unwrap();
+    assert_eq!(redone["agents"], json!(["redagro-cmo"]));
+    assert_eq!(mode_of(dir.path(), &chat).0, "auto");
+
+    // A newer change by hand: Undo leaves it and names the agent.
+    let (_, revision) = mode_of(dir.path(), &chat);
+    host.call(
+        "chat_execution_mode",
+        json!({ "session": chat, "mode": "plan", "revision": revision }),
+    )
+    .await
+    .unwrap();
+    let refused = host
+        .call("agent_change_undo", json!({ "change": id }))
+        .await
+        .unwrap();
+    assert_eq!(refused["agents"], json!([]));
+    assert_eq!(refused["left"][0]["agent"], "redagro-cmo");
+    assert_eq!(refused["left"][0]["kind"], "changed");
+    assert_eq!(mode_of(dir.path(), &chat).0, "plan");
+
+    // The record is kept for thirty days, then Undo has nothing to read.
+    let mut old = kept[0].clone();
+    old["at_ms"] = json!(1);
+    store
+        .put_record("agent_change", &id, "#agent_changes", &old)
+        .unwrap();
+    let late = host
+        .call("agent_change_undo", json!({ "change": id }))
+        .await
+        .unwrap_err();
+    assert!(late.to_string().contains("no longer kept"), "{late}");
+}
+
+/// A chat changed by hand while the card is open is left as it is, and the answer names it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_changed_while_the_card_is_open_is_left_and_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, chat) =
+        the_persons_two_projects(dir.path(), changes_permissions("redagro-cmo", "redagro")).await;
+    let mut rx = host.subscribe();
+    let task = alfred_is_asked(&host).await;
+    let ask = wait_for(&mut rx, "the card", |v| v["kind"] == "approval").await;
+    let (_, revision) = mode_of(dir.path(), &chat);
+    host.call(
+        "chat_execution_mode",
+        json!({ "session": chat, "mode": "plan", "revision": revision }),
+    )
+    .await
+    .unwrap();
+    host.call(
+        "approve",
+        json!({ "id": ask["id"], "decision": "allow_once" }),
+    )
+    .await
+    .unwrap();
+    let done = finished_task(&host, &task).await;
+    assert!(
+        done["result"]
+            .as_str()
+            .unwrap()
+            .contains("was changed since"),
+        "{done}"
+    );
+    assert_eq!(mode_of(dir.path(), &chat).0, "plan");
+    let store = ark_store::Store::open(dir.path()).unwrap();
+    assert!(store.list_records("agent_change", None).unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn not_now_leaves_the_chat_and_keeps_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, chat) =
+        the_persons_two_projects(dir.path(), changes_permissions("redagro-cmo", "redagro")).await;
+    let mut rx = host.subscribe();
+    let task = alfred_is_asked(&host).await;
+    let ask = wait_for(&mut rx, "the card", |v| v["kind"] == "approval").await;
+    host.call("approve", json!({ "id": ask["id"], "decision": "deny" }))
+        .await
+        .unwrap();
+    finished_task(&host, &task).await;
+    assert_eq!(mode_of(dir.path(), &chat).0, "manual");
+    let store = ark_store::Store::open(dir.path()).unwrap();
+    assert!(store.list_records("agent_change", None).unwrap().is_empty());
+}
+
+/// An agent never changes itself, in any of its chats: no card, and the answer says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_asked_to_change_itself_is_refused_without_a_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, _chat) =
+        the_persons_two_projects(dir.path(), changes_permissions("alfred", "test")).await;
+    let mut rx = host.subscribe();
+    let task = alfred_is_asked(&host).await;
+    let done = finished_task(&host, &task).await;
+    assert!(
+        done["result"]
+            .as_str()
+            .unwrap()
+            .contains("cannot change its own chats"),
+        "{done}"
+    );
+    while let Ok(event) = rx.try_recv() {
+        assert_ne!(event["kind"], "approval", "{event}");
+    }
+}
+
+/// Changing whether an agent acts alone respawns its record with a new spec: its chats stay
+/// and a turn that is running goes on and finishes when the person answers its question.
+#[tokio::test(flavor = "multi_thread")]
+async fn acting_alone_changes_keep_the_agents_chats_and_its_running_turn() {
+    use ark_interact::ark_orchestrate::agent_change::AgentChange;
+    use ark_interact::ark_orchestrate::persons_agents::{Asker, Change, Fixed};
+
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
+    let mut rx = host.subscribe();
+    host.call("spawn_agent", json!({"spec":{"name":"scribe"}}))
+        .await
+        .unwrap();
+    let chat = asking_chat(&host, "scribe").await;
+    let (task, question) = waiting_task(&host, &mut rx, &chat, "save the notes").await;
+    let agents = host.call("agents", json!({})).await.unwrap();
+    let project = agents[0]["project"].as_str().unwrap().to_string();
+    assert_eq!(agents[0]["spec"]["allow_mutate"], false);
+
+    let kept = AgentChange::new(
+        Asker {
+            project: project.clone(),
+            agent: "alfred".into(),
+            chat: None,
+        },
+        vec![Change {
+            agent: "scribe".into(),
+            project,
+            what: Fixed::ActsAlone {
+                from: false,
+                to: true,
+            },
+        }],
+    );
+    let store = ark_store::Store::open(dir.path()).unwrap();
+    kept.keep(&store).unwrap();
+    let done = host
+        .call(
+            "agent_change_undo",
+            json!({ "change": kept.id, "redo": true }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(done["agents"], json!(["scribe"]));
+
+    let agents = host.call("agents", json!({})).await.unwrap();
+    assert_eq!(agents[0]["spec"]["allow_mutate"], true);
+    assert_eq!(
+        store.get_session(&chat).unwrap().unwrap()["execution_mode"],
+        "manual",
+        "the chat is as it was"
+    );
+    let running = host.call("task", json!({ "task": task })).await.unwrap()["task"].clone();
+    assert_ne!(
+        running["state"], "done",
+        "the turn still waits on its question"
+    );
+    host.call(
+        "approve",
+        json!({ "id": question, "decision": "allow_once" }),
+    )
+    .await
+    .unwrap();
+    finished_task(&host, &json!(task)).await;
+}

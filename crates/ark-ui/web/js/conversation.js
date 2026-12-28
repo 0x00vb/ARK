@@ -5,7 +5,7 @@
 // works and folds into one line when the turn ends. A tool row opens on click to show the
 // call: arguments, result, duration, approval, and what it added to the model's context.
 
-import { h, icon, clear, clip, secs, tokens, esc, touch } from "./dom.js";
+import { h, icon, clear, clip, secs, tokens, esc, touch, agentFace } from "./dom.js";
 import { markdown } from "./md.js";
 import { renderReport } from "./report.js";
 import { registry } from "./ext.js";
@@ -752,7 +752,7 @@ class TurnView {
     this.textEl = null;
     this.agent.append(card);
     this.keepWorkingLast();
-    if (focus) requestAnimationFrame(() => card.querySelector(".btn.primary")?.focus({ preventScroll: true }));
+    if (focus) requestAnimationFrame(() => card.querySelector(card.dataset.safe != null ? '.btn[data-decision="deny"]' : ".btn.primary")?.focus({ preventScroll: true }));
     return card;
   }
 
@@ -775,7 +775,10 @@ class TurnView {
     this.fileCards();
     this.placeLinks();
     this.footer(msg.footer, msg.index);
-    for (const card of this.agent.querySelectorAll(".approval:not(.decided)")) card.remove();
+    for (const card of this.agent.querySelectorAll(".approval:not(.decided)")) {
+      if (card.dataset.items != null) card.replaceWith(notChanged());
+      else card.remove();
+    }
     if (msg.resume) this.resume();
   }
 
@@ -863,45 +866,121 @@ function spotPicture(input, api) {
   return box;
 }
 
+/// The quiet line a card that listed what it would change leaves when it is not allowed.
+function notChanged() {
+  return h("div.notice.tone-muted.not-changed", "Not changed");
+}
+
+/// One row of a card that lists what it changes (`request.items`): the face, the name (and the
+/// computer, when it is another), and each change as "before → after". A row that cannot change
+/// says why in place of the change and is dimmed.
+function itemRow(item) {
+  const changes = item.chats || [];
+  const at = item.place ? ` · ${item.place}` : "";
+  const arrow = (c) => `${c.before} → ${c.after}`;
+  const spoken = changes.map((c) => [c.title, `${c.before} to ${c.after}`].filter(Boolean).join(", "));
+  const one = changes.length === 1 && !changes[0].title ? changes[0] : null;
+  const many = changes.length > (one ? 1 : 0);
+  const head = h("div.approval-item-head",
+    h("span.approval-item-name", item.agent, at ? h("span.approval-item-place", at) : null),
+    one ? h("span.approval-item-change", arrow(one)) : null,
+    item.note ? h("span.approval-item-note", item.note) : null);
+  return h("div.approval-item", {
+    role: "listitem",
+    title: `${item.agent}${at}`,
+    "aria-label": [`${item.agent}${at}`, ...spoken, item.note].filter(Boolean).join(", "),
+    "data-unsendable": changes.length ? null : "",
+  },
+    agentFace(item.agent, 24, item.look || ""),
+    h("div.approval-item-body", head,
+      many ? h("div.approval-item-lines", changes.map((c) => h("div.approval-item-line", c.title ? h("span.approval-item-chat", c.title) : null, h("span.approval-item-change", arrow(c))))) : null,
+      item.more ? h("div.approval-item-line.approval-item-more", `and ${item.more} more chats`) : null));
+}
+
+/// The rows of a card that lists what it changes. It takes the keys that scroll it, and a soft
+/// fade at its bottom edge says there is more below.
+function itemList(items) {
+  const list = h("div.approval-list", { role: "list", tabindex: "0", "aria-label": "What changes" }, items.map(itemRow));
+  const edges = () => {
+    list.toggleAttribute("data-more", list.scrollHeight > list.clientHeight + 1);
+    list.toggleAttribute("data-end", list.scrollTop + list.clientHeight >= list.scrollHeight - 1);
+  };
+  list.addEventListener("scroll", edges, { passive: true });
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(edges).observe(list);
+  return list;
+}
+
 /// The question card for a pending approval. An orchestrated agent's question names the
-/// agent and its task; the conversation's own has the keyboard hints.
+/// agent and its task; the conversation's own has the keyboard hints. A request that lists what
+/// it changes (`items`) shows them as rows; one whose answers mark a `safe_default` has no key
+/// default but that answer. Escape inside a card that offers "no" answers it.
 export function approvalCard(msg, onDecide, api = window.ark) {
   const req = msg.request;
   const own = !req.agent;
+  const items = req.items || [];
+  const answers = msg.choices || [
+    { label: "Allow", decision: "allow_once" },
+    { label: "Not now", decision: "deny" },
+  ];
+  const safe = answers.some((c) => c.safe_default);
+  const refusal = answers.find((c) => c.decision === "deny");
+  let quiet = null;
   const decide = (d) => {
+    const focused = document.activeElement;
+    const keys = !focused || focused === document.body || card.contains(focused);
     card.classList.add("decided");
+    card.querySelector(".approval-unsent")?.remove();
     for (const b of card.querySelectorAll("button")) b.disabled = true;
+    if (items.length && d === "deny" && card.parentElement?.classList.contains("agent")) card.after((quiet = notChanged()));
+    // The card leaves and the keys go back to where the person types.
+    if (keys) card.closest(".chat-surface")?.querySelector("form.composer textarea")?.focus({ preventScroll: true });
     onDecide(msg.id, d);
+  };
+  // The answer did not reach the runtime: the card takes an answer again, and says so.
+  const restore = () => {
+    card.classList.remove("decided");
+    for (const b of card.querySelectorAll("button")) b.disabled = false;
+    quiet?.remove();
+    quiet = null;
+    if (items.length && !card.querySelector(".approval-unsent")) card.append(h("div.approval-unsent", { role: "status" }, "Not sent. Try again."));
   };
   // The line's first row says what; the rest, if any, is what it would write (a preview).
   const [what, ...more] = String(msg.line || "").split("\n");
   const indent = Math.min(...more.filter((l) => l.trim()).map((l) => l.match(/^ */)[0].length));
   const preview = more.map((l) => l.slice(Number.isFinite(indent) ? indent : 0)).join("\n").trim();
-  const answers = msg.choices || [
-    { label: "Allow", decision: "allow_once" },
-    { label: "Not now", decision: "deny" },
-  ];
-  const card = h("div.approval", { "data-id": msg.id, "data-action": req.action || null, tabindex: "-1" },
+  const card = h("div.approval", { "data-id": msg.id, "data-action": req.action || null, "data-items": items.length ? "" : null, "data-safe": safe ? "" : null, tabindex: "-1", ...(items.length ? { role: "group", "aria-label": what } : {}) },
     // The headline comes from ark-interact, as the terminal's does.
     h("div.approval-title", msg.title || (own ? "ARK wants to:" : `${req.agent} wants to:`)),
     h("div.approval-line", what),
-    preview ? h("pre.approval-preview", preview) : null,
+    items.length ? itemList(items) : null,
+    preview && !items.length ? h("pre.approval-preview", preview) : null,
     // A click in a picture shows the picture with the spot: the person judges the spot, not
     // the agent's words for it.
     req.action === "computer.point" ? spotPicture(req.input || {}, api) : null,
     // What the action does in general, unless the preview already shows what this call does.
-    req.summary && !preview && req.action !== "computer.point" ? h("div.approval-summary", req.summary) : null,
+    req.summary && !preview && !items.length && req.action !== "computer.point" ? h("div.approval-summary", req.summary) : null,
     // The answers come from ark-interact, as the terminal's do: the first is the default. A
     // lasting yes ("Always allow this") is a small choice under them, not a third button.
     h("div.approval-actions", ...answers.filter((c) => c.decision !== "allow_always").map((c, i) => h(i === 0 ? "button.btn.primary" : c.decision === "deny" ? "button.btn.ghost" : "button.btn",
       { onclick: () => decide(c.decision), "data-decision": c.decision },
       c.label,
-      own && i === 0 ? h("kbd", "↩") : null,
+      own && !safe && i === 0 ? h("kbd", "↩") : null,
       own && c.decision === "deny" ? h("kbd", "esc") : null))),
     ...answers.filter((c) => c.decision === "allow_always").map((c) =>
       h("button.approval-always", { type: "button", onclick: () => decide(c.decision), "data-decision": c.decision }, c.label)),
   );
+  // Only while focus is inside this card: Escape already closes the reader, menus and dialogs,
+  // so no listener on the document answers a question.
+  if (refusal) {
+    card.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || e.isComposing || card.classList.contains("decided")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      decide(refusal.decision);
+    });
+  }
   card.decide = decide;
+  card.restore = restore;
   return card;
 }
 

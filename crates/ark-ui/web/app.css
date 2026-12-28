@@ -1049,6 +1049,28 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   max-height: 160px; overflow: auto;
 }
 .approval-summary { font-size: 13px; color: var(--text-2); }
+/* What a call changes, one row each: the list scrolls inside the card, never the window. */
+.approval-list {
+  margin: 8px 0 6px; max-height: 160px; overflow: auto;
+  background: var(--code-bg); border-radius: 8px; outline: none;
+}
+.approval-list:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }
+.approval-list[data-more]:not([data-end]) { mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
+.approval-item { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; }
+.approval-item + .approval-item { border-top: 1px solid var(--hair); }
+.approval-item[data-unsendable] { opacity: 0.55; }
+.approval-item .agent-face { flex: none; }
+.approval-item-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.approval-item-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 10px; min-width: 0; }
+.approval-item-name { min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.approval-item-place { color: var(--text-3); }
+.approval-item-change, .approval-item-note { font-size: 13px; color: var(--text-2); white-space: nowrap; }
+.approval-item-note { white-space: normal; }
+.approval-item-lines { display: flex; flex-direction: column; gap: 2px; }
+.approval-item-line { display: flex; align-items: baseline; justify-content: space-between; column-gap: 10px; min-width: 0; font-size: 13px; color: var(--text-2); }
+.approval-item-chat { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.approval-item-more { color: var(--text-3); }
+.approval-unsent { margin-top: 8px; font-size: 13px; color: var(--text-2); }
 .act-shot {
   display: block; margin: 6px 0 2px; padding: 0; border: 0; background: none;
   border-radius: 6px; overflow: hidden; outline: 1px solid var(--hair);

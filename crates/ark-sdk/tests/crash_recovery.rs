@@ -448,6 +448,7 @@ async fn a_change_cut_short_by_a_crash_is_asked_again_whatever_was_granted() {
         task: None,
         ask_each_time: false,
         cut_short: false,
+        items: Vec::new(),
     };
     gate.remember(&grant, ApprovalDecision::AllowAlways);
     ark.ask_session(

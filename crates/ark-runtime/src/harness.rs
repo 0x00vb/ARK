@@ -1534,6 +1534,29 @@ impl Harness {
                     approved = false;
                 }
                 if desc.risk == RiskTier::Mutate && !approved {
+                    // The adapter completes the call with what it reads now and lists what it
+                    // changes, so the person is asked about what will run (`Adapter::prepare`).
+                    // An action that is `person_only` is never `approved` above, whatever the
+                    // mode, a guard or a standing grant says, so its prepare is never skipped.
+                    let mut asked = call.clone();
+                    let mut items = Vec::new();
+                    match engine
+                        .registry
+                        .prepare(&call.name, call.arguments.clone())
+                        .await
+                    {
+                        Ok(Some(prepared)) => {
+                            asked.arguments = prepared.input;
+                            items = prepared.items;
+                        }
+                        Ok(None) => {}
+                        Err(why) => {
+                            flush!();
+                            refused_call = true;
+                            round.push(Message::tool_result(call, format!("refused: {why}")));
+                            continue;
+                        }
+                    }
                     match self
                         .request_approval(
                             ApprovalContext {
@@ -1541,9 +1564,10 @@ impl Harness {
                                 project,
                                 profile,
                                 pause: pause.as_deref(),
+                                items,
                             },
                             &desc,
-                            call,
+                            &asked,
                             again,
                             guarded.is_some(),
                             &mut on_event,
@@ -2508,13 +2532,20 @@ impl Harness {
                         .approval_class(&call.name, &invocation.input)
                 }),
             preview: context.pause.map_or_else(
-                || preview_call(&call.name, &invocation.input),
+                || {
+                    if context.items.is_empty() {
+                        preview_call(&call.name, &invocation.input)
+                    } else {
+                        ark_core::ApprovalItem::lines(&context.items)
+                    }
+                },
                 str::to_string,
             ),
             agent: None,
             task: None,
             ask_each_time: desc.ask_each_time || desc.once_a_turn || cut_short || every_time,
             cut_short,
+            items: ark_core::ApprovalItem::capped(context.items),
         };
         if request.ask_each_time || !gate.is_granted(&request.class) {
             on_event(HarnessEvent::ApprovalRequested {
@@ -2894,6 +2925,7 @@ impl Harness {
             task: None,
             ask_each_time: true,
             cut_short: false,
+            items: Vec::new(),
         };
         on_event(HarnessEvent::ApprovalRequested {
             request: request.clone(),
@@ -3195,6 +3227,8 @@ struct ApprovalContext<'a> {
     profile: &'a AgentProfile,
     /// Why the person is asked, when something on the screen needs them (ADR 0157).
     pause: Option<&'a str>,
+    /// What the question lists, from [`ark_tools::Adapter::prepare`].
+    items: Vec<ark_core::ApprovalItem>,
 }
 
 enum ApprovalReply {

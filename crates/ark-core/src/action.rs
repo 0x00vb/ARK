@@ -21,6 +21,96 @@ pub enum ExecutionMode {
     Auto,
 }
 
+/// Rows an approval lists at most. Every front-end gets the same bound.
+pub const ITEMS_MAX: usize = 50;
+
+/// Lines of changes one row lists at most; the rest is counted in [`ApprovalItem::more`].
+pub const ITEM_CHANGES_MAX: usize = 20;
+
+/// What changes about one thing, in the words a person reads: `General`, `Ask first`, `Auto`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemChange {
+    /// Which part of the thing changes (a chat's title); empty when the row has one change.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    pub before: String,
+    pub after: String,
+}
+
+/// One named thing an approval is about, shown as a row of the card. Any approval that touches
+/// several things (agents now, later files or schedules) lists them here instead of in its text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalItem {
+    pub agent: String,
+    /// The style of its face.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub look: String,
+    /// The computer it is on, when not this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<String>,
+    /// What changes, one line each. Empty when the row cannot be changed.
+    pub chats: Vec<ItemChange>,
+    /// Changes left out of `chats` because there were more than [`ITEM_CHANGES_MAX`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub more: usize,
+    /// Why the row cannot be changed, in the words a person acts on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+impl ApprovalItem {
+    /// The rows as every front-end bounds them: at most [`ITEMS_MAX`] rows, each with at most
+    /// [`ITEM_CHANGES_MAX`] lines.
+    pub fn capped(mut items: Vec<ApprovalItem>) -> Vec<ApprovalItem> {
+        items.truncate(ITEMS_MAX);
+        for item in &mut items {
+            if item.chats.len() > ITEM_CHANGES_MAX {
+                item.more += item.chats.len() - ITEM_CHANGES_MAX;
+                item.chats.truncate(ITEM_CHANGES_MAX);
+            }
+        }
+        items
+    }
+
+    /// The rows as plain lines, one per change, for a client that draws text only. It holds
+    /// the same rows `capped` keeps, and says how many agents it left out.
+    pub fn lines(items: &[ApprovalItem]) -> String {
+        let mut out = Vec::new();
+        let left_out = items.len().saturating_sub(ITEMS_MAX);
+        for item in &Self::capped(items.to_vec()) {
+            let at = item
+                .place
+                .as_ref()
+                .map_or(String::new(), |place| format!(" on {place}"));
+            if let Some(note) = &item.note {
+                out.push(format!("{}{at}: {note}", item.agent));
+            }
+            for change in &item.chats {
+                let part = if change.title.is_empty() {
+                    String::new()
+                } else {
+                    format!(", {}", change.title)
+                };
+                out.push(format!(
+                    "{}{at}{part}: {} to {}",
+                    item.agent, change.before, change.after
+                ));
+            }
+            if item.more > 0 {
+                out.push(format!("{}: and {} more", item.agent, item.more));
+            }
+        }
+        if left_out > 0 {
+            out.push(format!("and {left_out} more agents"));
+        }
+        out.join("\n")
+    }
+}
+
 /// How consequential an action is. Drives the approval gate: `Read` and `Observe`
 /// auto-run; `Mutate` always needs explicit human approval before it executes.
 ///
@@ -300,6 +390,64 @@ impl ActionDescriptor {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn row(name: &str, changes: usize) -> ApprovalItem {
+        ApprovalItem {
+            agent: name.into(),
+            look: String::new(),
+            place: None,
+            chats: (0..changes)
+                .map(|n| ItemChange {
+                    title: format!("Chat {n}"),
+                    before: "Ask first".into(),
+                    after: "Auto".into(),
+                })
+                .collect(),
+            more: 0,
+            note: None,
+        }
+    }
+
+    #[test]
+    fn an_approval_lists_at_most_fifty_rows_of_twenty_changes_and_counts_the_rest() {
+        let rows: Vec<_> = (0..ITEMS_MAX + 5)
+            .map(|n| row(&format!("a{n}"), if n == 0 { 32 } else { 1 }))
+            .collect();
+        let capped = ApprovalItem::capped(rows);
+        assert_eq!(capped.len(), ITEMS_MAX);
+        assert_eq!(capped[0].chats.len(), ITEM_CHANGES_MAX);
+        assert_eq!(capped[0].more, 12);
+        assert_eq!(capped[1].more, 0);
+        assert!(ApprovalItem::lines(&capped).contains("a0: and 12 more"));
+    }
+
+    #[test]
+    fn the_plain_lines_hold_the_same_rows_the_card_does() {
+        let rows: Vec<_> = (0..ITEMS_MAX + 5)
+            .map(|n| row(&format!("a{n}"), if n == 0 { 32 } else { 1 }))
+            .collect();
+        let text = ApprovalItem::lines(&rows);
+        assert_eq!(
+            text.lines().count(),
+            ITEM_CHANGES_MAX + 1 + (ITEMS_MAX - 1) + 1
+        );
+        assert!(text.contains("a0: and 12 more"));
+        assert!(!text.contains("a50"));
+        assert!(text.ends_with("and 5 more agents"));
+    }
+
+    #[test]
+    fn rows_read_as_plain_lines_with_the_computer_and_the_reason_a_row_cannot_change() {
+        let mut far = row("redagro-ceo", 0);
+        far.place = Some("macbook".into());
+        far.note = Some("Ask from a chat on macbook".into());
+        let mut near = row("redagro-cmo", 1);
+        near.chats[0].title = String::new();
+        assert_eq!(
+            ApprovalItem::lines(&[near, far]),
+            "redagro-cmo: Ask first to Auto\nredagro-ceo on macbook: Ask from a chat on macbook"
+        );
+    }
 
     #[test]
     fn an_action_that_waits_says_so_and_an_old_descriptor_does_not() {

@@ -33,6 +33,7 @@
 //! println!("{}", orch.graph().to_mermaid());
 //! ```
 
+pub mod agent_change;
 pub mod board;
 mod brief;
 mod contacts;

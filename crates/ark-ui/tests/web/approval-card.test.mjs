@@ -1,0 +1,308 @@
+// The shared approval card when a call lists what it changes (ADR 0175): one row per agent, no
+// key default but Not now, Escape answered only from inside the card, and the quiet line with
+// Undo that the change leaves. Light and dark pictures of the card go to `ARK_UI_SHOTS`.
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { createRequire } from "node:module";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { resolve, sep } from "node:path";
+
+const { webkit } = createRequire(import.meta.url)("playwright-core");
+const root = resolve(process.env.ARK_UI_WEB_ROOT || fileURLToPath(new URL("../../web/", import.meta.url)));
+const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html" };
+let browser;
+let server;
+let base;
+
+// The answers as ark-interact gives them for a request that lists what it changes.
+const CHOICES = [
+  { label: "Allow", decision: "allow_once" },
+  { label: "Not now", decision: "deny", safe_default: true },
+];
+const PLAIN = [
+  { label: "Allow", decision: "allow_once" },
+  { label: "Not now", decision: "deny" },
+  { label: "Always allow this", decision: "allow_always" },
+];
+const row = (agent, chats, extra = {}) => ({ agent, look: "", chats, ...extra });
+const change = (title, before = "Ask first", after = "Auto") => ({ title, before, after });
+const FIVE = ["redagro-cmo", "redagro-ceo", "redagro-sales", "redagro-marketing", "redagro-engineer"]
+  .map((name, n) => row(name, n === 1 ? [change("General"), change("Weekly plan"), change("Launch")] : [change("General")]));
+const MANY = Array.from({ length: 12 }, (_, n) => row(`redagro-bot-with-a-rather-long-name-${n}`, [change("General")]));
+
+const page_html = `<!doctype html><link rel="stylesheet" href="/app.css">
+<style>html, body { height: 100%; margin: 0; } .app { position: relative; height: 100%; display: flex; flex-direction: column; } .chat-surface { flex: 1; display: flex; flex-direction: column; min-height: 0; } .scroller { flex: 1; overflow: auto; }</style>
+<div class="app" id="app"><div id="leaf" style="flex:1;display:flex;flex-direction:column;min-height:0"></div></div>
+<script type="module">
+import { createChatSurface } from "/js/chat-surface.js";
+import { Thread, approvalCard } from "/js/conversation.js";
+import { agentChangeLine } from "/js/agent-change.js";
+// A window fixture answers what the page asks at open, sections and agents included.
+const calls = [];
+const api = {
+  call: async (method, params) => {
+    calls.push({ method, params });
+    if (method === "folder_sections") return { sections: [], offers: [] };
+    if (method === "agents") return [];
+    if (method === "agent_change_undo") return window.undoAnswer(params);
+    return {};
+  },
+  toast: (text) => window.toasts.push(text), on() { return () => {}; }, openFile() {}, popover() {}, ready() {},
+  summary: () => ({ session: { id: "s" }, location: { runtime: "fixture", project: "p", session: "s" } }),
+};
+window.calls = calls;
+window.toasts = [];
+window.decided = [];
+window.undoAnswer = () => ({ agents: ["redagro-cmo"], left: [] });
+const s = createChatSurface({ kind: "primary", session: "s" });
+document.getElementById("leaf").append(s.surface);
+const thread = new Thread(s.threadEl, s.scroller, api);
+thread.begin("zzchange");
+let next = 0;
+window.ask = ({ items, choices, line = "Put 5 agents in Auto", agent = "Alfred" }) => {
+  const id = "q" + ++next;
+  thread.approval({ id, request: { action: "agents.permissions", agent, items }, title: agent + " wants to:", line, choices },
+    (id, d) => window.decided.push([id, d]));
+  return id;
+};
+window.line = (output) => { const box = document.createElement("div"); s.threadEl.append(box); box.append(agentChangeLine(output, api)); return box; };
+window.theme = (name) => { document.documentElement.dataset.theme = name; };
+window.ready = true;
+</script>`;
+
+before(async () => {
+  browser = await webkit.launch({ headless: true });
+  server = createServer(async (req, res) => {
+    const url = new URL(req.url, "http://x");
+    if (url.pathname === "/t.html") { res.setHeader("content-type", "text/html"); res.end(page_html); return; }
+    const file = resolve(root, "." + url.pathname);
+    if (!file.startsWith(root + sep)) { res.writeHead(403).end(); return; }
+    try {
+      res.setHeader("content-type", types[file.slice(file.lastIndexOf("."))] || "application/octet-stream");
+      res.end(await readFile(file));
+    } catch { res.writeHead(404).end(); }
+  });
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(async () => { await browser?.close(); server?.close(); });
+
+async function open(viewport = { width: 900, height: 700 }) {
+  const context = await browser.newContext({ viewport });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  return { context, page, errors };
+}
+
+const ask = (page, args) => page.evaluate((a) => window.ask(a), args);
+const active = (page) => page.evaluate(() => document.activeElement?.closest("button")?.textContent?.replace(/\s+/g, " ").trim() || document.activeElement?.className || document.activeElement?.tagName);
+
+async function shot(page, name) {
+  const dir = process.env.ARK_UI_SHOTS;
+  if (dir) await page.locator(".approval").first().screenshot({ path: `${dir}/${name}.png` });
+}
+
+test("a card that lists what it changes puts focus on Not now and gives Allow no key default", async () => {
+  const { context, page, errors } = await open();
+  await ask(page, { items: FIVE, choices: CHOICES });
+  await page.waitForFunction(() => document.activeElement?.dataset?.decision === "deny");
+  assert.equal(await active(page), "Not now");
+  assert.equal(await page.locator(".approval .approval-always").count(), 0, "no Always");
+  assert.equal(await page.locator(".approval .approval-item").count(), 5);
+  assert.equal(await page.locator(".approval").getAttribute("role"), "group");
+  // Enter acts on the focused button: Not now.
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await page.evaluate(() => window.decided), [["q1", "deny"]]);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("the person's own card with a safe default hints Not now and not Allow, and today's hints stay", async () => {
+  const { context, page, errors } = await open();
+  await ask(page, { items: FIVE, choices: CHOICES, agent: null });
+  const hints = (id, decision) => page.locator(`.approval[data-id="${id}"] [data-decision="${decision}"] kbd`).allInnerTexts();
+  assert.deepEqual(await hints("q1", "allow_once"), [], "no return key on Allow");
+  assert.deepEqual(await hints("q1", "deny"), ["esc"]);
+  await ask(page, { items: [], choices: PLAIN, agent: null, line: "Save it" });
+  assert.deepEqual(await hints("q2", "allow_once"), ["↩"]);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a card without a safe default keeps today's focus on Allow", async () => {
+  const { context, page, errors } = await open();
+  await ask(page, { items: [], choices: PLAIN, line: "Save spanish.docx" });
+  await page.waitForFunction(() => document.activeElement?.classList.contains("btn"));
+  assert.match(await active(page), /^Allow/);
+  assert.equal(await page.locator('.approval [data-decision="allow_once"] kbd').count(), 0, "an agent's card has no hint");
+  assert.equal(await page.locator(".approval .approval-list").count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("Escape in the composer leaves the card waiting", async () => {
+  const { context, page, errors } = await open();
+  await ask(page, { items: FIVE, choices: CHOICES });
+  await page.locator("form.composer textarea").focus();
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(250);
+  assert.deepEqual(await page.evaluate(() => window.decided), []);
+  assert.equal(await page.locator(".approval.decided").count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("with two cards, Escape answers only the one that holds the focus", async () => {
+  const { context, page, errors } = await open();
+  await ask(page, { items: FIVE, choices: CHOICES });
+  await ask(page, { items: [FIVE[0]], choices: CHOICES, line: "Put redagro-cmo in Auto" });
+  await page.locator('.approval[data-id="q1"] .approval-list').focus();
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await page.evaluate(() => window.decided), [["q1", "deny"]]);
+  assert.equal(await page.locator('.approval[data-id="q2"].decided').count(), 0, "the other waits");
+  // From a button of the second card too.
+  await page.locator('.approval[data-id="q2"] [data-decision="allow_once"]').focus();
+  await page.keyboard.press("Escape");
+  assert.deepEqual(await page.evaluate(() => window.decided), [["q1", "deny"], ["q2", "deny"]]);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("Not now leaves one quiet line and the keys go back to the composer", async () => {
+  const { context, page, errors } = await open();
+  await ask(page, { items: FIVE, choices: CHOICES });
+  await page.locator('.approval [data-decision="deny"]').click();
+  assert.equal(await page.locator(".not-changed").innerText(), "Not changed");
+  assert.equal(await page.evaluate(() => document.activeElement?.tagName), "TEXTAREA");
+  await ask(page, { items: [], choices: PLAIN, line: "Save it" });
+  await page.locator('.approval[data-id="q2"] [data-decision="deny"]').click();
+  assert.equal(await page.locator(".not-changed").count(), 1, "an ordinary card leaves no line");
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("an answer that did not reach the runtime gives the card back with one line", async () => {
+  const { context, page, errors } = await open();
+  await ask(page, { items: FIVE, choices: CHOICES });
+  await page.locator('.approval [data-decision="allow_once"]').click();
+  assert.equal(await page.locator(".approval.decided").count(), 1);
+  await page.evaluate(() => document.querySelector(".approval").restore());
+  assert.equal(await page.locator(".approval.decided").count(), 0);
+  assert.equal(await page.locator(".approval-unsent").innerText(), "Not sent. Try again.");
+  assert.equal(await page.locator('.approval [data-decision="allow_once"]').isEnabled(), true);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("rows name the agent, the computer and each chat that changes, and say why a row cannot", async () => {
+  const { context, page, errors } = await open();
+  await ask(page, {
+    items: [
+      row("redagro-cmo", [change("General"), change("Weekly plan", "Auto", "Plan")]),
+      row("redagro-ceo", [change("", "Asks before acting", "Acts alone")], { place: "macbook" }),
+      row("redagro-sales", [], { place: "macbook", note: "Ask from a chat on macbook" }),
+      row("redagro-ops", [change("General")], { more: 12 }),
+    ],
+    choices: CHOICES,
+  });
+  const rows = page.locator(".approval-item");
+  assert.equal(await rows.count(), 4);
+  assert.match(await rows.nth(0).innerText(), /General\s*Ask first → Auto[\s\S]*Weekly plan\s*Auto → Plan/);
+  assert.match(await rows.nth(1).innerText(), /redagro-ceo\s*· macbook\s*Asks before acting → Acts alone/);
+  assert.equal(await rows.nth(2).getAttribute("data-unsendable"), "");
+  assert.match(await rows.nth(2).innerText(), /Ask from a chat on macbook/);
+  assert.match(await rows.nth(3).innerText(), /and 12 more chats/);
+  assert.equal(await rows.nth(0).getAttribute("aria-label"), "redagro-cmo, General, Ask first to Auto, Weekly plan, Auto to Plan");
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("twelve agents scroll inside the card, never the window, and long names stay on one line", async () => {
+  const { context, page, errors } = await open({ width: 360, height: 640 });
+  await ask(page, { items: MANY, choices: CHOICES, line: "Put 12 agents in Auto" });
+  await page.waitForFunction(() => document.querySelector(".approval-list")?.hasAttribute("data-more"));
+  const m = await page.evaluate(() => {
+    const list = document.querySelector(".approval-list");
+    const card = document.querySelector(".approval");
+    const name = document.querySelector(".approval-item-name");
+    return {
+      scrolls: list.scrollHeight > list.clientHeight, height: list.clientHeight, more: list.hasAttribute("data-more"),
+      page: document.scrollingElement.scrollHeight <= document.scrollingElement.clientHeight,
+      wide: card.scrollWidth <= card.clientWidth, one: name.getBoundingClientRect().height < 24,
+      title: document.querySelector(".approval-item").title,
+    };
+  });
+  assert.ok(m.scrolls && m.height <= 160 && m.more, JSON.stringify(m));
+  assert.ok(m.page && m.wide && m.one, JSON.stringify(m));
+  assert.match(m.title, /redagro-bot-with-a-rather-long-name-0/);
+  // The list takes the keys that scroll it.
+  await page.locator(".approval-list").focus();
+  await page.keyboard.press("PageDown");
+  await page.waitForFunction(() => document.querySelector(".approval-list").scrollTop > 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("the card in light and in dark", async () => {
+  const { context, page, errors } = await open({ width: 520, height: 700 });
+  await ask(page, { items: FIVE, choices: CHOICES });
+  await page.waitForTimeout(350);
+  await shot(page, "approval-agents-light");
+  const light = await page.evaluate(() => getComputedStyle(document.querySelector(".approval-list")).backgroundColor);
+  await page.evaluate(() => window.theme("dark"));
+  await page.waitForTimeout(100);
+  await shot(page, "approval-agents-dark");
+  const dark = await page.evaluate(() => getComputedStyle(document.querySelector(".approval-list")).backgroundColor);
+  assert.notEqual(light, dark, "the list follows the theme");
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("the line the change leaves has Undo, then Redo for a few seconds, and names what was left", async () => {
+  const { context, page, errors } = await open();
+  const output = { change: "ac-1", agents: ["redagro-cmo", "redagro-ceo"], left: [{ agent: "redagro-sales", kind: "changed", why: "x" }] };
+  await page.evaluate((o) => window.line(o), output);
+  const line = page.locator(".agent-change");
+  assert.equal(await line.innerText(), "Changed 2 agents. redagro-sales was changed since. Undo");
+  await line.getByRole("button", { name: "Undo" }).click();
+  await page.waitForFunction(() => document.querySelector(".agent-change button").textContent === "Redo");
+  assert.equal(await line.innerText(), "Put back redagro-cmo. Redo");
+  assert.deepEqual(await page.evaluate(() => window.calls.filter((c) => c.method === "agent_change_undo").map((c) => c.params)), [{ change: "ac-1", redo: false }]);
+  await line.getByRole("button", { name: "Redo" }).click();
+  await page.waitForFunction(() => document.querySelector(".agent-change button").textContent === "Undo");
+  // A value changed again since: left and named.
+  await page.evaluate(() => { window.undoAnswer = () => ({ agents: [], left: [{ agent: "redagro-cmo", kind: "changed" }, { agent: "redagro-ceo", kind: "moved", place: "macbook" }] }); });
+  await line.getByRole("button", { name: "Undo" }).click();
+  await page.waitForFunction(() => /Nothing was put back/.test(document.querySelector(".agent-change").innerText));
+  assert.equal(await line.innerText(), "Nothing was put back. redagro-cmo was changed since, left as is. redagro-ceo is on macbook now.");
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("Undo that fails says so in a toast and keeps Undo", async () => {
+  const { context, page, errors } = await open();
+  await page.evaluate(() => { window.undoAnswer = () => { throw new Error("gone"); }; });
+  await page.evaluate(() => window.line({ change: "ac-1", agents: ["redagro-cmo"], left: [] }));
+  await page.locator(".agent-change").getByRole("button", { name: "Undo" }).click();
+  await page.waitForFunction(() => window.toasts.length === 1);
+  assert.deepEqual(await page.evaluate(() => window.toasts), ["Could not put back the agents"]);
+  assert.equal(await page.locator(".agent-change button").innerText(), "Undo");
+  assert.equal(await page.locator(".agent-change button").isEnabled(), true);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a change that could not be kept says it cannot be put back, and has no Undo", async () => {
+  const { context, page, errors } = await open();
+  await page.evaluate(() => window.line({ change: null, agents: ["redagro-cmo"], left: [] }));
+  const line = page.locator(".agent-change");
+  assert.equal(await line.innerText(), "Changed redagro-cmo. It cannot be put back from here.");
+  assert.equal(await line.locator("button:visible").count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});

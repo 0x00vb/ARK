@@ -544,6 +544,7 @@ fn conversation_discovery_does_not_displace_the_actions_needed_by_a_work_brief()
         comes_back: false,
         opens_chat: false,
         lists_agents: None,
+        manages_agents: None,
     }));
     let weather = ark_runtime::catalog::matching_actions(
         &registry,
@@ -3005,6 +3006,7 @@ fn open_question() -> Question {
             task: None,
             ask_each_time: false,
             cut_short: false,
+            items: Vec::new(),
         },
         asked_ms: 1,
         answer: None,

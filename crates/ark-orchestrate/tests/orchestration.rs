@@ -1127,6 +1127,7 @@ async fn a_question_survives_a_restart_and_its_answer_runs_the_call_once() {
         task: Some("t-dead0005".into()),
         ask_each_time: false,
         cut_short: false,
+        items: Vec::new(),
     };
     r.left_open(
         "t-dead0005",

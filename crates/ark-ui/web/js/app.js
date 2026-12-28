@@ -33,6 +33,7 @@ import { registerDocuments } from "./documents.js";
 import { Kept, keptItems } from "./kept.js";
 import { registerNotes } from "./notes.js";
 import { registerNow } from "./now.js";
+import "./agent-change.js";
 import { registerSections, SECTION } from "./sections.js";
 import { SectionStore } from "./section-store.js";
 import { PlanStore, PERSON } from "./plan-store.js";
@@ -1856,6 +1857,7 @@ async function decide(id, decision) {
   try {
     await transport.call("approve", { id, decision });
   } catch (e) {
+    for (const card of document.querySelectorAll(`.approval[data-id="${id}"]`)) card.restore?.();
     toast(e.message);
   }
 }

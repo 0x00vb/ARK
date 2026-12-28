@@ -128,10 +128,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     Promise.resolve(base.call("approve", { id, decision })).catch((e) => {
       // Not answered: the card takes an answer again.
       decided.delete(String(id));
-      for (const card of surface.querySelectorAll(`.approval[data-id="${CSS.escape(String(id))}"]`)) {
-        card.classList.remove("decided");
-        for (const b of card.querySelectorAll("button")) b.disabled = false;
-      }
+      for (const card of surface.querySelectorAll(`.approval[data-id="${CSS.escape(String(id))}"]`)) card.restore?.();
       base.toast(e.message);
     });
   }

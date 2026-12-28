@@ -1129,6 +1129,7 @@ impl Engine {
             task: None,
             ask_each_time: true,
             cut_short: false,
+            items: Vec::new(),
         };
         if !gate.check(&request).await.allows() {
             self.deny_pending(project, &pending)?;

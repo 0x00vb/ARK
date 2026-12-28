@@ -527,6 +527,7 @@ mod tests {
             "push_add",
             "agent_move",
             "agent_end",
+            "agent_change_undo",
             "folder_schedule",
             "folder_documents",
             "computer_unattended_get",

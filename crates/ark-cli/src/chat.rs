@@ -40,7 +40,7 @@ pub(crate) struct Question {
 }
 
 enum Asker {
-    Local(PendingApproval),
+    Local(Box<PendingApproval>),
     Remote(Client),
 }
 
@@ -50,7 +50,7 @@ impl Question {
             id: 0,
             request: p.request.clone(),
             line,
-            to: Asker::Local(p),
+            to: Asker::Local(Box::new(p)),
         }
     }
 
@@ -68,7 +68,7 @@ impl Question {
     /// Any other is refused.
     pub(crate) fn end_of_turn(self) -> Option<PendingApproval> {
         match self.to {
-            Asker::Local(p) if self.request.agent.is_some() => Some(p),
+            Asker::Local(p) if self.request.agent.is_some() => Some(*p),
             _ => {
                 self.answer(ApprovalDecision::Deny);
                 None
@@ -410,6 +410,7 @@ mod tests {
             task: agent.map(|_| "t-1".to_string()),
             ask_each_time: false,
             cut_short: false,
+            items: Vec::new(),
         }
     }
 

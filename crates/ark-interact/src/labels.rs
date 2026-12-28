@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use ark_sdk::prelude::ark_core::ExecutionMode;
 use ark_sdk::prelude::ark_proc::{
     LIST as PROCESS_LIST, START as PROCESS_START, STOP as PROCESS_STOP,
 };
@@ -33,6 +34,24 @@ pub fn computer_activity_line(
         }
         ActivityPhase::Confirmed => format!("Confirmed in {}", activity.app),
         ActivityPhase::Idle => String::new(),
+    }
+}
+
+/// What a chat does with changes, in the words a person reads (never "manual").
+pub fn mode_word(mode: ExecutionMode) -> &'static str {
+    match mode {
+        ExecutionMode::Plan => "Plan",
+        ExecutionMode::Manual => "Ask first",
+        ExecutionMode::Auto => "Auto",
+    }
+}
+
+/// Whether an agent may change things with nobody in its chat, in the words a person reads.
+pub fn acts_word(alone: bool) -> &'static str {
+    if alone {
+        "Acts alone"
+    } else {
+        "Asks before acting"
     }
 }
 
@@ -164,6 +183,7 @@ impl Labels {
         self.labelers
             .iter()
             .find_map(|r| r.approval(request))
+            .or_else(|| agents_approval(request))
             .or_else(|| file_approval(&request.action, &request.input))
             .or_else(|| run_approval(&request.action, &request.input))
             .or_else(|| process_approval(&request.action, &request.input))
@@ -196,6 +216,34 @@ impl Labels {
         }
         .to_string()
     }
+}
+
+/// "Put 5 agents in Auto", from the rows the call lists. A row that cannot change is not counted.
+fn agents_approval(request: &ApprovalRequest) -> Option<String> {
+    if request.action != "agents.permissions" {
+        return None;
+    }
+    let rows: Vec<_> = request
+        .items
+        .iter()
+        .filter(|row| !row.chats.is_empty())
+        .collect();
+    let who = match rows.as_slice() {
+        [one] => one.agent.clone(),
+        many => format!("{} agents", many.len()),
+    };
+    let mut after: Vec<&str> = rows
+        .iter()
+        .flat_map(|row| row.chats.iter().map(|c| c.after.as_str()))
+        .collect();
+    after.sort_unstable();
+    after.dedup();
+    Some(match after.as_slice() {
+        [only] if *only == acts_word(true) => format!("Let {who} act alone"),
+        [only] if *only == acts_word(false) => format!("Have {who} ask before acting"),
+        [only] => format!("Put {who} in {only}"),
+        _ => format!("Change {who}"),
+    })
 }
 
 fn image_approval(action: &str, input: &Value) -> Option<String> {
@@ -880,6 +928,70 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn agents_request(rows: &[(&str, &str, &str)]) -> ApprovalRequest {
+        use ark_sdk::prelude::ark_core::{ApprovalItem, ItemChange};
+        ApprovalRequest {
+            invocation: None,
+            project: None,
+            action: "agents.permissions".into(),
+            summary: "change agents".into(),
+            risk: ark_sdk::prelude::RiskTier::Mutate,
+            input: json!({}),
+            class: "agents.permissions".into(),
+            preview: String::new(),
+            agent: Some("Alfred".into()),
+            task: None,
+            ask_each_time: true,
+            cut_short: false,
+            items: rows
+                .iter()
+                .map(|(agent, before, after)| ApprovalItem {
+                    agent: (*agent).into(),
+                    look: String::new(),
+                    place: None,
+                    chats: if after.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![ItemChange {
+                            title: String::new(),
+                            before: (*before).into(),
+                            after: (*after).into(),
+                        }]
+                    },
+                    more: 0,
+                    note: None,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_change_to_agents_reads_as_one_line_that_counts_the_rows_that_can_change() {
+        let l = Labels::new(Vec::new());
+        let line = |rows: &[(&str, &str, &str)]| l.approval_line(&agents_request(rows));
+        assert_eq!(
+            line(&[("redagro-cmo", "Ask first", "Auto")]),
+            "Put redagro-cmo in Auto"
+        );
+        assert_eq!(
+            line(&[
+                ("a", "Ask first", "Auto"),
+                ("b", "Ask first", "Auto"),
+                ("c", "", "")
+            ]),
+            "Put 2 agents in Auto"
+        );
+        assert_eq!(
+            line(&[("a", "Auto", "Ask first"), ("b", "Ask first", "Auto")]),
+            "Change 2 agents"
+        );
+        assert_eq!(
+            line(&[("a", "Asks before acting", "Acts alone")]),
+            "Let a act alone"
+        );
+        assert_eq!(mode_word(ExecutionMode::Manual), "Ask first");
+    }
+
     #[test]
     fn image_generation_approval_exposes_the_prompt() {
         let line = Labels::new(Vec::new()).approval_line(&ApprovalRequest {
@@ -895,6 +1007,7 @@ mod tests {
             task: None,
             ask_each_time: true,
             cut_short: false,
+            items: Vec::new(),
         });
         assert!(line.contains("a blue square on white"), "{line}");
     }
@@ -918,6 +1031,7 @@ mod tests {
             task: None,
             ask_each_time: false,
             cut_short: false,
+            items: Vec::new(),
         };
         assert_eq!(
             l.approval_line(&req),
@@ -954,6 +1068,7 @@ mod tests {
             task: None,
             ask_each_time: false,
             cut_short: false,
+            items: Vec::new(),
         };
         assert_eq!(
             l.approval_line(&req),
@@ -1012,6 +1127,7 @@ mod tests {
             task: None,
             ask_each_time: false,
             cut_short: false,
+            items: Vec::new(),
         };
         assert_eq!(
             l.approval_line(&req),
@@ -1055,6 +1171,7 @@ mod tests {
             task: None,
             ask_each_time: true,
             cut_short: false,
+            items: Vec::new(),
         };
         assert_eq!(
             l.approval_line(&req(json!({
@@ -1115,6 +1232,7 @@ mod tests {
                 task: None,
                 ask_each_time: true,
                 cut_short: false,
+                items: Vec::new(),
             }),
             "Reading the remembered app's window name and identifier, not its contents or controls"
         );
@@ -1245,6 +1363,7 @@ mod tests {
             task: None,
             ask_each_time: false,
             cut_short: false,
+            items: Vec::new(),
         };
         let labels = Labels::new(Vec::new());
         assert_eq!(

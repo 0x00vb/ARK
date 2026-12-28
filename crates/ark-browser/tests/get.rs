@@ -276,7 +276,7 @@ async fn a_fixture_archive_is_fetched_checked_and_renamed_into_place() {
         .len();
     assert_eq!(size as usize, f.size);
     assert!(f.marker.exists(), "the program was run once, for --version");
-    assert!(f.fetch_folders().is_empty(), "the fetch folder is gone");
+    until("the fetch folder is gone", || f.fetch_folders().is_empty()).await;
     assert_eq!(f.server.gets.load(Ordering::SeqCst), 1);
     assert_eq!(getter.installed(), Some(path.clone()));
     // The next process finds it and fetches nothing.
@@ -293,7 +293,14 @@ async fn a_wrong_hash_never_unpacks_or_runs_anything() {
     f.pin.sha256 = "0".repeat(64).leak();
     let getter = f.getter(1, bounds());
     let _ = getter.look(false);
-    until("two attempts", || {
+    // The first answer is whole and wrong. The retry then waits for an answer that never
+    // comes, so no archive of a later attempt is on disk when it is looked at.
+    until("the first request", || {
+        f.server.gets.load(Ordering::SeqCst) >= 1
+    })
+    .await;
+    f.server.set(Mode::Silent);
+    until("the retry", || {
         let _ = getter.look(false);
         f.server.gets.load(Ordering::SeqCst) >= 2
     })
@@ -410,7 +417,7 @@ async fn a_holder_whose_server_stops_sending_lets_go_and_another_process_resumes
     ready(&two).await;
     let ranges = f.server.ranges.lock().unwrap().clone();
     assert_eq!(ranges, [format!("bytes={half}-")]);
-    assert!(f.fetch_folders().is_empty());
+    until("the fetch folder is gone", || f.fetch_folders().is_empty()).await;
 }
 
 #[tokio::test]
@@ -738,4 +745,29 @@ async fn a_fetch_turned_off_says_install_and_an_agent_is_told_so() {
         .err()
         .expect("an error the agent can pass on");
     assert!(error.to_string().contains("install"), "{error}");
+}
+
+/// An address that is not allowed says so at once, not after the wait for a browser.
+#[tokio::test]
+async fn an_address_that_is_refused_is_refused_before_the_wait_for_a_browser() {
+    let Some(f) = Fixture::new(100_000).await else {
+        return;
+    };
+    let _env = ENV.lock().await;
+    no_installed_browser();
+    std::env::set_var("ARK_BROWSER_GET", "off");
+    let svc = BrowserService::new(f.dir.path().join("service"));
+    std::env::remove_var("ARK_BROWSER_GET");
+    let error = svc
+        .for_owner("agent")
+        .run(
+            OPEN,
+            json!({ "url": "http://127.0.0.1:1/" }),
+            &RunCtx::new(&NoBlobs),
+        )
+        .await
+        .err()
+        .expect("a refusal")
+        .to_string();
+    assert!(error.contains("refused"), "{error}");
 }

@@ -1316,6 +1316,21 @@ fn element_ref(action: &str, input: &Value) -> Result<u64> {
 }
 
 impl Browser {
+    /// What an action answers while the computer has no browser to use: still getting its own
+    /// (a result, not an error: the agent asks again) or none to be had (a tool error).
+    /// `None` when there is one.
+    async fn not_ready(&self) -> Option<Result<ActionOutput>> {
+        let Waited::Unready(why) = self.svc.until_ready().await else {
+            return None;
+        };
+        Some(match why {
+            Unready::Getting { .. } => Ok(ActionOutput::json(
+                json!({ "status": "preparing", "message": why.words() }),
+            )),
+            Unready::Unavailable { .. } => Err(tool(why.words())),
+        })
+    }
+
     async fn open(&self, input: &Value, workspace: Option<&Path>) -> Result<ActionOutput> {
         let raw = input["url"].as_str().unwrap_or("").trim();
         // `localhost:3000` parses with `localhost` as its scheme: without `://`, an address on
@@ -1363,6 +1378,9 @@ impl Browser {
                     return Err(tool(self.refusal(&e, signed && this_computer(&url))));
                 }
             }
+        }
+        if let Some(answer) = self.not_ready().await {
+            return answer;
         }
         let page = self.svc.page(&self.owner, &kind).await.map_err(tool)?;
         self.svc.choose(&self.owner, kind).await;
@@ -1918,14 +1936,9 @@ impl Adapter for Browser {
 
     async fn run(&self, action: &str, input: Value, ctx: &RunCtx<'_>) -> Result<ActionOutput> {
         let workspace = ctx.workspace.as_deref();
-        if action != WAIT {
-            if let Waited::Unready(why) = self.svc.until_ready().await {
-                return match why {
-                    Unready::Getting { .. } => Ok(ActionOutput::json(
-                        json!({ "status": "preparing", "message": why.words() }),
-                    )),
-                    Unready::Unavailable { .. } => Err(tool(why.words())),
-                };
+        if !matches!(action, WAIT | OPEN) {
+            if let Some(answer) = self.not_ready().await {
+                return answer;
             }
         }
         match action {

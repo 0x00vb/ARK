@@ -20,6 +20,7 @@
 
 ### Added
 
+- The details pane draws `asks` of an identity: rows for where an agent asks before it acts.
 - A section as a chart, beside List and Board: its rows by a date, a choice or a link, how many or
   what they add up to. A press on a mark shows its rows. `Store::group_rows`,
   `ark_core::section_groups`, `Search::part`, and `chart` as a component of a plugin's screen

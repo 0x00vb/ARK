@@ -7,6 +7,7 @@
 //     model?: { label, mark?() -> Node, disabled?, open(anchor) },
 //     rename?(name) -> Promise, pet?: { open(anchor) },
 //     computer?: { name, open?(anchor) }, folder?: { name, path?, open?(anchor) },
+//     asks?: () => [{ id, label, name, open(anchor) }] (where it asks before acting, read when the pane draws),
 //     apps?: { kind, value, open(anchor), revoke() } (an agent's use of apps on its own, unattended.js),
 //     appsFor?: () => apps (the same, read when the details pane draws),
 //     agent?: { name, project, conversation, program }, chats?: false }
@@ -83,6 +84,7 @@ export class Identity {
     let drawn = "";
     let latest = null;
     let latestApps = null;
+    let latestAsks = [];
     const draw = (identity) => {
       latest = identity;
       // Same data, same pane: a redraw would drop the focus on a row and detach its open menu.
@@ -91,9 +93,10 @@ export class Identity {
       const computer = identity?.computer;
       const apps = identity?.apps || identity?.appsFor?.() || null;
       latestApps = apps;
+      const asks = latestAsks = identity?.asks?.() || [];
       const named = identity ? (identity.agent ? identity.name : identity.title || identity.name) : "";
       const sig = identity ? JSON.stringify([identity.name, identity.description, model?.label, model?.disabled, model?.disabledReason, !!model?.mark,
-        named, !!identity.rename, !!identity.pet, computer?.name, !!computer?.open, folder?.name, folder?.path, !!folder?.open, identity.look, apps?.kind, apps?.value]) : "";
+        named, !!identity.rename, !!identity.pet, computer?.name, !!computer?.open, folder?.name, folder?.path, !!folder?.open, identity.look, apps?.kind, apps?.value, asks.map((a) => [a.id, a.label, a.name])]) : "";
       if (sig === drawn && el.firstChild) return;
       drawn = sig;
       const focused = el.contains(document.activeElement) ? document.activeElement.dataset.row : null;
@@ -128,6 +131,12 @@ export class Identity {
         },
           h("span.identity-row-label", "Folder"),
           h("span.identity-row-value", h("span", folder.name), folder.open ? icon("chevron-down") : null)) : null,
+        ...asks.map((ask) => h("button.identity-row.identity-asks", {
+          type: "button", "aria-haspopup": "menu", "data-row": ask.id,
+          onclick: (event) => latestAsks.find((a) => a.id === ask.id)?.open(event.currentTarget),
+        },
+          h("span.identity-row-label", ask.label),
+          h("span.identity-row-value", h("span", ask.name), icon("chevron-down")))),
         apps ? appsRow({ ...apps, open: (anchor) => latestApps?.open(anchor), revoke: () => latestApps?.revoke() }) : null,
         ].filter(Boolean)),
       ].filter(Boolean));

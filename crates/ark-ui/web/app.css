@@ -838,6 +838,8 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 @media (hover: hover) and (pointer: fine) { .identity-row:not(:disabled):hover { background: var(--active); } }
 .identity-row-value { min-width: 0; display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); }
 .identity-row-value > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.identity-asks { padding-block: 6px; }
+.identity-asks > .identity-row-value { flex: none; }
 .identity-row-value .ico { width: 14px; height: 14px; flex: none; }
 .identity-row-value img { width: 18px; height: 18px; object-fit: contain; flex: none; }
 @media (pointer: coarse) { .identity-title-btn { height: 44px; } .identity-chats-btn { width: 44px; height: 44px; } }

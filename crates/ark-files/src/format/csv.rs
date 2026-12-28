@@ -49,7 +49,7 @@ impl Format for Csv {
     fn create(&self, content: &Content) -> Result<Vec<u8>, Error> {
         match content {
             Content::Sheet(book) => match book.sheets.as_slice() {
-                [one] => Ok(write(one, b',', false).into_bytes()),
+                [_] => Ok(write(&results(book), b',', false).into_bytes()),
                 [] => Ok(Vec::new()),
                 _ => Err(Error::Input(
                     "a CSV file has one sheet; use .xlsx for several".into(),
@@ -236,6 +236,20 @@ pub fn parse_upto(text: &str, d: u8, limit: Option<usize>) -> Sheet {
     book.sheets.pop().unwrap_or_default()
 }
 
+/// The one sheet of a new file, with each formula's result in its place: most programs that
+/// import a CSV read a formula as text. A formula without a result stays.
+fn results(book: &Workbook) -> Sheet {
+    let mut book = book.clone();
+    crate::formula::recalc(&mut book);
+    let mut sheet = book.sheets.remove(0);
+    for cell in sheet.cells.values_mut() {
+        if !matches!(cell.value, Value::Empty | Value::Error(_)) {
+            cell.formula = None;
+        }
+    }
+    sheet
+}
+
 pub fn write(sheet: &Sheet, d: u8, crlf: bool) -> String {
     let (rows, cols) = sheet.size();
     let d = d as char;
@@ -333,6 +347,27 @@ mod tests {
                 &Edit::parse_all(&json!([{"add_sheet": "X"}])).unwrap()
             )
             .is_err());
+    }
+
+    /// An accounting program reads "=SUM(B2:B4)" as text.
+    #[test]
+    fn a_new_csv_holds_results_and_an_edited_one_keeps_its_formulas() {
+        let rows = json!([{ "cell": "A1", "rows": [
+            ["Rent", 380000], ["Light", 45000.5], ["Total", "=SUM(B1:B2)"],
+            ["Unknown", "=NOSUCH(B1)"], ["Broken", "=B1/0"]
+        ]}]);
+        let mut book = Workbook {
+            sheets: vec![Sheet::new("Sheet1")],
+            ..Workbook::default()
+        };
+        apply_sheet(&mut book, &Edit::parse_all(&rows).unwrap()).unwrap();
+        let out = String::from_utf8(Csv.create(&Content::Sheet(book)).unwrap()).unwrap();
+        assert_eq!(
+            out,
+            "Rent,380000\nLight,45000.5\nTotal,425000.5\nUnknown,=NOSUCH(B1)\nBroken,=B1/0\n"
+        );
+        let edited = Csv.edit(b"1,=A1*2\n", &cell_edit("A1", "5")).unwrap();
+        assert_eq!(edited, b"5,=A1*2\n");
     }
 
     fn cell_edit(cell: &str, value: &str) -> Vec<Edit> {

@@ -74,6 +74,8 @@
 
 ### Fixed
 
+- A CSV an agent makes holds the result of a formula ("447000"), not its text ("=SUM(B2:B4)"), which most
+  programs that import a CSV do not compute. Changing cells of a CSV keeps the formulas it has.
 - An agent knows what day it is: each turn says today and tomorrow with their weekdays. It guessed both
   before ("tomorrow, Sunday" on a Monday).
 - A chat no longer lets go of its end while an answer is drawn, and a message sent in an app's chat

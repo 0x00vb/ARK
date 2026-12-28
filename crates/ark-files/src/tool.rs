@@ -129,7 +129,7 @@ impl Adapter for Files {
                 "properties": {
                     "path": { "type": "string", "description": "relative to the project root; the extension picks the format" },
                     "text": { "type": "string", "description": "the whole text; for .docx, Markdown: # headings, - and 1. lists, | tables, **bold**, *italic*" },
-                    "rows": rows_schema("spreadsheets with one sheet: rows of values; a value starting with = is a formula (=SUM(B2:B9))"),
+                    "rows": rows_schema("spreadsheets with one sheet: rows of values; a value starting with = is a formula (=SUM(B2:B9)); a new .csv holds its result"),
                     "sheets": {
                         "type": "array", "description": "spreadsheets with several sheets",
                         "items": { "type": "object", "properties": { "name": { "type": "string" }, "rows": rows_schema("") } }

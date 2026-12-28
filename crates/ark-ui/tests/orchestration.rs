@@ -2491,6 +2491,66 @@ async fn every_person_op_records_and_no_agent_path_does() {
     );
 }
 
+/// ADR 0166: "forget that" acts when the person's turn starts, before the agent reads anything,
+/// and the line it leaves is kept with the task for the agent to say.
+#[tokio::test]
+async fn forget_that_acts_at_the_turn_start_and_leaves_its_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
+    let mut rx = host.subscribe();
+    host.call(
+        "spawn_agent",
+        json!({ "spec": { "name": "scribe", "tools": ["notes.*"] } }),
+    )
+    .await
+    .unwrap();
+    let chat = asking_chat(&host, "scribe").await;
+    let kept = |dir: &std::path::Path| -> Vec<String> {
+        let store = ark_store::Store::open(dir).unwrap();
+        store
+            .list_records("project_memory", None)
+            .unwrap()
+            .into_iter()
+            .filter(|m| m["state"]["kind"] == "active")
+            .map(|m| m["body"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let (_, ask) = waiting_task(
+        &host,
+        &mut rx,
+        &chat,
+        "Remember I prefer reports in Spanish. Save the notes.",
+    )
+    .await;
+    host.call("approve", json!({ "id": ask, "decision": "allow_once" }))
+        .await
+        .unwrap();
+    task_end(&mut rx).await;
+    assert_eq!(kept(dir.path()), ["Remember I prefer reports in Spanish."]);
+
+    let (task, ask) = waiting_task(&host, &mut rx, &chat, "Forget that. Save the notes.").await;
+    assert!(
+        kept(dir.path()).is_empty(),
+        "forgotten before the agent asked anything"
+    );
+    host.call("approve", json!({ "id": ask, "decision": "allow_once" }))
+        .await
+        .unwrap();
+    task_end(&mut rx).await;
+    let line = ark_store::Store::open(dir.path())
+        .unwrap()
+        .get_record("learn_forgot", &task)
+        .unwrap()
+        .expect("the line is kept with the task");
+    assert!(
+        line["line"]
+            .as_str()
+            .unwrap()
+            .starts_with("Forgot \"Remember I prefer"),
+        "{line}"
+    );
+}
+
 struct Poisoned;
 
 #[async_trait::async_trait]

@@ -12,16 +12,17 @@ provenance. ARK already owns SQLite records, shared commands and a bounded conte
 ## Decision
 
 Use the existing records table. A memory has an id, project, topic, body, source, state,
-optional predecessor and timestamps. Sources distinguish a person's session from an agent's
-invocation. States are Pending, Active, Rejected, Superseded by an id, and Forgotten.
-Only a person's shared command can activate, replace, reject or forget. An agent can suggest
+optional predecessor and timestamps. Sources distinguish a person's session, an agent's
+invocation and a lesson learned for an agent (0166). States are Pending, Active, Rejected, Superseded by an id, and Forgotten.
+Only a person's shared command can activate pending memory. Reflect (0166) writes, replaces
+and retires lessons; a person can forget any memory. An agent can suggest
 pending memory through a project-bound tool. Tool inputs cannot choose another project.
 The SDK offers that tool when active or pending records already exist, or the current task
 explicitly requests remembering or learning a correction. Retired-only and ordinary empty
 projects have no memory capability-index cost. Both requests and previews use this policy.
-First use can also be the shared remember command. No raw-chat correction classifier runs
-(0136 adds one exception: lasting sentences of the person's own chat message are kept as
-the person's memory, active, and loaded without word matching).
+First use can also be the shared remember command. No classifier runs on the turn. 0136
+keeps lasting sentences of the person's own chat message as the person's memory, active, and
+loaded without word matching; 0166 learns lessons in batches.
 
 All writes and state checks use one immediate SQLite transaction. Exact repeated proposals
 are idempotent. Replacement activates the successor and retires the predecessor atomically.
@@ -57,7 +58,7 @@ graph database, skill exports or cross-project sharing in this slice.
 
 No additional database or dependency. New public Rust data/methods and a serde-defaulted
 ContextReport field are additive but downstream struct literals may need the new field.
-Normal capture does not add a model call. Agent suggestions add one discoverable capability
+Capture adds no model call on the turn; 0166's reflect runs in batches under a daily cap. Agent suggestions add one discoverable capability
 only on explicit first use or in projects with active or pending memory.
 Forgetting removes memory text, not copies already present in conversations, invocation logs,
 outputs or backups. Those retain their existing lifecycle. An in-flight model request cannot

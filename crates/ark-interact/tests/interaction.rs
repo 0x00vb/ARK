@@ -1634,6 +1634,52 @@ async fn project_memory_commands_review_replace_forget_and_survive_new_chats() {
 }
 
 #[tokio::test]
+async fn memory_lists_a_lesson_as_learned_shows_it_and_forgets_it() {
+    use ark_core::{Lesson, LessonScope, MemoryState};
+    let dir = tempfile::tempdir().unwrap();
+    let mut ix = open(dir.path());
+    let project = ix.project().id.clone();
+    let lesson = ix
+        .engine()
+        .store
+        .record_lesson(
+            &project,
+            "scribe",
+            "lesson-dates",
+            "Write dates as YYYY-MM-DD.",
+            Lesson {
+                scope: LessonScope::Agent,
+                when: "writing a date".into(),
+                evidence: vec![],
+                missed: 0,
+            },
+        )
+        .unwrap();
+    let listed = ix.execute("/memory").await.report.plain_text();
+    assert!(
+        listed.contains("Write dates as YYYY-MM-DD.") && listed.contains("Learned"),
+        "{listed}"
+    );
+    let shown = ix
+        .execute(&format!("/memory show {}", lesson.id))
+        .await
+        .report
+        .plain_text();
+    assert!(
+        shown.contains("Learned for scribe") && shown.contains("writing a date"),
+        "{shown}"
+    );
+    ix.execute(&format!("/memory forget {}", lesson.id)).await;
+    let gone = ix
+        .engine()
+        .store
+        .project_memory(&project, lesson.id.as_str())
+        .unwrap();
+    assert_eq!(gone.state, MemoryState::Forgotten);
+    assert!(gone.body.is_empty());
+}
+
+#[tokio::test]
 async fn a_fresh_chat_receives_the_current_correction_and_preview_matches_the_request() {
     let dir = tempfile::tempdir().unwrap();
     let model = Arc::new(MockProvider::new("m", vec![]).with_fallback(|r| {

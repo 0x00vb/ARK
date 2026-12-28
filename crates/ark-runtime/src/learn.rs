@@ -102,3 +102,11 @@ fn prune(store: &Store, scope: &ProjectId, now: u64) -> Result<(), AgentError> {
     }
     Ok(())
 }
+
+/// Delete the signals `ids`: what a forgotten lesson rested on is not used again.
+pub fn drop_signals(store: &Store, ids: &[String]) -> Result<(), AgentError> {
+    for id in ids {
+        store.delete_record(KIND, id)?;
+    }
+    Ok(())
+}

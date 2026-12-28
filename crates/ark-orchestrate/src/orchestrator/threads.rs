@@ -824,9 +824,16 @@ impl Inner {
                 .any(|t| t.record.owner == to && !t.record.state.is_final())
     }
 
+    /// Whether `task` is the person's own message in a chat with `agent`, typed by them: the
+    /// only turn whose words ADR 0136 keeps, ADR 0166 learns from, and "forget that" acts on.
+    /// Never a brief, a colleague's result, a group turn or a tool's output.
+    pub(crate) fn persons_own_words(task: &TaskRecord, agent: &AgentRecord) -> bool {
+        task.own_chat_turn() && task.execution_scope.is_none() && !agent.on_program()
+    }
+
     /// Keep the lasting sentences of the person's own message in the memory of the agent they
-    /// typed it to (its own project), for its later chats (ADR 0136). Only the person's own
-    /// chat turn: never a brief, a colleague's result, a group turn or a tool's output.
+    /// typed it to (its own project), for its later chats (ADR 0136), and each as a signal
+    /// (ADR 0166).
     pub(super) fn keep_person_said(&self, id: &str) {
         let (task, agent) = {
             let st = self.state.lock().unwrap();
@@ -836,7 +843,7 @@ impl Inner {
             };
             (t.record.clone(), a.record.clone())
         };
-        if !task.own_chat_turn() || task.execution_scope.is_some() || agent.on_program() {
+        if !Self::persons_own_words(&task, &agent) {
             return;
         }
         let Some(chat) = turn_chat(&task, &agent) else {
@@ -848,9 +855,11 @@ impl Inner {
             .iter()
             .any(|c| c.action == crate::tools::ROLE_SET && c.ok == Some(true));
         let scope = ProjectId(agent.scope.clone());
+        let group = ProjectId(agent.project.clone());
         let kept = match ark_runtime::memory::keep_person_said(
             &self.engine.store,
             &scope,
+            Some(&group),
             &ark_core::SessionId(chat.clone()),
             &task.objective,
             !role_set,
@@ -861,7 +870,7 @@ impl Inner {
                 return;
             }
         };
-        for text in kept.added {
+        for text in kept {
             let said = ark_runtime::learn::Signal::Said {
                 chat: chat.clone(),
                 turn: id.to_string(),
@@ -871,6 +880,50 @@ impl Inner {
                 tracing::warn!(agent = %agent.name, %error, "could not record what the person said");
             }
         }
+    }
+
+    /// What the person asked to forget in their own message, done as their turn starts, before
+    /// the agent reads anything (ADR 0166). The line says what was forgotten for the agent to
+    /// say. Kept by the task, so a retry of the turn forgets nothing more. `None`: the message
+    /// asks nothing of the kind, or is not the person's own words.
+    pub(super) fn forget_at_start(&self, task: &TaskRecord, agent: &AgentRecord) -> Option<String> {
+        const KIND: &str = "learn_forgot";
+        if !Self::persons_own_words(task, agent) {
+            return None;
+        }
+        let chat = turn_chat(task, agent)?;
+        match self.engine.store.get_record(KIND, &task.id) {
+            Ok(Some(done)) => return done["line"].as_str().map(str::to_string),
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(agent = %agent.name, %error, "could not read what was forgotten");
+                return None;
+            }
+        }
+        let group = ProjectId(agent.project.clone());
+        let line = match ark_runtime::memory::forget_that(
+            &self.engine.store,
+            &ProjectId(agent.scope.clone()),
+            Some(&group),
+            &ark_core::SessionId(chat),
+            &task.objective,
+        ) {
+            Ok(Some(line)) => line,
+            Ok(None) => return None,
+            Err(error) => {
+                tracing::warn!(agent = %agent.name, %error, "could not forget what the person asked");
+                return None;
+            }
+        };
+        if let Err(error) = self.engine.store.put_record(
+            KIND,
+            &task.id,
+            &agent.scope,
+            &serde_json::json!({ "line": line }),
+        ) {
+            tracing::warn!(agent = %agent.name, %error, "could not note what was forgotten");
+        }
+        Some(line)
     }
 
     /// The chat of the chat turn `task`, once it has one.

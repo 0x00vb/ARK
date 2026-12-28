@@ -12,6 +12,7 @@ pub struct Memory;
 fn state(memory: &ProjectMemory) -> &'static str {
     match memory.state {
         MemoryState::Pending => "Needs review",
+        MemoryState::Active if memory.lesson.is_some() => "Learned",
         MemoryState::Active => "Remembered",
         MemoryState::Rejected => "Rejected",
         MemoryState::Superseded { .. } => "Replaced",
@@ -34,8 +35,12 @@ fn show(memory: &ProjectMemory) -> Report {
             match &memory.source {
                 MemorySource::Person { session } => format!("Your correction in chat {session}"),
                 MemorySource::Agent { invocation } => format!("Suggested from [inv:{invocation}]"),
+                MemorySource::Learned { agent } => format!("Learned for {agent} from what you did"),
             },
         );
+    if let Some(lesson) = &memory.lesson {
+        report = report.field("When", &lesson.when);
+    }
     if let Some(id) = &memory.replaces {
         report = report.field("Replaces", id.to_string());
     }
@@ -70,7 +75,7 @@ impl Command for Memory {
                 let memories = store.project_memories(project)?;
                 let mut table = Table::with_header(&["Topic", "State"]);
                 for m in memories.iter().filter(|m| matches!(m.state, MemoryState::Active | MemoryState::Pending)) {
-                    table.push(Row { cells: vec![if m.topic.starts_with(ark_sdk::prelude::ark_runtime::memory::PERSON_SAID) { crate::fmt::clip(&m.body, 80) } else { m.topic.clone() }.into(), state(m).into()], tone: Tone::Normal, command: Some(format!("/memory show {}",m.id)) });
+                    table.push(Row { cells: vec![if m.topic.starts_with(ark_sdk::prelude::ark_runtime::memory::PERSON_SAID) || m.lesson.is_some() { crate::fmt::clip(&m.body, 80) } else { m.topic.clone() }.into(), state(m).into()], tone: Tone::Normal, command: Some(format!("/memory show {}",m.id)) });
                 }
                 let mut report = Report::titled("Project memory");
                 if table.rows.is_empty() { report = report.text("No project memories yet."); }
@@ -84,6 +89,10 @@ impl Command for Memory {
                 let topic = previous.as_ref().map(|m| m.topic.as_str()).unwrap_or(key.trim());
                 let memory = store.record_memory(project, topic, correction, MemorySource::Person { session: reviewer.clone() }, previous.as_ref().map(|m| m.id.clone()))?;
                 Ok(show(&memory).into())
+            }
+            "forget" if store.project_memory(project, rest.trim())?.lesson.is_some() => {
+                ark_runtime::memory::forget_lesson(store, project, rest.trim())?;
+                Ok(show(&store.project_memory(project, rest.trim())?).into())
             }
             "accept" | "reject" | "forget" => {
                 let review = match verb { "accept" => MemoryReview::Accept, "reject" => MemoryReview::Reject, _ => MemoryReview::Forget };

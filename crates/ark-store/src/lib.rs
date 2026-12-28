@@ -34,7 +34,7 @@ mod scrub;
 mod writer;
 pub use error::StoreError;
 pub use index::Hit;
-pub use memory::MemoryReview;
+pub use memory::{LessonNote, MemoryReview, LESSONS_PER_SCOPE, LESSON_STALE_DAYS};
 pub use records::RecordTransaction;
 pub use scrub::scrub as scrub_text;
 pub use writer::LOCK_FILE;

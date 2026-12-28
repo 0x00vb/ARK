@@ -273,6 +273,11 @@ pub struct Harness {
     /// Images the person attached to this turn's message, shown to a model that reads them.
     pictures: Vec<ark_model::Picture>,
     conversation: Option<String>,
+    /// Where lessons for the person and the project are kept, when it is not the project the
+    /// run works in (ADR 0166).
+    lessons_from: Option<ProjectId>,
+    /// What the person asked to forget as the turn began, for the agent to say.
+    forgot: Option<String>,
     approvals: Option<Arc<ApprovalGate>>,
     guard: Option<Arc<dyn crate::guard::CallGuard>>,
     standing: Option<Arc<dyn crate::guard::StandingGrant>>,
@@ -308,6 +313,8 @@ struct FirstTurn {
     /// What this session has, from the registry ([`session_line`]).
     session: String,
     memory: Option<String>,
+    /// What the person asked to forget when their turn started (ADR 0166), for the agent to say.
+    forgot: Option<String>,
     workspace: Option<String>,
     conversation: Option<String>,
     rules: Option<String>,
@@ -339,6 +346,12 @@ impl FirstTurn {
         }
         if let Some(memory) = &self.memory {
             s.push_str(memory);
+        }
+        if let Some(forgot) = &self.forgot {
+            let _ = write!(
+                s,
+                "== FORGOTTEN ==\nThe person asked you to forget something. Tell them plainly: {forgot}\n\n"
+            );
         }
         if let Some(k) = &self.skills {
             let _ = write!(s, "== SKILLS ==\n{k}\n\n");
@@ -382,6 +395,8 @@ impl Harness {
             focus: None,
             pictures: Vec::new(),
             conversation: None,
+            lessons_from: None,
+            forgot: None,
             approvals: None,
             guard: None,
             standing: None,
@@ -592,6 +607,18 @@ impl Harness {
         self.conversation = digest.filter(|d| !d.trim().is_empty());
         self
     }
+    /// Also load the lessons kept in `project`, where an orchestrated agent's group keeps those
+    /// for the person and the project (ADR 0166). Read only.
+    pub fn lessons_from(mut self, project: ProjectId) -> Self {
+        self.lessons_from = Some(project);
+        self
+    }
+    /// Tell the agent what it forgot when the person's turn began, for it to say plainly
+    /// (ADR 0166).
+    pub fn forgot(mut self, line: Option<String>) -> Self {
+        self.forgot = line.filter(|l| !l.trim().is_empty());
+        self
+    }
     /// Ask a human before `Mutate` actions instead of refusing them.
     pub fn approvals(mut self, gate: Option<Arc<ApprovalGate>>) -> Self {
         self.approvals = gate;
@@ -773,6 +800,9 @@ impl Harness {
             Vec::new()
         };
 
+        // Picked once: a lesson written while the run goes waits for the next run, so the first
+        // message keeps one text at every step (ADR 0166).
+        let lessons = self.run_lessons(engine, project, &goal_text)?;
         let mut first = FirstTurn {
             project: self.project_block(engine, project)?,
             session: session_line(
@@ -780,7 +810,8 @@ impl Harness {
                 self.router.provider(Role::Reason).reads_pictures(),
                 |d| self.descriptor_available(d),
             ),
-            memory: crate::memory::recall(&engine.store, project, &goal_text, budget)?,
+            memory: crate::memory::recall(&engine.store, project, &lessons, &goal_text, budget)?,
+            forgot: self.forgot.clone(),
             workspace: wsctx.digest(6),
             conversation: self.conversation.clone(),
             rules: self.rules_text(),
@@ -920,7 +951,8 @@ impl Harness {
             let progress_before =
                 metrics.cards_created - repeated_failures + fresh_meta + loaded.len() as u32;
 
-            first.memory = crate::memory::recall(&engine.store, project, &goal_text, budget)?;
+            first.memory =
+                crate::memory::recall(&engine.store, project, &lessons, &goal_text, budget)?;
             let refreshed = first.render();
             let first_tokens = estimate_tokens(&refreshed) + 4 + self.picture_tokens();
             ws.pin(self.task_message(refreshed));
@@ -986,6 +1018,7 @@ impl Harness {
                     Some(&crate::memory::Snapshot {
                         store: &engine.store,
                         project,
+                        lessons: &lessons,
                         task: &goal_text,
                         budget,
                         selected: &first.memory,
@@ -1714,7 +1747,8 @@ impl Harness {
             if !answer.is_empty() {
                 break;
             }
-            first.memory = crate::memory::recall(&engine.store, project, &goal_text, budget)?;
+            first.memory =
+                crate::memory::recall(&engine.store, project, &lessons, &goal_text, budget)?;
             let refreshed = first.render();
             let first_tokens = estimate_tokens(&refreshed) + 4 + self.picture_tokens();
             ws.pin(self.task_message(refreshed));
@@ -1730,6 +1764,7 @@ impl Harness {
                     &crate::memory::Snapshot {
                         store: &engine.store,
                         project,
+                        lessons: &lessons,
                         task: &goal_text,
                         budget,
                         selected: &first.memory,
@@ -1892,6 +1927,7 @@ impl Harness {
         } else {
             Vec::new()
         };
+        let lessons = self.run_lessons(engine, project, &query)?;
         let first = FirstTurn {
             project: self.project_block(engine, project)?,
             session: session_line(
@@ -1899,7 +1935,14 @@ impl Harness {
                 self.router.provider(Role::Reason).reads_pictures(),
                 |d| self.descriptor_available(d),
             ),
-            memory: crate::memory::recall(&engine.store, project, &query, self.request_budget())?,
+            memory: crate::memory::recall(
+                &engine.store,
+                project,
+                &lessons,
+                &query,
+                self.request_budget(),
+            )?,
+            forgot: self.forgot.clone(),
             workspace: wsctx.digest(6),
             conversation: self.conversation.clone(),
             rules: self.rules_text(),
@@ -1972,7 +2015,10 @@ impl Harness {
             .unwrap_or(0);
         let r = first.rules.as_deref().map(estimate_tokens).unwrap_or(0);
         let k = first.skills.as_deref().map(estimate_tokens).unwrap_or(0);
-        let memory = first.memory.as_deref().map(estimate_tokens).unwrap_or(0);
+        let memory = [&first.memory, &first.forgot]
+            .into_iter()
+            .map(|t| t.as_deref().map(estimate_tokens).unwrap_or(0))
+            .sum::<u32>();
         let (workspace, conversation, rules, skills, task) = (
             w,
             c,
@@ -3083,6 +3129,15 @@ impl Harness {
     }
 
     /// The project's name, target and newest artifacts, for the first message.
+    fn run_lessons(
+        &self,
+        engine: &Engine,
+        project: &ProjectId,
+        task: &str,
+    ) -> Result<Vec<String>, AgentError> {
+        crate::memory::lessons(&engine.store, project, self.lessons_from.as_ref(), task)
+    }
+
     fn project_block(&self, engine: &Engine, project: &ProjectId) -> Result<String, AgentError> {
         let p = engine
             .store

@@ -4,8 +4,13 @@
 
 ### Breaking
 
-- `ark_runtime::memory::keep_person_said` returns `Kept { added, forgotten }`, the sentences it
-  kept as the person wrote them, not a `(usize, usize)`.
+- `ark_runtime::memory::keep_person_said` takes `also: Option<&ProjectId>` and returns the
+  sentences it kept as the person wrote them, not a `(usize, usize)`. It no longer forgets:
+  `memory::forget_that` does, when the person's turn starts.
+- `ark_runtime::memory::recall` takes the lessons the run picked (`&[String]`) before the task.
+- `MemorySource::Learned { agent }` and `ProjectMemory.lesson: Option<Lesson>` (serde default,
+  skipped when none): a `match` on `MemorySource` needs the new arm; a struct literal needs the
+  field. `ark_store::Store::record_memory` refuses `Learned`; use `record_lesson`.
 
 ### Added
 
@@ -15,6 +20,15 @@
   agent, 14 days once read). Recorded only at the window's and the phone's operations; text only
   for a sentence, never one with a secret. `ark_runtime::memory::secret_text`. Nothing reads
   them yet.
+- Lessons (ADR 0166): `Store::{record_lesson, note_lesson}`, `ark_core::{Lesson, LessonScope}`,
+  `memory::{lessons, forget_lesson}`. A lesson is project memory (topic `lesson-...`), active on
+  write, 24 for each scope, retired after 2 misses, on a newer sentence of the person on its
+  subject, or unconfirmed for 90 days. A run picks its lessons once, without a model call, and
+  they ride in the first message's memory section after the person's sentences, up to 400
+  tokens; the system prompt does not change. `/memory` lists them as Learned and forgets one.
+- "Forget that" runs when the person's turn starts (`memory::forget_that`), forgets the newest
+  sentence, else the newest lesson, or all that share a word with what they name, and tells the
+  agent what it forgot (`Harness::forgot`, `Harness::lessons_from`).
 
 ## [0.72.0] - 2026-12-27
 

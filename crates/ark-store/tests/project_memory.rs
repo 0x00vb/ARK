@@ -1,5 +1,8 @@
-use ark_core::{Invocation, MemorySource, MemoryState, Project, ProjectId, RiskTier, SessionId};
-use ark_store::{MemoryReview, Store};
+use ark_core::{
+    Invocation, Lesson, LessonScope, MemorySource, MemoryState, Project, ProjectId, RiskTier,
+    SessionId,
+};
+use ark_store::{LessonNote, MemoryReview, Store, LESSONS_PER_SCOPE};
 use serde_json::json;
 use std::sync::{Arc, Barrier};
 
@@ -415,4 +418,200 @@ fn legacy_duplicate_names_remain_readable_and_allow_unchanged_name_updates() {
     one.name = "Renamed".into();
     store.put_project(&one).unwrap();
     assert_eq!(store.get_project(&two.id).unwrap().unwrap().name, "Legacy");
+}
+
+fn lesson(scope: LessonScope, when: &str) -> Lesson {
+    Lesson {
+        scope,
+        when: when.into(),
+        evidence: vec!["s1".into()],
+        missed: 0,
+    }
+}
+
+#[test]
+fn a_lesson_is_active_at_once_replaces_its_topic_and_repeats_idempotently() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let (p, s) = project(&store, "one");
+    let first = store
+        .record_lesson(
+            &p,
+            "scribe",
+            "lesson-dates",
+            "Write dates as YYYY-MM-DD.",
+            lesson(LessonScope::Person, "writing a date"),
+        )
+        .unwrap();
+    assert_eq!(first.state, MemoryState::Active);
+    assert_eq!(first.reviewed_by, None);
+    assert_eq!(
+        first.source,
+        MemorySource::Learned {
+            agent: "scribe".into()
+        }
+    );
+    let again = store
+        .record_lesson(
+            &p,
+            "scribe",
+            "lesson-dates",
+            "Write dates as YYYY-MM-DD.",
+            lesson(LessonScope::Person, "writing a date"),
+        )
+        .unwrap();
+    assert_eq!(again.id, first.id, "an exact repeat changes nothing");
+    let newer = store
+        .record_lesson(
+            &p,
+            "scribe",
+            "lesson-dates",
+            "Write dates as DD/MM/YYYY.",
+            lesson(LessonScope::Person, "writing a date"),
+        )
+        .unwrap();
+    assert_eq!(newer.replaces, Some(first.id.clone()));
+    assert_eq!(
+        store.project_memory(&p, first.id.as_str()).unwrap().state,
+        MemoryState::Superseded {
+            by: newer.id.clone()
+        }
+    );
+    let active: Vec<_> = store.project_memories(&p).unwrap();
+    assert_eq!(active.len(), 1);
+    // A sentence the person said is never replaced by a lesson.
+    store
+        .record_memory(&p, "person-said-abc", "I prefer tea.", person(&s), None)
+        .unwrap();
+    assert!(store
+        .record_lesson(
+            &p,
+            "scribe",
+            "person-said-abc",
+            "Offer coffee.",
+            lesson(LessonScope::Agent, "always"),
+        )
+        .is_err());
+    // record_memory does not write a lesson.
+    assert!(store
+        .record_memory(
+            &p,
+            "lesson-x",
+            "x",
+            MemorySource::Learned {
+                agent: "scribe".into()
+            },
+            None
+        )
+        .is_err());
+}
+
+#[test]
+fn a_project_keeps_24_lessons_for_each_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let (p, _) = project(&store, "one");
+    for n in 0..LESSONS_PER_SCOPE {
+        store
+            .record_lesson(
+                &p,
+                "scribe",
+                &format!("lesson-{n}"),
+                "Do it.",
+                lesson(LessonScope::Project, "always"),
+            )
+            .unwrap();
+    }
+    let over = store.record_lesson(
+        &p,
+        "scribe",
+        "lesson-over",
+        "Do it.",
+        lesson(LessonScope::Project, "always"),
+    );
+    assert!(over.is_err(), "the 25th for one scope");
+    store
+        .record_lesson(
+            &p,
+            "scribe",
+            "lesson-other",
+            "Do it.",
+            lesson(LessonScope::Agent, "always"),
+        )
+        .unwrap();
+    store
+        .record_lesson(
+            &p,
+            "scribe",
+            "lesson-0",
+            "Do it another way.",
+            lesson(LessonScope::Project, "always"),
+        )
+        .expect("a replacement does not count twice");
+}
+
+#[test]
+fn a_lesson_is_retired_when_missed_twice_by_a_note_or_when_nobody_confirms_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let (p, _) = project(&store, "one");
+    let write = |topic: &str| {
+        store
+            .record_lesson(
+                &p,
+                "scribe",
+                topic,
+                "Keep it short.",
+                lesson(LessonScope::Agent, "always"),
+            )
+            .unwrap()
+    };
+    let a = write("lesson-a");
+    let missed = |id: &str| store.note_lesson(&p, id, LessonNote::Missed).unwrap();
+    assert_eq!(missed(a.id.as_str()).state, MemoryState::Active);
+    let confirmed = store
+        .note_lesson(&p, a.id.as_str(), LessonNote::Confirm)
+        .unwrap();
+    assert_eq!(
+        confirmed.lesson.unwrap().missed,
+        0,
+        "a confirm starts again"
+    );
+    missed(a.id.as_str());
+    assert_eq!(missed(a.id.as_str()).state, MemoryState::Rejected);
+    assert!(store.project_memories(&p).unwrap().is_empty());
+    assert!(store
+        .note_lesson(&p, a.id.as_str(), LessonNote::Confirm)
+        .is_err());
+
+    let b = write("lesson-b");
+    let retired = store
+        .note_lesson(&p, b.id.as_str(), LessonNote::Retire)
+        .unwrap();
+    assert_eq!(retired.state, MemoryState::Rejected);
+    assert_eq!(retired.lesson.unwrap().evidence, ["s1"]);
+
+    let c = write("lesson-c");
+    let forgotten = store
+        .note_lesson(&p, c.id.as_str(), LessonNote::Forget)
+        .unwrap();
+    assert_eq!(forgotten.state, MemoryState::Forgotten);
+    assert!(forgotten.body.is_empty() && forgotten.topic.is_empty());
+
+    // Not confirmed for 90 days: retired when the next lesson is written.
+    let d = write("lesson-d");
+    let mut old = store
+        .get_record("project_memory", d.id.as_str())
+        .unwrap()
+        .unwrap();
+    old["updated_at"] = json!("2020-01-01T00:00:00Z");
+    store
+        .put_record("project_memory", d.id.as_str(), p.as_str(), &old)
+        .unwrap();
+    write("lesson-e");
+    assert_eq!(
+        store.project_memory(&p, d.id.as_str()).unwrap().state,
+        MemoryState::Rejected
+    );
+    assert_eq!(store.project_memories(&p).unwrap().len(), 1);
 }

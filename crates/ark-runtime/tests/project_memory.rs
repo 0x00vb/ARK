@@ -13,9 +13,6 @@ fn chat(engine: &Engine, project: &ark_core::ProjectId) -> SessionId {
         .unwrap();
     session
 }
-fn counts(kept: memory::Kept) -> (usize, usize) {
-    (kept.added.len(), kept.forgotten)
-}
 fn done(text: &str) -> Completion {
     Completion {
         content: text.into(),
@@ -127,14 +124,14 @@ fn pending_rejected_and_forgotten_memories_never_enter_recall() {
         )
         .unwrap();
     assert_eq!(pending.state, MemoryState::Pending);
-    assert!(memory::recall(&engine.store, &p.id, "report", 6000)
+    assert!(memory::recall(&engine.store, &p.id, &[], "report", 6000)
         .unwrap()
         .is_none());
     engine
         .store
         .review_memory(&p.id, pending.id.as_str(), memory::MemoryReview::Reject, &s)
         .unwrap();
-    assert!(memory::recall(&engine.store, &p.id, "report", 6000)
+    assert!(memory::recall(&engine.store, &p.id, &[], "report", 6000)
         .unwrap()
         .is_none());
     let m = engine
@@ -147,11 +144,11 @@ fn pending_rejected_and_forgotten_memories_never_enter_recall() {
             None,
         )
         .unwrap();
-    assert!(memory::recall(&engine.store, &p.id, "report", 64)
+    assert!(memory::recall(&engine.store, &p.id, &[], "report", 64)
         .unwrap()
         .is_none());
     assert!(
-        memory::recall(&engine.store, &p.id, "unrelated astronomy", 6000)
+        memory::recall(&engine.store, &p.id, &[], "unrelated astronomy", 6000)
             .unwrap()
             .is_none()
     );
@@ -159,7 +156,7 @@ fn pending_rejected_and_forgotten_memories_never_enter_recall() {
         .store
         .review_memory(&p.id, m.id.as_str(), memory::MemoryReview::Forget, &s)
         .unwrap();
-    assert!(memory::recall(&engine.store, &p.id, "report", 6000)
+    assert!(memory::recall(&engine.store, &p.id, &[], "report", 6000)
         .unwrap()
         .is_none());
 }
@@ -288,7 +285,8 @@ fn rendered_memory_accounts_for_unicode_escaping_and_does_not_truncate_a_lesson(
         )
         .unwrap();
     for budget in [64, 1024, 6000, 48000] {
-        if let Some(section) = memory::recall(&engine.store, &p.id, "report", budget).unwrap() {
+        if let Some(section) = memory::recall(&engine.store, &p.id, &[], "report", budget).unwrap()
+        {
             assert!(estimate_tokens(&section) <= 1000.min(budget / 8));
             let value: serde_json::Value =
                 serde_json::from_str(section.lines().find(|s| s.starts_with('{')).unwrap())
@@ -414,7 +412,7 @@ async fn agent_suggestions_are_gated_scoped_and_cannot_activate_themselves() {
     let records = engine.store.project_memories(&p.id).unwrap();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].state, MemoryState::Pending);
-    assert!(memory::recall(&engine.store, &p.id, "report", 6000)
+    assert!(memory::recall(&engine.store, &p.id, &[], "report", 6000)
         .unwrap()
         .is_none());
     let foreign = scoped
@@ -468,21 +466,31 @@ fn what_the_person_said_is_recalled_newest_first_without_a_word_match_and_bounde
     let p = engine.create_project("one", "").unwrap();
     let s = chat(&engine, &p.id);
     assert_eq!(
-        counts(
-            memory::keep_person_said(&engine.store, &p.id, &s, "My manager is Rosa Vidal.", true)
-                .unwrap()
-        ),
-        (1, 0)
+        memory::keep_person_said(
+            &engine.store,
+            &p.id,
+            None,
+            &s,
+            "My manager is Rosa Vidal.",
+            true
+        )
+        .unwrap(),
+        ["My manager is Rosa Vidal."]
     );
-    assert_eq!(
-        counts(
-            memory::keep_person_said(&engine.store, &p.id, &s, "My manager is Rosa Vidal.", true)
-                .unwrap()
-        ),
-        (0, 0),
+    assert!(
+        memory::keep_person_said(
+            &engine.store,
+            &p.id,
+            None,
+            &s,
+            "My manager is Rosa Vidal.",
+            true
+        )
+        .unwrap()
+        .is_empty(),
         "the same sentence once"
     );
-    let section = memory::recall(&engine.store, &p.id, "write the weekly note", 6000)
+    let section = memory::recall(&engine.store, &p.id, &[], "write the weekly note", 6000)
         .unwrap()
         .expect("loaded without a matching word");
     assert!(section.contains("My manager is Rosa Vidal."), "{section}");
@@ -494,6 +502,7 @@ fn what_the_person_said_is_recalled_newest_first_without_a_word_match_and_bounde
         memory::keep_person_said(
             &engine.store,
             &p.id,
+            None,
             &s,
             &format!("Always water plant number {n} first."),
             true,
@@ -508,7 +517,7 @@ fn what_the_person_said_is_recalled_newest_first_without_a_word_match_and_bounde
         .filter(|m| m.topic.starts_with(memory::PERSON_SAID))
         .count();
     assert_eq!(kept, memory::SAID_KEPT);
-    let section = memory::recall(&engine.store, &p.id, "anything", 6000)
+    let section = memory::recall(&engine.store, &p.id, &[], "anything", 6000)
         .unwrap()
         .unwrap();
     assert_eq!(section.matches("(said ").count(), memory::SAID_LOADED);
@@ -577,11 +586,19 @@ fn a_newer_sentence_on_the_same_subject_replaces_the_older_and_forget_removes_on
             .collect()
     };
     let keep = |text: &str| {
-        counts(memory::keep_person_said(&engine.store, &p.id, &s, text, true).unwrap())
+        memory::keep_person_said(&engine.store, &p.id, None, &s, text, true)
+            .unwrap()
+            .len()
     };
+    let forget = |text: &str| memory::forget_that(&engine.store, &p.id, None, &s, text).unwrap();
+    assert_eq!(forget("Hello there."), None, "no request");
+    assert_eq!(
+        forget("Forget that.").as_deref(),
+        Some("Nothing kept matches \"that\".")
+    );
     keep("My manager is Rosa Vidal.");
     keep("I prefer reports in Spanish, thanks.");
-    assert_eq!(keep("Now my manager is Ana Ruiz."), (1, 0));
+    assert_eq!(keep("Now my manager is Ana Ruiz."), 1);
     assert_eq!(
         said(&engine),
         vec![
@@ -589,26 +606,40 @@ fn a_newer_sentence_on_the_same_subject_replaces_the_older_and_forget_removes_on
             "Now my manager is Ana Ruiz."
         ]
     );
-    assert_eq!(keep("Forget that."), (0, 1), "the latest");
+    assert_eq!(
+        forget("Forget that.").as_deref(),
+        Some("Forgot \"Now my manager is Ana Ruiz.\"."),
+        "the latest"
+    );
     assert_eq!(said(&engine), vec!["I prefer reports in Spanish, thanks."]);
-    assert_eq!(keep("Please forget the reports thing."), (0, 1));
+    assert_eq!(
+        forget("Forget the umbrella.").as_deref(),
+        Some("Nothing kept matches \"umbrella\".")
+    );
+    assert!(forget("Please forget the reports thing.")
+        .unwrap()
+        .starts_with("Forgot"));
     assert!(said(&engine).is_empty());
     assert_eq!(
         keep("I always forget my umbrella at work."),
-        (1, 0),
+        1,
         "a fact, not a request"
     );
     assert_eq!(
         keep("Now my manager is Ana Ruiz."),
-        (1, 0),
+        1,
         "said again, kept again"
     );
-    assert_eq!(
-        counts(
-            memory::keep_person_said(&engine.store, &p.id, &s, "My boss is Ana.", false).unwrap()
-        ),
-        (0, 0),
+    assert!(
+        memory::keep_person_said(&engine.store, &p.id, None, &s, "My boss is Ana.", false)
+            .unwrap()
+            .is_empty(),
         "kept another way this turn"
+    );
+    assert_eq!(
+        keep("Forget that."),
+        0,
+        "keeping never forgets: the turn's start did"
     );
 }
 
@@ -619,7 +650,9 @@ fn a_subject_is_the_whole_phrase_so_different_facts_both_stay() {
     let p = engine.create_project("one", "").unwrap();
     let s = chat(&engine, &p.id);
     let keep = |text: &str| {
-        counts(memory::keep_person_said(&engine.store, &p.id, &s, text, true).unwrap())
+        memory::keep_person_said(&engine.store, &p.id, None, &s, text, true)
+            .unwrap()
+            .len()
     };
     for text in [
         "My favorite color is blue.",
@@ -629,7 +662,7 @@ fn a_subject_is_the_whole_phrase_so_different_facts_both_stay() {
         "My name is Sam Ortiz.",
         "Call me tomorrow, I prefer mornings for calls.",
     ] {
-        assert_eq!(keep(text), (1, 0), "{text}");
+        assert_eq!(keep(text), 1, "{text}");
     }
     let active = engine
         .store
@@ -639,7 +672,7 @@ fn a_subject_is_the_whole_phrase_so_different_facts_both_stay() {
         .filter(|m| m.state == MemoryState::Active)
         .count();
     assert_eq!(active, 6, "none replaced another");
-    assert_eq!(keep("My favorite color is green."), (1, 0));
+    assert_eq!(keep("My favorite color is green."), 1);
     let bodies: Vec<String> = engine
         .store
         .project_memories(&p.id)
@@ -657,17 +690,15 @@ fn a_subject_is_the_whole_phrase_so_different_facts_both_stay() {
         "\"call me tomorrow\" is not a name"
     );
     assert_eq!(
-        counts(
-            memory::keep_person_said(
-                &engine.store,
-                &p.id,
-                &s,
-                &format!("{}\nForget my dog.", "x\n".repeat(13)),
-                true
-            )
-            .unwrap()
-        ),
-        (0, 0),
+        memory::forget_that(
+            &engine.store,
+            &p.id,
+            None,
+            &s,
+            &format!("{}\nForget my dog.", "x\n".repeat(13))
+        )
+        .unwrap(),
+        None,
         "pasted text forgets nothing"
     );
 }

@@ -17,12 +17,20 @@ export class Refused extends Error {
 const read = (key) => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } };
 const write = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { localStorage.removeItem(key); } };
 
+/// The projects of every computer of the person, by `partKey`: each `{ project, place, location }`,
+/// `place` empty here, `location` where its files are when that is not here, `away` when its
+/// computer does not answer.
+export function partsOf(projects, agents, hiddenFolders) {
+  const hidden = new Set(hiddenFolders);
+  const far = agents.filter((a) => a.place && a.session).map((a) => ({ project: a.project, place: a.place, location: a.location, away: a.online === false }));
+  return new Map([...projects.map((p) => ({ project: p.id, place: "" })), ...far].filter((at) => !hidden.has(at.project)).map((at) => [partKey(at), at]));
+}
+
 export const partKey = (at) => `${at.project}\n${at.place || ""}`;
 
 export class SectionStore {
   /// `call(method, params)`, `runtime()`, `loadAgents()`, `hidden()` the hidden folders. A part is
-  /// a project on one computer, `{ project, place, location }`: `place` is empty here, and
-  /// `location` is where its files are when that is not here.
+  /// what `partsOf` lists.
   constructor(deps) {
     this.deps = deps;
     this.parts = new Map();
@@ -49,9 +57,7 @@ export class SectionStore {
   async read() {
     const [listed, agents] = await Promise.all([this.deps.call("projects", {}), this.deps.loadAgents()]).catch(() => []);
     if (!listed) return;
-    const hidden = new Set(this.deps.hidden());
-    const far = agents.filter((a) => a.place && a.session).map((a) => ({ project: a.project, place: a.place, location: a.location, away: a.online === false }));
-    const all = new Map([...listed.map((p) => ({ project: p.id, place: "" })), ...far].filter((at) => !hidden.has(at.project)).map((at) => [partKey(at), at]));
+    const all = partsOf(listed, agents, this.deps.hidden());
     for (const key of this.parts.keys()) if (!all.has(key)) this.parts.delete(key);
     for (const [key, at] of all) if (at.away && this.parts.has(key)) this.parts.get(key).away = true;
     await Promise.all([...all.values()].filter((at) => !at.away).map((at) => this.readOne(at)));
@@ -63,7 +69,7 @@ export class SectionStore {
   async readOne(at) {
     try {
       const got = await this.ask(at, "list");
-      this.parts.set(partKey(at), { at: { project: at.project, place: at.place, location: at.location }, sections: got.sections, offers: got.offers, decimals: got.decimals || {} });
+      this.parts.set(partKey(at), { at: { project: at.project, place: at.place, location: at.location, chat: got.chat || "" }, sections: got.sections, offers: got.offers, decimals: got.decimals || {} });
     } catch { if (at.place && this.parts.has(partKey(at))) this.parts.get(partKey(at)).away = true; }
   }
 

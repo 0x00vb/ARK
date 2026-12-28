@@ -497,7 +497,7 @@ fn content_from(rel: &str, input: &Json) -> std::result::Result<Content, Error> 
 
 // ---- list and search ---------------------------------------------------------------------------
 
-fn skipped(name: &str) -> bool {
+pub(crate) fn skipped(name: &str) -> bool {
     name.starts_with('.') || name.starts_with("~$") || SKIP.contains(&name)
 }
 

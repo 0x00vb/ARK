@@ -575,13 +575,10 @@ impl Section {
         counts
     }
 
-    /// Whether what a row shows has `text` in it (lower case). A link shows its row's id.
-    pub fn has(&self, row: &Row, text: &str) -> bool {
-        self.shown().any(|f| {
-            row.values
-                .get(&f.id)
-                .is_some_and(|v| f.show(v).to_lowercase().contains(text))
-        })
+    /// Whether something a row shows is `wanted`. A link shows its row's id.
+    pub fn has(&self, row: &Row, wanted: impl Fn(&str) -> bool) -> bool {
+        self.shown()
+            .any(|f| row.values.get(&f.id).is_some_and(|v| wanted(&f.show(v))))
     }
 
     /// Writes `values` into `row`, all or none. Fields not named keep what they have.

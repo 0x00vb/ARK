@@ -134,6 +134,7 @@ pub enum ResourceOperationKind {
     BoardDelete,
     /// A project's sections: `input` is `folder_sections`'s `op` and `input`.
     Sections,
+    Documents,
     SuspendAgent,
     ResumeAgent,
     TerminateAgent,
@@ -258,6 +259,7 @@ impl ResourceOperationKind {
             | O::BoardRename
             | O::BoardDelete
             | O::Sections
+            | O::Documents
             | O::SuspendAgent
             | O::ResumeAgent
             | O::TerminateAgent

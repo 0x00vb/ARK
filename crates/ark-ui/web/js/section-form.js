@@ -139,10 +139,11 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
   }
 
   function file(f) {
-    const files = ark.at(at.location || { ...ark.summary().location, project: at.project, session: "" });
+    const files = ark.at({ ...(at.location || { ...ark.summary().location, project: at.project }), session: at.chat || "" });
     const input = h("input", { type: "file", hidden: true });
-    // Its computer has not said where its files are: nothing is put on this one instead.
-    const nowhere = !!at.place && !at.location;
+    // Without a chat of that project no file can be opened; and while its computer has not said
+    // where its files are, nothing is put on this one instead.
+    const nowhere = !at.chat || !!at.place && !at.location;
     const add = (from) => !nowhere && dropIntoProject(files, from, progress, ({ added }) => { if (added?.[0]) { set(f, added[0]); put(); } });
     input.onchange = () => { if (input.files.length) add({ files: [input.files[0]] }); input.value = ""; };
     const progress = h("div.sect-progress");

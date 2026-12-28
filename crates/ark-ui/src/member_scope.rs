@@ -122,6 +122,7 @@ mod tests {
             ("agent create or delete", "agent_end"),
             ("schedules", "folder_schedule"),
             ("sections", "folder_sections"),
+            ("files", "folder_documents"),
             ("the Computer unattended", "computer_unattended_get"),
             ("the Computer unattended", "computer_unattended_set"),
             ("the Computer unattended", "computer_unattended_revoke"),

@@ -128,6 +128,7 @@ pub(crate) fn crosses(operation: ResourceOperationKind) -> bool {
         | O::BoardRename
         | O::BoardDelete
         | O::Sections
+        | O::Documents
         | O::Artifacts
         | O::Artifact
         | O::Picture
@@ -527,6 +528,7 @@ mod tests {
             "agent_move",
             "agent_end",
             "folder_schedule",
+            "folder_documents",
             "computer_unattended_get",
             "computer_unattended_set",
             "computer_unattended_revoke",

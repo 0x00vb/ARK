@@ -124,20 +124,28 @@ impl Host {
             .filter(|p| p.parent.is_none())
             .ok_or_else(|| anyhow::anyhow!("there is no project `{project}` here"))?;
         let o = self.siblings.project_orchestrator(&top.id)?;
-        on(&o, op, input)
+        on(&o, &self.engine, op, input)
     }
 }
 
 /// One operation on the sections of `o`'s project, asked here or from another of the person's
 /// computers.
-pub(super) fn on(o: &Orchestrator, op: &str, input: Value) -> anyhow::Result<Value> {
+pub(super) fn on(
+    o: &Orchestrator,
+    engine: &Engine,
+    op: &str,
+    input: Value,
+) -> anyhow::Result<Value> {
     let operation = serde_json::from_value(json!({ "op": op, "input": input }))?;
     let touched: Vec<String> = match &operation {
         Operation::Write { ops, .. } => ops.iter().map(|op| op.row().to_string()).collect(),
         _ => Vec::new(),
     };
     let done = match operation {
-        Operation::List {} => o.read_sections(|store, scope| {
+        Operation::List {} => {
+            // The chat that opens the files its rows name.
+            let chat = super::documents::chat_of(engine, &o.project().id)?;
+            o.read_sections(|store, scope| {
             let mut listed = Vec::new();
             for section in store.sections(scope)? {
                 let rows = store.count_section_rows(scope, &section.id)?;
@@ -147,8 +155,9 @@ pub(super) fn on(o: &Orchestrator, op: &str, input: Value) -> anyhow::Result<Val
             let shapes = store.sections(scope)?.into_iter();
             let offered = offers.iter().filter_map(|offered| offered.shape.clone());
             let decimals = decimals(shapes.chain(offered));
-            Ok(json!({ "sections": listed, "offers": offers, "decimals": decimals }))
-        }),
+            Ok(json!({ "sections": listed, "offers": offers, "decimals": decimals, "chat": chat }))
+        })
+        }
         Operation::Rows { section, by } => o.read_sections(|store, scope| {
             let found = store.find_rows(scope, &section, &by, ROWS)?;
             Ok(serde_json::to_value(found)?)

@@ -547,3 +547,62 @@ async fn the_terminal_of_a_local_agent_in_a_mirrored_project_opens_here_in_its_f
         assert_eq!(e, "ARK Cloud is not set up here", "{agent} {place}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_documents_of_a_project_are_its_own_and_its_agents_and_each_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = folder(dir.path(), "ec");
+    let host = open(&dir.path().join("store")).await;
+    let chat = agent_chat(&host, "scout", Some(&own)).await;
+    let top = file_op(&host, &window(&host).await, "files", "", json!({}))
+        .await
+        .unwrap()["root"]
+        .clone();
+    std::fs::write(own.join("clients.csv"), "name\nAda\n").unwrap();
+    std::fs::write(own.join("script.rs"), "fn main() {}").unwrap();
+    std::fs::write(Path::new(top.as_str().unwrap()).join("offer.csv"), "a\n1\n").unwrap();
+
+    let ask = async |search: &str| {
+        host.call(
+            "folder_documents",
+            json!({ "project": chat["project"], "search": search }),
+        )
+        .await
+        .unwrap()
+    };
+    let all = ask("").await;
+    let listed = all["documents"].as_array().unwrap();
+    assert_eq!(listed.len(), 2, "{all}");
+    for document in listed {
+        let mut location = chat.clone();
+        location["session"] = document["session"].clone();
+        let path = document["path"].as_str().unwrap();
+        let read = file_op(&host, &location, "file_read", path, json!({})).await;
+        assert_eq!(read.unwrap()["kind"], "sheet", "{document}");
+    }
+    let found = ask("CLIENTS").await;
+    assert_eq!(found["documents"][0]["path"], "clients.csv", "{found}");
+    assert_eq!(found["documents"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_project_where_nobody_chatted_shows_its_documents_and_opens_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    let ark = Ark::builder().store_root(&store).provider(model()).build();
+    let project = json!(ark.unwrap().create_project("Shop", "").unwrap().id);
+    let host = open(&store).await;
+    let sections = json!({ "project": project, "op": "list" });
+    let chat = host.call("folder_sections", sections).await.unwrap()["chat"].clone();
+    let mut location = at(&window(&host).await, chat.as_str().unwrap());
+    location["project"] = project.clone();
+    let text = json!({ "text": "# Offer" });
+    file_op(&host, &location, "file_write", "offer.md", text)
+        .await
+        .unwrap();
+
+    let ask = json!({ "project": project, "search": "" });
+    let found = host.call("folder_documents", ask).await.unwrap();
+    assert_eq!(found["documents"][0]["path"], "offer.md", "{found}");
+    assert_eq!(found["documents"][0]["session"], chat, "one chat, not two");
+}

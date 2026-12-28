@@ -1033,6 +1033,22 @@ impl Host {
         }
     }
 
+    /// The documents of a project's copy on `place`.
+    pub(super) async fn placed_documents(
+        &self,
+        project: &str,
+        place: &str,
+        search: &str,
+    ) -> anyhow::Result<Value> {
+        let (chat, _) = self.place_chat_of(project, place)?;
+        let asked = json!({ "search": search });
+        let answer = self.place_op(&chat, ResourceOperationKind::Documents, asked);
+        match tokio::time::timeout(READ, answer).await {
+            Ok(answer) => answer,
+            Err(_) => anyhow::bail!("{place} did not answer in time"),
+        }
+    }
+
     /// Refuses a change of an item, a board or an owner the person does not see here.
     async fn placed_work_is_ours(
         &self,

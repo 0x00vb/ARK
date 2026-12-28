@@ -25,6 +25,14 @@
   only when it is told to (`total`, `Change::SetTotal`, Totals in the section's menu).
 - The results of `sections.*` reach the model whole, up to 12,000 characters. `Activity.link`: the
   way to what a step left for the person to look at; the turn shows it when the answer does not.
+- Documents (ADR 0176): the documents, sheets and PDFs of the person's projects and agents, on
+  each of their computers, last changed first, with a search. The window call `folder_documents`,
+  `ark_files::Look`, `ResourceOperationKind::Documents`. Both computers need this version.
+- A document, a note or a section can be shown in the sidebar or hidden from it, and put in order
+  by dragging or with Move up and Move down. "Remove section" reads "Delete section".
+- A long press opens a row's menu on a touch screen, in every list that has one.
+- Searching rows of a section and documents ignores accents (`ark_os::text::plain`).
+  `Section::has` takes what to look for as a function.
 - A submenu's Back has its arrow and starts where the rows do, in every menu.
 - `ark.view` takes `row` (a row of the sidebar) and `waits` (it needs the person).
 - `folder_sections` gives what a screen of rows needs: totals and counts of all rows found, a sort

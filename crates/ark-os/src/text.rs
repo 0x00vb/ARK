@@ -1,4 +1,4 @@
-//! Cutting text to a length for display.
+//! Cutting text to a length for display, and comparing it in a search.
 
 /// Collapse whitespace and clip to `max` characters, ending in `…` when cut.
 pub fn clip(s: &str, max: usize) -> String {
@@ -23,6 +23,25 @@ pub fn cut(s: &str, max: usize) -> String {
     out
 }
 
+/// `s` as a search compares it: lower case, without accents, however they are written.
+pub fn plain(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(|c| match c {
+            'à'..='å' => 'a',
+            'ç' => 'c',
+            'è'..='ë' => 'e',
+            'ì'..='ï' => 'i',
+            'ñ' => 'n',
+            'ò'..='ö' => 'o',
+            'ù'..='ü' => 'u',
+            'ý' | 'ÿ' => 'y',
+            c => c,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -31,6 +50,16 @@ mod tests {
     fn clip_flattens_and_fits_in_max() {
         assert_eq!(clip("a  b\nc", 10), "a b c");
         assert_eq!(clip("abcdefghij", 5), "abcd…");
+    }
+
+    #[test]
+    fn plain_compares_words_with_and_without_accents() {
+        assert_eq!(plain("Ampliaci\u{f3}n \u{d1}and\u{fa}"), "ampliacion nandu");
+        assert_eq!(plain("Ampliacio\u{301}n"), "ampliacion");
+        assert_eq!(
+            plain("\u{41f}\u{41b}\u{410}\u{41d}"),
+            "\u{43f}\u{43b}\u{430}\u{43d}"
+        );
     }
 
     #[test]

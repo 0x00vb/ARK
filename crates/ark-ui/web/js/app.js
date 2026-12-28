@@ -29,6 +29,8 @@ import { registerSkills } from "./skills.js";
 import { registerBoard, boardWaiting } from "./board.js";
 import { registerCalendar } from "./calendar.js";
 import { registerPlan } from "./plan.js";
+import { registerDocuments } from "./documents.js";
+import { Kept, keptItems } from "./kept.js";
 import { registerNotes } from "./notes.js";
 import { registerNow } from "./now.js";
 import { registerSections, SECTION } from "./sections.js";
@@ -2666,6 +2668,7 @@ function listAgents(shared = false) {
 /// store. Each is read ahead, so opening one shows it at once.
 let work = null;
 let openSection = () => {};
+let keptRows = () => [];
 function registerWork() {
   const loadAgents = () => listAgents(true);
   const scopeFilter = () => sidebar.scopeFilter();
@@ -2673,13 +2676,30 @@ function registerWork() {
     call: (method, params) => transport.call(method, params), runtime: () => state.runtime, loadAgents,
     hidden: () => window.ark.hiddenFolders(), scopeFilter, picked: () => sidebar.picked(), toast,
   });
-  const shared = { store, hasAgents: hasAgentView };
+  const kept = new Kept({ runtime: () => state.runtime, sections: () => sections.list().map((s) => s.section.id), failed: () => toast("Could not save the sidebar preference") });
+  const shared = { store, kept, hasAgents: hasAgentView };
   registerNow(window.ark, { ...shared, waiting, loadAgents, approvals: () => [...state.approvals.values()], decide });
   registerPlan(window.ark, { ...shared, runtime: () => state.runtime, loadAgents, scopeFilter, agentAt: (element) => sidebar.agentAt(element),
     folder: (project, op, input, place) => transport.call("folder_schedule", { project, op, input, ...(place ? { place } : {}) }) });
   registerNotes(window.ark, shared);
+  /// A file is read through the agent's chat that can open its folder (ADR 0124).
+  const openDocument = async (row) => {
+    let location = { ...currentLocation(), runtime: state.runtime, project: row.project };
+    if (row.place) {
+      const agent = (await loadAgents().catch(() => [])).find((a) => a.place === row.place && a.project === row.project && a.location);
+      if (!agent || agent.online === false) return toast("Its computer does not answer now.");
+      location = agent.location;
+    }
+    api.at({ ...location, session: row.session }).openFile(row.path);
+  };
+  registerDocuments(window.ark, { ...shared, call: (method, params) => transport.call(method, params), loadAgents, hidden: () => window.ark.hiddenFolders(), open: openDocument });
   const sections = new SectionStore({ call: (method, params) => transport.call(method, params), loadAgents, runtime: () => state.runtime, hidden: () => window.ark.hiddenFolders() });
-  registerSections(window.ark, sections);
+  registerSections(window.ark, sections, kept);
+  keptRows = () => keptItems(kept, {
+    sections: () => sections.list(), note: (id) => store.notes().find((n) => n.id === id),
+    open: { section: ({ id }) => fromSidebar(`${SECTION}${id}`), note: ({ id }) => fromSidebar("notes", { note: id }), file: (row) => void openDocument(row) },
+  });
+  for (const from of [kept, store, sections]) from.on(() => sidebar.drawKept());
   openSection = async (id) => {
     if (!sections.find(id)) await sections.refresh();
     if (sections.find(id)) void showView(`${SECTION}${id}`); else toast("That list is not here any more.");
@@ -2699,6 +2719,12 @@ function registerWork() {
   sections.recall();
   count();
   (window.requestIdleCallback || ((run) => setTimeout(run, 400)))(() => { void sections.refresh(); if (hasAgentView()) void store.refresh(); });
+}
+
+/// Opens a view from the sidebar, which a small window draws over it.
+function fromSidebar(id, params) {
+  if (appEl.dataset.compact === "true") appEl.dataset.drawer = "closed";
+  void showView(id, params);
 }
 
 async function start() {
@@ -2762,10 +2788,8 @@ async function start() {
     toast,
     newChatWith,
     history: (entry) => openHistory(entry),
-    openView: (id) => {
-      if (appEl.dataset.compact === "true") appEl.dataset.drawer = "closed";
-      void showView(id);
-    },
+    openView: fromSidebar,
+    kept: () => keptRows(),
   });
   sidebarGrip(appEl, $("#sidebar-grip"), toggleSidebar, toast);
   besideDrag($(".main"), besideDeps.rows, agentKey, () => (registry.views.get(state.view)?.agentConversation ? views.get(state.view)?.ctl : null));

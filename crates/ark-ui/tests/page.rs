@@ -422,10 +422,32 @@ window.ark.extensionReady("late");"#
     }
     if matches!(
         scenario,
-        "project-terminal" | "workbench" | "skills" | "advanced-files" | "file-viewer-consumer"
+        "project-terminal"
+            | "workbench"
+            | "skills"
+            | "advanced-files"
+            | "file-viewer-consumer"
+            | "documents"
     ) {
         let workspace = dir.path().join("terminal-project");
         std::fs::create_dir_all(&workspace).unwrap();
+        if scenario == "documents" {
+            let deep = workspace.join("Contracts/2026/A folder with a long name for its papers");
+            std::fs::create_dir_all(&deep).unwrap();
+            let old = std::time::SystemTime::now() - Duration::from_secs(3 * 86400);
+            for (path, text) in [
+                (workspace.join("Prices.csv"), "name,price\nLamp,10\n"),
+                (workspace.join("Meeting.md"), "# Meeting\n\nWe agreed.\n"),
+                (workspace.join("notes.txt"), "not a document"),
+                (deep.join("Señal y ampliación del contrato de alquiler, versión definitiva firmada por todas las partes.csv"), "a\n1\n"),
+            ] {
+                std::fs::write(&path, text).unwrap();
+                if path.ends_with("Meeting.md") {
+                    let file = std::fs::File::options().write(true).open(&path).unwrap();
+                    file.set_modified(old).unwrap();
+                }
+            }
+        }
         if scenario == "advanced-files" || scenario == "file-viewer-consumer" {
             std::fs::write(
                 workspace.join("sites.geojson"),
@@ -1474,6 +1496,13 @@ async fn work_that_waits_for_the_person_sits_behind_the_notifications_button() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_section_is_kept_and_changed_by_the_person() {
     drive_app("sections", vec![], Duration::ZERO, true).await;
+}
+
+/// The person finds a document, opens it, and keeps it, a note and a list in the sidebar, in
+/// their order, also after the window is opened again.
+#[tokio::test(flavor = "multi_thread")]
+async fn documents_are_found_and_kept_in_the_sidebar() {
+    drive_app("documents", vec![], Duration::ZERO, true).await;
 }
 
 /// A board per goal: the chat plans one and it opens beside the conversation; the person adds,

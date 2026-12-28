@@ -2991,6 +2991,24 @@ async fn the_persons_work_on_the_team_is_done_from_any_window() {
         let left = folder("folder_sections", "rows", json!({ "section": section })).await;
         assert_eq!(left["rows"], json!([]), "{name}");
 
+        // A document there is found from here, and the chat it names opens it.
+        let file = async |session: &Value, kind: &str, input: Value| {
+            let mut location = row["location"].clone();
+            location["session"] = session.clone();
+            t.a.call(
+                "resource",
+                json!({ "ref": { "location": location, "kind": "file", "id": "Offer.md" },
+                    "operation": { "kind": kind, "input": input } }),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{name} {kind}: {e}"))
+        };
+        file(&listed["chat"], "file_write", json!({ "text": "# Offer" })).await;
+        let found = json!({ "project": project, "place": place, "search": "offer" });
+        let found = t.a.call("folder_documents", found).await.unwrap();
+        assert_eq!(found["documents"][0]["path"], "Offer.md", "{name}: {found}");
+        file(&found["documents"][0]["session"], "file_read", json!({})).await;
+
         // A schedule: made, changed, deleted.
         let made = folder(
             "folder_schedule",

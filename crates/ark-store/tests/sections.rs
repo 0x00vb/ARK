@@ -216,7 +216,7 @@ fn a_full_section_pages_in_order_and_refuses_one_more() {
     assert_eq!(second.rows[0].seq, MAX_ROWS as u64 - 200);
     let started = std::time::Instant::now();
     let opening = store
-        .find_rows(SCOPE, "scenes", &search("OPENING", None), 200)
+        .find_rows(SCOPE, "scenes", &search("ÓPÉNÍNG", None), 200)
         .unwrap();
     eprintln!("a search of {MAX_ROWS} rows: {:?}", started.elapsed());
     assert_eq!((opening.rows.len(), opening.more), (1, false));

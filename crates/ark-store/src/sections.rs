@@ -10,6 +10,7 @@ use ark_core::section::{
 };
 use ark_core::section_import::Names;
 use ark_core::ArtifactId;
+use ark_os::text::plain;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::to_value;
 
@@ -344,7 +345,7 @@ impl Store {
 
     /// Rows of a section, at most `limit`, with the totals and counts of all that were found.
     pub fn find_rows(&self, scope: &str, id: &str, by: &Search, limit: usize) -> Result<Found> {
-        let text = by.text.trim().to_lowercase();
+        let text = plain(by.text.trim());
         self.transact_records(scope, |tx| {
             let section = tx.section(id)?;
             let mut names = BTreeMap::new();
@@ -352,7 +353,8 @@ impl Store {
             if !text.is_empty() {
                 let mut found = Vec::new();
                 for row in rows {
-                    if section.has(&row, &text) || tx.link_names(&row, &mut names)?.contains(&text)
+                    if section.has(&row, |shown| plain(shown).contains(&text))
+                        || tx.link_names(&row, &mut names)?.contains(&text)
                     {
                         found.push(row);
                     }
@@ -642,7 +644,7 @@ impl RecordTransaction<'_> {
         Ok(())
     }
 
-    /// Adds the names of the rows `row` links to, and answers them in lower case.
+    /// Adds the names of the rows `row` links to, and answers them as a search compares them.
     fn link_names(&self, row: &Row, names: &mut BTreeMap<String, String>) -> Result<String> {
         let mut said = String::new();
         for value in row.values.values() {
@@ -653,7 +655,7 @@ impl RecordTransaction<'_> {
                 };
                 names.insert(to.clone(), self.section(&row.section)?.name_of(&row));
             }
-            said.push_str(&names[to].to_lowercase());
+            said.push_str(&plain(&names[to]));
             said.push('\n');
         }
         Ok(said)

@@ -88,15 +88,39 @@ export function contextMenu(event, anchor, actions, { handled = false } = {}) {
   return close;
 }
 
+const LONG_PRESS = 450;
+/// How far a finger that holds still may drift.
+const DRIFT = 10;
+
+/// The menu of `element`: the other button, the menu key, or a long press on a touch screen.
 export function bindContextMenu(element, actions) {
-  let close;
+  let close, timer, from;
+  const swallow = event => { event.preventDefault(); event.stopPropagation(); };
+  const press = event => {
+    clearTimeout(timer);
+    if (event.pointerType !== "touch") return;
+    const { clientX, clientY } = event;
+    from = { clientX, clientY };
+    timer = setTimeout(() => {
+      // The click that ends the press belongs to it.
+      element.addEventListener("click", swallow, { capture: true, once: true });
+      addEventListener("pointerdown", () => element.removeEventListener("click", swallow, true), { capture: true, once: true });
+      open({ type: "longpress", target: element, defaultPrevented: false, clientX, clientY, preventDefault() {}, stopPropagation() {} });
+    }, LONG_PRESS);
+  };
+  const lifted = () => clearTimeout(timer);
+  const moved = event => { if (from && Math.hypot(event.clientX - from.clientX, event.clientY - from.clientY) > DRIFT) lifted(); };
   const open = event => { close = contextMenu(event, element.matches("button,[tabindex]") ? element : element.querySelector("button,[tabindex]") || element, actions()); };
   const keys = event => {
     if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") open(event);
   };
   element.addEventListener("contextmenu", open);
+  element.addEventListener("contextmenu", lifted);
   element.addEventListener("keydown", keys);
-  return () => { close?.(); element.removeEventListener("contextmenu", open); element.removeEventListener("keydown", keys); };
+  element.addEventListener("pointerdown", press);
+  element.addEventListener("pointermove", moved);
+  for (const type of ["pointerup", "pointercancel", "pointerleave"]) element.addEventListener(type, lifted);
+  return () => { close?.(); lifted(); element.removeEventListener("contextmenu", open); element.removeEventListener("keydown", keys); };
 }
 
 export function controlActions(controls) {

@@ -16,10 +16,10 @@ const CLOSED = "ark.notes.closed";
 const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
 
 export function registerNotes(ark, deps) {
-  ark.view({ id: "notes", title: "Notes", icon: "file", nav: "Notes", when: () => deps.hasAgents(), render: (el, params) => notes(el, ark, deps.store, params) });
+  ark.view({ id: "notes", title: "Notes", icon: "file", nav: "Notes", when: () => deps.hasAgents(), render: (el, params) => notes(el, ark, deps.store, deps.kept, params) });
 }
 
-function notes(el, ark, store, params) {
+function notes(el, ark, store, kept, params) {
   el.classList.add("notes");
   const list = h("nav.note-list", { "aria-label": "Notes" });
   const page = h("article.note-page");
@@ -101,6 +101,7 @@ function notes(el, ark, store, params) {
 
   const noteItems = (note, anchor) => note.away ? [] : [
     { label: "Move to folder", items: () => moveItems(note, anchor) },
+    kept.item({ kind: "note", id: note.id }),
     { label: "Delete note", danger: true, run: () => remove(note) },
   ];
 

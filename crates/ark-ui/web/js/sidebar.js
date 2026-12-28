@@ -5,6 +5,7 @@
 
 import { h, icon, clear, $, agentFace, ago } from "./dom.js";
 import { bindContextMenu, contextMenu } from "./context-menu.js";
+import { draggable } from "./drag.js";
 import { registry } from "./ext.js";
 import { personName } from "./greeting.js";
 import { SETTINGS } from "./settings.js";
@@ -19,7 +20,6 @@ const TILES = 2;
 const MAX_TILES = 8;
 const COLUMNS = 2;
 const FACE = { tile: 64, row: 40 };
-const LONG_PRESS = 500;
 const WIDTH_KEY = "ark-sidebar-width";
 export const WIDTH = { min: 200, max: 400, close: 150 };
 
@@ -127,7 +127,7 @@ function stateLine(entry, mark) {
 }
 
 /// The person's own views, as rows over the agents; an app's views sit in the foot.
-const MAIN = ["now", "plan", "notes"];
+const MAIN = ["now", "plan", "notes", "documents"];
 
 export class Sidebar {
   /// `nav` is the window's side of it: `runtime()`, `hasAgents()`, `loadAgents()`, `arkName()`,
@@ -233,11 +233,11 @@ export class Sidebar {
     clear(this.rows);
     for (const view of views) {
       const label = view.nav === true ? view.title : view.nav;
-      if (MAIN.includes(view.id) || view.row) {
+      if (view.row) continue;
+      if (MAIN.includes(view.id)) {
         this.rows.append(h("button.side-row", {
           type: "button", "data-view": view.id, onclick: () => this.nav.openView(view.id),
         }, icon(view.icon), h("span.side-row-name", label), h("span.side-row-count", { hidden: true })));
-        if (view.row) this.counts = { ...this.counts, [view.id]: [view.waits ? 1 : 0, true] };
         continue;
       }
       this.views.append(h("button.icon-btn.sidebar-view", {
@@ -245,7 +245,36 @@ export class Sidebar {
         onclick: () => this.nav.openView(view.id),
       }, icon(view.icon || "box")));
     }
+    this.keptDrawn = null;
+    this.drawKept();
     for (const [id, [count, hot]] of Object.entries(this.counts || {})) this.countRow(id, count, hot);
+  }
+
+  /// What the person keeps under the main rows, each `{ key, label, icon, view, waits, open, menu,
+  /// moveTo }` (`kept.js`).
+  drawKept() {
+    const items = this.nav.kept?.() || [];
+    const drawn = JSON.stringify(items.map((item) => [item.key, item.label, item.icon, item.waits]));
+    if (drawn === this.keptDrawn) return;
+    this.keptDrawn = drawn;
+    const old = [...this.rows.querySelectorAll(".side-kept")];
+    const tops = new Map(old.map((row) => [row.dataset.key, row.getBoundingClientRect().top]));
+    const focused = old.find((row) => row === document.activeElement)?.dataset.key;
+    for (const row of old) row.remove();
+    for (const item of items) {
+      const row = h("button.side-row.side-kept", { type: "button", "data-key": item.key, "data-view": item.view || null, title: item.label, onclick: item.open },
+        icon(item.icon), h("span.side-row-name", item.label), h("span.side-row-count", { hidden: true }));
+      bindContextMenu(row, item.menu);
+      draggable(row, {
+        target: (under) => { const over = under.closest?.(".side-kept"); return over && over !== row ? { element: over, value: over.dataset.key } : null; },
+        drop: (key) => item.moveTo(key),
+      });
+      this.rows.append(row);
+      if (item.view) this.countRow(item.view, item.waits ? 1 : 0, true);
+      const from = tops.get(item.key), by = from === undefined ? 0 : from - row.getBoundingClientRect().top;
+      if (by && !matchMedia("(prefers-reduced-motion: reduce)").matches) row.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], { duration: 150, easing: getComputedStyle(row).getPropertyValue("--ease").trim() || "ease-out" });
+      if (item.key === focused) row.focus({ preventScroll: true });
+    }
     this.markView(this.view);
   }
 
@@ -573,23 +602,8 @@ export class Sidebar {
 
   item(key) {
     const button = h("button.agent-btn", { type: "button", tabindex: "-1", "data-key": key });
-    button.addEventListener("click", (event) => {
-      if (button.dataset.pressed === "long") { delete button.dataset.pressed; return; }
-      void this.open(key);
-    });
+    button.addEventListener("click", () => void this.open(key));
     bindContextMenu(button, () => this.menu(key));
-    // A long press on a touch screen opens the same menu.
-    let timer = null;
-    const cancel = () => clearTimeout(timer);
-    button.addEventListener("pointerdown", (event) => {
-      if (event.pointerType !== "touch") return;
-      const { clientX, clientY } = event;
-      timer = setTimeout(() => {
-        button.dataset.pressed = "long";
-        contextMenu({ type: "longpress", target: button, defaultPrevented: false, clientX, clientY, preventDefault() {}, stopPropagation() {} }, button, this.menu(key));
-      }, LONG_PRESS);
-    });
-    for (const type of ["pointerup", "pointercancel", "pointerleave"]) button.addEventListener(type, cancel);
     const more = h("button.agent-more", { type: "button", tabindex: "-1", hidden: true, onclick: () => {
       const entry = this.find(key);
       if (entry) void this.fold(entry, !this.unfolded(entry));

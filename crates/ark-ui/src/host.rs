@@ -75,6 +75,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 const CANCEL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 mod copying;
+mod documents;
 mod groups;
 mod held;
 mod hub;
@@ -3657,6 +3658,7 @@ impl Host {
             | O::BoardRename
             | O::BoardDelete
             | O::Sections
+            | O::Documents
             | O::BoardAdd
             | O::BoardChange
             | O::BoardRemove
@@ -4766,7 +4768,11 @@ impl Host {
                     "orch",
                     r,
                 );
-                sections::on(&o, &s("op"), input["input"].clone())
+                sections::on(&o, &self.engine, &s("op"), input["input"].clone())
+            }
+            O::Documents => {
+                let o = self.resource_orchestrator(&r).await?;
+                documents::of(&o, &self.engine, &s("search")).await
             }
             O::BoardNew | O::BoardRename | O::BoardDelete => {
                 let o = self.resource_orchestrator(&r).await?;
@@ -6102,6 +6108,7 @@ impl Host {
                 }
             }
             "folder_sections" => self.folder_sections(&s("project"), params).await,
+            "folder_documents" => self.folder_documents(&s("project"), params).await,
             // The person's connected calendar for the Schedules calendar, read only. `connect`
             // is the one state only the person can end: no account, or a sign-in to make again.
             "calendar_events" => self.connected_calendar(&s("from"), &s("to")).await,

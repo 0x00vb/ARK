@@ -3907,10 +3907,135 @@ scenarios.sections = async (page) => {
 
   // The whole list goes and comes back.
   await view.getByRole("button", { name: "More" }).click();
-  await page.getByRole("menuitem", { name: "Remove section" }).click();
+  await page.getByRole("menuitem", { name: "Delete section" }).click();
   await page.locator(".side-row", { hasText: "Payments" }).waitFor({ state: "detached" });
   await toast.getByRole("button", { name: "Undo" }).click();
   await page.locator(".side-row", { hasText: "Payments" }).waitFor();
+};
+
+scenarios.documents = async (page) => {
+  await page.waitForFunction(() => window.ark.summary()?.location?.project);
+  const agents = () => page.evaluate(() => window.ark.view({ id: "agent", title: "Agent", agentConversation: true, render: (el) => el.append("the agent's chat") }));
+  await agents();
+  const project = () => page.evaluate(() => window.ark.summary().location.project);
+  const docs = page.locator(".docs:visible"), row = (words) => docs.locator(".docs-row", { hasText: words });
+  const kept = page.locator(".side-kept"), names = () => kept.locator(".side-row-name").allInnerTexts();
+  const order = async (...want) => { await page.waitForFunction((want) => JSON.stringify([...document.querySelectorAll(".side-kept .side-row-name")].map((e) => e.textContent)) === JSON.stringify(want), want).catch(async () => assert.deepEqual(await names(), want)); };
+  const menu = async (at, item) => { await at.click({ button: "right" }); await page.getByRole("menuitem", { name: item, exact: true }).click(); };
+
+  await page.locator('.side-row[data-view="documents"]').click();
+  await row("Prices.csv").waitFor();
+  const listed = await docs.locator(".docs-name").allInnerTexts();
+  assert.equal(listed.length, 3, `a text file is not a document: ${listed}`);
+  assert.equal(listed.at(-1), "Meeting.md", "the oldest is last");
+  await shot(page, "documents");
+
+  // By keyboard: search, down to the one found, open.
+  await page.keyboard.press("/");
+  await docs.locator(".docs-find").fill("AMPLIACION");
+  await row("Prices.csv").waitFor({ state: "detached" });
+  assert.equal(await docs.locator(".docs-row").count(), 1, "accents and capitals do not matter");
+  await docs.locator(".docs-find").fill("zzz");
+  await docs.locator(".empty").waitFor();
+  await shot(page, "documents-nothing");
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await row("Prices.csv").waitFor();
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await docs.locator(".docs-row").first().evaluate((e) => e === document.activeElement));
+
+  // One click opens it, beside the page.
+  await row("Prices.csv").click();
+  await page.getByText("Lamp").first().waitFor();
+  await shot(page, "documents-open");
+
+  // A document, a note and a list, kept in the sidebar.
+  await menu(row("Prices.csv"), "Show in sidebar");
+  await order("Prices.csv");
+  await page.evaluate(async (project) => {
+    await window.ark.call("folder_board", { project, op: "board_add", input: { goal: "Trip to Rosario" } });
+    const { shape } = await window.ark.call("folder_sections", { project, op: "offer", input: { proposal: "new", shape: { id: "new", title: "Clients", fields: [{ id: "name", label: "Name", kind: "text" }, { id: "deal", label: "Contract", kind: "file" }] } } });
+    const { offers } = await window.ark.call("folder_sections", { project, op: "list", input: {} });
+    await window.ark.call("folder_sections", { project, op: "save", input: { offer: offers[0].offer.id } });
+    return shape.id;
+  }, await project());
+  await order("Prices.csv", "Clients");
+  await page.locator('.side-row[data-view="notes"]').click();
+  await menu(page.locator(".note-item", { hasText: "Trip to Rosario" }), "Show in sidebar");
+  await order("Prices.csv", "Clients", "Trip to Rosario");
+
+  // Their order, by the menu and by dragging.
+  await menu(kept.filter({ hasText: "Trip to Rosario" }), "Move up");
+  await order("Prices.csv", "Trip to Rosario", "Clients");
+  await page.waitForTimeout(200);
+  const [from, to] = [await kept.nth(2).boundingBox(), await kept.nth(0).boundingBox()];
+  await page.mouse.move(from.x + 40, from.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 40, to.y + 12, { steps: 6 });
+  await shot(page, "documents-dragging");
+  await page.mouse.up();
+  await order("Clients", "Prices.csv", "Trip to Rosario");
+
+  // Each opens its thing.
+  await kept.nth(2).click();
+  await page.waitForFunction(() => [...document.querySelectorAll(".note-page input, .note-page textarea")].some((e) => e.value === "Trip to Rosario"));
+  await kept.nth(0).click();
+  await page.locator(".sect:visible").waitFor();
+  assert.equal(await kept.nth(0).getAttribute("aria-current"), "page");
+
+  // A file in a field goes to the project and opens from there.
+  const list = page.locator(".sect:visible");
+  await list.getByRole("button", { name: "New", exact: true }).click();
+  await list.getByLabel("Name", { exact: true }).fill("Ana");
+  await list.locator('.sect-file input[type="file"]').setInputFiles({ name: "Deal.csv", mimeType: "text/csv", buffer: Buffer.from("item,sum\nSailboat,900\n") });
+  await list.locator(".sect-file .sect-pick", { hasText: "Deal.csv" }).click();
+  await page.getByText("Sailboat").first().waitFor();
+  await list.locator(".sched-panel").getByRole("button", { name: "Save" }).click();
+  await list.locator(".sect-row", { hasText: "Ana" }).waitFor();
+
+  // A hidden list is still there, and its menu brings it back.
+  await page.locator(".sect:visible").getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Hide from sidebar" }).click();
+  await order("Prices.csv", "Trip to Rosario");
+  assert.ok(await page.locator(".sect:visible").isVisible(), "hiding does not close it");
+  await menu(kept.filter({ hasText: "Trip to Rosario" }), "Move up");
+  await order("Trip to Rosario", "Prices.csv");
+  await menu(kept.filter({ hasText: "Trip to Rosario" }), "Move down");
+  await page.locator(".sect:visible").getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Show in sidebar" }).click();
+  await order("Clients", "Prices.csv", "Trip to Rosario");
+
+  await page.reload();
+  await page.waitForFunction(() => window.ark?.summary()?.location?.project);
+  await agents();
+  await order("Clients", "Prices.csv", "Trip to Rosario");
+  await kept.nth(1).click();
+  await page.getByText("Lamp").first().waitFor();
+
+  // What did not answer is not "none", and asking again finds them.
+  const silent = (route) => (route.request().postData()?.includes('"folder_documents"') ? route.abort() : route.continue());
+  await page.route("**/rpc", silent);
+  await page.locator('.side-row[data-view="documents"]').click();
+  await page.getByText("Not everything answered").waitFor();
+  await page.waitForTimeout(700);
+  await shot(page, "documents-silent");
+  await page.unroute("**/rpc", silent);
+  await page.getByRole("button", { name: "Look again" }).click();
+  await row("Prices.csv").waitFor();
+
+  await page.locator('.side-row[data-view="documents"]').click();
+  await row("Prices.csv").waitFor();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForTimeout(250);
+  await shot(page, "documents-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.locator("#close-pane").click();
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.waitForTimeout(300);
+  await shot(page, "documents-390");
+  await row("Meeting.md").click();
+  await page.getByText("We agreed.").first().waitFor();
+  await page.waitForFunction(() => { const box = [...document.querySelectorAll("p, .md-block")].find((e) => e.textContent.includes("We agreed."))?.getBoundingClientRect(); return box && box.left >= 0 && box.right <= innerWidth; });
+  await shot(page, "documents-390-open");
 };
 
 const run = scenarios[scenario];

@@ -1,3 +1,16 @@
+# Documents, and what the person keeps in the sidebar (2026-12-28)
+
+| Item | State |
+|---|---|
+| Where | On main, not tagged |
+| Change | ADR 0176. A Documents page over every project, agent and computer; documents, notes and sections shown in or hidden from the sidebar, in the person's order; a file in a section's field opens (it was asked for without a chat); search without accents |
+| Tests | `ark-files` documents, `ark-ui` `agent_files` and `hub` (from another computer), page scenario `documents_are_found_and_kept_in_the_sidebar`: light, dark, 390 px, keyboard, drag |
+| Not verified | Two real computers, a real phone (long press, order by touch), an older computer |
+| Review | qa (haiku): fail. Fixed with a test each: a silent runtime read as "No documents yet"; moving a row sent the hidden ones last; a project where only agents had chats showed none of its files. Fixed without one: a long press opened while the finger moved. Not taken: a computer of the team gets no new reach (it could list and open the same files before), nested folders are walked once. The fixes were not reviewed again |
+| Time | A look over 19,000 PDFs in 400 folders: 0.19 s, debug build, this Mac |
+| Gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh`, 654 s: Rust 2456 of 2456, page scenarios 75 of 75, node 68 of 68, clippy, release build and simulated bench pass; WebKit 395 of 398. Two were a defect of this change (a field name used twice: tiles moved when the window opened), fixed after. The third is on main since the screens of sections (agents asked for in an app without them); the session that releases has the fix. After the fix, one line of page code: WebKit 398 of 398, scenarios 75 of 75, the Rust steps not run again. `a task is made for, given to and taken back...` fails alone and passes in the full list: it reads before the save, fix in the same place. Logs `../board/evidence/sections-20261228/documents/` |
+| Next | Plugins with isolated code (`../board/evidence/sections-20261228/wall/README.md`) |
+
 # Sections after their first walk (2026-12-28)
 
 | Item | State |
@@ -7,7 +20,6 @@
 | Live | Haiku, one run each, on c42938f3 (before the last two): offered a section 5 of 5, every row kept 5 of 5, a file where a file is right 3 of 3, no total on a price, the link in the answer 3 of 5 |
 | Review | qa (haiku): fail (an offer that links to a removed section stopped the whole list), fixed with a test, with the cents of a column on a phone and a title of two lines. The fixes were not reviewed again |
 | Gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on ddf1e1d7, 615 s, every step passed: Rust 2447 of 2447, page scenarios 74 of 74, node 68 of 68, WebKit 396 (1 skipped), simulated bench. Log `../board/evidence/sections-20261228/first-walk/ci.log` |
-| Known | A file in a section's field does not open yet: it is asked for without a chat. Fixed on branch `documents` |
 | Not verified | The link under the answer and whole results with a live model; two real computers; a real phone |
 | Next | Documents in the sidebar (branch `documents`) |
 

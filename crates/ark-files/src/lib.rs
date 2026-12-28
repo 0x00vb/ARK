@@ -21,6 +21,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+mod documents;
 mod format;
 pub mod formula;
 mod images;
@@ -31,6 +32,7 @@ mod tool;
 mod view;
 mod xml;
 
+pub use documents::{Look, Paper};
 pub use format::csv_rows;
 pub use images::{images, AttachedImage, MAX_IMAGES, MAX_IMAGES_BYTES, MAX_IMAGE_BYTES};
 pub use model::{

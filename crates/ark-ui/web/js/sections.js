@@ -24,7 +24,7 @@ const NARROW = 560;
 const looks = () => { try { return JSON.parse(localStorage.getItem(LOOK)) || {}; } catch { return {}; } };
 
 /// One view of the window for each section, so the sidebar, Search and the title know it.
-export function registerSections(ark, store) {
+export function registerSections(ark, store, kept) {
   const known = new Map();
   const count = new Intl.NumberFormat();
   const sync = () => {
@@ -42,7 +42,7 @@ export function registerSections(ark, store) {
       const { section, offer } = now.get(id);
       registry.views.delete(id);
       known.delete(id); known.set(id, key);
-      ark.view({ id, title: section.title, icon: "sheet", nav: section.title, row: true, waits: !!offer, render: (el, params) => sectionView(el, ark, store, section.id, params, count) });
+      ark.view({ id, title: section.title, icon: "sheet", nav: section.title, row: true, waits: !!offer, render: (el, params) => sectionView(el, ark, store, kept, section.id, params, count) });
     }
     if (!order.length) ark.refreshNavigation();
     ark.refreshViewTitle?.();
@@ -51,7 +51,7 @@ export function registerSections(ark, store) {
   sync();
 }
 
-function sectionView(el, ark, store, id, params, count) {
+function sectionView(el, ark, store, kept, id, params, count) {
   el.classList.add("sect");
   const find = h("input.note-find.sect-find", { type: "search", placeholder: "Search", "aria-label": "Search", spellcheck: "false" });
   const views = h("div.segs", { role: "group", "aria-label": "View", hidden: true }, [["list", "List"], ["board", "Board"]].map(([v, words]) => h("button.seg", { type: "button", "data-shows": v, onclick: () => setLook(v) }, words)));
@@ -165,7 +165,7 @@ function sectionView(el, ark, store, id, params, count) {
     await ask("save", { offer: offer.id });
   }, () => ask("undo", { section: id }), field.total ? `No total of ${field.label}` : `${field.label} adds up`);
 
-  const removeSection = () => shape(() => ask("remove", { section: id }), () => ask("undo", { section: id }), `${at.section.title} removed`);
+  const removeSection = () => shape(() => ask("remove", { section: id }), () => ask("undo", { section: id }), `${at.section.title} deleted`);
 
   async function takeOffer(offer, save) {
     try {
@@ -193,7 +193,8 @@ function sectionView(el, ark, store, id, params, count) {
     found?.count ? { label: "Export", run: () => void exportRows() } : null,
     amounts().length && !at.away && !at.offer ? { label: "Totals", items: () => amounts().map((f) => ({ label: f.label, current: !!f.total, run: () => void total(f) })) } : null,
     { label: "Change with ARK", run: () => void ark.compose(`In “${at.section.title}”: `) },
-    at.away ? null : { label: "Remove section", danger: true, run: () => void removeSection() },
+    at.offer ? null : kept.item({ kind: "section", id }),
+    at.away ? null : { label: "Delete section", danger: true, run: () => void removeSection() },
   ];
 
   // ---- bringing in a table -------------------------------------------------------------------

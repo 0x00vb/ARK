@@ -1133,6 +1133,7 @@ impl Host {
             | "folder_schedule"
             | "folder_board"
             | "folder_sections"
+            | "folder_documents"
             | "calendar_events"
             | "attention_clear"
             | "attention_open"

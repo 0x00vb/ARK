@@ -104,7 +104,7 @@ async function empty(folder) {
 
 if (process.argv[2] === "--age") {
   const on = await pinnedOn();
-  console.log(on ? `pinned on ${on}, ${days(on)} days ago` : "no pins yet");
+  console.log(on ? `pinned on ${on}, ${days(on)} days ago` : "no pins yet"); // vstack-ok: the script's own output
   process.exit(0);
 }
 

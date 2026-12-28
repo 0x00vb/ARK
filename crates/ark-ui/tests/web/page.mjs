@@ -2226,7 +2226,7 @@ async function browserget(page) {
   const timing = await page.evaluate(() => window.timing);
   assert.ok(timing.shown - timing.host >= 250, `nothing for the first 300 ms, shown after ${timing.shown - timing.host}`);
 
-  // Getting: a named bar and one line, no runtime words, Back and Reload held.
+  // A person reads no runtime words here, and cannot go back or reload before there is a page.
   assert.equal(await opening.getAttribute("role"), "status");
   assert.equal(await bar.getAttribute("aria-label"), "Getting the browser ready");
   assert.equal(await bar.evaluate(el => el.value), 42);

@@ -2,11 +2,10 @@
 
 import { h, clear, icon } from "./dom.js";
 import { dropIntoProject } from "./drop.js";
-import { dayFrom } from "./due.js";
-import { isAmount, mark, optionOf, options, parse, refusal, show, showNamed, showWhole, shownFields } from "./section-values.js";
+import { inputs } from "./section-inputs.js";
+import { isAmount, parse, refusal, show, showNamed, showWhole, shownFields } from "./section-values.js";
 import { Refused } from "./section-store.js";
 
-const CHIPS = 5;
 const FOUND = 8;
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
@@ -46,55 +45,6 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
   const ready = () => { save.disabled = saving || gone || away() || !typed[fields[0].id].trim() || (!!base && !fields.some(changed)); };
   const say = (f, words) => { const p = parts.get(f.id); p.why.textContent = words || ""; p.element.toggleAttribute("data-wrong", !!words); };
   const set = (f, value) => { typed[f.id] = value; say(f, ""); keep(); };
-
-  function amount(f) {
-    const input = h("input.sched-input", { inputmode: "decimal", autocomplete: "off", "aria-label": f.label, value: typed[f.id] });
-    // Only what a number is written with gets in.
-    input.onbeforeinput = (e) => { if (e.data && /[^\d٠-٩۰-۹٫٬\u061c\u200e\u200f.,\s\u00a0\u202f'’\-−]/.test(e.data)) e.preventDefault(); };
-    input.oninput = () => set(f, input.value);
-    input.onblur = () => {
-      const got = parse(f, input.value, by);
-      if (got.wrong) say(f, got.wrong); else if (got.value) { typed[f.id] = show(f, got.value, by); input.value = typed[f.id]; keep(); }
-    };
-    return { control: h("span.sect-amount", f.kind === "money" ? h("span.sect-mark", { "aria-hidden": "true" }, mark(f.currency)) : null, input), put: () => { input.value = typed[f.id]; } };
-  }
-
-  function words(f) {
-    const input = h("textarea.sched-words", { rows: 1, maxlength: "4000", "aria-label": f.label }, typed[f.id]);
-    input.oninput = () => set(f, input.value);
-    return { control: input, put: () => { input.value = typed[f.id]; } };
-  }
-
-  function date(f) {
-    // An empty date control shows today, as if it were set.
-    const control = h("div.sect-file");
-    const put = () => {
-      const input = h("input.sched-input", { type: "date", "aria-label": f.label, value: typed[f.id] });
-      input.onchange = () => { set(f, input.value); if (!input.value) put(); };
-      control.replaceChildren(...(typed[f.id] ? [input, h("button.icon-btn", { type: "button", "aria-label": `Take ${f.label} out`, onclick: () => { set(f, ""); put(); control.firstChild.focus(); } }, icon("x"))]
-        : [h("button.btn.small", { type: "button", "aria-label": `Add ${f.label}`, onclick: () => { set(f, dayFrom(0)); put(); control.firstChild.focus(); } }, "Add date")]));
-    };
-    put();
-    return { control, put };
-  }
-
-  function choice(f) {
-    const listed = options(f);
-    const now = optionOf(f, typed[f.id]);
-    if (now?.removed) listed.push(now);
-    if (listed.length > CHIPS) {
-      const pick = h("select.sched-input", { "aria-label": f.label }, h("option", { value: "" }, ""), listed.map((o) => h("option", { value: o.id }, o.label)));
-      pick.value = typed[f.id];
-      pick.onchange = () => set(f, pick.value);
-      return { control: pick, put: () => { pick.value = typed[f.id]; } };
-    }
-    const chips = h("div.sched-agents", { role: "group", "aria-label": f.label });
-    const put = () => { for (const b of chips.children) b.setAttribute("aria-pressed", String(b.dataset.id === typed[f.id])); };
-    // A second press takes the choice back.
-    chips.append(...listed.map((o) => h("button.sect-chip", { type: "button", "data-id": o.id, onclick: () => { set(f, typed[f.id] === o.id ? "" : o.id); put(); } }, h("span.sect-dot", { "data-tone": o.tone }), o.label)));
-    put();
-    return { control: chips, put };
-  }
 
   function link(f) {
     const button = h("button.sect-pick", { type: "button", "aria-haspopup": "dialog", "aria-label": f.label });
@@ -161,9 +111,9 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
     return { control, put };
   }
 
-  const kinds = { text: words, number: amount, money: amount, date, choice, link, file };
+  const own = { link, file };
   for (const f of fields) {
-    const { control, put } = kinds[f.kind](f);
+    const { control, put } = own[f.kind]?.(f) || inputs[f.kind](f, { typed: () => typed[f.id], set: (text) => set(f, text), wrong: (words) => say(f, words), by });
     const theirs = h("div.sect-theirs"), wrong = h("p.sched-why");
     const element = h("div.sect-field", { "data-field": f.id }, h("span.sect-label", { "aria-hidden": "true" }, f.label), control, wrong, theirs);
     parts.set(f.id, { element, put, why: wrong, theirs });

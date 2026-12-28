@@ -55,7 +55,7 @@ const NODE = {
   text: (n) => ({ text: text(n.text, LONG), as: Object.hasOwn(AS, n.as ?? "plain") ? n.as ?? "plain" : no("a look") }),
   button: (n, _, paper) => ({ text: text(n.text), main: flag(n.main), off: flag(n.off), open: n.open == null ? null : text(n.open), print: n.print == null ? null : { name: text(n.print.name), body: paper(n.print.body) } }),
   field: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), inside: flag(n.inside) }; },
-  choice: (n) => ({ field: { id: "value", kind: "choice", label: text(n.label), options: listOf(n.options, 50).map((o) => ({ id: text(o.id), label: text(o.label), tone: TONES.includes(o.tone) ? o.tone : null })) }, value: n.value == null ? "" : text(n.value) }),
+  choice: (n) => ({ field: { id: "value", kind: "choice", label: text(n.label), options: listOf(n.options, 50).map((o) => ({ id: text(o.id), label: text(o.label), tone: TONES.includes(o.tone) ? o.tone : null })) }, value: n.value == null ? "" : text(typeof n.value === "object" ? n.value.choice : n.value) }),
   total: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), quiet: flag(n.quiet) }; },
   chart: (n) => {
     const field = kindOf({ ...n, kind: n.kind ?? "number" });

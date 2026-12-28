@@ -115,6 +115,20 @@ test("a button waits for the code, a line is taken out, a choice is told", async
   assert.equal(await page.locator(".pl-empty").textContent(), "Scan something");
 });
 
+test("a choice takes an id, or what its event gave", async () => {
+  const choice = (value) => [{ is: "choice", key: "how", label: "How", options: [{ id: "a", label: "Now" }, { id: "b", label: "Later" }], value }];
+  const pressed = () => page.locator('.pl-screen [aria-pressed="true"]').allTextContents();
+  assert.equal(await draw(choice("a")), "drawn");
+  assert.deepEqual(await pressed(), ["Now"]);
+  await page.getByRole("button", { name: "Later" }).click();
+  const [{ value }] = await events();
+  assert.equal(await draw(choice(value)), "drawn");
+  assert.deepEqual(await pressed(), ["Later"]);
+  assert.equal(await draw(choice(null)), "drawn");
+  assert.deepEqual(await pressed(), []);
+  for (const wrong of [{ text: "a" }, { choice: 1 }, ["a"], 1]) assert.equal(await draw(choice(wrong)), "Unreadable");
+});
+
 test("what is not a component is refused whole, and the screen stays", async () => {
   await draw(desk([["Lamp", 1]]));
   const before = await page.locator(".pl-screen").innerHTML();

@@ -1228,6 +1228,8 @@ async function board(page) {
 
   // Drag "Pick a title" above "Draft chapter 3", then "Draft chapter 3" into In progress.
   const drag = async (title, to) => {
+    // A card that still moves to its new place is measured where it is not going to be.
+    await page.waitForFunction(() => !document.getAnimations().some((a) => a.playState === "running"));
     const from = await page.locator(".bd-card", { hasText: title }).boundingBox();
     await page.mouse.move(from.x + 40, from.y + from.height / 2);
     await page.mouse.down();
@@ -1961,7 +1963,7 @@ async function browserview(page) {
   const until = (what) => page.waitForFunction((w) => window.calls.at(-1)?.[0] === w, what);
 
   // A local address typed without a scheme opens over http, at the panel's place in the pane.
-  await page.waitForFunction(() => window.ark.location?.session);
+  await page.waitForFunction(() => window.ark.summary?.()?.location?.session);
   await page.evaluate(() => window.ark.openPanel("browser", { locator: "localhost:3000" }));
   await page.waitForFunction(() => window.calls.some((c) => c[0] === "show" && c[2] === "http://localhost:3000"));
   // Wait for the pane to finish opening, then compare the last place with the pane.

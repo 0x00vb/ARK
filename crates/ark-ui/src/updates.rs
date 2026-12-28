@@ -48,7 +48,8 @@ pub enum Status {
         version: String,
         /// The person's switch: ARK restarts on its own when nothing works.
         auto: bool,
-        /// After a day of waiting: the program an agent started that keeps the restart waiting.
+        /// After a day of waiting: the program, started by an agent or running in a Terminal, that
+        /// keeps the restart waiting.
         #[serde(skip_serializing_if = "Option::is_none")]
         waiting_on: Option<String>,
     },
@@ -104,7 +105,11 @@ fn settings_path(app: &AppHandle) -> anyhow::Result<std::path::PathBuf> {
 
 /// The stored switch. Missing: off. Unreadable: off, with a warning.
 fn load(app: &AppHandle) -> bool {
-    let read = settings_path(app).and_then(|path| match std::fs::read(&path) {
+    load_at(settings_path(app))
+}
+
+fn load_at(path: anyhow::Result<std::path::PathBuf>) -> bool {
+    let read = path.and_then(|path| match std::fs::read(&path) {
         Ok(bytes) => Ok(serde_json::from_slice::<Settings>(&bytes)?),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
         Err(error) => Err(error.into()),
@@ -127,11 +132,7 @@ pub(crate) fn auto() -> bool {
 /// Keep the person's choice. A failed write changes nothing.
 #[cfg_attr(debug_assertions, allow(dead_code))]
 pub(crate) fn set_auto(app: &AppHandle, on: bool) -> anyhow::Result<()> {
-    let path = settings_path(app)?;
-    if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    std::fs::write(&path, serde_json::to_vec(&Settings { auto: on })?)?;
+    set_auto_file(&settings_path(app)?, on)?;
     AUTO.store(on, Ordering::Release);
     if let Status::Ready {
         current, version, ..
@@ -144,6 +145,23 @@ pub(crate) fn set_auto(app: &AppHandle, on: bool) -> anyhow::Result<()> {
             waiting_on: None,
         });
     }
+    Ok(())
+}
+
+/// The six-hour check runs only when no update is on its way or waiting: a Ready update is
+/// never downloaded again.
+fn checks_again(status: &Status) -> bool {
+    matches!(
+        status,
+        Status::Idle { .. } | Status::Current { .. } | Status::Failed { .. }
+    )
+}
+
+fn set_auto_file(path: &std::path::Path, on: bool) -> anyhow::Result<()> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(path, serde_json::to_vec(&Settings { auto: on })?)?;
     Ok(())
 }
 
@@ -233,11 +251,7 @@ pub(crate) fn start(app: AppHandle) {
         }
         loop {
             tokio::time::sleep(CHECK_EVERY).await;
-            let free = matches!(
-                status(),
-                Status::Idle { .. } | Status::Current { .. } | Status::Failed { .. }
-            );
-            if auto() && free {
+            if auto() && checks_again(&status()) {
                 check_and_install(checker.clone()).await;
             }
         }
@@ -291,12 +305,13 @@ fn name_the_program(ready_for: Duration, blocker: &Option<crate::host::Blocker>)
     else {
         return;
     };
-    let named = match blocker {
-        Some(crate::host::Blocker::Program(program)) if ready_for >= NAME_AFTER => {
-            Some(program.clone())
-        }
-        _ => None,
-    };
+    let named =
+        match blocker {
+            Some(
+                crate::host::Blocker::Program(program) | crate::host::Blocker::Terminal(program),
+            ) if ready_for >= NAME_AFTER => Some(program.clone()),
+            _ => None,
+        };
     if named != waiting_on {
         set(Status::Ready {
             current,
@@ -427,7 +442,7 @@ async fn check_and_install(app: AppHandle) {
     });
     tracing::info!(%version, "native update is ready for restart");
     let body = if auto() {
-        "ARK restarts to update when no agent is working."
+        "ARK restarts to update when you're not using it."
     } else {
         "It will be used after you quit and open ARK."
     };
@@ -467,6 +482,8 @@ fn replacement_location_for(executable: &std::path::Path) -> std::io::Result<()>
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     #[test]
@@ -518,6 +535,117 @@ mod tests {
             serde_json::to_string(&Settings { auto: true }).unwrap(),
             r#"{"auto":true}"#
         );
+    }
+
+    /// Log lines written while a test runs.
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
+        type Writer = Captured;
+        fn make_writer(&'a self) -> Captured {
+            self.clone()
+        }
+    }
+
+    fn read_logged(path: std::path::PathBuf) -> (bool, String) {
+        let log = Captured::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log.clone())
+            .with_ansi(false)
+            .finish();
+        let on = tracing::subscriber::with_default(subscriber, || load_at(Ok(path)));
+        let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        (on, text)
+    }
+
+    #[test]
+    fn a_missing_file_reads_as_off_quietly_and_a_corrupt_one_reads_as_off_with_a_warning() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("updates.json");
+        assert_eq!(read_logged(path.clone()), (false, String::new()));
+        std::fs::write(&path, br#"{"auto":true}"#).unwrap();
+        assert_eq!(read_logged(path.clone()), (true, String::new()));
+        std::fs::write(&path, b"{ not json").unwrap();
+        let (on, log) = read_logged(path.clone());
+        assert!(!on);
+        assert!(
+            log.contains("WARN") && log.contains("the automatic update setting could not be read"),
+            "{log}"
+        );
+        set_auto_file(&path, true).unwrap();
+        assert!(read_logged(path).0, "the next change rewrites it");
+    }
+
+    #[test]
+    fn the_six_hour_check_runs_only_when_nothing_is_on_its_way_or_waiting() {
+        let current = String::from("1.0.0");
+        let version = String::from("1.1.0");
+        let states = [
+            (
+                Status::Idle {
+                    current: current.clone(),
+                },
+                true,
+            ),
+            (
+                Status::Current {
+                    current: current.clone(),
+                },
+                true,
+            ),
+            (
+                Status::Failed {
+                    current: current.clone(),
+                    kind: Failure::Check,
+                },
+                true,
+            ),
+            (
+                Status::Checking {
+                    current: current.clone(),
+                },
+                false,
+            ),
+            (
+                Status::Downloading {
+                    current: current.clone(),
+                    version: version.clone(),
+                    downloaded: 1,
+                    total: None,
+                },
+                false,
+            ),
+            (
+                Status::Installing {
+                    current: current.clone(),
+                    version: version.clone(),
+                },
+                false,
+            ),
+            (
+                Status::Ready {
+                    current,
+                    version,
+                    auto: true,
+                    waiting_on: None,
+                },
+                false,
+            ),
+        ];
+        for (status, checks) in states {
+            assert_eq!(checks_again(&status), checks, "{status:?}");
+        }
     }
 
     #[cfg(target_os = "macos")]

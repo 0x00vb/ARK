@@ -1,7 +1,7 @@
 //! When the app may restart itself to finish an update without losing anything the person or
 //! an agent is doing (ADR 0054, amendment). Quiet is wider than [`Host::busy`]: a restart also
-//! waits for a question, a waiting message, a program an agent started, an open Terminal, a
-//! schedule about to run, and the person at work. It never cancels or stops anything: it waits.
+//! waits for a question, a waiting message, a program an agent started, a Terminal with a
+//! program in front, a schedule about to run, and the person at work. It never cancels or stops anything: it waits.
 //!
 //! A restart goes through [`ark_interact::ark_orchestrate::admission`], so nothing starts
 //! between the last check and the end of the process.
@@ -33,8 +33,8 @@ pub enum Blocker {
     Waiting,
     /// A program an agent started still runs: its command.
     Program(String),
-    /// A Terminal is open. Its scrollback does not survive a restart.
-    Terminal,
+    /// A Terminal has a program in front (not an idle prompt): its name.
+    Terminal(String),
     /// A schedule is due soon.
     Schedule,
     /// A window saw the person's input a moment ago.
@@ -115,8 +115,8 @@ impl Host {
                 NAME_MAX,
             )));
         }
-        if self.terminals.any_open() {
-            return Some(Blocker::Terminal);
+        if let Some(program) = self.terminals.program_in_front() {
+            return Some(Blocker::Terminal(ark_os::text::clip(&program, NAME_MAX)));
         }
         let soon = now + SCHEDULE_SOON_MS;
         let due = self.orchs.list().iter().any(|o| {
@@ -279,7 +279,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
-    async fn an_open_terminal_blocks_until_it_is_closed() {
+    async fn an_idle_terminal_does_not_block_and_a_program_in_front_does() {
         let dir = tempfile::tempdir().unwrap();
         let work = tempfile::tempdir().unwrap();
         let host = host(dir.path(), 1).await;
@@ -287,9 +287,26 @@ mod tests {
             .terminals
             .open(&host.feed, "p", work.path().to_path_buf(), 80, 24)
             .unwrap();
-        assert_eq!(host.blocker(), Some(Blocker::Terminal));
+        until(|| host.blocker().is_none()).await;
+        host.terminals
+            .write_for("p", &opened.session, "sleep 30\n")
+            .unwrap();
+        until(|| host.blocker() == Some(Blocker::Terminal("sleep".into()))).await;
+        host.terminals
+            .write_for("p", &opened.session, "\u{3}")
+            .unwrap();
+        until(|| host.blocker().is_none()).await;
         host.terminals.close(&opened.session);
-        assert_eq!(host.blocker(), None);
+    }
+
+    async fn until(mut done: impl FnMut() -> bool) {
+        for _ in 0..200 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("it did not happen");
     }
 
     #[tokio::test(flavor = "multi_thread")]

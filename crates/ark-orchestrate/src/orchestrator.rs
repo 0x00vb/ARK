@@ -735,6 +735,7 @@ impl Orchestrator {
 
     /// Create a task for `agent` and schedule it. Returns its id at once.
     pub fn submit(&self, agent: &str, spec: TaskSpec) -> Result<String, OrchError> {
+        let _admitted = crate::admission().enter().ok_or(OrchError::Restarting)?;
         let id = self
             .inner
             .create_task(agent, spec, Origin::External, None)?;
@@ -768,6 +769,7 @@ impl Orchestrator {
             }
             return Ok(task.id);
         }
+        let _admitted = crate::admission().enter().ok_or(OrchError::Restarting)?;
         let id = self
             .inner
             .create_run(agent, spec, Origin::External, None, Some(&key))?;

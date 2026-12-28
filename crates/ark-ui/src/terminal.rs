@@ -38,6 +38,64 @@ struct Shell {
     /// Whether `by_project` points at this shell. Program setup terminals do not.
     mapped: bool,
     cwd: String,
+    inside: Inside,
+}
+
+/// What the PTY holds, to tell an idle prompt from a program in front.
+enum Inside {
+    /// A shell, by its process id. It is idle while its own process group is in front.
+    Shell(Option<u32>),
+    /// A program that is the whole terminal: its command's name.
+    Program(String),
+}
+
+impl Shell {
+    /// The name of the program in front, or `None` for an ended terminal and an idle prompt.
+    fn in_front(&self) -> Option<String> {
+        if self.state.lock().unwrap().ended {
+            return None;
+        }
+        match &self.inside {
+            Inside::Program(name) => Some(name.clone()),
+            Inside::Shell(pid) => self.front_of(*pid),
+        }
+    }
+
+    #[cfg(unix)]
+    fn front_of(&self, shell: Option<u32>) -> Option<String> {
+        let Some(front) = self.master.process_group_leader() else {
+            return Some(UNNAMED.into());
+        };
+        if shell.is_some_and(|pid| i64::from(pid) == i64::from(front)) {
+            return None;
+        }
+        Some(command_name(front))
+    }
+
+    #[cfg(not(unix))]
+    fn front_of(&self, _shell: Option<u32>) -> Option<String> {
+        Some(UNNAMED.into())
+    }
+}
+
+const UNNAMED: &str = "a program";
+
+/// The name of the command a process runs, as `ps` shows it.
+#[cfg(unix)]
+fn command_name(pid: i32) -> String {
+    std::process::Command::new("ps")
+        .args(["-o", "comm=", "-p", &pid.to_string()])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| {
+            let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            std::path::Path::new(&line)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| UNNAMED.into())
 }
 
 #[derive(Default)]
@@ -152,6 +210,7 @@ impl Terminals {
         keep_credentials_out(&mut cmd);
         cmd.env("TERM", "xterm-256color");
         let mut child = pair.slave.spawn_command(cmd)?;
+        let shell_pid = child.process_id();
         let mut reader = pair.master.try_clone_reader()?;
         let writer = pair.master.take_writer()?;
         let id = format!("term-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
@@ -211,6 +270,7 @@ impl Terminals {
                 project: project.to_string(),
                 mapped: true,
                 cwd: cwd.clone(),
+                inside: Inside::Shell(shell_pid),
             },
         );
         self.by_project
@@ -330,6 +390,11 @@ impl Terminals {
                 project: format!("\u{0}{id}"),
                 mapped: false,
                 cwd: cwd.clone(),
+                inside: Inside::Program(
+                    std::path::Path::new(&argv[0])
+                        .file_name()
+                        .map_or_else(|| UNNAMED.into(), |n| n.to_string_lossy().into_owned()),
+                ),
             },
         );
         Ok(Opened {
@@ -461,13 +526,14 @@ impl Terminals {
         })
     }
 
-    /// Whether a shell or program still runs in a Terminal.
-    pub fn any_open(&self) -> bool {
+    /// The program in front in any Terminal: a command a shell runs, or a program that is the
+    /// whole terminal. An idle shell prompt is not one.
+    pub fn program_in_front(&self) -> Option<String> {
         self.shells
             .lock()
             .unwrap()
             .values()
-            .any(|s| !s.state.lock().unwrap().ended)
+            .find_map(Shell::in_front)
     }
 
     /// End a shell. Its process gets a hangup when the PTY closes.
@@ -672,6 +738,49 @@ mod tests {
             }
         }
         history
+    }
+
+    #[cfg(unix)]
+    fn until(mut done: impl FnMut() -> bool) {
+        for _ in 0..200 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("it did not happen");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_idle_prompt_is_not_in_front_and_a_command_is_until_it_ends() {
+        let _env = lock();
+        std::env::set_var("SHELL", "/bin/sh");
+        let (terminals, feed) = (terminals(), crate::host::Feed::new());
+        let dir = tempfile::tempdir().unwrap();
+        let opened = terminals
+            .open(&feed, "p", dir.path().to_path_buf(), 100, 24)
+            .unwrap();
+        until(|| terminals.program_in_front().is_none());
+        terminals
+            .write_for("p", &opened.session, "sleep 30\n")
+            .unwrap();
+        until(|| terminals.program_in_front().as_deref() == Some("sleep"));
+        terminals.write_for("p", &opened.session, "\u{3}").unwrap();
+        until(|| terminals.program_in_front().is_none());
+        terminals.close(&opened.session);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_terminal_is_in_front_until_it_ends_and_an_ended_one_is_not() {
+        let _env = lock();
+        let (terminals, feed) = (terminals(), crate::host::Feed::new());
+        let opened = program(&terminals, &feed, "sleep 1", &[]);
+        assert_eq!(terminals.program_in_front().as_deref(), Some("sh"));
+        until(|| terminals.opened(&opened.session).unwrap().ended);
+        assert_eq!(terminals.program_in_front(), None);
+        terminals.close(&opened.session);
     }
 
     /// A `PATH` the caller passes is kept: the usual places come after it, never instead.

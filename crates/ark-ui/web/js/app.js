@@ -3,6 +3,7 @@
 
 import { contextMenu, controlActions, bindContextMenu } from "./context-menu.js";
 import { connect, reportInput } from "./transport.js";
+import { watchHolds } from "./hold.js";
 import { h, icon, clear, $, hydrateIcons, tokens, ago, agentFace } from "./dom.js";
 import { markdown } from "./md.js";
 import { Thread, approvalCard } from "./conversation.js";
@@ -53,7 +54,10 @@ import { openLinksOutside, openPlaces, setOpener } from "./links.js";
 import { hereUrl, loopbackPort } from "./ports.js";
 
 const transport = connect();
-if (transport.updates) reportInput(transport.updates);
+if (transport.updates) {
+  reportInput(transport.updates);
+  watchHolds();
+}
 const openInBrowser = (url) => transport.openLink
   ? transport.openLink(url).catch(() => window.open(url, "_blank", "noopener"))
   : window.open(url, "_blank", "noopener");

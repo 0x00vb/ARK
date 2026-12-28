@@ -71,9 +71,9 @@ async function fixture(run, outcome = "success", runtime = "fixture") {
       if (req.url === "/rpc") {
         let body = ""; for await (const chunk of req) body += chunk;
         const { method, params } = JSON.parse(body);
-        if (method === "send" && outcome === "send-failure") {
+        if (method === "send" && ["send-failure", "restarting"].includes(outcome)) {
           calls.push({ method, params });
-          res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ ok: false, error: "No model answered" })); return;
+          res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ ok: false, error: outcome === "restarting" ? "ARK is restarting" : "No model answered" })); return;
         }
         const result = await rpc(method, params);
         if (outcome === "failure" && method === "resource" && params.operation.kind === "upload_add") {
@@ -278,3 +278,15 @@ test("text put back after a failed send is saved as the draft", async () => fixt
   await page.waitForFunction(() => document.querySelector("#input").value === "Plan the week.");
   assert.equal(await draft(page), "Plan the week.");
 }, "send-failure"));
+
+test("a send refused while the app restarts keeps its text as the draft, there after the relaunch", async () => fixture(async (page, { settle }) => {
+  const input = page.locator("#input");
+  await input.fill("Plan the week.");
+  await input.press("Enter");
+  await settle();
+  await page.waitForFunction(() => document.querySelector("#input").value === "Plan the week.");
+  assert.equal(await draft(page), "Plan the week.");
+  await page.reload();
+  await page.locator('#agents .agent-btn[data-key="ark"]').waitFor({ state: "attached" });
+  assert.equal(await input.inputValue(), "Plan the week.");
+}, "restarting"));

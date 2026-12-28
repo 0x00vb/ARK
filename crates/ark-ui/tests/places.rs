@@ -4123,15 +4123,15 @@ async fn the_schedules_of_agents_on_the_linked_computer_are_listed_and_kept_ther
         ask("list", here.clone(), None).await.unwrap()[0]["paused"],
         false
     );
-    let changed = a
-        .call(
-            "folder_schedule",
-            json!({"project": here, "place": "vps", "op": "set", "input": {"schedule": id, "objective": "other"}}),
-        )
-        .await;
+    a.call(
+        "folder_schedule",
+        json!({"project": here, "place": "vps", "op": "set", "input": {"schedule": id, "objective": "other"}}),
+    )
+    .await
+    .unwrap();
     assert_eq!(
-        said(changed),
-        "a schedule of an agent on vps is changed on vps"
+        ask("list", here.clone(), None).await.unwrap()[0]["objective"],
+        "other"
     );
     ask("delete", here.clone(), Some(id)).await.unwrap();
     assert_eq!(ask("list", here, None).await.unwrap(), json!([]));

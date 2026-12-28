@@ -77,7 +77,7 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
     state: task?.state || "todo",
     saving: false,
   };
-  const far = !!task?.place;
+  const far = !!task?.away;
   const box = h("div.sched-form.task-form", { role: "group", "aria-label": task ? task.title : "New task" });
   const why = h("p.sched-why", { role: "status" });
   const words = h("textarea.sched-words", { rows: 2, placeholder: "What needs doing?", "aria-label": "Task", readOnly: far });
@@ -90,7 +90,7 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
   const ready = () => { save.disabled = f.saving || !f.words.trim() || (repeats() && !f.agent); };
 
   function draw() {
-    const people = [null, ...(task ? store.agents.filter((a) => a.project === task.project && !a.place) : store.mine().filter((a) => !note || a.project === note.project))];
+    const people = [null, ...(task ? store.agents.filter((a) => a.project === task.project && (far || a.online !== false || a.name === task.owner) && (!task.note || (a.place || "") === (task.place || ""))) : store.mine().filter((a) => !note || (a.project === note.project && (a.place || "") === (note.place || ""))))];
     clear(who);
     who.append(...people.map((a) => {
       const label = a ? a.title || a.name : "Me";
@@ -135,9 +135,9 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
       if (repeats()) return leave(await repeat(f.agent, title, t));
       const when = t.kind === "once" ? writeDue(t.date, t.at) : "";
       if (!task) {
-        const project = f.agent?.project || note?.project || store.target();
-        if (!project) throw new Error("Pick a project first.");
-        const made = await store.add(project, title, { owner: f.agent?.name || PERSON, ...(when ? { due: when } : {}), ...(note ? { board: note.id } : {}) });
+        const at = f.agent || note || store.target();
+        if (!at) throw new Error("Pick a project first.");
+        const made = await store.add(at, title, { owner: f.agent?.name || PERSON, ...(when ? { due: when } : {}), ...(note ? { board: note.id } : {}) });
         if (f.agent && !when) await store.give(made, f.agent);
         return leave(made);
       }
@@ -201,14 +201,14 @@ export function taskRow({ store, ark, task, open, drop }) {
   const agent = task.owner && task.owner !== PERSON ? store.agent(task.project, task.owner) : null;
   const meta = task.status === "ask" ? "Needs you" : done ? "" : dueWords(task.due) || (task.status === "doing" ? "Working" : "");
   const row = h("div.task-row", { role: "listitem", "data-id": task.id, "data-status": task.status },
-    h("button.task-tick", { type: "button", role: "checkbox", "aria-checked": String(done), "aria-label": `Done: ${task.title}`, disabled: !!task.place, "data-no-drag": "", onclick: () => tick(store, ark, task) }, icon("check")),
+    h("button.task-tick", { type: "button", role: "checkbox", "aria-checked": String(done), "aria-label": `Done: ${task.title}`, disabled: !!task.away, "data-no-drag": "", onclick: () => tick(store, ark, task) }, icon("check")),
     h("button.task-open", { type: "button", onclick: () => open(task), onkeydown: (e) => {
-      if ((e.key === "Delete" || e.key === "Backspace") && !task.place) { e.preventDefault(); removeTask(store, ark, task); }
+      if ((e.key === "Delete" || e.key === "Backspace") && !task.away) { e.preventDefault(); removeTask(store, ark, task); }
     } }, h("span.task-title", task.title),
       h("span.task-note", task.note),
       h("span.task-meta", { "data-late": !done && task.status !== "ask" && isLate(task.due) ? "true" : null, "data-ask": task.status === "ask" ? "true" : null }, meta),
       h("span.task-face", agent ? agentFace(agent.name, 24, agent.look) : null)));
-  if (drop && !task.place) draggable(row, { target: drop.target, drop: (value) => drop.on(task, value) });
+  if (drop && !task.away) draggable(row, { target: drop.target, drop: (value) => drop.on(task, value) });
   return row;
 }
 
@@ -220,6 +220,6 @@ export function taskCard({ store, task, open, drop }) {
     h("span.task-title", task.title),
     h("span.task-face", { title: agent ? agent.title || agent.name : null }, agent ? agentFace(agent.name, 24, agent.look) : null),
     task.note || words ? h("span.task-foot", h("span.task-note", task.note), h("span.task-meta", { "data-late": isLate(task.due) ? "true" : null }, words)) : null);
-  if (!task.place) draggable(card, { target: drop.target, drop: (value) => drop.on(task, value) });
+  if (!task.away) draggable(card, { target: drop.target, drop: (value) => drop.on(task, value) });
   return card;
 }

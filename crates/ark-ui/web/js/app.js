@@ -2182,13 +2182,13 @@ function known() {
 /// The words of the search as a task to add, with the day, time and agent they name; or null.
 function taskOf(words) {
   if (!work || !hasAgentView()) return null;
-  const people = work.mine(), found = quickAdd(words, people), project = found.agent?.project || work.target();
-  if (!found.title || !project) return null;
+  const people = work.mine(), found = quickAdd(words, people), at = found.agent || work.target();
+  if (!found.title || !at) return null;
   return {
     title: found.title, icon: "plus", kind: "Add task",
     description: [dueWords(found.due), found.agent && (found.agent.title || found.agent.name)].filter(Boolean).join(" · "),
     open: async () => {
-      const made = await work.add(project, found.title, { owner: found.agent?.name || PERSON, ...(found.due ? { due: found.due } : {}) });
+      const made = await work.add(at, found.title, { owner: found.agent?.name || PERSON, ...(found.due ? { due: found.due } : {}) });
       if (found.agent && !found.due) await work.give(made, found.agent);
       toast(found.agent && !found.due ? `${found.agent.title || found.agent.name} has it` : "Task added", { action: { label: "Open", run: () => showView("plan", { task: made.id }) } });
     },

@@ -3642,11 +3642,13 @@ impl Host {
             | O::RetryTask => Box::pin(self.resource_work(call)).await,
             O::Schedules
             | O::Schedule
+            | O::ScheduleSet
             | O::Unschedule
             | O::SchedulePause
             | O::ScheduleResume
             | O::ScheduleRun
             | O::Board
+            | O::BoardNew
             | O::BoardRename
             | O::BoardDelete
             | O::BoardAdd
@@ -4700,6 +4702,13 @@ impl Host {
                     "runs": ark_interact::orchestration::schedule_runs(&o, &id, limit),
                 }))
             }
+            O::ScheduleSet => {
+                let o = self.resource_orchestrator(&r).await?;
+                let set = serde_json::from_value(input)?;
+                Ok(serde_json::to_value(
+                    ark_interact::orchestration::set_schedule(&o, set)?,
+                )?)
+            }
             O::Unschedule | O::SchedulePause | O::ScheduleResume | O::ScheduleRun => {
                 let o = self.resource_orchestrator(&r).await?;
                 let schedule = s("schedule");
@@ -4734,15 +4743,18 @@ impl Host {
                 );
                 Ok(board_view(&o))
             }
-            O::BoardRename | O::BoardDelete => {
+            O::BoardNew | O::BoardRename | O::BoardDelete => {
                 let o = self.resource_orchestrator(&r).await?;
-                let control = if kind == O::BoardRename {
-                    Control::ChangeBoard {
+                let control = match kind {
+                    O::BoardNew => Control::AddBoard { goal: s("goal") },
+                    O::BoardRename => Control::ChangeBoard {
                         board: s("board"),
-                        change: ark_interact::ark_orchestrate::BoardChange::goal(s("goal")),
-                    }
-                } else {
-                    Control::RemoveBoard { board: s("board") }
+                        change: match input.get("change") {
+                            Some(change) => serde_json::from_value(change.clone())?,
+                            None => ark_interact::ark_orchestrate::BoardChange::goal(s("goal")),
+                        },
+                    },
+                    _ => Control::RemoveBoard { board: s("board") },
                 };
                 match self.control_on(&o, control).await? {
                     ControlOutcome::Board(board) => Ok(serde_json::to_value(*board)?),
@@ -6007,8 +6019,9 @@ impl Host {
                 let op = s("op");
                 let input = params.get("input").cloned().unwrap_or_else(|| json!({}));
                 if !s("place").is_empty() {
-                    anyhow::ensure!(op == "list", "that board is changed on its own computer");
-                    return Ok(Some(self.placed_board(&project, &s("place")).await?));
+                    return Ok(Some(
+                        self.placed_board(&project, &s("place"), &op, input).await?,
+                    ));
                 }
                 let top = self
                     .engine

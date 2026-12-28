@@ -214,3 +214,4 @@ Local integration decisions:
 - [0167-state-changes-go-through-one-transition](0167-state-changes-go-through-one-transition.md)
 - [0168-errors-are-typed-text-is-read-only-at-the-boundary](0168-errors-are-typed-text-is-read-only-at-the-boundary.md)
 - [0169-automations-and-webhooks-are-removed](0169-automations-and-webhooks-are-removed.md)
+- [0170-the-persons-work-crosses-between-their-computers](0170-the-persons-work-crosses-between-their-computers.md)

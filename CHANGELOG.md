@@ -57,6 +57,7 @@
 - Notes sit in folders. Drag a note onto a folder, or use Move to folder in its menu. A folder exists while a note is in it. `Board::folder` and `BoardChange::folder` hold its name.
 - Search in Notes, over titles, folders and what the notes say.
 - Notes link each other with `[[Name]]`. Typing `[[` offers the notes, a click opens the note or makes it, the linked note lists where it is mentioned, and links follow a new name.
+- Agents, tasks, notes and schedules on another computer or ARK Cloud are made, changed and deleted from any window, as the ones here (ADR 0170). Both computers need this version. `ResourceOperationKind` gains `BoardNew` and `ScheduleSet`.
 - A chevron on an agent in the sidebar shows its last three chats, the ones at work first.
 
 ### Changed
@@ -69,6 +70,7 @@
 
 ### Fixed
 
+- Deleting an agent that runs on ARK Cloud no longer says "not open to a computer that joined".
 - A chat stays at its newest message when a step closes or an answer is redrawn. The page took that move for the person scrolling up.
 - The field in use in a schedule's form keeps the focus and the caret when the list updates behind it.
 

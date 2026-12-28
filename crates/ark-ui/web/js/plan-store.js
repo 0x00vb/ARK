@@ -88,6 +88,7 @@ export class PlanStore {
     for (const a of this.agents) sources.set(source(a.project, a.place), { project: a.project, place: a.place, away: a.online === false });
     for (const p of this.projects) if (!sources.has(source(p.id))) sources.set(source(p.id), { project: p.id });
     for (const key of this.parts.keys()) if (!sources.has(key)) this.parts.delete(key);
+    for (const [key, part] of this.parts) part.away = !!sources.get(key).away;
     await Promise.all([...sources].map(async ([key, s]) => {
       if (!s.away) await this.readOne(s.project, s.place, key);
     }));
@@ -138,13 +139,13 @@ export class PlanStore {
   items() {
     return [...this.parts.values()].flatMap((part) => part.items
       .filter((w) => !this.removing.has(w.id) && this.shows(part, w.owner))
-      .map((w) => ({ ...w, project: part.project, place: part.place, note: noteOf(part, w), status: status(w, part.tasks), question: question(w, part.tasks) })));
+      .map((w) => ({ ...w, project: part.project, place: part.place, away: !!part.away, note: noteOf(part, w), status: status(w, part.tasks), question: question(w, part.tasks) })));
   }
 
   notes() {
     return [...this.parts.values()].flatMap((part) => part.boards
       .filter((b) => b.goal !== LIST && !this.removing.has(b.id) && (this.shows(part, null) || part.items.some((w) => w.board === b.id && this.shows(part, w.owner))))
-      .map((b) => ({ ...b, project: part.project, place: part.place })))
+      .map((b) => ({ ...b, project: part.project, place: part.place, away: !!part.away })))
       .sort((a, b) => (b.created_ms || 0) - (a.created_ms || 0));
   }
 
@@ -159,16 +160,28 @@ export class PlanStore {
     return this.agents.find((a) => a.project === project && a.name === name);
   }
 
-  /// The agents a task can be given to here, under the picked project.
+  /// The agents a task can be given to now, under the picked project.
   mine() {
     const inScope = this.deps.scopeFilter();
-    return this.agents.filter((a) => !a.place && inScope(a));
+    return this.agents.filter((a) => a.online !== false && inScope(a));
   }
 
-  /// Where a new task or note goes: the picked project, else the one in view.
+  /// Where a new task or note goes, `{ project, place }`: the picked project, else the one in
+  /// view; null when nothing takes one now.
   target() {
     const picked = this.deps.picked();
-    return picked?.project || (picked?.place ? null : this.projects.find((p) => p.current)?.id || this.projects[0]?.id || null);
+    if (picked?.project) return { project: picked.project };
+    if (picked?.place) return homeOf(this.mine().find((a) => a.place === picked.place));
+    const own = this.projects.find((p) => p.current) || this.projects[0];
+    return own ? { project: own.id } : null;
+  }
+
+  /// Where a task of `project` lives once `owner` has it: with the agent that works on it. The
+  /// person's own stays on a project's own computer, wherever that is.
+  homeFor(item, owner) {
+    const agent = owner !== PERSON && this.agent(item.project, owner);
+    if (agent) return agent.place;
+    return this.agents.some((a) => a.project === item.project && a.place === item.place && a.mirror) ? item.place : undefined;
   }
 
   projectName(id) {
@@ -177,13 +190,14 @@ export class PlanStore {
 
   // ---- changing ------------------------------------------------------------------------------
 
-  op(project, op, input) {
-    return this.deps.call("folder_board", { project, op, input });
+  /// `at`: anything that names its `project` and `place`.
+  op(at, op, input) {
+    return this.deps.call("folder_board", { project: at.project, op, input, ...(at.place ? { place: at.place } : {}) });
   }
 
   /// Shows `next` over the item or board at once, asks the runtime, and keeps its answer.
   async over(kind, thing, next, ask) {
-    const part = this.parts.get(source(thing.project));
+    const part = this.parts.get(source(thing.project, thing.place));
     const at = () => part[kind].findIndex((x) => x.id === thing.id);
     const before = part[kind][at()];
     if (!before) return false;
@@ -206,39 +220,62 @@ export class PlanStore {
       this.changes++;
       this.keep();
       this.changed();
-      if (refused) void this.readOne(thing.project);
+      if (refused) void this.readOne(thing.project, thing.place);
     }
   }
 
   change(item, change) {
-    return this.over("items", item, change, () => this.op(item.project, "change", { item: item.id, change }));
+    if (change.owner && (this.homeFor(item, change.owner) || "") !== (item.place || "")) return this.move(item, change, this.homeFor(item, change.owner)).then(Boolean);
+    return this.over("items", item, change, () => this.op(item, "change", { item: item.id, change }));
   }
 
   changeNote(note, change) {
-    return this.over("boards", note, change, () => this.op(note.project, "board_change", { board: note.id, change }));
+    return this.over("boards", note, change, () => this.op(note, "board_change", { board: note.id, change }));
+  }
+
+  /// A task goes to where its new owner works: made there first, so a failure loses nothing.
+  async move(item, change, place) {
+    const at = { project: item.project, place };
+    this.removing.add(item.id);
+    this.changed();
+    try {
+      const { title, due, state } = { ...item, ...change };
+      const made = await this.add(at, title, { owner: change.owner, ...(due ? { due } : {}) });
+      if (state && state !== made.state) this.put(at, "items", await this.op(at, "change", { item: made.id, change: { state } }));
+      await this.op(item, "remove", { item: item.id });
+      await this.readOne(item.project, item.place);
+      return made;
+    } catch (error) {
+      this.deps.toast(words(error));
+      return null;
+    } finally {
+      this.removing.delete(item.id);
+      this.changed();
+    }
   }
 
   /// A task goes on the board it names, else on the project's own list.
-  async add(project, title, change = {}) {
-    const board = change.board || (this.parts.get(source(project))?.boards.find((b) => b.goal === LIST) || await this.op(project, "board_add", { goal: LIST })).id;
-    const made = await this.op(project, "add", { title, ...change, board });
+  async add(at, title, change = {}) {
+    const { project, place } = at, part = () => this.parts.get(source(project, place));
+    const board = change.board || (part()?.boards.find((b) => b.goal === LIST) || await this.op(at, "board_add", { goal: LIST })).id;
+    const made = await this.op(at, "add", { title, ...change, board });
     this.changes++;
-    this.put(project, "items", made);
+    this.put(at, "items", made);
     // Its board may be new.
-    if (!this.parts.get(source(project)).boards.some((b) => b.id === made.board)) void this.readOne(project);
-    return { ...made, project };
+    if (!part().boards.some((b) => b.id === made.board)) void this.readOne(project, place);
+    return { ...made, project, place };
   }
 
-  async addNote(project, goal) {
-    const made = await this.op(project, "board_add", { goal });
+  async addNote(at, goal) {
+    const made = await this.op(at, "board_add", { goal });
     this.changes++;
-    this.put(project, "boards", made);
-    return { ...made, project };
+    this.put(at, "boards", made);
+    return { ...made, project: at.project, place: at.place };
   }
 
-  put(project, kind, thing) {
-    const key = source(project);
-    const part = this.parts.get(key) || { project, boards: [], items: [], tasks: {} };
+  put({ project, place }, kind, thing) {
+    const key = source(project, place);
+    const part = this.parts.get(key) || { project, place, boards: [], items: [], tasks: {} };
     this.parts.set(key, part);
     const at = part[kind].findIndex((x) => x.id === thing.id);
     if (at < 0) part[kind].push(thing); else part[kind][at] = thing;
@@ -249,10 +286,14 @@ export class PlanStore {
   /// Hands a task to an agent. With a time ahead it starts then; else it starts now.
   async give(item, agent) {
     if (item.project !== agent.project) return false;
+    if ((item.place || "") !== (agent.place || "")) {
+      const made = await this.move(item, { owner: agent.name }, agent.place);
+      return !!made && this.give(made, agent);
+    }
     const due = readDue(item.due);
     if (due && due.day > dayFrom(0)) return this.change(item, { owner: agent.name, ...(due.at ? {} : { due: startOn(due.day) }) });
-    if (!await this.over("items", item, { owner: agent.name, state: "doing" }, () => this.op(item.project, "give", { item: item.id, agent: agent.name }))) return false;
-    void this.readOne(item.project);
+    if (!await this.over("items", item, { owner: agent.name, state: "doing" }, () => this.op(item, "give", { item: item.id, agent: agent.name }))) return false;
+    void this.readOne(item.project, item.place);
     return true;
   }
 
@@ -265,9 +306,9 @@ export class PlanStore {
       clearTimeout(timer);
       removeEventListener("pagehide", send);
       try {
-        await this.op(thing.project, op, op === "remove" ? { item: thing.id } : { board: thing.id });
+        await this.op(thing, op, op === "remove" ? { item: thing.id } : { board: thing.id });
         this.setDraft(thing.id, null);
-        await this.readOne(thing.project);
+        await this.readOne(thing.project, thing.place);
         this.removing.delete(thing.id);
       } catch (error) { back(); this.deps.toast(words(error)); }
     };
@@ -281,6 +322,7 @@ function drafts() {
   try { return JSON.parse(localStorage.getItem(DRAFTS)) || {}; } catch { return {}; }
 }
 
+const homeOf = (agent) => agent ? { project: agent.project, place: agent.place } : null;
 const source = (project, place) => `${project}\n${place || ""}`;
 
 /// The first hour an agent starts work given only a day.

@@ -310,7 +310,6 @@ export class Sidebar {
       const { id, name, place, folder } = projectOf(agent);
       const seen = byId.get(id) || { id, name, count: 0, agents: [], path: folder || agent.folder || null, ...(place ? { place, online: false } : {}) };
       seen.agents.push(agent.title || agent.name);
-      // A project of another computer has no place here for a new agent.
       if (place) seen.online ||= agent.online !== false;
       else {
         const own = !agent.home && agent.own_folder;
@@ -356,6 +355,11 @@ export class Sidebar {
   /// Where a new agent goes: the picked project, else the window's own place.
   scopeLocation() {
     const picked = this.picked();
+    // A project of another computer: its new agent is made there, through an agent's chat.
+    if (picked?.place) {
+      const there = (this.agents || []).find((a) => a.online !== false && a.location && projectOf(a).id === picked.id);
+      return there ? { ...there.location, picked: true } : null;
+    }
     if (!picked?.project) return null;
     return { runtime: this.nav.runtime(), project: picked.project, ...(picked.folder ? { folder: picked.folder } : {}) };
   }
@@ -398,10 +402,9 @@ export class Sidebar {
     this.scopeButton.replaceChildren(h("span.agents-scope-name", name), ...(picked?.detail ? [h("span.agents-scope-detail", picked.detail)] : []), icon("chevron-down"));
     this.scopeButton.setAttribute("aria-label", `Project: ${name}${picked?.detail ? `, ${picked.detail}` : ""}`);
     this.scopeButton.title = picked?.path || "";
-    // Its agents are made on its computer: no + here for a project that lives there.
-    const away = registry.newAgent && picked?.place;
-    this.newButton.disabled = Boolean(away);
-    this.newButton.title = away ? `Agents of ${name} are made on ${picked.place}` : this.newWords();
+    // Nothing is made in a project whose computer does not answer.
+    this.newButton.disabled = Boolean(registry.newAgent && picked?.place && !picked.online);
+    this.newButton.title = this.newWords();
   }
 
   entries() {

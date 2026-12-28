@@ -6,12 +6,12 @@
 //! mirror of the team makes: the team listing (`hub_agents`), operations on a mirrored agent's
 //! anchor chat (`chat_resource`), following (`hello`, `attention`) and the answer to a
 //! question waiting for the person (`approve`). Everything else an owner or a hub has is
-//! refused before it runs: settings, tools, sign-ins, tokens, making or ending agents.
+//! refused before it runs: settings, tools, sign-ins, tokens.
 //!
 //! | Rule | Why |
 //! |---|---|
 //! | Only the calls in [`CALLS`] | A compromised computer is not an owner of the runtime |
-//! | `chat_resource` is what a hub may run on a computer (`hub_scope::resource_allowed`): a person's chat turn, and an agent's Files, Terminal, Browser and results | No screen capture, schedule change, grant, skill or agent create |
+//! | `chat_resource` is what a hub may run on a computer (`hub_scope::resource_allowed`): the person's work on the team's agents (ADR 0170) | No screen capture, grant, skill or extension |
 //! | `approve` once or no, by a kept question's id | A lasting answer would widen a rule there |
 //! | Events: only [`heard`], and Terminal, process and file events of what this computer opened (`Host::member_heard`) | The runtime's own window is not the computer's to watch |
 
@@ -135,46 +135,14 @@ mod tests {
         }
     }
 
-    /// Guards the refusal that already holds: `folder_schedule` is not a call a member may make,
-    /// so a schedule's limits (`budget`) and files (`expect`), ADR 0154, are not either. No
-    /// resource sets a schedule: the project resource's `schedule` operation only reads one,
-    /// and a hub's chat resource does not open it.
     #[test]
-    fn a_schedule_call_is_refused_to_a_member_whatever_limits_or_files_it_carries() {
-        let set = json!({ "project": "p", "op": "set", "input": {
-            "schedule": "s1", "budget": { "max_minutes": 999 }, "expect": ["a.md"]
-        } });
-        assert!(allowed("folder_schedule", &set).is_err());
-        assert!(allowed(
-            "chat_resource",
-            &resource("project", "schedule", set["input"].clone())
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn a_member_cannot_reach_a_screen_a_grant_or_an_agent_through_a_resource() {
+    fn a_member_cannot_reach_a_screen_a_grant_or_a_tool_through_a_resource() {
         for (class, kind, op, input) in [
             ("the screen", "picture", "computer_picture", json!({})),
-            ("a process", "process", "process_stop", json!({})),
             ("tools", "extension", "extension", json!({})),
             ("tools", "project", "grants", json!({})),
             ("tools", "project", "skill_package_install", json!({})),
-            (
-                "agent create",
-                "project",
-                "create_agent",
-                json!({ "request_id": "x" }),
-            ),
-            ("agent create", "project", "spawn_agent", json!({})),
-            ("agent delete", "project", "terminate_agent", json!({})),
             ("settings", "project", "workspace", json!({})),
-            (
-                "files",
-                "project",
-                "agent_folder",
-                json!({ "agent": "a", "path": "/" }),
-            ),
             (
                 "an unbounded task",
                 "project",

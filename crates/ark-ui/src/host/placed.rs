@@ -27,6 +27,8 @@ const ENDED_KEPT_MS: u64 = 24 * 60 * 60 * 1000;
 /// How long a sidebar read waits for a computer's answer before showing what is remembered. It
 /// is one bound for everything a listing asks of that computer, not one per question.
 const READ: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long a change on another computer may take: past it nobody knows whether it was made.
+const CHANGE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// How long what a listing read from a computer is reused, so that the sidebar, Schedules and
 /// Search asking at once cost the computer one round of questions.
@@ -164,6 +166,7 @@ impl Host {
             }),
         )
         .await
+        .map_err(|e| older(&chat.place, e))
     }
 
     /// An agent's folder on the computer that holds it: `change` as in `agent_folder_of`.
@@ -179,8 +182,7 @@ impl Host {
         }
         let v = self
             .place_op(chat, ResourceOperationKind::AgentFolder, input)
-            .await
-            .map_err(|e| folder_error(&chat.place, e))?;
+            .await?;
         let folder = v["folder"]
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("{} did not say the folder", chat.place))?;
@@ -952,8 +954,33 @@ impl Host {
 
     /// The boards of a project's copy on `place`, as last changed there: all of them when the
     /// project is that computer's own, else only what its placed agents own.
-    pub(super) async fn placed_board(&self, project: &str, place: &str) -> anyhow::Result<Value> {
+    /// `op` and `input` are `folder_board`'s; the board is changed there.
+    pub(super) async fn placed_board(
+        &self,
+        project: &str,
+        place: &str,
+        op: &str,
+        input: Value,
+    ) -> anyhow::Result<Value> {
+        use ResourceOperationKind as O;
         let (chat, names) = self.place_chat_of(project, place)?;
+        let change = match op {
+            "list" => None,
+            "add" => Some(O::BoardAdd),
+            "change" => Some(O::BoardChange),
+            "give" => Some(O::BoardGive),
+            "remove" => Some(O::BoardRemove),
+            "board_add" => Some(O::BoardNew),
+            "board_change" => Some(O::BoardRename),
+            "board_remove" => Some(O::BoardDelete),
+            other => anyhow::bail!("there is no board operation `{other}`"),
+        };
+        if let Some(kind) = change {
+            return match tokio::time::timeout(CHANGE, self.place_op(&chat, kind, input)).await {
+                Ok(answer) => answer,
+                Err(_) => anyhow::bail!("{place} did not answer in time"),
+            };
+        }
         let asked = self.place_op(&chat, ResourceOperationKind::Board, json!({}));
         let Ok(view) = tokio::time::timeout(READ, asked).await else {
             anyhow::bail!("{place} did not answer in time");
@@ -973,7 +1000,6 @@ impl Host {
                 boards.retain(|board| used.contains(&board["id"]));
             }
         }
-        view["read_only"] = json!(true);
         Ok(view)
     }
 
@@ -994,7 +1020,8 @@ impl Host {
             "resume" => ResourceOperationKind::ScheduleResume,
             "run" => ResourceOperationKind::ScheduleRun,
             "delete" => ResourceOperationKind::Unschedule,
-            _ => anyhow::bail!("a schedule of an agent on {place} is changed on {place}"),
+            "set" => ResourceOperationKind::ScheduleSet,
+            other => anyhow::bail!("there is no schedule operation `{other}`"),
         };
         let asked = async {
             // The computer's schedules of the whole folder: only those of the agents placed
@@ -1023,26 +1050,40 @@ impl Host {
                 return Ok(calendar);
             }
             if op == "list" {
-                let read_only = self.joined_places().iter().any(|joined| joined == place);
                 return Ok(Value::Array(
                     mine.into_iter()
                         .map(|mut s| {
                             s["place"] = json!(place);
-                            // A computer of the team opens the read alone (`hub_scope`).
-                            s["read_only"] = json!(read_only);
                             s
                         })
                         .collect(),
                 ));
             }
             let id = &input["schedule"];
+            if op == "set" && id.as_str().unwrap_or_default().is_empty() {
+                anyhow::ensure!(
+                    names.iter().any(|n| input["agent"] == n.as_str()),
+                    "that agent does not run on {place}"
+                );
+                return self.place_op(&chat, kind, input.clone()).await;
+            }
             anyhow::ensure!(
                 !id.is_null() && mine.iter().any(|s| s["id"] == *id),
                 "that schedule is not one of the agents on {place}"
             );
-            self.place_op(&chat, kind, json!({ "schedule": id })).await
+            let input = if op == "set" {
+                input.clone()
+            } else {
+                json!({ "schedule": id })
+            };
+            self.place_op(&chat, kind, input).await
         };
-        match tokio::time::timeout(READ, asked).await {
+        let limit = if matches!(op, "list" | "calendar") {
+            READ
+        } else {
+            CHANGE
+        };
+        match tokio::time::timeout(limit, asked).await {
             Ok(answer) => answer,
             Err(_) => anyhow::bail!("{place} did not answer in time"),
         }
@@ -1180,11 +1221,12 @@ fn refreshed(
     Some(next)
 }
 
-/// A computer that does not know the folder operation answers with a decoding error: say what
-/// the person can do instead.
-fn folder_error(place: &str, error: anyhow::Error) -> anyhow::Error {
-    if error.to_string().contains("unknown variant") {
-        anyhow::anyhow!("Update ARK on {place} to change its folders")
+/// A computer on an older version does not know an operation, or does not take it from another
+/// computer: say the one thing that helps.
+fn older(place: &str, error: anyhow::Error) -> anyhow::Error {
+    let words = error.to_string();
+    if words.contains("unknown variant") || words.contains("is not open to") {
+        anyhow::anyhow!("Update ARK on {place} to do this from here")
     } else {
         error
     }
@@ -1224,7 +1266,7 @@ fn spec_offered(spec: &str, list: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{folder_error, refreshed, spec_offered, Placed};
+    use super::{older, refreshed, spec_offered, Placed};
     use ark_interact::ark_orchestrate::{AgentRecord, AgentSpec, AgentState};
     use serde_json::json;
 
@@ -1273,14 +1315,11 @@ mod tests {
         let old = anyhow::Error::new(real);
         assert!(old.to_string().contains("unknown variant"), "{old}");
         assert_eq!(
-            folder_error("vps", old).to_string(),
-            "Update ARK on vps to change its folders"
+            older("vps", old).to_string(),
+            "Update ARK on vps to do this from here"
         );
         let other = anyhow::anyhow!("vps is not answering");
-        assert_eq!(
-            folder_error("vps", other).to_string(),
-            "vps is not answering"
-        );
+        assert_eq!(older("vps", other).to_string(), "vps is not answering");
     }
 
     #[test]

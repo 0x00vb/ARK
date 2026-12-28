@@ -1567,13 +1567,13 @@ async fn a_stream_a_computer_opens_is_a_member_of_the_hub_and_nothing_more() {
             "{class} {call}: {said}"
         );
     }
-    // An agent create, the screen and a process stop through a resource call.
+    // The screen and what the runtime trusts, through a resource call.
     let rows = rows(&t.a).await;
     let cloud = named(&rows, "cloud")[0];
     for (kind, op, input) in [
         ("picture", "computer_picture", json!({})),
-        ("process", "process_stop", json!({})),
-        ("project", "create_agent", json!({ "request_id": "x" })),
+        ("project", "grants", json!({})),
+        ("project", "skill_package_install", json!({})),
     ] {
         let params = json!({
             "session": cloud["location"]["session"],
@@ -2504,16 +2504,11 @@ async fn a_hub_cannot_leave_the_project_folder() {
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "secret");
 }
 
-/// ComputerPicture (the screen) and a process stop stay refused, with chat authority on an
-/// anchor.
+/// ComputerPicture (the screen) stays refused, with chat authority on an anchor.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_hub_cannot_capture_the_screen() {
     let a = anchored().await;
-    for (kind, operation) in [
-        ("picture", "computer_picture"),
-        ("process", "process_stop"),
-        ("extension", "extension"),
-    ] {
+    for (kind, operation) in [("picture", "computer_picture"), ("extension", "extension")] {
         let error = a
             .resource(kind, "x", operation, json!({ "app": "Mail" }))
             .await
@@ -2898,12 +2893,120 @@ async fn a_member_opens_a_cloud_agents_files_and_another_computers_terminal() {
     )
     .await;
 
-    for (kind, operation) in [("picture", "computer_picture"), ("process", "process_stop")] {
-        let error = call(scout, kind, "x", operation, json!({}))
+    let error = call(scout, "picture", "x", "computer_picture", json!({}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("not open"), "{error}");
+}
+
+/// ADR 0170: what the person does with an agent works the same from any window, wherever the
+/// agent runs: the runtime they joined ("cloud") or another of their computers ("scout").
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn the_persons_work_on_the_team_is_done_from_any_window() {
+    let t = team().await;
+    let listed = team_listed(&t).await;
+    for name in ["cloud", "scout"] {
+        let row = named(&listed, name)[0];
+        let project = row["project"].as_str().unwrap();
+        let place = row["place"].as_str().unwrap();
+        let folder = async |call: &str, op: &str, input: Value| {
+            t.a.call(
+                call,
+                json!({ "project": project, "place": place, "op": op, "input": input }),
+            )
             .await
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("not open"), "{kind} {operation}: {error}");
+            .unwrap_or_else(|e| panic!("{name} {call} {op}: {e}"))
+        };
+
+        // A task and a note: made, changed, removed.
+        let item = folder(
+            "folder_board",
+            "add",
+            json!({ "title": "Call the bank", "owner": name }),
+        )
+        .await;
+        let item = item["id"].as_str().unwrap();
+        folder(
+            "folder_board",
+            "change",
+            json!({ "item": item, "change": { "title": "Call the bank today" } }),
+        )
+        .await;
+        let board = folder("folder_board", "list", json!({})).await;
+        assert!(
+            board["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["title"] == "Call the bank today"),
+            "{name}: {board}"
+        );
+        folder("folder_board", "remove", json!({ "item": item })).await;
+        let page = folder("folder_board", "board_add", json!({ "goal": "Launch" })).await;
+        let page = page["id"].as_str().unwrap();
+        folder(
+            "folder_board",
+            "board_change",
+            json!({ "board": page, "change": { "goal": "Launch plan", "folder": "Work" } }),
+        )
+        .await;
+        folder("folder_board", "board_remove", json!({ "board": page })).await;
+
+        // A schedule: made, changed, deleted.
+        let made = folder(
+            "folder_schedule",
+            "set",
+            json!({ "agent": name, "objective": "Read the mail", "when": { "every_minutes": 60 } }),
+        )
+        .await;
+        let schedule = made["id"].as_str().unwrap();
+        folder(
+            "folder_schedule",
+            "set",
+            json!({ "schedule": schedule, "objective": "Read the mail and answer" }),
+        )
+        .await;
+        let kept = folder("folder_schedule", "list", json!({})).await;
+        assert_eq!(
+            kept[0]["objective"], "Read the mail and answer",
+            "{name}: {kept}"
+        );
+        folder("folder_schedule", "delete", json!({ "schedule": schedule })).await;
+
+        // A new agent in that project, made there and listed here.
+        let helper = format!("{name}-helper");
+        t.a.call(
+            "resource",
+            json!({
+                "session": row["location"]["session"],
+                "ref": { "location": row["location"], "kind": "project", "id": "" },
+                "operation": { "kind": "spawn_agent", "input": { "spec": { "name": helper, "role": "helps" } } },
+            }),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("new agent beside {name}: {e}"));
+        assert!(
+            until(40, async || !named(&rows(&t.a).await, &helper).is_empty()).await,
+            "{helper} is listed here"
+        );
+
+        // Delete, Undo: the call that said "not open to a computer that joined".
+        let agent = json!({ "project": project, "agent": name });
+        t.a.call("agent_end", agent.clone())
+            .await
+            .unwrap_or_else(|e| panic!("delete {name}: {e}"));
+        assert!(
+            until(40, async || named(&rows(&t.a).await, name).is_empty()).await,
+            "{name} is gone here"
+        );
+        t.a.call("agent_restore", agent)
+            .await
+            .unwrap_or_else(|e| panic!("undo {name}: {e}"));
+        assert!(
+            until(40, async || !named(&rows(&t.a).await, name).is_empty()).await,
+            "{name} is back here"
+        );
     }
 }
 

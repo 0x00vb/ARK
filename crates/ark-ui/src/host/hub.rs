@@ -95,7 +95,7 @@ impl Host {
     }
 
     /// The part of `chat_resource` that needs this runtime's state: it names the chat it is
-    /// sent on, and an agent's Files, Terminal, Browser or results open only on a chat this
+    /// sent on, and an agent's Files, Terminal, Browser, results and changes open only on a chat this
     /// computer made to anchor its project for the runtime it joined (never the person's own
     /// chats).
     fn hub_resource_allowed(&self, params: &Value) -> Result<(), String> {
@@ -106,7 +106,10 @@ impl Host {
         if reference.location.session != session {
             return Err("That resource belongs to another chat".into());
         }
-        if reference.kind != ResourceKind::Project && !self.is_anchor(session) {
+        let any_chat = reference.kind == ResourceKind::Project
+            && serde_json::from_value(params["operation"]["kind"].clone())
+                .is_ok_and(crate::hub_scope::on_any_chat);
+        if !any_chat && !self.is_anchor(session) {
             return Err("That resource is not open to the runtime this computer joined".into());
         }
         Ok(())

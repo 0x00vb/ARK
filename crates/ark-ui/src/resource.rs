@@ -119,6 +119,7 @@ pub enum ResourceOperationKind {
     RetryTask,
     Schedules,
     Schedule,
+    ScheduleSet,
     Unschedule,
     SchedulePause,
     ScheduleResume,
@@ -128,6 +129,7 @@ pub enum ResourceOperationKind {
     BoardChange,
     BoardRemove,
     BoardGive,
+    BoardNew,
     BoardRename,
     BoardDelete,
     SuspendAgent,
@@ -240,6 +242,7 @@ impl ResourceOperationKind {
             | O::RetryTask
             | O::Schedules
             | O::Schedule
+            | O::ScheduleSet
             | O::Unschedule
             | O::SchedulePause
             | O::ScheduleResume
@@ -249,6 +252,7 @@ impl ResourceOperationKind {
             | O::BoardChange
             | O::BoardRemove
             | O::BoardGive
+            | O::BoardNew
             | O::BoardRename
             | O::BoardDelete
             | O::SuspendAgent

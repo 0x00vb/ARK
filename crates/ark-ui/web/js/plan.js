@@ -94,8 +94,6 @@ function plan(el, ark, deps, params) {
   const ranges = new Map(), last = new Map(Object.entries(readLast()[deps.runtime()] || {}));
   const noteStarts = (list) => { for (const s of list) if (s.item) starts.set(s.id, s.item); };
 
-  // New makes a schedule for an agent of this computer: the far computer has no call to make one.
-  const own = () => agents.filter((a) => !a.place);
   const call = (project, kind, input, place) => deps.folder(project, OPS[kind], input, place);
 
   /// The latest load wins; on the first one, rows appear as each folder answers.
@@ -174,7 +172,7 @@ function plan(el, ark, deps, params) {
         select: (event, button) => { opener = button; pick(event); },
         slot: (date, at) => create({ date, at }),
         face: (event) => event.agent ? agentFace(event.agent, 16, lookOf(event)) : null,
-        drag: (event) => { const task = taskOf(event); return task && !task.place ? { target: dropTarget, drop: (to) => void moved(task, to) } : null; },
+        drag: (event) => { const task = taskOf(event); return task && !task.away ? { target: dropTarget, drop: (to) => void moved(task, to) } : null; },
       });
     } else if (onCalendar) calendar.setMode(view);
     redraw();
@@ -204,7 +202,7 @@ function plan(el, ark, deps, params) {
 
   async function moved(task, to) {
     if (to.agent) {
-      if (to.agent.project !== task.project || to.agent.place) return ark.toast(`${to.agent.title || to.agent.name} works in another project.`);
+      if (to.agent.project !== task.project) return ark.toast(`${to.agent.title || to.agent.name} works in another project.`);
       if (await store.give(task, to.agent)) ark.toast(`${to.agent.title || to.agent.name} has it`);
       return void loadCalendar();
     }
@@ -225,7 +223,7 @@ function plan(el, ark, deps, params) {
   }
 
   const dropping = { target: dropTarget, on: (task, to) => void moved(task, to) };
-  const openTask = (task) => { opener = document.activeElement; open = { task }; draw(); if (!task.place) focusWords(); };
+  const openTask = (task) => { opener = document.activeElement; open = { task }; draw(); if (!task.away) focusWords(); };
 
   /// The list by when: today and late, next, no date, what repeats, and the latest done.
   function groups() {
@@ -335,7 +333,7 @@ function plan(el, ark, deps, params) {
 
   function pick(event) {
     const task = taskOf(event);
-    if (task) { open = { task }; draw(); if (!task.place) focusWords(); return; }
+    if (task) { open = { task }; draw(); if (!task.away) focusWords(); return; }
     const row = event.delivery === "agent_run" && rows.find((r) => r.id === event.source_record && r.project === event.origin.project);
     open = row ? editing(row) : { event };
     draw();
@@ -350,7 +348,7 @@ function plan(el, ark, deps, params) {
     const at = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
     const agent = event.agent && agents.find((a) => a.name === event.agent && a.project === event.origin?.project);
     const action = event.delivery === "event"
-      ? ahead && own().length ? ["Ask an agent", () => create({ date, at, words: `Prepare for "${event.title}"` })] : null
+      ? ahead && store.mine().length ? ["Ask an agent", () => create({ date, at, words: `Prepare for "${event.title}"` })] : null
             : agent ? ["Open chat", () => void ark.openAgentChat(agent.name, { project: agent.project, ...(agent.place ? { session: agent.session } : {}) })] : null;
     const box = h("div.sched-form.sched-event", { role: "group", "aria-label": event.title },
       event.agent ? h("div.sched-who", agentFace(event.agent, 28, lookOf(event)), h("span", event.agent)) : null,
@@ -372,11 +370,11 @@ function plan(el, ark, deps, params) {
   }
 
   const editing = (r) => ({
-    row: { ...r, runtime: deps.runtime() }, words: r.objective, time: r.place ? null : formWhen(r.when),
+    row: { ...r, runtime: deps.runtime() }, words: r.objective, time: formWhen(r.when),
     known: agents.some((a) => a.project === r.project && a.name === r.agent),
   });
-  /// Whether this window may pause, run or delete it: its computer answers and lets it.
-  const acts = (r) => !r.away && !r.read_only;
+  /// Whether it can be paused, run or deleted now: its computer answers.
+  const acts = (r) => !r.away;
 
   function focusRow(id) {
     if (view !== "list") return;
@@ -474,7 +472,7 @@ function plan(el, ark, deps, params) {
       h("span.sched-main",
         h("span.sched-what", r.objective),
         h(`span.sched-when${tone ? `.${tone}` : ""}`, [r.says, state, known && !r.away && r.last_run?.says !== state ? r.last_run?.says : ""].filter(Boolean).join(" · "))));
-    b.onclick = () => { open = editing(r); draw(); if (!r.place && !r.away) focusWords(); };
+    b.onclick = () => { open = editing(r); draw(); if (!r.away) focusWords(); };
     b.onkeydown = (e) => {
       if ((e.key === "Delete" || e.key === "Backspace") && acts(r)) { e.preventDefault(); void remove(r); }
     };
@@ -489,8 +487,8 @@ function plan(el, ark, deps, params) {
     const why = h("p.sched-why", { role: "status" }, f.why || "");
     const words = h("textarea.sched-words", { rows: 2, placeholder: "What should it do?", "aria-label": "What it does" });
     words.value = f.words || "";
-    // A schedule of an agent on another computer is not changed from here: it pauses, runs and deletes.
-    const far = !!r && (!!r.place || !!r.away);
+    // Its computer does not answer: what it last said shows, and nothing changes it.
+    const far = !!r?.away;
     words.readOnly = far;
     words.oninput = () => { f.words = words.value; save.disabled = !ready(); };
     const head = [h("div.sched-who", agentFace(r.agent, 28, r.look), h("span", r.agent))];
@@ -534,7 +532,7 @@ function plan(el, ark, deps, params) {
   }
 
   function time(f) {
-    if (f.row?.place || f.row?.away) return h("div.sched-time", h("span.sched-says", f.row.says));
+    if (f.row?.away) return h("div.sched-time", h("span.sched-says", f.row.says));
     if (!f.time) {
       const change = h("button.link", { type: "button" }, "Change time");
       change.onclick = () => { f.time = { kind: "daily", at: "09:00", days: [] }; draw(); };
@@ -556,7 +554,7 @@ function plan(el, ark, deps, params) {
     const budget = f.minutes !== f.minutes0 ? { budget: { max_minutes: f.minutes } } : {};
     const input = { schedule: f.row.id, objective: f.words.trim(), ...(retimed(f) ? { when: writeWhen(f.time, f.row.when?.tz || tz) } : {}), ...budget };
     try {
-      await call(f.row.project, "schedule_set", input);
+      await call(f.row.project, "schedule_set", input, f.row.place);
     } catch (error) {
       if (!alive) return;
       f.saving = false;
@@ -674,7 +672,8 @@ function plan(el, ark, deps, params) {
 
 const sourceKey = (project, place) => `${project}\n${place || ""}`;
 
-/// The window call `folder_schedule` acts on one top folder of this computer (ADR 0151).
+/// The window call `folder_schedule` acts on one top folder, on whichever computer runs its
+/// agents (ADR 0151, 0170).
 const OPS = { schedules: "list", calendar: "calendar", schedule_set: "set", schedule_pause: "pause", schedule_resume: "resume", schedule_run: "run", unschedule: "delete" };
 
 /// The host's own refusals are plain sentences; anything else is a failure to save.

@@ -3,17 +3,16 @@
 //! A computer that joins a runtime gives it a hub token ([`crate::access::Tokens::create_hub`]),
 //! never an owner token. With it the runtime follows the computer, holds chats there, sends
 //! the person's messages to its agents, hands work on, and answers what this computer asked.
-//! It cannot change settings, permissions, tools, sign-ins, keys or tokens, or make or end
-//! agents. On a chat this computer anchors for the hub it opens the agent's Files, Terminal,
-//! Browser and results, as the person does here (ADR 0138, amended 2026-12-03).
+//! It cannot change settings, permissions, tools, sign-ins, keys or tokens. On a chat this
+//! computer anchors for the hub it does the person's work as they do here (ADR 0170).
 //!
 //! | Rule | Why |
 //! |---|---|
 //! | Only the calls in [`CALLS`] | Everything else an owner token opens is refused before it runs |
 //! | A message cannot carry an execution mode | A turn the hub sends runs under this computer's own rules |
 //! | Answers only by this computer's own ids, never on to a computer this one reaches | Only what this computer raised crosses |
-//! | `chat_resource`: chat authority, the operations [`opens`] lists for the resource kind | No screen capture, process stop, schedule change, grant, skill or agent create |
-//! | Files, Terminal, Browser, results: only on a chat this computer anchors for the hub (`Host::hub_allows`) | The person's own chats are never a door |
+//! | `chat_resource`: chat authority, the operations that [`crosses`] | No screen capture, grant, skill or extension |
+//! | Files, Terminal, Browser, results and changes: only on a chat this computer anchors for the hub (`Host::hub_allows`) | The person's own chats are never a door |
 //! | `SubmitTask` only as a person's chat turn (`request_id`, objective, context, thread, images) | A task spec cannot carry anything else |
 
 use serde_json::Value;
@@ -21,7 +20,7 @@ use serde_json::Value;
 use ark_interact::Choice;
 use ark_sdk::prelude::ApprovalDecision;
 
-use crate::resource::{ResourceKind, ResourceOperation, ResourceOperationKind, ResourceRef};
+use crate::resource::{ResourceOperation, ResourceOperationKind, ResourceRef};
 
 /// The `/rpc` calls a hub token may make.
 pub(crate) const CALLS: &[&str] = &[
@@ -61,101 +60,141 @@ pub(crate) const CALLS: &[&str] = &[
     "dictation_cancel",
 ];
 
-/// The project operations a hub may run on a chat it holds here.
-pub(crate) const RESOURCE_OPS: &[ResourceOperationKind] = &[
-    ResourceOperationKind::Subscribe,
-    ResourceOperationKind::Unsubscribe,
-    ResourceOperationKind::State,
-    ResourceOperationKind::Agents,
-    ResourceOperationKind::AgentConversations,
-    ResourceOperationKind::AgentConversationStart,
-    ResourceOperationKind::AgentFolder,
-    ResourceOperationKind::SubmitTask,
-    ResourceOperationKind::Task,
-    ResourceOperationKind::TaskTrace,
-    ResourceOperationKind::CancelTask,
-    ResourceOperationKind::Graph,
-    ResourceOperationKind::OrchEvents,
-    ResourceOperationKind::Board,
-    // Read only: what is scheduled there and its runs. No operation that changes one is open.
-    ResourceOperationKind::Schedules,
-];
-
-const FILE_OPS: &[ResourceOperationKind] = &[
-    ResourceOperationKind::Subscribe,
-    ResourceOperationKind::Unsubscribe,
-    ResourceOperationKind::Files,
-    ResourceOperationKind::FileRead,
-    ResourceOperationKind::FileWrite,
-    ResourceOperationKind::FileEdit,
-    ResourceOperationKind::FileMedia,
-    ResourceOperationKind::FileSnapshotOpen,
-    ResourceOperationKind::FileSnapshotStatus,
-    ResourceOperationKind::FileSnapshotCancel,
-    ResourceOperationKind::FileSnapshotChunk,
-    ResourceOperationKind::FileSnapshotClose,
-    ResourceOperationKind::FileProbe,
-    ResourceOperationKind::FileVersion,
-    ResourceOperationKind::FileRestore,
-    ResourceOperationKind::UploadParts,
-    ResourceOperationKind::UploadAdd,
-    ResourceOperationKind::UploadCancel,
-];
-
-const TERMINAL_OPS: &[ResourceOperationKind] = &[
-    ResourceOperationKind::Subscribe,
-    ResourceOperationKind::Unsubscribe,
-    ResourceOperationKind::TerminalOpen,
-    ResourceOperationKind::TerminalRead,
-    ResourceOperationKind::TerminalWrite,
-    ResourceOperationKind::TerminalResize,
-    ResourceOperationKind::TerminalClose,
-];
-
-/// What the agent's processes print, not stopping them.
-const PROCESS_OPS: &[ResourceOperationKind] = &[
-    ResourceOperationKind::Subscribe,
-    ResourceOperationKind::Unsubscribe,
-    ResourceOperationKind::Processes,
-    ResourceOperationKind::ProcessOutput,
-];
-
-const BROWSER_OPS: &[ResourceOperationKind] = &[
-    ResourceOperationKind::BrowserOpen,
-    ResourceOperationKind::BrowserSnapshot,
-    ResourceOperationKind::BrowserNavigate,
-    ResourceOperationKind::BrowserResize,
-    ResourceOperationKind::BrowserPointer,
-    ResourceOperationKind::BrowserKey,
-    ResourceOperationKind::BrowserText,
-    ResourceOperationKind::BrowserWheel,
-    ResourceOperationKind::BrowserBack,
-    ResourceOperationKind::BrowserReload,
-    ResourceOperationKind::BrowserStop,
-    ResourceOperationKind::BrowserClose,
-];
-
-const ARTIFACT_OPS: &[ResourceOperationKind] = &[
-    ResourceOperationKind::Artifacts,
-    ResourceOperationKind::Artifact,
-];
-
-/// An agent's picture of a step, never a capture of the screen (`ComputerPicture`).
-const PICTURE_OPS: &[ResourceOperationKind] = &[ResourceOperationKind::Picture];
-
-/// The operations a hub may run on a resource of `kind` of a chat it holds here. An invocation
-/// and an extension are not listed: they stay refused.
-pub(crate) fn opens(kind: ResourceKind) -> &'static [ResourceOperationKind] {
-    match kind {
-        ResourceKind::Project => RESOURCE_OPS,
-        ResourceKind::File => FILE_OPS,
-        ResourceKind::Terminal => TERMINAL_OPS,
-        ResourceKind::Process => PROCESS_OPS,
-        ResourceKind::Browser => BROWSER_OPS,
-        ResourceKind::Artifact => ARTIFACT_OPS,
-        ResourceKind::Picture => PICTURE_OPS,
-        ResourceKind::Invocation | ResourceKind::Extension => &[],
+/// Whether an operation runs for the person from any of their computers. Work crosses: agents,
+/// tasks, notes, schedules, files, terminals, browsers. What stays on its own computer is what
+/// it trusts and what it shows: permissions, skills and tools, sign-ins, the screen. The match
+/// has no wildcard, so a new operation does not compile until someone decides (ADR 0170).
+pub(crate) fn crosses(operation: ResourceOperationKind) -> bool {
+    use ResourceOperationKind as O;
+    match operation {
+        O::Subscribe
+        | O::Unsubscribe
+        | O::TerminalOpen
+        | O::TerminalRead
+        | O::TerminalWrite
+        | O::TerminalResize
+        | O::TerminalClose
+        | O::Processes
+        | O::ProcessOutput
+        | O::ProcessStop
+        | O::Files
+        | O::FileRead
+        | O::FileWrite
+        | O::FileEdit
+        | O::FileMedia
+        | O::FileSnapshotOpen
+        | O::FileSnapshotStatus
+        | O::FileSnapshotCancel
+        | O::FileSnapshotChunk
+        | O::FileSnapshotClose
+        | O::FileProbe
+        | O::FileVersion
+        | O::FileRestore
+        | O::UploadParts
+        | O::UploadAdd
+        | O::UploadCancel
+        | O::State
+        | O::CallDetail
+        | O::Graph
+        | O::TaskTrace
+        | O::Task
+        | O::TaskCall
+        | O::OrchEvents
+        | O::Agents
+        | O::SpawnAgent
+        | O::CreateAgent
+        | O::SuspendAgent
+        | O::ResumeAgent
+        | O::TerminateAgent
+        | O::AgentConversations
+        | O::AgentConversationStart
+        | O::AgentFolder
+        | O::SubmitTask
+        | O::CancelTask
+        | O::Schedules
+        | O::Schedule
+        | O::ScheduleSet
+        | O::Unschedule
+        | O::SchedulePause
+        | O::ScheduleResume
+        | O::ScheduleRun
+        | O::Board
+        | O::BoardAdd
+        | O::BoardChange
+        | O::BoardRemove
+        | O::BoardGive
+        | O::BoardNew
+        | O::BoardRename
+        | O::BoardDelete
+        | O::Artifacts
+        | O::Artifact
+        | O::Picture
+        | O::BrowserOpen
+        | O::BrowserSnapshot
+        | O::BrowserNavigate
+        | O::BrowserResize
+        | O::BrowserPointer
+        | O::BrowserKey
+        | O::BrowserText
+        | O::BrowserWheel
+        | O::BrowserBack
+        | O::BrowserReload
+        | O::BrowserStop
+        | O::BrowserClose => true,
+        // What a computer trusts, and what it shows.
+        O::Grants
+        | O::GrantRemove
+        | O::Skills
+        | O::SkillPackages
+        | O::SkillPackageInstall
+        | O::SkillPackageRemove
+        | O::Tools
+        | O::Models
+        | O::Profiles
+        | O::Usage
+        | O::Extension
+        | O::ComputerPicture
+        // Opens a program, or acts, on the computer the window is on.
+        | O::FileOpen
+        | O::Workspace
+        | O::RunAction
+        | O::Focus
+        | O::Invocation
+        // Sends that carry no request id a repeat could be told by.
+        | O::MessageAgent
+        | O::RetryTask
+        // Work items keep their owner's own receipts (ADR 0097).
+        | O::WorkAdmit
+        | O::WorkReceipt
+        | O::WorkExecute
+        | O::WorkList
+        | O::WorkGet
+        | O::WorkAnswer
+        | O::WorkCancel
+        | O::WorkArchive
+        | O::WorkResolve => false,
     }
+}
+
+/// The project operations open on any chat a hub holds here. Every other one that [`crosses`]
+/// needs a chat this computer anchors for the hub, as Files and the Terminal do.
+pub(crate) fn on_any_chat(operation: ResourceOperationKind) -> bool {
+    use ResourceOperationKind as O;
+    matches!(
+        operation,
+        O::State
+            | O::Agents
+            | O::AgentConversations
+            | O::AgentConversationStart
+            | O::SubmitTask
+            | O::Task
+            | O::TaskTrace
+            | O::CancelTask
+            | O::Graph
+            | O::OrchEvents
+            | O::Board
+            | O::Schedules
+    )
 }
 
 /// Whether a hub token may make `method` with `params`, judged on the call alone. The host
@@ -222,7 +261,7 @@ pub(crate) fn resource_allowed(params: &Value) -> Result<(), String> {
     if !reference.authority.is_chat() {
         return refused("That resource");
     }
-    if !opens(reference.kind).contains(&operation.kind) {
+    if !operation.kind.accepts(reference.kind) || !crosses(operation.kind) {
         return refused("That operation");
     }
     match operation.kind {
@@ -240,10 +279,6 @@ pub(crate) fn resource_allowed(params: &Value) -> Result<(), String> {
             }) =>
         {
             refused("A task that sets more than its words")
-        }
-        // Reading an agent's folder; choosing another one is this computer's.
-        ResourceOperationKind::AgentFolder if operation.input.get("path").is_some() => {
-            refused("Changing an agent's folder")
         }
         _ => Ok(()),
     }
@@ -266,37 +301,52 @@ mod tests {
         })
     }
 
-    /// Guards the refusal that already holds: `folder_schedule` is not a call a hub may make,
-    /// so a schedule's limits (`budget`) and files (`expect`), ADR 0154, are not either. No
-    /// resource sets a schedule: the project resource's `schedule` operation only reads one,
-    /// and a hub's chat resource does not open it.
+    /// The person's work on an agent, whichever of their computers it runs on (ADR 0170).
     #[test]
-    fn a_schedule_call_is_refused_to_a_hub_whatever_limits_or_files_it_carries() {
-        let set = json!({ "project": "p", "op": "set", "input": {
-            "schedule": "s1", "budget": { "max_minutes": 999 }, "expect": ["a.md"]
-        } });
-        assert!(allowed("folder_schedule", &set).is_err());
-        assert!(resource_allowed(&resource("project", "schedule", set["input"].clone())).is_err());
-    }
-
-    /// The team's Schedules view reads what is scheduled here; nothing that changes or starts
-    /// a schedule is open.
-    #[test]
-    fn a_hub_reads_schedules_and_changes_none() {
-        assert!(resource_allowed(&resource("project", "schedules", json!({}))).is_ok());
+    fn work_crosses_and_what_a_computer_trusts_does_not() {
         for op in [
+            "create_agent",
+            "spawn_agent",
+            "terminate_agent",
+            "suspend_agent",
+            "resume_agent",
             "schedule_set",
             "schedule_pause",
             "schedule_resume",
             "schedule_run",
             "unschedule",
+            "board_add",
+            "board_change",
+            "board_give",
+            "board_remove",
+            "board_new",
+            "board_rename",
+            "board_delete",
         ] {
-            let input = json!({ "schedule": "s1" });
             assert!(
-                resource_allowed(&resource("project", op, input)).is_err(),
+                resource_allowed(&resource("project", op, json!({}))).is_ok(),
                 "{op}"
             );
         }
+        let folder = json!({ "agent": "a", "path": "/tmp" });
+        assert!(resource_allowed(&resource("project", "agent_folder", folder)).is_ok());
+        assert!(resource_allowed(&resource("process", "process_stop", json!({}))).is_ok());
+        for op in [
+            "grants",
+            "grant_remove",
+            "skill_package_install",
+            "skill_package_remove",
+            "tools",
+            "workspace",
+            "run_action",
+        ] {
+            assert!(
+                resource_allowed(&resource("project", op, json!({}))).is_err(),
+                "{op}"
+            );
+        }
+        // The window's own calls stay its own: another computer's work goes by its chat.
+        assert!(allowed("folder_schedule", &json!({ "project": "p", "op": "set" })).is_err());
     }
 
     #[test]
@@ -381,10 +431,9 @@ mod tests {
     }
 
     #[test]
-    fn a_hub_cannot_capture_the_screen_stop_a_process_or_reach_an_extension() {
+    fn a_hub_cannot_capture_the_screen_or_reach_an_extension() {
         for (kind, op) in [
             ("picture", "computer_picture"),
-            ("process", "process_stop"),
             ("extension", "extension"),
             ("invocation", "invocation"),
             ("file", "file_open"),
@@ -460,13 +509,9 @@ mod tests {
             assert!(allowed(call, &json!({})).is_err(), "{call}");
         }
         for (kind, op, input) in [
-            ("project", "create_agent", json!({ "request_id": "x" })),
-            ("project", "spawn_agent", json!({})),
-            ("project", "terminate_agent", json!({})),
             ("project", "grants", json!({})),
             ("project", "grant_remove", json!({})),
             ("project", "skill_package_install", json!({})),
-            ("project", "schedule", json!({})),
             ("project", "workspace", json!({})),
             (
                 "project",
@@ -486,11 +531,6 @@ mod tests {
                 json!({ "agent": "a", "request_id": "x", "task": {
                     "objective": "o", "expect": ["a.md"], "budget": { "max_tokens": 999_999_999 }
                 } }),
-            ),
-            (
-                "project",
-                "agent_folder",
-                json!({ "agent": "a", "path": "/" }),
             ),
         ] {
             assert!(

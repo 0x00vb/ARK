@@ -159,10 +159,9 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     },
     // The Schedules view's window call: the same stand-in as a folder's schedule operations.
     folder_schedule: ({ project, op, input, place }) => {
-      // An agent on another computer: its schedules are that computer's, and are not made or edited from here.
+      // An agent on another computer: its schedules are that computer's.
       if (place) {
         control.placedScheduleCalls = [...(control.placedScheduleCalls || []), { project, place, op }];
-        if (op === "set") throw Error(`a schedule of an agent on ${place} is changed on ${place}`);
         if (control.failPlaced) throw Error(control.failPlaced);
         project = `${place}/${project}`;
       }
@@ -177,7 +176,8 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
       operation: { kind: { list: "schedules", set: "schedule_set", pause: "schedule_pause", resume: "schedule_resume", run: "schedule_run", delete: "unschedule" }[op], input },
     }); },
     // The boards of each project (Plan, Notes, Now and Search read them).
-    folder_board: ({ project, op, input }) => {
+    folder_board: ({ project, op, input, place }) => {
+      if (place) project = `${place}/${project}`;
       const part = (control.boards ||= {})[project] ||= { boards: [], items: [], tasks: {} };
       if (op === "list") return structuredClone(part);
       (control.boardCalls ||= []).push({ project, op, input: structuredClone(input) });
@@ -1617,9 +1617,8 @@ test("a delete left for a folder that is gone is dropped, not sent forever", () 
 }, { scheds: twoFolders() }));
 
 // An agent on another computer keeps its schedules there. The view reads them through this computer, lists
-// them with the others, and pauses, runs and deletes them there; their words and time are not changed from
-// here (the far computer has no call for it), and New offers only agents of this computer.
-test("Schedules lists an agent's schedules on another computer, and pauses, runs and deletes them there", () => fixture(async (page, { control }) => {
+// them with the others, and changes them there as it does the ones here (ADR 0170).
+test("Schedules lists an agent's schedules on another computer, and changes, pauses and deletes them there", () => fixture(async (page, { control }) => {
   await openSchedules(page);
   await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 2);
   assert.deepEqual((await rowTexts(page)).sort(), ["Check the far build", "Sum up the week"]);
@@ -1627,9 +1626,11 @@ test("Schedules lists an agent's schedules on another computer, and pauses, runs
   await page.locator(".sched-row", { hasText: "Check the far build" }).click();
   const form = page.locator(".sched-form");
   await form.waitFor();
-  assert.equal(await form.locator("textarea").evaluate((el) => el.readOnly), true, "the words are not changed from here");
-  assert.equal(await form.getByRole("button", { name: "Save" }).count(), 0);
-  assert.equal(await form.getByRole("button", { name: "Change time" }).count(), 0);
+  await form.locator("textarea").fill("Check the far build and say why");
+  await form.getByRole("button", { name: "Save" }).click();
+  await page.locator(".sched-row", { hasText: "Check the far build and say why" }).waitFor();
+  assert.ok(control.placedScheduleCalls.some((c) => c.op === "set" && c.place === "laptop" && c.project === "a"));
+  await page.locator(".sched-row", { hasText: "Check the far build" }).click();
   await form.getByRole("button", { name: "Pause" }).click();
   await page.locator(".sched-row.dim", { hasText: "Check the far build" }).waitFor();
   assert.ok(control.scheduleCalls.some((c) => c.folder === "laptop/a" && c.kind === "schedule_pause" && c.input.schedule === "s-9"));
@@ -1637,19 +1638,18 @@ test("Schedules lists an agent's schedules on another computer, and pauses, runs
   await page.locator(".sched-row", { hasText: "Check the far build" }).click();
   await page.locator(".sched-form").getByRole("button", { name: "Delete" }).click();
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("ark.schedules.deleting"))), [{ runtime: "fixture", project: "a", id: "s-9", place: "laptop" }], "a delete left for later knows its computer");
-  assert.equal(control.placedScheduleCalls.some((c) => c.op === "set"), false, "nothing is written to the far computer's schedule words");
 }, {
   scheds: { a: [sched("s-1", "Mia", "Sum up the week")], b: [], c: [], "laptop/a": [sched("s-9", "Scout", "Check the far build", { place: "laptop" })] },
   agents: [...agentRows(3), farScout()], held: farHeld,
 }));
 
-test("New schedule offers only agents of this computer", () => fixture(async (page) => {
+test("New offers the agents of every computer that answers", () => fixture(async (page) => {
   await openSchedules(page);
   await page.locator(".sched-row").first().waitFor();
   await page.locator(".sched-head .btn.primary").click();
   const names = await page.locator(".sched-agent").allTextContents();
   assert.ok(names.length >= 2, `${names}`);
-  assert.ok(!names.some((n) => /Scout/.test(n)), `${names}`);
+  assert.ok(names.some((n) => /Scout/.test(n)), `${names}`);
 }, { scheds: { a: [sched("s-1", "Mia", "Sum up the week")], b: [], c: [], "laptop/a": [sched("s-9", "Scout", "Check the far build", { place: "laptop" })] }, agents: [...agentRows(3), farScout()], held: farHeld }));
 
 test("a far computer that cannot be read is never an error: what it last said stays, and it is asked again", () => fixture(async (page, { control }) => {
@@ -1677,13 +1677,45 @@ test("an away computer never read leaves this computer's schedules alone and say
   assert.doesNotMatch(await page.locator(".schedules").innerText(), /laptop|did not answer|Try again/);
 }, { scheds: { a: [], b: [], c: [] }, agents: [...agentRows(3), farScout({ online: false })], held: farHeld }));
 
-test("a schedule of a team computer that only lets it be read offers no change", () => fixture(async (page) => {
+// The person never has to know where an agent runs to give it work (ADR 0170).
+test("a task is made for, given to and taken back from an agent on another computer", () => fixture(async (page, { control }) => {
   await openSchedules(page);
-  await page.locator(".sched-row", { hasText: "Check the far build" }).click();
-  assert.deepEqual(await page.locator(".sched-form .sched-actions button").allTextContents(), ["Open chat", "Close"]);
+  const calls = () => control.boardCalls || [];
+  await page.locator(".empty-action").click();
+  await page.locator(".task-form textarea").fill("Fix the build");
+  await page.locator(".sched-agent", { hasText: "Scout" }).click();
+  await page.locator(".task-form").getByRole("button", { name: "Start" }).click();
+  await page.locator(".task-open", { hasText: "Fix the build" }).waitFor();
+  assert.deepEqual(control.boards["laptop/a"].items.map((w) => [w.title, w.owner, w.state]), [["Fix the build", "Scout", "doing"]]);
+  assert.equal((control.boards.a?.items || []).length, 0, "nothing is left here");
+
+  await page.locator(".task-open", { hasText: "Fix the build" }).click();
+  await page.locator(".task-form textarea").fill("Fix the build today");
+  await page.locator(".sched-agent", { hasText: "Me" }).click();
+  await page.locator(".task-form").getByRole("button", { name: "Save" }).click();
+  await page.waitForFunction(() => !document.querySelector(".task-form"));
+  await page.locator(".task-open", { hasText: "Fix the build today" }).waitFor();
+  assert.deepEqual(control.boards.a.items.map((w) => [w.title, w.owner]), [["Fix the build today", "user"]], "the person's own task is in their project");
+  assert.deepEqual(control.boards["laptop/a"].items, []);
+  assert.equal(await page.locator(".task-open", { hasText: "Fix the build" }).count(), 1);
+  assert.ok(calls().length > 0);
 }, {
-  scheds: { a: [], b: [], c: [], "laptop/a": [sched("s-9", "Scout", "Check the far build", { place: "laptop", read_only: true })] },
-  agents: [...agentRows(3), farScout()], held: farHeld,
+  scheds: { a: [], b: [], c: [], "laptop/a": [] }, agents: [...agentRows(3), farScout()], held: farHeld,
+}));
+
+test("a note of another computer is written, foldered and deleted like any other", () => fixture(async (page, { control }) => {
+  control.boards = { "laptop/a": { boards: [{ id: "far-1", goal: "Far plan", body: "", created_ms: now }], items: [], tasks: {} } };
+  await page.evaluate(() => window.ark.openView("notes"));
+  await page.locator(".note-item", { hasText: "Far plan" }).click();
+  await page.locator(".note-title").fill("Far plan two");
+  await page.locator(".note-title").press("Enter");
+  await page.waitForFunction(() => document.querySelector(".note-item")?.textContent.includes("Far plan two"));
+  assert.equal(control.boards["laptop/a"].boards[0].goal, "Far plan two");
+  assert.equal(control.boardCalls.every((c) => c.project === "laptop/a"), true, JSON.stringify(control.boardCalls));
+  assert.equal(await page.locator(".note-crumb").isEnabled(), true);
+  assert.equal(await page.getByRole("button", { name: "Note options" }).count(), 1);
+}, {
+  scheds: { a: [], b: [], c: [] }, agents: [...agentRows(3), farScout({ mirror: true })], held: farHeld,
 }));
 
 // The calendar of Schedules (ADR 0165).
@@ -2016,8 +2048,9 @@ test("projects of every computer are one list that names no computer; the folder
   await shows(1, ["a/Local", "a/Moved", "ark"], "Project: site, me");
   assert.equal(await page.locator("#new-agent").isDisabled(), false);
   await shows(2, ["ark", "m1/Far"], "Project: site, x");
-  assert.equal(await page.locator("#new-agent").isDisabled(), true, "no local agent in a project of another computer");
+  assert.equal(await page.locator("#new-agent").isDisabled(), false, "its agents are made there from here");
   await shows(3, ["ark", "m2/Away"], "Project: site, srv");
+  assert.equal(await page.locator("#new-agent").isDisabled(), true, "nothing is made while its computer does not answer");
   await shows(0, ["a/Local", "a/Moved", "ark", "m1/Far", "m2/Away"], "Project: All");
 }, { agents: farProjects() }));
 

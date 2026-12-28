@@ -44,6 +44,7 @@ flowchart LR
 | 7 | Commit `vX.Y.Z: <one line>`, then tag that commit | `git tag -a vX.Y.Z -m vX.Y.Z` |
 | 8 | Push | `git push origin main vX.Y.Z && git push github main vX.Y.Z` |
 | 9 | Verify as a consumer gets it: clone at the tag into an empty directory, check the tag matches the version, run every check. `--quick` builds everything from the clone but skips the test run when step 6 already passed on exactly the tag's tree (`target/ci-passed-tree`) | `scripts/verify-release.sh --quick vX.Y.Z` |
+| 9b | The pins of the Browser's own copy: `node scripts/browser-pins.mjs --age` prints how old they are. When they are about 90 days old or Chrome for Testing has a new Stable, run `node scripts/browser-pins.mjs <new empty folder>` on a computer with 3 GB free, put its output in `crates/ark-browser/src/get/pins.rs`, and say so in the changelog. Any other computer (ADR 0177) | `scripts/browser-pins.mjs` |
 | 10 | Move ARK Desktop's pin (its `CURRENT_STATE.md`, ARK pin), then release it with one command, `scripts/release.sh` in ark-desktop (5 minutes or less: ark-desktop `AGENTS.md`, Releasing). A change that is only ARK's web page needs no pin bump: `ARK_ASSET_TAG=vX.Y.Z scripts/release.sh` ships it as a page bundle | |
 
 Consumer integration page cases are optional when no consumer source is supplied. Release

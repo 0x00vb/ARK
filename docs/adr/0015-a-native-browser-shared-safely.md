@@ -1,6 +1,6 @@
 # 0015. A native browser, shared safely between agents
 
-Status: Accepted, amended by 0046 (the pages a project's own processes serve; every action's landing address checked)
+Status: Accepted, amended by 0046 (the pages a project's own processes serve; every action's landing address checked) and 0177 (ARK fetches its own browser when none is installed)
 Date: 2026-10-04
 
 ## Context

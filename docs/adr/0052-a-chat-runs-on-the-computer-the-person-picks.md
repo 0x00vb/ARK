@@ -651,3 +651,12 @@ password once would help no later step. A key or an agent works.
 | Copy | A program's OSC 52 write puts its text on this computer's clipboard only from the Terminal that has the focus, at most 100 KB. A read is never answered. History written again copies nothing. Where the browser writes on a click only, the Terminal shows Copy |
 | Drop | Files dropped on a Terminal go into its project with `upload_add` and their quoted paths are typed, never entered. Control characters are typed as escapes, so no Enter is sent. A page is not told where a local file is, so a local Terminal gets a copy too |
 
+
+## Amendment 2026-12-28: a computer with no browser gets one (ADR 0177)
+
+The Browser of a chat on another computer no longer needs the person to install Chrome there.
+The computer fetches a pinned Chrome for Testing on first need. Until it is there the pane
+shows a bar, a typed address waits and opens, and nothing crosses the link but a typed state
+(`getting` or `unavailable`). "Missing Chromium is shown with Try again" now applies when the
+computer could not get one: no build for it, a program that will not run, no space, or ten
+minutes with no byte.

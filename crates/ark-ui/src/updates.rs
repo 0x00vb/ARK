@@ -8,6 +8,7 @@
 //! ([`crate::host::Blocker`]). It waits for that; it never stops anything. Windows stays
 //! disabled because Tauri must exit to launch its installer.
 
+use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -19,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
+use tokio::sync::watch;
 
 /// What a consumer can show. Errors leave the running version untouched.
 #[derive(Clone, Debug, Serialize)]
@@ -48,15 +50,23 @@ pub enum Status {
         version: String,
         /// The person's switch: ARK restarts on its own when nothing works.
         auto: bool,
-        /// After a day of waiting: the program, started by an agent or running in a Terminal, that
-        /// keeps the restart waiting.
+        /// After a day of waiting: what keeps the restart waiting.
         #[serde(skip_serializing_if = "Option::is_none")]
-        waiting_on: Option<String>,
+        waiting_on: Option<Waiting>,
     },
     Failed {
         current: String,
         kind: Failure,
     },
+}
+
+/// What a day of waiting is blamed on: a program an agent started or one running in a Terminal,
+/// or something the person has open in a window, which may be hidden.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Waiting {
+    Program { name: String },
+    Open,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -81,6 +91,8 @@ static LISTENER: LazyLock<Mutex<Option<tauri::ipc::Channel<serde_json::Value>>>>
     LazyLock::new(|| Mutex::new(None));
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static AUTO: AtomicBool = AtomicBool::new(false);
+/// The owner of the six-hour loop. A new `start` replaces it, which ends the loop before.
+static RECHECK: LazyLock<Mutex<Option<watch::Sender<()>>>> = LazyLock::new(|| Mutex::new(None));
 
 /// How often an app left open looks for a new version, with the switch on.
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
@@ -88,7 +100,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
 const WATCH_EVERY: Duration = Duration::from_secs(15);
 /// Quiet must hold this long before the app restarts.
 const QUIET_FOR: Duration = Duration::from_secs(120);
-/// After this long Ready, the notice names the program that keeps it waiting.
+/// After this long Ready, the notice names what keeps it waiting.
 const NAME_AFTER: Duration = Duration::from_secs(24 * 3600);
 
 /// What is stored of the person's choice, in the app's config folder, apart from the ARK store:
@@ -155,6 +167,29 @@ fn checks_again(status: &Status) -> bool {
         status,
         Status::Idle { .. } | Status::Current { .. } | Status::Failed { .. }
     )
+}
+
+/// Look again every `every` while `stop`'s sender lives, with the switch on and nothing on its
+/// way or waiting.
+async fn recheck<F, Fut>(
+    mut stop: watch::Receiver<()>,
+    every: Duration,
+    auto: impl Fn() -> bool,
+    status: impl Fn() -> Status,
+    mut check: F,
+) where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = ()>,
+{
+    loop {
+        tokio::select! {
+            ended = stop.changed() => if ended.is_err() { return },
+            () = tokio::time::sleep(every) => {}
+        }
+        if auto() && checks_again(&status()) {
+            check().await;
+        }
+    }
 }
 
 fn set_auto_file(path: &std::path::Path, on: bool) -> anyhow::Result<()> {
@@ -244,17 +279,17 @@ pub(crate) fn start(app: AppHandle) {
     });
     AUTO.store(load(&app), Ordering::Release);
     let checker = app.clone();
+    let (owner, stop) = watch::channel(());
+    *RECHECK.lock().unwrap() = Some(owner);
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(8)).await;
         if matches!(status(), Status::Idle { .. }) {
             check_and_install(checker.clone()).await;
         }
-        loop {
-            tokio::time::sleep(CHECK_EVERY).await;
-            if auto() && checks_again(&status()) {
-                check_and_install(checker.clone()).await;
-            }
-        }
+        recheck(stop, CHECK_EVERY, auto, status, move || {
+            check_and_install(checker.clone())
+        })
+        .await;
     });
     tauri::async_runtime::spawn(watch(app));
 }
@@ -282,7 +317,7 @@ async fn watch(app: AppHandle) {
             (None, kept) => kept,
             (Some(_), _) => None,
         };
-        name_the_program(ready_for, &blocker);
+        name_the_wait(ready_for, &blocker);
         if decide(auto(), ready, quiet_since, now) == Step::Restart {
             let restarter = app.clone();
             if let Err(blocker) = host.restart_when_quiet(move || restarter.restart()) {
@@ -293,9 +328,22 @@ async fn watch(app: AppHandle) {
     }
 }
 
-/// Once Ready for a day, say which program keeps the restart waiting; say nothing again when
-/// it stops.
-fn name_the_program(ready_for: Duration, blocker: &Option<crate::host::Blocker>) {
+/// What the notice names once the update has been Ready for [`NAME_AFTER`].
+fn waiting(ready_for: Duration, blocker: &Option<crate::host::Blocker>) -> Option<Waiting> {
+    if ready_for < NAME_AFTER {
+        return None;
+    }
+    match blocker {
+        Some(crate::host::Blocker::Program(name) | crate::host::Blocker::Terminal(name)) => {
+            Some(Waiting::Program { name: name.clone() })
+        }
+        Some(crate::host::Blocker::Open) => Some(Waiting::Open),
+        _ => None,
+    }
+}
+
+/// Once Ready for a day, say what keeps the restart waiting; say nothing again when it stops.
+fn name_the_wait(ready_for: Duration, blocker: &Option<crate::host::Blocker>) {
     let Status::Ready {
         current,
         version,
@@ -305,13 +353,7 @@ fn name_the_program(ready_for: Duration, blocker: &Option<crate::host::Blocker>)
     else {
         return;
     };
-    let named =
-        match blocker {
-            Some(
-                crate::host::Blocker::Program(program) | crate::host::Blocker::Terminal(program),
-            ) if ready_for >= NAME_AFTER => Some(program.clone()),
-            _ => None,
-        };
+    let named = waiting(ready_for, blocker);
     if named != waiting_on {
         set(Status::Ready {
             current,
@@ -646,6 +688,132 @@ mod tests {
         for (status, checks) in states {
             assert_eq!(checks_again(&status), checks, "{status:?}");
         }
+    }
+
+    #[test]
+    fn a_day_of_waiting_names_a_program_or_what_is_open_and_nothing_else() {
+        use crate::host::Blocker;
+        let day = NAME_AFTER;
+        let soon = NAME_AFTER - Duration::from_secs(1);
+        let program = |name: &str| Waiting::Program { name: name.into() };
+        assert_eq!(
+            waiting(day, &Some(Blocker::Program("npm".into()))),
+            Some(program("npm"))
+        );
+        assert_eq!(
+            waiting(day, &Some(Blocker::Terminal("vim".into()))),
+            Some(program("vim"))
+        );
+        assert_eq!(waiting(day, &Some(Blocker::Open)), Some(Waiting::Open));
+        assert_eq!(waiting(soon, &Some(Blocker::Open)), None);
+        assert_eq!(waiting(soon, &Some(Blocker::Program("npm".into()))), None);
+        for other in [
+            Blocker::Working,
+            Blocker::Question,
+            Blocker::Waiting,
+            Blocker::Schedule,
+            Blocker::Typing,
+            Blocker::Starting,
+        ] {
+            assert_eq!(waiting(day, &Some(other)), None);
+        }
+        assert_eq!(waiting(day, &None), None);
+        assert_eq!(
+            serde_json::to_string(&Waiting::Open).unwrap(),
+            r#"{"kind":"open"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&program("npm")).unwrap(),
+            r#"{"kind":"program","name":"npm"}"#
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_six_hour_loop_checks_when_nothing_is_on_its_way_and_ends_with_its_owner() {
+        use std::sync::atomic::AtomicUsize;
+
+        let current = String::from("1.0.0");
+        let version = String::from("1.1.0");
+        let status = Arc::new(Mutex::new(Status::Idle {
+            current: current.clone(),
+        }));
+        let on = Arc::new(AtomicBool::new(true));
+        let checks = Arc::new(AtomicUsize::new(0));
+        let (owner, stop) = watch::channel(());
+        let task = tokio::spawn(recheck(
+            stop,
+            CHECK_EVERY,
+            {
+                let on = on.clone();
+                move || on.load(Ordering::Acquire)
+            },
+            {
+                let status = status.clone();
+                move || status.lock().unwrap().clone()
+            },
+            {
+                let checks = checks.clone();
+                move || {
+                    let checks = checks.clone();
+                    async move {
+                        checks.fetch_add(1, Ordering::AcqRel);
+                    }
+                }
+            },
+        ));
+        let tick = CHECK_EVERY + Duration::from_secs(1);
+        let checked = || checks.load(Ordering::Acquire);
+
+        tokio::time::sleep(tick).await;
+        assert_eq!(checked(), 1, "Idle");
+        *status.lock().unwrap() = Status::Current {
+            current: current.clone(),
+        };
+        tokio::time::sleep(tick).await;
+        assert_eq!(checked(), 2, "Current");
+        *status.lock().unwrap() = Status::Failed {
+            current: current.clone(),
+            kind: Failure::Check,
+        };
+        tokio::time::sleep(tick).await;
+        assert_eq!(checked(), 3, "Failed");
+
+        for busy in [
+            Status::Checking {
+                current: current.clone(),
+            },
+            Status::Downloading {
+                current: current.clone(),
+                version: version.clone(),
+                downloaded: 1,
+                total: None,
+            },
+            Status::Installing {
+                current: current.clone(),
+                version: version.clone(),
+            },
+            Status::Ready {
+                current: current.clone(),
+                version: version.clone(),
+                auto: true,
+                waiting_on: None,
+            },
+        ] {
+            *status.lock().unwrap() = busy.clone();
+            tokio::time::sleep(tick).await;
+            assert_eq!(checked(), 3, "{busy:?}");
+        }
+
+        *status.lock().unwrap() = Status::Current { current };
+        on.store(false, Ordering::Release);
+        tokio::time::sleep(tick).await;
+        assert_eq!(checked(), 3, "the switch is off");
+
+        drop(owner);
+        tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .expect("the loop ends when its owner is dropped")
+            .unwrap();
     }
 
     #[cfg(target_os = "macos")]

@@ -6,7 +6,7 @@
 
 /// What the person is in the middle of when it is on screen: dialogs and sheets (an app marks
 /// its own with `data-ark-overlay`), and a plugin's page.
-const OPEN = "dialog[open], [data-ark-overlay], .pl";
+const OPEN = "dialog[open], [data-ark-overlay], .pl-page";
 
 /// One hold that follows `on(true)` and `on(false)`. Calling `on(true)` twice holds once.
 export function holder() {

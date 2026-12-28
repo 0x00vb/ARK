@@ -76,10 +76,23 @@ test("two sheets hold once and the restart waits for both", async () => {
 test("a plugin's page on screen holds the restart until it leaves", async () => {
   await page.evaluate(async () => {
     const { watchHolds } = await import("/js/hold.js");
+    const { registerPluginViews } = await import("/js/plugin-view.js");
     watchHolds();
+    const views = new Map();
+    const plugin = { id: "desk", name: "Desk", icon: "box", version: 1, tables: [], links: {} };
+    const ark = {
+      view: (view) => views.set(view.id, view),
+      refreshNavigation() {},
+      currentView: () => null,
+      toast() {},
+    };
+    const sections = { localProjects: () => ["p"], on() {}, find() {} };
+    const call = async (op, input) => (input.op === "list" ? { plugins: [plugin] } : { refused: { code: "ended" } });
+    const { store } = registerPluginViews(ark, { sections, kept: {}, call, agents: async () => [] });
+    await store.refresh();
     const wrap = document.createElement("section");
     wrap.id = "view";
-    wrap.innerHTML = '<div class="pl"></div>';
+    views.get("plugin:p/desk").render(wrap);
     document.body.append(wrap);
   });
   await held(1);

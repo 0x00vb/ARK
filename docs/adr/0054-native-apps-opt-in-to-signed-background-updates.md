@@ -122,8 +122,10 @@ restart: the shell ends with the process. "Restart now" has always lost it too.
 
 The notice says one line while it waits: "ARK restarts to update when you're not using it." with
 Restart now. After 24 hours Ready, if the blocker is a program (one an agent started or one in
-a Terminal), it says "ARK updates when <program> stops."; any other blocker keeps the general
-line. With the switch off it says "Restart ARK to finish the update."
+a Terminal), it says "ARK updates when <program> stops."; if the blocker is something the
+person has open (a sheet, a dialog, a plugin's page, also in a window that closing hid), it says
+"ARK updates when you finish what's open in ARK." and keeps Restart now; any other blocker keeps
+the general line. A hold in a hidden window stays: it is unsaved work. With the switch off it says "Restart ARK to finish the update."
 
 No capability entry was added for the four new commands (`ark_update_auto`,
 `ark_update_set_auto`, `ark_update_input`, `ark_update_hold`). The existing update commands

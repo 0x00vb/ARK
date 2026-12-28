@@ -170,54 +170,59 @@ pub fn secret_text(text: &str) -> bool {
     secret(&lower, &word_list(&lower))
 }
 
+/// The words of a secret: a sentence that holds one is never kept (ADR 0136, 0166).
+pub const SECRET_WORDS: [&str; 30] = [
+    "password",
+    "passwd",
+    "passwort",
+    "passcode",
+    "passphrase",
+    "token",
+    "secret",
+    "contraseña",
+    "contrasena",
+    "clave",
+    "key",
+    "keys",
+    "login",
+    "credential",
+    "credentials",
+    "username",
+    "iban",
+    "cvv",
+    "cvc",
+    "ssn",
+    "apikey",
+    "pin",
+    "passport",
+    "pasaporte",
+    "otp",
+    "2fa",
+    "mfa",
+    "seed",
+    "nip",
+    "puk",
+];
+/// The phrases of a secret.
+pub const SECRET_PHRASES: [&str; 11] = [
+    "api key",
+    "card number",
+    "credit card",
+    "debit card",
+    "recovery phrase",
+    "recovery code",
+    "verification code",
+    "one-time",
+    "account number",
+    "mot de passe",
+    "cuenta bancaria",
+];
+
 /// Words and phrases of a secret: such a sentence is never kept (ADR 0136).
 fn secret(lower: &str, words: &[&str]) -> bool {
-    const WORDS: [&str; 30] = [
-        "password",
-        "passwd",
-        "passwort",
-        "passcode",
-        "passphrase",
-        "token",
-        "secret",
-        "contraseña",
-        "contrasena",
-        "clave",
-        "key",
-        "keys",
-        "login",
-        "credential",
-        "credentials",
-        "username",
-        "iban",
-        "cvv",
-        "cvc",
-        "ssn",
-        "apikey",
-        "pin",
-        "passport",
-        "pasaporte",
-        "otp",
-        "2fa",
-        "mfa",
-        "seed",
-        "nip",
-        "puk",
-    ];
-    const PHRASES: [&str; 11] = [
-        "api key",
-        "card number",
-        "credit card",
-        "debit card",
-        "recovery phrase",
-        "recovery code",
-        "verification code",
-        "one-time",
-        "account number",
-        "mot de passe",
-        "cuenta bancaria",
-    ];
-    if words.iter().any(|w| WORDS.contains(w)) || PHRASES.iter().any(|p| lower.contains(p)) {
+    if words.iter().any(|w| SECRET_WORDS.contains(w))
+        || SECRET_PHRASES.iter().any(|p| lower.contains(p))
+    {
         return true;
     }
     // A code with a number: "the code is 4821", "código 9031".
@@ -346,7 +351,7 @@ fn forget_request(sentence: &str) -> Option<Vec<String>> {
 
 /// Whether `m` is an active lesson `agent` may read: one for the person or the project, or one
 /// that `agent` itself learned for itself (ADR 0166). An agent's own lesson is no other's.
-fn lesson_for(m: &ProjectMemory, agent: Option<&str>) -> bool {
+pub(crate) fn lesson_for(m: &ProjectMemory, agent: Option<&str>) -> bool {
     let Some(lesson) = &m.lesson else {
         return false;
     };

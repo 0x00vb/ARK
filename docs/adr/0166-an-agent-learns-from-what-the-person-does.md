@@ -62,10 +62,14 @@ request.
 | Output | JSON only: `new: [{scope: person\|project\|agent, topic, when, do, evidence: [signal ids]}]`, `confirm: [id]`, `missed: [{id, evidence}]`, `retire: [{id, evidence}]` |
 | Checked in code | a new lesson cites one `Said` or two other signals; ids exist; scope is one of three; `when` up to 100 and `do` up to 200 characters; `grants_power` is false. Else the item is dropped |
 | Fails | malformed reply: nothing written, signals stay unread, a second one marks them read. No model configured: skipped, signals expire. Model down (local too): retried next window |
+| Where | `ark_runtime::reflect` builds the request, reads the reply and writes; the orchestrator only picks the agent (`Inner::start_reflect`, in its own task, one at a time). Each agent's pace is a `learn_state` record (`{last_ms, strikes}`, id the agent's own project). A failed call counts as a window; the call's tokens count even when the reply is malformed |
+| Output cap | the providers take no per-call output cap, so a reply over 800 estimated tokens is read as malformed |
+| Not shown | a signal's or lesson's text that `secret_text` or `scrub_text` flags is replaced by a plain phrase (signals) or left out (lessons): the request holds none |
+| Evidence | every id a reply cites must be in the request it answers |
 
 0003 asks a benchmark for a model call: section 8 is it.
 
-`learn::grants_power(text)` is true when the text holds an exact action name of the registry;
+`learn::grants_power(text, actions)` is true when the text holds an exact name in `actions`, the registry's action names (`Store::record_lesson` calls it with none, so the store refuses the other cases for every writer);
 a standing-grant phrase ("always allow", "always approve", "auto-approve", "don't ask", "do not
 ask", "without asking", "skip approval", "grant" then "access" within 3 words, "sin preguntar",
 "no preguntes"); a link (`://`, `www.`), an email, an IPv4 address, `host:port` with a letter in
@@ -86,7 +90,7 @@ the host; a word ending in `.com .net .org .io .dev .ai .co .me .xyz .cloud`; or
 | Topic | Rule |
 |---|---|
 | Cap | one per runtime, all agents: 100,000 tokens a day (input plus output). `/memory budget <tokens>` sets it (records kind `learn_settings`), 0 turns learning off; `ARK_LEARN_TOKENS` overrides |
-| Day | local midnight to local midnight; records kind `learn_day`, id the local date: calls, tokens, model |
+| Day | local midnight to local midnight; records kind `learn_day`, id the local date, scope `learn`: `{day, calls, prompt, completion, model}`; 30 days kept |
 | Shown | `/memory` ends with one line: today's tokens and the cap, with dollars when the model has a price (`ark_interact::inspect::Pricing`). Over the cap: no call until midnight, and the line says learning resumes tomorrow |
 
 ### 5. Lessons

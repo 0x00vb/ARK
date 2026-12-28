@@ -9,6 +9,32 @@ use crate::{
 
 pub struct Memory;
 
+/// What reflect used today against its cap (ADR 0166), with dollars when the model has a price.
+fn spend_line(ix: &Interaction) -> anyhow::Result<String> {
+    use ark_runtime::learn;
+    let store = &ix.engine().store;
+    let (cap, today) = (
+        learn::cap(store)?,
+        learn::day(store, ark_os::time::now_ms())?,
+    );
+    if cap == 0 {
+        return Ok("Learning from what you do is off.".into());
+    }
+    let mut line = format!("Learning today: {} of {cap} tokens", today.tokens());
+    if let Some(price) = ix.pricing() {
+        line.push_str(&format!(
+            ", ${:.4}",
+            price.cost(today.prompt, 0, today.completion)
+        ));
+    }
+    line.push_str(if today.tokens() >= cap {
+        ". The cap is used: learning resumes tomorrow."
+    } else {
+        "."
+    });
+    Ok(line)
+}
+
 fn state(memory: &ProjectMemory) -> &'static str {
     match memory.state {
         MemoryState::Pending => "Needs review",
@@ -59,7 +85,7 @@ fn show(memory: &ProjectMemory) -> Report {
 impl Command for Memory {
     meta!("memory", "Review and remember project corrections");
     fn usage(&self) -> &str {
-        "[show|accept|reject|forget <id> | remember <topic> | <correction> | replace <id> | <correction>]"
+        "[show|accept|reject|forget <id> | remember <topic> | <correction> | replace <id> | <correction> | budget <tokens>]"
     }
     async fn run(&self, ix: &mut Interaction, args: &str) -> anyhow::Result<Reply> {
         use ark_runtime::memory::MemoryReview;
@@ -80,7 +106,19 @@ impl Command for Memory {
                 let mut report = Report::titled("Project memory");
                 if table.rows.is_empty() { report = report.text("No project memories yet."); }
                 else { report = report.table(table); }
-                Ok(report.note("/memory remember topic | correction").into())
+                Ok(report
+                    .note("/memory remember topic | correction")
+                    .note(spend_line(ix)?)
+                    .into())
+            }
+            "budget" => {
+                if !rest.trim().is_empty() {
+                    let tokens = rest.trim().parse().map_err(|_| {
+                        anyhow::anyhow!("Use /memory budget <tokens>; 0 turns learning off")
+                    })?;
+                    ark_runtime::learn::set_cap(store, tokens)?;
+                }
+                Ok(Report::titled("Learning budget").text(spend_line(ix)?).into())
             }
             "show" => Ok(show(&store.project_memory(project, rest.trim())?).into()),
             "remember" | "replace" => {
@@ -98,7 +136,7 @@ impl Command for Memory {
                 let review = match verb { "accept" => MemoryReview::Accept, "reject" => MemoryReview::Reject, _ => MemoryReview::Forget };
                 Ok(show(&store.review_memory(project, rest.trim(), review, reviewer)?).into())
             }
-            _ => anyhow::bail!("Use /memory, /memory show id, /memory remember topic | correction, /memory replace id | correction, /memory accept id, /memory reject id, or /memory forget id"),
+            _ => anyhow::bail!("Use /memory, /memory budget tokens, /memory show id, /memory remember topic | correction, /memory replace id | correction, /memory accept id, /memory reject id, or /memory forget id"),
         }
     }
 }

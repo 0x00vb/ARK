@@ -22,8 +22,18 @@
   file and a sentence ADR 0136 kept, as `learn_signal` records of the agent's project (30 days,
   200 an agent, 14 days once read). Recorded only at the person's own window and paired phone:
   never for a call of a joined computer or of a hub. Text only for a sentence, never one with a
-  secret; a model spec with a key in it is dropped. `ark_runtime::memory::secret_text`. Nothing reads
-  them yet.
+  secret; a model spec with a key in it is dropped. `ark_runtime::memory::secret_text`.
+- Reflect (ADR 0166): `ark_runtime::reflect`. On the orchestrator's tick, an agent with 12
+  unread signals, or one and 20 quiet minutes, that runs no task, gets one model call with no
+  tools (its own model, or `ARK_LEARN_MODEL`): the newest 40 signals and its lessons, 6,000
+  tokens in. The reply is JSON; code checks it (a new lesson cites one sentence or two other
+  signals, ids exist, `when` 100 and `do` 200 characters, `grants_power` false) and writes
+  what passes as lessons. One reflect per agent every 4 hours, one per tick, the agent served
+  longest ago first. A malformed reply writes nothing; a second one marks the signals read.
+  `ark_runtime::learn::grants_power`, also checked in `Store::record_lesson`.
+- A daily cap of 100,000 reflect tokens for the runtime (`learn_day`, `learn_settings`;
+  `ARK_LEARN_TOKENS` overrides): `/memory budget <tokens>` sets it, 0 turns learning off, and
+  `/memory` ends with today's tokens, and dollars when the model has a price.
 - Lessons (ADR 0166): `Store::{record_lesson, note_lesson}`, `ark_core::{Lesson, LessonScope}`,
   `memory::{lessons, forget_lesson}`. A lesson is project memory (topic `lesson-...`), active on
   write, 24 for each scope, retired after 2 misses, on a newer sentence of the person on its

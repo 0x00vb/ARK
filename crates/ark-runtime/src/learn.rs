@@ -59,14 +59,19 @@ const SPEC_MAX: usize = 200;
 /// Keep `signal` in the memory of the agent whose own project is `scope`. Said text that holds
 /// a secret word, or that `scrub_text` changes, is dropped, and so is a model spec that
 /// `scrub_text` changes (a custom endpoint may name a key) or that is longer than [`SPEC_MAX`].
-/// Signals past their age, and those past [`KEPT`], are deleted.
-pub fn record(store: &Store, scope: &ProjectId, signal: Signal) -> Result<(), AgentError> {
+/// Signals past their age, and those past [`KEPT`], are deleted. Returns the new signal's id,
+/// or `None` when it was dropped.
+pub fn record(
+    store: &Store,
+    scope: &ProjectId,
+    signal: Signal,
+) -> Result<Option<String>, AgentError> {
     match &signal {
         Signal::Said { text, .. } if memory::secret_text(text) || scrub_text(text) != *text => {
-            return Ok(())
+            return Ok(None)
         }
         Signal::ModelChanged { to, .. } if to.len() > SPEC_MAX || scrub_text(to) != *to => {
-            return Ok(())
+            return Ok(None)
         }
         _ => {}
     }
@@ -83,7 +88,8 @@ pub fn record(store: &Store, scope: &ProjectId, signal: Signal) -> Result<(), Ag
         scope.as_str(),
         &serde_json::to_value(&stored)?,
     )?;
-    prune(store, scope, now)
+    prune(store, scope, now)?;
+    Ok(Some(stored.id))
 }
 
 /// The signals of `scope`, oldest first.
@@ -117,4 +123,170 @@ pub fn drop_signals(store: &Store, ids: &[String]) -> Result<(), AgentError> {
         store.delete_record(KIND, id)?;
     }
     Ok(())
+}
+
+pub use ark_store::grants_power;
+
+/// A model another than the agent's own to reflect with: `ARK_LEARN_MODEL`, a configured spec
+/// such as a local `ollama:` one.
+pub fn model_override() -> Option<String> {
+    std::env::var("ARK_LEARN_MODEL")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// The `records` kind of a day's reflect spend; its id is the local date.
+pub const DAY_KIND: &str = "learn_day";
+/// The `records` kind of the daily cap the person set; its id is [`SETTINGS_ID`].
+pub const SETTINGS_KIND: &str = "learn_settings";
+const SETTINGS_ID: &str = "cap";
+/// The scope of the records that belong to the runtime, not to an agent.
+const RUNTIME: &str = "learn";
+/// Tokens (input plus output) all reflects of a runtime may use in a local day.
+pub const DAY_TOKENS: u64 = 100_000;
+/// Days of spend kept.
+const DAYS_KEPT: u64 = 30;
+
+/// What reflect used on one local day.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Day {
+    pub day: String,
+    pub calls: u32,
+    pub prompt: u64,
+    pub completion: u64,
+    /// The model of the latest call.
+    #[serde(default)]
+    pub model: String,
+}
+
+impl Day {
+    pub fn tokens(&self) -> u64 {
+        self.prompt + self.completion
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Settings {
+    tokens: u64,
+}
+
+/// The local date of `ms`, `YYYY-MM-DD`.
+pub fn local_day(ms: u64) -> String {
+    let secs = (ms / 1000) as i64;
+    let at = time::OffsetDateTime::from_unix_timestamp(secs + ark_os::time::local_offset(secs))
+        .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+    format!(
+        "{:04}-{:02}-{:02}",
+        at.year(),
+        u8::from(at.month()),
+        at.day()
+    )
+}
+
+/// The daily cap: `ARK_LEARN_TOKENS`, else the person's setting, else [`DAY_TOKENS`]. 0 is off.
+pub fn cap(store: &Store) -> Result<u64, AgentError> {
+    cap_with(store, std::env::var("ARK_LEARN_TOKENS").ok().as_deref())
+}
+
+fn cap_with(store: &Store, env: Option<&str>) -> Result<u64, AgentError> {
+    if let Some(n) = env.and_then(|v| v.trim().parse().ok()) {
+        return Ok(n);
+    }
+    Ok(store
+        .get_record(SETTINGS_KIND, SETTINGS_ID)?
+        .and_then(|v| serde_json::from_value::<Settings>(v).ok())
+        .map_or(DAY_TOKENS, |s| s.tokens))
+}
+
+/// Set the daily cap; 0 turns learning off.
+pub fn set_cap(store: &Store, tokens: u64) -> Result<(), AgentError> {
+    store.put_record(
+        SETTINGS_KIND,
+        SETTINGS_ID,
+        RUNTIME,
+        &serde_json::to_value(Settings { tokens })?,
+    )?;
+    Ok(())
+}
+
+/// What reflect used on the local day of `now`.
+pub fn day(store: &Store, now: u64) -> Result<Day, AgentError> {
+    let day = local_day(now);
+    Ok(store
+        .get_record(DAY_KIND, &day)?
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or(Day {
+            day,
+            ..Day::default()
+        }))
+}
+
+/// Add one call to the day of `now`; days past [`DAYS_KEPT`] are deleted.
+pub fn spend(
+    store: &Store,
+    now: u64,
+    prompt: u64,
+    completion: u64,
+    model: &str,
+) -> Result<(), AgentError> {
+    let mut today = day(store, now)?;
+    today.calls += 1;
+    today.prompt += prompt;
+    today.completion += completion;
+    today.model = model.to_string();
+    store.put_record(
+        DAY_KIND,
+        &today.day,
+        RUNTIME,
+        &serde_json::to_value(&today)?,
+    )?;
+    let oldest = local_day(now.saturating_sub(DAYS_KEPT * DAY_MS));
+    for old in store.list_records(DAY_KIND, Some(RUNTIME))? {
+        if let Some(d) = old
+            .get("day")
+            .and_then(|d| d.as_str())
+            .filter(|d| *d < oldest.as_str())
+        {
+            store.delete_record(DAY_KIND, d)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cap_is_the_env_then_the_setting_then_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        assert_eq!(cap_with(&store, None).unwrap(), DAY_TOKENS);
+        set_cap(&store, 5_000).unwrap();
+        assert_eq!(cap_with(&store, None).unwrap(), 5_000);
+        assert_eq!(cap_with(&store, Some("not a number")).unwrap(), 5_000);
+        assert_eq!(cap_with(&store, Some("0")).unwrap(), 0);
+        assert_eq!(cap_with(&store, Some(" 700 ")).unwrap(), 700);
+    }
+
+    #[test]
+    fn a_days_spend_adds_up_and_old_days_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let now = 1_800_000_000_000;
+        spend(&store, now - 40 * DAY_MS, 10, 5, "m").unwrap();
+        spend(&store, now, 100, 20, "a").unwrap();
+        spend(&store, now, 50, 10, "b").unwrap();
+        let today = day(&store, now).unwrap();
+        assert_eq!(
+            (today.calls, today.tokens(), today.model.as_str()),
+            (2, 180, "b")
+        );
+        assert_eq!(day(&store, now - 40 * DAY_MS).unwrap().calls, 0);
+        assert_eq!(
+            store.list_records(DAY_KIND, Some(RUNTIME)).unwrap().len(),
+            1
+        );
+    }
 }

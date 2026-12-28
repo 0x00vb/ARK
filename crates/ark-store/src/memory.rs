@@ -326,6 +326,11 @@ impl Store {
         if agent.trim().is_empty() {
             return Err(invalid("a lesson names the agent it is for"));
         }
+        if crate::grants_power(&format!("{topic}\n{}\n{body}", lesson.when), &[]) {
+            return Err(invalid(
+                "a lesson is guidance on style, not a permission, a place or a secret",
+            ));
+        }
         let mut db = self.db.lock().unwrap();
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let project_exists: bool = tx.query_row(

@@ -205,6 +205,7 @@ impl<'a> OrchestratorBuilder<'a> {
             state: Mutex::new(State::default()),
             events,
             ticks,
+            reflecting: std::sync::atomic::AtomicBool::new(false),
             conversations: tokio::sync::Mutex::new(()),
             execution_token: uuid::Uuid::new_v4().to_string(),
         });
@@ -1653,6 +1654,8 @@ pub(crate) struct Inner {
     stream: String,
     /// Held while schedules are ticked: one tick at a time.
     ticks: Arc<Mutex<()>>,
+    /// A reflect is running (ADR 0166): at most one at a time, one per tick.
+    reflecting: std::sync::atomic::AtomicBool,
     conversations: tokio::sync::Mutex<()>,
     execution_token: String,
     /// (task, chat): a turn of that chat waits for the task in this process and takes its
@@ -2436,10 +2439,125 @@ impl Inner {
         }
     }
 
+    /// Reflect for the agent that is due and was served longest ago, in a task of its own: the
+    /// tick does not wait for the model (ADR 0166).
+    fn start_reflect(&self, now: u64) {
+        use std::sync::atomic::Ordering;
+        if self.reflecting.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        match self.next_reflect(now) {
+            Ok(Some(agent)) => {
+                let inner = self.arc();
+                tokio::spawn(async move {
+                    if let Err(error) = inner.reflect_agent(&agent, now).await {
+                        tracing::error!(%error, agent, "could not reflect on what the person did");
+                    }
+                    inner.reflecting.store(false, Ordering::Release);
+                });
+            }
+            Ok(None) => self.reflecting.store(false, Ordering::Release),
+            Err(error) => {
+                tracing::error!(%error, "could not read what the person did");
+                self.reflecting.store(false, Ordering::Release);
+            }
+        }
+    }
+
+    /// The agent to reflect on now: due, running no task, the one served longest ago.
+    fn next_reflect(&self, now: u64) -> Result<Option<String>, ark_runtime::AgentError> {
+        use ark_runtime::reflect;
+        let idle: Vec<(String, ProjectId, u64)> = {
+            let st = self.state.lock().unwrap();
+            st.agents
+                .values()
+                .filter(|a| {
+                    a.record.state != AgentState::Terminated
+                        && !a.record.on_program()
+                        && a.record.running.is_empty()
+                        && !st.tasks.values().any(|t| {
+                            t.record.owner == a.record.spec.name && !t.record.state.is_final()
+                        })
+                })
+                .map(|a| {
+                    (
+                        a.record.spec.name.clone(),
+                        ProjectId(a.record.scope.clone()),
+                        a.record.updated_ms,
+                    )
+                })
+                .collect()
+        };
+        let mut due = Vec::new();
+        for (name, scope, active) in &idle {
+            let unread = reflect::unread(&self.engine.store, scope)?;
+            let pace = reflect::pace(&self.engine.store, scope)?;
+            if reflect::due(&unread, &pace, now, *active) {
+                due.push((name.as_str(), pace));
+            }
+        }
+        let refs: Vec<(&str, &reflect::Pace)> = due.iter().map(|(n, p)| (*n, p)).collect();
+        Ok(reflect::first_due(&refs).map(String::from))
+    }
+
+    /// One reflect on `agent`, on its own model or the one `ARK_LEARN_MODEL` names. No model
+    /// that resolves: skipped, and its signals expire.
+    async fn reflect_agent(&self, agent: &str, now: u64) -> Result<(), ark_runtime::AgentError> {
+        use ark_runtime::reflect::{self, Target};
+        let (spec, scope, project) = {
+            let st = self.state.lock().unwrap();
+            let Some(a) = st.agents.get(agent) else {
+                return Ok(());
+            };
+            (
+                a.record.spec.model.clone(),
+                ProjectId(a.record.scope.clone()),
+                ProjectId(a.record.project.clone()),
+            )
+        };
+        let spec = ark_runtime::learn::model_override().or(spec);
+        let lane = format!("{}/learn", self.lane(agent));
+        let models = match self.models.resolve(&lane, spec.as_deref()).await {
+            Ok(models) => models,
+            Err(error) => {
+                tracing::warn!(%error, agent, "no model to reflect with");
+                return Ok(());
+            }
+        };
+        let actions: Vec<String> = self
+            .engine
+            .registry
+            .actions()
+            .into_iter()
+            .map(|d| d.name)
+            .collect();
+        let target = Target {
+            agent,
+            scope: &scope,
+            project: &project,
+        };
+        let provider = models
+            .router
+            .provider(ark_runtime::router::Role::Reason)
+            .clone();
+        let outcome = reflect::run(
+            &self.engine.store,
+            &target,
+            provider.as_ref(),
+            &models.model,
+            &actions,
+            now,
+        )
+        .await;
+        self.models.close(&lane).await;
+        outcome.map(|_| ())
+    }
+
     /// Start the schedules due at `now`. One tick at a time, and every change to a schedule
     /// waits for it, so a pause or a change made meanwhile is never undone. See
     /// [`crate::schedule`] for the rules.
     async fn tick_schedules(&self, now: u64) -> Vec<String> {
+        self.start_reflect(now);
         let fresh = self
             .engine
             .store

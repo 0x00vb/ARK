@@ -33,6 +33,13 @@ impl Adapter for Notes {
 }
 
 fn open(dir: &std::path::Path) -> Interaction {
+    open_priced(dir, None)
+}
+
+fn open_priced(
+    dir: &std::path::Path,
+    price: Option<ark_interact::inspect::Pricing>,
+) -> Interaction {
     let mock = MockProvider::new("m", vec![]).with_fallback(|req| {
         if req.messages.iter().any(|m| m.tool_call_id.is_some()) {
             Completion {
@@ -64,12 +71,14 @@ fn open(dir: &std::path::Path) -> Interaction {
         .build()
         .unwrap();
     let (approver, _rx) = ChannelApprover::channel();
-    App::new("Test")
-        .ark(ark)
-        .labels(
-            ark_interact::ActivityLabels::new().label("notes.read", |_| "Reading the notes".into()),
-        )
-        .open(&Start::default(), Arc::new(approver))
+    let app = App::new("Test").ark(ark).labels(
+        ark_interact::ActivityLabels::new().label("notes.read", |_| "Reading the notes".into()),
+    );
+    let app = match price {
+        Some(price) => app.pricing(price),
+        None => app,
+    };
+    app.open(&Start::default(), Arc::new(approver))
         .unwrap()
         .interaction
 }
@@ -1677,6 +1686,57 @@ async fn memory_lists_a_lesson_as_learned_shows_it_and_forgets_it() {
         .unwrap();
     assert_eq!(gone.state, MemoryState::Forgotten);
     assert!(gone.body.is_empty());
+}
+
+#[tokio::test]
+async fn memory_ends_with_what_learning_spent_and_the_budget_command_sets_the_cap() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ix = open(dir.path());
+    let store = ix.engine().store.clone();
+    let line = |text: String| text.lines().last().unwrap().trim().to_string();
+    assert_eq!(
+        line(ix.execute("/memory").await.report.plain_text()),
+        "Learning today: 0 of 100000 tokens."
+    );
+    ark_runtime::learn::spend(&store, ark_os::time::now_ms(), 900, 100, "m").unwrap();
+    let off = ix.execute("/memory budget 1000").await.report.plain_text();
+    assert!(
+        off.contains(
+            "Learning today: 1000 of 1000 tokens. The cap is used: learning resumes tomorrow."
+        ),
+        "{off}"
+    );
+    assert_eq!(ark_runtime::learn::cap(&store).unwrap(), 1000);
+    let off = ix.execute("/memory budget 0").await.report.plain_text();
+    assert!(off.contains("Learning from what you do is off."), "{off}");
+    assert!(line(ix.execute("/memory").await.report.plain_text()).contains("is off"));
+    let bad = ix.execute("/memory budget lots").await.report.plain_text();
+    assert!(bad.contains("Use /memory budget <tokens>"), "{bad}");
+    assert_eq!(ark_runtime::learn::cap(&store).unwrap(), 0);
+}
+
+#[tokio::test]
+async fn the_spend_line_shows_dollars_when_the_model_has_a_price() {
+    let dir = tempfile::tempdir().unwrap();
+    let price = ark_interact::inspect::Pricing {
+        input: 3.0,
+        output: 15.0,
+        cached: None,
+    };
+    let mut ix = open_priced(dir.path(), Some(price));
+    ark_runtime::learn::spend(
+        &ix.engine().store,
+        ark_os::time::now_ms(),
+        10_000,
+        2_000,
+        "m",
+    )
+    .unwrap();
+    let text = ix.execute("/memory").await.report.plain_text();
+    assert!(
+        text.contains("Learning today: 12000 of 100000 tokens, $0.0600."),
+        "{text}"
+    );
 }
 
 #[tokio::test]

@@ -1898,8 +1898,9 @@ test("the Recent chats menu with no chat says No chats", () => fixture(async (pa
 test("Schedules in dark and in a narrow window", () => fixture(async (page) => {
   await openSchedules(page);
   await page.waitForFunction(() => document.querySelectorAll(".sched-row").length === 4);
-  const box = await page.locator(".sched-row").first().boundingBox();
-  assert.ok(box.width <= 520, `rows fit the window: ${box.width}`);
+  // Read in one step: a list that is drawn again replaces its rows.
+  const width = await page.evaluate(() => document.querySelector(".sched-row").getBoundingClientRect().width);
+  assert.ok(width > 0 && width <= 520, `rows fit the window: ${width}`);
   await shot(page, "schedules-dark-narrow");
 }, { scheds: twoFolders(), theme: "dark", width: 560 }));
 

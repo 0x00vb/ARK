@@ -1702,7 +1702,7 @@ async fn memory_ends_with_what_learning_spent_and_the_budget_command_sets_the_ca
     let off = ix.execute("/memory budget 1000").await.report.plain_text();
     assert!(
         off.contains(
-            "Learning today: 1000 of 1000 tokens. The cap is used: learning resumes tomorrow."
+            "Learning today: 1000 of 1000 tokens, on m. The cap is used: learning resumes tomorrow."
         ),
         "{off}"
     );
@@ -1734,7 +1734,7 @@ async fn the_spend_line_shows_dollars_when_the_model_has_a_price() {
     .unwrap();
     let text = ix.execute("/memory").await.report.plain_text();
     assert!(
-        text.contains("Learning today: 12000 of 100000 tokens, $0.0600."),
+        text.contains("Learning today: 12000 of 100000 tokens, on m, $0.0600."),
         "{text}"
     );
 }

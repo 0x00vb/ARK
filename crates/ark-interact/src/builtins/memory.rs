@@ -21,6 +21,12 @@ fn spend_line(ix: &Interaction) -> anyhow::Result<String> {
         return Ok("Learning from what you do is off.".into());
     }
     let mut line = format!("Learning today: {} of {cap} tokens", today.tokens());
+    if learn::cap_from_env() {
+        line.push_str(" (the cap is set by ARK_LEARN_TOKENS)");
+    }
+    if !today.model.is_empty() {
+        line.push_str(&format!(", on {}", today.model));
+    }
     if let Some(price) = ix.pricing() {
         line.push_str(&format!(
             ", ${:.4}",

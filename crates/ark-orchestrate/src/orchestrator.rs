@@ -2443,29 +2443,29 @@ impl Inner {
     /// tick does not wait for the model (ADR 0166).
     fn start_reflect(&self, now: u64) {
         use std::sync::atomic::Ordering;
+        /// Lets the next reflect start however this one ends, a panic included.
+        struct Reflecting(Arc<Inner>);
+        impl Drop for Reflecting {
+            fn drop(&mut self) {
+                self.0.reflecting.store(false, Ordering::Release);
+            }
+        }
         if self.reflecting.swap(true, Ordering::AcqRel) {
             return;
         }
-        match self.next_reflect(now) {
-            Ok(Some(agent)) => {
-                let inner = self.arc();
-                tokio::spawn(async move {
-                    if let Err(error) = inner.reflect_agent(&agent, now).await {
-                        tracing::error!(%error, agent, "could not reflect on what the person did");
-                    }
-                    inner.reflecting.store(false, Ordering::Release);
-                });
-            }
-            Ok(None) => self.reflecting.store(false, Ordering::Release),
-            Err(error) => {
-                tracing::error!(%error, "could not read what the person did");
-                self.reflecting.store(false, Ordering::Release);
-            }
+        let guard = Reflecting(self.arc());
+        if let Some(agent) = self.next_reflect(now) {
+            tokio::spawn(async move {
+                if let Err(error) = guard.0.reflect_agent(&agent, now).await {
+                    tracing::error!(%error, agent, "could not reflect on what the person did");
+                }
+            });
         }
     }
 
-    /// The agent to reflect on now: due, running no task, the one served longest ago.
-    fn next_reflect(&self, now: u64) -> Result<Option<String>, ark_runtime::AgentError> {
+    /// The agent to reflect on now: due, running no task, the one served longest ago. An agent
+    /// whose records cannot be read is left out, so it cannot stop the others.
+    fn next_reflect(&self, now: u64) -> Option<String> {
         use ark_runtime::reflect;
         let idle: Vec<(String, ProjectId, u64)> = {
             let st = self.state.lock().unwrap();
@@ -2490,14 +2490,20 @@ impl Inner {
         };
         let mut due = Vec::new();
         for (name, scope, active) in &idle {
-            let unread = reflect::unread(&self.engine.store, scope)?;
-            let pace = reflect::pace(&self.engine.store, scope)?;
-            if reflect::due(&unread, &pace, now, *active) {
-                due.push((name.as_str(), pace));
+            let read = reflect::unread(&self.engine.store, scope)
+                .and_then(|unread| Ok((unread, reflect::pace(&self.engine.store, scope)?)));
+            match read {
+                Ok((unread, pace)) if reflect::due(&unread, &pace, now, *active) => {
+                    due.push((name.as_str(), pace));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::error!(%error, agent = name, "could not read what the person did");
+                }
             }
         }
         let refs: Vec<(&str, &reflect::Pace)> = due.iter().map(|(n, p)| (*n, p)).collect();
-        Ok(reflect::first_due(&refs).map(String::from))
+        reflect::first_due(&refs).map(String::from)
     }
 
     /// One reflect on `agent`, on its own model or the one `ARK_LEARN_MODEL` names. No model
@@ -2506,7 +2512,8 @@ impl Inner {
         use ark_runtime::reflect::{self, Target};
         let (spec, scope, project) = {
             let st = self.state.lock().unwrap();
-            let Some(a) = st.agents.get(agent) else {
+            // A turn that started since the agent was picked goes first.
+            let Some(a) = st.agents.get(agent).filter(|a| a.record.running.is_empty()) else {
                 return Ok(());
             };
             (
@@ -2515,6 +2522,7 @@ impl Inner {
                 ProjectId(a.record.project.clone()),
             )
         };
+        reflect::claim(&self.engine.store, &scope, now)?;
         let spec = ark_runtime::learn::model_override().or(spec);
         let lane = format!("{}/learn", self.lane(agent));
         let models = match self.models.resolve(&lane, spec.as_deref()).await {

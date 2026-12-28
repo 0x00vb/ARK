@@ -24,6 +24,8 @@ pub const WINDOW_MS: u64 = 4 * 3_600_000;
 pub const SHOWN: usize = 40;
 /// Input tokens one request holds at most.
 pub const MAX_INPUT_TOKENS: u32 = 6_000;
+/// Of those, the most the lessons take, so the signals always have room.
+pub const LESSON_TOKENS: u32 = MAX_INPUT_TOKENS / 2;
 /// Output tokens a reply may hold. The providers take no per-call cap, so a longer reply is
 /// read as malformed.
 pub const MAX_OUTPUT_TOKENS: u32 = 800;
@@ -67,8 +69,22 @@ pub struct Pace {
 pub fn pace(store: &Store, scope: &ProjectId) -> Result<Pace, AgentError> {
     Ok(store
         .get_record(STATE_KIND, scope.as_str())?
-        .and_then(|v| serde_json::from_value(v).ok())
+        .map(serde_json::from_value)
+        .transpose()?
         .unwrap_or_default())
+}
+
+/// Take the agent's window at `now`, before anything that can fail: an agent whose reflect
+/// fails waits its window like any other and cannot hold the first place. A pace record that
+/// cannot be read is written again.
+pub fn claim(store: &Store, scope: &ProjectId, now: u64) -> Result<Pace, AgentError> {
+    let mut pace = pace(store, scope).unwrap_or_else(|error| {
+        tracing::warn!(%error, scope = scope.as_str(), "unreadable reflect pace, written again");
+        Pace::default()
+    });
+    pace.last_ms = now;
+    set_pace(store, scope, &pace)?;
+    Ok(pace)
 }
 
 fn set_pace(store: &Store, scope: &ProjectId, pace: &Pace) -> Result<(), AgentError> {
@@ -210,8 +226,9 @@ fn scope_name(scope: LessonScope) -> &'static str {
     }
 }
 
-/// The request: the scope's lessons, then the newest signals that fit [`MAX_INPUT_TOKENS`]. The
-/// second value lists the signal ids it holds. `None`: nothing to show.
+/// The request: the scope's lessons up to [`LESSON_TOKENS`], then the newest signals that fit
+/// [`MAX_INPUT_TOKENS`]. The second value lists the signal ids it holds. `None`: no signal to
+/// show.
 pub fn request(
     store: &Store,
     target: &Target,
@@ -220,10 +237,15 @@ pub fn request(
     if signals.is_empty() {
         return Ok(None);
     }
+    let mut used = estimate_tokens(SYSTEM);
     let lessons: Vec<_> = visible(store, target)?
         .values()
-        .filter(|m| !memory::secret_text(&m.topic) && !memory::secret_text(&m.body))
-        .filter(|m| scrub_text(&m.body) == m.body)
+        .filter(|m| {
+            let when = m.lesson.as_ref().map_or("", |l| l.when.as_str());
+            [m.topic.as_str(), m.body.as_str(), when]
+                .iter()
+                .all(|t| !memory::secret_text(t) && scrub_text(t) == *t)
+        })
         .map(|m| {
             let lesson = m.lesson.as_ref();
             json!({
@@ -235,10 +257,13 @@ pub fn request(
                 "missed": lesson.map_or(0, |l| l.missed),
             })
         })
+        .scan(0, |taken, entry| {
+            *taken += estimate_tokens(&entry.to_string());
+            (*taken <= LESSON_TOKENS).then_some(entry)
+        })
         .collect();
+    used += estimate_tokens(&serde_json::to_string(&lessons)?);
     let mut shown = Vec::new();
-    let mut used = estimate_tokens(SYSTEM)
-        + estimate_tokens(&serde_json::to_string(&lessons).unwrap_or_default());
     for s in signals.iter().rev().take(SHOWN) {
         let (kind, text) = describe(&s.signal);
         let entry = json!({"id": s.id, "kind": kind, "at": s.at, "text": text});
@@ -248,6 +273,9 @@ pub fn request(
         }
         used += cost;
         shown.push(entry);
+    }
+    if shown.is_empty() {
+        return Ok(None);
     }
     shown.reverse();
     let ids = shown
@@ -447,6 +475,7 @@ pub async fn run(
     actions: &[String],
     now: u64,
 ) -> Result<Outcome, AgentError> {
+    let mut pace = claim(store, target.scope, now)?;
     let cap = learn::cap(store)?;
     if cap == 0 || learn::day(store, now)?.tokens() >= cap {
         return Ok(Outcome::Skipped);
@@ -454,8 +483,6 @@ pub async fn run(
     let Some((input, ids)) = request(store, target)? else {
         return Ok(Outcome::Skipped);
     };
-    let mut pace = pace(store, target.scope)?;
-    pace.last_ms = now;
     let done = match provider
         .complete(SYSTEM, &[Message::user(input.clone())], &[])
         .await
@@ -488,15 +515,16 @@ pub async fn run(
         set_pace(store, target.scope, &pace)?;
         return Ok(Outcome::Malformed { read });
     };
+    // Read again after the call: a signal a "forget that" dropped meanwhile is no evidence.
     let shown: Vec<Stored> = learn::signals(store, target.scope)?
         .into_iter()
         .filter(|s| ids.contains(&s.id))
         .collect();
-    let outcome = apply(store, target, reply, &shown, actions)?;
-    mark_read(store, target.scope, &ids, now)?;
     pace.strikes = 0;
     set_pace(store, target.scope, &pace)?;
-    Ok(outcome)
+    // Read before applied: a write that fails loses this reply, and never applies it twice.
+    mark_read(store, target.scope, &ids, now)?;
+    apply(store, target, reply, &shown, actions)
 }
 
 #[cfg(test)]

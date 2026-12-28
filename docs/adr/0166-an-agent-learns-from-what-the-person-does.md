@@ -66,6 +66,11 @@ request.
 | Output cap | the providers take no per-call output cap, so a reply over 800 estimated tokens is read as malformed |
 | Not shown | a signal's or lesson's text that `secret_text` or `scrub_text` flags is replaced by a plain phrase (signals) or left out (lessons): the request holds none |
 | Evidence | every id a reply cites must be in the request it answers |
+| Window first | the agent's window is taken (`reflect::claim`) before the model is resolved or called: a reflect that fails (no model, a store error) waits its 4 hours like any other, so the agent served longest ago cannot keep the first place |
+| Lessons in the request | at most half of the 6,000 tokens (`LESSON_TOKENS`), so the signals always have room; no signal to show, no call |
+| Order of writes | the signals are marked read, then the reply's items are written: a write that fails loses that reply and never applies it twice (a `missed` counted twice would retire a lesson) |
+| A turn meanwhile | the agent is checked again just before its window is taken. A turn that starts during the call runs: the reflect has its own model lane, and the run picked its lessons when it started |
+| Records that cannot be read | a day or setting record is an error, so no call is made rather than a cap read as zero; an agent whose signals cannot be read is left out of the tick, the others go on; a pace record is written again |
 
 0003 asks a benchmark for a model call: section 8 is it.
 

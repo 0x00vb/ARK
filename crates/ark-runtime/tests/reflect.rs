@@ -520,3 +520,48 @@ async fn reflect_request_holds_no_secret() {
     }
     assert!(request.contains("write dates as yyyy-mm-dd"));
 }
+
+#[tokio::test]
+async fn full_lesson_scopes_leave_room_for_the_signals_in_6000_tokens() {
+    let w = World::new();
+    let when = "when the person asks for a weekly report about the garden and its watering plan";
+    let advice =
+        "Keep the report to five short lines, name each bed by its label, give the watering \
+                  time in minutes, say what changed since last week and end with one question.";
+    for (scope, project) in [
+        (LessonScope::Agent, &w.scope),
+        (LessonScope::Person, &w.project),
+        (LessonScope::Project, &w.project),
+    ] {
+        for n in 0..24 {
+            w.engine
+                .store
+                .record_lesson(
+                    project,
+                    "scribe",
+                    &format!("{}{scope:?}-topic-{n}", memory::LESSON),
+                    advice,
+                    ark_core::Lesson {
+                        scope,
+                        when: when.into(),
+                        evidence: vec![],
+                        missed: 0,
+                    },
+                )
+                .unwrap();
+        }
+    }
+    for n in 0..40 {
+        w.signal(Signal::Stopped {
+            task: format!("task-{n}"),
+        });
+    }
+    let (input, ids) = reflect::request(&w.engine.store, &w.target())
+        .unwrap()
+        .expect("signals to show");
+    assert!(ark_model::estimate_tokens(&input) <= reflect::MAX_INPUT_TOKENS);
+    let input: serde_json::Value = serde_json::from_str(&input).unwrap();
+    let lessons = input["lessons"].as_array().unwrap().len();
+    assert!(lessons > 0 && lessons < 72, "{lessons} lessons shown");
+    assert_eq!(ids.len(), 40, "every signal fits beside the lessons");
+}

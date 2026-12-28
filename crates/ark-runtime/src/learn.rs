@@ -75,7 +75,7 @@ pub fn record(
         }
         _ => {}
     }
-    let now = ark_os::time::now_ms();
+    let now = stamp(ark_os::time::now_ms());
     let stored = Stored {
         id: uuid::Uuid::new_v4().simple().to_string(),
         signal,
@@ -90,6 +90,19 @@ pub fn record(
     )?;
     prune(store, scope, now)?;
     Ok(Some(stored.id))
+}
+
+/// `now`, or one past the last signal's time when that is not older: signals recorded in one
+/// millisecond keep their order.
+fn stamp(now: u64) -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let prev = LAST
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |last| {
+            Some(now.max(last + 1))
+        })
+        .unwrap_or_else(|last| last);
+    now.max(prev + 1)
 }
 
 /// The signals of `scope`, oldest first.
@@ -190,13 +203,24 @@ pub fn cap(store: &Store) -> Result<u64, AgentError> {
 }
 
 fn cap_with(store: &Store, env: Option<&str>) -> Result<u64, AgentError> {
-    if let Some(n) = env.and_then(|v| v.trim().parse().ok()) {
-        return Ok(n);
+    if let Some(value) = env {
+        match value.trim().parse() {
+            Ok(n) => return Ok(n),
+            Err(error) => {
+                tracing::warn!(%error, value, "ARK_LEARN_TOKENS is not a number; not used")
+            }
+        }
     }
     Ok(store
         .get_record(SETTINGS_KIND, SETTINGS_ID)?
-        .and_then(|v| serde_json::from_value::<Settings>(v).ok())
+        .map(serde_json::from_value::<Settings>)
+        .transpose()?
         .map_or(DAY_TOKENS, |s| s.tokens))
+}
+
+/// Whether `ARK_LEARN_TOKENS` sets the cap, over the person's own setting.
+pub fn cap_from_env() -> bool {
+    std::env::var("ARK_LEARN_TOKENS").is_ok_and(|v| v.trim().parse::<u64>().is_ok())
 }
 
 /// Set the daily cap; 0 turns learning off.
@@ -215,7 +239,8 @@ pub fn day(store: &Store, now: u64) -> Result<Day, AgentError> {
     let day = local_day(now);
     Ok(store
         .get_record(DAY_KIND, &day)?
-        .and_then(|v| serde_json::from_value(v).ok())
+        .map(serde_json::from_value)
+        .transpose()?
         .unwrap_or(Day {
             day,
             ..Day::default()

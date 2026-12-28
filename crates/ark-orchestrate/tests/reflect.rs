@@ -217,8 +217,7 @@ async fn twelve_signals_start_a_reflect_on_the_next_tick_and_it_writes_a_lesson(
     w.said("scribe", "Write dates as YYYY-MM-DD.");
     w.signals("scribe", 11);
     w.o.tick_schedules(now()).await;
-    until(|| w.unread("scribe") == 0).await;
-    assert_eq!(w.lessons("scribe"), 1);
+    until(|| w.unread("scribe") == 0 && w.lessons("scribe") == 1).await;
     let requests = w.model.requests.lock().unwrap();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0]["signals"].as_array().unwrap().len(), 12);
@@ -394,4 +393,70 @@ async fn a_day_past_its_cap_makes_no_call() {
     quiet().await;
     assert_eq!(w.model.calls(), 1, "the 100 tokens of the day are used");
     assert_eq!(w.unread("bob"), 12);
+}
+
+/// Resolves every lane but `agent`'s reflect.
+struct NoLearnFor(&'static str, Arc<dyn ModelResolver>);
+
+#[async_trait::async_trait]
+impl ModelResolver for NoLearnFor {
+    async fn resolve(&self, lane: &str, spec: Option<&str>) -> Result<AgentModels, OrchError> {
+        if lane.ends_with("/learn") && lane.contains(self.0) {
+            return Err(OrchError::NotAllowed("no model is configured".into()));
+        }
+        self.1.resolve(lane, spec).await
+    }
+    async fn close(&self, lane: &str) {
+        self.1.close(lane).await;
+    }
+}
+
+#[tokio::test]
+async fn an_agent_whose_reflect_fails_waits_its_window_and_the_next_agent_goes() {
+    let dir = tempfile::tempdir().unwrap();
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .provider(Arc::new(ark_model::MockProvider::new("unused", vec![])))
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let project = ark.create_project("team", "a test").unwrap();
+    let model = Reflector::new();
+    let models = Models::builder()
+        .provider("m", model.clone() as Arc<dyn Provider>)
+        .build();
+    let o = Orchestrator::builder(&ark, &project)
+        .models(Arc::new(NoLearnFor("aaa", Arc::new(models))))
+        .build()
+        .unwrap();
+    let store = &ark.engine().store;
+    let mut scopes = Vec::new();
+    for name in ["aaa", "bbb"] {
+        o.spawn(AgentSpec::new(name).model("m")).await.unwrap();
+        let scope = ProjectId(o.agent(name).unwrap().scope);
+        for i in 0..12 {
+            learn::record(
+                store,
+                &scope,
+                Signal::Stopped {
+                    task: format!("t{i}"),
+                },
+            )
+            .unwrap();
+        }
+        scopes.push(scope);
+    }
+    let t = now();
+    o.tick_schedules(t).await;
+    quiet().await;
+    assert_eq!(
+        reflect::pace(store, &scopes[0]).unwrap().last_ms,
+        t,
+        "aaa took its window"
+    );
+    o.tick_schedules(t + 1_000).await;
+    until(|| reflect::unread(store, &scopes[1]).unwrap().is_empty()).await;
+    assert_eq!(model.calls(), 1, "bbb was reflected on");
+    assert_eq!(reflect::unread(store, &scopes[0]).unwrap().len(), 12);
 }

@@ -30,10 +30,13 @@
   signals, ids exist, `when` 100 and `do` 200 characters, `grants_power` false) and writes
   what passes as lessons. One reflect per agent every 4 hours, one per tick, the agent served
   longest ago first. A malformed reply writes nothing; a second one marks the signals read.
+  A reflect that fails still takes its window (`reflect::claim`); lessons take at most half the
+  request (`reflect::LESSON_TOKENS`); signals are marked read before the reply is written.
   `ark_runtime::learn::grants_power`, also checked in `Store::record_lesson`.
 - A daily cap of 100,000 reflect tokens for the runtime (`learn_day`, `learn_settings`;
   `ARK_LEARN_TOKENS` overrides): `/memory budget <tokens>` sets it, 0 turns learning off, and
-  `/memory` ends with today's tokens, and dollars when the model has a price.
+  `/memory` ends with today's tokens and the model that spent them, says when
+  `ARK_LEARN_TOKENS` sets the cap (`learn::cap_from_env`), and dollars when the app has a price.
 - `ark-bench` workloads `learn-repeat-said`, `-stopped`, `-model`, `-denied`, `-undone` (ADR 0166):
   the person corrects an agent in one chat (by saying so, a stop, a model change, a refused
   approval, an Undo), the agent sits idle so a reflect runs, and a second chat must not need

@@ -477,7 +477,7 @@ test("⌘N, the tile menu and /new start a chat with the agent in view", () => f
   await page.keyboard.press("Meta+n");
   await page.waitForFunction(() => window.opened.at(-1).name === "Scout" && !window.opened.at(-1).conversation);
   await agent(page, "d", "Scout").click({ button: "right" });
-  assert.deepEqual(await page.locator(".context-menu .menu-item").allTextContents(), ["Chats", "Pin"]);
+  assert.deepEqual(await page.locator(".context-menu .menu-item").allTextContents(), ["All chats", "Pin"]);
   await page.keyboard.press("Escape");
   // Back to ARK: /new is a new ARK chat.
   await page.locator('#agents .agent-btn[data-key="ark"]').click();
@@ -575,7 +575,7 @@ test("/history opens this agent's chats in the search overlay, filtered by the w
   await page.waitForFunction(() => window.ark.summary().session.id === "chat-b");
   // From a tile's menu, an agent's chats.
   await agent(page, "b", "Writer").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Chats", exact: true }).click();
+  await page.getByRole("menuitem", { name: "All chats", exact: true }).click();
   await page.locator(".palette-item").first().waitFor();
   assert.equal(await page.locator(".palette-input").getAttribute("placeholder"), "Search chats with Writer");
   await page.locator(".palette-input").fill("two");
@@ -771,7 +771,7 @@ test("an agent on another computer shows Needs you and its chats at work under i
   await scout.locator(".agent-sub").waitFor();
   assert.equal(await scout.locator(".agent-sub").textContent(), "Needs you");
   const live = page.locator('#agents .agent-item[data-agent="a/Scout"] .agent-live-row');
-  assert.deepEqual(await live.evaluateAll((rows) => rows.map((row) => row.textContent.trim())), ["Fix the pay button", "Release notes"]);
+  assert.deepEqual(await live.evaluateAll((rows) => rows.slice(0, 2).map((row) => row.querySelector(".agent-live-title").textContent)), ["Fix the pay button", "Release notes"]);
   assert.equal(await live.nth(0).getAttribute("data-mark"), "asking");
   await live.nth(1).click();
   await page.waitForFunction(() => window.opened.at(-1)?.conversation === "c2");
@@ -1991,13 +1991,14 @@ function farProjects() {
     { ...base, project: "a", project_name: "site", name: "Moved", place: "MacBook", online: true, mirror: false, session: "s-moved", folder: "/copies/site", own_folder: false,
       location: { runtime: "MacBook", project: "copy", session: "s-moved" }, home: { project: "a", name: "site", folder: "/me/site" } }];
 }
-test("projects of other computers are in the picker under their computer, each with only its agents; same names stay apart", () => fixture(async (page) => {
+test("projects of every computer are one list that names no computer; the folder tells same names apart, and one out of reach is dimmed", () => fixture(async (page) => {
   await page.evaluate(() => { window.ark.newAgent({ open: ({ location }) => { window.newAgentAt = location; } }); });
   const line = page.locator("#agents-scope"), menu = page.locator(".context-menu");
   await line.click();
-  assert.deepEqual(await menu.locator(":scope > *").allTextContents(), ["All", "site", "New project", "MacBook", "site", "Studio Offline", "site"]);
+  assert.deepEqual(await menu.locator(":scope > *").allTextContents(), ["All", "siteme", "sitex", "sitesrv", "", "New project"]);
+  assert.deepEqual(await menu.locator(".menu-item[data-away]").allTextContents(), ["sitesrv"]);
   await shot(page, "projects-far-light");
-  assert.equal(await menu.locator(".menu-item").nth(3).getAttribute("title"), "/Users/x/site");
+  assert.equal(await menu.locator(".menu-item").nth(2).getAttribute("title"), "/Users/x/site");
   const shows = async (nth, keys, label) => {
     if (!await menu.count()) await line.click();
     await menu.locator(".menu-item").nth(nth).click();
@@ -2005,11 +2006,11 @@ test("projects of other computers are in the picker under their computer, each w
     assert.deepEqual((await listed(page)).sort(), keys);
     assert.equal(await line.getAttribute("aria-label"), label);
   };
-  await shows(1, ["a/Local", "a/Moved", "ark"], "Project: site");
+  await shows(1, ["a/Local", "a/Moved", "ark"], "Project: site, me");
   assert.equal(await page.locator("#new-agent").isDisabled(), false);
-  await shows(3, ["ark", "m1/Far"], "Project: site on MacBook");
+  await shows(2, ["ark", "m1/Far"], "Project: site, x");
   assert.equal(await page.locator("#new-agent").isDisabled(), true, "no local agent in a project of another computer");
-  await shows(4, ["ark", "m2/Away"], "Project: site on Studio");
+  await shows(3, ["ark", "m2/Away"], "Project: site, srv");
   await shows(0, ["a/Local", "a/Moved", "ark", "m1/Far", "m2/Away"], "Project: All");
 }, { agents: farProjects() }));
 
@@ -2132,7 +2133,7 @@ test("an agent row lists its chats at work under it, waiting first, and a click 
   const builder = page.locator('#agents .agent-item[data-key="a/Builder"]');
   const live = page.locator('#agents .agent-item[data-agent="a/Builder"] .agent-live-row');
   await live.first().waitFor();
-  assert.deepEqual(await live.evaluateAll((rows) => rows.map((row) => row.textContent.trim())), ["Fix the pay button", "Release notes"]);
+  assert.deepEqual(await live.evaluateAll((rows) => rows.slice(0, 2).map((row) => row.querySelector(".agent-live-title").textContent)), ["Fix the pay button", "Release notes"]);
   assert.equal(await live.nth(0).getAttribute("data-mark"), "asking");
   assert.equal(await live.nth(1).getAttribute("data-mark"), "working");
   assert.equal(await builder.locator(".agent-sub").textContent(), "Needs you");
@@ -2153,8 +2154,51 @@ test("one chat at work adds no row under the agent: the agent opens it; its line
   assert.equal(await scout.locator(".agent-sub").textContent(), "Working");
   assert.equal(await page.locator('#agents .agent-item[data-key="b/Writer"] .agent-sub').textContent(), "Latest with Writer");
   assert.equal(await page.locator('#agents .agent-item[data-key="c/Editor"] .agent-sub').textContent(), "Latest with Editor", "no listed chat: the last answer");
-  assert.equal(await page.locator("#agents .agent-live-row").count(), 4, "Builder's two and Planner's two");
+  assert.equal(await page.locator("#agents .agent-live-row[data-mark]").count(), 4, "Builder's two and Planner's two");
 }, { agents: liveRows() }));
+
+const manyChats = () => ({ "b:Writer": ["Garden plan", "Letter", "Invoice", "Old draft"].map((title, i) => ({ id: `w-${i}`, title, updated_at: iso((i + 1) * HOUR), turns: 2, running: null, asking: false, default: i === 1 })) });
+test("an agent opens in the sidebar to its last three chats, a click opens one, and it stays open after a reload", () => fixture(async (page, { control }) => {
+  const writer = page.locator('#agents .agent-item[data-key="b/Writer"]');
+  const chats = page.locator('#agents .agent-item[data-agent="b/Writer"]:not([data-leaving]) .agent-live-row');
+  const more = writer.locator(".agent-more");
+  await writer.waitFor();
+  assert.equal(await more.getAttribute("aria-expanded"), "false");
+  const calls = control.agentChatsCalls || 0;
+  await more.click();
+  await chats.nth(2).waitFor();
+  assert.deepEqual(await chats.locator(".agent-live-title").allTextContents(), ["Garden plan", "Letter", "Invoice"]);
+  assert.deepEqual(await chats.locator(".agent-when").allTextContents(), ["1h", "2h", "3h"]);
+  assert.equal(await more.getAttribute("aria-expanded"), "true");
+  assert.equal(control.agentChatsCalls, calls + 1, "read once");
+  await shot(page, "agent-open-light");
+  await chats.nth(2).click();
+  await page.waitForFunction(() => window.opened.at(-1)?.conversation === "w-2");
+  await page.reload();
+  await page.locator("#agents .agent-btn").first().waitFor({ state: "attached" });
+  await page.evaluate(() => window.ark.view({ id: "agent-chat", title: "Chat", agentConversation: true, render: () => ({ update() {} }) }));
+  await chats.nth(2).waitFor();
+  // The arrows close and open it, and go back from a chat to its agent.
+  await chats.nth(1).focus();
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.key), "b/Writer");
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForFunction(() => !document.querySelector('#agents .agent-item[data-agent="b/Writer"]:not([data-leaving])'));
+  await page.keyboard.press("ArrowRight");
+  await chats.nth(2).waitFor();
+}, { conversations: manyChats() }));
+
+test("an agent whose chats cannot be read says so and closes again", () => fixture(async (page, { control }) => {
+  const more = page.locator('#agents .agent-item[data-key="b/Writer"] .agent-more');
+  await more.waitFor();
+  control.failConversations = true;
+  await more.click();
+  await page.locator("#toast", { hasText: "Could not load the chats with Writer" }).waitFor();
+  assert.equal(await more.getAttribute("aria-expanded"), "false");
+  control.failConversations = false;
+  await more.click();
+  await page.locator('#agents .agent-item[data-agent="b/Writer"] .agent-live-row').first().waitFor();
+}));
 
 test("a tile's chats at work come after the tiles with its face, and the arrows reach them", () => fixture(async (page) => {
   const live = page.locator('#agents .agent-item[data-agent="a/Builder"] .agent-live-row');
@@ -2258,7 +2302,9 @@ test("one form makes a task for the person, gives one to an agent, and changes i
 }, { scheds: twoFolders() }));
 
 const drag = async (page, from, to) => {
-  const a = await from.boundingBox(), b = await to.boundingBox();
+  // The board may be drawn again meanwhile: a card that was replaced has no box.
+  const box = async (el) => { for (;;) { const at = await el.boundingBox(); if (at) return at; await page.waitForTimeout(20); } };
+  const a = await box(from), b = await box(to);
   await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
   await page.mouse.down();
   await page.mouse.move(a.x + a.width / 2 + 12, a.y + a.height / 2 + 12, { steps: 3 });

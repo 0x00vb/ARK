@@ -1327,6 +1327,7 @@ async function openEntry(entry) {
   if (entry.session) return api.openAgentChat(entry.name, { project: entry.project, session: entry.session });
   // One of an agent's chats at work (a row under it): that chat. The default opens without an id.
   if (entry.chat) {
+    if (entry.agent.ark) { await api.openSession(entry.chat.id); return true; }
     if (entry.agent.session) return openAgentRow(entry.agent, entry.chat);
     if (!await homeFor(entry.agent, mine)) return false;
     return api.openAgentChat(entry.agent.name, { project: entry.agent.project, conversation: entry.chat.default ? undefined : entry.chat.id });
@@ -2078,6 +2079,7 @@ function sayChat() {
 }
 
 function showTitle() {
+  sidebar?.paintCurrent();
   const v = state.view && (state.view === SETTINGS ? settingsView : registry.views.get(state.view));
   const el = $("#session-title");
   const controller = v && views.get(state.view)?.ctl;
@@ -2732,6 +2734,8 @@ async function start() {
     arkFace,
     arkFaceKey: () => state.ui.logo || "",
     open: (entry, options) => openEntry(entry, options),
+    chats: (entry) => entry.ark ? arkChats() : agentChats(entry),
+    chatInView: () => state.agent ? chatIdentity()?.agent?.conversation : state.sessionId,
     newChat: () => api.newSession(),
     newAgent: () => newAgent(),
     newProject: async (anchor) => {

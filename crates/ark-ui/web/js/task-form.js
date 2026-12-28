@@ -199,15 +199,15 @@ export function tick(store, ark, task) {
 export function taskRow({ store, ark, task, open, drop }) {
   const done = task.state === "done";
   const agent = task.owner && task.owner !== PERSON ? store.agent(task.project, task.owner) : null;
-  const meta = task.status === "ask" ? "Needs you" : done ? "" : dueWords(task.due);
+  const meta = task.status === "ask" ? "Needs you" : done ? "" : dueWords(task.due) || (task.status === "doing" ? "Working" : "");
   const row = h("div.task-row", { role: "listitem", "data-id": task.id, "data-status": task.status },
     h("button.task-tick", { type: "button", role: "checkbox", "aria-checked": String(done), "aria-label": `Done: ${task.title}`, disabled: !!task.place, "data-no-drag": "", onclick: () => tick(store, ark, task) }, icon("check")),
     h("button.task-open", { type: "button", onclick: () => open(task), onkeydown: (e) => {
       if ((e.key === "Delete" || e.key === "Backspace") && !task.place) { e.preventDefault(); removeTask(store, ark, task); }
     } }, h("span.task-title", task.title),
-      meta ? h("span.task-meta", { "data-late": !done && task.status !== "ask" && isLate(task.due) ? "true" : null, "data-ask": task.status === "ask" ? "true" : null }, meta) : null,
-      task.status === "doing" ? h("span.task-live", { role: "img", "aria-label": "Working" }) : null,
-      agent ? agentFace(agent.name, 24, agent.look) : null));
+      h("span.task-note", task.note),
+      h("span.task-meta", { "data-late": !done && task.status !== "ask" && isLate(task.due) ? "true" : null, "data-ask": task.status === "ask" ? "true" : null }, meta),
+      h("span.task-face", agent ? agentFace(agent.name, 24, agent.look) : null)));
   if (drop && !task.place) draggable(row, { target: drop.target, drop: (value) => drop.on(task, value) });
   return row;
 }
@@ -218,8 +218,8 @@ export function taskCard({ store, task, open, drop }) {
   const words = task.state === "done" ? "" : dueWords(task.due);
   const card = h("button.task-card", { type: "button", "data-id": task.id, "data-status": task.status, onclick: () => open(task) },
     h("span.task-title", task.title),
-    agent || words ? h("span.task-foot", agent ? agentFace(agent.name, 22, agent.look) : null, agent ? h("span.task-owner", agent.title || agent.name) : null,
-      words ? h("span.task-meta", { "data-late": isLate(task.due) ? "true" : null }, words) : null) : null);
+    h("span.task-face", { title: agent ? agent.title || agent.name : null }, agent ? agentFace(agent.name, 24, agent.look) : null),
+    task.note || words ? h("span.task-foot", h("span.task-note", task.note), h("span.task-meta", { "data-late": isLate(task.due) ? "true" : null }, words)) : null);
   if (!task.place) draggable(card, { target: drop.target, drop: (value) => drop.on(task, value) });
   return card;
 }

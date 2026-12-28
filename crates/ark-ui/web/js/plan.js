@@ -253,7 +253,7 @@ function plan(el, ark, deps, params) {
     for (const [state, label] of STATES) {
       const cards = all.filter((w) => w.status === state);
       if (state === "done") cards.sort((a, b) => (b.done_ms || 0) - (a.done_ms || 0));
-      lanes.append(h("section.plan-lane", { "data-state": state, "aria-label": label }, h("h2", label, h("span.plan-count", cards.length || "")),
+      lanes.append(h("section.plan-lane", { "data-state": state, "aria-label": label }, h("h2", h("span.task-glyph", { "data-status": state, "aria-hidden": "true" }), label, h("span.plan-count", cards.length || "")),
         h("div.plan-cards", cards.slice(0, state === "done" ? DONE_SHOWN * 2 : 200).map((task) => taskCard({ store, task, open: openTask, drop: dropping })))));
     }
     lanes.querySelectorAll(".plan-cards").forEach((x, i) => { x.scrollTop = scroll[i] || 0; });
@@ -470,7 +470,7 @@ function plan(el, ark, deps, params) {
     const state = !known ? "its agent was deleted" : r.away ? r.place : r.paused ? "paused" : r.status;
     const tone = scheduleTone(r);
     const b = h(`button.sched-row${r.paused || r.away || !known ? ".dim" : ""}`, { type: "button", role: "listitem", "data-id": r.id },
-      agentFace(r.agent, 32, r.look),
+      h("span.sched-face", agentFace(r.agent, 24, r.look)),
       h("span.sched-main",
         h("span.sched-what", r.objective),
         h(`span.sched-when${tone ? `.${tone}` : ""}`, [r.says, state, known && !r.away && r.last_run?.says !== state ? r.last_run?.says : ""].filter(Boolean).join(" · "))));

@@ -60,12 +60,13 @@ export function contextMenu(event, anchor, actions, { handled = false } = {}) {
         continue;
       }
       if (action.danger && action === ordered.find(a => a.danger) && ordered.length > 1) menu.append(h("div.menu-sep", { role: "separator" }));
-      const control = h(action.danger ? "button.menu-item.danger" : "button.menu-item", { type: "button", role: "menuitem", title: action.title || null, disabled: action.disabled,
+      if (action.apart && menu.childElementCount) menu.append(h("div.menu-sep", { role: "separator" }));
+      const control = h(action.danger ? "button.menu-item.danger" : "button.menu-item", { type: "button", role: "menuitem", title: action.title || null, disabled: action.disabled, "data-away": action.away ? "" : null,
         ...(action.items ? {"aria-haspopup": "menu"} : {}), ...(action.current === undefined ? {} : { "aria-current": String(action.current) }), onclick: () => {
           if (action.disabled) return;
           if (action.items) { stack.push(actions); render(typeof action.items === "function" ? action.items() : action.items); return; }
           close(true); action.run();
-        } }, action.icon ? icon(action.icon) : null, h("span", action.label), action.items ? icon("chevron-right") : null);
+        } }, action.icon ? icon(action.icon) : null, h("span", action.label), action.detail ? h("span.menu-sub", action.detail) : null, action.items ? icon("chevron-right") : null);
       control.addEventListener("keydown", event => { if (action.items && event.key === "ArrowRight") { event.preventDefault(); control.click(); } });
       menu.append(control);
     }

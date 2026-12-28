@@ -12,6 +12,12 @@ const DRAFTS = "ark.plan.drafts";
 const LIST = "Tasks";
 export const PERSON = "user";
 
+/// The name of the note a task is on; none for the project's own list.
+const noteOf = (part, item) => {
+  const goal = part.boards.find((b) => b.id === item.board)?.goal;
+  return goal === LIST ? "" : goal || "";
+};
+
 export class PlanStore {
   /// `call(method, params)`, `runtime()`, `loadAgents()`, `hidden()` the hidden folders,
   /// `scopeFilter()` and `target()` the sidebar's picked project, `toast(words)`.
@@ -132,7 +138,7 @@ export class PlanStore {
   items() {
     return [...this.parts.values()].flatMap((part) => part.items
       .filter((w) => !this.removing.has(w.id) && this.shows(part, w.owner))
-      .map((w) => ({ ...w, project: part.project, place: part.place, status: status(w, part.tasks), question: question(w, part.tasks) })));
+      .map((w) => ({ ...w, project: part.project, place: part.place, note: noteOf(part, w), status: status(w, part.tasks), question: question(w, part.tasks) })));
   }
 
   notes() {

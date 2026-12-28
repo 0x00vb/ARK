@@ -235,7 +235,9 @@ function sectionView(el, ark, store, kept, id, params, count) {
 
   async function fromFile(file) {
     if (file.size > MAX_FILE) return ark.toast(refusal({ code: "too_big" }).words);
-    const table = /\.xls[xmb]?$/i.test(file.name) ? { book: { data: await base64(file) } } : { text: await file.text() };
+    let table;
+    try { table = /\.xls[xmb]?$/i.test(file.name) ? { book: { data: await base64(file) } } : { text: await file.text() }; }
+    catch { return ark.toast(refusal({ code: "no_table" }).words); }
     await preview({ file: table, key: crypto.randomUUID() });
   }
   chosen.onchange = () => {

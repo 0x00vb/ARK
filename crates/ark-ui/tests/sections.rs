@@ -359,8 +359,18 @@ async fn a_guessed_column_comes_in_at_the_first_press() {
     import["columns"] = picks
         .map(|c| json!({ "field": c["field"], "style": c["style"] }))
         .collect();
+    let mut other = import.clone();
+    other["text"] = json!("Scene;Fee\nOpening;11.00\n");
+    let told = w.person("import", other).await.unwrap();
+    assert_eq!(
+        told["refused"],
+        json!({ "code": "stale" }),
+        "not what was shown"
+    );
     let told = w.person("import", import).await.unwrap();
     assert_eq!(told["refused"], Value::Null, "{told}");
+    let kept = w.person("rows", json!({ "section": id })).await.unwrap();
+    assert_eq!(kept["rows"][0]["values"], shown["rows"][0]);
 }
 
 #[tokio::test]

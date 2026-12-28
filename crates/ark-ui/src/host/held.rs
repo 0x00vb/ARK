@@ -1061,9 +1061,8 @@ impl Host {
             // The sidebar's agents and what moves or ends one are this runtime's, whichever
             // chat the window shows.
             "agents" if params["all"].as_bool() == Some(true) => None,
-            "agent_move" | "agent_end" | "agent_restore" | "agent_folder" | "agent_change_undo" => {
-                None
-            }
+            "agent_move" | "agent_end" | "agent_restore" | "agent_folder" | "agent_change_undo"
+            | "agent_change_state" => None,
             // Explicitly window-local or relationship-wide. This is the complete fallthrough
             // set while a held chat is shown; adding a host method requires classifying it.
             "hello"

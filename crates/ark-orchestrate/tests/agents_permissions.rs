@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 use ark_core::{ApprovalItem, ExecutionMode, ItemChange};
 use ark_model::{Completion, Message, Provider, ToolCall, ToolDef, Usage};
 use ark_orchestrate::persons_agents::{
-    AgentsError, Applied, Ask, Asker, Change, Fixed, PersonAgent, PersonsAgents, Resolved,
+    AgentsError, Applied, Ask, Asker, Change, Fixed, Made, Named, NewAgent, PersonAgent,
+    PersonsAgents, Resolved, Started,
 };
 use ark_orchestrate::*;
 use ark_sdk::prelude::*;
@@ -212,6 +213,26 @@ impl PersonsAgents for Desk {
             "redagro-cmo" => "Redagro CMO".into(),
             other => other.into(),
         }
+    }
+
+    async fn create_in(&self, _: NewAgent) -> Result<Made, AgentsError> {
+        Err(AgentsError::Unavailable)
+    }
+
+    async fn start_in(
+        &self,
+        _: &Asker,
+        _: &Named,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> Result<Started, AgentsError> {
+        Err(AgentsError::Unavailable)
+    }
+
+    async fn message_in(&self, _: &Asker, _: &Named, _: &str) -> Result<bool, AgentsError> {
+        Err(AgentsError::Unavailable)
     }
 }
 

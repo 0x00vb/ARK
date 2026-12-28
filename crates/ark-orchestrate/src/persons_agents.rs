@@ -9,6 +9,8 @@ use ark_core::{ApprovalItem, ExecutionMode};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
+use crate::spec::AgentSpec;
+
 /// One chat of an agent and the mode it runs in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ChatMode {
@@ -50,7 +52,9 @@ pub struct PersonAgent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     pub chats: Vec<ChatMode>,
-    /// Whether it may change things on its own, outside a chat the person is in.
+    /// Whether it may change things on its own, outside a chat the person is in. Left out when
+    /// it may not, so the model does not read it as the mode of a chat.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub acts_alone: bool,
     pub groups: Vec<String>,
     /// What the person calls the computer that holds it.
@@ -94,6 +98,19 @@ pub enum AgentsError {
     /// The agent moved to another computer after the person was asked.
     #[error("{agent} is on {place} now, so it was left as it is")]
     MovedTo { agent: String, place: String },
+    /// The folder is not one an agent may work in: not a folder, outside the work root, the whole
+    /// home folder, or private to the person.
+    #[error("that folder cannot be used: name a folder of the work, not the home folder or a private one")]
+    Folder,
+    /// A second move in one turn.
+    #[error("agents are moved once in a turn; the person asks again for another move")]
+    OncePerTurn,
+    /// A name already used by an agent in that project.
+    #[error("{agent} already exists in that project; use agents.start to give it work")]
+    Exists { agent: String },
+    /// A note to an agent that changes things without asking: new work asks, a note would not.
+    #[error("{agent} acts without asking; use agents.start to ask it for work")]
+    ActsAlone { agent: String },
 }
 
 impl AgentsError {
@@ -146,6 +163,10 @@ pub enum Want {
     ActsAlone {
         to: Acts,
     },
+    /// The folder the agent works in, as a full path (`agents.move`).
+    Folder {
+        to: String,
+    },
 }
 
 /// Whether an agent may change things with nobody in its chat, as a model says it.
@@ -192,6 +213,10 @@ impl Change {
                 from: *to,
                 to: *from,
             },
+            Fixed::Folder { from, to } => Fixed::Folder {
+                from: to.clone(),
+                to: from.clone(),
+            },
         };
         Change {
             agent: self.agent.clone(),
@@ -215,6 +240,11 @@ pub enum Fixed {
         from: bool,
         to: bool,
     },
+    /// The agent's own folder; `None` is the one of its project.
+    Folder {
+        from: Option<String>,
+        to: Option<String>,
+    },
 }
 
 /// A call read against the agents as they are now: the changes that can apply, and the rows the
@@ -233,6 +263,64 @@ pub struct Applied {
     pub changed: Vec<Change>,
     /// One [`AgentsError::ChangedSince`] per agent left as it was.
     pub left: Vec<AgentsError>,
+}
+
+/// An agent as a model names it in another project: `agent in project`, the project as
+/// `agents.list` gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    pub agent: String,
+    pub project: String,
+}
+
+impl Named {
+    /// `agent in project` as a model writes it, split at the last ` in `; `None` for a plain name.
+    pub fn parse(text: &str) -> Option<Named> {
+        Named::splits(text).pop()
+    }
+
+    /// Every way `agent in project` can be split at a ` in `, first split first: a project or an
+    /// agent may itself be named with ` in `, and only the person's agents say which split is
+    /// meant.
+    pub fn splits(text: &str) -> Vec<Named> {
+        text.match_indices(" in ")
+            .filter_map(|(at, said)| {
+                let (agent, project) = (text[..at].trim(), text[at + said.len()..].trim());
+                (!agent.is_empty() && !project.is_empty()).then(|| Named {
+                    agent: agent.to_string(),
+                    project: project.to_string(),
+                })
+            })
+            .collect()
+    }
+}
+
+/// An agent a model asks to make in a project of the person's, with the folder it works in when
+/// the model named one. Its spec is the creator's bounds and no more, never acting alone.
+#[derive(Clone, Debug)]
+pub struct NewAgent {
+    pub project: String,
+    pub folder: Option<String>,
+    pub spec: AgentSpec,
+    /// The turn that asked and the request it belongs to: the new agent counts against that
+    /// request's creation limit, in whatever project it is made.
+    pub task: String,
+    pub root: String,
+}
+
+/// An agent `agents.create` made.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Made {
+    pub agent: String,
+    pub project: String,
+    pub folder: Option<String>,
+}
+
+/// Work `agents.start` began in another project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Started {
+    pub agent: String,
+    pub project: String,
 }
 
 /// Agents `agents.list` gives at once; the answer says how many more there are.
@@ -266,4 +354,30 @@ pub trait PersonsAgents: Send + Sync {
     fn title_of(&self, _project: &str, agent: &str) -> String {
         agent.to_string()
     }
+
+    /// Make `new` in its project on this computer. The agent's first chat is in Ask first and it
+    /// never acts alone; a folder that cannot be used (`Folder`) or a name taken (`Exists`)
+    /// makes nothing. A project named twice is `NoSuchAgent`: never guessed.
+    async fn create_in(&self, new: NewAgent) -> Result<Made, AgentsError>;
+
+    /// Start `objective` for the agent `to` names, in its project on this computer. The work runs
+    /// in the stricter of Ask first and the agent's chat, whatever the agent may do alone, and
+    /// is not the person's turn. `request` is the same for the same call, so a retry starts
+    /// nothing twice. A name or project that names two agents is `NoSuchAgent`. `stand_in` is the
+    /// task of the asking project that stands for the work: the app ends it with the work's
+    /// answer, so the answer comes back to the asking chat as a colleague's does.
+    async fn start_in(
+        &self,
+        by: &Asker,
+        to: &Named,
+        objective: &str,
+        context: &str,
+        request: &str,
+        stand_in: &str,
+    ) -> Result<Started, AgentsError>;
+
+    /// Leave a short note for the agent `to` names: `true` when it reached work running now,
+    /// else it is kept for the agent's next task. `ActsAlone` for an agent that changes things
+    /// without asking: its work is started with `start_in`.
+    async fn message_in(&self, by: &Asker, to: &Named, text: &str) -> Result<bool, AgentsError>;
 }

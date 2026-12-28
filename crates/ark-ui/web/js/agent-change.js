@@ -1,6 +1,7 @@
 // The line an agent's change of the person's other agents leaves in the chat, with Undo
-// (ADR 0175). It reads what the call gave the model (`agents.permissions`): the kept change, the
-// agents it changed and the ones it left as they were.
+// (ADR 0175). It reads what the call gave the model (`agents.permissions`, `agents.move`): the kept
+// change, the agents it changed and the ones it left as they were; then where the kept change
+// stands now, so a line drawn again after Undo says what was put back.
 
 import { h } from "./dom.js";
 import { registry } from "./ext.js";
@@ -48,7 +49,9 @@ export function agentChangeLine(output, api) {
     // Redo stays a few seconds, then the line is plain text.
     timer = setTimeout(() => (button.hidden = true), REDO_MS);
   };
+  let pressed = false;
   const ask = async (redo) => {
+    pressed = true;
     button.disabled = true;
     clearTimeout(timer);
     try {
@@ -63,12 +66,21 @@ export function agentChangeLine(output, api) {
     }
   };
   changed(output.agents || [], output.left || []);
+  // The call's output says what it did then; the kept change says where it stands now (put back
+  // since, in this window or another, before a reload).
+  if (output.change && api.call) {
+    api.call("agent_change_state", { change: output.change }).then((now) => {
+      if (pressed || (now.changed || []).length || !(now.back || []).length) return;
+      text.textContent = `Put back ${agents(now.back)}.`;
+      button.hidden = true;
+    }, (error) => console.error("ark: could not read where an agent change stands", error));
+  }
   return line;
 }
 
 registry.toolRenderers.push({
   // The result of the call in the chat, not its details.
-  match: (action) => action === "agents.permissions",
+  match: (action) => action === "agents.permissions" || action === "agents.move",
   renderInline(box, detail, api) {
     const output = detail?.invocation?.output;
     if (output) box.append(agentChangeLine(output, api));

@@ -755,7 +755,7 @@ class TurnView {
     this.textEl = null;
     this.agent.append(card);
     this.keepWorkingLast();
-    if (focus) requestAnimationFrame(() => card.querySelector(card.dataset.safe != null ? '.btn[data-decision="deny"]' : ".btn.primary")?.focus({ preventScroll: true }));
+    if (focus) requestAnimationFrame(() => takeKeys(card));
     return card;
   }
 
@@ -918,6 +918,11 @@ function itemList(items) {
 /// agent and its task; the conversation's own has the keyboard hints. A request that lists what
 /// it changes (`items`) shows them as rows; one whose answers mark a `safe_default` has no key
 /// default but that answer. Escape inside a card that offers "no" answers it.
+/// A new question takes the keys on its safe answer (Not now) when it has one, else on Allow.
+export function takeKeys(card) {
+  card.querySelector(card.dataset.safe != null ? '.btn[data-decision="deny"]' : ".btn.primary")?.focus({ preventScroll: true });
+}
+
 export function approvalCard(msg, onDecide, api = window.ark) {
   const req = msg.request;
   const own = !req.agent;

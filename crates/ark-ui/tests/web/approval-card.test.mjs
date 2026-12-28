@@ -48,6 +48,7 @@ const api = {
     if (method === "folder_sections") return { sections: [], offers: [] };
     if (method === "agents") return [];
     if (method === "agent_change_undo") return window.undoAnswer(params);
+    if (method === "agent_change_state") return window.stateAnswer(params);
     return {};
   },
   toast: (text) => window.toasts.push(text), on() { return () => {}; }, openFile() {}, popover() {}, ready() {},
@@ -57,6 +58,7 @@ window.calls = calls;
 window.toasts = [];
 window.decided = [];
 window.undoAnswer = () => ({ agents: ["redagro-cmo"], left: [] });
+window.stateAnswer = () => ({ changed: [], back: [] });
 const s = createChatSurface({ kind: "primary", session: "s" });
 document.getElementById("leaf").append(s.surface);
 const thread = new Thread(s.threadEl, s.scroller, api);
@@ -357,6 +359,26 @@ test("the line the change leaves has Undo, then Redo for a few seconds, and name
   await line.getByRole("button", { name: "Undo" }).click();
   await page.waitForFunction(() => /Nothing was put back/.test(document.querySelector(".agent-change").innerText));
   assert.equal(await line.innerText(), "Nothing was put back. redagro-cmo was changed since, left as is. redagro-ceo is on macbook now.");
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a line drawn again after Undo says what was put back, and Undo reads as something to press", async () => {
+  const { context, page, errors } = await open();
+  await page.evaluate(() => window.line({ change: "ac-1", agents: ["redagro-cmo"], left: [] }));
+  const undo = page.locator(".agent-change button");
+  const look = (el) => { const s = getComputedStyle(el); return { line: s.textDecorationLine, color: s.color }; };
+  const button = await undo.evaluate(look);
+  const words = await page.locator(".agent-change span").evaluate(look);
+  assert.equal(button.line, "underline", "Undo is underlined, as the toast's Undo");
+  assert.notEqual(button.color, words.color, "Undo is not the grey of the words beside it");
+  // The same call drawn again, after it was put back (a reload): the kept change says so.
+  await page.evaluate(() => { window.stateAnswer = () => ({ changed: [], back: ["Redagro CMO", "Redagro CEO"] }); });
+  await page.evaluate(() => window.line({ change: "ac-1", agents: ["Redagro CMO", "Redagro CEO"], left: [] }));
+  const again = page.locator(".agent-change").last();
+  await page.waitForFunction(() => document.querySelectorAll(".agent-change")[1]?.innerText === "Put back 2 agents.");
+  assert.equal(await again.locator("button:visible").count(), 0, "nothing to undo once it was put back");
+  assert.ok((await page.evaluate(() => window.calls)).some((c) => c.method === "agent_change_state" && c.params.change === "ac-1"));
   assert.deepEqual(errors, []);
   await context.close();
 });

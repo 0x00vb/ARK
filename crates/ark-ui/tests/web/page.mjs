@@ -957,6 +957,11 @@ async function mountAgentChat(page, spec) {
       busy = null;
     };
     probe.draw = draw;
+    // The live turn drawn again as a new view (a step came, say), its question still waiting.
+    probe.redraw = () => {
+      turns = turns.map((t) => (t.live ? { ...t, working: { ...t.working, since: t.working.since - 1 } } : t));
+      paint();
+    };
     ark.on("ark:orch_text", (m) => {
       streams.set(m.task, (streams.get(m.task) || "") + m.text);
       paint();
@@ -1107,6 +1112,21 @@ async function agentChange(page) {
   const card = pane.locator(".turn .agent > .approval");
   await card.waitFor();
   const id = await card.getAttribute("data-id");
+  // The question came in the chat the person typed in: its safe answer, Not now, holds the keys.
+  const off = await page.waitForFunction((id) => {
+    const at = document.activeElement;
+    return at?.closest(`.approval[data-id="${id}"]`) && at.dataset.decision === "deny";
+  }, id, { timeout: 3000 }).then(() => null, () => page.evaluate(() => document.activeElement?.outerHTML.slice(0, 160)));
+  assert.equal(off, null, "Not now has the focus when the card comes");
+  const onNotNow = (id) => document.activeElement?.closest(`.approval[data-id="${id}"]`) && document.activeElement.dataset.decision === "deny";
+  // The turn drawn again while it asks: a new card, and the keys go with it.
+  await page.evaluate(() => window.probe.redraw());
+  await page.waitForFunction(onNotNow, id, { timeout: 3000 });
+  // The person puts the keys on the page (a click on an empty spot): a draw leaves them there.
+  await page.evaluate(() => document.activeElement.blur());
+  await page.evaluate(() => window.probe.redraw());
+  await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+  assert.equal(await page.evaluate(() => (document.activeElement === document.body ? "" : document.activeElement?.outerHTML.slice(0, 160))), "", "a draw takes no keys the person put elsewhere");
   assert.match(await card.innerText(), /Alfred wants to:/);
   assert.match(await card.locator(".approval-item-name").innerText(), /^Dog Bot/);
   for (const width of [1180, 390]) {
@@ -1145,6 +1165,9 @@ async function agentChange(page) {
   await line.getByRole("button", { name: "Undo" }).click();
   await page.waitForFunction(() => /^Put back Dog Bot\./.test(document.querySelector(".chat-view .agent-change")?.innerText || ""));
   assert.equal(await mode(), "manual", "Put back restores Ask first");
+  // Drawn again after Undo (a reload): the line says what was put back, with nothing to undo.
+  await page.evaluate(async () => { window.probe.view.reset(); await window.probe.draw(); });
+  await page.waitForFunction(() => document.querySelector(".chat-view .agent-change")?.innerText === "Put back Dog Bot.");
 }
 scenarios["agent-change"] = agentChange;
 
@@ -2816,8 +2839,13 @@ scenarios.dictation = async (page) => {
   assert.equal(await input.inputValue(), switchedDraft, "a late upload cannot alter the next chat's draft");
   assert.equal(dictationFixture.active.size, 0, "late Begin is cancelled");
   assert.equal(dictationFixture.seen.filter((r) => r.method === "dictation_cancel").at(-1).place, "vps", "late cleanup stays on the original computer");
+  const begins = () => dictationFixture.seen.filter((r) => r.method === "dictation_begin").length;
+  const begun = begins();
   await mic.click();
+  // A click checks the provider again: read the state once that check is over.
+  await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state !== "checking");
   assert.equal(await mic.getAttribute("data-state"), "unavailable", "a missing local provider never uses the remote provider implicitly");
+  assert.equal(begins(), begun, "nothing starts on the other computer");
   await chooseServer();
   await mic.click();
   await page.waitForFunction(() => document.querySelector("#dictate")?.dataset.state === "recording");

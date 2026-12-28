@@ -928,6 +928,8 @@ mod tests {
             opens_chat: true,
             lists_agents: None,
             manages_agents: None,
+            moves_agents: None,
+            reaches_agents: None,
         };
         let mut names: Vec<String> = tools.actions().into_iter().map(|d| d.name).collect();
         let offered = ark_sdk::offered_tools(ark.engine(), ark.per_agent());

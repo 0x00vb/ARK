@@ -462,6 +462,7 @@ impl ArkUi {
         host.others();
         host.share_persons_agents();
         host.resume_link_handoffs();
+        host.resume_project_handoffs();
         if let Some(setup) = self.computers {
             host.use_computers(setup, self.keep_computers);
             if let (Some(c), Some(line)) = (host.computers_handle(), self.join_command) {

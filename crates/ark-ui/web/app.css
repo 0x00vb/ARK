@@ -1985,6 +1985,8 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 /* A sheet or a bar at the foot keeps its controls: the word goes over the page instead. */
 @media (max-width: 640px) { body:has(.view:not([hidden]) :is(.sched-panel, .sect-bar):not([hidden])) .toast { bottom: auto; top: 12px; } }
 .toast .link { color: inherit; text-decoration: underline; }
+/* The one action of a notice line (Undo, Choose model) reads as something to press. */
+.notice-action { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
 
 /* ---- motion ---------------------------------------------------------------------------------- */
 

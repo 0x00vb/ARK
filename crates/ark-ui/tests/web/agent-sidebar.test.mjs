@@ -2478,7 +2478,10 @@ test("a note links others: [[ offers them, a click opens, the other says where i
   await page.locator(".note-title").press("Enter");
   await page.waitForFunction(() => document.querySelector(".note-mention")?.textContent === "Acme");
   assert.match(control.boards.a.boards.find((b) => b.id === "b-acme").body, /\[\[Big launch\]\] moved/);
+  // The new name sorts the list again: click once the rows are in their new order.
+  await page.locator(".note-item", { hasText: "Big launch" }).waitFor();
   await page.locator(".note-item", { hasText: "Ideas" }).click();
+  await page.waitForFunction(() => document.querySelector(".note-title")?.value === "Ideas");
   await page.locator(".note-body").click();
   await page.keyboard.type("Ask [[bo");
   assert.deepEqual(await page.locator(".note-offer .menu-item").allTextContents(), ["Bolt"]);

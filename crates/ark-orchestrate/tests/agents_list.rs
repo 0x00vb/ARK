@@ -10,7 +10,8 @@ use std::time::Duration;
 use ark_core::ExecutionMode;
 use ark_model::{Completion, Message, Provider, ToolCall, ToolDef, Usage};
 use ark_orchestrate::persons_agents::{
-    AgentsError, Applied, Ask, Asker, Change, ChatMode, PersonAgent, PersonsAgents, Resolved,
+    AgentsError, Applied, Ask, Asker, Change, ChatMode, Made, Named, NewAgent, PersonAgent,
+    PersonsAgents, Resolved, Started,
 };
 use ark_orchestrate::*;
 use ark_sdk::prelude::*;
@@ -153,6 +154,26 @@ impl PersonsAgents for Roster {
     async fn apply_permissions(&self, _: &Asker, _: Vec<Change>) -> Result<Applied, AgentsError> {
         Err(AgentsError::Unavailable)
     }
+
+    async fn create_in(&self, _: NewAgent) -> Result<Made, AgentsError> {
+        Err(AgentsError::Unavailable)
+    }
+
+    async fn start_in(
+        &self,
+        _: &Asker,
+        _: &Named,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+    ) -> Result<Started, AgentsError> {
+        Err(AgentsError::Unavailable)
+    }
+
+    async fn message_in(&self, _: &Asker, _: &Named, _: &str) -> Result<bool, AgentsError> {
+        Err(AgentsError::Unavailable)
+    }
 }
 
 fn agent(name: &str, project: &str, computer: &str, mode: ExecutionMode) -> PersonAgent {
@@ -287,6 +308,10 @@ async fn the_persons_own_turn_loads_agents_list_and_sees_every_project_and_compu
         "the model reads the app's words, never `manual`"
     );
     assert!(sales.get("folder").is_none(), "no folder is left out");
+    assert!(
+        alfred.get("acts_alone").is_none(),
+        "an agent that asks outside its chats says nothing the model could read as its chats' mode"
+    );
 
     assert_eq!(roster.asked.load(Ordering::SeqCst), 1);
 }

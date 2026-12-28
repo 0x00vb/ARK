@@ -5937,6 +5937,7 @@ impl Host {
             // Puts back what an agent changed on the person's turn (ADR 0175). Only the
             // person's window asks; no tool, hub or member reaches it.
             "agent_change_undo" => self.agent_change_undo(params).await,
+            "agent_change_state" => self.agent_change_state(params),
             // An agent the sidebar lists, in its own folder whichever chat is shown: Delete
             // ends it (its chats stay), Undo brings it back as it was (ADR 0112).
             "groups" | "group_create" | "group_update" | "group_delete" | "group_messages"

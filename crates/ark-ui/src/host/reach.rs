@@ -5,7 +5,7 @@
 use super::*;
 use crate::resource::{ResourceKind, ResourceOperationKind};
 use ark_interact::ark_orchestrate::others::{Handoff, OtherAgent, OtherAgents};
-use ark_interact::ark_orchestrate::AgentState;
+use ark_interact::ark_orchestrate::{AgentState, TaskState};
 
 /// Work an agent here handed to an agent on a linked computer: `<project>:<stand-in task>`.
 const LINK_HANDOFF: &str = "link_handoff";
@@ -30,6 +30,22 @@ struct LinkHanded {
     /// Empty until the computer took the work.
     remote_task: String,
     done: bool,
+}
+
+/// What work a stand-in stands for gave when it ended, as the answer to end the stand-in with:
+/// `None` while the work goes on. One home for the hand-off to a linked computer and to another
+/// project of this one.
+pub(super) fn handoff_answer(
+    state: TaskState,
+    result: Option<&str>,
+    error: Option<&str>,
+) -> Option<Result<String, String>> {
+    match state {
+        TaskState::Done => Some(Ok(result.unwrap_or("").to_string())),
+        TaskState::Failed => Some(Err(error.unwrap_or("it failed").to_string())),
+        TaskState::Cancelled => Some(Err("it was stopped before it finished".to_string())),
+        _ => None,
+    }
 }
 
 impl Host {
@@ -129,6 +145,29 @@ impl Host {
                 others
             })
             .clone()
+    }
+
+    /// End the stand-in `stand_in` of `project` with `answer`. `false` when that project could not
+    /// be opened.
+    pub(super) async fn end_stand_in(
+        &self,
+        project: &str,
+        stand_in: &str,
+        answer: Result<String, String>,
+    ) -> bool {
+        match self
+            .siblings
+            .project_orchestrator(&ProjectId(project.to_string()))
+        {
+            Ok(o) => {
+                o.finish_elsewhere(stand_in, answer).await;
+                true
+            }
+            Err(error) => {
+                tracing::warn!(%error, stand_in, "could not open the project of a hand-off to end it");
+                false
+            }
+        }
     }
 
     /// The agents of computers linked over SSH or by address: placed or made there, alive, with
@@ -320,22 +359,18 @@ impl Host {
                     }
                 };
                 let t = &v["task"];
-                match t["state"].as_str() {
-                    Some("done") => break Ok(t["result"].as_str().unwrap_or("").to_string()),
-                    Some("failed") => {
-                        break Err(t["error"].as_str().unwrap_or("it failed").to_string())
-                    }
-                    Some("cancelled") => break Err("it was stopped before it finished".to_string()),
-                    _ => {}
+                if let Some(answer) = serde_json::from_value::<TaskState>(t["state"].clone())
+                    .ok()
+                    .and_then(|state| {
+                        handoff_answer(state, t["result"].as_str(), t["error"].as_str())
+                    })
+                {
+                    break answer;
                 }
             };
             let Some(host) = me.upgrade() else { return };
-            if let Ok(o) = host
-                .siblings
-                .project_orchestrator(&ProjectId(handed.project.clone()))
-            {
-                o.finish_elsewhere(&handed.stand_in, answer).await;
-            }
+            host.end_stand_in(&handed.project, &handed.stand_in, answer)
+                .await;
             host.link_handoff_done(&key, &handed);
         });
     }

@@ -4,11 +4,12 @@
 
 use super::agent_conversations::{general, ClientAgent};
 use super::placed::placed_read;
+use super::reach::handoff_answer;
 use super::*;
 use ark_interact::ark_orchestrate::agent_change::AgentChange;
 use ark_interact::ark_orchestrate::persons_agents::{
-    AgentsError, Applied, Ask, Asker, Change, ChatMode, Fixed, PersonAgent, PersonsAgents,
-    Resolved, Want, AGENTS_LISTED,
+    AgentsError, Applied, Ask, Asker, Change, ChatMode, Fixed, Made, Named, NewAgent, PersonAgent,
+    PersonsAgents, Resolved, Started, Want, AGENTS_LISTED,
 };
 use ark_interact::ark_orchestrate::{group, AgentRecord, AgentState};
 use ark_interact::labels::{acts_word, mode_word};
@@ -16,6 +17,25 @@ use ark_interact::links::State;
 use ark_sdk::prelude::ark_core::{ApprovalItem, ItemChange};
 use ark_sdk::prelude::ark_runtime::session::{Session, SessionRecord};
 use std::collections::HashMap;
+
+/// Work an agent started in another project of this computer: `<project>:<stand-in task>`.
+const PROJECT_HANDOFF: &str = "project_handoff";
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct ProjectHanded {
+    /// The asking project, and the task there that stands for the work.
+    project: String,
+    stand_in: String,
+    to_project: String,
+    to_agent: String,
+    /// What the work needs to be sent again with the same request.
+    request: String,
+    objective: String,
+    context: String,
+    /// Empty until the work was taken.
+    task: String,
+    done: bool,
+}
 
 /// Chats of one agent the list names: the most recent ones.
 const CHATS: usize = 10;
@@ -54,6 +74,28 @@ impl PersonsAgents for Persons {
             Some(host) => host.title_of(project, agent),
             None => agent.to_string(),
         }
+    }
+
+    async fn create_in(&self, new: NewAgent) -> Result<Made, AgentsError> {
+        self.host()?.create_in(new).await
+    }
+
+    async fn start_in(
+        &self,
+        by: &Asker,
+        to: &Named,
+        objective: &str,
+        context: &str,
+        request: &str,
+        stand_in: &str,
+    ) -> Result<Started, AgentsError> {
+        self.host()?
+            .start_in(by, to, objective, context, request, stand_in)
+            .await
+    }
+
+    async fn message_in(&self, by: &Asker, to: &Named, text: &str) -> Result<bool, AgentsError> {
+        self.host()?.message_in(by, to, text)
     }
 }
 
@@ -345,6 +387,32 @@ impl Host {
                     },
                 )
             }
+            Want::Folder { to } => {
+                let dir = ark_interact::team::folder(&self.engine, to).map_err(|error| {
+                    tracing::warn!(%error, "an agent was asked to move to a folder that cannot be used");
+                    AgentsError::Folder
+                })?;
+                let to = dir.to_string_lossy().into_owned();
+                let scope = ProjectId(agent.scope.clone());
+                let own = self.own_folder(&scope)?;
+                let now = self
+                    .engine
+                    .workspace_dir(&scope)
+                    .map_err(unavailable)?
+                    .to_string_lossy()
+                    .into_owned();
+                (
+                    (own.as_deref() != Some(to.as_str())).then(|| Fixed::Folder {
+                        from: own,
+                        to: Some(to.clone()),
+                    }),
+                    ItemChange {
+                        title: "Folder".to_string(),
+                        before: now,
+                        after: to,
+                    },
+                )
+            }
             Want::ActsAlone { to } => {
                 let from = agent.spec.allow_mutate;
                 let to = to.alone();
@@ -431,28 +499,34 @@ impl Host {
             Fixed::ChatMode {
                 chat_id, from, to, ..
             } => {
-                let Some(value) = self
-                    .engine
-                    .store
-                    .get_session(chat_id)
-                    .map_err(unavailable)?
-                else {
+                let Some(record) = self.chat_record(chat_id)? else {
                     return Err(self.gone(change));
                 };
-                let record: SessionRecord = serde_json::from_value(value).map_err(unavailable)?;
                 if record.mode() != *from {
                     return Err(AgentsError::ChangedSince {
                         agent: self.title_of(&change.project, &change.agent),
                     });
                 }
-                let conv = self
-                    .chat_conv(chat_id, "", false)
-                    .await
+                self.set_chat_mode(chat_id, &record, *to).await
+            }
+            Fixed::Folder { from, to } => {
+                let orchestrator = self
+                    .siblings
+                    .project_orchestrator(&ProjectId(change.project.clone()))
                     .map_err(unavailable)?;
-                let mut ix = conv.ix.lock().await;
-                ix.set_execution_mode(record.execution_mode_revision, *to)
+                let Some(agent) = orchestrator
+                    .agent(&change.agent)
+                    .filter(|a| a.state != AgentState::Terminated)
+                else {
+                    return Err(self.gone(change));
+                };
+                if self.own_folder(&ProjectId(agent.scope))? != *from {
+                    return Err(AgentsError::ChangedSince {
+                        agent: change.agent.clone(),
+                    });
+                }
+                self.agent_folder_of(&orchestrator, &change.agent, Some(to.as_deref()))
                     .map_err(unavailable)?;
-                conv.note(&ix);
                 Ok(())
             }
             Fixed::ActsAlone { from, to } => {
@@ -492,6 +566,44 @@ impl Host {
             .unwrap_or_else(|| agent.to_string())
     }
 
+    /// The folder an agent's own context holds, `None` when it works in its project's.
+    fn own_folder(&self, scope: &ProjectId) -> Result<Option<String>, AgentsError> {
+        Ok(self
+            .engine
+            .store
+            .get_project(scope)
+            .map_err(unavailable)?
+            .and_then(|p| p.workspace))
+    }
+
+    /// The chat as it is stored, `None` when it is gone.
+    fn chat_record(&self, chat_id: &str) -> Result<Option<SessionRecord>, AgentsError> {
+        self.engine
+            .store
+            .get_session(chat_id)
+            .map_err(unavailable)?
+            .map(|value| serde_json::from_value(value).map_err(unavailable))
+            .transpose()
+    }
+
+    /// Put a chat in `to`, as the chat is stored in `record`.
+    async fn set_chat_mode(
+        self: &Arc<Self>,
+        chat_id: &str,
+        record: &SessionRecord,
+        to: ExecutionMode,
+    ) -> Result<(), AgentsError> {
+        let conv = self
+            .chat_conv(chat_id, "", false)
+            .await
+            .map_err(unavailable)?;
+        let mut ix = conv.ix.lock().await;
+        ix.set_execution_mode(record.execution_mode_revision, to)
+            .map_err(unavailable)?;
+        conv.note(&ix);
+        Ok(())
+    }
+
     /// Why an agent is not here to change: it was deleted, or it moved to another computer.
     fn gone(&self, change: &Change) -> AgentsError {
         match placed_read(&self.engine.store, &change.project, &change.agent) {
@@ -503,6 +615,51 @@ impl Host {
                 agent: self.title_of(&change.project, &change.agent),
             },
         }
+    }
+
+    /// Whether the agent `change` names holds the value the change sets, now. A deleted agent
+    /// holds nothing.
+    fn holds(&self, change: &Change) -> Result<bool, AgentsError> {
+        let Some(agent) = self
+            .siblings
+            .project_orchestrator(&ProjectId(change.project.clone()))
+            .map_err(unavailable)?
+            .agent(&change.agent)
+            .filter(|a| a.state != AgentState::Terminated)
+        else {
+            return Ok(false);
+        };
+        Ok(match &change.what {
+            Fixed::ChatMode { chat_id, to, .. } => {
+                self.chat_record(chat_id)?.is_some_and(|r| r.mode() == *to)
+            }
+            Fixed::Folder { to, .. } => self.own_folder(&ProjectId(agent.scope))? == *to,
+            Fixed::ActsAlone { to, .. } => agent.spec.allow_mutate == *to,
+        })
+    }
+
+    /// Where one kept call stands, for its line after a reload: the agents that still hold what
+    /// it set (`changed`, Undo applies) and the ones put back to what they were (`back`).
+    pub(super) fn agent_change_state(&self, params: &Value) -> anyhow::Result<Value> {
+        let id = params["change"].as_str().unwrap_or_default();
+        let kept = AgentChange::read(&self.engine.store, id, ark_os::time::now_ms())?
+            .ok_or_else(|| anyhow::anyhow!("that change is no longer kept"))?;
+        let (mut changed, mut back) = (Vec::new(), Vec::new());
+        for change in &kept.changes {
+            let title = self.title_of(&change.project, &change.agent);
+            // One agent that cannot be read is left out; the others still say where they stand.
+            match (self.holds(change), self.holds(&change.reversed())) {
+                (Ok(true), _) => changed.push(title),
+                (Ok(false), Ok(true)) => back.push(title),
+                (Ok(false), Ok(false)) => {}
+                (Err(error), _) | (_, Err(error)) => {
+                    tracing::warn!(%error, agent = %change.agent, "could not read where a kept change stands");
+                }
+            }
+        }
+        changed.dedup();
+        back.dedup();
+        Ok(json!({ "changed": changed, "back": back }))
     }
 
     /// The window's Undo (and Redo) of one kept call: each value goes back to what it was before
@@ -533,6 +690,367 @@ impl Host {
     }
 }
 
+impl Host {
+    /// The one live agent of this computer that `to` names in its project, the names read as
+    /// `agents.list` gives them, ignoring case. A name written with ` in ` in it is read at each
+    /// ` in `; one split that fits is the agent, two are `NoSuchAgent`, never guessed. One that
+    /// lives on another computer is asked there.
+    fn agent_in(&self, to: &Named) -> Result<ClientAgent, AgentsError> {
+        let mut found = None;
+        let mut placed = None;
+        for split in Named::splits(&format!("{} in {}", to.agent, to.project)) {
+            match self.agent_named_exactly(&split) {
+                Ok(one) => {
+                    if found.replace(one).is_some() {
+                        return Err(AgentsError::NoSuchAgent);
+                    }
+                }
+                Err(AgentsError::Refused { place }) => {
+                    placed.get_or_insert(place);
+                }
+                Err(AgentsError::NoSuchAgent) => {}
+                Err(other) => return Err(other),
+            }
+        }
+        match (found, placed) {
+            (Some(one), _) => Ok(one),
+            (None, Some(place)) => Err(AgentsError::Refused { place }),
+            (None, None) => Err(AgentsError::NoSuchAgent),
+        }
+    }
+
+    /// The live agent of this computer, outside any mirror of another computer's project, that
+    /// `to` names exactly (case ignored).
+    fn agent_named_exactly(&self, to: &Named) -> Result<ClientAgent, AgentsError> {
+        let mut found: Vec<ClientAgent> = self
+            .client_agents()
+            .map_err(unavailable)?
+            .into_iter()
+            .filter(|e| {
+                e.project.name.eq_ignore_ascii_case(&to.project)
+                    && e.agent.name.eq_ignore_ascii_case(&to.agent)
+                    && e.agent.state != AgentState::Terminated
+                    && e.agent.is_colleague()
+                    && !ark_interact::held::is_mirror(&self.engine, e.project.id.as_str())
+            })
+            .collect();
+        match (found.pop(), found.is_empty()) {
+            (Some(one), true) => Ok(one),
+            (None, _) => Err(match self.placed_at(to)? {
+                Some(place) => AgentsError::Refused { place },
+                None => AgentsError::NoSuchAgent,
+            }),
+            _ => Err(AgentsError::NoSuchAgent),
+        }
+    }
+
+    /// The computer that holds the agent `to` names, when it is not on this one.
+    fn placed_at(&self, to: &Named) -> Result<Option<String>, AgentsError> {
+        for placed in self.placed_all() {
+            let record = &placed.record;
+            if record.state != AgentState::Terminated
+                && record.is_colleague()
+                && record.name.eq_ignore_ascii_case(&to.agent)
+                && self
+                    .engine
+                    .store
+                    .get_project(&ProjectId(placed.project.clone()))
+                    .map_err(unavailable)?
+                    .is_some_and(|p| p.name.eq_ignore_ascii_case(&to.project))
+            {
+                return Ok(Some(placed.place));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The top project of this computer that `name` names, ignoring case. Two that fit, or one
+    /// that is only a name for a project of another computer, are `NoSuchAgent`.
+    fn project_named(&self, name: &str) -> Result<Project, AgentsError> {
+        let mut found: Vec<Project> = self
+            .engine
+            .store
+            .list_projects()
+            .map_err(unavailable)?
+            .into_iter()
+            .filter(|p| {
+                p.parent.is_none()
+                    && p.name.eq_ignore_ascii_case(name)
+                    && !ark_interact::held::is_mirror(&self.engine, p.id.as_str())
+            })
+            .collect();
+        match (found.pop(), found.is_empty()) {
+            (Some(one), true) => Ok(one),
+            _ => Err(AgentsError::NoSuchAgent),
+        }
+    }
+
+    /// Make `new.spec` in its project (ADR 0175): never acting alone, its first chat in Ask
+    /// first, in `new.folder` when one was named. Made as a whole or not at all.
+    async fn create_in(self: &Arc<Self>, new: NewAgent) -> Result<Made, AgentsError> {
+        let top = self.project_named(&new.project)?;
+        let folder = new
+            .folder
+            .as_deref()
+            .map(|path| {
+                ark_interact::team::folder(&self.engine, path).map_err(|error| {
+                    tracing::warn!(%error, "an agent was asked to be made in a folder that cannot be used");
+                    AgentsError::Folder
+                })
+            })
+            .transpose()?;
+        let o = self
+            .siblings
+            .project_orchestrator(&top.id)
+            .map_err(unavailable)?;
+        if o.agent(&new.spec.name).is_some() {
+            return Err(AgentsError::Exists {
+                agent: new.spec.name,
+            });
+        }
+        let mut spec = new.spec;
+        spec.allow_mutate = false;
+        spec.parent = None;
+        let name = spec.name.clone();
+        self.ensure_made_here(&o).map_err(unavailable)?;
+        o.spawn_made_by(spec, &new.task, &new.root)
+            .await
+            .map_err(unavailable)?;
+        if let Err(error) = self.settle_new(&o, &name, folder.as_deref()).await {
+            if let Err(cleanup) = self
+                .control_on(
+                    &o,
+                    Control::Terminate {
+                        agent: name.clone(),
+                    },
+                )
+                .await
+            {
+                tracing::warn!(error = %cleanup, agent = %name, "could not end an agent that could not be set up");
+            }
+            return Err(error);
+        }
+        Ok(Made {
+            agent: name,
+            project: top.name,
+            folder: folder.map(|f| f.to_string_lossy().into_owned()),
+        })
+    }
+
+    /// A new agent's first chat asks first, and it works in `folder` when given one.
+    async fn settle_new(
+        self: &Arc<Self>,
+        o: &Orchestrator,
+        name: &str,
+        folder: Option<&std::path::Path>,
+    ) -> Result<(), AgentsError> {
+        let chat = o.default_thread(name).map_err(unavailable)?;
+        let record = self.chat_record(&chat)?.ok_or(AgentsError::Unavailable)?;
+        self.set_chat_mode(&chat, &record, ExecutionMode::Manual)
+            .await?;
+        if let Some(dir) = folder {
+            let path = dir.to_string_lossy();
+            self.agent_folder_of(o, name, Some(Some(path.as_ref())))
+                .map_err(unavailable)?;
+        }
+        Ok(())
+    }
+
+    /// Start work for an agent of another project (ADR 0175). It is work handed on in Ask first:
+    /// not the person's turn, in the stricter of that and the agent's chat, and an agent that acts
+    /// alone asks too. What the person's chat reads back is the stand-in's end (see
+    /// [`watch_project_handoff`](Host::watch_project_handoff)).
+    async fn start_in(
+        self: &Arc<Self>,
+        by: &Asker,
+        to: &Named,
+        objective: &str,
+        context: &str,
+        request: &str,
+        stand_in: &str,
+    ) -> Result<Started, AgentsError> {
+        let entry = self.agent_in(to)?;
+        if entry.project.id.as_str() == by.project && entry.agent.name == by.agent {
+            return Err(AgentsError::Itself);
+        }
+        let mut handed = ProjectHanded {
+            project: by.project.clone(),
+            stand_in: stand_in.to_string(),
+            to_project: entry.project.id.to_string(),
+            to_agent: entry.agent.name.clone(),
+            request: request.to_string(),
+            objective: objective.to_string(),
+            context: context.to_string(),
+            task: String::new(),
+            done: false,
+        };
+        self.keep_project_handoff(&handed).map_err(unavailable)?;
+        match self.submit_handoff(&handed).await {
+            Ok(task) => handed.task = task,
+            Err(error) => {
+                self.project_handoff_done(&handed);
+                return Err(error);
+            }
+        }
+        if let Err(error) = self.keep_project_handoff(&handed) {
+            tracing::warn!(%error, stand_in = %handed.stand_in, "could not keep the task of work started in another project");
+        }
+        self.watch_project_handoff(handed);
+        Ok(Started {
+            agent: entry.agent.name,
+            project: entry.project.name,
+        })
+    }
+
+    /// Submit the work in its own project as a turn handed on in Ask first. The same request
+    /// gives the same task, so a send repeated after a restart starts nothing twice.
+    async fn submit_handoff(&self, h: &ProjectHanded) -> Result<String, AgentsError> {
+        let o = self
+            .siblings
+            .project_orchestrator(&ProjectId(h.to_project.clone()))
+            .map_err(unavailable)?;
+        let chat = o.default_thread(&h.to_agent).map_err(unavailable)?;
+        let mut spec = TaskSpec::new(&h.objective)
+            .context(&h.context)
+            .thread(&chat);
+        spec.handed = Some(ExecutionMode::Manual);
+        o.submit_once(&h.to_agent, spec, &h.request)
+            .await
+            .map_err(unavailable)
+    }
+
+    fn keep_project_handoff(&self, h: &ProjectHanded) -> anyhow::Result<()> {
+        self.engine.store.put_record(
+            PROJECT_HANDOFF,
+            &format!("{}:{}", h.project, h.stand_in),
+            &h.project,
+            &serde_json::to_value(h)?,
+        )?;
+        Ok(())
+    }
+
+    fn project_handoff_done(&self, h: &ProjectHanded) {
+        let done = ProjectHanded {
+            done: true,
+            ..h.clone()
+        };
+        if let Err(error) = self.keep_project_handoff(&done) {
+            tracing::warn!(%error, stand_in = %h.stand_in, "could not keep that work in another project ended");
+        }
+    }
+
+    /// End the stand-in of the asking project with the answer of the work in the other project,
+    /// so the answer comes back to the asking chat as a colleague's does (ADR 0126). The stand-in
+    /// is never left open: a project that cannot be opened, or work that cannot be sent, ends it
+    /// with "<agent> did not finish". A stand-in stopped here stops the work there.
+    fn watch_project_handoff(self: &Arc<Self>, mut handed: ProjectHanded) {
+        let me = Arc::downgrade(self);
+        tokio::spawn(async move {
+            let Some(host) = me.upgrade() else { return };
+            let ends = host.handoff_ends(&mut handed).await;
+            let (from, to) = match ends {
+                Ok(ends) => ends,
+                Err(error) => {
+                    tracing::warn!(%error, stand_in = %handed.stand_in, "could not follow work started in another project");
+                    let said = format!(
+                        "{} did not finish: it could not be followed",
+                        handed.to_agent
+                    );
+                    if host
+                        .end_stand_in(&handed.project, &handed.stand_in, Err(said))
+                        .await
+                    {
+                        host.project_handoff_done(&handed);
+                    }
+                    return;
+                }
+            };
+            drop(host);
+            tokio::select! {
+                record = to.wait(&handed.task) => {
+                    let answer = match record {
+                        Ok(t) => handoff_answer(t.state, t.result.as_deref(), t.error.as_deref())
+                            .unwrap_or_else(|| Err("it did not finish".to_string())),
+                        Err(error) => Err(error.to_string()),
+                    };
+                    from.finish_elsewhere(&handed.stand_in, answer).await;
+                }
+                Ok(_) = from.wait(&handed.stand_in) => {
+                    if let Err(error) = to.cancel(&handed.task) {
+                        tracing::warn!(%error, task = %handed.task, "could not stop work whose stand-in was stopped");
+                    }
+                }
+            }
+            if let Some(host) = me.upgrade() {
+                host.project_handoff_done(&handed);
+            }
+        });
+    }
+
+    /// The orchestrators of the asking project and of the project that does the work. Work a
+    /// stopped process left unsent is sent now.
+    async fn handoff_ends(
+        &self,
+        h: &mut ProjectHanded,
+    ) -> anyhow::Result<(Orchestrator, Orchestrator)> {
+        let from = self
+            .siblings
+            .project_orchestrator(&ProjectId(h.project.clone()))?;
+        let to = self
+            .siblings
+            .project_orchestrator(&ProjectId(h.to_project.clone()))?;
+        if h.task.is_empty() {
+            h.task = self.submit_handoff(h).await?;
+            self.keep_project_handoff(h)?;
+        }
+        Ok((from, to))
+    }
+
+    /// Follow again the work started in another project that a stopped process left open.
+    pub(crate) fn resume_project_handoffs(self: &Arc<Self>) {
+        let kept = match self.engine.store.list_records(PROJECT_HANDOFF, None) {
+            Ok(kept) => kept,
+            Err(error) => {
+                tracing::warn!(%error, "could not read the work started in another project");
+                return;
+            }
+        };
+        for value in kept {
+            match serde_json::from_value::<ProjectHanded>(value) {
+                Ok(h) if !h.done => self.watch_project_handoff(h),
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "an unreadable record of work started in another project");
+                }
+            }
+        }
+    }
+
+    /// Leave a note for an agent of another project. Not for one that acts alone: a note would
+    /// steer work that does not ask.
+    fn message_in(&self, by: &Asker, to: &Named, text: &str) -> Result<bool, AgentsError> {
+        let entry = self.agent_in(to)?;
+        if entry.project.id.as_str() == by.project && entry.agent.name == by.agent {
+            return Err(AgentsError::Itself);
+        }
+        if entry.agent.spec.allow_mutate {
+            return Err(AgentsError::ActsAlone {
+                agent: entry.agent.name,
+            });
+        }
+        let o = self
+            .siblings
+            .project_orchestrator(&entry.project.id)
+            .map_err(unavailable)?;
+        o.message(
+            &format!("{} (another project)", by.agent),
+            &entry.agent.name,
+            text,
+        )
+        .map_err(unavailable)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,14 +1058,48 @@ mod tests {
     use ark_interact::ark_orchestrate::Orchestrator;
     use ark_interact::App;
     use ark_sdk::prelude::ark_core::ExecutionMode;
-    use ark_sdk::prelude::ark_model::MockProvider;
+    use ark_sdk::prelude::ark_model::{Completion, MockProvider, ToolCall, Usage};
     use ark_sdk::prelude::Ark;
 
+    /// An action that changes something, so a turn that is not allowed to act alone asks first.
+    struct Notes;
+
+    #[async_trait::async_trait]
+    impl ark_sdk::prelude::Adapter for Notes {
+        fn name(&self) -> &str {
+            "notes"
+        }
+        fn actions(&self) -> Vec<ark_sdk::prelude::ActionDescriptor> {
+            vec![ark_sdk::prelude::ActionDescriptor::new(
+                "notes.save",
+                "save the notes",
+                ark_sdk::prelude::RiskTier::Mutate,
+            )]
+        }
+        async fn run(
+            &self,
+            _: &str,
+            _: Value,
+            _: &ark_sdk::prelude::RunCtx<'_>,
+        ) -> ark_sdk::prelude::ark_tools::Result<ark_sdk::prelude::ActionOutput> {
+            Ok(ark_sdk::prelude::ActionOutput::json(json!({ "ok": true })))
+        }
+    }
+
     async fn host(dir: &std::path::Path) -> Arc<Host> {
-        let provider: Arc<dyn ark_sdk::prelude::ark_model::Provider> =
-            Arc::new(MockProvider::new("m", vec![]));
+        host_with(dir, MockProvider::new("m", vec![])).await
+    }
+
+    async fn host_with(dir: &std::path::Path, model: MockProvider) -> Arc<Host> {
+        let provider: Arc<dyn ark_sdk::prelude::ark_model::Provider> = Arc::new(model);
         let ark = Ark::builder()
             .store_root(dir)
+            .tool(Arc::new(Notes))
+            .profile(
+                ark_sdk::prelude::AgentProfile::builder()
+                    .core_actions(["notes.save"])
+                    .build(),
+            )
             .provider(provider)
             .planner(false)
             .critic(false)
@@ -708,5 +1260,508 @@ mod tests {
             host.resolve_permissions(&by, &[ask("nobody")]).err(),
             Some(AgentsError::NoSuchAgent)
         );
+    }
+
+    use ark_interact::ark_orchestrate::{AgentSpec, TaskState};
+
+    /// Alfred in `test`, `redagro-cmo` in `redagro`, back in `test`.
+    async fn two_projects(dir: &std::path::Path) -> Arc<Host> {
+        let host = host(dir).await;
+        project_call(&host, "spawn_agent", json!({"spec":{"name":"alfred"}})).await;
+        host.call("switch_project", json!({"name":"redagro"}))
+            .await
+            .unwrap();
+        project_call(&host, "spawn_agent", json!({"spec":{"name":"redagro-cmo"}})).await;
+        host.call("switch_project", json!({"name":"test"}))
+            .await
+            .unwrap();
+        host
+    }
+
+    fn alfred() -> Asker {
+        Asker {
+            project: "p".into(),
+            agent: "alfred".into(),
+            chat: None,
+        }
+    }
+
+    fn named(agent: &str, project: &str) -> Named {
+        Named {
+            agent: agent.into(),
+            project: project.into(),
+        }
+    }
+
+    async fn redagro(host: &Arc<Host>) -> Orchestrator {
+        let project = host.project_named("redagro").unwrap();
+        host.siblings.project_orchestrator(&project.id).unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agent_made_in_another_project_asks_first_and_never_acts_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = two_projects(dir.path()).await;
+        let area = tempfile::tempdir().unwrap();
+        let work = area.path().join("ops");
+        std::fs::create_dir_all(&work).unwrap();
+        let new = |name: &str, project: &str, folder: Option<String>| NewAgent {
+            project: project.into(),
+            folder,
+            spec: AgentSpec::new(name).allow_mutate(true),
+            task: "t-0".into(),
+            root: "t-0".into(),
+        };
+        let made = host
+            .create_in(new(
+                "ops-bot",
+                "REDAGRO",
+                Some(work.to_string_lossy().into()),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            (made.agent.as_str(), made.project.as_str()),
+            ("ops-bot", "redagro")
+        );
+        let o = redagro(&host).await;
+        let record = o.agent("ops-bot").expect("made in redagro");
+        assert!(!record.spec.allow_mutate, "it never acts alone");
+        assert_eq!(record.spec.parent, None);
+        let chat = o.default_thread("ops-bot").unwrap();
+        let stored: SessionRecord =
+            serde_json::from_value(host.engine.store.get_session(&chat).unwrap().unwrap()).unwrap();
+        assert_eq!(
+            stored.mode(),
+            ExecutionMode::Manual,
+            "its first chat asks first"
+        );
+        assert!(host.agent_in(&named("ops-bot", "redagro")).is_ok());
+        assert_eq!(
+            host.agent_in(&named("ops-bot", "test")).err(),
+            Some(AgentsError::NoSuchAgent),
+            "a name in another project does not resolve there"
+        );
+
+        assert_eq!(
+            host.create_in(new("ops-bot", "redagro", None)).await.err(),
+            Some(AgentsError::Exists {
+                agent: "ops-bot".into()
+            })
+        );
+        assert_eq!(
+            host.create_in(new("x", "nowhere", None)).await.err(),
+            Some(AgentsError::NoSuchAgent)
+        );
+        let home = dirs_home();
+        assert_eq!(
+            host.create_in(new("y", "redagro", Some(home))).await.err(),
+            Some(AgentsError::Folder)
+        );
+        assert!(o.agent("y").is_none(), "a refused folder makes nothing");
+    }
+
+    fn dirs_home() -> String {
+        std::env::var("HOME").expect("a home folder")
+    }
+
+    /// Asks `redagro-cmo in redagro` for a report when the person's message holds `zzstart`, and
+    /// answers `ok` to anything else, and `got it` to the answer coming back. With `zzwait` the
+    /// report asks to save the notes, which waits for the person.
+    fn starts_work_in_redagro() -> MockProvider {
+        MockProvider::new("m", vec![]).with_fallback(|req| {
+            let said = req
+                .messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let results = req
+                .messages
+                .iter()
+                .filter(|m| m.tool_call_id.is_some())
+                .count();
+            let call = |name: &str, arguments: Value| Completion {
+                content: String::new(),
+                tool_calls: vec![ToolCall {
+                    id: format!("c{results}"),
+                    name: name.into(),
+                    arguments,
+                }],
+                usage: Usage::default(),
+            };
+            let say = |text: &str| Completion {
+                content: text.into(),
+                tool_calls: vec![],
+                usage: Usage::default(),
+            };
+            if said.contains("colleagues you started from this chat have finished") {
+                return say("got it");
+            }
+            let waits = said.contains("zzwait");
+            if !said.contains("zzstart") {
+                if waits && results == 0 {
+                    return call("notes.save", json!({}));
+                }
+                return say("ok");
+            }
+            match results {
+                0 => call("load_action", json!({ "name": "agents.start" })),
+                1 => call(
+                    "agents.start",
+                    json!({
+                        "to": "redagro-cmo in redagro",
+                        "objective": if waits { "zzwait report" } else { "report" },
+                    }),
+                ),
+                _ => say("asked"),
+            }
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn work_started_in_another_project_is_handed_in_ask_first_and_its_answer_comes_back_once()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let host = host_with(dir.path(), starts_work_in_redagro()).await;
+        project_call(&host, "spawn_agent", json!({"spec":{"name":"alfred"}})).await;
+        host.call("switch_project", json!({"name":"redagro"}))
+            .await
+            .unwrap();
+        project_call(
+            &host,
+            "spawn_agent",
+            json!({"spec":{"name":"redagro-cmo","allow_mutate":true}}),
+        )
+        .await;
+        host.call("switch_project", json!({"name":"test"}))
+            .await
+            .unwrap();
+        let here = host
+            .siblings
+            .project_orchestrator(&host.project_named("test").unwrap().id)
+            .unwrap();
+        project_call(
+            &host,
+            "submit_task",
+            json!({"agent":"alfred","request_id":"s1","task":{"objective":"zzstart ask the cmo"}}),
+        )
+        .await;
+
+        let mut ends = Vec::new();
+        for _ in 0..500 {
+            let tasks = here.tasks();
+            ends = tasks
+                .iter()
+                .filter(|t| t.ends_request(&tasks))
+                .cloned()
+                .collect();
+            if !ends.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(ends.len(), 1, "the chat continues once: {:?}", here.tasks());
+        assert_eq!(ends[0].result.as_deref(), Some("got it"));
+        let stand_in = here
+            .tasks()
+            .into_iter()
+            .find(|t| t.elsewhere.is_some())
+            .expect("a task here stands for the work");
+        assert_eq!(stand_in.state, TaskState::Done);
+        assert_eq!(
+            stand_in.result.as_deref(),
+            Some("ok"),
+            "the other agent's answer"
+        );
+
+        let there = redagro(&host).await.tasks();
+        let work = there
+            .iter()
+            .find(|t| t.objective == "report")
+            .expect("the work ran in its own project");
+        assert_eq!(work.handed, Some(ExecutionMode::Manual));
+        assert!(!work.person, "not the person's turn there");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agent_cannot_start_work_for_or_leave_a_note_with_itself_or_one_that_acts_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = two_projects(dir.path()).await;
+        let itself = Asker {
+            project: host.project_named("test").unwrap().id.to_string(),
+            agent: "alfred".into(),
+            chat: None,
+        };
+        let me = named("alfred", "test");
+        assert_eq!(
+            host.start_in(&itself, &me, "x", "", "r", "t-1").await.err(),
+            Some(AgentsError::Itself)
+        );
+        assert_eq!(
+            host.message_in(&itself, &me, "x").err(),
+            Some(AgentsError::Itself)
+        );
+
+        let o = redagro(&host).await;
+        o.spawn(AgentSpec::new("solo").allow_mutate(true))
+            .await
+            .unwrap();
+        assert_eq!(
+            host.message_in(&alfred(), &named("solo", "redagro"), "hi")
+                .err(),
+            Some(AgentsError::ActsAlone {
+                agent: "solo".into()
+            })
+        );
+        assert!(host
+            .message_in(&alfred(), &named("redagro-cmo", "redagro"), "hi")
+            .is_ok());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_move_changes_the_agents_folder_after_one_read_and_goes_back_with_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = two_projects(dir.path()).await;
+        let area = tempfile::tempdir().unwrap();
+        let to = area.path().join("moved");
+        std::fs::create_dir_all(&to).unwrap();
+        let to = std::fs::canonicalize(&to)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let scope = ProjectId(redagro(&host).await.agent("redagro-cmo").unwrap().scope);
+        let ask = |path: &str| Ask {
+            agent: "redagro-cmo".into(),
+            project: "redagro".into(),
+            want: Want::Folder { to: path.into() },
+        };
+
+        let refused = host.resolve_permissions(&alfred(), &[ask(&dirs_home())]);
+        assert_eq!(refused.err(), Some(AgentsError::Folder));
+
+        let resolved = host.resolve_permissions(&alfred(), &[ask(&to)]).unwrap();
+        assert_eq!(resolved.changes.len(), 1);
+        assert_eq!(resolved.items[0].chats[0].title, "Folder");
+        assert_eq!(resolved.items[0].chats[0].after, to);
+        assert_eq!(
+            host.own_folder(&scope).unwrap(),
+            None,
+            "reading changes nothing"
+        );
+
+        let applied = host
+            .apply_permissions(&alfred(), resolved.changes)
+            .await
+            .unwrap();
+        assert_eq!(applied.changed.len(), 1);
+        assert_eq!(
+            host.own_folder(&scope).unwrap().as_deref(),
+            Some(to.as_str())
+        );
+
+        let undo = applied.changed[0].reversed();
+        host.apply_permissions(&alfred(), vec![undo]).await.unwrap();
+        assert_eq!(host.own_folder(&scope).unwrap(), None);
+    }
+
+    /// The person's agents `alfred` (project `test`) and `redagro-cmo` (project `redagro`), the
+    /// person asked alfred to start work that waits for the person's answer in `redagro`, and
+    /// the stand-in of that work is open here.
+    async fn waiting_work(dir: &std::path::Path) -> (Arc<Host>, Orchestrator, String) {
+        let host = host_with(dir, starts_work_in_redagro()).await;
+        project_call(&host, "spawn_agent", json!({"spec":{"name":"alfred"}})).await;
+        host.call("switch_project", json!({"name":"redagro"}))
+            .await
+            .unwrap();
+        project_call(
+            &host,
+            "spawn_agent",
+            json!({"spec":{"name":"redagro-cmo","allow_mutate":true}}),
+        )
+        .await;
+        host.call("switch_project", json!({"name":"test"}))
+            .await
+            .unwrap();
+        let here = host
+            .siblings
+            .project_orchestrator(&host.project_named("test").unwrap().id)
+            .unwrap();
+        project_call(
+            &host,
+            "submit_task",
+            json!({"agent":"alfred","request_id":"w1","task":{"objective":"zzstart zzwait ask the cmo"}}),
+        )
+        .await;
+        let there = redagro(&host).await;
+        for _ in 0..500 {
+            let asking = there.tasks().iter().any(|t| {
+                t.objective == "zzwait report"
+                    && !t.state.is_final()
+                    && t.question.as_ref().is_some()
+            });
+            if asking {
+                let stand_in = here
+                    .tasks()
+                    .into_iter()
+                    .find(|t| t.elsewhere.is_some())
+                    .expect("a task here stands for the work");
+                return (host, here, stand_in.id);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the work never asked: {:?}", there.tasks());
+    }
+
+    async fn until(what: &str, seen: impl Fn() -> String, check: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if check() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("never happened: {what}: {}", seen());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stopping_the_stand_in_stops_the_work_in_the_other_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, here, stand_in) = waiting_work(dir.path()).await;
+        here.cancel(&stand_in).unwrap();
+        let there = redagro(&host).await;
+        until(
+            "the work there stopped",
+            || format!("{:?} / {:?}", there.tasks(), here.tasks()),
+            || {
+                there
+                    .tasks()
+                    .iter()
+                    .any(|t| t.objective == "zzwait report" && t.state == TaskState::Cancelled)
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_resume_with_no_task_kept_sends_the_same_request_and_finds_the_same_task() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, here, stand_in) = waiting_work(dir.path()).await;
+        let there = redagro(&host).await;
+        let sent = there
+            .tasks()
+            .into_iter()
+            .find(|t| t.objective == "zzwait report")
+            .unwrap();
+        let key = sent.handoff_key.clone().unwrap();
+        let request = key.rsplit('/').next().unwrap().to_string();
+        let kept = ProjectHanded {
+            project: host.project_named("test").unwrap().id.to_string(),
+            stand_in: stand_in.clone(),
+            to_project: host.project_named("redagro").unwrap().id.to_string(),
+            to_agent: "redagro-cmo".into(),
+            request,
+            objective: "zzwait report".into(),
+            context: String::new(),
+            task: String::new(),
+            done: false,
+        };
+        host.keep_project_handoff(&kept).unwrap();
+        host.resume_project_handoffs();
+        until(
+            "the record names the task",
+            || format!("{:?}", there.tasks()),
+            || {
+                host.engine
+                    .store
+                    .list_records(PROJECT_HANDOFF, None)
+                    .unwrap()
+                    .into_iter()
+                    .filter_map(|v| serde_json::from_value::<ProjectHanded>(v).ok())
+                    .any(|h| h.stand_in == stand_in && h.task == sent.id)
+            },
+        )
+        .await;
+        let made = there
+            .tasks()
+            .iter()
+            .filter(|t| t.objective == "zzwait report")
+            .count();
+        assert_eq!(made, 1, "the same request made a second task");
+        assert!(here.task(&stand_in).is_some_and(|t| !t.state.is_final()));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn work_that_cannot_be_followed_ends_its_stand_in_and_names_the_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, here, stand_in) = waiting_work(dir.path()).await;
+        let project = host.project_named("test").unwrap().id.to_string();
+        let lost = ProjectHanded {
+            project,
+            stand_in: stand_in.clone(),
+            to_project: "no-such-project".into(),
+            to_agent: "redagro-cmo".into(),
+            request: "r".into(),
+            objective: "zzwait report".into(),
+            context: String::new(),
+            task: "t-gone".into(),
+            done: false,
+        };
+        host.keep_project_handoff(&lost).unwrap();
+        host.resume_project_handoffs();
+        until(
+            "the stand-in ended",
+            || format!("{:?}", here.tasks()),
+            || {
+                here.task(&stand_in)
+                    .is_some_and(|t| t.state == TaskState::Failed)
+            },
+        )
+        .await;
+        let error = here.task(&stand_in).unwrap().error.unwrap_or_default();
+        assert!(error.contains("redagro-cmo did not finish"), "{error}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agent_that_exists_only_in_a_mirror_project_is_not_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = two_projects(dir.path()).await;
+        let far = ark_interact::held::mirror_project(
+            &host.engine,
+            ark_interact::held::MirrorProject {
+                runtime: "far-runtime".into(),
+                remote: "far-project".into(),
+                name: "far".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        host.siblings
+            .project_orchestrator(&far.id)
+            .unwrap()
+            .spawn(AgentSpec::new("ghost"))
+            .await
+            .unwrap();
+        assert!(ark_interact::held::is_mirror(&host.engine, far.id.as_str()));
+        assert_eq!(
+            host.agent_in(&named("ghost", &far.name)).err(),
+            Some(AgentsError::NoSuchAgent)
+        );
+        assert!(host.agent_in(&named("redagro-cmo", "redagro")).is_ok());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_project_named_with_in_is_found_at_the_split_that_fits() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = host(dir.path()).await;
+        host.call("switch_project", json!({"name":"Ops in Paris"}))
+            .await
+            .unwrap();
+        project_call(&host, "spawn_agent", json!({"spec":{"name":"bot"}})).await;
+        let split = Named::parse("bot in Ops in Paris").unwrap();
+        assert_eq!(
+            (split.agent.as_str(), split.project.as_str()),
+            ("bot in Ops", "Paris")
+        );
+        assert_eq!(host.agent_in(&split).unwrap().agent.name, "bot");
     }
 }

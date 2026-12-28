@@ -360,6 +360,17 @@ impl Orchestrator {
         self.inner.spawn(spec).await
     }
 
+    /// Add an agent another project's request made (ADR 0175): it counts against the creation
+    /// limit of the request `root` that `task` belongs to, as an agent made in that project does.
+    pub async fn spawn_made_by(
+        &self,
+        spec: AgentSpec,
+        task: &str,
+        root: &str,
+    ) -> Result<AgentRecord, OrchError> {
+        self.inner.spawn_made_by(spec, task, root).await
+    }
+
     /// Change only an idle agent's model without racing task admission or other edits.
     pub async fn select_idle_model(
         &self,
@@ -905,13 +916,27 @@ impl Orchestrator {
     }
 
     /// Request cancellation of a task and every unfinished task it delegated. This returns
-    /// when cancellation is requested; observe the final task state for completion.
+    /// when cancellation is requested; observe the final task state for completion. A task that
+    /// stands for work elsewhere has no run to notice the stop: it ends as cancelled at once.
     pub fn cancel(&self, task: &str) -> Result<(), OrchError> {
         self.inner.require_execution_control(task)?;
         if !self.inner.state.lock().unwrap().tasks.contains_key(task) {
             return Err(OrchError::UnknownTask(task.into()));
         }
         self.inner.cancel_tree(task, Stop::Cancel);
+        let stands_in = self
+            .inner
+            .state
+            .lock()
+            .unwrap()
+            .tasks
+            .get(task)
+            .is_some_and(|t| t.record.elsewhere.is_some() && !t.record.state.is_final());
+        if stands_in {
+            let inner = self.inner.clone();
+            let id = task.to_string();
+            tokio::spawn(async move { inner.finish(&id, Final::cancelled("cancelled")).await });
+        }
         Ok(())
     }
 
@@ -1697,6 +1722,13 @@ pub(crate) fn may_use_persons_agents(task: &TaskRecord, agent: &AgentRecord, act
     task.own_chat_turn()
         && !agent.on_program()
         && agent.spec.tools.iter().any(|p| action_matches(p, action))
+}
+
+/// The turn that makes an agent, and the request it counts against.
+struct Creation<'a> {
+    task: &'a str,
+    root: &'a str,
+    checked_here: bool,
 }
 
 /// What [`Inner::creation_room`] tells a creating turn.
@@ -3200,6 +3232,32 @@ impl Inner {
         chat_creation: Option<&serde_json::Value>,
         kind: AgentKind,
     ) -> Result<AgentRecord, OrchError> {
+        self.spawn_record_of(
+            spec,
+            creation.map(|(task, root)| Creation {
+                task,
+                root,
+                checked_here: true,
+            }),
+            creation_request,
+            model_request,
+            chat_creation,
+            kind,
+        )
+        .await
+    }
+
+    /// `creation.checked_here` is whether the creating turn runs in this orchestrator and is
+    /// checked again here; an agent another project's turn makes is checked where that turn runs.
+    async fn spawn_record_of(
+        &self,
+        spec: AgentSpec,
+        creation: Option<Creation<'_>>,
+        creation_request: Option<&str>,
+        model_request: Option<&str>,
+        chat_creation: Option<&serde_json::Value>,
+        kind: AgentKind,
+    ) -> Result<AgentRecord, OrchError> {
         self.require_agent_control(&spec.name)?;
         if spec.title.chars().count() > 120
             || spec.description.chars().count() > 500
@@ -3293,8 +3351,8 @@ impl Inner {
                     name: spec.name.clone(),
                     project: self.project.id.to_string(),
                     scope: scope.id.to_string(),
-                    creation_task: creation.map(|(task, _)| task.to_string()),
-                    creation_root: creation.map(|(_, root)| root.to_string()),
+                    creation_task: creation.as_ref().map(|c| c.task.to_string()),
+                    creation_root: creation.as_ref().map(|c| c.root.to_string()),
                     spec: spec.clone(),
                     kind,
                     state: AgentState::Idle,
@@ -3325,8 +3383,8 @@ impl Inner {
             {
                 return Err(OrchError::NotAllowed("the agent is busy".into()));
             }
-            if let Some((task, _)) = creation {
-                let active = st.tasks.get(task).is_some_and(|t| {
+            if let Some(Creation { task, .. }) = creation.as_ref().filter(|c| c.checked_here) {
+                let active = st.tasks.get(*task).is_some_and(|t| {
                     !t.record.state.is_final()
                         && !t.cancel.is_cancelled()
                         && t.stop.is_none()
@@ -4679,6 +4737,10 @@ impl Inner {
         };
         let lists_agents = persons_agents(tools::AGENTS_LIST);
         let manages_agents = persons_agents(tools::AGENTS_PERMISSIONS);
+        let moves_agents = persons_agents(tools::AGENTS_MOVE);
+        let reaches_agents = [tools::CREATE, tools::START, tools::MESSAGE]
+            .into_iter()
+            .find_map(persons_agents);
         registry.register(Arc::new(AgentTools {
             orch: self.me.clone(),
             agent: owner.to_string(),
@@ -4696,6 +4758,8 @@ impl Inner {
                     .any(|p| action_matches(p, tools::OPEN_CHAT)),
             lists_agents,
             manages_agents,
+            moves_agents,
+            reaches_agents,
         }));
         // The project's board and sections, as far as its `tools` allow.
         let mut board = Registry::new();
@@ -4854,8 +4918,12 @@ impl Inner {
         // Work a group member sent asks before it changes anything, whatever the owner may do
         // on its own: the person agreed to a group, not to one member acting through another.
         // Work a program outside ARK asked for asks too (ADR 0163).
+        // Work handed on in Ask first or Plan asks as well (ADR 0175).
         let allow_mutate = spec.allow_mutate
             && task.outside.is_empty()
+            && task
+                .handed
+                .is_none_or(|mode| mode == ark_core::ExecutionMode::Auto)
             && !self.sent_through_group(&task.origin, owner);
         let changes = (allow_mutate && self.approvals.is_none()).then_some(CHANGES_FREE);
         let mut profile = self.agent_profile(spec, &delegates, changes);
@@ -6287,6 +6355,98 @@ impl Inner {
         })
     }
 
+    /// The spec of an agent `from` makes in another project (ADR 0175), read in this
+    /// orchestrator because the creator's bounds are here: the creator's tools, model and budget
+    /// and no more, never acting alone, no parent (it is not a child of an agent of this
+    /// project). The request may make as many agents as it may here, those made in other
+    /// projects counted with the ones made here. Gives the spec and the request's root.
+    pub(crate) async fn colleague_elsewhere(
+        &self,
+        from: &str,
+        task: &str,
+        name: &str,
+        role: &str,
+        instructions: &str,
+        selection: &crate::execution::ExecutionSelection,
+    ) -> Result<(AgentSpec, String), OrchError> {
+        let _guard = self.conversations.lock().await;
+        let (spec, root) = {
+            let st = self.state.lock().unwrap();
+            let source = st
+                .agents
+                .get(from)
+                .ok_or_else(|| OrchError::UnknownAgent(from.into()))?;
+            if !source
+                .record
+                .spec
+                .tools
+                .iter()
+                .any(|p| action_matches(p, tools::CREATE))
+            {
+                return Err(OrchError::NotAllowed(
+                    "this agent may not create agents".into(),
+                ));
+            }
+            let room = self.creation_room(&st, from, task)?;
+            if room.used + self.made_elsewhere(&room.root)? >= room.limit {
+                return Err(OrchError::NotAllowed(format!(
+                    "this request may create {} agents",
+                    room.limit
+                )));
+            }
+            let mut spec = source.record.spec.colleague(name, role, instructions, "");
+            spec.parent = None;
+            spec.title = crate::spec::display_title(name);
+            spec.model = selection.apply(Some(&room.inherited))?;
+            (spec, room.root)
+        };
+        if selection.explicit() {
+            if let Some(model) = &spec.model {
+                self.models.validate_selection(model).await?;
+            }
+        }
+        Ok((spec, root))
+    }
+
+    /// How many agents the request `root` made in other projects, read from the stored agents of
+    /// every project.
+    fn made_elsewhere(&self, root: &str) -> Result<usize, OrchError> {
+        let mut made = 0;
+        for value in self.engine.store.list_records(AGENT, None)? {
+            let record: AgentRecord = serde_json::from_value(value)?;
+            if record.project != self.project.id.as_str()
+                && record.creation_root.as_deref() == Some(root)
+            {
+                made += 1;
+            }
+        }
+        Ok(made)
+    }
+
+    /// An agent another project's `agents.create` made here, counted against the request `root`
+    /// of the turn `task` that made it (ADR 0175).
+    pub(crate) async fn spawn_made_by(
+        &self,
+        spec: AgentSpec,
+        task: &str,
+        root: &str,
+    ) -> Result<AgentRecord, OrchError> {
+        let _guard = self.conversations.lock().await;
+        self.spawn_record_of(
+            spec,
+            Some(Creation {
+                task,
+                root,
+                checked_here: false,
+            }),
+            None,
+            None,
+            None,
+            AgentKind::Colleague,
+        )
+        .await
+    }
+
     pub(crate) async fn create_colleague(
         &self,
         from: &str,
@@ -6337,7 +6497,7 @@ impl Inner {
                     "agent `{name}` already exists; use agents.start"
                 )));
             }
-            if room.used >= room.limit {
+            if room.used + self.made_elsewhere(&room.root)? >= room.limit {
                 return Err(OrchError::NotAllowed(format!(
                     "this request may create {} agents",
                     room.limit
@@ -6430,24 +6590,17 @@ impl Inner {
         listed.into_iter().find(|a| a.name == name)
     }
 
-    /// `agents.start` to an agent on another computer (ADR 0140): a task here stands for the
-    /// work there (owner `name on place`, never run here), with a board card as for any
-    /// hand-off (ADR 0134); then the app starts the work there. Started twice with the same
-    /// request, the same task.
-    pub(crate) async fn start_elsewhere(
+    /// The task here that stands for work an agent of another computer or project does for the
+    /// turn `task` of `from` (ADR 0140, 0175): owner `owner`, never run here, with a board card.
+    /// `true` when it was made now, `false` when the same request is still open.
+    pub(crate) async fn open_stand_in(
         &self,
         from: &str,
         task: &str,
-        to: &crate::others::OtherAgent,
-        spec: TaskSpec,
-    ) -> Result<String, OrchError> {
-        let others = self
-            .others
-            .read()
-            .unwrap()
-            .clone()
-            .ok_or_else(|| OrchError::NotAllowed("no other computers here".into()))?;
-        let owner = to.label();
+        owner: String,
+        place: String,
+        spec: &TaskSpec,
+    ) -> Result<(String, bool), OrchError> {
         let key = blake3::hash(&serde_json::to_vec(&(
             task,
             &owner,
@@ -6472,7 +6625,7 @@ impl Inner {
                 })
                 .collect::<Vec<_>>();
             if let Some(open) = tried.iter().find(|t| !t.record.state.is_final()) {
-                return Ok(open.record.id.clone());
+                return Ok((open.record.id.clone(), false));
             }
             let key = match tried.len() {
                 0 => key.clone(),
@@ -6499,19 +6652,19 @@ impl Inner {
                 id.clone(),
                 self.project.id.to_string(),
                 owner.clone(),
-                &spec,
+                spec,
                 origin.clone(),
                 Default::default(),
                 Vec::new(),
             );
             record.handoff_key = Some(key.clone());
-            record.elsewhere = Some(to.place.clone());
+            record.elsewhere = Some(place.clone());
             if let Err(refused) = record.apply(TaskEvent::Start) {
                 refused.report(&id);
             }
             record.started_ms = Some(now_ms());
-            record.waiting_on = Some(format!("working on {}", to.place));
-            let card = card_goal(&st, &spec, &origin, &owner);
+            record.waiting_on = Some(format!("working on {place}"));
+            let card = card_goal(&st, spec, &origin, &owner);
             let mut made_board = None;
             let linked = self.engine.store.transact_records::<_, OrchError>(
                 self.project.id.as_str(),
@@ -6578,6 +6731,37 @@ impl Inner {
             });
             id
         };
+        Ok((id, true))
+    }
+
+    /// The work a stand-in task stands for could not start: it ends with `error`.
+    pub(crate) async fn fail_stand_in(&self, id: &str, error: String) {
+        self.finish(id, Final::failed(error)).await;
+    }
+
+    /// `agents.start` to an agent on another computer (ADR 0140): a task here stands for the
+    /// work there (owner `name on place`, never run here), with a board card as for any
+    /// hand-off (ADR 0134); then the app starts the work there. Started twice with the same
+    /// request, the same task.
+    pub(crate) async fn start_elsewhere(
+        &self,
+        from: &str,
+        task: &str,
+        to: &crate::others::OtherAgent,
+        spec: TaskSpec,
+    ) -> Result<String, OrchError> {
+        let others = self
+            .others
+            .read()
+            .unwrap()
+            .clone()
+            .ok_or_else(|| OrchError::NotAllowed("no other computers here".into()))?;
+        let (id, created) = self
+            .open_stand_in(from, task, to.label(), to.place.clone(), &spec)
+            .await?;
+        if !created {
+            return Ok(id);
+        }
         let stand_in = self
             .state
             .lock()
@@ -6599,7 +6783,7 @@ impl Inner {
             mode,
         };
         if let Err(error) = others.start(handoff).await {
-            self.finish(&id, Final::failed(error.clone())).await;
+            self.fail_stand_in(&id, error.clone()).await;
             return Err(OrchError::NotAllowed(error));
         }
         Ok(id)
@@ -6852,6 +7036,18 @@ impl Inner {
         self.emit(EventKind::TaskResumed {
             task: parent.to_string(),
         });
+    }
+
+    /// Whether the turn `task` already moved an agent: an `agents.move` of it ended well. A call
+    /// the person declined or the app refused did not, and calls run one at a time, so the one
+    /// asking now is never counted.
+    pub(crate) fn moved_already(&self, task: &str) -> bool {
+        self.state.lock().unwrap().tasks.get(task).is_some_and(|t| {
+            t.record
+                .tool_calls
+                .iter()
+                .any(|c| c.action == tools::AGENTS_MOVE && c.ok == Some(true))
+        })
     }
 
     /// Deliver a message into `to`'s running task, or keep it for its next one. Returns

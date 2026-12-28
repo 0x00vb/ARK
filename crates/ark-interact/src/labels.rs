@@ -217,9 +217,13 @@ impl Labels {
     }
 }
 
-/// "Put 5 agents in Auto", from the rows the call lists. A row that cannot change is not counted.
+/// "Put 5 agents in Auto" or "Move redagro-cmo to /work/redagro", from the rows the call lists.
+/// A row that cannot change is not counted.
 fn agents_approval(request: &ApprovalRequest) -> Option<String> {
-    if request.action != "agents.permissions" {
+    if !matches!(
+        request.action.as_str(),
+        "agents.permissions" | "agents.move"
+    ) {
         return None;
     }
     let rows: Vec<_> = request
@@ -227,6 +231,16 @@ fn agents_approval(request: &ApprovalRequest) -> Option<String> {
         .iter()
         .filter(|row| !row.chats.is_empty())
         .collect();
+    if request.action == "agents.move" {
+        return match rows.as_slice() {
+            [row] => Some(format!(
+                "Move {} to {}",
+                row.agent,
+                row.chats.first()?.after
+            )),
+            _ => None,
+        };
+    }
     let who = match rows.as_slice() {
         [one] => one.shown().to_string(),
         many => format!("{} agents", many.len()),
@@ -992,6 +1006,17 @@ mod tests {
             "Let a act alone"
         );
         assert_eq!(mode_word(ExecutionMode::Manual), "Ask first");
+    }
+
+    #[test]
+    fn a_move_of_an_agent_reads_as_one_line_with_its_new_folder() {
+        let l = Labels::new(Vec::new());
+        let mut request = agents_request(&[("redagro-cmo", "/work/old", "/work/redagro")]);
+        request.action = "agents.move".into();
+        assert_eq!(
+            l.approval_line(&request),
+            "Move redagro-cmo to /work/redagro"
+        );
     }
 
     #[test]

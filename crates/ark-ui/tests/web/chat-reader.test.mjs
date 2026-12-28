@@ -253,3 +253,17 @@ test("a link written ./path opens the same file, and a closed chat ends its read
   assert.equal(await page.locator(reader).isVisible(), false);
   assert.ok(calls.some((c) => c.method === "resource" && c.params.operation.kind === "unsubscribe" && c.params.ref.id === "notes/cost-routing.md"), "the file view ended");
 }));
+
+test("a question that comes while the reader is open leaves the keys in the reader", () => fixture(async (page) => {
+  await draw(page, ANSWER);
+  await page.locator(".chat-view a.file-link", { hasText: "Cost routing" }).click();
+  await page.locator(`${reader} .md-page h2`, { hasText: "Cost routing" }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.closest(".chat-view .reader"));
+  await page.evaluate(() => window.view.render([{
+    key: "t2", index: 1, input: "write it down", streaming: "", working: { label: "Working", since: Date.now() },
+    approvals: [{ id: "q1", request: { action: "files.write" }, title: "Write notes/plan.md", choices: ["allow", "deny"] }],
+  }]));
+  await page.locator(".chat-view .approval[data-id='q1']").waitFor();
+  await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+  assert.ok(await page.evaluate(() => document.activeElement?.closest(".chat-view .reader")), "the reader keeps the keys");
+}));

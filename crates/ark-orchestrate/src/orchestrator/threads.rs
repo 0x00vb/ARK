@@ -849,6 +849,25 @@ impl Inner {
                 .any(|t| t.record.owner == to && !t.record.state.is_final())
     }
 
+    /// Whether `name` is the name of this orchestrator's own project, ignoring case.
+    pub(crate) fn is_own_project(&self, name: &str) -> bool {
+        self.project.name.eq_ignore_ascii_case(name)
+    }
+
+    /// Whether `agent` may use `action` on the person's agents in `task`: the one rule the
+    /// offer uses ([`may_use_persons_agents`](super::may_use_persons_agents)), read again when
+    /// the call runs.
+    pub(crate) fn may_use_persons_agents(&self, task: &str, agent: &str, action: &str) -> bool {
+        let st = self.state.lock().unwrap();
+        match (st.tasks.get(task), st.agents.get(agent)) {
+            (Some(t), Some(a)) => {
+                t.record.owner == agent
+                    && super::may_use_persons_agents(&t.record, &a.record, action)
+            }
+            _ => false,
+        }
+    }
+
     /// Whether `task` is the person's own chat turn of `agent`.
     pub(crate) fn is_own_turn_of(&self, task: &str, agent: &str) -> bool {
         let st = self.state.lock().unwrap();

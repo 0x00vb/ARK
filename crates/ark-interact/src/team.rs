@@ -177,7 +177,7 @@ fn first_line(text: &str, max: usize) -> String {
 
 /// A folder a program may give an agent: it exists, and holds neither ARK's own data (tokens,
 /// keys) nor the whole home folder.
-fn folder(engine: &Engine, path: &str) -> Result<PathBuf> {
+pub fn folder(engine: &Engine, path: &str) -> Result<PathBuf> {
     let given = PathBuf::from(path);
     ensure!(given.is_absolute(), "give the folder's full path: {path}");
     let dir = ark_os::dirs::canonicalize(&given)

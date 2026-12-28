@@ -528,6 +528,7 @@ mod tests {
             "agent_move",
             "agent_end",
             "agent_change_undo",
+            "agent_change_state",
             "folder_schedule",
             "folder_documents",
             "folder_plugins",

@@ -1,3 +1,17 @@
+# An agent moves, makes and reaches across projects, slice C (ADR 0175) (2026-12-28)
+
+| Item | State |
+|---|---|
+| Plan | `../board/evidence/agent-manages-agents-20261228/PLAN.md`. Branch `handed`, worktree `ark-handed` |
+| Change | `agents.move` (folder of an agent, Mutate, `person_only`, one card, once a turn, Undo through `agent_change`), `agents.create` with `project` and `folder` (Ask first, never acts alone, no parent), `agents.start` and `agents.message` with `name in project` (work handed on in Ask first, also for an agent that acts alone; a note refused for one that acts alone). Offered and re-checked only on `own_chat_turn()`. Cross-project work keeps a stand-in task in the asking project (`open_stand_in`, as work on another computer), ended by the host with the answer so it comes back to the asking chat once; `project_handoff` records resume it after a restart. Seam: `create_in`, `start_in`, `message_in`. The Ask first rule for handed turns also covers hand-offs from another computer (ADR 0140 amendment) |
+| Tests | Run on the other MacBook: `ark-orchestrate` all (lib 152, `agents_reach` 13, `chat_mode` 23), `ark-interact` all, `ark-ui` lib persons tests 6 and `orchestration` 37; clippy `-D warnings` on the workspace. `ark-ui` `places` `resources_keep_the_opening_chat_location_after_the_window_moves` fails there (known, that machine's shell). Mutation: the own-turn check in the cross-project `agents.start` run path replaced by true fails `tools::tests::the_widened_paths_reach_the_app_only_on_the_persons_own_turn_and_are_checked_again_when_run` (the integration direct-call tests do not reach it: the paths are not offered on those turns). Logs in the session scratchpad |
+| Live fixes | From the session that builds Desktop (Haiku): Undo line after a reload ("Put back n agents.", `agent_change_state`), Undo reads as a link, `acts_alone` only when true, and a question keeps the keys when its turn is drawn again (`chat-view.js` `settleKeys`: carried in the same draw, a new one in the next frame, never from the reader, a menu or typed text) |
+| Gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on 02bd5e6a, 672 s: Rust 2541 of 2541, node 70 of 70, release build, simulated bench +0.0%; WebKit 440 of 441, page scenarios 77 of 78. The two: the Terminal ResizeObserver test (card e717e507) and `a_plugin_works_on_the_persons_lists` (5 of 5 alone; known 2 in 25). After: the focus rule (carry in the same draw, the reader case); `an_agent_chat_shows_one_card_and_the_undo_line_of_a_change` 15 of 15, `chat-reader` 12, `approval-card` 18 (one run 17, then 3 of 3), `chat-view-images` 12. Mutations: no settle fails 5 of 5; taking the keys from the page fails 3 of 3 |
+| Reviews | qa (haiku) on the live fixes: fail (the page took the keys from a click on empty space; deleted agents; one unreadable agent hid the others), fixed with tests; recheck fail (the reader, a stale first), fixed; final pass. Not taken: an empty composer gives the keys to the card, as before (the person just sent) |
+| Live | The session that builds Desktop, Haiku, two stores, on 59415434: the Auto card, Allow, Undo and Redo, Put back after a reload, Not now, the list pass in both |
+| Not verified | A second computer, a restart with `project_handoff` open, `agents.move` live |
+| Open | Moving an agent between top projects (no machinery), remote agents (`agent_change` op), the phone's Undo |
+
 # An agent makes a plugin, the person tries it (ADR 0174) (2026-12-28)
 
 | Item | State |

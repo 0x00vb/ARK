@@ -471,6 +471,27 @@ async fn work_handed_on_from_another_computer_runs_in_the_stricter_of_its_mode_a
     }
 }
 
+/// Work handed on in Ask first asks of an agent that acts alone too (ADR 0175): started in
+/// another project, it is not run on the agent's own say-so.
+#[tokio::test]
+async fn work_handed_on_in_ask_first_asks_of_an_agent_that_acts_alone_and_in_auto_it_does_not() {
+    for (sent, free) in [(ExecutionMode::Manual, false), (ExecutionMode::Auto, true)] {
+        let w = world(false);
+        w.agent("ceo", |s| s.allow_mutate(true)).await;
+        let chat = w.chat("ceo", ExecutionMode::Auto);
+        let mut turn = TaskSpec::new("zzreplay").thread(&chat);
+        turn.handed = Some(sent);
+        w.o.run("ceo", turn).await.unwrap();
+        if free {
+            assert_eq!(w.ran(), strs(&REPLAY), "sent in {sent:?}");
+            assert_eq!(w.asked(), Vec::<String>::new(), "sent in {sent:?}");
+        } else {
+            assert_eq!(w.ran(), Vec::<String>::new(), "sent in {sent:?}");
+            assert!(!w.asked().is_empty(), "sent in {sent:?}");
+        }
+    }
+}
+
 impl World {
     /// A turn of `ceo` a stopped process left running, as an older version stored it, with the
     /// `handed_turn` record that version kept for it.

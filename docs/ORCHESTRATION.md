@@ -245,6 +245,7 @@ answers it (ADR 0037).
 
 | | |
 |---|---|
+| Acts alone | An agent with `allow_mutate` skips the question, except for what asks at every call and for a turn handed on in Ask first or Plan (a hand-off from another computer, from another project, or from a chat that asks): that turn asks of it too (ADR 0140 amendment, ADR 0175) |
 | While it asks | The task is `Waiting` on `WAITING_PERSON` (`"your answer"`), its agent is `Waiting`, its capacity is given back. `questions()` lists such tasks; the graph's task carries `question` |
 | Answering | `answer(task, decision)` from any client: the window's tray (`approve`), `/task answer <task> once\|session\|always\|deny`. A grant it gives is kept |
 | A restart | Open work continues: a task with an open question waits for the answer and then runs again, and the same call asked again takes the kept answer; started tasks continue from their working state; queued ones run; suspended ones stay suspended. A task whose state-changing call was cut short fails with the call named, since only the person can tell whether it happened; `retry` runs it again |

@@ -121,6 +121,7 @@ mod tests {
             ("agent create or delete", "agent_move"),
             ("agent create or delete", "agent_end"),
             ("agent permissions", "agent_change_undo"),
+            ("agent permissions", "agent_change_state"),
             ("schedules", "folder_schedule"),
             ("sections", "folder_sections"),
             ("files", "folder_documents"),

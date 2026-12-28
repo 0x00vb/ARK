@@ -16,7 +16,7 @@
 // other agents, and the line opens what they said over this surface. The lines come from the
 // window call `exchange_lines`. Null: no lines and no calls.
 
-import { Thread } from "./conversation.js";
+import { Thread, takeKeys } from "./conversation.js";
 import { Composer } from "./composer.js";
 import { createChatSurface } from "./chat-surface.js";
 import { exchangeLine, exchangeView } from "./exchange.js";
@@ -128,6 +128,10 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   /// Questions this view has drawn, and those answered here (they stay answered when drawn again).
   const seen = new Set();
   const decided = new Set();
+  /// Questions that take the keys: "first" until the frame after they come, "held" while their card
+  /// has them, "carry" when a turn drawn again took away the card that had them. The keys follow to
+  /// the new card, until the question is answered or the person puts them somewhere else.
+  const keys = new Map();
 
   // The chat's Stop: the send button while the run goes on and nothing is typed. Typed text
   // still goes to `submit`; there is no queue.
@@ -150,6 +154,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
 
   function decide(id, decision) {
     decided.add(String(id));
+    keys.delete(String(id));
     Promise.resolve(base.call("approve", { id, decision })).catch((e) => {
       // Not answered: the card takes an answer again.
       decided.delete(String(id));
@@ -167,15 +172,16 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     for (const card of entry.view.agent.querySelectorAll(":scope > .approval")) {
       if (want.has(card.dataset.id)) continue;
       card.remove();
+      keys.delete(card.dataset.id);
       placed = true;
     }
     for (const [id, msg] of want) {
       if (entry.view.agent.querySelector(`:scope > .approval[data-id="${CSS.escape(id)}"]`)) continue;
       // A new question takes the focus only from inside this view, as the chat's own does, and
       // not from a message being typed, so a key meant for it cannot answer.
-      const focus = !seen.has(id) && surface.contains(document.activeElement) && !input.value.trim();
+      if (!seen.has(id) && waitsForKeys()) keys.set(id, "first");
       seen.add(id);
-      const card = entry.view.approval(msg, decide, { focus });
+      const card = entry.view.approval(msg, decide, { focus: false });
       placed = true;
       if (decided.has(id)) {
         card.classList.add("decided");
@@ -229,6 +235,8 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
         // A turn that arrives after the first draw comes in the way a chat's new turn does.
         if (drawn && !entry) view.el.classList.remove("stored");
         if (entry) {
+          const holder = document.activeElement?.closest?.(".approval[data-id]");
+          if (holder && entry.view.el.contains(holder) && keys.has(holder.dataset.id)) keys.set(holder.dataset.id, "carry");
           carry(entry.view, view);
           entry.view.stop();
           entry.view.el.replaceWith(view.el);
@@ -246,16 +254,50 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     views = next;
     drawn = true;
     decorate();
+    settleKeys();
     tellTray();
     const kept = anchor && views.get(anchor[0])?.view.el;
     if (stick) thread.scroll(true);
     else if (kept) scroller.scrollTop = kept.offsetTop - anchorOffset;
   }
 
+  /// Nothing else has the keys: the page, the thread or an empty composer (not the reader, a menu
+  /// or text being typed).
+  function waitsForKeys() {
+    const at = document.activeElement;
+    if (input.value.trim()) return false;
+    return !at || at === document.body || at === input || root.contains(at);
+  }
+
+  /// After a draw, each question that takes the keys has them on its card on screen. One whose card
+  /// was made again while it had them gets them back at once, in the same draw, so nothing the
+  /// person does can come between. A new one takes them in the frame after it came (on the card
+  /// drawn last, if its turn was drawn again meanwhile), only if nothing else has them then.
+  function settleKeys() {
+    for (const [id, state] of keys) {
+      if (state !== "carry") continue;
+      const card = root.querySelector(`.approval[data-id="${CSS.escape(id)}"]`);
+      if (card) takeKeys(card);
+      if (card?.contains(document.activeElement)) keys.set(id, "held");
+      else keys.delete(id);
+    }
+    if (![...keys.values()].includes("first")) return;
+    requestAnimationFrame(() => {
+      for (const [id, state] of keys) {
+        if (state !== "first") continue;
+        const card = root.querySelector(`.approval[data-id="${CSS.escape(id)}"]`);
+        if (card && !card.contains(document.activeElement) && waitsForKeys()) takeKeys(card);
+        if (card?.contains(document.activeElement)) keys.set(id, "held");
+        else keys.delete(id);
+      }
+    });
+  }
+
   /// Another conversation in the same view: nothing carries over, and its turns do not rise in.
   function reset() {
     for (const entry of views.values()) drop(entry);
     views = new Map();
+    keys.clear();
     thread.clear();
     thread.stick = true;
     drawn = false;

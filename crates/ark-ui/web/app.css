@@ -3515,6 +3515,12 @@ button.ticket-property:disabled { cursor: default; }
 }
 
 /* What a plugin describes (ADR 0174), in the pieces of a section. */
+.pl { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.pl-screen { transition: opacity 150ms var(--ease); }
+.pl-screen[inert] { opacity: 0.5; }
+.pl-over { display: flex; align-items: center; gap: 12px; margin: 0 24px 20px; padding: 8px 8px 8px 16px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow-menu); font-size: 13px; color: var(--text); }
+.pl-over[hidden] { display: none; }
+.pl-over > span { flex: 1; min-width: 0; }
 .pl-screen { container: plugin / inline-size; flex: 1; min-height: 0; overflow-y: auto; padding: 16px 24px 24px; }
 .pl-screen, .pl-column { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .pl-row { display: flex; align-items: flex-start; gap: 24px; min-width: 0; }

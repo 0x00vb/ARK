@@ -1,0 +1,88 @@
+// One open plugin: its code where it can reach nothing (`plugin-run.js`), the rows it was given,
+// and its screen (`plugin-screen.js`). What crosses, all of it:
+//
+//   to the code     { start: { shapes, kept } }, { event }, { answer: n, value } or { answer: n, refused }
+//   from the code   { screen }, { ask: n, op: "rows" | "write", input }, { keep }
+
+import { h } from "./dom.js";
+import { runPlugin } from "./plugin-run.js";
+import { pluginScreen } from "./plugin-screen.js";
+
+/// How long the code may take to hear something before it reads as not responding.
+const HEARS = 5000;
+const KEPT = 64 * 1024;
+const WORDS = { failed: "This stopped working.", "too much": "This stopped working.", silent: "Not responding" };
+
+/// `open()` answers the plugin with its code and a handle, `call(handle, op, input)` what the
+/// runtime says, both `{ refused }` for a no. `kept` reads and writes what the code keeps.
+/// `refused(why)` when it cannot open. Returns `{ element, stop, restart }`.
+export function livePlugin({ open, call, kept, refused }) {
+  const screenEl = h("div.pl-screen");
+  const again = h("button.btn.small", { type: "button", onclick: () => void start() }, "Reopen");
+  const words = h("span");
+  const line = h("div.pl-over", { role: "status", hidden: true }, words, again);
+  const element = h("div.pl", screenEl, line);
+  let run = null, plugin = null, screen = null, waiting = 0, turn = 0;
+
+  const over = (why) => {
+    clearTimeout(waiting);
+    run = null;
+    if (!WORDS[why]) return;
+    screenEl.inert = true;
+    words.textContent = WORDS[why];
+    line.hidden = false;
+  };
+  const stop = (why = "stopped") => { const was = run; run = null; was?.stop(); over(why); };
+  const tell = (what) => {
+    if (!run) return;
+    run.send(what);
+    clearTimeout(waiting);
+    waiting = setTimeout(() => stop("silent"), HEARS);
+  };
+
+  async function start() {
+    const mine = ++turn;
+    stop();
+    let got;
+    try { got = await open(); } catch { got = null; }
+    if (mine !== turn) return;
+    if (!got) return over("failed");
+    if (got.refused) return refused(got.refused);
+    plugin = got;
+    line.hidden = true;
+    screenEl.inert = false;
+    screenEl.replaceChildren();
+    screen = pluginScreen(screenEl, { decimals: got.decimals, event: (event) => tell({ event }) });
+    const live = runPlugin(got.code, { onSaid: (said) => { if (run === live) hear(said); }, onEnded: (why) => { if (run === live) over(why); } });
+    run = live;
+    tell({ start: { shapes: got.shapes, kept: kept.read() } });
+  }
+
+  function hear(said) {
+    if (said?.heard) return clearTimeout(waiting);
+    if (said && "screen" in said) {
+      try { screen.draw(said.screen); } catch { stop("failed"); }
+    } else if (said && "keep" in said) {
+      const text = JSON.stringify(said.keep);
+      if (text.length > KEPT) stop("too much"); else kept.write(said.keep);
+    } else if (Number.isSafeInteger(said?.ask) && (said.op === "rows" || said.op === "write")) void answer(said);
+    else stop("failed");
+  }
+
+  async function answer({ ask, op, input }) {
+    const mine = run;
+    let got = await call(plugin.handle, op, input).catch(() => ({ refused: { code: "away" } }));
+    // An hour without a call ends a handle. The same version goes on as if nothing happened.
+    if (got.refused?.code === "ended" && run === mine) {
+      const next = await open().catch(() => null);
+      if (run !== mine) return;
+      if (next?.refused) { stop(); return refused(next.refused); }
+      if (next && next.code !== plugin.code) return void start();
+      if (next) { plugin = next; got = await call(plugin.handle, op, input).catch(() => ({ refused: { code: "away" } })); }
+    }
+    if (run === mine) tell(got.refused ? { answer: ask, refused: got.refused } : { answer: ask, value: got });
+  }
+
+  void start();
+  return { element, stop: () => { turn++; stop(); }, restart: () => void start() };
+}

@@ -5,6 +5,8 @@ import { h, icon } from "./dom.js";
 import { inputs } from "./section-inputs.js";
 import { parse, show, showWhole } from "./section-values.js";
 
+/// The most a pressed button waits for the code to draw.
+const BUSY = 5000;
 const NODES = 2000, DEEP = 6, LONG = 4000, SHORT = 80;
 /// What a column of a list takes.
 const WIDTH = { text: "minmax(96px, 1fr)", number: "88px", money: "112px", date: "96px" };
@@ -125,8 +127,9 @@ export function pluginScreen(el, { decimals = {}, event }) {
     row: () => { const element = h("div.pl-row"); return { element, put: (n) => place(element, n.of.map((c) => { const child = draw(c); child.toggleAttribute("data-side", c.side); return child; })) }; },
     text: (n) => { const element = h(`${AS[n.as]}.pl-text`, { "data-as": n.as }); return { element, put: (now) => { if (element.textContent !== now.text) element.textContent = now.text; } }; },
     button: (n) => {
-      const element = h("button.btn", { type: "button", class: n.main ? "primary" : "", onclick: () => { element.disabled = true; send({ on: "press", key: n.key }, true); } });
-      return { element, put: (now) => { element.textContent = now.text; element.disabled = now.off; } };
+      let busy = 0, off = false;
+      const element = h("button.btn", { type: "button", class: n.main ? "primary" : "", onclick: () => { element.disabled = true; clearTimeout(busy); busy = setTimeout(() => { element.disabled = off; }, BUSY); send({ on: "press", key: n.key }, true); } });
+      return { element, put: (now) => { clearTimeout(busy); element.textContent = now.text; element.disabled = off = now.off; } };
     },
     field: (n) => {
       let now = n;

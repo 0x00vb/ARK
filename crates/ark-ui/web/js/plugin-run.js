@@ -11,7 +11,8 @@ decodeURI decodeURIComponent encodeURI encodeURIComponent isFinite isNaN structu
 clearTimeout setInterval clearInterval queueMicrotask`.split(/\s+/);
 
 /// Leaves the code one name of ours, `ark`: `ark.send(value)` and `ark.on(fn)`. It does not start
-/// where something of the browser's could not be taken away.
+/// where something of the browser's could not be taken away. What it heard is answered for it, so
+/// code that hangs shows.
 function clean(names) {
   const keep = new Set(names), text = JSON.stringify, read = JSON.parse;
   const post = self.postMessage.bind(self), listen = self.addEventListener.bind(self);
@@ -22,7 +23,7 @@ function clean(names) {
       if (Object(self[name]) === self[name]) throw new Error("not clean");
     }
   }
-  const ark = Object.freeze({ send: (value) => post(text(value)), on: (fn) => listen("message", (event) => fn(read(event.data))) });
+  const ark = Object.freeze({ send: (value) => post(text(value)), on: (fn) => listen("message", (event) => { fn(read(event.data)); post('{"heard":true}'); }) });
   Object.defineProperty(self, "ark", { value: ark });
 }
 
@@ -34,7 +35,8 @@ export function runPlugin(code, { onSaid, onEnded }) {
   frame.setAttribute("sandbox", "allow-scripts");
   frame.hidden = true;
   frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${script}; worker-src blob:"><script src="${script}"></script>`;
-  let over = false;
+  let over = false, early = [];
+  const pass = (value) => frame.contentWindow.postMessage({ to: JSON.stringify(value) }, "*");
   const finish = (why) => {
     if (over) return;
     over = true;
@@ -44,7 +46,12 @@ export function runPlugin(code, { onSaid, onEnded }) {
   };
   const hear = ({ source, data }) => {
     if (over || source !== frame.contentWindow) return;
-    if (data.ready) source.postMessage({ code: `(${clean})(${JSON.stringify(KEEP)});\n${code}` }, "*");
+    if (data.ready) {
+      if (!early) return;
+      source.postMessage({ code: `(${clean})(${JSON.stringify(KEEP)});\n${code}` }, "*");
+      early.forEach(pass);
+      early = null;
+    }
     else if (data.ended) finish(data.ended);
     else {
       let said;
@@ -55,7 +62,8 @@ export function runPlugin(code, { onSaid, onEnded }) {
   addEventListener("message", hear);
   document.body.append(frame);
   return {
-    send: (value) => { if (!over) frame.contentWindow.postMessage({ to: JSON.stringify(value) }, "*"); },
+    // What is sent before the frame is there waits for it.
+    send: (value) => { if (!over) early ? early.push(value) : pass(value); },
     // Taking the frame away ends its worker too, also when the frame itself does not answer.
     stop: () => finish("stopped"),
   };

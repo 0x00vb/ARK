@@ -71,7 +71,10 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 |---|---|
 | Install | Only the person, never an agent, in any mode. The sheet says what it reads and what it changes, by the names of the person's sections |
 | Another version | Same id and same `source` (made here, or the package's publisher), else it is another plugin. Every version is accepted by the person. One that asks for more shows what is new. Going back also takes back what the later one was allowed |
-| Trial | A draft works on a copy of the rows in memory. Nothing it writes is kept |
+| Trial | It works on a copy, in a temporary folder that goes when the trial ends: the sections, and the newest 2,000 rows of each linked one. The sheet says when that is not all of them. Nothing it writes or keeps comes back |
+| Made by an agent | On the person's own turn an agent may offer a plugin (`plugins.offer`, on demand, after `plugins.guide`), also in Plan mode, as a section: an offer changes nothing. ARK writes who made it as its `source`, so no agent offers a version of another's. The id comes from that and the name: the same name again is the next version |
+| An offer | One for each plugin, the newest five of a project. The chat has a link to it. The person tries it, adds it, or leaves it; there is nothing to clean |
+| It stops while tried | One line and Ask to fix it: the request is written in the chat it came from, unsent, with what the code said, at most 500 characters, quoted as data. ARK sends nothing by itself |
 | A section or field that is gone | It does not start and says which, with one button to link again |
 
 ### Not in the first version

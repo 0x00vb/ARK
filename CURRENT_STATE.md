@@ -1,3 +1,15 @@
+# An agent makes a plugin, the person tries it (ADR 0174) (2026-12-28)
+
+| Item | State |
+|---|---|
+| Where | Branch `plugin-offer`, not tagged. Plan `../board/evidence/sections-20261228/PLAN-AGENT-PLUGINS.md` |
+| Change | `plugins.guide` and `plugins.offer` for an agent on the person's own turn; the offer opens from its link; Try on a copy (`Store::try_plugin`), Add, Ask to fix it |
+| Tests | `ark-store` `plugins`, `ark-orchestrate` `board` and `agents_list`, `ark-ui` `plugins`. Page scenario `a_plugin_the_chat_offers_is_tried_and_added_by_the_person`: the example of the guide on a real host, light, dark, 390 px, one that fails and its request in the chat |
+| Found | The list buttons of a plugin's page were made again at every row that changed, so a press or the focus on one was lost. They stay now, with a check that fails on the version before. `a_plugin_works_on_the_persons_lists` had failed 2 of about 25 runs at such a press; 26 of 26 pass after |
+| Cost | Simulated bench: success the same, about 35 tokens more a request where the orchestrator is, +0.1% in all. Baseline regenerated |
+| Not verified | A live model writing a plugin, Desktop's window, a phone, an agent of another computer |
+| Next | The till, then Charts |
+
 # What the live check of slice B found (ADR 0175) (2026-12-28)
 
 | Item | State |

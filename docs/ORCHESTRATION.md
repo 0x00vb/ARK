@@ -83,6 +83,7 @@ person asks in words; the chat decides what becomes an agent or a task.
 | `agents.unschedule {schedule}` | stops a schedule; its description lists the ones running |
 | `board.list`, `board.add {items}`, `board.update {item, …}`, `board.write {board, add?, old?, new?}` | the project's board ([The board](#the-board)), from `Orchestrator::board_tools()` |
 | `sections.list`, `sections.read {section, search?, after?}`, `sections.write {section, rows}`, `sections.offer {section?, title?, add?, rows?, totals?, …}` | the project's sections (ADR 0173), from `Orchestrator::section_tools()`. An offer waits for the person to save it |
+| `plugins.guide`, `plugins.offer {name, code, tables, …}` | a screen of its own over the sections (ADR 0174), from `Orchestrator::plugin_tools()`, on the person's own turn. The person tries it on a copy and adds it |
 
 The `agents.delegate` summary lists the current agents and their roles, so the chat picks one
 without a lookup. An app with no orchestrator offers none of these.

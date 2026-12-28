@@ -536,6 +536,20 @@ impl RecordTransaction<'_> {
         )?)
     }
 
+    /// Deletes a plugin's batches from before `at`, and answers how many bytes the rest hold.
+    pub(crate) fn trim_plugin_batches(&self, plugin: &str, at: u64) -> Result<u64> {
+        let of = "kind='plugin_batch' AND scope=?1 AND json_extract(json,'$.plugin')=?2";
+        self.tx.execute(
+            &format!("DELETE FROM records WHERE {of} AND json_extract(json,'$.at')<?3"),
+            rusqlite::params![self.scope, plugin, at],
+        )?;
+        Ok(self.tx.query_row(
+            &format!("SELECT COALESCE(SUM(LENGTH(json)),0) FROM records WHERE {of}"),
+            [self.scope, plugin],
+            |row| row.get(0),
+        )?)
+    }
+
     pub(crate) fn last_record_id(&self, kind: &str) -> Result<Option<String>> {
         Ok(self.tx.query_row(
             "SELECT MAX(id) FROM records WHERE kind=?1 AND scope=?2",

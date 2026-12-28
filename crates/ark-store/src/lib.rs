@@ -29,6 +29,7 @@ use time::OffsetDateTime;
 mod error;
 mod index;
 mod memory;
+pub mod plugins;
 mod power;
 mod records;
 mod scrub;

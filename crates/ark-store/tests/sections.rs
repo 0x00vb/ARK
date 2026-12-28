@@ -24,7 +24,12 @@ fn batch(key: &str, ops: Json) -> Batch {
 fn search(text: &str, after: Option<&str>) -> Search {
     let (text, after) = (text.to_string(), after.map(str::to_string));
     let sort = None;
-    Search { text, sort, after }
+    Search {
+        text,
+        sort,
+        after,
+        ..Search::default()
+    }
 }
 
 fn refused<T: std::fmt::Debug>(result: Result<T, SectionsError>) -> SectionError {

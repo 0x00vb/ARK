@@ -293,6 +293,15 @@ pub enum Value {
 /// Values to write, by field. `None` clears one.
 pub type Values = BTreeMap<String, Option<Value>>;
 
+/// The write that left a row as it is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wrote {
+    pub batch: String,
+    /// The plugin that wrote it. Its text is not the person's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row {
     pub id: String,
@@ -303,6 +312,8 @@ pub struct Row {
     pub rev: u64,
     /// Who wrote it last: `user`, `chat`, or an agent's name.
     pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrote: Option<Wrote>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -395,7 +406,7 @@ pub fn check_id(id: &str) -> Result<()> {
     Ok(())
 }
 
-fn check_label(label: &str) -> Result<()> {
+pub(crate) fn check_label(label: &str) -> Result<()> {
     if label.trim().is_empty() || label.chars().count() > MAX_LABEL {
         return Err(SectionError::Label);
     }
@@ -708,7 +719,7 @@ impl Field {
         }
     }
 
-    fn check(&self, value: &Value) -> Result<()> {
+    pub(crate) fn check(&self, value: &Value) -> Result<()> {
         let wrong = |wants| {
             Err(SectionError::WrongKind {
                 field: self.label.clone(),
@@ -796,6 +807,7 @@ mod tests {
             values: BTreeMap::new(),
             rev: 1,
             by: "user".into(),
+            wrote: None,
         };
         let name = Value::Text("Opening".into());
         section

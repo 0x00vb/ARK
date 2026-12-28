@@ -1,0 +1,410 @@
+//! What a plugin's code can reach through the store, as the hostile code it may be.
+
+use std::collections::BTreeMap;
+
+use ark_core::plugin::{suggest, Links, Plugin, PluginError};
+use ark_core::section::{SectionError, Value};
+use ark_store::plugins::{PluginWrite, PluginsError, WRITES_A_DAY};
+use ark_store::sections::{Batch, Found, Offer, Search};
+use ark_store::Store;
+use serde_json::{json, Value as Json};
+
+const SCOPE: &str = "library";
+const NOW: u64 = 1_800_000_000_000;
+
+/// A store and the folder it is in.
+struct Kept(Store, #[allow(dead_code)] tempfile::TempDir);
+
+impl std::ops::Deref for Kept {
+    type Target = Store;
+    fn deref(&self) -> &Store {
+        &self.0
+    }
+}
+
+/// Books, loans of them, and members the plugin never asks for.
+fn library() -> Kept {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    for shape in [
+        json!({ "id": "s-members", "title": "Members", "fields": [
+            { "id": "m1", "label": "Name", "kind": "text" }] }),
+        json!({ "id": "s-books", "title": "Books", "fields": [
+            { "id": "b1", "label": "Name", "kind": "text" },
+            { "id": "b2", "label": "Copies", "kind": "number", "min": "0" },
+            { "id": "b3", "label": "Paid to", "kind": "text" },
+            { "id": "b4", "label": "State", "kind": "choice", "options": [
+                { "id": "o1", "label": "Out" }, { "id": "o2", "label": "Lost" }] }] }),
+        json!({ "id": "s-loans", "title": "Loans", "fields": [
+            { "id": "l1", "label": "Name", "kind": "text" },
+            { "id": "l2", "label": "Number", "kind": "number" },
+            { "id": "l3", "label": "Book", "kind": "link", "section": "s-books" },
+            { "id": "l4", "label": "After", "kind": "link", "section": "s-loans" }] }),
+    ] {
+        let offer = json!({ "id": "new", "by": "user", "proposal": "new", "shape": shape });
+        let offer: Offer = serde_json::from_value(offer).unwrap();
+        store.put_offer(SCOPE, &offer).unwrap();
+        store.save_offer(SCOPE, "new").unwrap();
+    }
+    person(
+        &store,
+        "start",
+        json!([
+        { "op": "add", "section": "s-members", "row": "start-0", "values": { "m1": { "text": "Ada" } } },
+        { "op": "add", "section": "s-books", "row": "start-1", "values": { "b1": { "text": "Atlas" }, "b2": { "number": "2" }, "b3": { "text": "secret" }, "b4": { "choice": "o2" } } },
+        { "op": "add", "section": "s-books", "row": "start-2", "values": { "b1": { "text": "Birds" }, "b2": { "number": "1" }, "b4": { "choice": "o1" } } }]),
+    );
+    Kept(store, dir)
+}
+
+fn person(store: &Store, key: &str, ops: Json) {
+    let batch: Batch =
+        serde_json::from_value(json!({ "key": key, "by": "user", "ops": ops })).unwrap();
+    store.write_rows(SCOPE, &batch).unwrap();
+}
+
+fn desk() -> Plugin {
+    serde_json::from_value(json!({
+        "id": "desk", "name": "Desk", "version": "1", "source": "here", "code": "ark.send(1)",
+        "tables": [
+            { "role": "books", "title": "Books", "access": "write", "fields": [
+                { "name": "title", "label": "Name", "kind": "text" },
+                { "name": "copies", "label": "Copies", "kind": "number" },
+                { "name": "state", "label": "State", "kind": "choice", "options": [{ "name": "out", "label": "Out" }] }] },
+            { "role": "loans", "title": "Loans", "access": "write", "fields": [
+                { "name": "who", "label": "Name", "kind": "text" },
+                { "name": "number", "label": "Number", "kind": "number" },
+                { "name": "book", "label": "Book", "kind": "link", "role": "books" },
+                { "name": "after", "label": "After", "kind": "link", "role": "loans" }] }] }))
+    .unwrap()
+}
+
+fn installed() -> Kept {
+    let store = library();
+    let links = suggest(&desk(), &store.sections(SCOPE).unwrap());
+    store.install_plugin(SCOPE, desk(), links).unwrap();
+    store
+}
+
+fn write(store: &Store, key: &str, ops: Json) -> Result<BTreeMap<usize, String>, PluginsError> {
+    write_at(store, key, ops, NOW)
+}
+
+fn write_at(
+    store: &Store,
+    key: &str,
+    ops: Json,
+    at: u64,
+) -> Result<BTreeMap<usize, String>, PluginsError> {
+    let write: PluginWrite = serde_json::from_value(json!({ "key": key, "ops": ops })).unwrap();
+    store.write_plugin_rows(SCOPE, "desk", &write, at)
+}
+
+fn rows(store: &Store, role: &str, by: Json) -> Result<Found, PluginsError> {
+    let by: Search = serde_json::from_value(by).unwrap();
+    store.plugin_rows(SCOPE, "desk", role, &by, 100)
+}
+
+fn refused<T: std::fmt::Debug>(result: Result<T, PluginsError>) -> PluginError {
+    match result {
+        Err(PluginsError::Refused(why)) => why,
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+fn number(store: &Store, row: &str, field: &str) -> Option<Value> {
+    let row = store.section_row(SCOPE, row).unwrap();
+    row.values.get(field).cloned()
+}
+
+#[test]
+fn it_reads_only_what_it_named_and_in_its_own_words() {
+    let store = installed();
+    let found = rows(&store, "books", json!({})).unwrap();
+    let said = serde_json::to_string(&found).unwrap();
+    for hidden in [
+        "secret", "Paid", "b1", "b3", "o1", "o2", "Lost", "s-books", "user", "Ada",
+    ] {
+        assert!(!said.contains(hidden), "{hidden} in {said}");
+    }
+    assert_eq!(found.rows[0].values["title"], Value::Text("Birds".into()));
+    assert_eq!(found.rows[0].values["state"], Value::Choice("out".into()));
+    assert!(
+        !found.rows[1].values.contains_key("state"),
+        "an option it did not name"
+    );
+
+    assert_eq!(
+        rows(&store, "books", json!({ "search": "atlas" }))
+            .unwrap()
+            .count,
+        1
+    );
+    assert_eq!(
+        rows(&store, "books", json!({ "search": "secret" }))
+            .unwrap()
+            .count,
+        0,
+        "a search must not tell what a hidden field holds"
+    );
+    let exact = json!({ "equals": { "title": { "text": "Atlas" } } });
+    assert_eq!(rows(&store, "books", exact).unwrap().count, 1);
+    for by in [
+        json!({ "sort": { "field": "b3" } }),
+        json!({ "equals": { "b3": { "text": "secret" } } }),
+    ] {
+        let why = refused(rows(&store, "books", by));
+        assert_eq!(why, SectionError::UnknownField("b3".into()).into());
+    }
+    let why = refused(rows(&store, "s-members", json!({})));
+    assert_eq!(why, PluginError::UnknownTable("s-members".into()));
+}
+
+#[test]
+fn it_adds_rows_that_link_to_each_other_with_the_next_number_once() {
+    let store = installed();
+    let ops = json!([
+        { "op": "add", "role": "loans", "name": "first", "values": { "who": { "is": { "text": "Ada" } }, "number": "next", "book": { "is": { "link": "start-1" } } } },
+        { "op": "add", "role": "loans", "values": { "who": { "is": { "text": "Bo" } }, "number": "next", "after": { "added": "first" } } },
+        { "op": "increase", "row": "start-1", "field": "copies", "by": "-1" }]);
+    let added = write(&store, "k", ops.clone()).unwrap();
+    assert_eq!(
+        write(&store, "k", ops).unwrap(),
+        added,
+        "sent again, it runs once"
+    );
+    assert_eq!(
+        number(&store, &added[&0], "l2"),
+        Some(Value::Number(1.into()))
+    );
+    assert_eq!(
+        number(&store, &added[&1], "l2"),
+        Some(Value::Number(2.into()))
+    );
+    assert_eq!(
+        number(&store, &added[&1], "l4"),
+        Some(Value::Link(added[&0].clone()))
+    );
+    assert_eq!(
+        number(&store, "start-1", "b2"),
+        Some(Value::Number(1.into()))
+    );
+    let row = store.section_row(SCOPE, &added[&0]).unwrap();
+    assert_eq!(row.by, "plugin: Desk");
+    assert_eq!(row.wrote.unwrap().plugin.as_deref(), Some("desk"));
+
+    let again = json!([{ "op": "add", "role": "loans", "values": { "who": { "is": { "text": "Cy" } }, "number": "next" } }]);
+    let third = write(&store, "k2", again).unwrap();
+    assert_eq!(
+        number(&store, &third[&0], "l2"),
+        Some(Value::Number(3.into()))
+    );
+}
+
+#[test]
+fn it_changes_nothing_it_was_not_given() {
+    let store = installed();
+    let member = json!([{ "op": "set", "row": "start-0", "rev": 1, "values": { "who": { "is": { "text": "x" } } } }]);
+    assert_eq!(
+        refused(write(&store, "a", member)),
+        SectionError::UnknownRow("start-0".into()).into(),
+        "a row of a section it has no table for reads as not there"
+    );
+    let cases = [
+        json!([{ "op": "set", "row": "start-1", "rev": 1, "values": { "b3": { "is": { "text": "x" } } } }]),
+        json!([{ "op": "set", "row": "start-1", "rev": 1, "values": { "state": { "is": { "choice": "o2" } } } }]),
+        json!([{ "op": "set", "row": "start-1", "rev": 1, "values": { "title": { "is": { "file": "a.md" } } } }]),
+        json!([{ "op": "add", "role": "loans", "values": { "who": { "is": { "text": "x" } }, "book": { "is": { "link": "start-0" } } } }]),
+        json!([{ "op": "add", "role": "loans", "values": { "who": { "is": { "text": "x" } }, "book": { "added": "later" } } }]),
+        // The second is refused, so the first is not kept.
+        json!([{ "op": "increase", "row": "start-1", "field": "copies", "by": "5" },
+               { "op": "increase", "row": "start-2", "field": "copies", "by": "-9" }]),
+    ];
+    for (at, ops) in cases.into_iter().enumerate() {
+        refused(write(&store, &format!("b{at}"), ops));
+    }
+    assert_eq!(
+        number(&store, "start-1", "b2"),
+        Some(Value::Number(2.into()))
+    );
+    let below = json!([{ "op": "increase", "row": "start-2", "field": "copies", "by": "-9" }]);
+    let min = 0.into();
+    let field = "copies".to_string();
+    assert_eq!(
+        refused(write(&store, "c", below)),
+        SectionError::BelowMinimum { field, min }.into(),
+        "told in its own words"
+    );
+    let remove = json!({ "key": "d", "ops": [{ "op": "remove", "row": "start-1", "rev": 1 }] });
+    assert!(serde_json::from_value::<PluginWrite>(remove).is_err());
+
+    let mut reader = desk();
+    reader.tables[0].access = Default::default();
+    let links = suggest(&reader, &store.sections(SCOPE).unwrap());
+    store.install_plugin(SCOPE, reader, links).unwrap();
+    let ops = json!([{ "op": "increase", "row": "start-1", "field": "copies", "by": "1" }]);
+    assert_eq!(
+        refused(write(&store, "e", ops)),
+        PluginError::ReadOnly("books".into())
+    );
+}
+
+#[test]
+fn what_it_does_never_ends_the_undo_of_the_person_and_all_of_it_can_go_back() {
+    let store = installed();
+    person(
+        &store,
+        "mine",
+        json!([{ "op": "increase", "row": "start-2", "field": "b2", "by": "4" }]),
+    );
+    for at in 0..250 {
+        let ops = json!([{ "op": "increase", "row": "start-1", "field": "copies", "by": "1" }]);
+        write_at(&store, &format!("w{at}"), ops, NOW + at).unwrap();
+    }
+    store.undo_rows(SCOPE, "mine").unwrap();
+    assert_eq!(
+        number(&store, "start-2", "b2"),
+        Some(Value::Number(1.into()))
+    );
+
+    let changes = store.plugin_changes(SCOPE, "desk", 1000).unwrap();
+    assert_eq!(changes.len(), 250);
+    assert_eq!(
+        changes[0].rows,
+        BTreeMap::from([("s-books".to_string(), 1)])
+    );
+    assert!(
+        store.undo_rows(SCOPE, &changes[1].key).is_err(),
+        "one with a later change over it waits for that one"
+    );
+    for change in &changes {
+        store.undo_rows(SCOPE, &change.key).unwrap();
+    }
+    assert_eq!(
+        number(&store, "start-1", "b2"),
+        Some(Value::Number(2.into()))
+    );
+    assert!(store
+        .plugin_changes(SCOPE, "desk", 1000)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn a_change_of_the_person_over_one_of_the_plugin_stands() {
+    let store = installed();
+    let ops =
+        json!([{ "op": "add", "role": "loans", "values": { "who": { "is": { "text": "Ada" } } } }]);
+    let added = write(&store, "k", ops).unwrap();
+    let key = store.plugin_changes(SCOPE, "desk", 9).unwrap()[0]
+        .key
+        .clone();
+    let row = &added[&0];
+    person(
+        &store,
+        "gone",
+        json!([{ "op": "remove", "row": row, "rev": 1 }]),
+    );
+    assert!(store.undo_rows(SCOPE, &key).is_err());
+    store.undo_rows(SCOPE, "gone").unwrap();
+    store.undo_rows(SCOPE, &key).unwrap();
+    assert!(store.section_row(SCOPE, row).is_err());
+}
+
+#[test]
+fn it_stops_at_its_limit_for_the_day_and_old_changes_are_let_go_after_thirty() {
+    let store = installed();
+    let one = || json!([{ "op": "increase", "row": "start-1", "field": "copies", "by": "1" }]);
+    for at in 0..WRITES_A_DAY {
+        write(&store, &format!("w{at}"), json!([])).unwrap();
+    }
+    assert_eq!(refused(write(&store, "more", one())), PluginError::Full);
+    let day = 24 * 60 * 60 * 1000;
+    write_at(&store, "more", one(), NOW + day).unwrap();
+    assert_eq!(store.plugin_changes(SCOPE, "desk", 9).unwrap().len(), 1);
+    let first = store.plugin_changes(SCOPE, "desk", 9).unwrap()[0]
+        .key
+        .clone();
+    write_at(&store, "last", one(), NOW + 32 * day).unwrap();
+    assert_eq!(store.plugin_changes(SCOPE, "desk", 9).unwrap().len(), 1);
+    assert!(store.undo_rows(SCOPE, &first).is_err());
+}
+
+#[test]
+fn a_link_that_no_longer_holds_stops_it_and_says_which() {
+    let store = installed();
+    let edit = json!({ "id": "e", "by": "user", "proposal": "edit", "section": "s-books", "base_rev": store.sections(SCOPE).unwrap()[0].rev, "changes": [{ "change": "remove_field", "id": "b2" }] });
+    let offer: Offer = serde_json::from_value(edit).unwrap();
+    store.put_offer(SCOPE, &offer).unwrap();
+    store.save_offer(SCOPE, "e").unwrap();
+    let lost = PluginError::NotLinked {
+        table: "Books".into(),
+        field: Some("Copies".into()),
+    };
+    assert_eq!(refused(store.plugin_tables(SCOPE, "desk")), lost);
+    assert_eq!(refused(rows(&store, "books", json!({}))), lost);
+    assert_eq!(rows(&store, "loans", json!({})).unwrap().count, 0);
+}
+
+#[test]
+fn links_of_the_wrong_kind_or_twice_the_same_are_refused() {
+    let store = library();
+    let good = suggest(&desk(), &store.sections(SCOPE).unwrap());
+    let wrong = |change: &dyn Fn(&mut Links)| {
+        let mut links = good.clone();
+        change(&mut links);
+        refused(store.install_plugin(SCOPE, desk(), links))
+    };
+    wrong(&|links| {
+        links.remove("loans");
+    });
+    let field = |role: &'static str, name: &'static str, id: &'static str| {
+        move |links: &mut Links| {
+            let fields = &mut links.get_mut(role).unwrap().fields;
+            fields.insert(name.into(), id.into());
+        }
+    };
+    wrong(&field("books", "copies", "b1"));
+    wrong(&field("loans", "book", "l4"));
+    wrong(&|links| {
+        let options = &mut links.get_mut("books").unwrap().options;
+        options
+            .get_mut("state")
+            .unwrap()
+            .insert("out".into(), "nope".into());
+    });
+    assert!(store.plugins(SCOPE).unwrap().is_empty());
+}
+
+#[test]
+fn another_version_keeps_the_one_before_and_another_source_is_another_plugin() {
+    let store = installed();
+    let mut next = desk();
+    next.version = "2".into();
+    let links = store.plugins(SCOPE).unwrap()[0].now.links.clone();
+    let now = store
+        .install_plugin(SCOPE, next.clone(), links.clone())
+        .unwrap();
+    assert_eq!(now.before.unwrap().plugin.version, "1");
+    let mut other = next;
+    other.source = "elsewhere".into();
+    let why = refused(store.install_plugin(SCOPE, other, links));
+    assert_eq!(why, PluginError::OtherSource("desk".into()));
+    let back = store.restore_plugin(SCOPE, "desk").unwrap();
+    assert_eq!(back.now.plugin.version, "1");
+    refused(store.restore_plugin(SCOPE, "desk"));
+
+    assert!(refused_scope(&store), "another project does not have it");
+    store.remove_plugin(SCOPE, "desk").unwrap();
+    assert_eq!(
+        refused(rows(&store, "books", json!({}))),
+        PluginError::UnknownPlugin("desk".into())
+    );
+}
+
+fn refused_scope(store: &Store) -> bool {
+    let by = Search::default();
+    store
+        .plugin_rows("elsewhere", "desk", "books", &by, 1)
+        .is_err()
+}

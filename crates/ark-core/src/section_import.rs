@@ -140,6 +140,7 @@ fn fits(section: &Section, values: Values) -> Result<Values, SectionError> {
         values: BTreeMap::new(),
         rev: 0,
         by: String::new(),
+        wrote: None,
     };
     section.write(&mut row, values.clone())?;
     Ok(values)

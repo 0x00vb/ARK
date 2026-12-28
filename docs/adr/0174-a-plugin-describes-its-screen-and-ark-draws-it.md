@@ -18,12 +18,13 @@ it can hand data to any other frame of the window, and in WebKit a loop without 
 A plugin has no page. Its code runs in a worker, receives rows and events, and answers with a
 description of its screen. ARK draws that with its own components.
 
-````rust
+```rust
 struct Plugin { id, name, icon, version, source, tables: Vec<Table>, code: String }
 struct Table { role, title, access: Access, fields: Vec<Need> }
 struct Need { name, label, kind: NeedKind }   // the kinds of ADR 0173, a link names a role
 enum Access { Read, Write }
-struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTreeMap<Name, OptionId> }
+type Links = BTreeMap<Role, Bound>;
+struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTreeMap<Name, BTreeMap<Name, OptionId>> }
 ```
 
 ### The wall
@@ -50,14 +51,14 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 
 | Point | Rule |
 |---|---|
-| Linking | Installing links each role to a section of the person and each needed field to a field of the same kind. A missing field, or a missing section, is an offer the person saves (ADR 0173). The code sees its own names only |
+| Linking | Two tables of a plugin are never the same section. Installing links each role to a section of the person and each needed field to a field of the same kind. A missing field, or a missing section, is an offer the person saves (ADR 0173). The code sees its own names only |
 | Calls | `rows` (by role: exact value of a field, search, sort, page), `write`, `print`, `keep` |
 | Write | Add, set and increase, on the fields it named of roles with `Write`. No removal. The section of each row is read in the same transaction. A row added in a write has a name in it, so a line can link to its sale. A number field can ask for `next`: the highest plus one, given in the transaction, so two windows never give one sale number |
 | Read | Only linked sections and named fields. An error carries only the field and the reason |
 | Who decides | The host, on every call. `plugin_open` answers with a handle bound to project, plugin, version, and real or trial. It ends after an hour without a call, an update, a removal, another link, or a change of a linked section's fields. The page then opens it again |
-| Undo | What a plugin's write replaced is kept 30 days, apart from the person's last 200. At most 5,000 writes a day. "Changes" in its menu lists them, each with Undo, and one for all since a moment |
+| Undo | What a plugin's write replaced is kept 30 days, apart from the person's last 200. At most 5,000 writes a day and 64 MB kept: past either it stops writing, it loses nothing. "Changes" in its menu lists them, each with Undo, and one for all since a moment |
 | Limits | 256 KB of code, 2,000 components, 100 operations a write, 20 writes and 60 reads in 10 s |
-| Author | `Author::Plugin(id)`, a type. Row ids and keys are made by the host. An agent reads its text as data from outside. A `file` field is refused |
+| Author | The row says which plugin wrote it (`Wrote::plugin`), a type apart from the name. Row ids and keys are made by the host. An agent reads its text as data from outside. A `file` field is refused |
 | `keep` | Up to 64 KB for this window, given back when it starts again: a sale half done survives a reload. It is not storage |
 | `print` | Only right after the person pressed something, one at a time. ARK prints that description alone, on the paper the person picks |
 

@@ -4,10 +4,12 @@
 |---|---|
 | Where | Branch `plugins`, worktree `ark-sections`. Not on main |
 | Decided | ADR 0174, third version, proposed: a plugin has no page. Its code runs in a worker and describes its screen, ARK draws it. Two independent reviews failed the first two versions; the third answers them and was not reviewed again |
+| Store | `ark_core::plugin`, `ark_store::plugins`: install, links to sections, versions, rows and writes in the plugin's words, its own 30 days of undo. An undo now looks at who wrote the row last (`Row::wrote`), not at the batches after it. `tests/plugins.rs`, 9 tests, as hostile code. No window call uses it yet |
+| Lists | An agent sent records with amounts to a spreadsheet (2 of 6 live runs, by the session that builds Desktop): the texts of `sections` and `files.write` say when each is right, and `sections.write` to a section that is not there says how to start one. Not measured again with a live model |
 | Built | `plugin-run.js` and `plugin-frame.js`: start, talk, stop. Nothing uses them yet |
 | Tests | `plugin-wall.test.mjs`: a hostile plugin with every way out we know, in WebKit, with a control that leaks. Each layer alone too. In Chromium by hand (`../board/evidence/sections-20261228/wall/final.log`) |
 | Not verified | Desktop's real window, Windows, the iPhone, memory without end |
-| Next | The record, install and linking to sections, `plugin_open` and `plugin_call`; then the components; then the till |
+| Next | `plugin_open`, `plugin_call` and the install sheet; then the components; then the till |
 
 # Small fixes from live runs with a cheap model (2026-12-28)
 

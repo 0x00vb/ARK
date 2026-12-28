@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ark_core::section::{
-    self, Change, Decimal, FieldKind, Row, Section, SectionError, Value, Values,
+    self, Change, Decimal, FieldKind, Row, Section, SectionError, Value, Values, Wrote,
 };
 use ark_core::section_import::Names;
 use ark_core::ArtifactId;
@@ -19,11 +19,13 @@ use crate::{RecordTransaction, Store, StoreError};
 const SECTION: &str = "section";
 const PAST: &str = "section_past";
 const OFFER: &str = "section_offer";
-const ROW: &str = "section_row";
+pub(crate) const ROW: &str = "section_row";
 /// A batch that ran, for ever: the same one again changes nothing.
 const RAN: &str = "section_ran";
 /// The last batches, with what undoing them needs, by number.
 const BATCH: &str = "section_batch";
+/// The batches of plugins, by key.
+pub(crate) const PLUGIN_BATCH: &str = "plugin_batch";
 
 pub const MAX_SECTIONS: usize = 40;
 pub const MAX_ROWS: usize = 10_000;
@@ -51,7 +53,7 @@ impl From<serde_json::Error> for SectionsError {
     }
 }
 
-type Result<T> = std::result::Result<T, SectionsError>;
+pub(crate) type Result<T> = std::result::Result<T, SectionsError>;
 
 /// An offer and the section it would give; `None` when that section changed since.
 #[derive(Clone, Debug, Serialize)]
@@ -72,6 +74,9 @@ pub struct Search {
     /// The last row of the page before.
     #[serde(default)]
     pub after: Option<String>,
+    /// Only rows with exactly these.
+    #[serde(default)]
+    pub equals: BTreeMap<String, Value>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -185,22 +190,35 @@ pub struct Batch {
 #[derive(Serialize, Deserialize)]
 struct Ran {
     digest: String,
-    seq: u64,
+    /// Its number among the batches of the person and their agents. A plugin's has none.
+    seq: Option<u64>,
     undone: bool,
 }
 
-/// What a batch changed. Nothing once it is undone.
-#[derive(Default, Serialize, Deserialize)]
-struct Written {
-    touched: Vec<Touched>,
+/// What a batch changed.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Written {
+    pub(crate) key: String,
+    pub(crate) touched: Vec<Touched>,
+    #[serde(flatten)]
+    pub(crate) plugin: Option<ByPlugin>,
+}
+
+/// A plugin's batches are kept apart and by time, so none of its writes ends the person's undo.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct ByPlugin {
+    pub(crate) plugin: String,
+    pub(crate) at: u64,
 }
 
 /// A row a batch changed, and how it was. `None` is a row that was not there.
 #[derive(Clone, Serialize, Deserialize)]
-struct Touched {
+pub(crate) struct Touched {
     id: String,
-    section: String,
+    pub(crate) section: String,
     before: Option<Row>,
+    /// Whether the batch left it there.
+    left: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -345,55 +363,10 @@ impl Store {
 
     /// Rows of a section, at most `limit`, with the totals and counts of all that were found.
     pub fn find_rows(&self, scope: &str, id: &str, by: &Search, limit: usize) -> Result<Found> {
-        let text = plain(by.text.trim());
         self.transact_records(scope, |tx| {
             let section = tx.section(id)?;
-            let mut names = BTreeMap::new();
-            let mut rows = tx.all_rows(id)?;
-            if !text.is_empty() {
-                let mut found = Vec::new();
-                for row in rows {
-                    if section.has(&row, |shown| plain(shown).contains(&text))
-                        || tx.link_names(&row, &mut names)?.contains(&text)
-                    {
-                        found.push(row);
-                    }
-                }
-                rows = found;
-            }
-            if let Some(sort) = &by.sort {
-                let field = section.field(&sort.field)?;
-                if matches!(field.kind, FieldKind::Link { .. }) {
-                    for row in &rows {
-                        tx.link_names(row, &mut names)?;
-                    }
-                }
-                // Rows with nothing there go last both ways; equal ones stay newest first.
-                rows.sort_by(
-                    |a, b| match (a.values.get(&field.id), b.values.get(&field.id)) {
-                        (Some(a), Some(b)) if sort.down => field.order(b, a, &names),
-                        (Some(a), Some(b)) => field.order(a, b, &names),
-                        (a, b) => b.is_some().cmp(&a.is_some()),
-                    },
-                );
-            }
-            let mut found = Found {
-                count: rows.len(),
-                totals: section.totals(rows.iter()),
-                counts: section.counts(rows.iter()),
-                ..Found::default()
-            };
-            if let Some(after) = &by.after {
-                let last = rows.iter().position(|row| row.id == *after);
-                rows.drain(..=last.ok_or(SectionError::Stale)?);
-            }
-            found.more = rows.len() > limit;
-            rows.truncate(limit);
-            for row in &rows {
-                tx.link_names(row, &mut found.names)?;
-            }
-            found.rows = rows;
-            Ok(found)
+            let rows = tx.all_rows(id)?;
+            tx.find(&section, rows, by, limit)
         })
     }
 
@@ -525,21 +498,21 @@ impl RecordTransaction<'_> {
         format!("{}/{id}", self.scope)
     }
 
-    fn one<T: DeserializeOwned>(&self, kind: &str, id: &str) -> Result<Option<T>> {
+    pub(crate) fn one<T: DeserializeOwned>(&self, kind: &str, id: &str) -> Result<Option<T>> {
         let record = self.get_record(kind, &self.key(id))?;
         Ok(record.map(serde_json::from_value).transpose()?)
     }
 
-    fn put(&self, kind: &str, id: &str, value: &impl Serialize) -> Result<()> {
+    pub(crate) fn put(&self, kind: &str, id: &str, value: &impl Serialize) -> Result<()> {
         Ok(self.put_record(kind, &self.key(id), &to_value(value)?)?)
     }
 
-    fn gone(&self, kind: &str, id: &str) -> Result<()> {
+    pub(crate) fn gone(&self, kind: &str, id: &str) -> Result<()> {
         self.delete_record(kind, &self.key(id))?;
         Ok(())
     }
 
-    fn all<T: DeserializeOwned>(&self, kind: &str) -> Result<Vec<T>> {
+    pub(crate) fn all<T: DeserializeOwned>(&self, kind: &str) -> Result<Vec<T>> {
         read(self.list_records(kind)?)
     }
 
@@ -666,7 +639,7 @@ impl RecordTransaction<'_> {
     }
 
     /// Every row of a section, newest first.
-    fn all_rows(&self, id: &str) -> Result<Vec<Row>> {
+    pub(crate) fn all_rows(&self, id: &str) -> Result<Vec<Row>> {
         read(self.section_rows(id, MAX_ROWS)?)
     }
 
@@ -716,14 +689,14 @@ impl RecordTransaction<'_> {
         Ok(())
     }
 
-    fn section(&self, id: &str) -> Result<Section> {
+    pub(crate) fn section(&self, id: &str) -> Result<Section> {
         Ok(self
             .one::<Section>(SECTION, id)?
             .filter(|section| !section.removed)
             .ok_or_else(|| SectionError::UnknownSection(id.to_string()))?)
     }
 
-    fn row(&self, id: &str) -> Result<Row> {
+    pub(crate) fn row(&self, id: &str) -> Result<Row> {
         Ok(self
             .one(ROW, id)?
             .ok_or_else(|| SectionError::UnknownRow(id.to_string()))?)
@@ -775,6 +748,7 @@ impl RecordTransaction<'_> {
                 values: Default::default(),
                 rev: 0,
                 by: String::new(),
+                wrote: None,
             };
             shape.write(&mut row, values.clone())?;
             fits(&row, MAX_ROW_BYTES)?;
@@ -799,6 +773,66 @@ impl RecordTransaction<'_> {
         Ok(names)
     }
 
+    /// The `rows` that `by` asks for, as `section` shows them.
+    pub(crate) fn find(
+        &self,
+        section: &Section,
+        mut rows: Vec<Row>,
+        by: &Search,
+        limit: usize,
+    ) -> Result<Found> {
+        let text = plain(by.text.trim());
+        for (field, value) in &by.equals {
+            section.field(field)?;
+            rows.retain(|row| row.values.get(field) == Some(value));
+        }
+        let mut names = BTreeMap::new();
+        if !text.is_empty() {
+            let mut found = Vec::new();
+            for row in rows {
+                if section.has(&row, |shown| plain(shown).contains(&text))
+                    || self.link_names(&row, &mut names)?.contains(&text)
+                {
+                    found.push(row);
+                }
+            }
+            rows = found;
+        }
+        if let Some(sort) = &by.sort {
+            let field = section.field(&sort.field)?;
+            if matches!(field.kind, FieldKind::Link { .. }) {
+                for row in &rows {
+                    self.link_names(row, &mut names)?;
+                }
+            }
+            // Rows with nothing there go last both ways; equal ones stay newest first.
+            rows.sort_by(
+                |a, b| match (a.values.get(&field.id), b.values.get(&field.id)) {
+                    (Some(a), Some(b)) if sort.down => field.order(b, a, &names),
+                    (Some(a), Some(b)) => field.order(a, b, &names),
+                    (a, b) => b.is_some().cmp(&a.is_some()),
+                },
+            );
+        }
+        let mut found = Found {
+            count: rows.len(),
+            totals: section.totals(rows.iter()),
+            counts: section.counts(rows.iter()),
+            ..Found::default()
+        };
+        if let Some(after) = &by.after {
+            let last = rows.iter().position(|row| row.id == *after);
+            rows.drain(..=last.ok_or(SectionError::Stale)?);
+        }
+        found.more = rows.len() > limit;
+        rows.truncate(limit);
+        for row in &rows {
+            self.link_names(row, &mut found.names)?;
+        }
+        found.rows = rows;
+        Ok(found)
+    }
+
     fn run_batch(&self, batch: &Batch, max: usize, max_bytes: usize) -> Result<()> {
         section::check_id(&batch.key)?;
         if batch.ops.len() > max {
@@ -812,16 +846,10 @@ impl RecordTransaction<'_> {
         if text.len() > max_bytes {
             return Err(SectionError::TooBig(max_bytes).into());
         }
-        let digest = ArtifactId::of_bytes(&text).0;
-        if let Some(ran) = self.one::<Ran>(RAN, &batch.key)? {
-            return match (ran.digest == digest, ran.undone) {
-                (true, false) => Ok(()),
-                (true, true) => Err(SectionError::Stale.into()),
-                (false, _) => Err(SectionError::Taken(batch.key.clone()).into()),
-            };
-        }
-        let mut written = Written::default();
-        let mut seen = BTreeSet::new();
+        let Some(digest) = self.new_batch(&batch.key, &text)? else {
+            return Ok(());
+        };
+        let mut touched = Vec::new();
         for op in &batch.ops {
             if let RowOp::Add { row, .. } = op {
                 let number = row.rsplit_once('-').filter(|(key, _)| *key == batch.key);
@@ -829,47 +857,99 @@ impl RecordTransaction<'_> {
                     return Err(SectionError::RowId.into());
                 }
             }
-            let touched = self.run(op, &batch.by)?;
-            if seen.insert(touched.id.clone()) {
-                written.touched.push(touched);
-            }
+            let wrote = Wrote {
+                batch: batch.key.clone(),
+                plugin: None,
+            };
+            touched.push(self.run(op, &batch.by, wrote)?);
         }
-        self.check_whole(&written.touched)?;
+        self.keep_batch(&batch.key, digest, touched, None, max_bytes)?;
+        Ok(())
+    }
+
+    /// The digest of a batch that did not run yet; none when the same one ran.
+    pub(crate) fn new_batch(&self, key: &str, text: &[u8]) -> Result<Option<String>> {
+        let digest = ArtifactId::of_bytes(text).0;
+        let Some(ran) = self.one::<Ran>(RAN, key)? else {
+            return Ok(Some(digest));
+        };
+        match (ran.digest == digest, ran.undone) {
+            (true, false) => Ok(None),
+            (true, true) => Err(SectionError::Stale.into()),
+            (false, _) => Err(SectionError::Taken(key.to_string()).into()),
+        }
+    }
+
+    /// Checks what a batch left and keeps what its undo needs. Answers the size of that.
+    pub(crate) fn keep_batch(
+        &self,
+        key: &str,
+        digest: String,
+        mut touched: Vec<Touched>,
+        plugin: Option<ByPlugin>,
+        max_bytes: usize,
+    ) -> Result<usize> {
+        // How each row was before the first change to it.
+        let mut seen = BTreeSet::new();
+        touched.retain(|touched| seen.insert(touched.id.clone()));
+        for touched in &mut touched {
+            touched.left = self.one::<Row>(ROW, &touched.id)?.is_some();
+        }
+        self.check_whole(&touched)?;
+        let written = Written {
+            key: key.to_string(),
+            touched,
+            plugin,
+        };
         fits(&written, max_bytes)?;
-        let seq = self.last_batch()? + 1;
-        self.put(BATCH, &batch_id(seq), &written)?;
-        if let Some(old) = seq.checked_sub(BATCHES_KEPT) {
-            self.gone(BATCH, &batch_id(old))?;
-        }
+        let seq = match written.plugin {
+            Some(_) => {
+                self.put(PLUGIN_BATCH, key, &written)?;
+                None
+            }
+            None => {
+                let seq = self.last_batch()? + 1;
+                self.put(BATCH, &batch_id(seq), &written)?;
+                if let Some(old) = seq.checked_sub(BATCHES_KEPT) {
+                    self.gone(BATCH, &batch_id(old))?;
+                }
+                Some(seq)
+            }
+        };
         let ran = Ran {
             digest,
             seq,
             undone: false,
         };
-        self.put(RAN, &batch.key, &ran)
+        self.put(RAN, key, &ran)?;
+        Ok(serde_json::to_vec(&written)?.len())
     }
 
     fn undo_batch(&self, key: &str) -> Result<()> {
         let mut ran: Ran = self.one(RAN, key)?.ok_or(SectionError::Stale)?;
+        let (kind, id) = match ran.seq {
+            Some(seq) => (BATCH, batch_id(seq)),
+            None => (PLUGIN_BATCH, key.to_string()),
+        };
         let written: Written = match ran.undone {
-            false => self.one(BATCH, &batch_id(ran.seq))?,
+            false => self.one(kind, &id)?,
             true => None,
         }
         .ok_or(SectionError::Stale)?;
-        let ids: BTreeSet<&str> = written.touched.iter().map(|t| t.id.as_str()).collect();
-        for seq in ran.seq + 1..=self.last_batch()? {
-            let later: Written = self.one(BATCH, &batch_id(seq))?.unwrap_or_default();
-            if later.touched.iter().any(|t| ids.contains(t.id.as_str())) {
+        for touched in &written.touched {
+            let now: Option<Row> = self.one(ROW, &touched.id)?;
+            let same = match &now {
+                Some(row) => row.wrote.as_ref().is_some_and(|wrote| wrote.batch == key),
+                None => !touched.left,
+            };
+            if !same {
                 return Err(SectionError::Stale.into());
             }
-        }
-        for touched in &written.touched {
             let Some(before) = &touched.before else {
                 self.gone(ROW, &touched.id)?;
                 continue;
             };
             // Above any revision a client can still hold.
-            let now: Option<Row> = self.one(ROW, &touched.id)?;
             let rev = now.map_or(before.rev, |row| row.rev) + 1;
             let row = Row {
                 rev,
@@ -878,13 +958,18 @@ impl RecordTransaction<'_> {
             self.put(ROW, &row.id, &row)?;
         }
         self.check_whole(&written.touched)?;
-        self.put(BATCH, &batch_id(ran.seq), &Written::default())?;
+        // The number of the last batch is the next one's start, so its record stays.
+        let empty = Written {
+            touched: Vec::new(),
+            ..written
+        };
+        self.put(kind, &id, &empty)?;
         ran.undone = true;
         self.put(RAN, key, &ran)
     }
 
     /// Runs one change, and answers the row as it was.
-    fn run(&self, op: &RowOp, by: &str) -> Result<Touched> {
+    pub(crate) fn run(&self, op: &RowOp, by: &str, wrote: Wrote) -> Result<Touched> {
         let (before, mut row) = match op {
             RowOp::Add { section, row, .. } => {
                 section::check_id(row)?;
@@ -899,6 +984,7 @@ impl RecordTransaction<'_> {
                     values: Default::default(),
                     rev: 0,
                     by: by.to_string(),
+                    wrote: None,
                 };
                 (None, new)
             }
@@ -917,6 +1003,7 @@ impl RecordTransaction<'_> {
             id: row.id.clone(),
             section: section.id.clone(),
             before,
+            left: true,
         };
         match op {
             RowOp::Add { values, .. } | RowOp::Set { values, .. } => {
@@ -931,6 +1018,7 @@ impl RecordTransaction<'_> {
         }
         row.rev += 1;
         row.by = by.to_string();
+        row.wrote = Some(wrote);
         fits(&row, MAX_ROW_BYTES)?;
         self.put(ROW, &row.id, &row)?;
         Ok(touched)
@@ -950,7 +1038,7 @@ impl RecordTransaction<'_> {
     }
 }
 
-fn read<T: DeserializeOwned>(records: Vec<serde_json::Value>) -> Result<Vec<T>> {
+pub(crate) fn read<T: DeserializeOwned>(records: Vec<serde_json::Value>) -> Result<Vec<T>> {
     records
         .into_iter()
         .map(|record| Ok(serde_json::from_value(record)?))

@@ -22,6 +22,7 @@
 //!   that keeps the agent's context small and its answers cited.
 //! - [`WorkspaceContext`] / [`Focus`] / [`PresentDirective`] — what the user is looking at,
 //!   and what the agent asks a UI to show.
+//! - [`Plugin`](plugin::Plugin) — code over sections, linked to them by the person.
 //! - [`Section`](section::Section) — a typed list a person keeps, described as data.
 //! - [`RuleSet`] / [`RuleBinding`] — a project's standards, versioned and bound to scopes.
 
@@ -33,6 +34,7 @@ pub mod error;
 pub mod ids;
 pub mod invocation;
 pub mod memory;
+pub mod plugin;
 pub mod project;
 pub mod research;
 pub mod rules;

@@ -926,6 +926,7 @@ mod tests {
             }),
             comes_back: true,
             opens_chat: true,
+            lists_agents: None,
         };
         let mut names: Vec<String> = tools.actions().into_iter().map(|d| d.name).collect();
         let offered = ark_sdk::offered_tools(ark.engine(), ark.per_agent());

@@ -1,3 +1,15 @@
+# An agent lists the person's agents, slice A (ADR 0175) (2026-12-28)
+
+| Item | State |
+|---|---|
+| Plan | `../board/evidence/agent-manages-agents-20261228/PLAN.md`. Step 1 (handed turns) is below. Branch `handed`, worktree `ark-handed` |
+| Change | ADR 0175. `grants_power` refuses `POWER_WORDS` as whole words (split on spaces, punctuation and quotes trimmed, so "auto-saved" is kept). `ark_orchestrate::persons_agents` (`PersonsAgents::list`, `AgentsError { NotPersonTurn, Unavailable }`) and `agents.list`, offered only on `own_chat_turn()` (`may_list_agents`) and loaded on demand. The `ark-ui` host fills the seam for every project: local agents with each chat's mode, placed agents with their computer, `away` when it does not answer. At most 50 agents, `more` counts the rest, and only those 50 are given chats |
+| Tests | `ark-store power` 3 pass. `ark-orchestrate`: `tests/agents_list.rs` 9 pass (own turn loads and lists across projects, not offered on a handed, scheduled or delegated turn, a handed or group turn calling it directly gets nothing, cap and `more`, mode and `away`); unit tests `tools::tests` (the run-time check refuses a handed and a group turn; `may_list_agents` for a program agent, tools that do not name it). `ark-ui` `orchestration` (agents of two projects with a manual chat) and `places` (an agent on a linked computer, listed with its computer's name). Mutation: `is_own_turn_of` always true fails the run-time test; `POWER_WORDS` empty fails the power test; the own-turn check replaced by `true` at registration fails `it_is_offered_only_on_the_persons_own_turn` |
+| Checks | `cargo build --workspace --all-targets`, `cargo clippy --workspace --all-targets -- -D warnings`, `scripts/hygiene.sh` pass. Simulated bench against `bench/baseline.json`: every metric +0.0%, the bench has no host so no seam is filled. `ark-ui` `orchestration` 32 and `places` 63 pass. Mutation: with `may_list_agents` and `is_own_turn_of` ignoring whose turn it is, the offer test and both direct-call tests fail. Full gate: below in the commit |
+| Cost | A filled seam adds `, agents.list` to the `agents` line of the index on the person's turns, about 4 tokens (counted from the line, not benched) |
+| Not verified | a live model using `agents.list`; two real computers |
+| Open | The mode of a chat on another computer is not kept here, so it shows none. Next slices: `agents.permissions` with Undo, `agents.move`, `create`, `start_in`, `message_in`, the remote op, the card, dogfood |
+
 # Handed turns are not the person's (step 1 of ADR 0175 work) (2026-12-28)
 
 | Item | State |

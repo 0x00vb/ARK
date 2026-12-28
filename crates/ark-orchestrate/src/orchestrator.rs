@@ -181,6 +181,7 @@ impl<'a> OrchestratorBuilder<'a> {
         let inner = Arc::new_cyclic(|me| Inner {
             me: me.clone(),
             others: std::sync::RwLock::new(None),
+            persons_agents: std::sync::RwLock::new(None),
             stream: format!("orch:{}", project.id),
             engine,
             base: self.ark.profile().clone(),
@@ -1001,6 +1002,12 @@ impl Orchestrator {
         *self.inner.others.write().unwrap() = Some(others);
     }
 
+    /// Let the agents the person asks on their own turn see the person's agents in every
+    /// project, from now on (ADR 0175).
+    pub fn set_persons_agents(&self, agents: Arc<dyn crate::persons_agents::PersonsAgents>) {
+        *self.inner.persons_agents.write().unwrap() = Some(agents);
+    }
+
     /// The work a task here stands for ended on its computer (ADR 0140): the task ends with
     /// its answer, or fails with `error`. A task that is not such work, or already ended, is
     /// left as it is. Whether it ended now.
@@ -1670,6 +1677,18 @@ pub(crate) struct State {
     pub work: HashMap<String, WorkItem>,
 }
 
+/// Whether `agent` may list the person's agents on `task` (ADR 0175): only on the person's own
+/// chat turn, never on an agent program, and only when its tools name the action.
+pub(crate) fn may_list_agents(task: &TaskRecord, agent: &AgentRecord) -> bool {
+    task.own_chat_turn()
+        && !agent.on_program()
+        && agent
+            .spec
+            .tools
+            .iter()
+            .any(|p| action_matches(p, tools::AGENTS_LIST))
+}
+
 /// What [`Inner::creation_room`] tells a creating turn.
 struct CreationRoom {
     root: String,
@@ -1683,6 +1702,8 @@ pub(crate) struct Inner {
     pub engine: Arc<Engine>,
     /// The person's agents on other computers, when the app links any (ADR 0140).
     others: std::sync::RwLock<Option<Arc<dyn crate::others::OtherAgents>>>,
+    /// The person's agents in every project, when the app holds several (ADR 0175).
+    persons_agents: std::sync::RwLock<Option<Arc<dyn crate::persons_agents::PersonsAgents>>>,
     base: AgentProfile,
     profiles: Vec<NamedProfile>,
     context_budget: Option<u32>,
@@ -4638,6 +4659,9 @@ impl Inner {
         let schedule = chat_turn
             .then(|| self.schedule_offer(spec, &task, &agent))
             .flatten();
+        let lists_agents = may_list_agents(&task, &agent)
+            .then(|| self.persons_agents.read().unwrap().clone())
+            .flatten();
         registry.register(Arc::new(AgentTools {
             orch: self.me.clone(),
             agent: owner.to_string(),
@@ -4653,6 +4677,7 @@ impl Inner {
                     .tools
                     .iter()
                     .any(|p| action_matches(p, tools::OPEN_CHAT)),
+            lists_agents,
         }));
         // The project's board and sections, as far as its `tools` allow.
         let mut board = Registry::new();

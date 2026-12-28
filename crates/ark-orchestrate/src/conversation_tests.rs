@@ -543,6 +543,7 @@ fn conversation_discovery_does_not_displace_the_actions_needed_by_a_work_brief()
         schedule: None,
         comes_back: false,
         opens_chat: false,
+        lists_agents: None,
     }));
     let weather = ark_runtime::catalog::matching_actions(
         &registry,

@@ -849,6 +849,14 @@ impl Inner {
                 .any(|t| t.record.owner == to && !t.record.state.is_final())
     }
 
+    /// Whether `task` is the person's own chat turn of `agent`.
+    pub(crate) fn is_own_turn_of(&self, task: &str, agent: &str) -> bool {
+        let st = self.state.lock().unwrap();
+        st.tasks
+            .get(task)
+            .is_some_and(|t| t.record.owner == agent && t.record.own_chat_turn())
+    }
+
     /// Whether `task` is the person's own message in a chat with `agent`, typed by them: the
     /// only turn whose words ADR 0136 keeps, ADR 0166 learns from, and "forget that" acts on.
     /// Never a brief, a colleague's result, a group turn or a tool's output.

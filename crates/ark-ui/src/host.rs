@@ -79,6 +79,7 @@ mod groups;
 mod held;
 mod hub;
 mod lend;
+mod persons;
 pub(crate) mod placed;
 mod reach;
 mod sections;

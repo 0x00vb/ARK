@@ -460,6 +460,7 @@ impl ArkUi {
         // Its agents reach the person's agents on linked computers (ADR 0140).
         host.use_job_events(self.job_events);
         host.others();
+        host.share_persons_agents();
         host.resume_link_handoffs();
         if let Some(setup) = self.computers {
             host.use_computers(setup, self.keep_computers);

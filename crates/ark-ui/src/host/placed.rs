@@ -135,8 +135,34 @@ impl Host {
             .list_records(PLACED, None)
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|v| serde_json::from_value(v).ok())
+            .filter_map(|v| match serde_json::from_value(v) {
+                Ok(placed) => Some(placed),
+                Err(error) => {
+                    tracing::warn!(%error, "skipped a placed agent record that does not read");
+                    None
+                }
+            })
             .collect()
+    }
+
+    /// The titles of a placed agent's chats as its computer last listed them (none until it did).
+    pub(super) fn remembered_chats(&self, placed: &Placed) -> Vec<String> {
+        let key = Placed::key(&placed.project, &placed.record.name);
+        let rows = match self.engine.store.get_record(PLACED_CHATS, &key) {
+            Ok(Some(rows)) => rows,
+            Ok(None) => return Vec::new(),
+            Err(error) => {
+                tracing::warn!(%error, "could not read a placed agent's remembered chats");
+                return Vec::new();
+            }
+        };
+        match serde_json::from_value::<Vec<ark_interact::ark_orchestrate::AgentThread>>(rows) {
+            Ok(rows) => rows.into_iter().map(|t| t.title).collect(),
+            Err(error) => {
+                tracing::warn!(%error, "a placed agent's remembered chats do not read");
+                Vec::new()
+            }
+        }
     }
 
     /// One operation on the project replica a held chat names.

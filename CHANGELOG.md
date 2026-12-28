@@ -10,6 +10,7 @@
 
 ### Added
 
+- `agents.list` (ADR 0175): on the person's own chat turn, an agent lists every agent the person has, in every project and on every computer, with its project, folder, model, chats and their mode, whether it acts alone, its groups and its computer. It is loaded on demand. `ark_orchestrate::persons_agents` has the seam `PersonsAgents`, with `PersonAgent`, `ChatMode` and the typed `AgentsError`; the app fills it with `Orchestrator::set_persons_agents` or `OrchestratorSet::set_persons_agents`, and `ark-ui` does for every project from what the host keeps (no call to another computer; a chat on another computer shows no mode, an agent on one that does not answer is marked `away`). At most 50 agents at once, with `more` for the rest. `SessionRecord::mode` is the mode the next turn runs in. Without a seam no agent is offered the action.
 - Sections (ADR 0173): lists a person keeps, with their own typed fields, described as data.
   `ark_core::section`, `ark_store::sections`, the window call `folder_sections`, and for agents
   `sections.list`, `sections.read`, `sections.write` and `sections.offer`. An offer changes nothing
@@ -39,6 +40,7 @@
 
 ### Changed
 
+- A lesson that holds a change of mode or of acting alone ("auto mode", "in auto", "modo auto", "acts alone", "act alone", "actúa solo", "agents.permissions", "agents.move") is dropped, as other grants are (ADR 0166, 0175). The phrases match whole words in a row, so "in automatic mode" is kept. `ark_store::power::grants_power`.
 - A run that a limit or a repeated step ends early is no longer shown as an error: it reads "Stopped early", with one line why, and its chat offers Continue, which goes on from what it did (ADR 0172). `TaskRecord::stopped_early`, `stopped_words`, `TaskNode.stopped`, `state_view::task_run`. Breaking: `state_view::task_calendar` takes whether the run stopped early, and `TaskNode` has a new public field.
 - A run that works is no longer ended by the clock ("budget exceeded: time: 3600s"). `Budget::timeout_secs` is now the longest a run may do nothing (ADR 0172). The time limit is gone from a schedule's form and from `agents.schedule`.
 - Settings has six pages in place of ten: Account, General, Agents, Models, Devices, Advanced. A section with nothing to set is not shown.

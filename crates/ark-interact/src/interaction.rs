@@ -278,6 +278,7 @@ impl App {
                 approver: approver.clone(),
                 built: std::sync::Mutex::new(HashMap::new()),
                 others: std::sync::RwLock::new(None),
+                persons_agents: std::sync::RwLock::new(None),
                 events: tokio::sync::broadcast::channel(1024).0,
             })
         });
@@ -558,6 +559,9 @@ pub(crate) struct Orchestrators {
     built: std::sync::Mutex<HashMap<String, ark_orchestrate::Orchestrator>>,
     /// The person's agents on other computers, given to every orchestrator (ADR 0140).
     others: std::sync::RwLock<Option<Arc<dyn ark_orchestrate::others::OtherAgents>>>,
+    /// The person's agents in every project, given to every orchestrator (ADR 0175).
+    persons_agents:
+        std::sync::RwLock<Option<Arc<dyn ark_orchestrate::persons_agents::PersonsAgents>>>,
     /// Every orchestrator's events, also of ones built later.
     events: tokio::sync::broadcast::Sender<ark_orchestrate::OrchEvent>,
 }
@@ -573,6 +577,9 @@ impl Orchestrators {
         let o = (self.build)(ark, project, gate)?;
         if let Some(others) = self.others.read().unwrap().clone() {
             o.set_others(others);
+        }
+        if let Some(agents) = self.persons_agents.read().unwrap().clone() {
+            o.set_persons_agents(agents);
         }
         built.insert(project.id.as_str().to_string(), o.clone());
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
@@ -618,6 +625,23 @@ impl OrchestratorSet {
         }
         if let Some(one) = &self.one {
             one.set_others(others);
+        }
+    }
+
+    /// Every orchestrator, also ones opened later, lets the agents the person asks on their own
+    /// turn see the person's agents in every project (ADR 0175).
+    pub fn set_persons_agents(
+        &self,
+        agents: Arc<dyn ark_orchestrate::persons_agents::PersonsAgents>,
+    ) {
+        if let Some(all) = &self.all {
+            *all.persons_agents.write().unwrap() = Some(agents.clone());
+            for o in all.built.lock().unwrap().values() {
+                o.set_persons_agents(agents.clone());
+            }
+        }
+        if let Some(one) = &self.one {
+            one.set_persons_agents(agents);
         }
     }
 

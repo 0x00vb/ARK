@@ -66,8 +66,16 @@ fn model(who: &'static str) -> Arc<MockProvider> {
     Arc::new(MockProvider::new("m", vec![]).with_fallback(move |req| {
         let said = |t: &str| req.messages.iter().any(|m| m.content.contains(t));
         let called = req.messages.iter().any(|m| m.tool_call_id.is_some());
+        let tool_results: Vec<&str> = req
+            .messages
+            .iter()
+            .filter(|m| m.tool_call_id.is_some())
+            .map(|m| m.content.as_str())
+            .collect();
+        let results = tool_results.len();
+        let listed = tool_results.get(1).copied().unwrap_or_default().to_string();
         let call = |name: &str| ToolCall {
-            id: "c".into(),
+            id: format!("c{results}"),
             name: name.into(),
             arguments: json!({}),
         };
@@ -83,6 +91,14 @@ fn model(who: &'static str) -> Arc<MockProvider> {
             let mut start = call("agents.start");
             start.arguments = json!({ "to": "Keeper", "objective": "zzonward" });
             (String::new(), vec![start])
+        } else if said("zzlist") && results == 0 {
+            let mut load = call("load_action");
+            load.arguments = json!({ "name": "agents.list" });
+            (String::new(), vec![load])
+        } else if said("zzlist") && results == 1 {
+            (String::new(), vec![call("agents.list")])
+        } else if said("zzlist") {
+            (listed.clone(), vec![])
         } else if said("zzfile") && !called {
             let mut start = call("agents.start");
             start.arguments = json!({ "to": "Keeper", "objective": "file the notes" });
@@ -2850,6 +2866,72 @@ async fn an_agent_moved_to_the_server_runs_there_and_comes_back() {
         .is_none(),
         "it ended on B"
     );
+}
+
+/// An agent here lists the agents of the person's linked computer from what this computer
+/// knows, with that computer's name (ADR 0175): "zzlist" loads `agents.list`, calls it and
+/// answers with what it gave.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_here_lists_the_agents_made_on_the_linked_computer_with_its_name() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper","title":"Keeper"}}),
+    )
+    .await
+    .unwrap();
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &a,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"lead"}}),
+    )
+    .await
+    .unwrap();
+    until("Keeper is listed here", async || {
+        row_of(
+            &a.call("agents", json!({"all":true})).await.unwrap(),
+            "keeper",
+        )
+        .is_some()
+    })
+    .await;
+    resource_call(
+        &a,
+        "project",
+        "submit_task",
+        "",
+        json!({"agent":"lead","task":{"objective":"zzlist"}}),
+    )
+    .await
+    .unwrap();
+    let mut answer = String::new();
+    for _ in 0..60 {
+        let graph = resource_call(&a, "project", "graph", "", json!({}))
+            .await
+            .unwrap();
+        answer = graph["tasks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["owner"] == "lead")
+            .find_map(|t| t["result"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        if !answer.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    for expected in ["lead", "keeper", "vps"] {
+        assert!(answer.contains(expected), "{expected}: {answer}");
+    }
+    assert!(!answer.contains("away"), "the computer answers: {answer}");
 }
 
 /// An agent here hands work to an agent made on the linked computer (ADR 0140 amendment): on

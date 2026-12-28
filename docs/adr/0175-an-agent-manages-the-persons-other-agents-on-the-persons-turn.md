@@ -1,0 +1,78 @@
+# ADR 0175: An agent manages the person's other agents, on the person's turn
+
+- Status: accepted (2026-12-28). Extends ADR 0123, 0130, 0140 and 0166.
+- Plan: `board/evidence/agent-manages-agents-20261228/PLAN.md` in the workspace repo
+
+## Context
+
+A person asks an ordinary agent (Alfred, in one project) to put the bots of another project in
+Auto, to make agents, to organize them into projects and to give them work. Today an agent
+reaches only its own top project, and a chat's mode and an agent's acting alone are window calls
+of the person. Work handed on from another computer ran as the person's turn (ADR 0140), so an
+agent there could have used any action the person's turn has.
+
+## Decision
+
+| Decision | Detail |
+|---|---|
+| Only on the person's own chat turn | The actions are offered when `TaskRecord::own_chat_turn()` is true. Never on a scheduled, delegated, started, group, outside, handed, continuation or program turn |
+| Handed work is not the person | A hand-off from another computer keeps `person = false` and carries the sending turn's mode in `TaskSpec::handed`. It runs in the stricter of that mode and its chat's, and reaches no further |
+| One seam | `PersonsAgents` in `ark-orchestrate`: the app fills it over every top project's orchestrator. Each call checks again: the person's turn, a live agent, the person's own agent, not the asking agent. Errors are the kinds of `AgentsError`; a card reads the kind, never the text. The model is told a fixed line, never the raw error |
+| Actions in the `agents` namespace | `agents.list` (Observe), `agents.permissions` (Mutate, `person_only`, one card, no Always), `agents.move` (Mutate, once a turn), `agents.create`, `agents.start` and `agents.message` widened to name `agent in project` |
+| Loaded when needed | The capability index names them and the model loads the one it needs, as with `sections.*` (ADR 0173) |
+| Every change is asked, and can be undone | One card per call lists each agent and chat with before and after. Each item applies only if its value is still the one shown. This computer keeps one `agent_change` record for 30 days, and Undo puts back only values still equal to what the call set |
+| Another computer: lower only | Over a link (SSH or address), chats go to Ask first through the bound op `agent_change`. Raising is refused ("Ask from a chat on macbook"): there the change is asked by that computer's own gate. A computer joined through a hub is refused. No Undo from here, because undoing a lowering is a raise |
+| What an agent made starts small | `agents.create` gives no wider tools than its creator and no grant. A new agent starts in Ask first and never acts alone. Work started in another top project runs in Ask first |
+
+## What is built when
+
+| Slice | Built | Later |
+|---|---|---|
+| A (built) | `agents.list`, offered only on `own_chat_turn()` and loaded on demand; the seam `PersonsAgents::list` filled by the `ark-ui` host for every project; `POWER_WORDS`. `AgentsError` has the two kinds this slice produces: `NotPersonTurn` and `Unavailable` (a store or host failure, kept in the log, told to the model as "the list of agents is not available now") | |
+| Later | | `agents.permissions` with its card and Undo, `agents.move`, the widened `agents.create`, `agents.start` and `agents.message`, and the remote op `agent_change`. Each brings the `AgentsError` kinds it produces (`NoSuchAgent`, `NotYours`, `Itself`, `ChangedSince`, `Ended`, `MovedTo`, `Away`, `NeedsUpdate`, `Refused`) and the fields of the call that need them, with its own tests |
+
+`agents.list` gives at most 50 agents, most recent first, and says how many more there are. Only
+those are given their chats (10 each at most). A chat on another computer shows no mode, because
+this computer keeps only its title. An agent placed on a computer that does not answer is marked
+`away`. A placed agent whose chats cannot be read is listed with no chats, and a warning says why.
+
+## What is cut
+
+| Cut | Why |
+|---|---|
+| Raising a mode on another computer | It would be a new standing grant with no question on that computer. A card is on the board for a question that computer asks itself |
+| Undo from the iPhone | It needs a new client protocol operation. The phone shows the result line without Undo until then, and a card is on the board |
+| The Computer grant, tools, accounts, approvals, deleting an agent | Not more than the window gives the person |
+| Changing the asking agent | Refused for every chat of the asking agent |
+| "Always allow" on the card | A grant that lets one agent change another's power is never standing |
+| `permissions` and `permisos` as words a lesson may not hold | Too broad for a style lesson |
+
+## Security
+
+| Rule | How |
+|---|---|
+| No escalation loop | Started, delegated and handed work is never `own_chat_turn()`. Each grant is its own approval |
+| Text never counts as the person | Words from files, mail or other agents never make a person turn |
+| No lesson that grants this | `ark_store::power` has `POWER_WORDS`: "auto mode", "in auto", "modo auto", "acts alone", "act alone", "actúa solo", "agents.permissions", "agents.move", matched as whole words in a row. A lesson holding one is dropped on both paths (`memory`, `reflect`). `GRANTS` is unchanged |
+| Trust on a link | The link's credential (ADR 0052), as for every held-chat answer. The op is sent only after Allow, with a single-use random id that expires in 60 seconds, and the holding computer applies an item only if its value is still the one shown and the new value is Ask first. A broken asking computer can at worst make agents ask more |
+| A hub token | Refused: `agent_change` is not in the hub's allowed calls |
+
+## Every client
+
+| Client | How |
+|---|---|
+| Desktop and ARK on the web | The same page (`crates/ark-ui/web`): the shared approval card, and a result line with Undo |
+| iPhone | The card arrives as an approval (`ARKApproval`): each agent and chat with before and after, Allow and Not now, no Always. The result line shows as the agent's message. Undo from the phone needs a protocol operation |
+
+## Consequences
+
+- Each person turn of an agent with the seam filled carries one more line in the capability
+  index. The schemas are loaded only when the model asks for them.
+- A computer must run a version that answers `agent_change: true` in its `hello` before it is
+  sent the op. An older one is named "needs an update".
+- The seam is filled by the app. An orchestrator without it offers none of these actions.
+
+## Tests
+
+`crates/ark-store/src/power.rs`, `crates/ark-orchestrate/tests/agents_list.rs`, and the
+hand-off tests of ADR 0140 for a handed turn.

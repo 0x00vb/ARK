@@ -47,6 +47,7 @@ mod names;
 mod orchestrator;
 pub mod others;
 mod participants;
+pub mod persons_agents;
 mod record;
 pub mod schedule;
 mod section_tools;

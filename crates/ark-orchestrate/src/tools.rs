@@ -28,6 +28,7 @@ use serde_json::{json, Value};
 use crate::board::{self, WorkChange, WorkItem, WorkState};
 use crate::group::{self, Candidate, Request};
 use crate::orchestrator::{valid_name, Inner};
+use crate::persons_agents::{AgentsError, PersonsAgents, AGENTS_LISTED};
 use crate::record::{AgentState, TaskRecord};
 use crate::spec::{AgentSpec, TaskSpec};
 use crate::Orchestrator;
@@ -41,6 +42,7 @@ pub const GROUPS_SET: &str = "groups.set";
 pub const WORK_LATER: &str = "work.later";
 pub const START: &str = "agents.start";
 pub const OPEN_CHAT: &str = "agents.open_chat";
+pub const AGENTS_LIST: &str = "agents.list";
 pub const SCHEDULE: &str = "agents.schedule";
 pub const UNSCHEDULE: &str = "agents.unschedule";
 pub const BOARD_LIST: &str = "board.list";
@@ -378,6 +380,8 @@ pub(crate) struct AgentTools {
     /// It may open a chat of its own on another model, whose result comes back here
     /// (ADR 0152).
     pub opens_chat: bool,
+    /// On the person's own chat turn: the person's agents in every project (ADR 0175).
+    pub lists_agents: Option<Arc<dyn PersonsAgents>>,
 }
 
 /// The schedule tools a chat turn of a named agent has.
@@ -534,6 +538,16 @@ impl Adapter for AgentTools {
                 })),
             );
         }
+        if self.lists_agents.is_some() {
+            v.push(
+                ActionDescriptor::new(
+                    AGENTS_LIST,
+                    "list every agent the person has, in every project and on every computer: its project, folder, model, its chats with their mode (plan, manual is Ask first, auto; none when the chat is on another computer), whether it acts alone, its groups, its computer and whether that computer is away; at most 50, most recent first, and `more` says how many were left out",
+                    RiskTier::Observe,
+                )
+                .volatile(),
+            );
+        }
         v.extend(
             self.scheduling(|view, offer| view.actions(offer.schedule, offer.unschedule))
                 .unwrap_or_default(),
@@ -600,6 +614,24 @@ impl Adapter for AgentTools {
                 Ok(ActionOutput::json(
                     json!({ "agent": a.name, "role": a.spec.role, "state": a.state }),
                 ))
+            }
+            AGENTS_LIST => {
+                let seam = self
+                    .lists_agents
+                    .as_ref()
+                    .ok_or_else(|| AdapterError::UnknownAction(action.to_string()))?;
+                let error = |e: AgentsError| AdapterError::Tool(e.to_string());
+                if !orch.is_own_turn_of(&self.task, &self.agent) {
+                    return Err(error(AgentsError::NotPersonTurn));
+                }
+                let mut agents = seam.list().await.map_err(error)?;
+                let more = agents.len().saturating_sub(AGENTS_LISTED);
+                agents.truncate(AGENTS_LISTED);
+                Ok(ActionOutput::json(if more == 0 {
+                    json!({ "agents": agents })
+                } else {
+                    json!({ "agents": agents, "more": more })
+                }))
             }
             OPEN_CHAT => {
                 if !self.opens_chat {
@@ -2251,5 +2283,121 @@ mod tests {
         assert!(cut);
         let (b, _) = budget_of(&json!({ "budget": { "max_minutes": 0 } }));
         assert_eq!(b.unwrap().timeout_secs, None, "zero is not a limit");
+    }
+
+    struct NoBlobs;
+
+    impl ark_tools::BlobResolver for NoBlobs {
+        fn path(&self, _: &ark_core::ArtifactId) -> Option<std::path::PathBuf> {
+            None
+        }
+        fn read(&self, id: &ark_core::ArtifactId) -> ark_tools::Result<Vec<u8>> {
+            Err(AdapterError::ArtifactNotFound(id.to_string()))
+        }
+    }
+
+    struct Roster(std::sync::atomic::AtomicUsize);
+
+    #[async_trait::async_trait]
+    impl PersonsAgents for Roster {
+        async fn list(&self) -> Result<Vec<crate::persons_agents::PersonAgent>, AgentsError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(Vec::new())
+        }
+    }
+
+    async fn world() -> (tempfile::TempDir, Orchestrator) {
+        let dir = tempfile::tempdir().unwrap();
+        let ark = ark_sdk::Ark::builder()
+            .store_root(dir.path())
+            .provider(Arc::new(ark_model::MockProvider::new("unused", vec![])))
+            .planner(false)
+            .critic(false)
+            .build()
+            .unwrap();
+        let project = ark.create_project("p", "").unwrap();
+        let model = Arc::new(
+            ark_model::MockProvider::new("m", vec![]).with_fallback(|_| ark_model::Completion {
+                content: "ok".into(),
+                tool_calls: vec![],
+                usage: ark_model::Usage::default(),
+            }),
+        );
+        let o = Orchestrator::builder(&ark, &project)
+            .configure_models(move |b| b.provider("m", model as Arc<dyn ark_model::Provider>))
+            .build()
+            .unwrap();
+        (dir, o)
+    }
+
+    /// A turn of `alfred`: the person's own, a hand-off from another computer, or a group's.
+    async fn turn(o: &Orchestrator, kind: &str) -> TaskRecord {
+        let chat = o.start_thread("alfred").unwrap();
+        let mut spec = TaskSpec::new(kind).thread(&chat);
+        match kind {
+            "own" => spec.person = true,
+            "handed" => spec.handed = Some(ark_core::ExecutionMode::Auto),
+            _ => spec.group_turn = true,
+        }
+        o.run("alfred", spec).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn agents_list_runs_only_on_the_persons_own_turn() {
+        let (_dir, o) = world().await;
+        o.spawn(AgentSpec::new("alfred").model("m")).await.unwrap();
+        let roster = Arc::new(Roster(Default::default()));
+        let on = |task: &TaskRecord| AgentTools {
+            orch: Arc::downgrade(&o.inner),
+            agent: "alfred".into(),
+            task: task.id.clone(),
+            delegates: Vec::new(),
+            contacts: Vec::new(),
+            can_create: false,
+            schedule: None,
+            comes_back: false,
+            opens_chat: false,
+            lists_agents: Some(roster.clone()),
+        };
+        let ctx = || ark_tools::RunCtx::new(&NoBlobs);
+        let own = turn(&o, "own").await;
+        let given = on(&own).run(AGENTS_LIST, json!({}), &ctx()).await;
+        assert!(given.is_ok(), "{:?}", given.err());
+        for kind in ["handed", "group"] {
+            let t = turn(&o, kind).await;
+            let refused = on(&t).run(AGENTS_LIST, json!({}), &ctx()).await;
+            match refused {
+                Err(AdapterError::Tool(said)) => {
+                    assert_eq!(said, AgentsError::NotPersonTurn.to_string(), "{kind}")
+                }
+                other => panic!("{kind}: {:?}", other.map(|o| o.output)),
+            }
+        }
+        // Another agent's turn is not this agent's.
+        let mut other = on(&own);
+        other.agent = "someone".into();
+        assert!(other.run(AGENTS_LIST, json!({}), &ctx()).await.is_err());
+        assert_eq!(roster.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn only_the_persons_own_turn_of_an_agent_the_tools_name_may_list_agents() {
+        let (_dir, o) = world().await;
+        let alfred = o.spawn(AgentSpec::new("alfred").model("m")).await.unwrap();
+        let limited = o
+            .spawn(AgentSpec::new("limited").model("m").tools(["board.*"]))
+            .await
+            .unwrap();
+        let mut program = alfred.clone();
+        program.spec.model = Some("agent:claude".into());
+        let own = turn(&o, "own").await;
+        assert!(crate::orchestrator::may_list_agents(&own, &alfred));
+        assert!(!crate::orchestrator::may_list_agents(&own, &limited));
+        assert!(program.on_program(), "the model names an agent program");
+        assert!(!crate::orchestrator::may_list_agents(&own, &program));
+        for kind in ["handed", "group"] {
+            let t = turn(&o, kind).await;
+            assert!(!crate::orchestrator::may_list_agents(&t, &alfred), "{kind}");
+        }
     }
 }

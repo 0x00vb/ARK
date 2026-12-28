@@ -172,10 +172,17 @@ impl SessionRecord {
     /// stored record becomes the live one, so the stored copy is settled the next time it is
     /// written.
     fn settled(mut self) -> Self {
-        if self.execution_mode_revision == 0 {
-            self.execution_mode = ExecutionMode::Auto;
-        }
+        self.execution_mode = self.mode();
         self
+    }
+
+    /// The mode the chat's next turn runs in: Auto when nobody chose one (revision 0).
+    pub fn mode(&self) -> ExecutionMode {
+        if self.execution_mode_revision == 0 {
+            ExecutionMode::Auto
+        } else {
+            self.execution_mode
+        }
     }
 
     pub fn empty(

@@ -2825,3 +2825,104 @@ async fn a_tool_result_teaches_nothing() {
     );
     assert_eq!(learned(dir.path()), Vec::<String>::new());
 }
+
+/// Loads `agents.list`, calls it, then answers with what it gave.
+fn lists_the_persons_agents() -> Arc<MockProvider> {
+    Arc::new(MockProvider::new("m", vec![]).with_fallback(|req| {
+        let results: Vec<String> = req
+            .messages
+            .iter()
+            .filter(|m| m.tool_call_id.is_some())
+            .map(|m| m.content.clone())
+            .collect();
+        let call = |name: &str, arguments: Value| Completion {
+            content: String::new(),
+            tool_calls: vec![ToolCall {
+                id: format!("c{}", results.len()),
+                name: name.into(),
+                arguments,
+            }],
+            usage: Usage::default(),
+        };
+        match results.len() {
+            0 => call("load_action", json!({ "name": "agents.list" })),
+            1 => call("agents.list", json!({})),
+            _ => Completion {
+                content: results[1].clone(),
+                tool_calls: vec![],
+                usage: Usage::default(),
+            },
+        }
+    }))
+}
+
+async fn finished_task(host: &Client, task: &Value) -> Value {
+    let mut done = Value::Null;
+    for _ in 0..500 {
+        done = host.call("task", json!({"task":task})).await.unwrap()["task"].clone();
+        if done["state"] == "done" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(done["state"], "done", "{done}");
+    done
+}
+
+/// An agent the person asks in its own chat lists their agents of every project, with the project
+/// and the mode of each chat (ADR 0175). The list comes from what the host keeps: no model of
+/// the other project's agent runs for it.
+#[tokio::test]
+async fn an_agent_on_the_persons_turn_sees_their_agents_of_every_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open_with(
+        dir.path(),
+        Arc::new(AtomicUsize::new(0)),
+        lists_the_persons_agents(),
+    )
+    .await;
+    host.call("spawn_agent", json!({"spec":{"name":"alfred"}}))
+        .await
+        .unwrap();
+    host.call("switch_project", json!({"name":"redagro"}))
+        .await
+        .unwrap();
+    host.call(
+        "spawn_agent",
+        json!({"spec":{"name":"redagro-cmo","allow_mutate":true}}),
+    )
+    .await
+    .unwrap();
+    // One chat of the bot that asks before every change, with a turn so that it is listed.
+    let chat = asking_chat(&host, "redagro-cmo").await;
+    let bot = host
+        .call(
+            "submit_task",
+            json!({"agent":"redagro-cmo","request_id":"b1","task":{"objective":"hi","thread":chat}}),
+        )
+        .await
+        .unwrap()["task"]
+        .clone();
+    finished_task(&host, &bot).await;
+
+    host.call("switch_project", json!({"name":"test"}))
+        .await
+        .unwrap();
+    let sent = host
+        .call(
+            "submit_task",
+            json!({"agent":"alfred","request_id":"l1","task":{"objective":"which agents do I have?"}}),
+        )
+        .await
+        .unwrap();
+    let done = finished_task(&host, &sent["task"]).await;
+    let listed = done["result"].as_str().expect("it answered with the list");
+    let here = if cfg!(target_os = "macos") {
+        "This Mac"
+    } else {
+        "This computer"
+    };
+    for expected in ["alfred", "redagro-cmo", "redagro", "manual", here] {
+        assert!(listed.contains(expected), "{expected}: {listed}");
+    }
+}

@@ -2715,3 +2715,9 @@ test("an import takes away the Undo of the change before it", () => fixture(asyn
   await page.locator('.sect input[type="file"]').setInputFiles({ name: "more.csv", mimeType: "text/csv", buffer: Buffer.from("Name\nAda\n") });
   await page.waitForFunction(() => !document.querySelector("#toast button"), null, { timeout: 2000 });
 }));
+
+test("the name of a task keeps clear of the edge that shows it is chosen", () => fixture(async (page, { control }) => {
+  await seed(page, control, "plan");
+  const gap = await page.locator(".task-open").first().evaluate((el) => el.querySelector(".task-title").getBoundingClientRect().left - el.getBoundingClientRect().left);
+  assert.ok(gap >= 8, `${gap}px`);
+}));

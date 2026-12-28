@@ -3212,14 +3212,14 @@ button.ticket-property:disabled { cursor: default; }
 .plan-group:first-child { margin-top: 4px; }
 
 .task-row { display: flex; align-items: center; border-radius: 12px; }
-.task-tick { position: relative; flex: none; display: grid; place-items: center; width: 40px; height: 40px; margin: 0; padding: 0; border: 0; border-radius: 12px; background: transparent; color: transparent; cursor: pointer; }
-.task-tick::before { content: ""; position: absolute; inset: 11px; box-sizing: border-box; border: 1.5px solid var(--text-3); border-radius: 50%; transition: background-color 150ms var(--ease), border-color 150ms var(--ease), scale 150ms var(--ease); }
+.task-tick { position: relative; flex: none; display: grid; place-items: center; width: 32px; height: 40px; margin: 0; padding: 0; border: 0; border-radius: 12px; background: transparent; color: transparent; cursor: pointer; }
+.task-tick::before { content: ""; position: absolute; inset: 11px 3px 11px 11px; box-sizing: border-box; border: 1.5px solid var(--text-3); border-radius: 50%; transition: background-color 150ms var(--ease), border-color 150ms var(--ease), scale 150ms var(--ease); }
 .task-tick:active::before { scale: 0.88; }
-.task-tick svg { position: relative; width: 11px; height: 11px; }
+.task-tick svg { position: relative; left: 4px; width: 11px; height: 11px; }
 .task-tick[aria-checked="true"]::before { background: var(--accent); border-color: var(--accent); }
 .task-tick[aria-checked="true"] { color: var(--accent-fg); }
 .task-tick:disabled { cursor: default; opacity: 0.6; }
-.task-open { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) fit-content(160px) 76px 24px; align-items: center; column-gap: 12px; min-height: 40px; padding: 0 12px 0 0; border: 0; border-radius: 12px; background: transparent; color: var(--text); font: 14px var(--font); text-align: left; cursor: pointer; }
+.task-open { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) fit-content(160px) 76px 24px; align-items: center; column-gap: 12px; min-height: 40px; padding: 0 12px 0 8px; border: 0; border-radius: 12px; background: transparent; color: var(--text); font: 14px var(--font); text-align: left; cursor: pointer; }
 .task-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-row[data-status="done"] .task-title, .task-card[data-status="done"] .task-title { color: var(--text-3); }
 .task-meta { flex: none; text-align: right; white-space: nowrap; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -3364,6 +3364,7 @@ button.ticket-property:disabled { cursor: default; }
 }
 @media (pointer: coarse) {
   .side-row, .task-open, .note-item { min-height: 44px; }
+  .task-tick svg { left: 0; }
   .task-tick { width: 44px; height: 44px; }
   .task-tick::before { inset: 13px; }
   .note-add { font-size: 16px; }

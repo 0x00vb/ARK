@@ -281,7 +281,7 @@ images read only
 | `files.list {path}`, `files.search {query, path}` | Files under a folder; lines, cells and blocks that contain a text. Run on their own |
 | `files.read {path, sheet, range, from}` | Text with line numbers; a spreadsheet as rows with cell names and formulas; a document as numbered Markdown blocks. Bounded; the answer says what to read next. Carries the file's `version` |
 | `files.write {path, text \| rows \| sheets}` | A whole new file, or a replacement. A document from Markdown, a spreadsheet from rows (`=` starts a formula). Asks |
-| `files.edit {path, edits, version}` | Part of a file, the rest kept: `{cell, value}`, `{cell, rows}`, `{clear}`, `{add_sheet, rows}`, `{rename_sheet, to}`, `{delete_sheet}`; `{block, text}`, `{after, text}`, `{delete}`; `{find, replace}`. With `version`, refused if the file changed since. Asks |
+| `files.edit {path, edits, version}` | Part of a file, the rest kept: `{cell, value}`, `{cell, rows}`, `{clear}`, `{add_sheet, rows}`, `{rename_sheet, to}`, `{delete_sheet}`; `{block, text}`, `{after, text}`, `{delete}`; `{find, replace}`. With `version`, refused if the file changed since. Says which other text files (not Markdown) name a changed text file, when at most six do. Asks |
 
 A new format is a `Format` (`read`, `edit`, `create`) in `ark_files::FORMATS`. One that reads
 into an existing shape (`Content::Sheet`, `Document`, `Text`) needs nothing else: the tools,

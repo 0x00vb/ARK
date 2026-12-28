@@ -28,6 +28,11 @@ pub const ACTIONS: &[&str] = &[LIST, READ, SEARCH, WRITE, EDIT];
 const SEARCH_BYTES: u64 = 4 * 1024 * 1024;
 const SEARCH_HITS: usize = 60;
 const LIST_ENTRIES: usize = 400;
+const NAMED_FILES: usize = 6;
+const NAMED_ENTRIES: usize = 5_000;
+const NAMED_BYTES: u64 = 8 * 1024 * 1024;
+const NAMED_FILE_BYTES: u64 = 256 * 1024;
+const NAMED_TIME: std::time::Duration = std::time::Duration::from_millis(500);
 /// Folders a listing or search skips.
 const SKIP: &[&str] = &[
     ".git",
@@ -289,6 +294,14 @@ impl Adapter for Files {
                 {
                     what.push_str(". Block numbers moved: read again before editing by number");
                 }
+                let (named, partly) = named_in(&root, &file.path);
+                if !named.is_empty() {
+                    what.push_str(&format!(
+                        ". Named in {}{}: what uses this file must still work",
+                        named.join(", "),
+                        if partly { " and maybe more" } else { "" }
+                    ));
+                }
                 Ok(saved(&root, file, what, was))
             }
             other => Err(AdapterError::UnknownAction(other.into())),
@@ -514,6 +527,84 @@ fn walk(root: &Path, dir: &Path, depth: usize, max: usize, out: &mut Vec<Json>) 
             out.push(json!({ "path": rel, "bytes": meta.len() }));
         }
     }
+}
+
+/// The text files under `root` that name the text file `rel`, as `fields` in `import fields`,
+/// and whether some were not looked at. Empty when more than [`NAMED_FILES`] do: then the name
+/// is a common word. It runs at every edit, so it stops at [`NAMED_ENTRIES`] entries,
+/// [`NAMED_BYTES`] of text or [`NAMED_TIME`] (a folder on a network), the file's own folder first. Markdown is left out: prose
+/// uses such names as plain words. A file it cannot read as text is passed over.
+fn named_in(root: &Path, rel: &str) -> (Vec<String>, bool) {
+    let nothing = (Vec::new(), false);
+    let stem = Path::new(rel).file_stem().and_then(|s| s.to_str());
+    let Some(stem) = stem.filter(|s| s.chars().count() >= 3) else {
+        return nothing;
+    };
+    let (Ok(top), Ok(file)) = (crate::inside(root, ""), crate::inside(root, rel)) else {
+        return nothing;
+    };
+    if crate::kind_of(rel) != Kind::Text {
+        return nothing;
+    }
+    let mut named = Vec::new();
+    let (mut entries_left, mut bytes_left) = (NAMED_ENTRIES, NAMED_BYTES);
+    let started = std::time::Instant::now();
+    let mut seen = std::collections::HashSet::new();
+    let mut folders: std::collections::VecDeque<_> =
+        file.parent().map(Path::to_path_buf).into_iter().collect();
+    folders.push_back(top);
+    while let Some(folder) = folders.pop_front() {
+        if !seen.insert(folder.clone()) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entries_left == 0 || started.elapsed() > NAMED_TIME {
+                return (named, true);
+            }
+            entries_left -= 1;
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else { continue };
+            if skipped(&entry.file_name().to_string_lossy()) || path == file {
+                continue;
+            }
+            if meta.is_dir() {
+                folders.push_back(path);
+                continue;
+            }
+            let other = crate::relative(root, &path);
+            // Not a link, a pipe or a device: reading one may never end.
+            if !meta.is_file() || crate::kind_of(&other) != Kind::Text {
+                continue;
+            }
+            // Data and logs, which would use up the bytes the code needs.
+            if meta.len() > NAMED_FILE_BYTES {
+                continue;
+            }
+            if meta.len() > bytes_left {
+                return (named, true);
+            }
+            bytes_left -= meta.len();
+            if std::fs::read_to_string(&path).is_ok_and(|text| has_word(&text, stem)) {
+                named.push(other);
+                if named.len() > NAMED_FILES {
+                    return nothing;
+                }
+                named.sort();
+            }
+        }
+    }
+    (named, false)
+}
+
+fn has_word(text: &str, word: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(word).any(|(at, _)| {
+        !text[..at].chars().next_back().is_some_and(part)
+            && !text[at + word.len()..].chars().next().is_some_and(part)
+    })
 }
 
 /// Lines (cells, blocks) containing `needle` (lowercase) under `dir`, or in `dir` when it is a
@@ -910,6 +1001,93 @@ mod tests {
             .await
             .unwrap();
         assert!(before(&out).is_empty(), "nothing changed");
+    }
+
+    #[tokio::test]
+    async fn an_edit_says_which_files_name_the_one_it_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let put = |path: &str, text: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        put("fields.py", "def fields(line):\n    return line\n");
+        put("shop/orders.py", "from fields import fields\n");
+        put("test_fields_table.py", "import subfields\n");
+        put("node_modules/x.js", "fields\n");
+        let edit = |path: &str| json!({"path": path, "edits": [{"find": "return line", "replace": "return [line]"}]});
+        let out = run(root, EDIT, edit("fields.py")).await.unwrap();
+        let summary = said(&out, EDIT);
+        assert!(
+            summary.contains("Named in shop/orders.py: what uses this file must still work"),
+            "{summary}"
+        );
+        // A name every file has says nothing about this one.
+        for i in 0..=NAMED_FILES {
+            put(&format!("notes/{i}.py"), "fields\n");
+        }
+        put("fields.py", "return line\n");
+        let out = run(root, EDIT, edit("fields.py")).await.unwrap();
+        assert!(!said(&out, EDIT).contains("Named in"));
+    }
+
+    #[test]
+    fn what_names_a_file_is_looked_for_within_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let put = |path: &str, text: &[u8]| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let found = |rel: &str| named_in(root, rel);
+        put("shop/fields.py", b"fields");
+        for unseen in [".env", ".hidden/a.py", "node_modules/a.py", "README.md"] {
+            put(unseen, b"fields");
+        }
+        put("latin1.txt", b"fields \xe9");
+        put("accents.txt", "ñfields fieldsñ".as_bytes());
+        assert_eq!(found("shop/fields.py"), (vec![], false));
+        put("use.txt", "ñ fields ñ".as_bytes());
+        assert_eq!(found("shop/fields.py"), (vec!["use.txt".into()], false));
+        put("ab.py", b"");
+        put("use2.txt", b"ab README");
+        assert_eq!(found("ab.py"), (vec![], false));
+        assert_eq!(found("README.md"), (vec![], false));
+        #[cfg(unix)]
+        {
+            let outside = tempfile::tempdir().unwrap();
+            std::fs::write(outside.path().join("out.py"), "fields").unwrap();
+            std::os::unix::fs::symlink(outside.path(), root.join("away")).unwrap();
+            std::os::unix::fs::symlink(outside.path().join("out.py"), root.join("out.py")).unwrap();
+            std::os::unix::fs::symlink(root, root.join("loop")).unwrap();
+            let pipe = root.join("pipe.txt");
+            let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+            assert!(made.unwrap().success());
+            assert_eq!(found("shop/fields.py"), (vec!["use.txt".into()], false));
+        }
+        // Past the limit the file's own folder has been looked at, and the list says it is not all.
+        put("shop/orders.py", b"import fields");
+        for i in 0..NAMED_ENTRIES {
+            std::fs::create_dir_all(root.join(format!("empty/{i}"))).unwrap();
+        }
+        let (named, partly) = found("shop/fields.py");
+        assert!(
+            partly && named.contains(&"shop/orders.py".to_string()),
+            "{named:?}"
+        );
+        std::fs::remove_dir_all(root.join("empty")).unwrap();
+        put("shop/a.log", &vec![b' '; NAMED_BYTES as usize + 1]);
+        let all = vec!["shop/orders.py".into(), "use.txt".into()];
+        assert_eq!(found("shop/fields.py"), (all, false));
+        for i in 0..=NAMED_BYTES / NAMED_FILE_BYTES {
+            put(
+                &format!("text/{i}.txt"),
+                &vec![b' '; NAMED_FILE_BYTES as usize],
+            );
+        }
+        assert!(found("shop/fields.py").1);
     }
 
     /// What a small model tried when looking for a file it was told about (the `files-edit`

@@ -1,3 +1,13 @@
+# An edit names the files that use the changed one (2026-12-28)
+
+| Item | State |
+|---|---|
+| Where | Branch `callers`, on main after sections; not in a tag |
+| Found | Harness comparison, `must-verify`: an agent changed a function, tried the example it was given and closed; another file broke. ARK Desktop 0.37.0 passed 1 of 6, Claude Code 4 of 6 (Haiku) |
+| Change | `files.edit` says which text files name the changed one (`named_in`, `crates/ark-files/src/tool.rs`), within limits; at most 83 ms on this workspace, first read |
+| Measured | Same source with and without it, Haiku: 6 of 6 against 0 of 6 on that task; three other tasks 6 of 6 both ways. Measured before the limits were tightened; the text is the same. `../board/evidence/harness-compare-20261228/named-in/README.md` |
+| Not verified | Other models, a network folder, a second hard task |
+
 # On main, not tagged: sections, the runtime half (2026-12-28)
 
 | Item | State |

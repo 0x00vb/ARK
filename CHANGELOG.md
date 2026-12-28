@@ -28,6 +28,7 @@
 - A chevron on an agent in the sidebar shows its last three chats, the ones at work first.
 - Settings, Agents, For every agent: one text every agent reads after its own role, the same on every computer (ADR 0171). `ark_runtime::instructions`; window calls `instructions`, `instructions_set`.
 - A web address in a reply is a link with short words (a GitHub pull request reads `owner/repo#12`), and `[Models](ark:settings/models)` opens that place of the app.
+- `files.edit` says which other text files (not Markdown) name the file it changed ("Named in orders.py, test_orders.py"), so an agent checks what uses it. Nothing is said when more than six do.
 - `ark.setting` takes `page`: "general" or "agents" makes the section a part of that page.
 
 ### Changed

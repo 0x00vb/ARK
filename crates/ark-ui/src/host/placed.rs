@@ -988,6 +988,25 @@ impl Host {
         self.placed_board_view(project, place, &chat, &names).await
     }
 
+    /// The sections of a project's copy on `place`, read and changed there. A write that got no
+    /// answer can be sent again: its key makes it one.
+    pub(super) async fn placed_sections(
+        &self,
+        project: &str,
+        place: &str,
+        op: &str,
+        input: Value,
+    ) -> anyhow::Result<Value> {
+        let (chat, _) = self.place_chat_of(project, place)?;
+        let asked = json!({ "op": op, "input": input });
+        let limit = if op == "list" { READ } else { CHANGE };
+        let answer = self.place_op(&chat, ResourceOperationKind::Sections, asked);
+        match tokio::time::timeout(limit, answer).await {
+            Ok(answer) => answer,
+            Err(_) => anyhow::bail!("{place} did not answer in time"),
+        }
+    }
+
     /// Refuses a change of an item, a board or an owner the person does not see here.
     async fn placed_work_is_ours(
         &self,

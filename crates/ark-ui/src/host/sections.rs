@@ -11,6 +11,8 @@ use ark_sdk::prelude::ark_files;
 use ark_store::sections::{Batch, Offer, Proposal, RowOp, Search, SectionsError, MAX_ROWS};
 use serde::Deserialize;
 
+use std::collections::BTreeMap;
+
 use super::*;
 
 const ROWS: usize = 200;
@@ -110,6 +112,11 @@ impl Host {
         project: &str,
         params: &Value,
     ) -> anyhow::Result<Value> {
+        let op = params["op"].as_str().unwrap_or_default();
+        let input = params.get("input").cloned().unwrap_or_else(|| json!({}));
+        if let Some(place) = params["place"].as_str().filter(|place| !place.is_empty()) {
+            return self.placed_sections(project, place, op, input).await;
+        }
         let top = self
             .engine
             .store
@@ -117,121 +124,145 @@ impl Host {
             .filter(|p| p.parent.is_none())
             .ok_or_else(|| anyhow::anyhow!("there is no project `{project}` here"))?;
         let o = self.siblings.project_orchestrator(&top.id)?;
-        let input = params.get("input").cloned().unwrap_or_else(|| json!({}));
-        let operation = serde_json::from_value(json!({ "op": params["op"], "input": input }))?;
-        let touched: Vec<String> = match &operation {
-            Operation::Write { ops, .. } => ops.iter().map(|op| op.row().to_string()).collect(),
-            _ => Vec::new(),
-        };
-        let done = match operation {
-            Operation::List {} => o.read_sections(|store, scope| {
-                let mut listed = Vec::new();
-                for section in store.sections(scope)? {
-                    let rows = store.count_section_rows(scope, &section.id)?;
-                    listed.push(json!({ "section": section, "rows": rows }));
-                }
-                Ok(json!({ "sections": listed, "offers": store.section_offers(scope)? }))
-            }),
-            Operation::Rows { section, by } => o.read_sections(|store, scope| {
-                let found = store.find_rows(scope, &section, &by, ROWS)?;
-                Ok(serde_json::to_value(found)?)
-            }),
-            Operation::Row { row } => o.read_sections(|store, scope| {
-                let linking = store.linking_rows(scope, &row, LINKING)?;
-                Ok(json!({ "row": store.section_row(scope, &row)?, "linking": linking }))
-            }),
-            Operation::Offer(mut what) => {
-                let id = uuid::Uuid::new_v4().to_string();
-                if let Proposal::New { shape } = &mut what {
-                    shape.id = uuid::Uuid::new_v4().to_string();
-                }
-                let by = PERSON.to_string();
-                let offer = Offer { id, by, what };
-                o.change_sections(PERSON, |store, scope| {
-                    let shape = store.put_offer(scope, &offer)?;
-                    Ok(json!({ "offer": offer, "shape": shape }))
-                })
-            }
-            Operation::Save { offer } => o.change_sections(PERSON, |store, scope| {
-                Ok(json!({ "section": store.save_offer(scope, &offer)? }))
-            }),
-            Operation::Discard { offer } => o.change_sections(PERSON, |store, scope| {
-                store.discard_offer(scope, &offer)?;
-                Ok(json!({}))
-            }),
-            Operation::Undo { section } => o.change_sections(PERSON, |store, scope| {
-                Ok(json!({ "section": store.undo_section(scope, &section)? }))
-            }),
-            Operation::Write { key, ops } => {
-                let by = PERSON.to_string();
-                let batch = Batch { key, by, ops };
-                o.change_sections(PERSON, |store, scope| {
-                    store.write_rows(scope, &batch)?;
-                    Ok(json!({}))
-                })
-            }
-            Operation::UndoWrite { key } => o.change_sections(PERSON, |store, scope| {
-                store.undo_rows(scope, &key)?;
-                Ok(json!({}))
-            }),
-            Operation::Export { section } => o.read_sections(|store, scope| {
-                let shape = find(store, scope, &section)?;
-                let found = store.find_rows(scope, &shape.id, &Search::default(), MAX_ROWS)?;
-                let name = format!("{}.csv", shape.title);
-                Ok(json!({ "name": name, "text": csv(&shape, &found.rows, &found.names) }))
-            }),
-            Operation::Remove { section } => o.change_sections(PERSON, |store, scope| {
-                store.remove_section(scope, &section)?;
-                Ok(json!({}))
-            }),
-            Operation::Preview(table) => o.read_sections(|store, scope| {
-                let (mut import, digest) = table.read(store, scope)?;
-                let (fits, wrong) = (import.rows.len(), import.wrong.len());
-                import.rows.truncate(PREVIEW);
-                import.wrong.truncate(PREVIEW);
-                let mut told = serde_json::to_value(import)?;
-                told["count"] = json!(fits);
-                told["wrong_count"] = json!(wrong);
-                told["digest"] = json!(digest);
-                Ok(told)
-            }),
-            Operation::Import { key, digest, table } => {
-                o.change_sections(PERSON, |store, scope| {
-                    let (import, now) = table.read(store, scope)?;
-                    if now != digest {
-                        return Err(SectionError::Stale.into());
-                    }
-                    let (count, wrong) = (import.rows.len(), import.wrong.len());
-                    store.import_rows(scope, &table.section, &key, PERSON, import.rows)?;
-                    Ok(json!({ "count": count, "wrong_count": wrong }))
-                })
-            }
-        };
-        match done {
-            // The page has its own words for each code. When someone changed a row first, it shows
-            // both and the person picks.
-            Err(OrchError::Sections(SectionsError::Refused(why))) => {
-                let mut told = json!({ "refused": why });
-                if why == SectionError::Stale {
-                    let now = |row: &String| {
-                        o.read_sections(|store, scope| store.section_row(scope, row))
-                            .ok()
-                    };
-                    told["rows"] = json!(touched.iter().filter_map(now).collect::<Vec<_>>());
-                }
-                Ok(told)
-            }
-            done => Ok(done?),
-        }
+        on(&o, op, input)
     }
 }
 
+/// One operation on the sections of `o`'s project, asked here or from another of the person's
+/// computers.
+pub(super) fn on(o: &Orchestrator, op: &str, input: Value) -> anyhow::Result<Value> {
+    let operation = serde_json::from_value(json!({ "op": op, "input": input }))?;
+    let touched: Vec<String> = match &operation {
+        Operation::Write { ops, .. } => ops.iter().map(|op| op.row().to_string()).collect(),
+        _ => Vec::new(),
+    };
+    let done = match operation {
+        Operation::List {} => o.read_sections(|store, scope| {
+            let mut listed = Vec::new();
+            for section in store.sections(scope)? {
+                let rows = store.count_section_rows(scope, &section.id)?;
+                listed.push(json!({ "section": section, "rows": rows }));
+            }
+            let offers = store.section_offers(scope)?;
+            let shapes = store.sections(scope)?.into_iter();
+            let offered = offers.iter().filter_map(|offered| offered.shape.clone());
+            let decimals = decimals(shapes.chain(offered));
+            Ok(json!({ "sections": listed, "offers": offers, "decimals": decimals }))
+        }),
+        Operation::Rows { section, by } => o.read_sections(|store, scope| {
+            let found = store.find_rows(scope, &section, &by, ROWS)?;
+            Ok(serde_json::to_value(found)?)
+        }),
+        Operation::Row { row } => o.read_sections(|store, scope| {
+            let linking = store.linking_rows(scope, &row, LINKING)?;
+            let row = store.section_row(scope, &row)?;
+            let names = store.row_names(scope, row.values.values().filter_map(linked))?;
+            Ok(json!({ "row": row, "names": names, "linking": linking }))
+        }),
+        Operation::Offer(mut what) => {
+            let id = uuid::Uuid::new_v4().to_string();
+            if let Proposal::New { shape } = &mut what {
+                shape.id = uuid::Uuid::new_v4().to_string();
+            }
+            let by = PERSON.to_string();
+            let offer = Offer { id, by, what };
+            o.change_sections(PERSON, |store, scope| {
+                let shape = store.put_offer(scope, &offer)?;
+                Ok(json!({ "offer": offer, "shape": shape }))
+            })
+        }
+        Operation::Save { offer } => o.change_sections(PERSON, |store, scope| {
+            Ok(json!({ "section": store.save_offer(scope, &offer)? }))
+        }),
+        Operation::Discard { offer } => o.change_sections(PERSON, |store, scope| {
+            store.discard_offer(scope, &offer)?;
+            Ok(json!({}))
+        }),
+        Operation::Undo { section } => o.change_sections(PERSON, |store, scope| {
+            Ok(json!({ "section": store.undo_section(scope, &section)? }))
+        }),
+        Operation::Write { key, ops } => {
+            let by = PERSON.to_string();
+            let batch = Batch { key, by, ops };
+            o.change_sections(PERSON, |store, scope| {
+                store.write_rows(scope, &batch)?;
+                Ok(json!({}))
+            })
+        }
+        Operation::UndoWrite { key } => o.change_sections(PERSON, |store, scope| {
+            store.undo_rows(scope, &key)?;
+            Ok(json!({}))
+        }),
+        Operation::Export { section } => o.read_sections(|store, scope| {
+            let shape = find(store, scope, &section)?;
+            let found = store.find_rows(scope, &shape.id, &Search::default(), MAX_ROWS)?;
+            let name = format!("{}.csv", shape.title);
+            Ok(json!({ "name": name, "text": csv(&shape, &found.rows, &found.names) }))
+        }),
+        Operation::Remove { section } => o.change_sections(PERSON, |store, scope| {
+            store.remove_section(scope, &section)?;
+            Ok(json!({}))
+        }),
+        Operation::Preview(table) => o.read_sections(|store, scope| {
+            let (mut import, digest) = table.read(store, scope)?;
+            let (fits, wrong) = (import.rows.len(), import.wrong.len());
+            import.rows.truncate(PREVIEW);
+            import.wrong.truncate(PREVIEW);
+            let mut told = serde_json::to_value(&import)?;
+            told["count"] = json!(fits);
+            told["wrong_count"] = json!(wrong);
+            told["digest"] = json!(digest);
+            let cells = import.rows.iter().flat_map(BTreeMap::values).flatten();
+            told["names"] = json!(store.row_names(scope, cells.filter_map(linked))?);
+            Ok(told)
+        }),
+        Operation::Import { key, digest, table } => o.change_sections(PERSON, |store, scope| {
+            let (import, now) = table.read(store, scope)?;
+            if now != digest {
+                return Err(SectionError::Stale.into());
+            }
+            let (count, wrong) = (import.rows.len(), import.wrong.len());
+            store.import_rows(scope, &table.section, &key, PERSON, import.rows)?;
+            Ok(json!({ "count": count, "wrong_count": wrong }))
+        }),
+    };
+    match done {
+        // The page has its own words for each code. When someone changed a row first, it shows
+        // both and the person picks.
+        Err(OrchError::Sections(SectionsError::Refused(why))) => {
+            let mut told = json!({ "refused": why });
+            if why == SectionError::Stale {
+                let now = |row: &String| {
+                    o.read_sections(|store, scope| store.section_row(scope, row))
+                        .ok()
+                };
+                told["rows"] = json!(touched.iter().filter_map(now).collect::<Vec<_>>());
+            }
+            Ok(told)
+        }
+        done => Ok(done?),
+    }
+}
+
+fn linked(value: &Cell) -> Option<String> {
+    match value {
+        Cell::Link(row) => Some(row.clone()),
+        _ => None,
+    }
+}
+
+/// How many decimals each currency of these sections has. A browser's own table differs.
+fn decimals(sections: impl Iterator<Item = Section>) -> BTreeMap<String, u32> {
+    let fields = sections.flat_map(|section| section.fields);
+    let currencies = fields.filter_map(|field| match field.kind {
+        FieldKind::Money { currency } => Some((code(&currency), currency.decimals())),
+        _ => None,
+    });
+    currencies.collect()
+}
+
 /// The rows as a spreadsheet opens them: a column a field, no text that runs as a formula.
-fn csv(
-    section: &Section,
-    rows: &[Row],
-    names: &std::collections::BTreeMap<String, String>,
-) -> String {
+fn csv(section: &Section, rows: &[Row], names: &BTreeMap<String, String>) -> String {
     let heads = section.shown().map(|field| match &field.kind {
         FieldKind::Money { currency } => text(&format!("{} ({})", field.label, code(currency))),
         _ => text(&field.label),

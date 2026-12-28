@@ -18,16 +18,27 @@
 | Gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh`, 658 s: every step passed but one WebKit test (Rust 2414 of 2414, node 56, page scenarios 73 of 73, WebKit 394 of 395). That test read the far computer before the save had arrived; it waits for it now, and its file passes whole. Log `../board/evidence/harness-compare-20261228/named-in/ark-ci.log` |
 | Not verified | Other models, a network folder, a second hard task |
 
+# On main, not tagged: the screens of sections (2026-12-28)
+
+| Item | State |
+|---|---|
+| Asked | The owner: sections on every client, the design first. ADR 0173, `../board/evidence/sections-20261228/DESIGN-SCREENS.md` |
+| Change | A section is a row of the sidebar: list or board, search, sort, totals, form, linked rows, offers, import, Undo; the same from any of the person's computers. `section-values.js`, `section-store.js`, `section-form.js`, `sections.js`, `host/sections.rs` |
+| Reviews | qa (haiku), implementation: fail (a file went to the wrong computer, a retried Save made a second row, a computer that is away looked current, Arabic digits), fixed. Recheck: fail (the same on other paths: a form closed after a lost answer, keys and menus on a computer that is away, a file with no known place; a mark that two currencies share), fixed, the first three with a page check; a card moved by key to a removed option has no test. The fixes after the recheck were not reviewed again |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh`, 601 s: Rust 2427 of 2427, page scenarios 74 of 74, node 67 of 67, clippy, release build, simulated bench pass; WebKit 66 failed, all on a fixture that did not know the new `folder_sections` and `agents` calls. The fixtures answer them now and that list passes alone: 395 of 396, 1 skipped. Only test files changed after the gate. Logs and screenshots `../board/evidence/sections-20261228/` (`screens-ci.log`, `screens-webkit-rerun.log`, `screens/`) |
+| Not verified | Two real computers, a real phone, a live model, the Desktop window |
+| Next | Keep in sidebar and Documents |
+
 # On main, not tagged: sections, the runtime half (2026-12-28)
 
 | Item | State |
 |---|---|
 | Asked | The owner: lists a person keeps in ARK (their own fields), made by asking, on every client. Plan `../board/evidence/sections-20261228/PLAN.md`, slices 1, 2 and 4a. ADR 0173 |
-| Change | `ark_core::section`, `section_import`; `ark_store::sections`; `sections.*` for agents, loaded on demand; the window call `folder_sections` (rows with totals, counts, sort, links to a row; offers; import; remove; undo). No page draws them yet |
+| Change | `ark_core::section`, `section_import`; `ark_store::sections`; `sections.*` for agents, loaded on demand; the window call `folder_sections` (rows with totals, counts, sort, links to a row; offers; import; remove; undo) |
 | Gates | qa (haiku) four times on the runtime: each blocker fixed with a test (a repeated batch, undo over a newer row, a row back in a section that is gone, amounts and dates read for sure when they were not). Design gate of the screens: fail, corrected in `DESIGN-SCREENS.md` |
 | Checks | `scripts/ci.sh` without page tests (no page change): 2411 of 2412, the one a race in the test's own wait (`account_scopes_survive_restart_...`), fixed after and 5 of 5 alone; clippy, release build. Simulated bench: success the same, about 23 tokens more a request (one index line), cost +0.1%, baseline regenerated and compared again. After the gate only that test and the baseline changed |
 | Not verified | A live model using `sections.*`; any screen; import from Excel files |
-| Next | The screens on `ui-round`'s components, then plugins with code (ADR 0174) |
+| Next | The screens (above), then plugins with code (ADR 0174) |
 
 # On main, not tagged: the UI round, every computer alike, runs end for silence (2026-12-28)
 

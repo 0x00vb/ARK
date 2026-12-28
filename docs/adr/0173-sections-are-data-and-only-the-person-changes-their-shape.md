@@ -25,6 +25,8 @@ them. Generated code would give each list its own look, its own bugs and its own
 | A file is a path | A file field names a file of the project. It is added, opened and edited as any other, by the person or an agent; a section keeps no copy. The section checks the path's words; the project's file calls resolve it and refuse one that leaves the folder |
 | Brought in after a look | The window call `preview` tells how it read each column, which ones it is not sure of, and the lines that do not fit. `import` takes the preview's digest and is refused when the table reads otherwise now. It then runs as one batch, with one undo |
 | Removed, not deleted | A removed section keeps its rows out of sight. Undo brings all of it back, without links to rows that went meanwhile. It is refused while a section it links to is out of sight |
+| From any computer | Sections cross between the person's computers as tasks and notes do (ADR 0170), for a chat that computer anchors. One operation, `Sections`, carries the same `op` and `input` |
+| List or board | How a person looks at a section is kept in their window. It is not a change of its shape |
 | Loaded when needed | `TurnTools::on_demand`: the capability index names the four actions, and the model loads the one it needs |
 
 ## Consequences
@@ -45,4 +47,6 @@ them. Generated code would give each list its own look, its own bugs and its own
 
 ## Tests
 
-`ark-core` `section::tests`, `crates/ark-store/tests/sections.rs`, `crates/ark-ui/tests/sections.rs`.
+`ark-core` `section::tests`, `crates/ark-store/tests/sections.rs`, `crates/ark-ui/tests/sections.rs`,
+`crates/ark-ui/tests/hub.rs` `the_persons_work_on_the_team_is_done_from_any_window`, and the page
+scenario `a_section_is_kept_and_changed_by_the_person`.

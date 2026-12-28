@@ -3598,6 +3598,269 @@ async function agentConversations(page, fromNewChat = false) {
 scenarios["agent-conversations-consumer"] = page => agentConversations(page);
 scenarios["named-agent-chat"] = page => agentConversations(page, true);
 
+scenarios.sections = async (page) => {
+  await page.waitForFunction(() => window.ark.summary()?.location?.project);
+  const op = (op, input = {}) => page.evaluate(([op, input]) => window.ark.call("folder_sections", { project: window.ark.summary().location.project, op, input }), [op, input]);
+  const view = page.locator(".sect:visible"), panel = view.locator(".sched-panel"), bar = view.locator(".sect-bar"), toast = page.locator("#toast");
+  const row = (words) => view.locator(".sect-row", { hasText: words });
+  const card = (words) => view.locator(".bd-card", { hasText: words });
+  const field = (name) => panel.getByLabel(name, { exact: true });
+  const rows = () => view.locator(".sect-row .sect-cell:first-child").allInnerTexts();
+  const offer = async (shape) => (await op("offer", { proposal: "new", shape: { id: "new", ...shape } })).shape.id;
+
+  // An offer is a list in the sidebar that waits, and draws as it would be.
+  const clients = await offer({ title: "Clients", fields: [{ id: "name", label: "Name", kind: "text" }, { id: "phone", label: "Phone", kind: "text" }] });
+  const tab = page.locator(".side-row", { hasText: "Clients" });
+  await tab.locator(".side-row-count:not([hidden])").waitFor();
+  await tab.click();
+  await bar.waitFor();
+  assert.equal(await view.getByRole("button", { name: "New", exact: true }).isVisible(), false, "nothing is written before Save");
+  await shot(page, "sections-offer-new");
+  await bar.getByRole("button", { name: "Save" }).click();
+  await view.locator(".empty").waitFor();
+  await tab.locator(".side-row-count[hidden]").waitFor({ state: "attached" });
+  await shot(page, "sections-empty");
+
+  // The first one, by keyboard.
+  await page.keyboard.press("n");
+  await field("Name").pressSequentially("Ana Torres");
+  await page.keyboard.press("Enter");
+  await row("Ana Torres").waitFor();
+  await page.waitForFunction(() => document.activeElement?.matches(".sect-row"), null);
+
+  const made = await offer({
+    title: "Payments", view: { view: "board", by: "state" }, fields: [
+      { id: "name", label: "Concept", kind: "text" }, { id: "client", label: "Client", kind: "link", section: clients },
+      { id: "amount", label: "Amount", kind: "money", currency: "USD" }, { id: "due", label: "Due", kind: "date" },
+      { id: "state", label: "State", kind: "choice", options: [{ id: "open", label: "Waiting", tone: "waiting" }, { id: "paid", label: "Paid", tone: "good" }, { id: "late", label: "Late", tone: "bad" }] }],
+  });
+  await op("save", { offer: (await op("list")).offers[0].offer.id });
+  await page.locator(".side-row", { hasText: "Payments" }).click();
+  await view.locator(".empty").waitFor();
+  await view.getByRole("button", { name: "New", exact: true }).click();
+  await field("Concept").fill("Website, first half");
+  await panel.locator(".sect-pick").click();
+  await page.locator(".popover .menu-item", { hasText: "Ana Torres" }).click();
+  await field("Amount").pressSequentially("1,2x34.5");
+  assert.equal(await field("Amount").inputValue(), "1,234.5", "only what an amount is written with gets in");
+  await panel.getByRole("button", { name: "Waiting" }).click();
+  assert.equal(await field("Amount").inputValue(), "1,234.50");
+  assert.equal(await field("Due").count(), 0, "a day nobody gave does not read as one");
+  await panel.getByRole("button", { name: "Add Due" }).click();
+  await field("Due").fill("2027-01-15");
+  await shot(page, "sections-form");
+  await panel.getByRole("button", { name: "Save" }).click();
+  await card("Website, first half").waitFor();
+
+  // A card moves at once and comes back with one Undo.
+  await card("Website, first half").focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  await view.locator('.bd-col[data-state="paid"] .bd-card').waitFor();
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await view.locator('.bd-col[data-state="open"] .bd-card').waitFor();
+
+  // A table is looked at, then comes in all at once.
+  const text = "Concept,Client,Amount,Due,State\nLogo,Ana Torres,450.00,03/02/2027,Paid\nHosting,Ana Torres,99.90,28/02/2027,Late\nBroken,Nobody,10.00,01/01/2027,Paid\nRetainer,,14000000.25,25/03/2027,Waiting\n";
+  await view.locator('input[type="file"]').first().setInputFiles({ name: "p.csv", mimeType: "text/csv", buffer: Buffer.from(text) });
+  await bar.getByRole("button", { name: "Bring in 3" }).waitFor();
+  await view.locator(".sect-wrong", { hasText: "Nobody" }).waitFor();
+  assert.equal(await view.locator(".sect-match").count(), 0, "columns named as the fields need no look");
+  assert.match(await row("Retainer").innerText(), /14,000,000.25/);
+  await shot(page, "sections-import");
+  await bar.getByRole("button", { name: "Bring in 3" }).click();
+  await view.locator(".bd-card").nth(3).waitFor();
+  await shot(page, "sections-board");
+
+  await view.getByRole("button", { name: "List", exact: true }).click();
+  await view.locator(".sect-totals", { hasText: "14,001,784.65" }).waitFor();
+  await shot(page, "sections-list");
+  await view.getByRole("columnheader", { name: /Amount/ }).click();
+  await view.locator(".sect-row:nth-child(2)", { hasText: "Retainer" }).waitFor();
+  await view.getByRole("columnheader", { name: /Amount/ }).click();
+  await view.locator(".sect-row:nth-child(2)", { hasText: "Hosting" }).waitFor();
+  await view.getByRole("columnheader", { name: /Amount/ }).click();
+
+  await page.keyboard.press("Escape");
+  await view.locator(".sect-find").fill("logo");
+  await row("Hosting").waitFor({ state: "detached" });
+  assert.equal(await view.locator(".sect-row").count(), 1);
+  await row("Logo").waitFor();
+  await view.locator(".sect-find").fill("zzz");
+  await view.locator(".empty", { hasText: "zzz" }).waitFor();
+  await view.getByRole("button", { name: "Clear search" }).click();
+  await row("Hosting").waitFor();
+
+  // Someone changes the row while it is open: what was typed stays, theirs is beside it.
+  await row("Logo").click();
+  await field("Concept").fill("Logo and card");
+  const logo = (await op("rows", { section: made, search: "logo" })).rows[0];
+  await op("write", { key: "other", ops: [{ op: "set", row: logo.id, rev: logo.rev, values: { name: { text: "Logo v2" }, amount: { money: 50000 } } }] });
+  await panel.locator(".sect-theirs", { hasText: "Logo v2" }).waitFor();
+  assert.equal(await field("Concept").inputValue(), "Logo and card");
+  assert.equal(await field("Amount").inputValue(), "500.00");
+  await shot(page, "sections-conflict");
+  await panel.getByRole("button", { name: "Save" }).click();
+  await row("Logo and card").waitFor();
+  await panel.waitFor({ state: "hidden" });
+
+  // Where it is used, and one more from there.
+  await row("Logo and card").focus();
+  await page.keyboard.press("Delete");
+  await row("Logo and card").waitFor({ state: "detached" });
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await row("Logo and card").waitFor();
+  await page.locator(".side-row", { hasText: "Clients" }).click();
+  await row("Ana Torres").click();
+  await panel.locator(".sect-link", { hasText: "Payments" }).waitFor();
+  assert.equal(await panel.getByRole("button", { name: "Delete" }).isDisabled(), true, "others use it");
+  await shot(page, "sections-links");
+  await panel.getByRole("button", { name: "New in Payments" }).click();
+  await panel.locator(".sect-pick", { hasText: "Ana Torres" }).waitFor();
+  await page.keyboard.press("Escape");
+
+  // A change that is offered shows in place; rows can still be opened.
+  const base = (await op("list")).sections.find((s) => s.section.id === made).section.rev;
+  await op("offer", { proposal: "edit", section: made, base_rev: base, changes: [{ change: "add_field", field: { id: "note", label: "Note", kind: "text" } }] });
+  await bar.getByText("Adds Note").waitFor();
+  assert.deepEqual(await page.locator(".side-row").evaluateAll((all) => all.map((r) => [r.innerText.trim().split("\n")[0], !r.querySelector(".side-row-count").hidden])), [["Clients", false], ["Payments", true]], "the list with the change says it waits");
+  await shot(page, "sections-offer-edit");
+  await bar.getByRole("button", { name: "Save" }).click();
+  await bar.waitFor({ state: "hidden" });
+
+  // The answer to a Save is lost after it was written: the next one does not write it again.
+  let lose = true;
+  const lost = async (route) => {
+    if (!lose || !/"op":"write"/.test(route.request().postData() || "")) return route.continue();
+    lose = false;
+    await route.fetch();
+    return route.abort();
+  };
+  await page.route("**/rpc", lost);
+  await view.getByRole("button", { name: "New", exact: true }).click();
+  await field("Concept").fill("Written once");
+  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.getByText("Not saved. Try again.").waitFor();
+  // Also when the form was closed in between.
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+  await view.getByRole("button", { name: "New", exact: true }).click();
+  assert.equal(await field("Concept").inputValue(), "Written once");
+  await field("Concept").fill("Written once, then renamed");
+  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.waitFor({ state: "hidden" });
+  await row("Written once, then renamed").waitFor();
+  assert.equal(await row("Written once").count(), 1, "one row, with the last words");
+  await page.unroute("**/rpc", lost);
+
+  for (const [width, height] of [[390, 780], [700, 780]]) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(250);
+    assert.ok(await view.evaluate((el) => el.scrollWidth <= el.clientWidth), `nothing is cut at ${width}`);
+    await shot(page, `sections-list-${width}`);
+    await row("Hosting").click();
+    await panel.waitFor();
+    await page.waitForTimeout(250);
+    await shot(page, `sections-form-${width}`);
+    await page.keyboard.press("Escape");
+    await panel.waitFor({ state: "hidden" });
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (const [mode, palette] of [["dark", ""], ["light", ""]]) {
+    await page.evaluate((m) => { document.documentElement.dataset.theme = m; }, mode);
+    await page.waitForTimeout(200);
+    await shot(page, `sections-list-1280-${mode}`);
+  }
+
+  const project = await page.evaluate(() => window.ark.summary().location.project);
+  // A section of another of the person's computers, which then stops answering.
+  let online = true;
+  const written = [];
+  const studio = { id: "far", title: "Studio jobs", rev: 1, view: { view: "board", by: "step" }, fields: [{ id: "job", label: "Job", kind: "text" }, { id: "plan", label: "Plan", kind: "file" }, { id: "step", label: "Step", kind: "choice", options: [{ id: "a", label: "To do", tone: "neutral" }, { id: "b", label: "Doing", tone: "waiting" }] }] };
+  const jobs = () => ({ rows: [{ id: "j1", section: "far", rev: 1, by: "user", values: { job: { text: "Poster" }, step: { choice: "a" } } }], names: {}, totals: {}, counts: { step: { a: 1 } }, count: 1, more: false });
+  const elsewhere = async (route) => {
+    const { method, params = {} } = JSON.parse(route.request().postData() || "{}");
+    const answer = (result) => route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: true, result }) });
+    if (method === "agents") {
+      const real = await (await route.fetch()).json();
+      return answer([...real.result, { project, name: "maker", state: "idle", place: "studio", session: "s", online, location: null, updated_ms: 1 }]);
+    }
+    if (method !== "folder_sections" || params.place !== "studio") return route.fallback();
+    if (params.op === "write") written.push(params.input);
+    if (!online || params.op === "write") return route.abort();
+    if (params.op === "list") return answer({ sections: [{ section: studio, rows: 1 }], offers: [], decimals: {} });
+    return answer(params.op === "row" ? { row: jobs().rows[0], names: {}, linking: [] } : jobs());
+  };
+  await page.route("**/rpc", elsewhere);
+  const again = async () => { await page.waitForTimeout(2100); await page.evaluate(async () => (await import("/js/ext.js")).dispatchExt("ark:connected", {})); };
+  await again();
+  await page.locator(".side-row", { hasText: "Studio jobs" }).click();
+  const poster = (lane) => view.locator(`.bd-col[data-state="${lane}"] .bd-card`, { hasText: "Poster" });
+  await poster("a").click();
+  assert.ok(await panel.getByRole("button", { name: "Choose a file" }).isDisabled(), "no file lands on this computer instead");
+  await page.keyboard.press("Escape");
+  await poster("a").focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  await poster("a").waitFor();
+  await page.waitForFunction(() => document.activeElement?.innerText.includes("Poster"));
+  assert.equal(written.length, 1);
+  online = false;
+  await again();
+  await view.locator('xpath=self::*[@data-old="true"]').waitFor();
+  assert.ok(await view.getByRole("button", { name: "New", exact: true }).isDisabled());
+  await poster("a").focus();
+  for (const key of ["Shift+ArrowRight", "Delete", "n"]) await page.keyboard.press(key);
+  assert.equal(await panel.isVisible(), false);
+  await poster("a").waitFor();
+  assert.equal(written.length, 1, "nothing is sent to a computer that is away");
+  await shot(page, "sections-away");
+  await page.unroute("**/rpc", elsewhere);
+  await again();
+  await page.locator(".side-row", { hasText: "Studio jobs" }).waitFor({ state: "detached" });
+
+  // Words and amounts at their worst, in both themes and on a phone.
+  const hard = await offer({ title: "Obras y presupuestos de la temporada 2027", view: { view: "board", by: "stage" }, fields: [
+    { id: "name", label: "Nombre completo de la obra", kind: "text" }, { id: "note", label: "ملاحظات", kind: "text" }, { id: "cost", label: "Costo", kind: "money", currency: "ARS" },
+    { id: "stage", label: "Etapa", kind: "choice", options: Array.from({ length: 12 }, (_, i) => ({ id: `o${i}`, label: i === 3 ? "Esperando la aprobación municipal" : `Etapa ${i + 1}`, tone: ["neutral", "waiting", "good", "bad"][i % 4] })) }, { id: "plan", label: "Plano", kind: "file" }] });
+  await op("save", { offer: (await op("list")).offers.find((o) => o.shape?.id === hard).offer.id });
+  await op("write", { key: "hard", ops: [
+    ["Ampliación y refacción integral de la vivienda unifamiliar de la calle Hipólito Yrigoyen al 4200", "تمت الموافقة على المخطط", 99999999999999, 3],
+    ["Pneumonoultramicroscopicsilicovolcanoconiosis".repeat(2), "", -5, 0], ["A", "", null, 11]].map(([name, note, cost, stage], i) => ({ op: "add", section: hard, row: `hard-${i}`, values: { name: { text: name }, ...(note ? { note: { text: note } } : {}), ...(cost === null ? {} : { cost: { money: cost } }), stage: { choice: `o${stage}` }, ...(i ? {} : { plan: { file: "planos/planta-baja-definitiva-v3.pdf" } }) } })) });
+  await page.locator(".side-row", { hasText: "Obras y presupuestos" }).click();
+  await view.locator(".bd-card").nth(2).waitFor();
+  for (const look of ["Board", "List"]) {
+    await view.getByRole("button", { name: look, exact: true }).click();
+    for (const [width, height] of [[1280, 800], [390, 780]]) {
+      await page.setViewportSize({ width, height });
+      for (const theme of ["dark", "light"]) {
+        await page.evaluate((m) => window.arkTheme.set(m), theme);
+        await page.waitForTimeout(350);
+        assert.ok(await view.evaluate((el) => el.scrollWidth <= el.clientWidth), `nothing is cut: ${look} ${width}`);
+        const cut = await view.locator('.sect-row [data-kind="money"], .sect-totals [data-kind="money"], .sect-total').evaluateAll((all) => all.filter((el) => el.scrollWidth > el.clientWidth && el.clientWidth).map((el) => el.innerText));
+        assert.deepEqual(cut, [], `an amount is whole: ${look} ${width}`);
+        await shot(page, `sections-hard-${look.toLowerCase()}-${width}-${theme}`);
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+  }
+  await row("Ampliación").click();
+  await page.waitForTimeout(250);
+  await shot(page, "sections-hard-form");
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.waitForTimeout(250);
+  await shot(page, "sections-hard-form-390");
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.locator(".side-row", { hasText: "Payments" }).click();
+  await row("Hosting").waitFor();
+
+  // The whole list goes and comes back.
+  await view.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Remove section" }).click();
+  await page.locator(".side-row", { hasText: "Payments" }).waitFor({ state: "detached" });
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await page.locator(".side-row", { hasText: "Payments" }).waitFor();
+};
+
 const run = scenarios[scenario];
 if (!run) {
   console.error(`unknown scenario ${scenario}`);

@@ -294,6 +294,9 @@ async fn a_table_is_shown_before_it_comes_in_and_goes_with_one_undo() {
     }
     let rows = w.person("rows", all.clone()).await.unwrap();
     assert_eq!(rows["totals"]["fee"], json!({ "money": 124250 }));
+    let listed = w.person("list", json!({})).await.unwrap();
+    assert_eq!(listed["sections"][0]["section"]["id"], id);
+    assert_eq!(listed["decimals"], json!({ "USD": 2 }));
     // An export comes back in as it went out.
     let file = w.person("export", all.clone()).await.unwrap();
     let again = json!({ "section": id, "text": file["text"] });

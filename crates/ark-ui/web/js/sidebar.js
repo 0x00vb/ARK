@@ -219,7 +219,7 @@ export class Sidebar {
   /// How many wait behind a row; `hot` when one needs the person.
   countRow(id, count, hot) {
     this.counts = { ...this.counts, [id]: [count, hot] };
-    const mark = this.rows.querySelector(`[data-view="${id}"] .side-row-count`);
+    const mark = [...this.rows.children].find((row) => row.dataset.view === id)?.lastElementChild;
     if (!mark) return;
     mark.hidden = !count;
     mark.textContent = count > 99 ? "99+" : String(count);
@@ -233,10 +233,11 @@ export class Sidebar {
     clear(this.rows);
     for (const view of views) {
       const label = view.nav === true ? view.title : view.nav;
-      if (MAIN.includes(view.id)) {
+      if (MAIN.includes(view.id) || view.row) {
         this.rows.append(h("button.side-row", {
           type: "button", "data-view": view.id, onclick: () => this.nav.openView(view.id),
         }, icon(view.icon), h("span.side-row-name", label), h("span.side-row-count", { hidden: true })));
+        if (view.row) this.counts = { ...this.counts, [view.id]: [view.waits ? 1 : 0, true] };
         continue;
       }
       this.views.append(h("button.icon-btn.sidebar-view", {
@@ -692,7 +693,7 @@ export class Sidebar {
 
   paintCurrent() {
     // One place is current: a view of the person's work, or an agent and its chat in view.
-    const current = this.pending || (MAIN.includes(this.view) ? null : this.current);
+    const current = this.pending || (MAIN.includes(this.view) || registry.views.get(this.view)?.row ? null : this.current);
     const chat = this.nav.chatInView?.();
     const shown = `live:${this.current}:${chat || this.recent.get(this.current)?.rows?.find((row) => row.default)?.id}`;
     for (const [key, item] of this.items) {

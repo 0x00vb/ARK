@@ -13,7 +13,13 @@
 - Sections (ADR 0173): lists a person keeps, with their own typed fields, described as data.
   `ark_core::section`, `ark_store::sections`, the window call `folder_sections`, and for agents
   `sections.list`, `sections.read`, `sections.write` and `sections.offer`. An offer changes nothing
-  until the person saves it. No page draws them yet.
+  until the person saves it.
+- Sections in the window: each is a row of the sidebar, with the ones that wait for a Save marked.
+  A list or a board, a form beside it, search, sort, totals, links, a table brought in from a file,
+  a file out, and Undo for each change. Sections on another computer or ARK Cloud work the same
+  (`folder_sections` takes `place`; `ResourceOperationKind::Sections`). Both computers need this
+  version.
+- `ark.view` takes `row` (a row of the sidebar) and `waits` (it needs the person).
 - `folder_sections` gives what a screen of rows needs: totals and counts of all rows found, a sort
   by any field, what links to a row, refusals as `{refused: {code, about}}` with the rows as they
   are now after a stale write, `remove` with its undo, and `preview` and `import` of CSV text.

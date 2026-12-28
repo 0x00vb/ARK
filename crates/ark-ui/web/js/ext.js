@@ -58,6 +58,7 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //     One consumer handler for explicit New chat actions. createChat keeps the captured origin.
 //   ark.view({ ..., groupConversation: true }) draws a group's chat (`{ id }`): the sidebar then
 //     lists the runtime's groups (`groups`) as tiles that open it.
+//     `row: true` puts it with Now, Plan and Notes; `waits: true` marks that it waits for the person.
 //   ark.newAgent({ open({ location, anchor }), assistant })
 //     What the sidebar's + does: make an agent and open its chat. Without it, + starts a chat.
 //     `location.folder`, when set, is the picked project's folder: the agent's own folder.

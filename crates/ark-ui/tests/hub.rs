@@ -2969,6 +2969,28 @@ async fn the_persons_work_on_the_team_is_done_from_any_window() {
         .await;
         folder("folder_board", "board_remove", json!({ "board": page })).await;
 
+        // A section: offered, saved, written once, undone.
+        let shape = json!({ "id": "new", "title": "Clients", "fields": [{ "id": "name", "label": "Name", "kind": "text" }] });
+        let offered = folder(
+            "folder_sections",
+            "offer",
+            json!({ "proposal": "new", "shape": shape }),
+        )
+        .await;
+        let offer = json!({ "offer": offered["offer"]["id"] });
+        let saved = folder("folder_sections", "save", offer).await;
+        let section = saved["section"]["id"].as_str().unwrap();
+        let write = json!({ "key": "k", "ops": [{ "op": "add", "section": section, "row": "k-0", "values": { "name": { "text": "Ana" } } }] });
+        for _ in 0..2 {
+            let wrote = folder("folder_sections", "write", write.clone()).await;
+            assert_eq!(wrote, json!({}), "{name}");
+        }
+        let listed = folder("folder_sections", "list", json!({})).await;
+        assert_eq!(listed["sections"][0]["rows"], 1, "{name}: {listed}");
+        folder("folder_sections", "undo_write", json!({ "key": "k" })).await;
+        let left = folder("folder_sections", "rows", json!({ "section": section })).await;
+        assert_eq!(left["rows"], json!([]), "{name}");
+
         // A schedule: made, changed, deleted.
         let made = folder(
             "folder_schedule",

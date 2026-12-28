@@ -439,6 +439,24 @@ impl Store {
         })
     }
 
+    /// The names of `rows`, by id. One that is gone has none.
+    pub fn row_names(
+        &self,
+        scope: &str,
+        rows: impl IntoIterator<Item = String>,
+    ) -> Result<BTreeMap<String, String>> {
+        self.transact_records(scope, |tx| {
+            let mut names = BTreeMap::new();
+            for id in rows {
+                if let Some(row) = tx.one::<Row>(ROW, &id)? {
+                    let name = tx.section(&row.section)?.name_of(&row);
+                    names.insert(id, name);
+                }
+            }
+            Ok(names)
+        })
+    }
+
     fn run_batch(&self, scope: &str, batch: &Batch, max: usize, max_bytes: usize) -> Result<()> {
         section::check_id(&batch.key)?;
         if batch.ops.len() > max {

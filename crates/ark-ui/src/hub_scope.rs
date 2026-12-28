@@ -127,6 +127,7 @@ pub(crate) fn crosses(operation: ResourceOperationKind) -> bool {
         | O::BoardNew
         | O::BoardRename
         | O::BoardDelete
+        | O::Sections
         | O::Artifacts
         | O::Artifact
         | O::Picture

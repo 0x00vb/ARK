@@ -45,6 +45,8 @@ async function fixture(run, { boot = false, searchProjects = false, holdHello = 
     execution_mode: (params) => { summary.execution_mode = params.mode; summary.execution_mode_revision = 1; return summary; },
     chat_execution_mode: (params) => { summary.execution_mode = params.mode; summary.execution_mode_revision = 1; return summary; },
     projects: () => projects,
+    folder_sections: () => ({ sections: [], offers: [] }),
+    agents: () => [],
     sessions: () => sessions,
     agent_contacts: params => {
       assert.ok(projects.some(project => project.id === params.project));

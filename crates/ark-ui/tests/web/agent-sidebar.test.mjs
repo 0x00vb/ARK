@@ -158,6 +158,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
       return resource({ ref: { kind: "project", location: { runtime: "fixture", project, session: "window-call" } }, operation: { kind: "agent_conversations", input: { agent, project } } });
     },
     // The Schedules view's window call: the same stand-in as a folder's schedule operations.
+    folder_sections: () => ({ sections: [], offers: [] }),
     folder_schedule: ({ project, op, input, place }) => {
       // An agent on another computer: its schedules are that computer's.
       if (place) {

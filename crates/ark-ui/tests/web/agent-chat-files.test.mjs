@@ -27,6 +27,8 @@ async function fixture(run, { chatFiles = true } = {}) {
     if (method === "summary") return summary();
     if (method === "execution_mode" || method === "chat_execution_mode") return { ...summary(), execution_mode: params.mode, execution_mode_revision: 1 };
     if (method === "projects") return [{ ...project, current: true }];
+    if (method === "folder_sections") return { sections: [], offers: [] };
+    if (method === "agents") return [];
     if (method === "sessions") return [{ ...chat, turns: 1, updated_at: Date.now() }];
     if (method === "chat_read") return { summary: summary(), transcript: [], approvals: [], running: null };
     if (["transcript", "plugins", "computers"].includes(method)) return [];

@@ -1,0 +1,125 @@
+// What a section's fields hold, as a person reads and types it. Amounts and numbers are exact:
+// they are read and written digit by digit, never through a floating number.
+
+const parts = new Intl.NumberFormat().formatToParts(-12345678.9);
+const said = (type, or) => parts.find((p) => p.type === type)?.value || or;
+const POINT = said("decimal", ".");
+const MINUS = said("minusSign", "-");
+/// The mark as `plainNumber` compares it: Arabic has its own.
+const LATIN_POINT = POINT === "٫" ? "." : POINT;
+const whole = new Intl.NumberFormat(undefined, { useGrouping: true });
+
+export const label = (field) => field.label;
+export const shownFields = (section) => section.fields.filter((f) => !f.removed);
+export const isAmount = (field) => field.kind === "money" || field.kind === "number";
+export const options = (field) => (field.options || []).filter((o) => !o.removed);
+export const optionOf = (field, id) => (field.options || []).find((o) => o.id === id);
+
+/// `-1234.5` (digits, a point) as this person's language writes it, with `places` decimals kept.
+function written(plain, places = 0) {
+  const [, minus, digits, part = ""] = /^(-?)(\d+)(?:\.(\d*))?$/.exec(plain);
+  const tail = part.padEnd(places, "0");
+  return `${minus ? MINUS : ""}${whole.format(BigInt(digits))}${tail ? POINT + tail : ""}`;
+}
+
+/// Minor units as digits and a point: `123450` with 2 decimals is `1234.50`.
+function unitsToPlain(units, places) {
+  const digits = String(Math.abs(units)).padStart(places + 1, "0");
+  const at = digits.length - places;
+  return `${units < 0 ? "-" : ""}${digits.slice(0, at)}${places ? `.${digits.slice(at)}` : ""}`;
+}
+
+/// The currency's mark as the person's language writes it: `$` is one currency, another is `US$`
+/// or `ARS`.
+export function mark(currency) {
+  try {
+    return new Intl.NumberFormat(undefined, { style: "currency", currency }).formatToParts(1).find((p) => p.type === "currency").value;
+  } catch { return currency; }
+}
+
+const day = (text) => { const [y, m, d] = text.split("-").map(Number); return new Date(y, m - 1, d); };
+const near = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" });
+const far = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
+
+/// `value` as text; "" when there is none. `decimals`: how many each currency has, from the
+/// runtime (a browser's own table differs for some). `names`: of the rows linked to.
+export function show(field, value, { names = {}, decimals = {} } = {}) {
+  if (value == null) return "";
+  const held = value[field.kind];
+  if (held == null) return "";
+  switch (field.kind) {
+    case "money": return written(unitsToPlain(held, decimals[field.currency] ?? 2), decimals[field.currency] ?? 2);
+    case "number": return written(held);
+    case "date": { const at = day(held); return (at.getFullYear() === new Date().getFullYear() ? near : far).format(at); }
+    case "choice": return optionOf(field, held)?.label || "";
+    case "link": return names[held] || "";
+    case "file": return held.split("/").pop();
+    default: return held;
+  }
+}
+
+/// With its currency beside it, where no column or mark says it.
+export const showWhole = (field, value, by) => {
+  const text = show(field, value, by);
+  if (!text || field.kind !== "money") return text;
+  return text.startsWith(MINUS) ? `${MINUS}${mark(field.currency)} ${text.slice(MINUS.length)}` : `${mark(field.currency)} ${text}`;
+};
+
+/// The digits a person typed, as digits and a point; null when they are not a number. The last
+/// mark is the decimal one when it is this language's, or when what follows it cannot be a group.
+function plainNumber(text) {
+  const typed = text.trim().replace(MINUS, "-").replace(/[\u061c\u200e\u200f٬]/g, "")
+    .replace(/[٠-٩۰-۹]/g, (d) => d.charCodeAt(0) & 15).replaceAll("٫", LATIN_POINT).replace(/[\s\u00a0\u202f'’]/g, "");
+  if (!/^-?[\d.,]*\d[\d.,]*$/.test(typed)) return null;
+  const at = Math.max(typed.lastIndexOf("."), typed.lastIndexOf(","));
+  if (at < 0) return typed;
+  const sign = typed[at], before = typed.slice(0, at), after = typed.slice(at + 1);
+  const other = sign === "." ? "," : ".";
+  const grouped = (part, by) => part.split(by).every((g, i) => (i ? g.length === 3 : /^-?\d{1,3}$/.test(g)));
+  const alone = !before.includes(sign);
+  if (alone && (sign === LATIN_POINT || before.includes(other) || after.length !== 3)) {
+    if (before.includes(other) && !grouped(before, other)) return null;
+    const lead = before.split(other).join("");
+    return `${lead === "" || lead === "-" ? `${lead}0` : lead}${after ? `.${after}` : ""}`;
+  }
+  return !typed.includes(other) && grouped(typed, sign) ? typed.split(sign).join("") : null;
+}
+
+/// What a person typed or picked, as the runtime keeps it: `{ value }`, null when empty, or
+/// `{ wrong }` with the words to show.
+export function parse(field, text, { decimals = {} } = {}) {
+  const typed = String(text ?? "").trim();
+  if (!typed) return { value: null };
+  if (!isAmount(field)) return { value: { [field.kind]: typed } };
+  const plain = plainNumber(typed);
+  if (plain == null) return { wrong: "Only a number" };
+  const places = field.kind === "money" ? decimals[field.currency] ?? 2 : 4;
+  const [lead, part = ""] = plain.split(".");
+  const kept = part.replace(/0+$/, "");
+  if (kept.length > places) return { wrong: places ? `At most ${places} decimals` : "No decimals" };
+  if (field.kind === "number") {
+    if (lead.replace("-", "").length > 14) return { wrong: "Too large" };
+    return { value: { number: kept ? `${lead}.${kept}` : lead } };
+  }
+  const units = Number(`${lead}${kept.padEnd(places, "0")}`);
+  return Number.isSafeInteger(units) ? { value: { money: units || 0 } } : { wrong: "Too large" };
+}
+
+/// The words for a refusal of the runtime, `{ code, about }`, and the field it is about.
+export function refusal({ code, about }, section) {
+  const field = section?.fields.find((f) => f.id === about || f.id === about?.field || f.label === about?.field);
+  const at = field?.id || null;
+  switch (code) {
+    case "name_field": return { at: section?.fields[0]?.id || null, words: "It needs a name" };
+    case "wrong_kind": return { at, words: `${field?.label || "A field"} does not take that` };
+    case "below_minimum": return { at, words: `Not under ${written(about.min)}` };
+    case "unknown_option":
+    case "unknown_row": return { at: null, words: "That is not there any more." };
+    case "linked": return { at: null, words: "Something else uses it." };
+    case "taken": return { at: null, words: "There is one with that name." };
+    case "too_many": return { at: null, words: `This list is full: ${whole.format(about.max)} is the most.` };
+    case "too_big": return { at: null, words: "That is too much at once." };
+    case "stale": return { at: null, words: "It changed since you opened it." };
+    default: return { at: null, words: "Not saved. Try again." };
+  }
+}

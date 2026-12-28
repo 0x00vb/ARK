@@ -1,0 +1,70 @@
+// What a person types in a section is what is kept, to the last cent.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+/// The module as a person with this language has it.
+async function as(locale) {
+  const real = Intl.NumberFormat;
+  Intl.NumberFormat = function (given, how) { return new real(given || locale, how); };
+  try { return await import(`../../web/js/section-values.js?${locale}`); } finally { Intl.NumberFormat = real; }
+}
+const en = await as("en-US"), es = await as("es-AR"), ar = await as("ar-EG");
+const money = (currency = "USD") => ({ id: "m", label: "Amount", kind: "money", currency });
+const number = { id: "n", label: "Count", kind: "number" };
+const by = { decimals: { USD: 2, CLP: 0, IQD: 3 } };
+
+test("an amount is read as its language writes it", () => {
+  const cases = [
+    [en, "1,234.50", 123450], [es, "1.234,50", 123450], [en, "1234.5", 123450], [es, "1234,5", 123450],
+    [es, "1.500", 150000], [en, "1,500", 150000], [es, "12.5", 1250], [en, "12,5", 1250],
+    [en, "-3", -300], [es, "$ 5", null], [en, "0.10", 10], [en, ".5", 50],
+    [en, "1,234,567.89", 123456789], [es, "1.234.567", 123456700], [en, "90071992547409.91", 9007199254740991],
+  ];
+  for (const [who, typed, units] of cases) {
+    const got = who.parse(money(), typed, by);
+    assert.deepEqual(got.value?.money ?? null, units, typed);
+  }
+});
+
+test("the sign goes before the currency", () => {
+  assert.equal(en.showWhole(money(), { money: -5 }, by), "-$ 0.05");
+  assert.equal(en.showWhole(money(), { money: 5 }, by), "$ 0.05");
+});
+
+test("two currencies never share a mark", () => {
+  for (const who of [en, es]) assert.notEqual(who.mark("USD"), who.mark("ARS"));
+});
+
+test("an amount in Arabic digits reads back as it is shown", () => {
+  for (const units of [0, 123450, -123450, 150000, 1400000025]) {
+    const shown = ar.show(money(), { money: units }, by);
+    assert.equal(ar.parse(money(), shown, by).value?.money, units, shown);
+  }
+  assert.equal(ar.parse(money(), "١٫٥٠", by).value.money, 150);
+  assert.equal(ar.parse({ ...money("IQD") }, "١٫٥٠٠", by).value.money, 1500);
+});
+
+test("what is not that amount is refused, not guessed", () => {
+  for (const typed of ["1.234", "abc", "1,2,3", "12,34,5", "1.2.3", "--4", "90071992547409.92"]) {
+    const got = en.parse(money(), typed, by);
+    assert.ok(got.wrong, typed);
+  }
+  assert.equal(en.parse(money("CLP"), "10.5", by).wrong, "No decimals");
+  assert.equal(en.parse(money("IQD"), "1.234", by).value.money, 1234);
+});
+
+test("what is shown reads back the same", () => {
+  for (const who of [en, es]) for (const units of [0, 5, -5, 100, 123456789, -99999999999999]) {
+    const text = who.show(money(), { money: units }, by);
+    assert.equal(who.parse(money(), text, by).value.money, units, text);
+  }
+  for (const who of [en, es]) for (const held of ["0", "-1.5", "1234567.0001", "99999999999999.9999"]) {
+    assert.equal(who.parse(number, who.show(number, { number: held })).value.number, held);
+  }
+  assert.equal(es.show(money(), { money: 123450 }, by), "1.234,50");
+});
+
+test("an empty field clears its value, and a day is that day everywhere", () => {
+  assert.deepEqual(en.parse(money(), "  "), { value: null });
+  assert.match(en.show({ kind: "date" }, { date: "2020-03-01" }), /1/);
+});

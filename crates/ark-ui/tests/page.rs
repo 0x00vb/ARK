@@ -1469,6 +1469,13 @@ async fn work_that_waits_for_the_person_sits_behind_the_notifications_button() {
     drive_app("waiting", vec![say("Hello.", false)], Duration::ZERO, true).await;
 }
 
+/// The person keeps two linked lists: saves one that was offered, writes, searches, sorts, moves
+/// a card, undoes, brings in a table, follows a link and deletes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_section_is_kept_and_changed_by_the_person() {
+    drive_app("sections", vec![], Duration::ZERO, true).await;
+}
+
 /// A board per goal: the chat plans one and it opens beside the conversation; the person adds,
 /// drags, completes and opens items, hands one to an agent and sees it move by itself, sees what
 /// needs them, deletes with undo, renames the goal, reopens it from the project and deletes it.

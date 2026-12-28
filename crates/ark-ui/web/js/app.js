@@ -31,6 +31,8 @@ import { registerCalendar } from "./calendar.js";
 import { registerPlan } from "./plan.js";
 import { registerNotes } from "./notes.js";
 import { registerNow } from "./now.js";
+import { registerSections } from "./sections.js";
+import { SectionStore } from "./section-store.js";
 import { PlanStore, PERSON } from "./plan-store.js";
 import { quickAdd } from "./quick-add.js";
 import { dueWords } from "./due.js";
@@ -2675,6 +2677,8 @@ function registerWork() {
   registerPlan(window.ark, { ...shared, runtime: () => state.runtime, loadAgents, scopeFilter, agentAt: (element) => sidebar.agentAt(element),
     folder: (project, op, input, place) => transport.call("folder_schedule", { project, op, input, ...(place ? { place } : {}) }) });
   registerNotes(window.ark, shared);
+  const sections = new SectionStore({ call: (method, params) => transport.call(method, params), loadAgents, runtime: () => state.runtime, hidden: () => window.ark.hiddenFolders() });
+  registerSections(window.ark, sections);
   waiting.inNow = hasAgentView;
   const count = () => {
     const asked = state.approvals.size + waiting.questions.length + store.items().filter((w) => w.status === "ask" && !w.question).length;
@@ -2684,11 +2688,12 @@ function registerWork() {
   waiting.on(count);
   for (const name of ["ark:approval", "ark:approval_closed"]) window.ark.on(name, () => queueMicrotask(count));
   document.addEventListener("ark:scope", count);
-  window.ark.on("ark:orch", (m) => { if (hasAgentView() && !m.ref) store.heard(m); });
-  for (const name of ["ark:orch_lagged", "ark:connected"]) window.ark.on(name, () => { if (hasAgentView()) void store.refresh(); });
+  window.ark.on("ark:orch", (m) => { sections.heard(m); if (m.ref) return; if (hasAgentView()) store.heard(m); });
+  for (const name of ["ark:orch_lagged", "ark:connected", "ark:linked"]) window.ark.on(name, () => { void sections.refresh(); if (hasAgentView()) void store.refresh(); });
   store.recall();
+  sections.recall();
   count();
-  (window.requestIdleCallback || ((run) => setTimeout(run, 400)))(() => { if (hasAgentView()) void store.refresh(); });
+  (window.requestIdleCallback || ((run) => setTimeout(run, 400)))(() => { void sections.refresh(); if (hasAgentView()) void store.refresh(); });
 }
 
 async function start() {

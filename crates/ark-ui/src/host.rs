@@ -3655,6 +3655,7 @@ impl Host {
             | O::BoardNew
             | O::BoardRename
             | O::BoardDelete
+            | O::Sections
             | O::BoardAdd
             | O::BoardChange
             | O::BoardRemove
@@ -4755,6 +4756,16 @@ impl Host {
                     r,
                 );
                 Ok(board_view(&o))
+            }
+            O::Sections => {
+                let o = self.resource_orchestrator(&r).await?;
+                self.resource_subscribers.subscribe(
+                    ResourceKind::Project,
+                    project.id.as_str(),
+                    "orch",
+                    r,
+                );
+                sections::on(&o, &s("op"), input["input"].clone())
             }
             O::BoardNew | O::BoardRename | O::BoardDelete => {
                 let o = self.resource_orchestrator(&r).await?;

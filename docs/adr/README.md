@@ -218,5 +218,6 @@ Local integration decisions:
 - [0171-what-the-person-tells-every-agent](0171-what-the-person-tells-every-agent.md)
 - [0172-a-run-ends-for-silence-not-by-the-clock](0172-a-run-ends-for-silence-not-by-the-clock.md)
 - [0173-sections-are-data-and-only-the-person-changes-their-shape](0173-sections-are-data-and-only-the-person-changes-their-shape.md)
+- [0174-a-plugin-describes-its-screen-and-ark-draws-it](0174-a-plugin-describes-its-screen-and-ark-draws-it.md)
 - [0175-an-agent-manages-the-persons-other-agents-on-the-persons-turn](0175-an-agent-manages-the-persons-other-agents-on-the-persons-turn.md)
 - [0176-documents-are-looked-for-not-kept](0176-documents-are-looked-for-not-kept.md)

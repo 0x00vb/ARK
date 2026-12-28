@@ -42,7 +42,7 @@ import { Identity, DETAILS } from "./identity.js";
 import { Unattended } from "./unattended.js";
 import { registerComputers } from "./computers.js";
 import { reviewComputerMessage } from "./computer-recovery.js";
-import { openLinksOutside, setOpener } from "./links.js";
+import { openLinksOutside, openPlaces, setOpener } from "./links.js";
 import { hereUrl, loopbackPort } from "./ports.js";
 
 const transport = connect();
@@ -66,6 +66,7 @@ function openAddress(url, { summary = activeSummary(), offered = false } = {}) {
 }
 setOpener((url) => openAddress(url));
 openLinksOutside(document);
+openPlaces(document, (view, section) => (view === "settings" ? api.openSettings(section) : showView(view === "plugins" ? "marketplace" : view)));
 const pageParams = new URL(location.href).searchParams;
 const detachedSession = pageParams.get("detached") || "";
 const detachedWindow = !!detachedSession;

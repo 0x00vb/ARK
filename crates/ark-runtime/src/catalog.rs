@@ -302,7 +302,7 @@ pub fn meta_tool_defs(cfg: MetaToolConfig) -> Vec<ToolDef> {
     if cfg.present {
         tools.push(ToolDef {
             name: PRESENT.into(),
-            description: "Show the user something beside the conversation: a file of the project (any kind ARK reads opens in its own view), a stored artifact, evidence, the terminal, the browser, or a view the app adds. The user's browser opens any address, this machine's too (http://localhost:3000).".into(),
+            description: "Show the user something beside the conversation: a file of the project (any kind ARK reads opens in its own view), a stored artifact, evidence, the terminal, the browser, or a view the app adds. The user's browser opens any address, this machine's too (http://localhost:3000). In a reply a link opens the same things: [words](path) a project file, a full address the web, [words](ark:settings) the app's settings.".into(),
             parameters: serde_json::json!({
                 "type": "object", "required": ["view"],
                 "properties": {

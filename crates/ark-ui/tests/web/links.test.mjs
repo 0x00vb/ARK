@@ -22,10 +22,12 @@ before(async () => {
       res.end(`<!doctype html><body><div id="reply"></div><p contenteditable="true"><a href="https://typed.dev">typed</a></p>
 <script type="module">
 import { markdown } from "/js/md.js";
-import { openLinksOutside, openOutside, setOpener } from "/js/links.js";
+import { openLinksOutside, openOutside, openPlaces, setOpener } from "/js/links.js";
 window.opened = [];
 setOpener((url) => window.opened.push(url));
 openLinksOutside(document);
+window.places = [];
+openPlaces(document, (view, section) => window.places.push([view, section]));
 window.openOutside = openOutside;
 window.show = (text) => { document.getElementById("reply").innerHTML = markdown(text); };
 </script>`);
@@ -104,5 +106,44 @@ test("a script that opens an address goes through the same opener", async () => 
   await p.evaluate(() => window.openOutside("https://example.com/connect"));
   assert.deepEqual(await p.evaluate(() => window.opened), ["https://example.com/connect"]);
   assert.equal(p.context().pages().length, 1);
+  await p.close();
+});
+
+const drawn = async (p, text) => p.evaluate((t) => {
+  window.show(t);
+  return [...document.querySelectorAll("#reply a")].map((a) => [a.textContent, a.getAttribute("href")]);
+}, text);
+
+test("an address in a sentence is a link with short words, and the sentence's marks stay outside", async () => {
+  const p = await page();
+  assert.deepEqual(await drawn(p, "Opened https://github.com/acme/web_site/pull/42. See https://www.example.com/a_b_c?x=1&y=2, (https://en.wikipedia.org/wiki/Ark_(boat)) and **https://a.dev/**."), [
+    ["acme/web_site#42", "https://github.com/acme/web_site/pull/42"],
+    ["example.com/a_b_c?x=1&y=2", "https://www.example.com/a_b_c?x=1&y=2"],
+    ["en.wikipedia.org/wiki/Ark_(boat)", "https://en.wikipedia.org/wiki/Ark_(boat)"],
+    ["a.dev", "https://a.dev/"],
+  ]);
+  assert.equal(await p.textContent("#reply"), "Opened acme/web_site#42. See example.com/a_b_c?x=1&y=2, (en.wikipedia.org/wiki/Ark_(boat)) and a.dev.");
+  await p.click("#reply a >> nth=0");
+  assert.deepEqual(await p.evaluate(() => window.opened), ["https://github.com/acme/web_site/pull/42"]);
+  await p.close();
+});
+
+test("an address in code, in a link's words or cut short makes no link of its own", async () => {
+  const p = await page();
+  assert.deepEqual(await drawn(p, "`https://code.dev` [https://shown.dev](https://real.dev/x) <https://angle.dev/q> https:// http://"), [
+    ["https://shown.dev", "https://real.dev/x"], ["angle.dev/q", "https://angle.dev/q"],
+  ]);
+  assert.deepEqual(await drawn(p, 'https://x.dev/"onmouseover=alert(1)'), [['x.dev/', "https://x.dev/"]].map(([, u]) => ["x.dev", u]));
+  assert.equal(await p.evaluate(() => !!document.querySelector("#reply [onmouseover]")), false);
+  await p.close();
+});
+
+test("a link to a place of the app opens it; an unknown place is only words", async () => {
+  const p = await page();
+  assert.deepEqual(await drawn(p, "Pick one in [Models](ark:settings/models), see [Plan](ark:plan) or [that](ark:delete/all) and [this](ark:plan/x)."), [["Models", "#"], ["Plan", "#"]]);
+  await p.click("#reply a >> nth=0");
+  await p.click("#reply a >> nth=1");
+  assert.deepEqual(await p.evaluate(() => window.places), [["settings", "models"], ["plan", undefined]]);
+  assert.deepEqual(await p.evaluate(() => window.opened), []);
   await p.close();
 });

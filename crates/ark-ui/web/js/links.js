@@ -32,3 +32,44 @@ export function openLinksOutside(doc, open = openOutside) {
     open(url.href);
   });
 }
+
+/// Where a web address written in running text ends: the sentence's own marks after it, and a
+/// closing bracket it did not open, are not part of it.
+export function splitUrl(text) {
+  let end = text.length;
+  for (; end > 0; end--) {
+    const last = text[end - 1];
+    if (last === ")" && text.slice(0, end).split("(").length >= text.slice(0, end).split(")").length) break;
+    if (!/[.,;:!?'"*_)\]]/.test(last)) break;
+  }
+  const url = text.slice(0, end);
+  return /^https?:\/\/[^/]/.test(url) ? { url, rest: text.slice(end) } : { url: "", rest: text };
+}
+
+/// The words of an address that came with none: a GitHub pull request or issue as
+/// `owner/repo#12`, anything else without its scheme and never longer than a line.
+export function linkWords(url) {
+  const item = url.match(/^https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)\/?$/);
+  if (item) return `${item[1]}#${item[2]}`;
+  const words = url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "").replaceAll("&amp;", "&");
+  return (words.length > 60 ? `${words.slice(0, 59)}…` : words).replaceAll("&", "&amp;");
+}
+
+/// The places of this app a reply can link to, `[words](ark:settings/models)`.
+const PLACES = new Set(["settings", "now", "plan", "notes", "plugins"]);
+const placeOf = (place) => place.split("/");
+
+export function isPlace(place) {
+  const [view, section, more] = placeOf(place);
+  return PLACES.has(view) && !more && (view === "settings" || section === undefined);
+}
+
+/// Sends clicks on those links to `open(view, section)`.
+export function openPlaces(doc, open) {
+  doc.addEventListener("click", (e) => {
+    const a = e.target.closest?.("a.app-link");
+    if (!a || e.defaultPrevented || e.button !== 0) return;
+    e.preventDefault();
+    if (isPlace(a.dataset.place)) open(...placeOf(a.dataset.place));
+  });
+}

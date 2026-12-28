@@ -20,6 +20,8 @@ import { setFileLinkMark } from "./md.js";
 setFileLinkMark((path) => (readable(path) ? icon("doc").outerHTML : ""));
 
 const GREETING_DELAY = 1000;
+/// Up to this many files, images aside, a turn shows links in place of cards.
+const FEW_FILES = 3;
 /// Chats whose line was already typed in this window.
 const greeted = new Set();
 
@@ -690,9 +692,30 @@ class TurnView {
   /// it removed. A file the turn changed or removed can be put back as it was before.
   fileCards() {
     this.agent.querySelector(".turn-files")?.remove();
-    const paths = new Set([...this.files, ...this.before.keys()]);
-    if (!paths.size) return;
-    this.agent.append(h("div.turn-files", [...paths].map((path) => fileCard(this.api, path, this.files.has(path), this.before.get(path), (card) => this.thread.openFile(path, card)))));
+    const all = [...new Set([...this.files, ...this.before.keys()])];
+    // A few files are links, as in the answer; one the answer links to already is not repeated.
+    const few = all.filter((path) => kindOf(path) !== "image").length <= FEW_FILES;
+    const said = few ? this.linkFiles(all) : new Set();
+    const paths = all.filter((path) => !said.has(path) || kindOf(path) === "image" || this.before.has(path));
+    if (!paths.length) return;
+    this.agent.append(h(`div.turn-files${few ? ".few" : ""}`, paths.map((path) => fileCard(this.api, path, this.files.has(path), this.before.get(path), (card) => this.thread.openFile(path, card)))));
+  }
+
+  /// Makes a file's name in the answer's code marks a link to it, when it is one file of the
+  /// turn. Returns the files the answer links to.
+  linkFiles(paths) {
+    const answer = this.agent.querySelector(".prose.answer");
+    if (!answer) return new Set();
+    for (const code of answer.querySelectorAll(":not(pre):not(a) > code")) {
+      const name = code.textContent.replace(/^\.\//, "");
+      const named = paths.filter((path) => this.files.has(path) && (path === name || path.endsWith(`/${name}`)));
+      if (!name || named.length !== 1) continue;
+      const link = h("a.file-link", { href: "#", "data-path": named[0] });
+      code.replaceWith(link);
+      link.append(code);
+    }
+    const linked = [...answer.querySelectorAll("a.file-link")].map((a) => a.dataset.path.replace(/^\.\//, ""));
+    return new Set(paths.filter((path) => linked.includes(path)));
   }
 
   footer(parts, index) {

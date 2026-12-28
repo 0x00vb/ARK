@@ -5,6 +5,7 @@
 // well formed.
 
 import { esc } from "./dom.js";
+import { isPlace, linkWords, splitUrl } from "./links.js";
 
 /// Set while rendering a document that may show the project's images (`markdown(src, { files: true })`).
 let fileImages = false;
@@ -41,7 +42,13 @@ function inline(s) {
   const opens = [];
   const keep = (tag, text) => {
     opens.push(tag);
-    return `\u0002${opens.length - 1}\u0002${text}</a>`;
+    // An address in a link's words is not a link of its own.
+    return `\u0002${opens.length - 1}\u0002${text.replaceAll("://", ":\u0003//")}</a>`;
+  };
+  const web = (text) => {
+    const { url, rest } = splitUrl(text);
+    // The words go aside with the tag: an address keeps its underscores.
+    return url ? `${keep(`<a href="${url}" title="${url}" target="_blank" rel="noreferrer">${linkWords(url)}`, "")}${rest}` : text;
   };
   const codes = [];
   out = out.replace(/`([^`]+)`/g, (_, c) => {
@@ -53,12 +60,17 @@ function inline(s) {
     // A link's target is kept aside like code, so the emphasis rules never reach into it.
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, text, url) => keep(`<a href="${url}" target="_blank" rel="noreferrer">`, text))
     .replace(/\[([^\]]+)\]\(www\.([^)\s]+)\)/g, (_, text, rest) => keep(`<a href="https://www.${rest}" target="_blank" rel="noreferrer">`, text))
+    // A place in this app: it opens, and does nothing else. One it does not have is only words.
+    .replace(/\[([^\]]+)\]\(ark:([a-z][a-z/-]*)\)/g, (_, text, place) => (isPlace(place) ? keep(`<a class="app-link" href="#" data-place="${place}">`, text) : text))
     // A relative path is a file of the project: it opens in the file view.
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (all, text, path) => (projectPath(path) ? keep(`<a class="file-link" href="#" data-path="${path}">${fileLinkMark(path)}`, text) : all))
+    .replace(/&lt;(https?:\/\/[^\s<&]+)&gt;/g, "$1")
+    .replace(/https?:\/\/(?:&amp;|[^\s<&\u0000-\u0003])+/g, web)
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>")
     .replace(/(^|\W)_([^_\s][^_]*)_(?=\W|$)/g, "$1<em>$2</em>");
   return out
+    .replaceAll("\u0003", "")
     .replace(/\u0002(\d+)\u0002/g, (_, i) => opens[Number(i)])
     .replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[Number(i)]}</code>`)
     .replace(/\u0001(\d+)\u0001/g, (_, i) => images[Number(i)]);

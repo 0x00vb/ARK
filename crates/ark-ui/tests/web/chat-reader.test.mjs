@@ -153,6 +153,19 @@ test("Esc and the close button bring the thread back and focus the opener", () =
   await page.locator(reader).waitFor({ state: "hidden" });
 }));
 
+test("a few files are links: none twice, a name in the answer opens its file, and more than three stay cards", () => fixture(async (page) => {
+  await draw(page, "Wrote [the notes](notes/cost-routing.md) and `crm.xlsx`, not `other.md`.");
+  assert.equal(await page.locator(".chat-view .file-card").count(), 0, "both are linked in the answer");
+  await page.locator(".chat-view a.file-link", { hasText: "crm.xlsx" }).click();
+  await page.locator(".pane-tab").first().waitFor();
+  assert.equal(await page.locator(".chat-view .prose.answer > p > code").textContent(), "other.md", "a file the turn did not write stays words");
+  await draw(page, "Done.");
+  const row = page.locator(".chat-view .turn-files.few").last();
+  assert.equal(await row.locator(".file-card").count(), 2);
+  const looks = await row.locator(".file-card").first().evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el.querySelector(".file-card-name")).textDecorationLine, el.getBoundingClientRect().height]);
+  assert.deepEqual(looks, ["rgba(0, 0, 0, 0)", "underline", 28]);
+}));
+
 test("the turn's document card opens the reader; a sheet card opens the side pane", () => fixture(async (page) => {
   await draw(page, "Done.");
   await page.locator('.chat-view .file-card[aria-label="Open cost-routing.md"]').click();

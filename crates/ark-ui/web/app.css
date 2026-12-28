@@ -895,8 +895,18 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .prose pre.md-code[data-lang]::before { content: attr(data-lang); position: absolute; top: 7px; right: 12px; font: 11px var(--font); color: var(--text-3); }
 .prose blockquote { margin: 0 0 0.8em; padding-left: 12px; color: var(--text-2); box-shadow: inset 2px 0 0 var(--hair); }
 .prose hr { border: 0; height: 1px; background: var(--hair); margin: 1.4em 0; }
-.prose a { color: var(--accent); text-decoration: none; }
-.prose a:hover { text-decoration: underline; }
+/* A link reads as one without its colour: a quiet line that firms up under the pointer. */
+.prose a, .turn-files.few .file-card-name {
+  text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  transition: text-decoration-color 120ms var(--ease);
+}
+.prose a { color: var(--accent); overflow-wrap: anywhere; border-radius: 4px; }
+.prose a.cite { text-decoration: none; }
+.prose a.file-link code { color: inherit; background: none; padding: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .prose a:hover, .turn-files.few .file-card:hover .file-card-name { text-decoration-color: currentColor; }
+}
 .md-table { overflow-x: auto; margin: 0.4em 0 1em; }
 .prose table { border-collapse: collapse; font-size: 14px; overflow-wrap: break-word; }
 .prose th { font-weight: 500; color: var(--text-2); text-align: left; white-space: nowrap; }
@@ -2093,6 +2103,17 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .file-item .file-card { border-radius: 16px 0 0 16px; animation: none; }
 .file-card:disabled { cursor: default; scale: 1; background: var(--hover); }
 .file-card:disabled .file-card-name { color: var(--text-2); text-decoration: line-through; text-decoration-color: var(--text-3); }
+/* A few files: links in a row, no cards (an image still shows as itself). */
+.turn-files.few { gap: 4px 16px; margin-top: 8px; }
+.few .file-card:not(.image-preview) { gap: 6px; min-height: 28px; max-width: 100%; padding: 0; border-radius: 4px; background: none; }
+.few .file-card:not(.image-preview) .file-card-ico { width: 16px; height: 16px; background: none; }
+.few .file-card:not(.image-preview) .file-card-ico .ico { width: 16px; height: 16px; }
+.few .file-card-name { font-weight: 500; color: var(--accent); }
+.few .file-card-text { flex-direction: row; align-items: baseline; gap: 6px; }
+.few .file-card:not(:disabled) .file-card-sub { display: none; }
+.few .file-item { gap: 8px; }
+.few .file-restore { margin: 0; padding: 0 4px; border-radius: 4px; background: none; }
+@media (pointer: coarse) { .few .file-card:not(.image-preview) { min-height: 44px; } }
 .file-restore {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
   margin-left: 1px; padding: 0 14px 0 12px; border: 0; border-radius: 0 16px 16px 0;

@@ -1723,6 +1723,7 @@ scenarios.drop = drop;
 // ADR 0106: a dropped image is a small picture in the composer, goes with the message, and the
 // conversation shows it again after a reload (read back from the project).
 async function imageAttach(page) {
+  await page.waitForFunction(() => window.ark.summary()?.location?.session);
   await page.evaluate(async () => {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 96;
@@ -4806,8 +4807,25 @@ const browser = await engine.launch();
 const errors = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
-  // Chromium says what a plugin's own code threw as an error of the page; this scenario breaks one.
-  page.on("pageerror", (e) => { if (scenario !== "plugin-lists" || e.message !== "broken") errors.push(e.stack || String(e)); });
+  // A call the page being left still has in flight is cut by the browser, and WebKit says so as
+  // an error of the page. Only that error, only while the walk itself leaves (from its goto or
+  // reload until the new page has loaded), is not the page's fault. Playwright splits WebKit's
+  // text at its first colon (the one in "http:"), so the first line of the stack is read whole.
+  let leaving = 0;
+  const CUT = /^(?:\w+: )?Fetch API cannot load \S+\/rpc due to access control checks\.$/;
+  const cutByLeaving = (e) => leaving > 0 && CUT.test(String(e.stack || e).split("\n")[0]);
+  page.on("pageerror", (e) => {
+    // Chromium says what a plugin's own code threw as an error of the page; this scenario breaks one.
+    if (cutByLeaving(e) || (scenario === "plugin-lists" && e.message === "broken")) return;
+    errors.push(e.stack || String(e));
+  });
+  for (const name of ["goto", "reload"]) {
+    const go = page[name].bind(page);
+    page[name] = async (...args) => {
+      leaving++;
+      try { return await go(...args); } finally { leaving--; }
+    };
+  }
   let rpcInFlight = 0;
   const isRpc = (r) => r.url().endsWith("/rpc");
   page.on("request", (r) => { if (isRpc(r)) rpcInFlight++; });

@@ -25,14 +25,14 @@ Nothing is deleted. At most 100 ops a write, 20 writes and 60 reads in 10 s (cod
 Each part has `is` and a `key` that stays the same.
 - column, row: `of` (a row has at most 4). `side: true` on a column of a row makes it narrow.
 - text: `text`, `as` "title", "plain" or "quiet".
-- field: `label`, `kind`, `currency` for money, `value`, `wrong` (why it cannot be), `focus`, `empties` (after Enter), `live` (says each value while it is typed).
+- field: `label`, `kind`, `currency` for money, `value`, `wrong` (why it cannot be), `focus`, `empties` (after Enter).
 - choice: `label`, `options` [{ id, label }] at most 50, `value` an id.
 - button: `text`, `main` (one a screen), `off`. `open: "<role>"` shows that list. `print: { name, body }` prints, with column, row, text, list and total.
 - list: `columns` [{ key, label, kind, currency, edit }] at most 8, `rows` [{ id, values: { column: value }, wrong }], `empty`, `press`, `remove`.
 - chart: `label`, `as` "columns", "bars" (names that are not dates) or "line", `kind` number or money, `currency`, `points` [{ id, label }], `series` [{ label, values: [one value or null for each point] }] at most 4, `press` (`row` is the point's id). At most 60 points, a line 400.
 - total: `label`, `kind`, `currency`, `value`.
 Text of a label, option or button: at most 80 characters. A field, column or total is text, number, money or date.
-Events: { on: "press" | "change" | "enter" | "typing" | "remove", key, value, row, column }.
+Events: { on: "press" | "change" | "enter" | "typing" | "remove", key, value, row, column }. A field says "typing" at each pause and "change" when it is left: keep the value on both, write on neither.
 
 # Well made
 - One main button. It is off until it can work. Say why beside the field that is wrong.

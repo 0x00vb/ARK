@@ -25,7 +25,7 @@ export class Unreadable extends Error {}
 
 const no = (why) => { throw new Unreadable(why); };
 const text = (value, most = SHORT) => (typeof value === "string" && value.length <= most ? value : no("a text"));
-const flag = (value) => value === true;
+const flag = (value) => !!value;
 const listOf = (value, most) => (Array.isArray(value) && value.length <= most ? value : no("a list"));
 
 const VALUES = {
@@ -42,14 +42,19 @@ function kindOf(from) {
   return { id: "value", kind, currency, label: text(from.label ?? "") };
 }
 
-const valueOf = ({ kind }, value) => (value == null ? null : { [kind]: VALUES[kind](value[kind]) });
+/// The kind is known here, so a value may come without it: `"Ana"` for `{ text: "Ana" }`.
+const valueOf = ({ kind }, value) => {
+  const bare = value && typeof value === "object" ? value[kind] : value;
+  if (value == null || bare === "") return null;
+  return { [kind]: VALUES[kind](kind === "number" && typeof bare === "number" ? String(+bare.toFixed(4)) : bare) };
+};
 
 const NODE = {
   column: (n, read) => ({ of: listOf(n.of, NODES).map(read) }),
   row: (n, read) => ({ of: listOf(n.of, 4).map(read) }),
   text: (n) => ({ text: text(n.text, LONG), as: Object.hasOwn(AS, n.as ?? "plain") ? n.as ?? "plain" : no("a look") }),
   button: (n, _, paper) => ({ text: text(n.text), main: flag(n.main), off: flag(n.off), open: n.open == null ? null : text(n.open), print: n.print == null ? null : { name: text(n.print.name), body: paper(n.print.body) } }),
-  field: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), live: flag(n.live), inside: flag(n.inside) }; },
+  field: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), inside: flag(n.inside) }; },
   choice: (n) => ({ field: { id: "value", kind: "choice", label: text(n.label), options: listOf(n.options, 50).map((o) => ({ id: text(o.id), label: text(o.label), tone: TONES.includes(o.tone) ? o.tone : null })) }, value: n.value == null ? "" : text(n.value) }),
   total: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), quiet: flag(n.quiet) }; },
   chart: (n) => {
@@ -88,7 +93,12 @@ export function read(screen) {
     if (Array.isArray(node.rows)) rows += node.rows.length;
     if (Array.isArray(node.points) && Array.isArray(node.series)) rows += Math.max(1, node.points.length * node.series.length);
     if (rows > NODES) no("fewer rows");
-    return { is: node.is, key, side: flag(node.side), ...NODE[node.is](node, one(deep + 1, kinds, keys), paper) };
+    try {
+      return { is: node.is, key, side: flag(node.side), ...NODE[node.is](node, one(deep + 1, kinds, keys), paper) };
+    } catch (error) {
+      if (error instanceof Unreadable && !error.part) { error.part = key; error.message += ` in the ${node.is} with the key "${key}"`; }
+      throw error;
+    }
   };
   const body = all(screen?.body, Object.keys(NODE));
   return body;
@@ -165,11 +175,12 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
     button: (n) => {
       let busy = 0, off = false, paper = null, list = null;
       const element = h("button.btn", { type: "button", class: n.main ? "primary" : "", onclick: () => { if (paper) return void print(paper, by); if (list) return void open(list); element.disabled = true; clearTimeout(busy); busy = setTimeout(() => { element.disabled = off; }, BUSY); send({ on: "press", key: n.key }, true); } });
-      return { element, put: (now) => { clearTimeout(busy); element.textContent = now.text; element.disabled = off = now.off; paper = now.print; list = now.open; } };
+      // Words drawn again under a pressed pointer lose the click in WebKit.
+      return { element, put: (now) => { clearTimeout(busy); if (element.textContent !== now.text) element.textContent = now.text; element.disabled = off = now.off; paper = now.print; list = now.open; } };
     },
     field: (n) => {
       let now = n;
-      const held = control(n.field, by, (value, how) => { if (how === "enter" && now.empties) held.clear(); send({ on: how, key: n.key, value }, how === "enter"); }, n.live ? (value) => send({ on: "typing", key: n.key, value }) : null);
+      const held = control(n.field, by, (value, how) => { if (how === "enter" && now.empties) held.clear(); send({ on: how, key: n.key, value }, how === "enter"); }, (value) => send({ on: "typing", key: n.key, value }));
       // Its name is in it while it is empty: for the one field a screen turns around.
       if (n.inside) held.input().placeholder = n.field.label;
       const element = h("div.sect-field.pl-field", { "data-inside": n.inside ? "" : null }, h("span.sect-label", { "aria-hidden": "true" }, n.field.label), held.element, held.wrong);
@@ -248,7 +259,7 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
   }
 
   /// What cannot change in a part: another of these is another part.
-  const shape = ({ is, field, as, main, live, inside, quiet, columns, press, remove }) => JSON.stringify([is, field && { ...field, label: is === "total" ? "" : field.label }, as, main, live, inside, quiet, columns, press, remove]);
+  const shape = ({ is, field, as, main, inside, quiet, columns, press, remove }) => JSON.stringify([is, field && { ...field, label: is === "total" ? "" : field.label }, as, main, inside, quiet, columns, press, remove]);
   let next = null;
   function draw(node) {
     const key = `${node.key}\n${shape(node)}`;

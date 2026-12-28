@@ -203,14 +203,14 @@ test("only a press prints: the paper alone, black on white in the dark, on a rol
   for (const wrong of [{ name: "A", body: [{ is: "field", key: "a", label: "A" }] }, { name: "A", body: [{ is: "button", key: "a", text: "A" }] }, { name: 3, body: [] }, { name: "A" }]) assert.equal(await draw(screen(wrong)), "Unreadable");
 });
 
-test("a live field is heard while it is typed, once, and a button opens a list", async () => {
-  const paid = (live) => [{ is: "field", key: "paid", label: "Paid", kind: "money", currency: "USD", live, value: null }, { is: "button", key: "go", text: "Items", open: "items" }];
-  await draw(paid(true));
+test("a field is heard while it is typed, and once when it is left; a button opens a list", async () => {
+  const paid = () => [{ is: "field", key: "paid", label: "Paid", kind: "money", currency: "USD", value: null }, { is: "button", key: "go", text: "Items", open: "items" }];
+  await draw(paid());
   const field = page.getByRole("textbox", { name: "Paid" });
   await field.pressSequentially("200");
   await page.waitForFunction(() => events.length);
   assert.deepEqual(await events(), [{ on: "typing", key: "paid", value: { money: 20000 } }]);
-  await draw(paid(true));
+  await draw(paid());
   assert.equal(await field.inputValue(), "200", "what is typed stays");
   await field.pressSequentially("0");
   await field.press("Escape");
@@ -221,10 +221,33 @@ test("a live field is heard while it is typed, once, and a button opens a list",
   assert.deepEqual(await events(), [{ on: "change", key: "paid", value: { money: 500 } }], "leaving it says it once");
   await page.getByRole("button", { name: "Items" }).click();
   assert.deepEqual(await events(), [{ open: "items" }]);
-  await draw(paid(false));
-  await field.fill("7");
-  await page.waitForTimeout(200);
-  assert.deepEqual(await events(), []);
+});
+
+test("the main button is ready as soon as the last field has its words", async () => {
+  await page.evaluate(() => {
+    let who = null;
+    const show = () => draw([{ is: "field", key: "who", label: "Who", value: who }, { is: "button", key: "lend", text: "Lend", main: true, off: !who }]);
+    window.answer = (e) => { if (e.key === "who") { who = e.value; show(); } };
+    show();
+  });
+  await page.getByRole("textbox", { name: "Who" }).pressSequentially("Ada");
+  await page.locator("button.primary:enabled").waitFor({ timeout: 2000 });
+  await page.getByRole("button", { name: "Lend" }).click();
+  assert.deepEqual((await events()).at(-1), { on: "press", key: "lend" }, "one press is enough");
+});
+
+test("a value may come without its kind, and a refusal names the part", async () => {
+  const bare = [
+    { is: "field", key: "a", label: "Name", value: "Ana" }, { is: "field", key: "b", label: "Empty", value: "" },
+    { is: "field", key: "c", label: "Day", kind: "date", value: "2027-01-31" },
+    { is: "total", key: "d", label: "Today", kind: "number", value: 0.1 + 0.2 },
+    { is: "list", key: "e", columns: [{ key: "n", label: "N" }], rows: [{ id: "1", values: { n: "Saw" } }] }];
+  assert.equal(await draw(bare), "drawn");
+  assert.equal(await page.getByRole("textbox", { name: "Name" }).inputValue(), "Ana");
+  assert.equal(await page.locator(".pl-value").textContent(), "0.3");
+  assert.match(await page.locator(".pl-screen").innerText(), /Saw/);
+  const why = await page.evaluate(() => { try { screen_.draw({ body: [{ is: "row", key: "r", of: [{ is: "field", key: "pay", label: "Pay", kind: "money", currency: "USD", value: 12.5 }] }] }); } catch (e) { return e.message; } });
+  assert.equal(why, 'an amount in the field with the key "pay"');
 });
 
 test("a chart of what the code gives: named, pressed, drawn again in place, and refused when it does not fit", async () => {

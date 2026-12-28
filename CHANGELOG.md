@@ -34,7 +34,7 @@
 - The window shows a plugin as a row of the sidebar with a page of its own: its code describes the
   screen and ARK draws it. `ark.addPlugin(plugin, project)` shows the sheet that adds one; its menu
   has what it changed, each with Undo, its lists, the version before and Remove. A button of a
-  plugin can print a part of it or open one of its lists; a `live` field is heard while it is typed.
+  plugin can print a part of it or open one of its lists; a field is heard while it is typed.
 - An agent makes a plugin when a person asks for a screen, a form or a button:
   `plugins.guide` and `plugins.offer`, on the person's own turn. The link in the answer opens it
   (`ark:plugins/<id>`): Try works on a copy of the rows, Add keeps it, and one that stops while it

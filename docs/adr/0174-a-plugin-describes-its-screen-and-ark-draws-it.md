@@ -42,7 +42,8 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 |---|---|
 | Components | `column`, `row`, `text`, `button`, `field`, `choice`, `list`, `total`, and since the charts of sections `chart` (columns, bars or a line, at most 4 series; the drawing is the one of a section and a workbook). Each has a key. An unknown one draws nothing. Text is text: no HTML, no address. No password field and no autofill |
 | Open a list | A property of a `button`: the role of one of its tables. The person's press shows that list, never another, and the code does not hear it |
-| Typing | A `field` with `live` tells the code each value that can be read while it is typed (`on: "typing"`). Other fields tell it only when the person leaves them or presses Enter |
+| Typing | A `field` tells the code each value that can be read while it is typed (`on: "typing"`), and `change` when it is left. It was opt-in (`live`): in live runs a model left it out, and the main button stayed off until the person left the last field |
+| Values without a kind | `"Ana"` is read as `{ text: "Ana" }` where the part says its kind. What is not of that kind is still refused, and the refusal names the part |
 | Print | A property of a `button`: what goes on the paper, described with `column`, `row`, `text`, `list` and `total`. The person's press opens the system's print window, so code never opens it by itself, and it does not hear the press |
 | Events | `press`, `change`, `enter`, each with the component's key and its typed value. A scanner types and ends with Enter, so it is a `field` that keeps the focus |
 | Focus | Drawn again by key, so typing and focus stay. Focus does not leave the plugin by a redraw |

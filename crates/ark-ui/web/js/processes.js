@@ -115,7 +115,8 @@ export function processes(el, params, ark) {
 
   load("processes.css").catch(() => {});
   const ro = new ResizeObserver(() => { try { s.fit?.fit(); } catch {} });
-  ro.observe(out);
+  // Not `out`: fitting the terminal changes what is in it, and WebKit then reports a loop.
+  ro.observe(el.parentElement);
   s.offs.push(ark.on("ark:proc", (m) => {
     if (ark.location && (!m.ref || JSON.stringify(m.ref.location) !== JSON.stringify(ark.location))) return;
     const ev = m.event || {};

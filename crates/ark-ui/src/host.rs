@@ -2515,7 +2515,6 @@ impl Host {
         self.cur().is_running()
     }
 
-    /// Rebuild the cached views from the current interaction (call while it is free).
     /// The window opened `chat` while an agent worked in it: what the agent wrote is shown now.
     async fn catch_up(self: Arc<Self>, chat: String) {
         let Some(conv) = self.conv_of(&chat) else {
@@ -2547,6 +2546,7 @@ impl Host {
         }
     }
 
+    /// Rebuild the cached views from the current interaction (call while it is free).
     async fn refresh(&self) {
         let conv = self.cur();
         let ix = conv.ix.lock().await;

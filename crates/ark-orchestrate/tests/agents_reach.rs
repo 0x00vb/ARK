@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use ark_core::{ApprovalItem, ExecutionMode, ItemChange};
 use ark_model::{Completion, Message, Provider, ToolCall, ToolDef, Usage};
 use ark_orchestrate::persons_agents::{
-    AgentsError, Applied, Ask, Asker, Change, Fixed, Made, Named, NewAgent, PersonAgent,
+    AgentsError, Applied, Ask, Asker, Change, Fixed, Lowering, Made, Named, NewAgent, PersonAgent,
     PersonsAgents, Resolved, Started, Want,
 };
 use ark_orchestrate::*;
@@ -180,6 +180,7 @@ impl PersonsAgents for Desk {
         self.refuse()?;
         Ok(Resolved {
             changes: vec![moved()],
+            far: Vec::new(),
             items: vec![row()],
         })
     }
@@ -188,11 +189,13 @@ impl PersonsAgents for Desk {
         &self,
         _: &Asker,
         changes: Vec<Change>,
+        _: Vec<Lowering>,
     ) -> Result<Applied, AgentsError> {
         self.applied.lock().unwrap().push(changes.clone());
         Ok(Applied {
             record: Some("ac-1".into()),
             changed: changes,
+            far: Vec::new(),
             left: Vec::new(),
         })
     }
@@ -355,7 +358,7 @@ async fn the_person_is_asked_on_one_card_to_move_an_agent_and_what_runs_is_what_
     assert_eq!(asked[0].action, "agents.move");
     assert!(asked[0].ask_each_time, "no Always: nothing remembers this");
     assert_eq!(asked[0].items, vec![row()]);
-    assert_eq!(asked[0].input, json!({ "changes": [moved()] }));
+    assert_eq!(asked[0].input, json!({ "changes": [moved()], "far": [] }));
 
     assert_eq!(
         desk.read.lock().unwrap().clone(),

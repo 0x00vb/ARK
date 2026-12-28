@@ -163,6 +163,8 @@ pub(crate) fn crosses(operation: ResourceOperationKind) -> bool {
         | O::RunAction
         | O::Focus
         | O::Invocation
+        // Changes what an agent may do here: only the person's own link, never a hub's (ADR 0175).
+        | O::LowerAgents
         // Sends that carry no request id a repeat could be told by.
         | O::MessageAgent
         | O::RetryTask

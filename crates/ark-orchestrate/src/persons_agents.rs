@@ -86,9 +86,19 @@ pub enum AgentsError {
     /// The value was not the one the person was shown when the change applied.
     #[error("{agent} was changed since the person was asked, so it was left as it is")]
     ChangedSince { agent: String },
-    /// An agent on another computer: its changes are asked there. Every row of the call was.
+    /// An agent on another computer that this call does not send to: its changes are asked
+    /// there. Every row of the call was.
     #[error("those agents are on {place}: the person asks for this in a chat on {place}")]
     Refused { place: String },
+    /// The computer that holds the agent did not answer the change after the person allowed it.
+    #[error("{place} did not answer, so {agent} was left as it is")]
+    NoAnswer { agent: String, place: String },
+    /// The two computers' clocks differ by more than the change allows.
+    #[error("the clock of {place} is off, so {agent} was left as it is")]
+    ClockOff { agent: String, place: String },
+    /// The computer that holds the agent refused the change, or could not keep it.
+    #[error("{place} did not change {agent}")]
+    NotThere { agent: String, place: String },
     /// Every agent is already as asked.
     #[error("every agent is already as asked; nothing to change")]
     Unchanged,
@@ -127,6 +137,15 @@ impl AgentsError {
             }
             AgentsError::MovedTo { agent, place } => {
                 json!({ "agent": agent, "kind": "moved", "place": place, "why": self.to_string() })
+            }
+            AgentsError::NoAnswer { agent, place } => {
+                json!({ "agent": agent, "kind": "no_answer", "place": place, "why": self.to_string() })
+            }
+            AgentsError::ClockOff { agent, place } => {
+                json!({ "agent": agent, "kind": "clock", "place": place, "why": self.to_string() })
+            }
+            AgentsError::NotThere { agent, place } => {
+                json!({ "agent": agent, "kind": "not_changed", "place": place, "why": self.to_string() })
             }
             other => json!({ "why": other.to_string() }),
         }
@@ -247,21 +266,41 @@ pub enum Fixed {
     },
 }
 
+/// An agent on another computer whose chats the person lets go from Auto to Ask first there.
+/// Only lowering crosses: a raise is asked by the computer that holds the agent. It is never
+/// kept for Undo, because putting it back would be a raise.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lowering {
+    pub agent: String,
+    /// The title the person gave it, for the words the person reads.
+    pub title: String,
+    /// The id of the project here that holds the agent's record.
+    pub project: String,
+    /// The computer that holds it.
+    pub place: String,
+    /// The titles of its chats, as that computer last listed them.
+    pub chats: Vec<String>,
+}
+
 /// A call read against the agents as they are now: the changes that can apply, and the rows the
 /// person is asked about (a row for an agent on another computer says why it is not changed).
 #[derive(Clone, Debug)]
 pub struct Resolved {
     pub changes: Vec<Change>,
+    /// Agents on other computers that go to Ask first once the person allows.
+    pub far: Vec<Lowering>,
     pub items: Vec<ApprovalItem>,
 }
 
 /// What a call changed, and the agents it left as they were.
 #[derive(Clone, Debug)]
 pub struct Applied {
-    /// The kept record that Undo reads. `None` when nothing changed.
+    /// The kept record that Undo reads. `None` when nothing changed here.
     pub record: Option<String>,
     pub changed: Vec<Change>,
-    /// One [`AgentsError::ChangedSince`] per agent left as it was.
+    /// The agents on other computers that went to Ask first.
+    pub far: Vec<Lowering>,
+    /// One error per agent left as it was.
     pub left: Vec<AgentsError>,
 }
 
@@ -336,17 +375,20 @@ pub trait PersonsAgents: Send + Sync {
     async fn list(&self) -> Result<Vec<PersonAgent>, AgentsError>;
 
     /// Read the asked changes against the agents now: every name must be one of the person's
-    /// live agents on this or another computer, and none the asker's own. Changes to an agent on
-    /// another computer are not sent: its row says where to ask. `Err(Refused)` when every row is
-    /// one of those.
+    /// live agents on this or another computer, and none the asker's own. Of an agent on another
+    /// computer only a chat from Auto to Ask first is sent, once the person allows (`far`); every
+    /// other change there is a row that says where to ask. `Err(Refused)` when no row can be
+    /// applied and one of them is such a row.
     async fn resolve_permissions(&self, by: &Asker, asks: &[Ask]) -> Result<Resolved, AgentsError>;
 
     /// Apply changes as [`Self::resolve_permissions`] gave them, each only while its value is
-    /// still `from`, and keep one record of what changed for Undo.
+    /// still `from`, and keep one record of what changed here for Undo. `far` goes to the
+    /// computers that hold those agents, with no Undo.
     async fn apply_permissions(
         &self,
         by: &Asker,
         changes: Vec<Change>,
+        far: Vec<Lowering>,
     ) -> Result<Applied, AgentsError>;
 
     /// The title the person gave an agent, for the words the model and the person read. The

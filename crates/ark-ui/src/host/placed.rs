@@ -166,7 +166,7 @@ impl Host {
     }
 
     /// One operation on the project replica a held chat names.
-    async fn place_op(
+    pub(super) async fn place_op(
         &self,
         chat: &HeldChat,
         kind: ResourceOperationKind,

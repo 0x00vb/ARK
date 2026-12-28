@@ -91,6 +91,28 @@ fn model(who: &'static str) -> Arc<MockProvider> {
             let mut start = call("agents.start");
             start.arguments = json!({ "to": "Keeper", "objective": "zzonward" });
             (String::new(), vec![start])
+        } else if said("zzlower") && results == 0 {
+            let mut load = call("load_action");
+            load.arguments = json!({ "name": "agents.permissions" });
+            (String::new(), vec![load])
+        } else if said("zzlower") && results == 1 {
+            let said = req
+                .messages
+                .iter()
+                .find(|m| m.content.contains("zzlower "))
+                .map(|m| m.content.clone())
+                .unwrap_or_default();
+            let asked = said.split_once("zzlower ").unwrap_or_default().1;
+            let changes: Value = serde_json::Deserializer::from_str(asked)
+                .into_iter::<Value>()
+                .next()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            let mut change = call("agents.permissions");
+            change.arguments = json!({ "changes": changes });
+            (String::new(), vec![change])
+        } else if said("zzlower") {
+            (listed.clone(), vec![])
         } else if said("zzlist") && results == 0 {
             let mut load = call("load_action");
             load.arguments = json!({ "name": "agents.list" });
@@ -5470,4 +5492,456 @@ async fn what_the_person_tells_every_agent_is_the_same_on_each_of_their_computer
         text(&b).await == ""
     })
     .await;
+}
+
+/// What the store at `dir` holds of a chat's mode.
+fn mode_in(dir: &std::path::Path, chat: &str) -> String {
+    let store = ark_store::Store::open(dir).unwrap();
+    store
+        .get_session(chat)
+        .unwrap()
+        .expect("the chat is stored")["execution_mode"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn records_in(dir: &std::path::Path, kind: &str) -> usize {
+    ark_store::Store::open(dir)
+        .unwrap()
+        .list_records(kind, None)
+        .unwrap()
+        .len()
+}
+
+/// The name of the project `id`, as the person's agents are listed with it.
+fn project_name(dir: &std::path::Path, id: &str) -> String {
+    ark_store::Store::open(dir)
+        .unwrap()
+        .get_project(&ark_sdk::prelude::ark_core::ProjectId(id.to_string()))
+        .unwrap()
+        .expect("the project is stored")
+        .name
+}
+
+/// On `a`: `lead` (the one asked), `pal` and `scout`, which moves to the server (`vps`) and
+/// answers a first message there, so it has one chat in Auto. The window goes back to a chat
+/// here. Returns scout's project, the title of its chat and that chat's id on the server.
+async fn scout_on_the_server(a: &Arc<Host>) -> (String, String, String) {
+    let project = project_of(a).await;
+    for name in ["lead", "pal", "scout"] {
+        resource_call(
+            a,
+            "project",
+            "spawn_agent",
+            "",
+            json!({ "spec": { "name": name } }),
+        )
+        .await
+        .unwrap();
+    }
+    a.call(
+        "agent_move",
+        json!({"agent":"scout","project":project,"place":"vps"}),
+    )
+    .await
+    .unwrap();
+    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    let scout = row_of(&all, "scout").unwrap_or_else(|| panic!("listed: {all}"));
+    a.call("open_session", json!({"id": scout["session"]}))
+        .await
+        .unwrap();
+    let sent = resource_call(
+        a,
+        "project",
+        "submit_task",
+        "",
+        json!({"agent":"scout","task":{"objective":"hi"}}),
+    )
+    .await
+    .unwrap();
+    let task = sent["task"].as_str().unwrap().to_string();
+    until("scout to answer on the server", async || {
+        resource_call(a, "project", "task", "", json!({"task": task}))
+            .await
+            .map(|d| d["task"]["state"] == "done")
+            .unwrap_or(false)
+    })
+    .await;
+    a.call("new_session", json!({})).await.unwrap();
+    let chats = a
+        .call(
+            "agent_chats",
+            json!({"project": scout["project"], "agent": "scout"}),
+        )
+        .await
+        .unwrap();
+    let chat = chats[0].clone();
+    (
+        scout["project"].as_str().unwrap().to_string(),
+        chat["title"].as_str().unwrap().to_string(),
+        chat["id"].as_str().unwrap().to_string(),
+    )
+}
+
+/// `lead` is asked on the person's own turn to make `changes`. The task.
+async fn ask_lead(a: &Arc<Host>, changes: Value) -> String {
+    let sent = resource_call(
+        a,
+        "project",
+        "submit_task",
+        "",
+        json!({"agent":"lead","task":{"objective":format!("zzlower {changes}")}}),
+    )
+    .await
+    .unwrap();
+    sent["task"].as_str().unwrap().to_string()
+}
+
+/// What `lead` answered for `task`, once it ended: the result of its call.
+async fn answered(a: &Arc<Host>, task: &str) -> String {
+    until("lead to answer", async || {
+        task_record(a, task).await["state"] == "done"
+    })
+    .await;
+    task_record(a, task).await["result"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}
+
+async fn card(rx: &mut tokio::sync::broadcast::Receiver<Value>) -> Value {
+    loop {
+        let v = tokio::time::timeout(Duration::from_secs(20), rx.recv())
+            .await
+            .expect("no card")
+            .unwrap();
+        if v["kind"] == "approval" {
+            return v;
+        }
+    }
+}
+
+fn lowering(project: &str, title: &str) -> Value {
+    json!([{
+        "agent": "scout", "project": project, "setting": "chat_mode",
+        "chat": title, "to": "manual"
+    }])
+}
+
+fn decide(card: &Value, decision: &str) -> Value {
+    json!({ "id": card["id"], "decision": decision })
+}
+
+/// An agent on the person's own turn puts an agent that runs on the linked computer in Ask
+/// first (ADR 0175): one card with its computer and chats, Allow sets them there, and no
+/// record is kept for Undo, here or there (putting it back would be a raise).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_here_puts_an_agent_on_the_linked_computer_in_ask_first() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (project, title, chat) = scout_on_the_server(&a).await;
+    assert_eq!(mode_in(dir_b.path(), &chat), "auto");
+    let name = project_name(dir_a.path(), &project);
+
+    let mut rx = a.subscribe();
+    let task = ask_lead(&a, lowering(&name, &title)).await;
+    let ask = card(&mut rx).await;
+    assert_eq!(ask["line"], "Put scout in Ask first");
+    assert_eq!(
+        ask["request"]["items"],
+        json!([{
+            "agent": "scout", "title": "scout", "look": "", "place": "vps",
+            "chats": [{ "title": title, "before": "", "after": "Ask first" }],
+            "more": 0, "note": null
+        }]),
+        "{ask}"
+    );
+    assert_eq!(
+        mode_in(dir_b.path(), &chat),
+        "auto",
+        "nothing is sent before Allow"
+    );
+
+    a.call("approve", decide(&ask, "allow_once")).await.unwrap();
+    let said = answered(&a, &task).await;
+    assert_eq!(mode_in(dir_b.path(), &chat), "manual");
+    assert!(
+        said.contains("scout") && said.contains("vps"),
+        "the answer names the agent and its computer: {said}"
+    );
+    assert_eq!(records_in(dir_a.path(), "agent_change"), 0, "no Undo here");
+    assert_eq!(records_in(dir_b.path(), "agent_change"), 0, "nor there");
+    assert_eq!(
+        records_in(dir_b.path(), "agent_change_seen"),
+        1,
+        "the id is kept there"
+    );
+}
+
+/// A raise, and an agent of a computer that joined this runtime, stay rows that say where to
+/// ask: no card, nothing sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_raise_on_the_linked_computer_is_refused_and_nothing_is_sent() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (project, title, chat) = scout_on_the_server(&a).await;
+    let name = project_name(dir_a.path(), &project);
+
+    let seen = record(&a);
+    for to in ["auto", "plan"] {
+        let task = ask_lead(
+            &a,
+            json!([{
+                "agent": "scout", "project": name, "setting": "chat_mode",
+                "chat": title, "to": to
+            }]),
+        )
+        .await;
+        let said = answered(&a, &task).await;
+        assert!(said.contains("in a chat on vps"), "{to}: {said}");
+    }
+    assert!(
+        seen.lock().unwrap().iter().all(|v| v["kind"] != "approval"),
+        "no card"
+    );
+    assert_eq!(mode_in(dir_b.path(), &chat), "auto");
+    assert_eq!(records_in(dir_b.path(), "agent_change_seen"), 0);
+}
+
+/// A computer that is away is a dimmed row, "vps is away", and Allow changes the local rows.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_is_away_is_a_dimmed_row_and_the_local_rows_still_change() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (port, token, stop, thread) = away_server(dir_b.path());
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (project, title, chat) = scout_on_the_server(&a).await;
+    let name = project_name(dir_a.path(), &project);
+    stop.send(()).unwrap();
+    thread.join().unwrap();
+    until("the link to go down", async || {
+        a.links().state("vps") != Some(ark_interact::links::State::Ok)
+    })
+    .await;
+
+    let mut rx = a.subscribe();
+    let mut changes = lowering(&name, &title);
+    changes.as_array_mut().unwrap().push(json!({
+        "agent": "pal", "project": name, "setting": "acts_alone", "to": "alone"
+    }));
+    let task = ask_lead(&a, changes).await;
+    let ask = card(&mut rx).await;
+    let items = ask["request"]["items"].as_array().unwrap();
+    let scout = items.iter().find(|i| i["agent"] == "scout").unwrap();
+    assert_eq!(scout["note"], "vps is away", "{ask}");
+    assert_eq!(scout["chats"], json!([]));
+    assert_eq!(
+        ask["line"], "Let pal act alone",
+        "the dimmed row is not counted"
+    );
+
+    a.call("approve", decide(&ask, "allow_once")).await.unwrap();
+    let said = answered(&a, &task).await;
+    assert!(said.contains("pal"), "{said}");
+    assert_eq!(mode_in(dir_b.path(), &chat), "auto");
+}
+
+/// Bytes of a `hello` that an older computer would send: without the flag for lowering.
+async fn older_computer(port: u16, updated: Arc<std::sync::atomic::AtomicBool>) -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mine = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut from_a, _) = listener.accept().await.unwrap();
+            let updated = updated.clone();
+            tokio::spawn(async move {
+                let mut to_b = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    .await
+                    .unwrap();
+                let (mut a_in, mut a_out) = from_a.split();
+                let (mut b_in, mut b_out) = to_b.split();
+                let up = tokio::io::copy(&mut a_in, &mut b_out);
+                let down = async {
+                    let mut buf = vec![0u8; 16 * 1024];
+                    loop {
+                        let n = b_in.read(&mut buf).await?;
+                        if n == 0 {
+                            return std::io::Result::Ok(());
+                        }
+                        if !updated.load(Ordering::SeqCst) {
+                            let flag = br#""agent_change":true"#;
+                            if let Some(at) = buf[..n].windows(flag.len()).position(|w| w == flag) {
+                                buf[at + flag.len() - 4..at + flag.len()].copy_from_slice(b"null");
+                            }
+                        }
+                        a_out.write_all(&buf[..n]).await?;
+                    }
+                };
+                tokio::select! { _ = up => {}, _ = down => {} }
+            });
+        }
+    });
+    mine
+}
+
+/// A computer on an older ARK is a dimmed row, "vps needs an update", and nothing is sent. After
+/// it updates while still linked, the next card sends. A computer that joined this runtime is
+/// a dimmed row too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_on_an_older_version_is_a_dimmed_row_until_it_is_updated() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper"}}),
+    )
+    .await
+    .unwrap();
+    let updated = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let through = older_computer(port, updated.clone()).await;
+    let a = linked(dir_a.path(), through, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (project, title, chat) = scout_on_the_server(&a).await;
+    let name = project_name(dir_a.path(), &project);
+    until("keeper is listed here", async || {
+        row_of(
+            &a.call("agents", json!({"all":true})).await.unwrap(),
+            "keeper",
+        )
+        .is_some()
+    })
+    .await;
+    let keeper = row_of(
+        &a.call("agents", json!({"all":true})).await.unwrap(),
+        "keeper",
+    )
+    .unwrap();
+    assert_eq!(keeper["mirror"], true);
+    let keeper_project = project_name(dir_a.path(), keeper["project"].as_str().unwrap());
+
+    let mut rx = a.subscribe();
+    let mut changes = lowering(&name, &title);
+    changes.as_array_mut().unwrap().extend([
+        json!({ "agent": "pal", "project": name, "setting": "acts_alone", "to": "alone" }),
+        json!({
+            "agent": "keeper", "project": keeper_project, "setting": "chat_mode",
+            "chat": "hi", "to": "manual"
+        }),
+    ]);
+    let task = ask_lead(&a, changes).await;
+    let ask = card(&mut rx).await;
+    let items = ask["request"]["items"].as_array().unwrap();
+    let note = |agent: &str| {
+        items
+            .iter()
+            .find(|i| i["agent"] == agent)
+            .map(|i| i["note"].clone())
+    };
+    assert_eq!(note("scout"), Some(json!("vps needs an update")), "{ask}");
+    assert_eq!(
+        note("keeper"),
+        Some(json!("Ask from a chat on vps")),
+        "an agent whose home joined this runtime is not sent"
+    );
+    a.call("approve", decide(&ask, "deny")).await.unwrap();
+    answered(&a, &task).await;
+    assert_eq!(mode_in(dir_b.path(), &chat), "auto");
+
+    updated.store(true, Ordering::SeqCst);
+    let task = ask_lead(&a, lowering(&name, &title)).await;
+    let ask = card(&mut rx).await;
+    assert_eq!(ask["request"]["items"][0]["note"], Value::Null, "{ask}");
+    a.call("approve", decide(&ask, "allow_once")).await.unwrap();
+    answered(&a, &task).await;
+    assert_eq!(mode_in(dir_b.path(), &chat), "manual");
+}
+
+/// The computer that holds the agents applies an operation once, only within a minute of its
+/// own clock, and only from Auto to Ask first.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_computer_that_holds_the_agents_applies_an_operation_once_and_only_lowers() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (_, title, chat) = scout_on_the_server(&a).await;
+    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    let location = row_of(&all, "scout").unwrap()["location"].clone();
+    let send = |id: &str, issued_ms: u64| {
+        let (b, location, id) = (b.clone(), location.clone(), id.to_string());
+        let title = title.clone();
+        async move {
+            b.call(
+                "resource",
+                json!({
+                    "ref": { "location": location, "kind": "project", "id": "" },
+                    "operation": { "kind": "lower_agents", "input": {
+                        "id": id,
+                        "by": { "agent": "lead", "chat": "General" },
+                        "issued_ms": issued_ms,
+                        "items": [{ "agent": "scout", "chats": [title] }],
+                    } },
+                }),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+    };
+    let first = "00000000000000000000000000000001";
+    let put_back = |mode: &'static str| {
+        let (b, chat) = (b.clone(), chat.clone());
+        let revision = ark_store::Store::open(dir_b.path())
+            .unwrap()
+            .get_session(&chat)
+            .unwrap()
+            .unwrap()["execution_mode_revision"]
+            .as_u64()
+            .unwrap();
+        async move {
+            b.call(
+                "chat_execution_mode",
+                json!({ "session": chat, "mode": mode, "revision": revision }),
+            )
+            .await
+            .unwrap();
+        }
+    };
+
+    // A lowering of a chat in Auto.
+    let done = send(first, now()).await;
+    assert_eq!(done["items"][0]["chats"], json!([title]), "{done}");
+    assert_eq!(mode_in(dir_b.path(), &chat), "manual");
+
+    // The same operation again changes nothing, even after the chat is in Auto again.
+    put_back("auto").await;
+    assert_eq!(mode_in(dir_b.path(), &chat), "auto");
+    assert_eq!(send(first, now()).await, json!({ "refused": "seen" }));
+    assert_eq!(mode_in(dir_b.path(), &chat), "auto", "a repeat changed it");
+
+    // An operation made more than a minute ago, or ahead, changes nothing.
+    for issued in [now() - 61_000, now() + 61_000] {
+        let id = format!("{:032x}", issued);
+        assert_eq!(send(&id, issued).await, json!({ "refused": "clock" }));
+        assert_eq!(
+            mode_in(dir_b.path(), &chat),
+            "auto",
+            "a late one changed it"
+        );
+    }
+
+    // A chat in Plan or Ask first is left as it is.
+    put_back("plan").await;
+    let done = send("00000000000000000000000000000002", now()).await;
+    assert_eq!(done["items"][0]["chats"], json!([]), "{done}");
+    assert_eq!(mode_in(dir_b.path(), &chat), "plan");
 }

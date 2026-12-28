@@ -80,6 +80,7 @@ mod groups;
 mod held;
 mod hub;
 mod lend;
+mod lower;
 mod persons;
 pub(crate) mod placed;
 mod plugins;
@@ -4208,6 +4209,10 @@ impl Host {
                 let change = Self::folder_change(input.get("path"), false)?;
                 self.agent_folder_of(&o, &s("agent"), change)
             }
+            O::LowerAgents => {
+                let o = self.resource_orchestrator(&r).await?;
+                self.lower_agents(&o, &project, input).await
+            }
             O::AgentConversationStart => Ok(json!({
                 "conversation": self.resource_orchestrator(&r).await?.start_thread(&s("agent"))?,
             })),
@@ -5434,6 +5439,8 @@ impl Host {
                         .collect::<serde_json::Map<_, _>>(),
                     "version": env!("CARGO_PKG_VERSION"),
                     "project_terminal": true,
+                    // `lower_agents` (ADR 0175): a computer without this key refuses it.
+                    "agent_change": true,
                     // `GET /ports/v1/<port>` carries a loopback port of this computer
                     // (ADR 0164).
                     "ports": true,

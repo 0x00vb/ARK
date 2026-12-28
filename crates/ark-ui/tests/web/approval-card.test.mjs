@@ -248,6 +248,64 @@ test("rows name the agent, the computer and each chat that changes, and say why 
   await context.close();
 });
 
+test("an agent on another computer lists its chats with only the new mode, and a row that cannot be sent says why", async () => {
+  const { context, page, errors } = await open({ width: 520, height: 700 });
+  const far = (title) => ({ title, before: "", after: "Ask first" });
+  await ask(page, {
+    items: [
+      row("redagro-ceo", [far("General"), far("Weekly plan")], { place: "macbook" }),
+      row("redagro-ops", Array.from({ length: 20 }, (_, n) => far(`Chat ${n}`)), { place: "macbook", more: 7 }),
+      row("redagro-sales", [], { place: "macbook", note: "macbook is away" }),
+      row("redagro-bot", [], { place: "macbook", note: "macbook needs an update" }),
+      row("redagro-cmo", [], { place: "macbook", note: "Open it once to see its chats" }),
+      row("redagro-data", [], { place: "macbook", note: "Ask from a chat on macbook" }),
+    ],
+    choices: CHOICES,
+    line: "Put 2 agents in Ask first",
+  });
+  const rows = page.locator(".approval-item");
+  assert.equal(await rows.count(), 6);
+  assert.match(await rows.nth(0).innerText(), /redagro-ceo\s*· macbook[\s\S]*General\s*→ Ask first[\s\S]*Weekly plan\s*→ Ask first/);
+  assert.equal(await rows.nth(0).getAttribute("aria-label"), "redagro-ceo · macbook, General, to Ask first, Weekly plan, to Ask first");
+  assert.match(await rows.nth(1).innerText(), /and 7 more chats/);
+  assert.equal(await rows.nth(0).getAttribute("data-unsendable"), null);
+  for (const [n, reason] of [[2, "macbook is away"], [3, "macbook needs an update"], [4, "Open it once to see its chats"], [5, "Ask from a chat on macbook"]]) {
+    assert.equal(await rows.nth(n).getAttribute("data-unsendable"), "", reason);
+    assert.match(await rows.nth(n).innerText(), new RegExp(reason));
+  }
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("the line for agents on another computer says what was set there, has no Undo, and names what failed in words to act on", async () => {
+  const { context, page, errors } = await open();
+  const far = [{ agent: "redagro-ceo", place: "macbook" }];
+  const text = async (output) => {
+    const n = await page.evaluate((o) => document.querySelectorAll(".agent-change").length + (window.line(o), 0), output);
+    const line = page.locator(".agent-change").nth(n);
+    return { words: await line.innerText(), undo: await line.locator("button:visible").count() };
+  };
+  assert.deepEqual(await text({ change: null, agents: [], far, left: [] }), { words: "Set redagro-ceo to Ask first on macbook.", undo: 0 });
+  assert.deepEqual(
+    await text({ change: "ac-1", agents: ["a", "b", "c", "d"], far: [], left: [{ agent: "redagro-ceo", kind: "no_answer", place: "macbook" }] }),
+    { words: "Changed 4 agents. macbook did not answer, redagro-ceo not changed. Undo", undo: 1 },
+  );
+  assert.deepEqual(
+    await text({ change: null, agents: [], far: [], left: [{ agent: "redagro-ceo", kind: "clock", place: "macbook" }] }),
+    { words: "Not changed. macbook's clock is off, redagro-ceo not changed. Set the time on both computers.", undo: 0 },
+  );
+  assert.deepEqual(
+    await text({ change: null, agents: [], far: [], left: [{ agent: "redagro-ceo", kind: "not_changed", place: "macbook" }] }),
+    { words: "Not changed. redagro-ceo not changed on macbook.", undo: 0 },
+  );
+  assert.deepEqual(
+    await text({ change: "ac-2", agents: ["pal"], far: [{ agent: "a", place: "macbook" }, { agent: "b", place: "macbook" }], left: [] }),
+    { words: "Changed pal. Set 2 agents to Ask first on macbook. Undo", undo: 1 },
+  );
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("four agents show in full before the list scrolls", async () => {
   const { context, page, errors } = await open({ width: 900, height: 800 });
   await ask(page, { items: FIVE.map((r) => ({ ...r, chats: [change("Hola, respondé solo: hola")] })), choices: CHOICES });

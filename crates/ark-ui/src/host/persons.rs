@@ -3,20 +3,20 @@
 //! knew them. Read from the store and the links' memory, so a call costs no round trip.
 
 use super::agent_conversations::{general, ClientAgent};
-use super::placed::placed_read;
+use super::placed::{placed_read, Placed};
 use super::reach::handoff_answer;
 use super::*;
 use ark_interact::ark_orchestrate::agent_change::AgentChange;
 use ark_interact::ark_orchestrate::persons_agents::{
-    AgentsError, Applied, Ask, Asker, Change, ChatMode, Fixed, Made, Named, NewAgent, PersonAgent,
-    PersonsAgents, Resolved, Started, Want, AGENTS_LISTED,
+    AgentsError, Applied, Ask, Asker, Change, ChatMode, Fixed, Lowering, Made, Named, NewAgent,
+    PersonAgent, PersonsAgents, Resolved, Started, Want, AGENTS_LISTED,
 };
 use ark_interact::ark_orchestrate::{group, AgentRecord, AgentState};
 use ark_interact::labels::{acts_word, mode_word};
 use ark_interact::links::State;
 use ark_sdk::prelude::ark_core::{ApprovalItem, ItemChange};
 use ark_sdk::prelude::ark_runtime::session::{Session, SessionRecord};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Work an agent started in another project of this computer: `<project>:<stand-in task>`.
 const PROJECT_HANDOFF: &str = "project_handoff";
@@ -40,6 +40,9 @@ struct ProjectHanded {
 /// Chats of one agent the list names: the most recent ones.
 const CHATS: usize = 10;
 
+/// Chats of an agent on another computer a card lists before "and n more".
+const FAR_CHATS: usize = 20;
+
 pub(crate) struct Persons {
     host: std::sync::Weak<Host>,
 }
@@ -58,15 +61,16 @@ impl PersonsAgents for Persons {
     }
 
     async fn resolve_permissions(&self, by: &Asker, asks: &[Ask]) -> Result<Resolved, AgentsError> {
-        self.host()?.resolve_permissions(by, asks)
+        self.host()?.resolve_permissions(by, asks).await
     }
 
     async fn apply_permissions(
         &self,
         by: &Asker,
         changes: Vec<Change>,
+        far: Vec<Lowering>,
     ) -> Result<Applied, AgentsError> {
-        self.host()?.apply_permissions(by, changes).await
+        self.host()?.apply_permissions(by, changes, far).await
     }
 
     fn title_of(&self, project: &str, agent: &str) -> String {
@@ -239,7 +243,7 @@ impl Host {
 }
 
 /// How a chat is named to the person and to the model.
-fn chat_title(chat: &SessionRecord) -> String {
+pub(super) fn chat_title(chat: &SessionRecord) -> String {
     if chat.title.is_empty() {
         "New chat".to_string()
     } else {
@@ -255,13 +259,17 @@ fn unavailable(error: impl std::fmt::Display) -> AgentsError {
 impl Host {
     /// Read the asked changes against the agents now (ADR 0175): the changes that can apply,
     /// each with the value it has now, and the rows the person is asked about.
-    fn resolve_permissions(&self, by: &Asker, asks: &[Ask]) -> Result<Resolved, AgentsError> {
+    async fn resolve_permissions(&self, by: &Asker, asks: &[Ask]) -> Result<Resolved, AgentsError> {
         let local = self.client_agents().map_err(unavailable)?;
         let placed = self.placed_all();
         let mut changes = Vec::new();
+        let mut lowerings: Vec<Lowering> = Vec::new();
         let mut items: Vec<ApprovalItem> = Vec::new();
         let mut elsewhere: Option<String> = None;
         let mut rows_of: HashMap<(String, String), usize> = HashMap::new();
+        // The row and the lowering of each agent on another computer that goes to Ask first.
+        let mut far_of: HashMap<(String, String), (usize, usize)> = HashMap::new();
+        let mut rehelloed: HashSet<String> = HashSet::new();
         for ask in asks {
             // The live agents of the asked project, here and on other computers, that go by the
             // asked name or title. Two agents is SameName: neither is guessed.
@@ -306,16 +314,76 @@ impl Host {
                 ([], [placed]) => {
                     let place = placed.place.clone();
                     elsewhere.get_or_insert_with(|| place.clone());
-                    let row = ApprovalItem {
-                        agent: placed.record.name.clone(),
-                        title: placed.record.spec.shown().to_string(),
-                        look: placed.record.spec.look.clone(),
-                        place: Some(place.clone()),
-                        chats: Vec::new(),
-                        more: 0,
-                        note: Some(format!("Ask from a chat on {place}")),
+                    let lowered = match &ask.want {
+                        Want::ChatMode {
+                            chat,
+                            to: ExecutionMode::Manual,
+                        } if !placed.mirror => Some(chat),
+                        _ => None,
                     };
-                    items.push(row);
+                    let note = match lowered {
+                        None => Some(format!("Ask from a chat on {place}")),
+                        Some(_) => self.cannot_lower(placed, &mut rehelloed).await,
+                    };
+                    let chat = match (lowered, note) {
+                        (Some(chat), None) => chat,
+                        (_, note) => {
+                            let note = note.unwrap_or_default();
+                            let unseen = !items.iter().any(|i| {
+                                i.agent == placed.record.name
+                                    && i.place.as_deref() == Some(place.as_str())
+                                    && i.note.as_deref() == Some(note.as_str())
+                            });
+                            if unseen {
+                                items.push(ApprovalItem {
+                                    agent: placed.record.name.clone(),
+                                    title: placed.record.spec.shown().to_string(),
+                                    look: placed.record.spec.look.clone(),
+                                    place: Some(place),
+                                    chats: Vec::new(),
+                                    more: 0,
+                                    note: Some(note),
+                                });
+                            }
+                            continue;
+                        }
+                    };
+                    if !self.remembered_chats(placed).contains(chat) {
+                        return Err(AgentsError::NoSuchAgent);
+                    }
+                    let key = (placed.project.clone(), placed.record.name.clone());
+                    let (at, lowering) = *far_of.entry(key).or_insert_with(|| {
+                        items.push(ApprovalItem {
+                            agent: placed.record.name.clone(),
+                            title: placed.record.spec.shown().to_string(),
+                            look: placed.record.spec.look.clone(),
+                            place: Some(place.clone()),
+                            chats: Vec::new(),
+                            more: 0,
+                            note: None,
+                        });
+                        lowerings.push(Lowering {
+                            agent: placed.record.name.clone(),
+                            title: placed.record.spec.shown().to_string(),
+                            project: placed.project.clone(),
+                            place: place.clone(),
+                            chats: Vec::new(),
+                        });
+                        (items.len() - 1, lowerings.len() - 1)
+                    });
+                    if !lowerings[lowering].chats.contains(chat) {
+                        lowerings[lowering].chats.push(chat.clone());
+                        let row = &mut items[at];
+                        if row.chats.len() < FAR_CHATS {
+                            row.chats.push(ItemChange {
+                                title: chat.clone(),
+                                before: String::new(),
+                                after: mode_word(ExecutionMode::Manual).to_string(),
+                            });
+                        } else {
+                            row.more += 1;
+                        }
+                    }
                     continue;
                 }
                 ([], []) => return Err(AgentsError::NoSuchAgent),
@@ -344,13 +412,43 @@ impl Host {
             row.chats.push(line);
             changes.push(change);
         }
-        if changes.is_empty() {
+        if changes.is_empty() && lowerings.is_empty() {
             return Err(match elsewhere {
                 Some(place) => AgentsError::Refused { place },
                 None => AgentsError::Unchanged,
             });
         }
-        Ok(Resolved { changes, items })
+        Ok(Resolved {
+            changes,
+            far: lowerings,
+            items,
+        })
+    }
+
+    /// Why a lowering cannot be sent to the computer that holds `placed` now, in the words the
+    /// card shows: it is away, it needs an update (its `hello` is read again once per card, so
+    /// a computer updated while linked is seen), or it has listed no chats yet.
+    async fn cannot_lower(
+        &self,
+        placed: &Placed,
+        rehelloed: &mut HashSet<String>,
+    ) -> Option<String> {
+        let place = &placed.place;
+        if self.links.state(place) != Some(State::Ok) || self.held_chat(&placed.session).is_none() {
+            return Some(format!("{place} is away"));
+        }
+        if !self.links.agent_change(place) && rehelloed.insert(place.clone()) {
+            if let Err(error) = self.links.rehello(place).await {
+                tracing::warn!(%error, %place, "could not read a computer's hello again");
+                return Some(format!("{place} is away"));
+            }
+        }
+        if !self.links.agent_change(place) {
+            return Some(format!("{place} needs an update"));
+        }
+        self.remembered_chats(placed)
+            .is_empty()
+            .then(|| "Open it once to see its chats".to_string())
     }
 
     /// One asked change of a local agent, with the value it has now. `None` when it already
@@ -437,8 +535,36 @@ impl Host {
     /// Apply each change that is still as the person was shown it, and keep one record of
     /// what changed for Undo. A row for the asking agent refuses the whole call before the
     /// first write. One failing later leaves the others as they are. A record that cannot be
-    /// kept leaves the changes made and gives no Undo.
+    /// kept leaves the changes made and gives no Undo. The agents on other computers are asked
+    /// after, each computer once, and have no record: putting them back would be a raise.
     async fn apply_permissions(
+        self: &Arc<Self>,
+        by: &Asker,
+        changes: Vec<Change>,
+        far: Vec<Lowering>,
+    ) -> Result<Applied, AgentsError> {
+        let mut applied = if changes.is_empty() {
+            Applied {
+                record: None,
+                changed: Vec::new(),
+                far: Vec::new(),
+                left: Vec::new(),
+            }
+        } else {
+            self.apply_here(by, changes).await?
+        };
+        let sent = self.lower_there(by, &far).await;
+        for (lowering, result) in far.into_iter().zip(sent) {
+            match result {
+                Ok(()) => applied.far.push(lowering),
+                Err(error) => applied.left.push(error),
+            }
+        }
+        Ok(applied)
+    }
+
+    /// The changes to agents of this computer, with their one record for Undo.
+    async fn apply_here(
         self: &Arc<Self>,
         by: &Asker,
         changes: Vec<Change>,
@@ -489,6 +615,7 @@ impl Host {
         Ok(Applied {
             record,
             changed,
+            far: Vec::new(),
             left,
         })
     }
@@ -557,7 +684,7 @@ impl Host {
 
     /// The title the person gave an agent of a top project, else its name. An agent no longer
     /// here keeps the name.
-    fn title_of(&self, project: &str, agent: &str) -> String {
+    pub(super) fn title_of(&self, project: &str, agent: &str) -> String {
         self.siblings
             .project_orchestrator(&ProjectId(project.to_string()))
             .ok()
@@ -577,7 +704,7 @@ impl Host {
     }
 
     /// The chat as it is stored, `None` when it is gone.
-    fn chat_record(&self, chat_id: &str) -> Result<Option<SessionRecord>, AgentsError> {
+    pub(super) fn chat_record(&self, chat_id: &str) -> Result<Option<SessionRecord>, AgentsError> {
         self.engine
             .store
             .get_session(chat_id)
@@ -587,7 +714,7 @@ impl Host {
     }
 
     /// Put a chat in `to`, as the chat is stored in `record`.
-    async fn set_chat_mode(
+    pub(super) async fn set_chat_mode(
         self: &Arc<Self>,
         chat_id: &str,
         record: &SessionRecord,

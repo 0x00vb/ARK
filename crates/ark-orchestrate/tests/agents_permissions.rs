@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use ark_core::{ApprovalItem, ExecutionMode, ItemChange};
 use ark_model::{Completion, Message, Provider, ToolCall, ToolDef, Usage};
 use ark_orchestrate::persons_agents::{
-    AgentsError, Applied, Ask, Asker, Change, Fixed, Made, Named, NewAgent, PersonAgent,
+    AgentsError, Applied, Ask, Asker, Change, Fixed, Lowering, Made, Named, NewAgent, PersonAgent,
     PersonsAgents, Resolved, Started,
 };
 use ark_orchestrate::*;
@@ -146,6 +146,7 @@ struct Desk {
     left: Vec<AgentsError>,
     resolved: AtomicUsize,
     applied: Mutex<Vec<(Asker, Vec<Change>)>>,
+    sent_far: Mutex<Vec<Lowering>>,
 }
 
 impl Desk {
@@ -155,6 +156,7 @@ impl Desk {
             left: Vec::new(),
             resolved: AtomicUsize::new(0),
             applied: Mutex::new(Vec::new()),
+            sent_far: Mutex::new(Vec::new()),
         })
     }
 
@@ -170,6 +172,7 @@ impl Desk {
 fn shown() -> Result<Resolved, AgentsError> {
     Ok(Resolved {
         changes: vec![change()],
+        far: Vec::new(),
         items: vec![row()],
     })
 }
@@ -189,13 +192,16 @@ impl PersonsAgents for Desk {
         &self,
         by: &Asker,
         changes: Vec<Change>,
+        far: Vec<Lowering>,
     ) -> Result<Applied, AgentsError> {
         self.applied
             .lock()
             .unwrap()
             .push((by.clone(), changes.clone()));
+        self.sent_far.lock().unwrap().extend(far.clone());
         Ok(Applied {
-            record: Some("ac-1".into()),
+            record: (!changes.is_empty()).then(|| "ac-1".into()),
+            far,
             changed: changes
                 .into_iter()
                 .filter(|c| {
@@ -335,7 +341,7 @@ async fn the_person_is_asked_on_one_card_and_what_runs_is_what_they_were_shown()
     assert_eq!(card.items, vec![row()]);
     assert_eq!(
         card.input,
-        json!({ "changes": [change()] }),
+        json!({ "changes": [change()], "far": [] }),
         "the card holds the call with the values read for it, not the model's words"
     );
 
@@ -351,6 +357,81 @@ async fn the_person_is_asked_on_one_card_and_what_runs_is_what_they_were_shown()
         json!(["Redagro CMO"]),
         "the model gets the title the person gave, as the sidebar shows it"
     );
+}
+
+fn lowering() -> Lowering {
+    Lowering {
+        agent: "redagro-ceo".into(),
+        title: "Redagro CEO".into(),
+        project: "p-redagro".into(),
+        place: "macbook".into(),
+        chats: vec!["General".into()],
+    }
+}
+
+#[tokio::test]
+async fn an_agent_on_another_computer_goes_to_ask_first_on_the_same_card_and_has_no_undo() {
+    let m = Seen::new(loads_then_changes());
+    let desk = Desk::new(Ok(Resolved {
+        changes: Vec::new(),
+        far: vec![lowering()],
+        items: vec![row()],
+    }));
+    let (_dir, ark, o, person) = setup(m, desk.clone(), ApprovalDecision::AllowOnce);
+    alfred(&o).await;
+    let t = o
+        .run("alfred", said("put the redagro bots in ask first"))
+        .await
+        .unwrap();
+    assert!(t.error.is_none(), "{:?}", t.error);
+    let asked = person.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(
+        asked[0].input,
+        json!({ "changes": [], "far": [lowering()] }),
+        "the card holds what is sent, as it was shown"
+    );
+    assert_eq!(desk.sent_far.lock().unwrap().clone(), vec![lowering()]);
+    let (ok, output) = output_of(&ark, &o, &t.id);
+    assert_eq!(ok, Some(true));
+    assert_eq!(output["change"], Value::Null, "nothing here to put back");
+    assert_eq!(output["agents"], json!([]));
+    assert_eq!(
+        output["far"],
+        json!([{ "agent": "Redagro CEO", "place": "macbook" }])
+    );
+}
+
+#[test]
+fn an_agent_left_on_another_computer_is_told_in_kinds_a_card_reads() {
+    for (error, kind) in [
+        (
+            AgentsError::NoAnswer {
+                agent: "Redagro CEO".into(),
+                place: "macbook".into(),
+            },
+            "no_answer",
+        ),
+        (
+            AgentsError::ClockOff {
+                agent: "Redagro CEO".into(),
+                place: "macbook".into(),
+            },
+            "clock",
+        ),
+        (
+            AgentsError::NotThere {
+                agent: "Redagro CEO".into(),
+                place: "macbook".into(),
+            },
+            "not_changed",
+        ),
+    ] {
+        let left = error.left_json();
+        assert_eq!(left["kind"], kind);
+        assert_eq!(left["agent"], "Redagro CEO");
+        assert_eq!(left["place"], "macbook");
+    }
 }
 
 #[tokio::test]

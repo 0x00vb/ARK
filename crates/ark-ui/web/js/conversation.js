@@ -880,8 +880,8 @@ function notChanged() {
 function itemRow(item) {
   const changes = item.chats || [];
   const at = item.place ? ` · ${item.place}` : "";
-  const arrow = (c) => `${c.before} → ${c.after}`;
-  const spoken = changes.map((c) => [c.title, `${c.before} to ${c.after}`].filter(Boolean).join(", "));
+  const arrow = (c) => (c.before ? `${c.before} → ${c.after}` : `→ ${c.after}`);
+  const spoken = changes.map((c) => [c.title, c.before ? `${c.before} to ${c.after}` : `to ${c.after}`].filter(Boolean).join(", "));
   const one = changes.length === 1 && !changes[0].title ? changes[0] : null;
   const many = changes.length > (one ? 1 : 0);
   const name = item.title || item.agent;

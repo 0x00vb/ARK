@@ -29,7 +29,8 @@ use crate::board::{self, WorkChange, WorkItem, WorkState};
 use crate::group::{self, Candidate, Request};
 use crate::orchestrator::{valid_name, Inner};
 use crate::persons_agents::{
-    AgentsError, Ask, Asker, Change, Fixed, Named, NewAgent, PersonsAgents, Want, AGENTS_LISTED,
+    AgentsError, Ask, Asker, Change, Fixed, Lowering, Named, NewAgent, PersonsAgents, Want,
+    AGENTS_LISTED,
 };
 use crate::record::{AgentState, TaskRecord};
 use crate::spec::{AgentSpec, TaskSpec};
@@ -631,7 +632,7 @@ impl Adapter for AgentTools {
             v.push(
                 ActionDescriptor::new(
                     AGENTS_PERMISSIONS,
-                    "change what the person's agents may do, after the person allows it on one card: a chat's mode (Plan, Ask first or Auto) or whether an agent acts alone. Name each agent by the name or id and each project as agents.list gave them, and each chat by its title. Never the agent you are, and not agents on another computer. A change applies only if the agent was left as listed",
+                    "change what the person's agents may do, after the person allows it on one card: a chat's mode (Plan, Ask first or Auto) or whether an agent acts alone. Name each agent by the name or id and each project as agents.list gave them, and each chat by its title. Never the agent you are. Of an agent on another computer only a chat from Auto to Ask first can be changed from here; the person asks for any other change there in a chat on that computer. A change applies only if the agent was left as listed",
                     RiskTier::Mutate,
                 )
                 .person_only()
@@ -716,7 +717,7 @@ impl Adapter for AgentTools {
             .await
             .map_err(|e| e.to_string())?;
         Ok(Some(ark_tools::Prepared {
-            input: json!({ "changes": resolved.changes }),
+            input: json!({ "changes": resolved.changes, "far": resolved.far }),
             items: resolved.items,
         }))
     }
@@ -859,21 +860,38 @@ impl Adapter for AgentTools {
                 }
                 let changes: Vec<Change> = serde_json::from_value(input["changes"].clone())
                     .map_err(|_| AdapterError::bad_input(action, "the person was not asked"))?;
-                if changes.is_empty() || !changes_fit(action, &changes) {
+                let far: Vec<Lowering> = match input.get("far") {
+                    Some(far) => serde_json::from_value(far.clone())
+                        .map_err(|_| AdapterError::bad_input(action, "the person was not asked"))?,
+                    None => Vec::new(),
+                };
+                if (changes.is_empty() && far.is_empty())
+                    || !changes_fit(action, &changes)
+                    || (action == AGENTS_MOVE && !far.is_empty())
+                {
                     return Err(AdapterError::bad_input(action, "no change was named"));
                 }
                 let by = self.asker(&orch);
-                let applied = seam.apply_permissions(&by, changes).await.map_err(error)?;
+                let applied = seam
+                    .apply_permissions(&by, changes, far)
+                    .await
+                    .map_err(error)?;
                 let mut agents: Vec<String> = applied
                     .changed
                     .iter()
                     .map(|c| seam.title_of(&c.project, &c.agent))
                     .collect();
                 agents.dedup();
+                let far: Vec<Value> = applied
+                    .far
+                    .iter()
+                    .map(|l| json!({ "agent": l.title, "place": l.place }))
+                    .collect();
                 let left: Vec<Value> = applied.left.iter().map(AgentsError::left_json).collect();
                 Ok(ActionOutput::json(json!({
                     "change": applied.record,
                     "agents": agents,
+                    "far": far,
                     "left": left,
                 })))
             }
@@ -2676,6 +2694,7 @@ mod tests {
             &self,
             _: &Asker,
             _: Vec<Change>,
+            _: Vec<crate::persons_agents::Lowering>,
         ) -> Result<crate::persons_agents::Applied, AgentsError> {
             Err(AgentsError::Unavailable)
         }

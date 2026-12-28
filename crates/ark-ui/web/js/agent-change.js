@@ -17,7 +17,17 @@ function leftWords(left) {
   if (left.kind === "ended") return `${who} was deleted.`;
   if (left.kind === "moved") return `${who} is on ${left.place || "another computer"} now.`;
   if (left.kind === "changed") return `${who} was changed since.`;
+  if (left.kind === "no_answer") return `${left.place} did not answer, ${who} not changed.`;
+  if (left.kind === "clock") return `${left.place}'s clock is off, ${who} not changed. Set the time on both computers.`;
+  if (left.kind === "not_changed") return `${who} not changed on ${left.place}.`;
   return "One agent was left as it is.";
+}
+
+/// The agents of other computers that went to Ask first, one sentence a computer. There is no
+/// Undo for them: putting them back would be a raise, which that computer asks itself.
+function farWords(far) {
+  const places = [...new Set(far.map((f) => f.place))];
+  return places.map((place) => `Set ${agents(far.filter((f) => f.place === place).map((f) => f.agent))} to Ask first on ${place}.`);
 }
 
 /// Undone: the agents the call put back, and each one left as it is, with why.
@@ -36,7 +46,8 @@ export function agentChangeLine(output, api) {
   const changed = (names, left) => {
     clearTimeout(timer);
     const kept = names.length && !output.change ? "It cannot be put back from here." : null;
-    text.textContent = [names.length ? `Changed ${agents(names)}.` : "Not changed.", kept, ...left.map(leftWords)].filter(Boolean).join(" ");
+    const far = output.far || [];
+    text.textContent = [names.length ? `Changed ${agents(names)}.` : far.length ? null : "Not changed.", kept, ...farWords(far), ...left.map(leftWords)].filter(Boolean).join(" ");
     button.textContent = "Undo";
     button.hidden = !(output.change && names.length);
     button.onclick = () => ask(false);

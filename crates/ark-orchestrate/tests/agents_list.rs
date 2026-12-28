@@ -10,8 +10,8 @@ use std::time::Duration;
 use ark_core::ExecutionMode;
 use ark_model::{Completion, Message, Provider, ToolCall, ToolDef, Usage};
 use ark_orchestrate::persons_agents::{
-    AgentsError, Applied, Ask, Asker, Change, ChatMode, Made, Named, NewAgent, PersonAgent,
-    PersonsAgents, Resolved, Started,
+    AgentsError, Applied, Ask, Asker, Change, ChatMode, Lowering, Made, Named, NewAgent,
+    PersonAgent, PersonsAgents, Resolved, Started,
 };
 use ark_orchestrate::*;
 use ark_sdk::prelude::*;
@@ -151,7 +151,12 @@ impl PersonsAgents for Roster {
         Err(AgentsError::Unavailable)
     }
 
-    async fn apply_permissions(&self, _: &Asker, _: Vec<Change>) -> Result<Applied, AgentsError> {
+    async fn apply_permissions(
+        &self,
+        _: &Asker,
+        _: Vec<Change>,
+        _: Vec<Lowering>,
+    ) -> Result<Applied, AgentsError> {
         Err(AgentsError::Unavailable)
     }
 

@@ -142,6 +142,9 @@ pub enum ResourceOperationKind {
     AgentConversations,
     AgentConversationStart,
     AgentFolder,
+    /// Chats of agents of this computer go from Auto to Ask first, for the person's agent on
+    /// another computer that they asked (ADR 0175). Only lowering.
+    LowerAgents,
     Profiles,
     Grants,
     GrantRemove,
@@ -267,6 +270,7 @@ impl ResourceOperationKind {
             | O::AgentConversations
             | O::AgentConversationStart
             | O::AgentFolder
+            | O::LowerAgents
             | O::Profiles
             | O::Grants
             | O::GrantRemove

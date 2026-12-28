@@ -140,6 +140,8 @@ struct Followed {
     project_terminal: Mutex<bool>,
     opens: Mutex<Vec<String>>,
     ports: Mutex<bool>,
+    /// It applies a lowering of its agents' chats (ADR 0175), as its `hello` says.
+    agent_change: Mutex<bool>,
     items: Mutex<Vec<Item>>,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -315,6 +317,7 @@ impl Links {
                 project_terminal: Mutex::new(false),
                 opens: Mutex::new(Vec::new()),
                 ports: Mutex::new(false),
+                agent_change: Mutex::new(false),
                 items: Mutex::new(Vec::new()),
                 task: Mutex::new(None),
             });
@@ -416,6 +419,25 @@ impl Links {
     /// Whether the linked runtime `name` carries ports (its `hello` said so).
     pub fn ports(&self, name: &str) -> bool {
         self.get(name).is_ok_and(|f| *f.ports.lock().unwrap())
+    }
+
+    /// Whether the linked runtime `name` applies a lowering of its agents' chats (its `hello`
+    /// said so, at the last read).
+    pub fn agent_change(&self, name: &str) -> bool {
+        self.get(name)
+            .is_ok_and(|f| *f.agent_change.lock().unwrap())
+    }
+
+    /// Read the `hello` of the linked runtime `name` again, and keep only whether it applies a
+    /// lowering of its agents' chats: a computer updated while linked says so without the link
+    /// starting over.
+    pub async fn rehello(&self, name: &str) -> anyhow::Result<()> {
+        let f = self.get(name)?;
+        let v = tokio::time::timeout(CALL, f.client.hello())
+            .await
+            .map_err(|_| TimedOut)??;
+        *f.agent_change.lock().unwrap() = v["agent_change"] == true;
+        Ok(())
     }
 
     /// The client of the link `name`, for its port route. The token stays inside it.
@@ -741,6 +763,7 @@ async fn follow(
                 }
                 *f.project_terminal.lock().unwrap() = v["project_terminal"] == true;
                 *f.ports.lock().unwrap() = v["ports"] == true;
+                *f.agent_change.lock().unwrap() = v["agent_change"] == true;
                 *f.opens.lock().unwrap() = v["opens"]
                     .as_array()
                     .into_iter()
@@ -1183,6 +1206,7 @@ mod state_moves {
             project_terminal: Mutex::new(false),
             opens: Mutex::new(Vec::new()),
             ports: Mutex::new(false),
+            agent_change: Mutex::new(false),
             items: Mutex::new(Vec::new()),
             task: Mutex::new(None),
         }

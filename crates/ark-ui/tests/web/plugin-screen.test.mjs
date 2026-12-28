@@ -174,6 +174,24 @@ test("a list keeps to its place at every width, with few columns or many", async
   }
 });
 
+test("a list with no room for its columns names each value, and lines up with the rest where it has room", async () => {
+  const kinds = [["name", "Product"], ["code", "Code"], ["price", "Price", "money"], ["left", "Stock", "number"], ["many", "Quantity", "number"]];
+  const body = [
+    { is: "list", key: "all", columns: kinds.map(([key, label, kind = "text"]) => ({ key, label, kind, edit: key === "many", ...(kind === "money" ? { currency: "USD" } : {}) })),
+      rows: ["Wall light", "Floor lamp"].map((name, i) => ({ id: `r${i}`, values: { name: { text: name }, code: { text: `004${i}` }, price: { money: 2230050 }, left: { number: "4" }, many: { number: "0" } } })) },
+    { is: "total", key: "sum", label: "Total", kind: "money", currency: "USD", value: { money: 0 } }];
+  await page.setViewportSize({ width: 900, height: 600 });
+  await draw(body);
+  const named = () => page.locator(".sect-row").first().locator("[data-name]:not(:first-child)").evaluateAll((all) => all.filter((c) => getComputedStyle(c, "::before").display !== "none").map((c) => c.dataset.name));
+  assert.deepEqual(await named(), [], "the headings say it");
+  const ends = await page.evaluate(() => [".sect-heads .sect-cell:first-child", ".pl-total .pl-label"].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().left)).concat([".sect-heads .sect-cell:last-child", ".pl-value"].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().right))));
+  assert.equal(ends[0], ends[1]);
+  assert.equal(ends[2], ends[3]);
+  await page.setViewportSize({ width: 390, height: 600 });
+  assert.deepEqual(await named(), ["Code", "Price", "Stock", "Quantity"]);
+  if (process.env.ARK_UI_SHOTS) await page.screenshot({ path: `${process.env.ARK_UI_SHOTS}/plugin-list-390.png` });
+});
+
 test("only a press prints: the paper alone, black on white in the dark, on a roll and on a page", async () => {
   const lines = Array.from({ length: 3 }, (_, i) => ({ id: `l${i}`, values: { name: { text: `A lamp with a long name ${i}` }, many: { number: "2" }, fee: { money: 123450 } } }));
   const paper = { name: "Loan 128", body: [

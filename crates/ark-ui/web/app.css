@@ -3591,7 +3591,8 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 .pl-label { font-size: 13px; color: var(--text-2); }
 .pl-value { font-size: 24px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: end; }
 .pl-total[data-quiet] > .pl-value { font-size: 14px; font-weight: 500; }
-.pl-list { container: pl-list / inline-size; }
+/* Its words start where the rest of the page does; the ground of a row goes past them. */
+.pl-list { container: pl-list / inline-size; margin-inline: -12px; }
 .pl-list :is(.sect-heads, .sect-row) { grid-template-columns: var(--cols); column-gap: 12px; }
 .pl-list .sect-row > .sect-cell:first-child { white-space: normal; overflow-wrap: anywhere; }
 .pl-list .sect-heads { position: static; background: none; font-size: 12px; }
@@ -3609,6 +3610,7 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
   .pl-row:has(> [data-side]) { flex: 1; flex-direction: column; align-items: stretch; }
   .pl-row:has(> [data-side]) > :not([data-side]) { flex: 1 0 auto; }
   .pl-row > [data-side] { position: sticky; top: auto; bottom: -24px; flex: none; margin: 0 -24px -24px; padding: 16px 24px max(16px, env(safe-area-inset-bottom)); background: var(--bg); box-shadow: 0 -1px 0 var(--hair); }
+  .pl-list { margin-inline: 0; }
   .pl-list .sect-heads, .pl-list .sect-row { column-gap: 8px; padding: 0; }
 }
 
@@ -3617,17 +3619,21 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 .pl-list[data-remove] { --to: -2; }
 .pl-list .sect-row > :first-child { grid-area: var(--first, auto); }
 .pl-list .pl-remove { grid-area: var(--last, auto); justify-self: end; }
+/* Folded in pairs, the left one starts at the left. */
+.pl-list[data-pairs] .sect-row > :is([data-kind="money"], [data-kind="number"], [data-kind="date"]):nth-child(even),
+.pl-list[data-pairs] .sect-row > .pl-edit:nth-child(even) .sched-input { text-align: var(--lead, end); }
+.pl-list .sect-row > [data-name]:not(:first-child)::before { content: attr(data-name); display: var(--named, none); overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: 400; color: var(--text-3); }
 @container pl-list (width < 432px) {
   .pl-list[data-room="432"] .sect-heads { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .pl-list[data-room="432"] .sect-row { --cols: repeat(var(--under), minmax(0, 1fr)); --first: 1 / 1 / 2 / var(--to); --last: 1 / -2 / 2 / -1; padding-block: 4px; row-gap: 4px; }
+  .pl-list[data-room="432"] .sect-row { --cols: repeat(var(--under), minmax(0, 1fr)); --first: 1 / 1 / 2 / var(--to); --last: 1 / -2 / 2 / -1; --named: block; --lead: start; padding-block: 8px; row-gap: 4px; }
 }
 @container pl-list (width < 560px) {
   .pl-list[data-room="560"] .sect-heads { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .pl-list[data-room="560"] .sect-row { --cols: repeat(var(--under), minmax(0, 1fr)); --first: 1 / 1 / 2 / var(--to); --last: 1 / -2 / 2 / -1; padding-block: 4px; row-gap: 4px; }
+  .pl-list[data-room="560"] .sect-row { --cols: repeat(var(--under), minmax(0, 1fr)); --first: 1 / 1 / 2 / var(--to); --last: 1 / -2 / 2 / -1; --named: block; --lead: start; padding-block: 8px; row-gap: 4px; }
 }
 @container pl-list (width < 920px) {
   .pl-list[data-room="920"] .sect-heads { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .pl-list[data-room="920"] .sect-row { --cols: repeat(var(--under), minmax(0, 1fr)); --first: 1 / 1 / 2 / var(--to); --last: 1 / -2 / 2 / -1; padding-block: 4px; row-gap: 4px; }
+  .pl-list[data-room="920"] .sect-row { --cols: repeat(var(--under), minmax(0, 1fr)); --first: 1 / 1 / 2 / var(--to); --last: 1 / -2 / 2 / -1; --named: block; --lead: start; padding-block: 8px; row-gap: 4px; }
 }
 
 /* The page of a plugin: ARK's head over it, and a thin line where its own space starts. */
@@ -3692,6 +3698,7 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
   .pl-paper .sect-heads, .pl-paper .sect-row { column-gap: 8px; padding: 0; }
   .pl-paper .sect-row { min-height: 0; padding-block: 6px; border-radius: 0; font-size: 13px; box-shadow: 0 1px 0 var(--hair); break-inside: avoid; }
   .pl-paper .sect-cell { white-space: normal; overflow-wrap: anywhere; }
+  .pl-paper .pl-list { margin-inline: 0; }
   .pl-paper .pl-total { break-inside: avoid; }
   @page { margin: 10mm; }
 }

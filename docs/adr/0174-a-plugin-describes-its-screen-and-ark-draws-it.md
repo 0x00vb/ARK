@@ -76,6 +76,7 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 | Made by an agent | On the person's own turn an agent may offer a plugin (`plugins.offer`, on demand, after `plugins.guide`), also in Plan mode, as a section: an offer changes nothing. ARK writes who made it as its `source`, so no agent offers a version of another's. The id comes from that and the name: the same name again is the next version |
 | An offer | One for each plugin, the newest five of each maker in a project. The chat has a link to it. The person tries it, adds it, or leaves it; there is nothing to clean |
 | It stops while tried | One line and Ask to fix it: the request is written in the chat it came from, unsent, with what the code said, at most 500 characters, quoted as data. ARK sends nothing by itself |
+| A write only its code can mend is refused while tried (a name left out, a value of another kind) | It goes on, with one line and the same Ask to fix it: what was refused, and the names of what was sent, never the values. Another refusal (a row that changed, an amount too low) is the plugin's to say |
 | A section or field that is gone | It does not start and says which, with one button to link again |
 
 ### Not in the first version

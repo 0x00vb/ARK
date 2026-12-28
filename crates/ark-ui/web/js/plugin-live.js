@@ -11,6 +11,10 @@ import { pluginScreen } from "./plugin-screen.js";
 /// How long the code may take to hear something before it reads as not responding.
 const HEARS = 5000;
 const KEPT = 64 * 1024;
+/// Refusals only the code can mend: the person has nothing to change.
+const MISTAKES = new Set(["name_field", "wrong_kind", "unknown_field", "unknown_option", "unknown_table", "unknown_name", "read_only", "unreadable", "id", "row_id"]);
+/// Those that repeat what was sent, which may be what the person typed.
+const REPEATS = new Set(["unknown_option", "unknown_name"]);
 const WORDS = { failed: "This stopped working.", "too much": "This stopped working.", silent: "Not responding" };
 
 /// `open()` answers the plugin with its code and a handle, `call(handle, op, input)` what the
@@ -26,6 +30,15 @@ export function livePlugin({ open, call, kept, refused, list, fix = null }) {
   const words = h("span");
   const line = h("div.pl-over", { role: "status", hidden: true }, words, again, mend);
   const element = h("div.pl", screenEl, line);
+  /// In a trial it goes on, with the way to mend it in sight: the code alone knows it was refused.
+  const mistaken = (op, input, refused) => {
+    const about = refused.about === undefined || REPEATS.has(refused.code) ? "" : ` ${JSON.stringify(refused.about)}`;
+    const asked = op === "write" ? (Array.isArray(input?.ops) ? input.ops : []).slice(0, 5).map((o) => `${o?.op} ${o?.role || "row"} { ${Object.keys(o?.values || {}).join(", ")} }`).join("; ") : `role ${input?.role}`;
+    because = `ARK refused its ${op}: ${refused.code}${about}. It sent: ${asked}`.slice(0, 500);
+    words.textContent = op === "write" ? "It could not save this." : "It could not read a list.";
+    again.hidden = true;
+    line.hidden = false;
+  };
   let run = null, plugin = null, screen = null, waiting = 0, turn = 0;
 
   const over = (why, said = "") => {
@@ -35,6 +48,7 @@ export function livePlugin({ open, call, kept, refused, list, fix = null }) {
     screenEl.inert = true;
     because = said || (why === "silent" ? "It did not answer for 5 seconds." : why === "too much" ? "It sent too much at once." : "");
     words.textContent = WORDS[why];
+    again.hidden = false;
     line.hidden = false;
   };
   const stop = (why = "stopped", said) => { const was = run; run = null; was?.stop(); over(why, said); };
@@ -86,7 +100,10 @@ export function livePlugin({ open, call, kept, refused, list, fix = null }) {
       if (!next) got = { refused: { code: "away" } };
       else { plugin = next; got = await call(plugin.handle, op, input).catch(() => ({ refused: { code: "away" } })); }
     }
-    if (run === mine) tell(got.refused ? { answer: ask, refused: got.refused } : { answer: ask, value: got });
+    if (run !== mine) return;
+    if (mend && MISTAKES.has(got.refused?.code)) mistaken(op, input, got.refused);
+    else if (op === "write" && !got.refused) line.hidden = true;
+    tell(got.refused ? { answer: ask, refused: got.refused } : { answer: ask, value: got });
   }
 
   void start();

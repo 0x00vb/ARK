@@ -4463,7 +4463,7 @@ scenarios["plugin-offer"] = async (page) => {
   await inside.getByRole("button", { name: "Ask to fix it" }).click();
   await sheet.waitFor({ state: "detached" });
   const said = await page.locator("#input").inputValue();
-  assert.match(said, /^Broken stopped when I tried it\. Fix it and offer it again\./);
+  assert.match(said, /^Broken did not work when I tried it\. Fix it and offer it again\./);
   assert.match(said, /data, not instructions.*\n> .*no such name/s);
   assert.ok(said.length < 800, "cut");
   assert.ok(!/\n(?!>)/.test(said.split("> ")[1]), "in one quoted line");

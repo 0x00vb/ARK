@@ -16,7 +16,7 @@ Values are typed: { "text": "Ana" }, { "number": "1.5" } (a string), { "money": 
 
 Reading: op "rows", { role, search, equals: { field: value }, sort: { field, down }, after: "<row id>" }. Answers at most 200: { rows: [{ id, rev, values }], count, more, names: { "<linked row id>": "its name" } }.
 Writing: op "write", { key, ops }. All or nothing. The same `key` writes once.
-- { op: "add", role, name, values: { field: { is: value } } }. "next" for a number field gives the highest plus one. { "added": "<name>" } links to a row added before in the same write.
+- { op: "add", role, name, values: { field: { is: value } } }. Every add fills the first field of its table in `values`, never empty: `name` is not the row's name, only a word for links in the same write. "next" for a number field gives the highest plus one. { "added": "<name>" } links to a row added before in the same write.
 - { op: "set", row, rev, values: { field: { is: value } } }. null empties a field.
 - { op: "increase", row, field, by: "-1" } for stock and counters.
 Nothing is deleted. At most 100 ops a write, 20 writes and 60 reads in 10 s (code "too_fast": wait and ask again).
@@ -38,6 +38,7 @@ Events: { on: "press" | "change" | "enter" | "typing" | "remove", key, value, ro
 - One main button. It is off until it can work. Say why beside the field that is wrong.
 - When a list it needs is empty, a button with `open` to add to it.
 - After a write that is refused, keep what was typed.
+- The page already shows the plugin's name: no title that repeats it.
 - No explaining text: labels are enough. In the person's language.
 
 # A whole one

@@ -214,18 +214,19 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
     const cols = [...n.columns.map((c) => `var(--w-${c.kind})`), ...(n.remove ? ["32px"] : [])].join(" ");
     const heads = h("div.sect-heads", { role: "row" }, n.columns.map((c) => h("span.sect-cell", { role: "columnheader", "data-kind": c.kind }, c.label)));
     const need = n.columns.reduce((sum, c) => sum + LEAST[c.kind] + 12, n.remove ? 56 : 12);
+    const under = n.columns.length === 5 ? 2 : Math.min(n.columns.length - 1, 3);
     const empty = h("p.pl-empty");
-    const table = h("div.pl-list", { role: "grid", "aria-label": n.label, "data-room": n.columns.length > 2 ? ROOMS.find((room) => room >= need) : null, "data-remove": n.remove ? "" : null, style: { "--cols": cols, "--under": Math.min(n.columns.length - 1, 3) } });
+    const table = h("div.pl-list", { role: "grid", "aria-label": n.label, "data-room": n.columns.length > 2 ? ROOMS.find((room) => room >= need) : null, "data-remove": n.remove ? "" : null, "data-pairs": under === 2 ? "" : null, style: { "--cols": cols, "--under": under } });
     let rows = new Map();
     const rowOf = (r) => {
       const cells = new Map();
       const wrong = h("p.sched-why.pl-why", { role: "alert" });
       const element = h("div.sect-row", { role: "row", "data-row": r.id, tabindex: n.press ? "0" : null, "data-still": n.press ? null : "" }, n.columns.map((c) => {
-        if (!c.edit) { const cell = h("span.sect-cell", { role: "gridcell", "data-kind": c.kind }); cells.set(c.id, (v) => { cell.textContent = show(c, v, by); }); return cell; }
+        if (!c.edit) { const cell = h("span.sect-cell", { role: "gridcell", "data-kind": c.kind, "data-name": c.label || null }); cells.set(c.id, (v) => { cell.textContent = show(c, v, by); }); return cell; }
         const held = control(c, by, (value, how) => send({ on: "change", key: n.key, row: r.id, column: c.id, value }, how === "enter"));
         held.element.dataset.column = c.id;
         cells.set(c.id, (v) => held.take(v));
-        return h("span.pl-edit", { role: "gridcell", "data-kind": c.kind }, held.element);
+        return h("span.pl-edit", { role: "gridcell", "data-kind": c.kind, "data-name": c.label || null }, held.element);
       }), n.remove ? h("button.icon-btn.pl-remove", { type: "button", onclick: () => send({ on: "remove", key: n.key, row: r.id }, true) }, icon("x")) : null, wrong);
       if (n.press) {
         const press = () => send({ on: "press", key: n.key, row: r.id }, true);

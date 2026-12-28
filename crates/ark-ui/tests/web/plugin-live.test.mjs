@@ -45,23 +45,25 @@ ark.on(async (m) => {
   draw(done.refused ? "Not saved" : "");
 });`;
 
-const open = (more = "") => page.evaluate(async ({ code, more }) => {
+const open = (more = "", fixes = false) => page.evaluate(async ({ code, more, fixes }) => {
   const { livePlugin } = await import("/js/plugin-live.js");
-  window.host = { rows: [], opens: 0, ended: false, refuse: null, code: code + more, kept: null, calls: [], said: null };
+  window.host = { rows: [], opens: 0, ended: false, refuse: null, code: code + more, kept: null, calls: [], said: null, fixes };
   window.live = livePlugin({
     open: async () => { if (host.lost) throw new Error("away"); return host.refuse ? { refused: host.refuse } : { handle: `h${++host.opens}`, code: host.code, shapes: {}, decimals: {} }; },
     call: async (handle, op, input) => {
       host.calls.push([handle, op]);
       if (host.ended && handle === "h1") return { refused: { code: "ended" } };
       if (host.down) throw new Error("away");
+      if (op === "write" && host.no) return { refused: host.no };
       if (op === "write") { host.rows.push({ id: `r${host.rows.length}`, values: { who: input.ops[0].values.who.is } }); return { added: {} }; }
       return { rows: host.rows };
     },
     kept: { read: () => host.kept, write: (value) => { host.kept = value; } },
     refused: (why) => { host.said = why; },
+    fix: host.fixes ? (said) => { host.fixed = said; } : null,
   });
   document.body.replaceChildren(live.element);
-}, { code: CODE, more });
+}, { code: CODE, more, fixes });
 const type = async (words) => { await page.getByRole("textbox", { name: "Who" }).fill(words); await page.keyboard.press("Enter"); };
 const rows = () => page.locator(".sect-row").allTextContents();
 const row = (text) => page.locator(".sect-row", { hasText: text }).waitFor();
@@ -138,4 +140,36 @@ test("started again twice, only the last one draws", async () => {
   await page.locator(".pl-screen:not([inert]) .pl-empty").waitFor();
   await page.waitForTimeout(100);
   assert.equal(await page.locator("iframe").count(), 1);
+});
+
+test("in a trial, a write only the code can mend says so and goes on; one of the person's does not", async () => {
+  await open("", true);
+  const line = page.locator(".pl-over"), refuse = (no) => page.evaluate((no) => { host.no = no; }, no);
+  await page.locator(".pl-empty", { hasText: "None" }).waitFor();
+  await refuse({ code: "stale" });
+  await type("Ada");
+  await page.getByText("Not saved").waitFor();
+  assert.ok(await line.isHidden(), "it may work the next time");
+  await refuse({ code: "name_field" });
+  await type("Ada");
+  await line.getByText("It could not save this.").waitFor();
+  assert.ok(await line.getByRole("button", { name: "Reopen" }).isHidden(), "opening it again does not mend it");
+  assert.ok(await page.getByRole("textbox", { name: "Who" }).isEnabled());
+  await line.getByRole("button", { name: "Ask to fix it" }).click();
+  assert.equal(await page.evaluate(() => host.fixed), "ARK refused its write: name_field. It sent: add loans { who }");
+  await refuse({ code: "unknown_option", about: "Ada" });
+  await type("Ada");
+  await page.waitForFunction(() => host.calls.filter(([, op]) => op === "write").length === 3);
+  await line.getByRole("button", { name: "Ask to fix it" }).click();
+  assert.equal(await page.evaluate(() => host.fixed), "ARK refused its write: unknown_option. It sent: add loans { who }", "never what was typed");
+  await refuse(null);
+  await type("Ada"); await row("Ada");
+  assert.ok(await line.isHidden(), "one that works takes it away");
+  // In use there is nobody to ask: the plugin says it its own way.
+  await open();
+  await page.locator(".pl-empty", { hasText: "None" }).waitFor();
+  await refuse({ code: "name_field" });
+  await type("Ada");
+  await page.getByText("Not saved").waitFor();
+  assert.ok(await line.isHidden());
 });

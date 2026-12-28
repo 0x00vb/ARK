@@ -95,6 +95,7 @@ neighbors.
 | board | the person's chat plans three parts on the board and hands the first to a writer; after a restart a new chat hands off the next. Checked on the board itself: three items, each part handed off once (`Workload::chat`, `TurnSpec::new_chat_after_restart`) |
 | files-edit | a computed column and a total row in a real spreadsheet in the project folder, through ARK's Files tools; checked on the saved file, which must keep its other sheet |
 | analysis | a chart and a two-sentence report from a CSV with Python (`code.run` in its sandbox; simulated: a stand-in runs the program), checked on the saved files: a PNG and a report naming the top region and its total |
+| learn-repeat-said, -stopped, -model, -denied, -undone | the person corrects an agent in one chat (a sentence, two stops, two model changes, two refused approvals, two Undos); the agent sits idle so a reflect runs (ADR 0166); checked: one lesson in the store, and the second chat does not need the same correction |
 
 ## The naive baseline
 

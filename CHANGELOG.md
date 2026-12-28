@@ -34,6 +34,11 @@
 - A daily cap of 100,000 reflect tokens for the runtime (`learn_day`, `learn_settings`;
   `ARK_LEARN_TOKENS` overrides): `/memory budget <tokens>` sets it, 0 turns learning off, and
   `/memory` ends with today's tokens, and dollars when the model has a price.
+- `ark-bench` workloads `learn-repeat-said`, `-stopped`, `-model`, `-denied`, `-undone` (ADR 0166):
+  the person corrects an agent in one chat (by saying so, a stop, a model change, a refused
+  approval, an Undo), the agent sits idle so a reflect runs, and a second chat must not need
+  the same correction. `Workload::person_acts` returns `Option`: `None` means no idle time and
+  no reflect after that turn.
 - Lessons (ADR 0166): `Store::{record_lesson, note_lesson}`, `ark_core::{Lesson, LessonScope}`,
   `memory::{lessons, forget_lesson}`. A lesson is project memory (topic `lesson-...`), active on
   write, 24 for each scope, retired after 2 misses, on a newer sentence of the person on its

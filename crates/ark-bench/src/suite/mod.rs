@@ -10,6 +10,7 @@ mod analysis;
 mod board;
 mod claims;
 mod files;
+mod learn;
 mod teamwork;
 pub mod tools;
 mod web;
@@ -19,6 +20,7 @@ pub use analysis::{analysis, AnalysisSpec};
 pub use board::{board, BoardSpec};
 pub use claims::{claimed_files, claimed_schedule, ClaimsSpec};
 pub use files::{files_edit, FilesSpec};
+pub use learn::{learn_repeat, LearnSpec};
 pub use teamwork::{agent_memory, agent_memory_aside, handoff, teamwork, AgentChatSpec};
 pub use web::{web, WebSpec};
 pub use workbooks::{workbooks, WorkbooksSpec};
@@ -120,7 +122,7 @@ pub(super) fn has(s: &str, needle: &str) -> bool {
 
 /// Every workload in the generic suite. `long_turns` sets the long-session length.
 pub fn all(long_turns: usize) -> Vec<Box<dyn Workload>> {
-    vec![
+    let mut all: Vec<Box<dyn Workload>> = vec![
         Box::new(simple()),
         Box::new(tool_lookup()),
         Box::new(multi_step()),
@@ -148,7 +150,13 @@ pub fn all(long_turns: usize) -> Vec<Box<dyn Workload>> {
         Box::new(agent_memory()),
         Box::new(agent_memory_aside()),
         Box::new(handoff()),
-    ]
+    ];
+    all.extend(
+        learn_repeat()
+            .into_iter()
+            .map(|w| Box::new(w) as Box<dyn Workload>),
+    );
+    all
 }
 
 /// A workload run by several agents: [`Workload::team`] lists them, the first gets each turn

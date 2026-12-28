@@ -329,6 +329,13 @@ pub trait Workload: Send + Sync {
     fn named_models(&self) -> Vec<(String, String)> {
         Vec::new()
     }
+    /// With an agent's chat: what the person does after turn `turn` outside the chat (stops a
+    /// task, refuses an approval, undoes a file), possibly nothing. The runner records it as the
+    /// window would, lets the agent sit idle and runs the reflect that is due (ADR 0166). `None`:
+    /// the next turn follows at once, with no idle time and no reflect.
+    fn person_acts(&self, _turn: usize) -> Option<Vec<ark_runtime::learn::Signal>> {
+        None
+    }
 }
 
 fn build_provider(
@@ -415,7 +422,7 @@ pub async fn run(
     let approver: Arc<dyn Approver> = Arc::new(FixedApprover(ApprovalDecision::AllowOnce));
 
     let mut turns = Vec::new();
-    for spec in w.turns(mode) {
+    for (turn, spec) in w.turns(mode).into_iter().enumerate() {
         if spec.restart {
             orch = None;
             drop(ark);
@@ -549,6 +556,14 @@ pub async fn run(
         if failed {
             break;
         }
+        if let (Some(acts), Some(o)) = (w.person_acts(turn), orch.as_ref()) {
+            if let Err(e) = let_it_learn(o, &ark, &team[0].name, acts).await {
+                if let Some(last) = turns.last_mut() {
+                    last.error = Some(e);
+                }
+                break;
+            }
+        }
     }
 
     let verdict = match turns.iter().find_map(|t| t.error.clone()) {
@@ -568,6 +583,34 @@ pub async fn run(
         r.replay_diverged = c.diverged(w.name(), rep);
     }
     Ok(r)
+}
+
+/// The person acts outside the chat: record it as the window does, let the agent sit idle past
+/// the quiet time and wait for the reflect that the next tick starts to read it (ADR 0166).
+async fn let_it_learn(
+    o: &Orchestrator,
+    ark: &Ark,
+    agent: &str,
+    acts: Vec<ark_runtime::learn::Signal>,
+) -> Result<(), String> {
+    use ark_runtime::{learn, reflect};
+    let scope = ProjectId(o.agent(agent).ok_or("no such agent")?.scope);
+    let store = &ark.engine().store;
+    for signal in acts {
+        learn::record(store, &scope, signal).map_err(|e| e.to_string())?;
+    }
+    let idle = ark_os::time::now_ms() + reflect::IDLE_MS + 1_000;
+    o.tick_schedules(idle).await;
+    for _ in 0..400 {
+        if reflect::unread(store, &scope)
+            .map_err(|e| e.to_string())?
+            .is_empty()
+        {
+            return Ok(());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    Err("the reflect did not read the signals".into())
 }
 
 /// The person's message in `agent`'s chat `thread`, as a named agent's chat sends it. Waits for

@@ -10,6 +10,7 @@ description = "ARK benchmark and eval harness: run workloads against an ARK agen
 ark-sdk.workspace = true
 ark-orchestrate.workspace = true
 ark-interact.workspace = true
+ark-os.workspace = true
 ark-runtime.workspace = true
 ark-store.workspace = true
 rusqlite.workspace = true

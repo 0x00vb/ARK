@@ -250,6 +250,7 @@ dependencies = [
  "anyhow",
  "ark-interact",
  "ark-orchestrate",
+ "ark-os",
  "ark-runtime",
  "ark-sdk",
  "ark-store",

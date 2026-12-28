@@ -547,6 +547,19 @@ async fn each_goal_has_its_own_board() {
         )
         .is_err());
 
+    // Its folder is a name: it changes nothing else, and an empty one takes the page out.
+    let into = |folder: &str| BoardChange {
+        folder: Some(folder.into()),
+        ..Default::default()
+    };
+    let kept = o.change_board(PERSON, &site.id, into(" Clients ")).unwrap();
+    assert_eq!((kept.folder.as_str(), &kept.body), ("Clients", &noted.body));
+    assert_eq!(
+        serde_json::to_value(o.change_board(PERSON, &site.id, into("")).unwrap()).unwrap()
+            ["folder"],
+        serde_json::Value::Null
+    );
+
     // Removing a board removes its items, not the other board's.
     o.remove_board(&book.id).unwrap();
     assert!(o.work_item(&draft.id).is_none());

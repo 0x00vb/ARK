@@ -2,12 +2,18 @@
 // `Board.body`): the agents of the project read it and write on it, and the tasks under it are
 // the same ones Plan shows. What the person answered on those tasks is listed as decided.
 
-import { h, clear, icon, agentFace } from "./dom.js";
+import { h, clear, icon, agentFace, clip } from "./dom.js";
+import { bindContextMenu, contextMenu } from "./context-menu.js";
+import { draggable } from "./drag.js";
+import { drawLinks, linksTo, offerLinks, relink } from "./note-links.js";
 import { emptyState } from "./empty.js";
 import { inlineEditor, keepBoth, mergeText } from "./md-inline.js";
 import { taskForm, taskRow } from "./task-form.js";
 
 const UNDO_MS = 6000;
+/// The folders closed in the list.
+const CLOSED = "ark.notes.closed";
+const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
 
 export function registerNotes(ark, deps) {
   ark.view({ id: "notes", title: "Notes", icon: "file", nav: "Notes", when: () => deps.hasAgents(), render: (el, params) => notes(el, ark, deps.store, params) });
@@ -18,7 +24,12 @@ function notes(el, ark, store, params) {
   const list = h("nav.note-list", { "aria-label": "Notes" });
   const page = h("article.note-page");
   const panel = h("div.sched-panel", { hidden: true });
+  const find = h("input.note-find", { type: "search", placeholder: "Search", "aria-label": "Search notes", spellcheck: "false", oninput: () => drawList(store.notes()) });
+  const rows = h("div.note-rows");
+  list.append(h("div.note-list-head", find, h("button.btn.primary.small", { type: "button", onclick: () => void create() }, "New")), rows);
   el.append(list, page, panel);
+  let closed = new Set();
+  try { closed = new Set(JSON.parse(localStorage.getItem(CLOSED)) || []); } catch { /* nothing kept that can be read: every folder is open */ }
   let shown = null, open = null, editor = null, parts = null, alive = true;
 
   const current = () => store.notes().find((n) => n.id === shown) || null;
@@ -37,15 +48,19 @@ function notes(el, ark, store, params) {
     panel.hidden = true; clear(panel); clear(page);
   }
 
-  async function create() {
-    const project = store.target();
+  /// A new note, in the folder it was asked from, else beside the note in view.
+  async function create({ folder = current()?.folder || "", name: asked } = {}) {
+    const project = (folder && store.notes().find((n) => n.folder === folder && !n.place)?.project) || store.target();
     if (!project) return;
     const taken = new Set(store.notes().map((n) => n.goal));
-    let name = "Untitled";
-    for (let n = 2; taken.has(name); n++) name = `Untitled ${n}`;
+    let name = asked || "Untitled";
+    for (let n = 2; taken.has(name); n++) name = `${asked || "Untitled"} ${n}`;
     try {
       const made = await store.addNote(project, name);
+      if (folder) { closed.delete(folder); await store.changeNote(made, { folder }); }
+      find.value = "";
       pick(made.id);
+      if (asked) return;
       parts?.title.focus(); parts?.title.select();
     } catch { ark.toast("The note was not made. Try again."); }
   }
@@ -57,14 +72,95 @@ function notes(el, ark, store, params) {
     ark.toast("Note deleted", { action: { label: "Undo", run: () => { back(); pick(note.id); } } });
   }
 
+  const folders = () => [...new Set(store.notes().map((n) => n.folder).filter(Boolean))].sort(byName);
+  const move = (note, folder) => { if ((note.folder || "") !== folder) void store.changeNote(note, { folder }); };
+
+  /// One field in a popover; Enter keeps it.
+  function ask(anchor, label, value, done) {
+    const input = h("input.menu-input", { value, placeholder: label, "aria-label": label, maxlength: "60" });
+    input.onkeydown = (e) => {
+      if (e.key !== "Enter" || e.isComposing) return;
+      e.preventDefault();
+      const words = input.value.trim();
+      document.querySelector(".popover")?.remove();
+      if (words) done(words);
+    };
+    ark.popover(anchor, [input]);
+    input.focus(); input.select();
+  }
+
+  function moveItems(note, anchor) {
+    return [
+      ...folders().map((name) => ({ label: name, icon: "folder", current: name === note.folder, run: () => move(note, name) })),
+      { label: "New folder", icon: "plus", apart: folders().length > 0, run: () => ask(anchor(), "New folder", "", (name) => move(note, name)) },
+      note.folder ? { label: "Take out of folder", run: () => move(note, "") } : null,
+    ].filter(Boolean);
+  }
+
+  const noteItems = (note, anchor) => note.place ? [] : [
+    { label: "Move to folder", items: () => moveItems(note, anchor) },
+    { label: "Delete note", danger: true, run: () => remove(note) },
+  ];
+
+  const folderItems = (name, anchor) => [
+    { label: "New note", run: () => void create({ folder: name }) },
+    { label: "Rename", run: () => ask(anchor(), "Folder name", name, (to) => { for (const n of store.notes()) if (n.folder === name && !n.place) move(n, to); }) },
+  ];
+
+  const under = {
+    target: (at) => {
+      const into = at.closest?.(".note-rows")?.contains(at) && (at.closest(".note-folder") || rows);
+      return into ? { element: into, value: into.dataset.folder || "" } : null;
+    },
+  };
+
+  function noteRow(n, many, words) {
+    const at = words ? (n.body || "").toLocaleLowerCase().indexOf(words) : -1;
+    const row = h("button.note-item", { type: "button", "data-id": n.id, "aria-current": n.id === shown ? "true" : null, onclick: () => { pick(n.id); } },
+      h("span.note-name", n.goal), many ? h("span.note-where", store.projectName(n.project)) : null,
+      at >= 0 ? h("span.note-found", clip(`${at > 20 ? "…" : ""}${n.body.slice(Math.max(0, at - 20))}`, 80)) : null);
+    bindContextMenu(row, () => noteItems(n, () => rows.querySelector(`[data-id="${CSS.escape(n.id)}"]`) || find));
+    if (!n.place) draggable(row, { ...under, drop: (folder) => move(n, folder) });
+    return row;
+  }
+
+  function folderRow(name, inside, many) {
+    const open = !closed.has(name);
+    const toggle = h("button.note-folder-btn", { type: "button", "data-id": `folder:${name}`, "aria-expanded": String(open), onclick: () => {
+      if (open) closed.add(name); else closed.delete(name);
+      try { localStorage.setItem(CLOSED, JSON.stringify([...closed])); } catch { /* it opens again next time */ }
+      drawList(store.notes());
+    } }, icon("chevron-right"), h("span.note-name", name), h("span.note-count", inside.length));
+    const anchor = () => rows.querySelector(`[data-id="${CSS.escape(`folder:${name}`)}"]`) || find;
+    const more = h("button.icon-btn.note-more", { type: "button", "aria-label": `${name}: options`, "aria-haspopup": "menu", onclick: (e) => contextMenu(e, more, folderItems(name, anchor)) }, icon("more"));
+    bindContextMenu(toggle, () => folderItems(name, anchor));
+    return h("section.note-folder", { "data-folder": name, "aria-label": name }, h("div.note-folder-head", toggle, more), open ? inside.map((n) => noteRow(n, many)) : null);
+  }
+
   function drawList(all) {
-    const focused = list.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+    const focused = rows.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     const many = new Set(all.map((n) => n.project)).size > 1;
-    clear(list);
-    list.append(h("div.note-list-head", h("button.btn.primary.small", { type: "button", onclick: () => void create() }, "New")),
-      ...all.map((n) => h("button.note-item", { type: "button", "data-id": n.id, "aria-current": n.id === shown ? "true" : null, onclick: () => { pick(n.id); } },
-        h("span.note-name", n.goal), many ? h("span.note-where", store.projectName(n.project)) : null)));
-    if (focused) list.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus();
+    const words = find.value.trim().toLocaleLowerCase();
+    clear(rows);
+    if (words) {
+      const found = all.filter((n) => `${n.goal}\n${n.folder || ""}\n${n.body || ""}`.toLocaleLowerCase().includes(words));
+      rows.append(...found.map((n) => noteRow(n, many, words)));
+      if (!found.length) rows.append(h("p.note-none", "No notes found"));
+    } else {
+      rows.append(...folders().map((name) => folderRow(name, all.filter((n) => n.folder === name), many)), ...all.filter((n) => !n.folder).map((n) => noteRow(n, many)));
+    }
+    if (focused) rows.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus();
+  }
+
+  /// The note a link names: one of the same project first.
+  const named = (name, project) => {
+    const found = store.notes().filter((n) => n.goal.toLocaleLowerCase() === name.toLocaleLowerCase());
+    return found.find((n) => n.project === project) || found[0];
+  };
+
+  /// Other notes keep pointing at a note that got another name.
+  async function renamed(note, from, to) {
+    for (const n of store.notes()) if (!n.place && n.id !== note.id && linksTo(n.body, from)) await store.changeNote(n, { body: relink(n.body, from, to), was: n.body });
   }
 
   /// The page is built once per note: what changes behind it never touches an open line.
@@ -78,13 +174,12 @@ function notes(el, ark, store, params) {
     const rename = () => {
       const now = current(), goal = title.value.trim();
       if (!now || !goal) { title.value = now?.goal || ""; fit(); return; }
-      if (goal !== now.goal) void store.changeNote(now, { goal }).then((ok) => { if (!ok) { title.value = current()?.goal || ""; fit(); } });
+      if (goal !== now.goal) void store.changeNote(now, { goal }).then((ok) => { if (ok) void renamed(now, now.goal, goal); else { title.value = current()?.goal || ""; fit(); } });
     };
     title.onblur = rename;
     title.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); rename(); body.querySelector("[data-lines]")?.focus(); } };
-    const more = far ? null : h("button.icon-btn", { type: "button", title: "More", "aria-label": "Note options", "aria-haspopup": "menu", onclick: () => ark.popover(more, [
-      h("button.menu-item.danger", { type: "button", role: "menuitem", onclick: () => { document.querySelector(".popover")?.remove(); remove(current()); } }, "Delete note"),
-    ], { end: true }) }, icon("more"));
+    const more = far ? null : h("button.icon-btn", { type: "button", title: "More", "aria-label": "Note options", "aria-haspopup": "menu", onclick: (e) => contextMenu(e, more, noteItems(current(), () => more)) }, icon("more"));
+    const where = h("button.note-crumb", { type: "button", "aria-haspopup": "menu", disabled: far, onclick: (e) => contextMenu(e, where, moveItems(current(), () => where)) });
     const back = h("button.icon-btn.note-back", { type: "button", "aria-label": "All notes", onclick: () => pick(null) }, icon("chevron-left"));
     const body = h("div.note-body.md", { "data-empty": String(!note.body), "data-placeholder": far ? "" : "Write something" });
     const tasks = h("div.note-tasks", { role: "list", "aria-label": "Tasks" });
@@ -98,7 +193,9 @@ function notes(el, ark, store, params) {
       catch { adding.value ||= words; ark.toast("Not saved. Try again."); }
     };
     const decided = h("div.note-decided");
-    page.append(h("header.note-head", back, title, more), body, tasks, ...(far ? [] : [h("label.note-adding", icon("plus"), adding)]), decided);
+    const mentions = h("div.note-mentions");
+    page.append(where, h("header.note-head", back, title, more), body, tasks, ...(far ? [] : [h("label.note-adding", icon("plus"), adding)]), decided, mentions);
+    offerLinks(body, () => store.notes().filter((n) => n.id !== note.id).map((n) => n.goal));
     const draft = store.draft(note.id);
     let base = draft?.base ?? (note.body || "");
     // An agent may have written on the page meanwhile: both changes are kept when they touch
@@ -124,7 +221,10 @@ function notes(el, ark, store, params) {
         throw error;
       }
     };
-    const shownEditor = inlineEditor(body, { text: draft?.text ?? base, readOnly: far, drawn: () => {}, save });
+    const shownEditor = inlineEditor(body, { text: draft?.text ?? base, readOnly: far, drawn: (root) => drawLinks(root, {
+      known: (name) => !!named(name, note.project),
+      open: (name) => { const to = named(name, note.project); if (to) pick(to.id); else if (!far) void create({ name }); },
+    }), save });
     editor = shownEditor;
     const retry = () => {
       const kept = store.draft(note.id);
@@ -134,7 +234,7 @@ function notes(el, ark, store, params) {
     retry();
     body.addEventListener("focusin", () => { body.dataset.empty = "false"; });
     body.addEventListener("focusout", () => { body.dataset.empty = String(!editor?.content().trim()); });
-    parts = { id: note.id, title, fit, body, tasks, decided, retry, take: (next) => { if (!store.draft(note.id) && editor.set(next)) { base = next; body.dataset.empty = String(!next.trim()); } } };
+    parts = { id: note.id, title, fit, body, tasks, decided, mentions, where, retry, take: (next) => { if (!store.draft(note.id) && editor.set(next)) { base = next; body.dataset.empty = String(!next.trim()); } } };
   }
 
   function openTask(task) {
@@ -156,7 +256,7 @@ function notes(el, ark, store, params) {
     const bare = store.loaded && !all.length;
     el.dataset.bare = String(bare);
     if (bare) {
-      if (!page.querySelector(":scope > .empty")) { clear(list); clear(page); page.append(emptyState({ pose: "friendly", line: "Write a goal. Your agents read it.", action: { label: "New note", run: () => void create() } })); }
+      if (!page.querySelector(":scope > .empty")) { clear(rows); clear(page); page.append(emptyState({ pose: "friendly", line: "Write a goal. Your agents read it.", action: { label: "New note", run: () => void create() } })); }
       return;
     }
     drawList(all);
@@ -166,6 +266,10 @@ function notes(el, ark, store, params) {
       if (document.activeElement !== parts.title) { parts.title.value = note.goal; parts.fit(); }
       parts.take(note.body || "");
     }
+    parts.where.replaceChildren(icon("folder"), note.folder || "No folder");
+    parts.where.toggleAttribute("data-none", !note.folder);
+    const from = all.filter((n) => n.id !== note.id && linksTo(n.body, note.goal));
+    parts.mentions.replaceChildren(...(from.length ? [h("h2", "Mentioned in"), ...from.map((n) => h("button.note-mention", { type: "button", onclick: () => pick(n.id) }, icon("file"), h("span.note-name", n.goal)))] : []));
     const focused = parts.tasks.contains(document.activeElement) ? [document.activeElement.closest("[data-id]")?.dataset.id, document.activeElement.className] : null;
     const items = store.items().filter((w) => w.board === note.id).sort((a, b) => (a.state === "done") - (b.state === "done"));
     parts.tasks.replaceChildren(...items.map((task) => taskRow({ store, ark, task, open: openTask })));

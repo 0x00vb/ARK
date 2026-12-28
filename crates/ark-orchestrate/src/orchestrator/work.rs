@@ -695,6 +695,9 @@ impl Inner {
                 }
                 board.body = body;
             }
+            if let Some(folder) = &change.folder {
+                board.folder = clip(folder.trim(), 60);
+            }
             tx.put_record(BOARD, id, &serde_json::to_value(&board)?)?;
             data.boards.insert(id.to_string(), board.clone());
             Ok((

@@ -119,6 +119,9 @@ pub struct Board {
     /// Its page: what is known and decided about the goal, as Markdown.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub body: String,
+    /// The folder the person keeps its page in; empty for none. A folder is only this name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub folder: String,
 }
 
 /// When an item is due. Kept as text that starts with the local day and time, so that a reader
@@ -170,6 +173,9 @@ pub struct BoardChange {
     /// The page `body` was written from: when it is no longer the board's, nothing is changed.
     #[serde(default)]
     pub was: Option<String>,
+    /// Empty takes it out of its folder.
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 impl BoardChange {
@@ -191,6 +197,7 @@ impl Board {
             chat,
             created_ms: now_ms(),
             body: String::new(),
+            folder: String::new(),
         }
     }
 

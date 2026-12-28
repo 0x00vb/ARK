@@ -2373,6 +2373,88 @@ test("a note is a page with its tasks: written in place, with what an agent wrot
   assert.equal(control.boardCalls.at(-1).input.board, "b-launch");
 }, { scheds: {} }));
 
+const noteBoards = () => {
+  const boards = boardsOf();
+  boards.a.boards.push({ id: "b-acme", goal: "Acme", created_ms: 3, folder: "Clients", body: "They want the [[Launch]] moved. See [[Prices]]." }, { id: "b-bolt", goal: "Bolt", created_ms: 4, folder: "Clients", body: "" },
+    { id: "b-ideas", goal: "Ideas", created_ms: 5, body: "" });
+  return boards;
+};
+const noteNames = (page, inside) => page.locator(`${inside} .note-item .note-name`).allTextContents();
+test("notes sit in folders: moved by hand or from the menu, folders close, get a name, and search finds inside", () => fixture(async (page, { control }) => {
+  await seed(page, control, "notes");
+  control.boards = noteBoards();
+  await page.locator('#sidebar-rows [data-view="plan"]').click();
+  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  const clients = '.note-folder[data-folder="Clients"]';
+  await page.locator(clients).waitFor();
+  assert.deepEqual(await noteNames(page, clients), ["Bolt", "Acme"]);
+  assert.deepEqual(await noteNames(page, ".note-rows >"), ["Ideas", "Launch"]);
+  await page.locator(".note-item", { hasText: "Acme" }).click();
+  await page.locator(".note-crumb", { hasText: "Clients" }).waitFor();
+  await shot(page, "notes-folders-light");
+  // By hand: into the folder, and out of it.
+  const calls = () => control.boardCalls.filter((c) => c.op === "board_change").map((c) => [c.input.board, c.input.change]);
+  await (await drag(page, page.locator(".note-item", { hasText: "Ideas" }), page.locator(`${clients} .note-folder-btn`)))();
+  await page.locator(`${clients} .note-item`, { hasText: "Ideas" }).waitFor();
+  await (await drag(page, page.locator(".note-item", { hasText: "Bolt" }), page.locator(".note-rows > .note-item").first()))();
+  await page.locator(".note-rows > .note-item", { hasText: "Bolt" }).waitFor();
+  assert.deepEqual(calls(), [["b-ideas", { folder: "Clients" }], ["b-bolt", { folder: "" }]]);
+  // From the note itself, into a folder that does not exist yet.
+  await page.locator(".note-crumb").click();
+  await page.getByRole("menuitem", { name: "New folder" }).click();
+  await page.locator(".menu-input").fill("Sales");
+  await page.locator(".menu-input").press("Enter");
+  await page.locator('.note-folder[data-folder="Sales"] .note-item', { hasText: "Acme" }).waitFor();
+  // A folder closes, and another name moves what is in it.
+  const sales = page.locator('.note-folder[data-folder="Sales"] .note-folder-btn');
+  await sales.click();
+  assert.equal(await sales.getAttribute("aria-expanded"), "false");
+  assert.equal(await page.locator('.note-folder[data-folder="Sales"] .note-item').count(), 0);
+  await page.locator('.note-folder[data-folder="Sales"]').hover();
+  await page.getByRole("button", { name: "Sales: options" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  await page.locator(".menu-input").fill("Accounts");
+  await page.locator(".menu-input").press("Enter");
+  await page.locator('.note-folder[data-folder="Accounts"] .note-item', { hasText: "Acme" }).waitFor();
+  await page.getByRole("searchbox", { name: "Search notes" }).fill("moved");
+  assert.deepEqual(await noteNames(page, ".note-rows"), ["Acme"]);
+  assert.match(await page.locator(".note-found").textContent(), /moved/);
+  await page.getByRole("searchbox", { name: "Search notes" }).fill("nothing like it");
+  await page.locator(".note-none").waitFor();
+}));
+
+test("a note links others: [[ offers them, a click opens, the other says where it is mentioned, and a new name is followed", () => fixture(async (page, { control }) => {
+  await seed(page, control, "notes");
+  control.boards = noteBoards();
+  await page.locator('#sidebar-rows [data-view="plan"]').click();
+  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  await page.locator(".note-item", { hasText: "Acme" }).click();
+  assert.deepEqual(await page.locator(".note-link").allTextContents(), ["Launch", "Prices"]);
+  assert.equal(await page.locator(".note-link[data-new]").textContent(), "Prices", "no note of that name yet");
+  await page.locator(".note-link", { hasText: "Launch" }).click();
+  await page.locator(".note-mention", { hasText: "Acme" }).waitFor();
+  await shot(page, "notes-mentions-light");
+  await page.locator(".note-title").fill("Big launch");
+  await page.locator(".note-title").press("Enter");
+  await page.waitForFunction(() => document.querySelector(".note-mention")?.textContent === "Acme");
+  assert.match(control.boards.a.boards.find((b) => b.id === "b-acme").body, /\[\[Big launch\]\] moved/);
+  await page.locator(".note-item", { hasText: "Ideas" }).click();
+  await page.locator(".note-body").click();
+  await page.keyboard.type("Ask [[bo");
+  assert.deepEqual(await page.locator(".note-offer .menu-item").allTextContents(), ["Bolt"]);
+  await shot(page, "notes-offer-light");
+  await page.keyboard.press("Enter");
+  assert.equal(await page.locator(".md-edit").inputValue(), "Ask [[Bolt]]");
+  await page.keyboard.press("Escape");
+  await page.locator(".note-link", { hasText: "Bolt" }).click();
+  await page.waitForFunction(() => document.querySelector(".note-title")?.value === "Bolt");
+  // A link to a note that is not there makes it.
+  await page.locator(".note-item", { hasText: "Acme" }).click();
+  await page.locator(".note-link[data-new]").click();
+  await page.waitForFunction(() => document.querySelector(".note-title")?.value === "Prices");
+  assert.equal(control.boards.a.boards.at(-1).folder, "Clients", "beside the note that named it");
+}));
+
 test("words of a note that could not be saved are there on coming back, and saved then", () => fixture(async (page, { control }) => {
   await seed(page, control, "notes");
   const body = page.locator(".note-body");

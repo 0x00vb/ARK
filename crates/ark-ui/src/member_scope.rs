@@ -124,6 +124,8 @@ mod tests {
             ("schedules", "folder_schedule"),
             ("sections", "folder_sections"),
             ("files", "folder_documents"),
+            ("plugins", "folder_plugins"),
+            ("plugins", "plugin_call"),
             ("the Computer unattended", "computer_unattended_get"),
             ("the Computer unattended", "computer_unattended_set"),
             ("the Computer unattended", "computer_unattended_revoke"),

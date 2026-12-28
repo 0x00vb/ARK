@@ -1136,6 +1136,8 @@ impl Host {
             | "folder_board"
             | "folder_sections"
             | "folder_documents"
+            | "folder_plugins"
+            | "plugin_call"
             | "calendar_events"
             | "attention_clear"
             | "attention_open"

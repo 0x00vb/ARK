@@ -10,7 +10,7 @@ use ark_core::section::{Decimal, Row, Section, SectionError, Value, Values, Wrot
 use ark_core::ArtifactId;
 use serde::{Deserialize, Serialize};
 
-use crate::sections::{read, ByPlugin, Found, RowOp, Search, SectionsError, Written, PLUGIN_BATCH};
+use crate::sections::{read, ByPlugin, Found, RowOp, Search, SectionsError, Written};
 use crate::{RecordTransaction, Store, StoreError};
 
 const PLUGIN: &str = "plugin";
@@ -89,6 +89,8 @@ struct Use {
     day: u64,
     writes: u32,
     bytes: u64,
+    /// When it wrote last. The next is always later, so its changes have an order.
+    last: u64,
 }
 
 impl Store {
@@ -176,10 +178,16 @@ impl Store {
         self.transact_records(scope, |tx| tx.plugin_write(id, write, now))
     }
 
-    /// What a plugin wrote and can still be undone, newest first.
-    pub fn plugin_changes(&self, scope: &str, id: &str, limit: usize) -> Result<Vec<PluginChange>> {
+    /// What a plugin wrote before `at` and can still be undone, newest first.
+    pub fn plugin_changes(
+        &self,
+        scope: &str,
+        id: &str,
+        at: u64,
+        limit: usize,
+    ) -> Result<Vec<PluginChange>> {
         self.transact_records(scope, |tx| {
-            let page = tx.records_page_matching(PLUGIN_BATCH, "plugin", id, "at", None, limit)?;
+            let page = tx.plugin_batches(id, at, limit)?;
             let changes = read::<Written>(page)?.into_iter().filter_map(|written| {
                 let mut rows = BTreeMap::new();
                 for touched in &written.touched {
@@ -187,10 +195,34 @@ impl Store {
                 }
                 let at = written.plugin?.at;
                 let key = written.key;
-                (!rows.is_empty()).then_some(PluginChange { key, at, rows })
+                Some(PluginChange { key, at, rows })
             });
             Ok(changes.collect())
         })
+    }
+
+    /// Undoes what a plugin wrote from `at` on, newest first. Answers how many went back, and how
+    /// many stay because someone changed one of their rows since.
+    pub fn undo_plugin_since(&self, scope: &str, id: &str, at: u64) -> Result<(usize, usize)> {
+        let (mut undone, mut stay) = (0, 0);
+        let mut before = u64::MAX;
+        loop {
+            let page = self.plugin_changes(scope, id, before, 100)?;
+            let Some(last) = page.last() else {
+                return Ok((undone, stay));
+            };
+            before = last.at;
+            for change in page {
+                if change.at < at {
+                    return Ok((undone, stay));
+                }
+                match self.undo_rows(scope, &change.key) {
+                    Ok(()) => undone += 1,
+                    Err(SectionsError::Refused(_)) => stay += 1,
+                    Err(error) => return Err(error.into()),
+                }
+            }
+        }
     }
 }
 
@@ -247,6 +279,9 @@ impl RecordTransaction<'_> {
             return Err(SectionError::TooBig(MAX_WRITE_BYTES).into());
         }
         let version = self.plugin(id)?.now;
+        if write.ops.is_empty() {
+            return Ok(BTreeMap::new());
+        }
         // A key of its own space: it can neither meet nor guess one of the person's.
         let key = ArtifactId::of_bytes(format!("plugin\n{id}\n{}", write.key).as_bytes()).0;
         let key = key[..40].to_string();
@@ -304,8 +339,9 @@ impl RecordTransaction<'_> {
         }
         let by = ByPlugin {
             plugin: id.to_string(),
-            at: now,
+            at: now.max(used.last + 1),
         };
+        used.last = by.at;
         used.writes += 1;
         used.bytes += self.keep_batch(&key, digest, touched, Some(by), MAX_WRITE_BYTES)? as u64;
         if used.writes > WRITES_A_DAY || used.bytes > MAX_KEPT_BYTES {
@@ -367,7 +403,11 @@ impl RecordTransaction<'_> {
             return Ok(used);
         }
         let bytes = self.trim_plugin_batches(id, now.saturating_sub(KEPT))?;
-        let writes = 0;
-        Ok(Use { day, writes, bytes })
+        Ok(Use {
+            day,
+            writes: 0,
+            bytes,
+            last: used.last,
+        })
     }
 }

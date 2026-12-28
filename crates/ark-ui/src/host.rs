@@ -82,6 +82,7 @@ mod hub;
 mod lend;
 mod persons;
 pub(crate) mod placed;
+mod plugins;
 mod reach;
 mod sections;
 mod send;
@@ -1003,6 +1004,8 @@ pub struct Host {
     adopted: tokio::sync::Mutex<Option<(std::time::Instant, Vec<String>)>>,
     /// What this runtime knows of held chats while they run.
     held_live: Mutex<HashMap<String, held::HeldLive>>,
+    /// The plugins open in a window, by handle.
+    plugins_open: Mutex<HashMap<String, plugins::Open>>,
     /// One follower of events per place that holds chats here, and whether it is following.
     #[allow(clippy::type_complexity)]
     relays: Mutex<
@@ -1513,6 +1516,7 @@ impl Host {
             links: ix.links().clone(),
             held: Mutex::new(None),
             held_live: Mutex::new(HashMap::new()),
+            plugins_open: Mutex::new(HashMap::new()),
             relays: Mutex::new(HashMap::new()),
             current: Mutex::new(Conv::new(ix)),
             switching: tokio::sync::Mutex::new(()),
@@ -6111,6 +6115,8 @@ impl Host {
                 }
             }
             "folder_sections" => self.folder_sections(&s("project"), params).await,
+            "folder_plugins" => self.folder_plugins(&s("project"), params),
+            "plugin_call" => self.plugin_call(&s("handle"), params),
             "folder_documents" => self.folder_documents(&s("project"), params).await,
             // The person's connected calendar for the Schedules calendar, read only. `connect`
             // is the one state only the person can end: no account, or a sign-in to make again.

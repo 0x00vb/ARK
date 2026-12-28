@@ -530,6 +530,8 @@ mod tests {
             "agent_change_undo",
             "folder_schedule",
             "folder_documents",
+            "folder_plugins",
+            "plugin_call",
             "computer_unattended_get",
             "computer_unattended_set",
             "computer_unattended_revoke",

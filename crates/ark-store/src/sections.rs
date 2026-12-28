@@ -958,12 +958,14 @@ impl RecordTransaction<'_> {
             self.put(ROW, &row.id, &row)?;
         }
         self.check_whole(&written.touched)?;
-        // The number of the last batch is the next one's start, so its record stays.
-        let empty = Written {
-            touched: Vec::new(),
-            ..written
-        };
-        self.put(kind, &id, &empty)?;
+        match kind {
+            PLUGIN_BATCH => self.gone(kind, &id)?,
+            // The number of the last one is the next one's start, so its record stays.
+            _ => {
+                let touched = Vec::new();
+                self.put(kind, &id, &Written { touched, ..written })?;
+            }
+        }
         ran.undone = true;
         self.put(RAN, key, &ran)
     }

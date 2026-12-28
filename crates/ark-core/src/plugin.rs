@@ -15,10 +15,9 @@ use crate::section::{
 pub const MAX_CODE: usize = 256 << 10;
 pub const MAX_TABLES: usize = 12;
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize)]
+#[serde(tag = "code", content = "about", rename_all = "snake_case")]
 pub enum PluginError {
-    #[error(transparent)]
-    Refused(#[from] SectionError),
     #[error("a plugin needs code, of at most {MAX_CODE} bytes")]
     Code,
     #[error("a plugin needs between 1 and {MAX_TABLES} tables")]
@@ -40,6 +39,15 @@ pub enum PluginError {
     UnknownName(String),
     #[error("too many changes for today")]
     Full,
+    #[error("too many calls at once")]
+    TooFast,
+    #[error("it has to be opened again")]
+    Ended,
+    #[error("that call is not one a plugin has")]
+    Unreadable,
+    #[error(transparent)]
+    #[serde(untagged)]
+    Refused(#[from] SectionError),
 }
 
 type Result<T> = std::result::Result<T, PluginError>;

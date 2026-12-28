@@ -267,7 +267,7 @@ fn what_it_does_never_ends_the_undo_of_the_person_and_all_of_it_can_go_back() {
         Some(Value::Number(1.into()))
     );
 
-    let changes = store.plugin_changes(SCOPE, "desk", 1000).unwrap();
+    let changes = store.plugin_changes(SCOPE, "desk", u64::MAX, 1000).unwrap();
     assert_eq!(changes.len(), 250);
     assert_eq!(
         changes[0].rows,
@@ -277,15 +277,22 @@ fn what_it_does_never_ends_the_undo_of_the_person_and_all_of_it_can_go_back() {
         store.undo_rows(SCOPE, &changes[1].key).is_err(),
         "one with a later change over it waits for that one"
     );
-    for change in &changes {
-        store.undo_rows(SCOPE, &change.key).unwrap();
-    }
+    let half = changes[124].at;
+    assert_eq!(
+        store.undo_plugin_since(SCOPE, "desk", half).unwrap(),
+        (125, 0)
+    );
+    assert_eq!(
+        number(&store, "start-1", "b2"),
+        Some(Value::Number(127.into()))
+    );
+    assert_eq!(store.undo_plugin_since(SCOPE, "desk", 0).unwrap(), (125, 0));
     assert_eq!(
         number(&store, "start-1", "b2"),
         Some(Value::Number(2.into()))
     );
     assert!(store
-        .plugin_changes(SCOPE, "desk", 1000)
+        .plugin_changes(SCOPE, "desk", u64::MAX, 1000)
         .unwrap()
         .is_empty());
 }
@@ -296,7 +303,7 @@ fn a_change_of_the_person_over_one_of_the_plugin_stands() {
     let ops =
         json!([{ "op": "add", "role": "loans", "values": { "who": { "is": { "text": "Ada" } } } }]);
     let added = write(&store, "k", ops).unwrap();
-    let key = store.plugin_changes(SCOPE, "desk", 9).unwrap()[0]
+    let key = store.plugin_changes(SCOPE, "desk", u64::MAX, 9).unwrap()[0]
         .key
         .clone();
     let row = &added[&0];
@@ -316,18 +323,19 @@ fn it_stops_at_its_limit_for_the_day_and_old_changes_are_let_go_after_thirty() {
     let store = installed();
     let one = || json!([{ "op": "increase", "row": "start-1", "field": "copies", "by": "1" }]);
     for at in 0..WRITES_A_DAY {
-        write(&store, &format!("w{at}"), json!([])).unwrap();
+        write(&store, &format!("w{at}"), one()).unwrap();
     }
     assert_eq!(refused(write(&store, "more", one())), PluginError::Full);
     let day = 24 * 60 * 60 * 1000;
     write_at(&store, "more", one(), NOW + day).unwrap();
-    assert_eq!(store.plugin_changes(SCOPE, "desk", 9).unwrap().len(), 1);
-    let first = store.plugin_changes(SCOPE, "desk", 9).unwrap()[0]
-        .key
-        .clone();
-    write_at(&store, "last", one(), NOW + 32 * day).unwrap();
-    assert_eq!(store.plugin_changes(SCOPE, "desk", 9).unwrap().len(), 1);
-    assert!(store.undo_rows(SCOPE, &first).is_err());
+    let newest = |n| store.plugin_changes(SCOPE, "desk", u64::MAX, n).unwrap();
+    let kept = newest(9)[0].key.clone();
+    let old = newest(9)[1].key.clone();
+    write_at(&store, "last", one(), NOW + 31 * day).unwrap();
+    assert_eq!(newest(9).len(), 2, "the day before is gone");
+    assert!(store.undo_rows(SCOPE, &old).is_err());
+    store.undo_rows(SCOPE, &newest(1)[0].key).unwrap();
+    store.undo_rows(SCOPE, &kept).unwrap();
 }
 
 #[test]

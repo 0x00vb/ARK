@@ -550,6 +550,21 @@ impl RecordTransaction<'_> {
         )?)
     }
 
+    /// A plugin's batches from before `at`, newest first. No two are of the same time.
+    pub(crate) fn plugin_batches(&self, plugin: &str, at: u64, limit: usize) -> Result<Vec<Value>> {
+        let mut statement = self.tx.prepare(
+            "SELECT json FROM records WHERE kind='plugin_batch' AND scope=?1
+             AND json_extract(json,'$.plugin')=?2 AND json_extract(json,'$.at')<?3
+             ORDER BY json_extract(json,'$.at') DESC LIMIT ?4",
+        )?;
+        let at = i64::try_from(at).unwrap_or(i64::MAX);
+        let rows = statement.query_map(
+            rusqlite::params![self.scope, plugin, at, limit as i64],
+            |row| row.get::<_, String>(0),
+        )?;
+        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    }
+
     pub(crate) fn last_record_id(&self, kind: &str) -> Result<Option<String>> {
         Ok(self.tx.query_row(
             "SELECT MAX(id) FROM records WHERE kind=?1 AND scope=?2",

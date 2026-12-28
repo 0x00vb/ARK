@@ -261,7 +261,7 @@ fn linked(value: &Cell) -> Option<String> {
 }
 
 /// How many decimals each currency of these sections has. A browser's own table differs.
-fn decimals(sections: impl Iterator<Item = Section>) -> BTreeMap<String, u32> {
+pub(super) fn decimals(sections: impl Iterator<Item = Section>) -> BTreeMap<String, u32> {
     let fields = sections.flat_map(|section| section.fields);
     let currencies = fields.filter_map(|field| match field.kind {
         FieldKind::Money { currency, .. } => Some((code(&currency), currency.decimals())),

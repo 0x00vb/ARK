@@ -3,7 +3,7 @@
 //! The code of a plugin is never trusted: every call finds the plugin, its links and the section
 //! again, in the transaction that reads or writes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ark_core::plugin::{make, Links, Opened, Plugin, PluginError, PluginOp, Put};
 use ark_core::section::{Currency, Decimal, Row, Section, SectionError, Value, Values, Wrote};
@@ -413,6 +413,19 @@ impl RecordTransaction<'_> {
         };
         let mut used = self.plugin_use(id, now)?;
         let by = format!("plugin: {}", version.plugin.name);
+        let linked: BTreeSet<&str> = write
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                PluginOp::Add { values, .. } | PluginOp::Set { values, .. } => Some(values),
+                PluginOp::Increase { .. } => None,
+            })
+            .flat_map(|values| values.values().flatten())
+            .filter_map(|put| match put {
+                Put::Added(name) => Some(name.as_str()),
+                _ => None,
+            })
+            .collect();
         let mut names = BTreeMap::new();
         let mut touched = Vec::new();
         for (at, op) in write.ops.iter().enumerate() {
@@ -433,7 +446,9 @@ impl RecordTransaction<'_> {
                         let id = open.field_to_write(need).ok()?;
                         (Some(id) == first).then(|| id.to_string())
                     }) {
-                        let called = name.as_ref().unwrap_or(&open.table.title);
+                        // A name another op links to is a word of the code, not of the person.
+                        let called = name.as_ref().filter(|name| !linked.contains(name.as_str()));
+                        let called = called.unwrap_or(&open.table.title);
                         let called = || Some(Value::Text(called.clone()));
                         values.entry(id).or_insert_with(called);
                     }

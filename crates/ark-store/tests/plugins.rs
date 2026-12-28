@@ -760,10 +760,12 @@ fn a_row_the_code_gives_no_name_is_kept_with_one() {
         json!([
             { "op": "add", "role": "loans", "values": { "number": { "is": { "number": "7" } } } },
             { "op": "add", "role": "loans", "name": "Ana", "values": {} },
-            { "op": "add", "role": "loans", "name": "handle", "values": { "who": { "is": { "text": "Eva" } } } }]),
+            { "op": "add", "role": "loans", "name": "handle", "values": { "who": { "is": { "text": "Eva" } } } },
+            { "op": "add", "role": "loans", "name": "s", "values": {} },
+            { "op": "add", "role": "loans", "values": { "who": { "is": { "text": "Leo" } }, "after": { "added": "s" } } }]),
     )
     .unwrap();
-    let names = [0, 1, 2].map(|at| {
+    let names = [0, 1, 2, 3].map(|at| {
         let row = store.section_row(SCOPE, &added[&at]).unwrap();
         let section = store.sections(SCOPE).unwrap();
         let section = section.iter().find(|s| s.id == row.section).unwrap();
@@ -771,6 +773,6 @@ fn a_row_the_code_gives_no_name_is_kept_with_one() {
     });
     assert_eq!(
         names,
-        ["Loans", "Ana", "Eva"].map(|name| Value::Text(name.into()))
+        ["Loans", "Ana", "Eva", "Loans"].map(|name| Value::Text(name.into()))
     );
 }

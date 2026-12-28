@@ -553,7 +553,7 @@ impl Adapter for SectionTools {
     }
 
     fn summary(&self) -> Option<&str> {
-        Some("records the person keeps adding to, like clients, stock, sales or expenses, with totals and search, in their sidebar; a new one starts with sections.offer. Use it unless they ask for a file, or for a screen with its own form or buttons (plugins)")
+        Some("the lists the person keeps in their sidebar, not in files: clients, products, stock, sales, expenses. Look here for a list they name; a new one starts with sections.offer. Use it unless they ask for a file, or for a screen with its own form or buttons (plugins)")
     }
 
     fn actions(&self) -> Vec<ActionDescriptor> {

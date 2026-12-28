@@ -28,11 +28,11 @@ Each part has `is` and a `key` that stays the same.
 - field: `label`, `kind`, `currency` for money, `value`, `wrong` (why it cannot be), `focus`, `empties` (after Enter).
 - choice: `label`, `options` [{ id, label }] at most 50, `value` an id.
 - button: `text`, `main` (one a screen), `off`. `open: "<role>"` shows that list. `print: { name, body }` prints, with column, row, text, list and total.
-- list: `columns` [{ key, label, kind, currency, edit }] at most 8, `rows` [{ id, values: { column: value }, wrong }], `empty`, `press`, `remove`.
+- list: `columns` [{ key, label, kind, currency, edit }] at most 8, `rows` [{ id, values: { column: value }, wrong }], `empty`, `press: true` when a row can be chosen (without it a press on a row says nothing), `remove: true`.
 - chart: `label`, `as` "columns", "bars" (names that are not dates) or "line", `kind` number or money, `currency`, `points` [{ id, label }], `series` [{ label, values: [one value or null for each point] }] at most 4, `press` (`row` is the point's id). At most 60 points, a line 400.
 - total: `label`, `kind`, `currency`, `value`.
 Text of a label, option or button: at most 80 characters. A field, column or total is text, number, money or date.
-Events: { on: "press" | "change" | "enter" | "typing" | "remove", key, value, row, column }. A field says "typing" at each pause and "change" when it is left: keep the value on both, write on neither.
+Events: { on: "press" | "change" | "enter" | "typing" | "remove", key, value, row, column }. A field says "typing" at each pause and "change" when it is left: keep the value on both, write on neither. `value` is typed as above or null, never a bare string: what was typed is `value?.text ?? ""` in a text field and `Number(value?.number)` in a number field, and a choice gives `value?.choice`, the option's id. A field takes the same typed value back in its `value`.
 
 # Well made
 - One main button. It is off until it can work. Say why beside the field that is wrong.

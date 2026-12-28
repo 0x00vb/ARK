@@ -4561,6 +4561,7 @@ scenarios["plugin-offer"] = async (page) => {
   const send = async (text) => { await page.locator("#input").fill(text); await page.keyboard.press("Enter"); };
   const sheet = page.locator(".pl-sheet"), inside = sheet.locator(".pl-stage"), by = sheet.locator(".pl-by"), link = (name) => page.locator("a.app-link", { hasText: name }).last();
   const button = (name) => sheet.getByRole("button", { name, exact: true });
+  const thing = (at, name) => at.getByRole("grid", { name: "Things" }).locator(".sect-row", { hasText: name }), lent = (at, name) => at.getByRole("grid", { name: "Lent" }).locator(".sect-row", { hasText: name });
   await op("offer", { proposal: "new", shape: { id: "new", title: "Things", fields: [{ id: "a", label: "Name", kind: "text" }] }, rows: [{ a: { text: "Drill" } }, { a: { text: "Ladder" } }] });
   await op("save", { offer: (await op("list")).offers[0].offer.id });
 
@@ -4579,12 +4580,13 @@ scenarios["plugin-offer"] = async (page) => {
   const who = inside.getByRole("textbox", { name: "Who" });
   await who.waitFor();
   assert.match(await by.innerText(), /on a copy\. Nothing is kept\./);
+  await inside.getByRole("textbox", { name: "Search" }).pressSequentially("dri");
+  await thing(inside, "Ladder").waitFor({ state: "detached" });
   await who.fill("Ada");
   await page.keyboard.press("Tab");
-  const thing = (at, name) => at.getByRole("group", { name: "Thing" }).getByRole("button", { name });
   await thing(inside, "Drill").click();
   await inside.getByRole("button", { name: "Lend" }).click();
-  await inside.locator(".sect-row", { hasText: "Drill" }).waitFor();
+  await lent(inside, "Drill").waitFor();
   await thing(inside, "Drill").waitFor({ state: "detached" });
   assert.equal(await all(), before);
   await page.waitForTimeout(250);
@@ -4611,7 +4613,7 @@ scenarios["plugin-offer"] = async (page) => {
   page.on("request", (r) => { const body = r.postData() || ""; if (body.includes("folder_plugins")) sent.push(JSON.parse(body)); });
   await button("Try").click();
   await who.waitFor();
-  assert.equal(await inside.locator(".sect-row").count(), 0, "a new copy");
+  assert.equal(await lent(inside, "Drill").count(), 0, "a new copy");
   await button("Back").click();
   await page.evaluate(() => { const at = document.querySelector(".pl-sheet"); [...at.querySelectorAll("button")].find((b) => b.textContent === "Try").click(); at.close(); });
   await page.waitForTimeout(600);
@@ -4632,7 +4634,7 @@ scenarios["plugin-offer"] = async (page) => {
   await page.keyboard.press("Tab");
   await thing(view, "Ladder").click();
   await view.getByRole("button", { name: "Lend" }).click();
-  await view.locator(".sect-row", { hasText: "Ladder" }).waitFor();
+  await lent(view, "Ladder").waitFor();
   await shot(page, "offer-added");
   await view.getByRole("button", { name: /Remove/ }).click();
   await view.getByText("Nothing is lent").waitFor();

@@ -1,3 +1,14 @@
+# What an agent is told to make a screen that works (2026-12-28)
+
+| Item | State |
+|---|---|
+| Found | Live, Haiku, an empty store each run, on 54cc21fc: 0 of 3 selling screens could sell. Two read an event's `value` as a bare string and stopped at the first letter of a search; one had a list without `press`. 1 of 3 answers said a saved list did not exist: it looked only in files |
+| Change | `plugin_guide/guide.md` and `example.js` (a search and a row that is chosen), the line of `sections` in the index |
+| Live after | The screens used in a trial and for real, rows read back: selling 3 of 3, a customer's payment 3 of 3, lending 1 of 1. A list already saved is found 3 of 3 (one also wrote a file nobody asked for); a request for a file makes a file 3 of 3. `../board/evidence/product-pass-20261228/live/` |
+| Tests | ark-orchestrate all, clippy; page scenarios `plugin-offer` and `plugin-lists` in Chromium. No test holds what a model writes: only live runs show it |
+| Bench | Simulated: success the same, +0.1% context, baseline regenerated |
+| Not verified | Other models, a longer screen, the full gate |
+
 # An agent lowers the person's agents on another computer, slice D (ADR 0175) (2026-12-28)
 
 | Item | State |

@@ -7,7 +7,7 @@ const today = () => { const d = new Date(); return `${d.getFullYear()}-${two(d.g
 /// One key for each thing the person does: the same key sent twice writes once.
 const key = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-let things = [], loans = { rows: [], names: {} }, form = { who: null, thing: null }, wrong = {};
+let things = [], loans = { rows: [], names: {} }, form = { find: null, who: null, thing: null }, wrong = {};
 
 async function read() {
   things = (await ask("rows", { role: "things", sort: { field: "name" } })).value?.rows || [];
@@ -18,14 +18,20 @@ async function read() {
 function draw() {
   const out = loans.rows.filter((r) => !r.values.back);
   const taken = out.map((r) => r.values.thing?.link);
-  const free = things.filter((t) => !taken.includes(t.id)).slice(0, 50);
+  const nameOf = (t) => t.values.name?.text || "";
+  // What a field gives is a typed value: { text: "dri" }.
+  const words = (form.find?.text ?? "").trim().toLowerCase();
+  const free = things.filter((t) => !taken.includes(t.id) && nameOf(t).toLowerCase().includes(words));
+  const chosen = things.find((t) => t.id === form.thing);
   ark.send({ screen: { body: [
-    { is: "row", key: "form", of: [
-      { is: "field", key: "who", label: "Who", value: form.who, wrong: wrong.who, focus: true },
-      { is: "choice", key: "thing", label: "Thing", options: free.map((t) => ({ id: t.id, label: t.values.name.text.slice(0, 80) })), value: form.thing }] },
+    { is: "field", key: "find", label: "Search", value: form.find, focus: true },
+    { is: "list", key: "things", label: "Things", press: true, empty: words ? "Nothing found" : "Nothing to lend",
+      columns: [{ key: "name", label: "Thing" }], rows: free.map((t) => ({ id: t.id, values: { name: t.values.name } })) },
     ...(things.length ? [] : [{ is: "button", key: "add", text: "Add things", open: "things" }]),
     ...(wrong.all ? [{ is: "text", key: "why", text: wrong.all, as: "quiet" }] : []),
-    { is: "button", key: "lend", text: "Lend", main: true, off: !form.who || !form.thing },
+    ...(chosen ? [{ is: "text", key: "chosen", text: nameOf(chosen), as: "title" }] : []),
+    { is: "field", key: "who", label: "Who", value: form.who },
+    { is: "button", key: "lend", text: "Lend", main: true, off: !form.who?.text?.trim() || !chosen },
     { is: "list", key: "out", label: "Lent", remove: true, empty: "Nothing is lent",
       columns: [{ key: "thing", label: "Thing" }, { key: "who", label: "Who" }, { key: "since", label: "Since", kind: "date" }],
       rows: out.map((r) => ({ id: r.id, values: { thing: { text: loans.names[r.values.thing?.link] || "" }, who: r.values.who, since: r.values.since } })) }] } });
@@ -41,11 +47,12 @@ ark.on(async (m) => {
   if (m.answer) { waits.get(m.answer)?.(m); return waits.delete(m.answer); }
   if (m.start || m.changed) return read();
   const { on, key: what, value, row } = m.event;
+  if (what === "find") { form.find = value; return draw(); }
+  if (what === "things" && on === "press") { form.thing = row; return draw(); }
   if (what === "who") { form.who = value; return draw(); }
-  if (what === "thing") { form.thing = value?.choice || null; return draw(); }
   if (what === "lend") {
     const values = { who: { is: form.who }, thing: { is: { link: form.thing } }, since: { is: { date: today() } } };
-    if (await write([{ op: "add", role: "loans", values }])) form = { who: null, thing: null };
+    if (await write([{ op: "add", role: "loans", values }])) form = { find: null, who: null, thing: null };
   }
   if (what === "out" && on === "remove") {
     const loan = loans.rows.find((r) => r.id === row);

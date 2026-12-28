@@ -131,6 +131,10 @@
 
 ### Fixed
 
+- The guide an agent reads to make a screen says what an event gives and that a list says a press
+  only with `press: true`; its example searches and chooses a row. Before, screens made on request
+  stopped at the first letter typed, or no row could be chosen.
+- An agent looks in the person's lists for a list they name, not only in files.
 - Three fixes from live runs of ADR 0175. A bare name of an agent in another project (`agents.start`, `agents.message`) answers with the form that reaches it, `"name in project"`, and each match when there are several; it is never resolved without `in`. Whether an agent acts alone is worded Ask first or Auto everywhere (`acts_word`, the card, `agents.list`, `agents.permissions`), and its card has its own line, "Scheduled work and work from other agents", besides one for its chats (the chat's title when one changes, "In its chats" when several change the same way); `acts_alone` keeps its name in JSON. The refusal of `agents.move` and `agents.create` for a folder lists every rule (it must exist; not the home folder, ARK's own data, Library or a path with a hidden part such as `.attic`). A refused `agents.move` also names the folder the agent works in, read at that moment, so after the person's Undo the agent no longer says it works in the folder it was moved to (`AgentsError::FolderStays`).
 
 - A plugin runs in Chromium too, the engine of the window on Windows: a constant there that cannot be

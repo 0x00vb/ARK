@@ -32,7 +32,7 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 | Point | Rule |
 |---|---|
 | Where it runs | A `srcdoc` frame with `sandbox allow-scripts` and its own policy in it (`default-src 'none'`, its start script, `worker-src blob:`) starts the worker from the code as text. It needs no route, and it holds in an app that sends no policy, as Desktop does |
-| Both layers | The policy, and the host's first lines, which delete every name the browser gives a worker but a short list. Measured alone, the policy lets nothing out. The names alone let `import()` out |
+| Both layers | The policy, and the host's first lines, which delete every name the browser gives a worker but a short list. Measured alone, the policy lets nothing out. The names alone let `import()` out. Functions the code declares exist before those lines run, so they take nothing by name, and the code runs in a function of its own |
 | What it says | The frame wraps each message, so the code cannot speak for the frame. More than 200 messages or 1 MB in a second ends it. The page checks each against a closed schema |
 | Stopping | From the frame, by ending the worker. The page never waits for the code |
 

@@ -141,7 +141,12 @@ function notes(el, ark, store, kept, params) {
     return h("section.note-folder", { "data-folder": name, "aria-label": name }, h("div.note-folder-head", toggle, more), open ? inside.map((n) => noteRow(n, many)) : null);
   }
 
+  let drawn = "";
+  /// Rows that would be the same stay: a menu, a press or a drag on one goes on.
   function drawList(all) {
+    const same = JSON.stringify([all, all.map((n) => store.projectName(n.project)), shown, find.value, [...closed]]);
+    if (same === drawn && rows.childElementCount) return;
+    drawn = same;
     const focused = rows.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     const many = new Set(all.map((n) => n.project)).size > 1;
     const words = plain(find.value.trim());

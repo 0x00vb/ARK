@@ -2453,6 +2453,10 @@ test("notes sit in folders: moved by hand or from the menu, folders close, get a
   assert.equal(await page.locator('.note-folder[data-folder="Sales"] .note-item').count(), 0);
   await page.locator('.note-folder[data-folder="Sales"]').hover();
   await page.getByRole("button", { name: "Sales: options" }).click();
+  // News that changes no note leaves the open menu where it is.
+  await page.evaluate(() => document.dispatchEvent(new Event("ark:scope")));
+  await page.waitForTimeout(50);
+  assert.equal(await page.getByRole("menuitem", { name: "Rename" }).count(), 1);
   await page.getByRole("menuitem", { name: "Rename" }).click();
   await page.locator(".menu-input").fill("Accounts");
   await page.locator(".menu-input").press("Enter");

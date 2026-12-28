@@ -1,0 +1,228 @@
+// Draws what a plugin's code describes, with ARK's own components (ADR 0174). The description is
+// not trusted: it is read into a closed set first, and what does not fit is refused whole.
+
+import { h, icon } from "./dom.js";
+import { inputs } from "./section-inputs.js";
+import { parse, show, showWhole } from "./section-values.js";
+
+const NODES = 2000, DEEP = 6, LONG = 4000, SHORT = 80;
+/// What a column of a list takes.
+const WIDTH = { text: "minmax(96px, 1fr)", number: "88px", money: "112px", date: "96px" };
+const TONES = ["neutral", "good", "waiting", "bad"];
+const AS = { title: "h2", plain: "p", quiet: "p" };
+
+/// The code described something that is not a screen.
+export class Unreadable extends Error {}
+
+const no = (why) => { throw new Unreadable(why); };
+const text = (value, most = SHORT) => (typeof value === "string" && value.length <= most ? value : no("a text"));
+const flag = (value) => value === true;
+const listOf = (value, most) => (Array.isArray(value) && value.length <= most ? value : no("a list"));
+
+const VALUES = {
+  text: (v) => text(v, LONG),
+  number: (v) => (typeof v === "string" && /^-?\d{1,14}(\.\d{1,4})?$/.test(v) ? v : no("a number")),
+  money: (v) => (Number.isSafeInteger(v) ? v : no("an amount")),
+  date: (v) => (typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : no("a date")),
+};
+
+/// What is common to a field, a column and a total: what kind of value it holds.
+function kindOf(from) {
+  const kind = Object.hasOwn(VALUES, from.kind ?? "text") ? from.kind ?? "text" : no("a kind");
+  const currency = kind !== "money" ? undefined : /^[A-Z]{3}$/.test(from.currency) ? from.currency : no("a currency");
+  return { id: "value", kind, currency, label: text(from.label ?? "") };
+}
+
+const valueOf = ({ kind }, value) => (value == null ? null : { [kind]: VALUES[kind](value[kind]) });
+
+const NODE = {
+  column: (n, read) => ({ of: listOf(n.of, NODES).map(read) }),
+  row: (n, read) => ({ of: listOf(n.of, 4).map(read) }),
+  text: (n) => ({ text: text(n.text, LONG), as: Object.hasOwn(AS, n.as ?? "plain") ? n.as ?? "plain" : no("a look") }),
+  button: (n) => ({ text: text(n.text), main: flag(n.main), off: flag(n.off) }),
+  field: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), inside: flag(n.inside) }; },
+  choice: (n) => ({ field: { id: "value", kind: "choice", label: text(n.label), options: listOf(n.options, 50).map((o) => ({ id: text(o.id), label: text(o.label), tone: TONES.includes(o.tone) ? o.tone : null })) }, value: n.value == null ? "" : text(n.value) }),
+  total: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value) }; },
+  list: (n) => {
+    const columns = listOf(n.columns, 8).map((c) => ({ ...kindOf(c), id: text(c.key), edit: flag(c.edit) }));
+    const seen = new Set();
+    const rows = listOf(n.rows, 500).map((r) => {
+      const id = text(r.id);
+      if (seen.has(id)) no("each row once");
+      seen.add(id);
+      return { id, wrong: text(r.wrong ?? "", 200), values: Object.fromEntries(columns.map((c) => [c.id, valueOf(c, r.values?.[c.id])])) };
+    });
+    return { label: text(n.label ?? ""), columns, rows, press: flag(n.press), remove: flag(n.remove), empty: text(n.empty ?? "", 200) };
+  },
+};
+
+/// The description as a tree of only what is known.
+export function read(screen) {
+  let count = 0;
+  const keys = new Set();
+  const one = (deep) => (node) => {
+    if (++count > NODES || deep > DEEP) no("a smaller screen");
+    if (!node || typeof node !== "object" || !Object.hasOwn(NODE, node.is)) no("a component");
+    const key = text(node.key);
+    if (keys.has(key)) no("each key once");
+    keys.add(key);
+    return { is: node.is, key, side: flag(node.side), ...NODE[node.is](node, one(deep + 1)) };
+  };
+  return listOf(screen?.body, NODES).map(one(0));
+}
+
+/// Puts `wanted` in `el`, moving only what is out of its place: what is moved loses the focus.
+function place(el, wanted) {
+  for (const child of [...el.children]) if (!wanted.includes(child)) child.remove();
+  wanted.forEach((child, i) => { if (el.children[i] !== child) el.insertBefore(child, el.children[i] || null); });
+}
+
+/// A control over one value. `sent(value, how)` when the person is done with it: `enter`, or
+/// `change` when they leave it.
+function control(field, by, sent) {
+  let words = "", held = "", dirty = false;
+  const wrong = h("p.sched-why", { role: "alert" });
+  const say = (said) => { wrong.textContent = said; element.toggleAttribute("data-wrong", !!said); };
+  const { control: element, put } = inputs[field.kind](field, {
+    typed: () => words, by, wrong: (said) => say(said),
+    set: (now) => { words = now; dirty = words !== held; say(""); if (field.kind === "choice" || field.kind === "date") done("change"); },
+  });
+  const done = (how) => {
+    const got = field.kind === "choice" ? { value: words ? { choice: words } : null } : parse(field, words, by);
+    if (got.wrong) return say(got.wrong);
+    if (!dirty && how === "change") return;
+    held = words; dirty = false;
+    sent(got.value, how);
+  };
+  element.addEventListener("focusout", () => { if (dirty) done("change"); });
+  element.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Enter" && !e.target.closest("button, select")) { e.preventDefault(); done("enter"); }
+    if (e.key === "Escape" && dirty) { e.preventDefault(); e.stopPropagation(); words = held; dirty = false; say(""); put(); }
+  });
+  return {
+    element, wrong,
+    input: () => element.matches("input, textarea, select") ? element : element.querySelector("input, textarea, select, button"),
+    /// What the code says it holds. What is being typed stays.
+    take: (value, said = "") => {
+      if (!dirty) { held = words = field.kind === "choice" ? value : field.kind === "date" ? value?.date || "" : show(field, value, by); put(); }
+      if (said || !dirty) say(said);
+      return !dirty;
+    },
+    clear: () => { held = words = ""; dirty = false; put(); },
+  };
+}
+
+/// The screen of a plugin in `el`. `event` gets what the person did: `{ on, key, row, value }`.
+export function pluginScreen(el, { decimals = {}, event }) {
+  const by = { decimals };
+  let parts = new Map(), sender = null;
+  /// What the person did last goes back to the field that waits, unless they went elsewhere.
+  const send = (what, back) => { if (back) sender = document.activeElement; event(what); };
+
+  const make = {
+    column: () => { const element = h("div.pl-column"); return { element, put: (n) => place(element, n.of.map(draw)) }; },
+    row: () => { const element = h("div.pl-row"); return { element, put: (n) => place(element, n.of.map((c) => { const child = draw(c); child.toggleAttribute("data-side", c.side); return child; })) }; },
+    text: (n) => { const element = h(`${AS[n.as]}.pl-text`, { "data-as": n.as }); return { element, put: (now) => { if (element.textContent !== now.text) element.textContent = now.text; } }; },
+    button: (n) => {
+      const element = h("button.btn", { type: "button", class: n.main ? "primary" : "", onclick: () => { element.disabled = true; send({ on: "press", key: n.key }, true); } });
+      return { element, put: (now) => { element.textContent = now.text; element.disabled = now.off; } };
+    },
+    field: (n) => {
+      let now = n;
+      const held = control(n.field, by, (value, how) => { if (how === "enter" && now.empties) held.clear(); send({ on: how, key: n.key, value }, how === "enter"); });
+      // Its name is in it while it is empty: for the one field a screen turns around.
+      if (n.inside) held.input().placeholder = n.field.label;
+      const element = h("div.sect-field.pl-field", { "data-inside": n.inside ? "" : null }, h("span.sect-label", { "aria-hidden": "true" }, n.field.label), held.element, held.wrong);
+      return { element, input: held.input, put: (next) => {
+        now = next;
+        const free = held.take(now.value, now.wrong);
+        element.toggleAttribute("data-wrong", !!now.wrong);
+        if (free && now.wrong && document.activeElement === held.input()) held.input().select?.();
+      } };
+    },
+    choice: (n) => {
+      const held = control(n.field, by, (value) => send({ on: "change", key: n.key, value }));
+      return { element: h("div.sect-field.pl-field", h("span.sect-label", { "aria-hidden": "true" }, n.field.label), held.element), put: (now) => held.take(now.value) };
+    },
+    total: () => { const label = h("span.pl-label"), value = h("output.pl-value"); return { element: h("div.pl-total", label, value), put: (now) => { label.textContent = now.field.label; value.textContent = showWhole(now.field, now.value, by); } }; },
+    list,
+  };
+
+  function list(n) {
+    const cols = [...n.columns.map((c) => WIDTH[c.kind]), ...(n.remove ? ["32px"] : [])].join(" ");
+    const heads = h("div.sect-heads", { role: "row" }, n.columns.map((c) => h("span.sect-cell", { role: "columnheader", "data-kind": c.kind }, c.label)));
+    const empty = h("p.pl-empty");
+    const table = h("div.pl-list", { role: "grid", "aria-label": n.label, style: { "--cols": cols } });
+    let rows = new Map();
+    const rowOf = (r) => {
+      const cells = new Map();
+      const wrong = h("p.sched-why.pl-why", { role: "alert" });
+      const element = h("div.sect-row", { role: "row", "data-row": r.id, tabindex: n.press ? "0" : null, "data-still": n.press ? null : "" }, n.columns.map((c) => {
+        if (!c.edit) { const cell = h("span.sect-cell", { role: "gridcell", "data-kind": c.kind }); cells.set(c.id, (v) => { cell.textContent = show(c, v, by); }); return cell; }
+        const held = control(c, by, (value, how) => send({ on: "change", key: n.key, row: r.id, column: c.id, value }, how === "enter"));
+        held.element.dataset.column = c.id;
+        cells.set(c.id, (v) => held.take(v));
+        return h("span.pl-edit", { role: "gridcell", "data-kind": c.kind }, held.element);
+      }), n.remove ? h("button.icon-btn.pl-remove", { type: "button", onclick: () => send({ on: "remove", key: n.key, row: r.id }, true) }, icon("x")) : null, wrong);
+      if (n.press) {
+        const press = () => send({ on: "press", key: n.key, row: r.id }, true);
+        element.onclick = (e) => { if (!e.target.closest("button, input, textarea")) press(); };
+        element.onkeydown = (e) => { if (e.key === "Enter" && e.target === element) { e.preventDefault(); press(); } };
+      }
+      return { element, put: (now) => {
+        for (const c of n.columns) cells.get(c.id)(now.values[c.id]);
+        wrong.textContent = now.wrong;
+        const name = show(n.columns[0], now.values[n.columns[0]?.id], by);
+        element.querySelector(".pl-remove")?.setAttribute("aria-label", `Remove ${name}`);
+      } };
+    };
+    // Up and Down keep to the column.
+    table.onkeydown = (e) => {
+      if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      const row = e.target.closest(".sect-row"), column = e.target.closest("[data-column]")?.dataset.column;
+      const next = e.key === "ArrowUp" ? row?.previousElementSibling : row?.nextElementSibling;
+      if (!next?.matches(".sect-row")) return;
+      const to = column ? [...next.querySelectorAll("[data-column]")].find((c) => c.dataset.column === column) : n.press ? next : null;
+      const input = to?.querySelector("input, textarea") || to;
+      if (input) { e.preventDefault(); input.focus(); input.select?.(); }
+    };
+    return { element: table, put: (now) => {
+      const next = new Map(now.rows.map((r) => [r.id, rows.get(r.id) || rowOf(r)]));
+      rows = next;
+      for (const r of now.rows) next.get(r.id).put(r);
+      empty.textContent = now.empty;
+      place(table, now.rows.length ? [...(n.columns.some((c) => c.label) ? [heads] : []), ...[...next.values()].map((r) => r.element)] : now.empty ? [empty] : []);
+    } };
+  }
+
+  /// What cannot change in a part: another of these is another part.
+  const shape = ({ is, field, as, main, inside, columns, press, remove }) => JSON.stringify([is, field && { ...field, label: is === "total" ? "" : field.label }, as, main, inside, columns, press, remove]);
+  let next = null;
+  function draw(node) {
+    const key = `${node.key}\n${shape(node)}`;
+    const part = parts.get(key) || make[node.is](node);
+    next.set(key, part);
+    part.put(node);
+    return part.element;
+  }
+
+  return {
+    /// Draws a description, or throws `Unreadable` and leaves what is there.
+    draw(screen) {
+      const body = read(screen);
+      const first = !parts.size, active = document.activeElement;
+      next = new Map();
+      const made = body.map(draw);
+      place(el, made);
+      parts = next;
+      const flat = (nodes) => nodes.flatMap((n) => [n, ...flat(n.of || [])]);
+      const target = flat(body).find((n) => n.focus);
+      const asked = sender && (active === sender || active === document.body || !active?.isConnected);
+      sender = null;
+      // On a touch screen the focus opens the keyboard over the page.
+      if (!target || matchMedia("(pointer: coarse)").matches) return;
+      if (asked || (first && (active === document.body || !active))) parts.get(`${target.key}\n${shape(target)}`).input()?.focus();
+    },
+  };
+}

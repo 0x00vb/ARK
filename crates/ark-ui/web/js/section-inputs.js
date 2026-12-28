@@ -55,7 +55,7 @@ function choice(f, { typed, set }) {
   const chips = h("div.sched-agents", { role: "group", "aria-label": f.label });
   const put = () => { for (const b of chips.children) b.setAttribute("aria-pressed", String(b.dataset.id === typed())); };
   // A second press takes the choice back.
-  chips.append(...listed.map((o) => h("button.sect-chip", { type: "button", "data-id": o.id, onclick: () => { set(typed() === o.id ? "" : o.id); put(); } }, h("span.sect-dot", { "data-tone": o.tone }), o.label)));
+  chips.append(...listed.map((o) => h("button.sect-chip", { type: "button", "data-id": o.id, onclick: () => { set(typed() === o.id ? "" : o.id); put(); } }, o.tone ? h("span.sect-dot", { "data-tone": o.tone }) : null, o.label)));
   put();
   return { control: chips, put };
 }

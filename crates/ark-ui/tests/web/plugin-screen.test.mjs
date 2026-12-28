@@ -1,0 +1,154 @@
+// What a plugin describes, drawn: as a person at a counter uses it, and as hostile code sends it.
+
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import http from "node:http";
+import { createRequire } from "node:module";
+import { after, before, beforeEach, test } from "node:test";
+
+const { webkit } = createRequire(import.meta.url)("playwright-core");
+const web = new URL("../../web/", import.meta.url);
+let browser, server, page, here;
+
+before(async () => {
+  server = http.createServer(async (request, answer) => {
+    const path = request.url.slice(1);
+    const type = path.endsWith(".css") ? "text/css" : path.endsWith(".js") ? "text/javascript" : "text/html";
+    answer.writeHead(200, { "content-type": type });
+    answer.end(path ? await readFile(new URL(path, web)).catch(() => "") : `<!doctype html><link rel="stylesheet" href="/app.css"><body><button id="out">out</button><div class="pl-screen"></div>`);
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  here = `http://127.0.0.1:${server.address().port}/`;
+  browser = await webkit.launch({ headless: true });
+});
+after(async () => { await browser?.close(); server.close(); });
+beforeEach(async () => {
+  await page?.close();
+  page = await browser.newPage({ locale: "en-US" });
+  await page.goto(here);
+  await page.evaluate(async () => {
+    const { pluginScreen } = await import("/js/plugin-screen.js");
+    window.events = [];
+    window.screen_ = pluginScreen(document.querySelector(".pl-screen"), { decimals: { USD: 2 }, event: (e) => { events.push(e); window.answer?.(e); } });
+    window.draw = (body) => { try { screen_.draw({ body }); return "drawn"; } catch (e) { return e.constructor.name; } };
+  });
+});
+
+/// A desk that lends things: a code, the lines, and what it adds up to.
+const desk = (lines = [], code = {}) => [{ is: "row", key: "all", of: [
+  { is: "column", key: "left", of: [
+    { is: "field", key: "code", label: "Scan or type", inside: true, kind: "text", value: { text: "" }, focus: true, empties: true, ...code },
+    { is: "list", key: "lines", label: "Lines", remove: true, empty: "Scan something", columns: [
+      { key: "name", label: "Name", kind: "text" }, { key: "many", label: "Many", kind: "number", edit: true }, { key: "fee", label: "Fee", kind: "money", currency: "USD" }],
+      rows: lines.map(([id, many, wrong]) => ({ id, wrong, values: { name: { text: id }, many: { number: String(many) }, fee: { money: many * 150 } } })) }] },
+  { is: "column", key: "right", side: true, of: [
+    { is: "total", key: "sum", label: "Total", kind: "money", currency: "USD", value: { money: lines.reduce((sum, [, many]) => sum + many * 150, 0) } },
+    { is: "choice", key: "how", label: "How", options: [{ id: "a", label: "Now", tone: "good" }, { id: "b", label: "Later" }], value: "a" },
+    { is: "button", key: "go", text: "Lend", main: true, off: !lines.length }] }] }];
+const draw = (body) => page.evaluate((body) => draw(body), body);
+const events = () => page.evaluate(() => events.splice(0));
+const focused = () => page.evaluate(() => { const at = document.activeElement; return at.closest(".sect-row")?.dataset.row || at.getAttribute("aria-label") || at.id || at.tagName; });
+
+test("two hundred scans in a row: none lost, none twice, and the focus stays", async () => {
+  await page.evaluate((empty) => {
+    const got = [];
+    window.got = got;
+    draw(empty);
+    // The code answers late and in order, as one that asks the runtime does.
+    window.answer = (e) => { if (e.on === "enter") setTimeout(() => { got.push(e.value.text); draw(empty); }, 15); };
+  }, desk());
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), "TEXTAREA");
+  for (let i = 0; i < 200; i++) { await page.keyboard.type(`c${i}`); await page.keyboard.press("Enter"); }
+  await page.waitForFunction(() => got.length === 200);
+  assert.deepEqual(await page.evaluate(() => got), Array.from({ length: 200 }, (_, i) => `c${i}`));
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), "TEXTAREA");
+});
+
+test("a code that is not there stays selected, so the next scan replaces it", async () => {
+  await draw(desk());
+  await page.keyboard.type("nope");
+  await page.keyboard.press("Enter");
+  await draw(desk([], { value: { text: "nope" }, wrong: "Not found" }));
+  assert.equal(await page.getByRole("alert").first().textContent(), "Not found");
+  await page.keyboard.type("yes");
+  await page.keyboard.press("Enter");
+  assert.deepEqual((await events()).map((e) => e.value.text), ["nope", "yes"]);
+});
+
+test("a quantity is told once, when it is done, and the focus goes back to the code", async () => {
+  await draw(desk([["Lamp", 1], ["Rope", 2]]));
+  const many = page.locator('[data-row="Lamp"] input');
+  await many.fill("12");
+  assert.deepEqual(await events(), [], "not a key at a time");
+  await draw(desk([["Lamp", 1], ["Rope", 3]]));
+  assert.equal(await many.inputValue(), "12", "what is being typed stays");
+  await many.press("Enter");
+  assert.deepEqual(await events(), [{ on: "change", key: "lines", row: "Lamp", column: "many", value: { number: "12" } }]);
+  await draw(desk([["Lamp", 12], ["Rope", 3]]));
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), "TEXTAREA");
+  assert.equal(await page.locator(".pl-value").textContent(), "$ 22.50");
+
+  await many.fill("7");
+  await many.press("Escape");
+  assert.equal(await many.inputValue(), "12");
+  await many.press("ArrowDown");
+  assert.equal(await focused(), "Rope");
+  await page.keyboard.type("5");
+  await page.locator("#out").focus();
+  assert.deepEqual((await events()).map((e) => e.value), [{ number: "5" }], "leaving it is being done");
+  await draw(desk([["Lamp", 12], ["Rope", 5]]));
+  assert.equal(await focused(), "out", "who went elsewhere stays there");
+});
+
+test("a button waits for the code, a line is taken out, a choice is told", async () => {
+  await draw(desk([["Lamp", 1, "Only 0 left"]]));
+  const go = page.getByRole("button", { name: "Lend" });
+  await go.click();
+  assert.ok(await go.isDisabled());
+  await draw(desk([["Lamp", 1]]));
+  assert.ok(await go.isEnabled());
+  await page.getByRole("button", { name: "Later" }).click();
+  await page.getByRole("button", { name: "Remove Lamp" }).click();
+  assert.deepEqual(await events(), [{ on: "press", key: "go" }, { on: "change", key: "how", value: { choice: "b" } }, { on: "remove", key: "lines", row: "Lamp" }]);
+  await draw(desk());
+  assert.equal(await page.locator(".pl-empty").textContent(), "Scan something");
+});
+
+test("what is not a component is refused whole, and the screen stays", async () => {
+  await draw(desk([["Lamp", 1]]));
+  const before = await page.locator(".pl-screen").innerHTML();
+  const one = (node) => [{ key: "x", ...node }];
+  let deep = { is: "column", key: "d", of: [] };
+  for (let i = 0; i < 9; i++) deep = { is: "column", key: `d${i}`, of: [deep] };
+  for (const body of [
+    null, "text", [null], one({ is: "html", text: "<b>" }), one({ is: "constructor" }), one({ is: "__proto__" }), one({ is: "text", text: { toString: "x" } }),
+    one({ is: "text", text: "a", as: "script" }), one({ is: "text", text: "a".repeat(5000) }), [deep],
+    one({ is: "field", label: "a", kind: "file" }), one({ is: "field", label: "a", kind: "password" }), one({ is: "field", label: "a", kind: "money" }), one({ is: "field", label: "a", kind: "money", currency: "USD", value: { money: 1.5 } }),
+    one({ is: "total", label: "a", kind: "number", value: { number: "1e999" } }), one({ is: "field", label: "a", kind: "date", value: { date: "2026-99-99" } }),
+    [{ is: "text", key: "k", text: "a" }, { is: "text", key: "k", text: "b" }], Array.from({ length: 2001 }, (_, i) => ({ is: "text", key: `${i}`, text: "" })),
+  ]) assert.equal(await draw(body), "Unreadable", JSON.stringify(body)?.slice(0, 80));
+  assert.equal(await page.locator(".pl-screen").innerHTML(), before);
+});
+
+test("text is text, and nothing it says becomes an attribute, a style or an address", async () => {
+  const bad = `"><img src=x onerror=alert(1)><a href="http://x">`;
+  assert.equal(await draw([
+    { is: "text", key: "a", text: bad, style: "position:fixed", class: "sidebar", onclick: "x", html: bad },
+    { is: "button", key: "b", text: bad }, { is: "field", key: bad.slice(0, 40), label: bad, kind: "text", value: { text: bad } },
+    { is: "list", key: "l", remove: true, columns: [{ key: "c", label: bad, kind: "text" }], rows: [{ id: bad, values: { c: { text: bad } } }] }]), "drawn");
+  assert.equal(await page.locator(".pl-screen :is(img, a, script, iframe, [style*=fixed], [onclick], [href], [src])").count(), 0);
+  assert.equal(await page.locator(".pl-screen .sidebar").count(), 0);
+});
+
+for (const [name, size, scheme] of [["light", { width: 900, height: 560 }, "light"], ["dark", { width: 900, height: 560 }, "dark"], ["narrow", { width: 390, height: 700 }, "light"]]) test(`it fits: ${name}`, async () => {
+  await page.setViewportSize(size);
+  await page.evaluate((scheme) => { document.documentElement.dataset.theme = scheme; document.body.style.cssText = "display:flex;flex-direction:column;height:100vh;margin:0"; document.querySelector("#out").remove(); }, scheme);
+  await draw(desk([["A lamp with a very long name that does not fit in one line", 1], ["Rope", 20, "Only 4 left"], ["Tent", 3]]));
+  assert.ok(await page.evaluate(() => document.querySelector(".pl-screen").scrollWidth <= innerWidth));
+  const go = await page.getByRole("button", { name: "Lend" }).boundingBox();
+  assert.ok(go.y + go.height <= size.height, "the main button is in sight");
+  if (name === "narrow") assert.ok(go.y + go.height > size.height - 40, "and at the bottom, where the thumb is");
+  assert.equal(await page.getByRole("textbox", { name: "Scan or type" }).getAttribute("placeholder"), "Scan or type");
+  assert.equal(await page.locator(".pl-screen .sect-dot").count(), 1, "a mark only where the code gives it a meaning");
+  if (process.env.ARK_UI_SHOTS) await page.screenshot({ path: `${process.env.ARK_UI_SHOTS}/plugin-screen-${name}.png` });
+});

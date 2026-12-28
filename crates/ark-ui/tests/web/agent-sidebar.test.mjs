@@ -293,11 +293,12 @@ const shot = async (page, name) => {
   await page.screenshot({ path: resolve(shots, `${name}.png`), animations: "disabled" });
 };
 
-test("with no app that draws agents' chats, the sidebar is ARK alone and never asks for agents", () => fixture(async (page, { calls }) => {
-  await page.waitForTimeout(300);
+test("with no app that draws agents' chats, the sidebar is ARK alone", () => fixture(async (page, { calls }) => {
+  // Past the first read of sections, which asks for agents to find the sections of other computers.
+  await page.waitForTimeout(900);
+  assert.ok(calls.some((call) => call.method === "agents"), "agents were read");
   assert.deepEqual(await keys(page), [["tile", "ark"]]);
   assert.equal(await page.locator("#agents .agent-btn").getAttribute("aria-label"), "ARK");
-  assert.equal(calls.filter((call) => call.method === "agents").length, 0);
   assert.equal(await page.locator("#projects, #add-project, #rail-pins, .section-label").count(), 0);
   assert.equal(await page.locator("#agents-note").isHidden(), true);
   await shot(page, "sidebar-ark-only-light");
@@ -1662,6 +1663,9 @@ test("a task is made for, given to and taken back from an agent on another compu
   await page.locator(".sched-agent", { hasText: "Scout" }).click();
   await page.locator(".task-form").getByRole("button", { name: "Start" }).click();
   await page.locator(".task-open", { hasText: "Fix the build" }).waitFor();
+  // The page shows a change before the computer has it.
+  const saved = async (done) => { for (let i = 0; i < 100 && !done(); i++) await page.waitForTimeout(20); };
+  await saved(() => control.boards["laptop/a"].items[0]?.state === "doing");
   assert.deepEqual(control.boards["laptop/a"].items.map((w) => [w.title, w.owner, w.state]), [["Fix the build", "Scout", "doing"]]);
   assert.equal((control.boards.a?.items || []).length, 0, "nothing is left here");
 
@@ -1671,6 +1675,7 @@ test("a task is made for, given to and taken back from an agent on another compu
   await page.locator(".task-form").getByRole("button", { name: "Save" }).click();
   await page.waitForFunction(() => !document.querySelector(".task-form"));
   await page.locator(".task-open", { hasText: "Fix the build today" }).waitFor();
+  await saved(() => control.boards.a?.items?.length && !control.boards["laptop/a"].items.length);
   assert.deepEqual(control.boards.a.items.map((w) => [w.title, w.owner]), [["Fix the build today", "user"]], "the person's own task is in their project");
   assert.deepEqual(control.boards["laptop/a"].items, []);
   assert.equal(await page.locator(".task-open", { hasText: "Fix the build" }).count(), 1);

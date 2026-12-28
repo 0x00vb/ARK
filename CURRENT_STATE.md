@@ -1,13 +1,15 @@
-# An agent learns from what the person does (2026-12-28, branch `learn`, not released)
+# Core 0.73.0: an agent learns from what the person does (2026-12-28)
 
 | Item | State |
 |---|---|
+| Latest tag | v0.73.0 (2026-12-28), over v0.72.0. Branch `learn` (worktree `ark-learn`), owner OK ("finish all and release", release on this Mac) |
 | Asked | The owner (2026-12-27): learn from the person's actions the AI engineering way, without growing tokens per run. Plan `../board/evidence/clean-core-20261227/PLAN.md` S3, ADR 0166 |
 | Change | Signals at the person's own window and phone ops (stop, refused approval, model change, Undo, a kept sentence); lessons in project memory, picked once a run without a model call, at most 400 tokens in the first message; reflect in batches on the orchestrator's tick, the agent's own model, 100,000 tokens a day; `/memory` lists lessons and the day's spend |
 | Commits | c5be8b1 signals, 260a4da lessons, 17d4bc2 review fixes, 50c2719 reflect, 5fca1cd bench, a467298 and fa4e523 reflect review fixes. Rebased on v0.72.0 |
 | Bench | Simulated: `learn-repeat-said`, `-stopped`, `-model`, `-denied`, `-undone` 5 of 5, repeat-correction rate 0; the 27 other workloads 0 token change against the v0.72.0 baseline; baseline regenerated with the new workloads |
 | Tests | fmt, hygiene, clippy pass. Workspace 2358 passed, 5 failed on the pre-fix code: the reflect ordering flake (fixed), `lend` `a_computer_that_does_not_lend_refuses` and `places` `a_move_drops_a_model_the_computer_does_not_offer` (this Mac, known), `serve` `route_models_create_and_change_are_typed_idempotent_and_durable` (fails the same on the v0.72.0 build here), `a_program_signs_in_on_the_server_from_here` (passes alone). After the fixes: ark-runtime, ark-orchestrate, ark-interact, ark-store, ark-bench pass; learning tests 5 of 5 runs. Logs `../board/evidence/clean-core-20261227/s3-learn-tests*.log` |
 | Gates | qa (haiku) on the reflect: fail (2 blockers: a failing agent starved the others; lessons left no room for signals; 5 majors), fixed in a467298, each new test fails without its fix. Recheck: fail (an unreadable pace or signal record stopped that agent for good), fixed with tests; last recheck pass after 2 should-fix (unreadable signals are left out, not deleted by an id read from them). Open by choice: no test for the panic guard |
+| Release commit | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh`, run past failures: fmt, protocol, docs, hygiene, version, macOS 11, clippy, release build pass; node 57 of 57; WebKit 382 of 382; simulated bench +0.0% on every metric. Workspace tests stopped at `places` `a_move_drops_a_model_the_computer_does_not_offer`; run again with `--no-fail-fast` and `ARK_CLAUDE_BIN`, `ARK_CODEX_BIN`, `ARK_OPENCODE_BIN` pointed at nothing (the tests otherwise start this Mac's real programs): 2368 passed, 0 failed, 19 ignored. Page suite 68 of 70: `repair` hung 50 min and was stopped, `browserview` "This chat has no resource location"; both pass 2 of 2 alone. Logs `../board/evidence/clean-core-20261227/ark-0.73.0-ci.log`, `ark-0.73.0-rest.log` |
 | Not verified | A live model reflecting (needs the owner's OK); the window and phone sites in a real app |
 
 # Core 0.72.0: a smaller core with explicit state (2026-12-27)

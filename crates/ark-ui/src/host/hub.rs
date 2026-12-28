@@ -857,7 +857,10 @@ impl Host {
                         ResourceKind::Project,
                         "",
                         ResourceOperationKind::SubmitTask,
-                        json!({ "agent": target.record.name, "request_id": request, "task": task_spec, "handed": true }),
+                        json!({
+                            "agent": target.record.name, "request_id": request, "task": task_spec,
+                            "handed": true, "mode": s("mode"),
+                        }),
                     )
                     .await
                     .map_err(|e| e.to_string())?;

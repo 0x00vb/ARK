@@ -2925,6 +2925,31 @@ impl Inner {
                 if r.run.is_some() {
                     continue;
                 }
+                // A turn handed on from another computer before the turn carried its own mark
+                // asks, and is marked before anything restarts it, whether it ended or not, so
+                // no later turn takes it for the person's (ADR 0140).
+                if r.handed.is_none() {
+                    if let Some(key) = crate::others::old_handed_key(&r) {
+                        // A store that cannot say counts the task as handed, the safe side, for
+                        // this run only: it is not saved, so a person's turn is not demoted for good.
+                        let (handed, keep) = match store
+                            .get_record(crate::others::HANDED_TURN, &key)
+                        {
+                            Ok(found) => (found.is_some(), true),
+                            Err(error) => {
+                                tracing::warn!(task = %r.id, %error, "could not read the old hand-off mark; the task counts as handed for this run");
+                                (true, false)
+                            }
+                        };
+                        if handed {
+                            r.handed = Some(ark_core::ExecutionMode::Manual);
+                            r.person = false;
+                            if keep {
+                                self.save_task(&r);
+                            }
+                        }
+                    }
+                }
                 let pending_result = r.submission.is_some()
                     && r.state != TaskState::Done
                     && store.get_record(results::RESULT, &r.id)?.is_some();
@@ -6501,6 +6526,16 @@ impl Inner {
             });
             id
         };
+        let stand_in = self
+            .state
+            .lock()
+            .unwrap()
+            .tasks
+            .get(&id)
+            .map(|t| t.record.clone());
+        let mode = stand_in.map_or(ark_core::ExecutionMode::Manual, |t| {
+            self.handed_mode(&t, task)
+        });
         let handoff = crate::others::Handoff {
             project: self.project.id.to_string(),
             stand_in: id.clone(),
@@ -6509,6 +6544,7 @@ impl Inner {
             to: to.clone(),
             objective: spec.objective.clone(),
             context: spec.context.clone(),
+            mode,
         };
         if let Err(error) = others.start(handoff).await {
             self.finish(&id, Final::failed(error.clone())).await;

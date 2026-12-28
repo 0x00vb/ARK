@@ -49,6 +49,7 @@
 - Deleting an agent that runs on ARK Cloud no longer says "not open to a computer that joined".
 - A chat stays at its newest message when a step closes or an answer is redrawn. The page took that move for the person scrolling up.
 - The field in use in a schedule's form keeps the focus and the caret when the list updates behind it.
+- Work an agent hands to an agent on another computer is no longer the person's own turn there: it runs in the stricter of the sending turn's mode and its chat's, is offered no person-only action, and is not learned as the person's words (ADR 0140). `TaskSpec::handed` and `TaskRecord::handed` hold the sending turn's mode; `Handoff::mode` carries it. Turns open across the update are marked at load from the old record and run as Manual.
 
 ## [0.73.0] - 2026-12-28
 

@@ -252,6 +252,7 @@ mod tests {
             opened: false,
             continues: None,
             group_turn: false,
+            handed: None,
             work: None,
             reported: false,
             question: None,

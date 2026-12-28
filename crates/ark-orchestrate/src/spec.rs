@@ -407,6 +407,11 @@ pub struct TaskSpec {
     /// it decides whether the task is offered `role.set` (ADR 0116).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub person: bool,
+    /// The mode of the sending turn, for work handed on from another computer (ADR 0140). Set
+    /// only by the host, never read from a client's task. Such a turn is a chat turn that is
+    /// not the person's own: it runs in the stricter of this mode and its chat's.
+    #[serde(skip)]
+    pub handed: Option<ark_core::ExecutionMode>,
     /// Pictures the person attached (project files, at most 8, 3.5 MB each). Admitted only
     /// from the person's own message (ADR 0121): every other path refuses them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -9,6 +9,23 @@
 
 use async_trait::async_trait;
 
+use crate::record::TaskRecord;
+
+/// The record older versions kept for a request an agent on another computer handed on, before
+/// the turn carried its own mark ([`crate::TaskSpec::handed`]). Only read, when a project opens.
+pub(crate) const HANDED_TURN: &str = "handed_turn";
+
+/// The key of that record for `task`: `<project>:<request>`. A request a client sent once has
+/// the hand-off key `client:<project>/<agent>/<request>`.
+pub(crate) fn old_handed_key(task: &TaskRecord) -> Option<String> {
+    let (_, request) = task
+        .handoff_key
+        .as_deref()?
+        .strip_prefix("client:")?
+        .rsplit_once('/')?;
+    Some(format!("{}:{request}", task.project))
+}
+
 /// One of the person's agents on another computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OtherAgent {
@@ -38,6 +55,8 @@ pub struct Handoff {
     pub to: OtherAgent,
     pub objective: String,
     pub context: String,
+    /// The mode of the sending turn; the work there runs in the stricter of it and its chat's.
+    pub mode: ark_core::ExecutionMode,
 }
 
 /// Reaches the person's agents on their other computers.

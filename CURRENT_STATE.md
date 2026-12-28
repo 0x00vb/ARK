@@ -1,3 +1,11 @@
+# Handed turns are not the person's (step 1 of ADR 0175 work) (2026-12-28)
+
+| Item | State |
+|---|---|
+| Change | Work an agent hands to an agent on another computer is no longer the person's own turn there: `TaskSpec::handed` and `TaskRecord::handed` hold the sending turn's mode, the turn runs in the strictest of that and its chat's (Plan, then Manual, then Auto), has no person-only actions, and is not learned as the person's words. `Handoff::mode` carries the mode from the link and the hub. A task stored with only the old `handed_turn` record is marked Manual at load, ended or not (ADR 0140 amendment). Branch `handed`, worktree `ark-handed` |
+| Tests | `places` three hand-off tests, `hub` `a_handoff_across_computers_ends_with_one_notice`, `chat_mode` five (stricter mode, marked before restart, ended hand-off marked, `work.later` keeps the mode, mark kept at every start), `threads` steering, `ark-interact` `submit_control`, unit tests in `record.rs` and `orchestrator/threads.rs`. Mutation: with the host setting `person` true for a hand-off again, the three `places` tests and the `hub` test fail; with `mode_of_turn` giving the chat's mode, the stricter-mode and marked-before-restart `chat_mode` tests fail |
+| Not verified | The store error branch in load (a failing store read cannot be made in a test; the task counts as handed for that run only, not saved); a sender in Plan (it sends Manual by `handed_mode`, untested); two real computers; a live model; the page. Full gate not run on this tree |
+
 # An edit names the files that use the changed one (2026-12-28)
 
 | Item | State |

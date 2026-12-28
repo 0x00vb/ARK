@@ -907,6 +907,22 @@ async fn a_handoff_across_computers_ends_with_one_notice() {
     let turns = store.list_records("hub_turn", None).unwrap();
     assert!(turns.iter().all(|t| t["place"] == "laptop"), "{turns:?}");
     assert_eq!(turns.len(), 1, "only the phone's message: {turns:?}");
+    // On the desk it is a handed turn in the lead's mode (the chat starts in Auto), and not the
+    // person's own turn (ADR 0140).
+    let graph = project_call(&desk, "graph", json!({})).await;
+    let built = graph["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["owner"] == "builder")
+        .unwrap_or_else(|| panic!("the builder ran on the desk: {graph}"));
+    let detail = project_call(&desk, "task", json!({ "task": built["task"] })).await;
+    let record = &detail["task"];
+    assert!(
+        record["person"].is_null(),
+        "not the person's turn: {record}"
+    );
+    assert_eq!(record["handed"], "auto", "{record}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

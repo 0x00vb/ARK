@@ -543,6 +543,10 @@ pub struct TaskRecord {
     /// A group chat's driver submitted it ([`crate::TaskSpec::group_turn`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub group_turn: bool,
+    /// Work handed on from another computer, with the sending turn's mode
+    /// ([`crate::TaskSpec::handed`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed: Option<ark_core::ExecutionMode>,
     /// The pictures the person attached, as admitted ([`crate::TaskSpec::images`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<TaskImage>,
@@ -698,13 +702,13 @@ fn yes() -> bool {
 }
 
 impl TaskRecord {
-    /// A turn of a chat with the agent: the person's own or a group chat's member turn. Not
-    /// delegated or started by an agent, scheduled, Work, a board item's, or
-    /// work already handed off by `work.later` (ADR 0118) or opened by `agents.open_chat`
-    /// (ADR 0152).
+    /// A turn of a chat with the agent: the person's own, a group chat's member turn, or work
+    /// handed on from another computer. Not delegated or started by an agent, scheduled, Work,
+    /// a board item's, or work already handed off by `work.later` (ADR 0118) or opened by
+    /// `agents.open_chat` (ADR 0152).
     pub(crate) fn is_chat_turn(&self) -> bool {
         self.origin == Origin::External
-            && (self.person || self.group_turn)
+            && (self.person || self.group_turn || self.handed.is_some())
             && self.run.is_none()
             && self.schedule.is_none()
             && self.conversation.is_none()
@@ -728,6 +732,12 @@ impl TaskRecord {
     /// chat's member turn (ADR 0123).
     pub(crate) fn own_chat_turn(&self) -> bool {
         self.is_chat_turn() && self.person && !self.group_turn
+    }
+
+    /// A chat turn that an agent on another computer handed on (ADR 0140): not the person's
+    /// own, and run in the stricter of the sending turn's mode and its chat's.
+    pub(crate) fn handed_turn(&self) -> bool {
+        self.is_chat_turn() && self.handed.is_some()
     }
 
     /// Whether this finished task ends a request the person typed in an agent's chat that
@@ -806,6 +816,7 @@ impl TaskRecord {
             person: spec.person,
             outside: spec.outside.clone(),
             group_turn: spec.group_turn,
+            handed: spec.handed,
             images: Vec::new(),
             parent: None,
             children: Vec::new(),
@@ -1238,6 +1249,40 @@ mod tests {
             change(&mut t);
             assert!(!t.own_chat_turn(), "{what}");
         }
+    }
+
+    #[test]
+    fn work_handed_on_from_another_computer_is_a_chat_turn_and_not_the_persons_own() {
+        let mut handed = person_turn();
+        handed.person = false;
+        handed.handed = Some(ark_core::ExecutionMode::Manual);
+        assert!(handed.is_chat_turn());
+        assert!(handed.handed_turn());
+        assert!(!handed.own_chat_turn());
+        type Change = fn(&mut TaskRecord);
+        let cases: [(&str, Change); 3] = [
+            ("schedule", |t| t.schedule = Some("s".into())),
+            ("work handed off", |t| t.reply = true),
+            ("delegated or started", |t| {
+                t.origin = Origin::Agent {
+                    agent: "a".into(),
+                    task: "t-0".into(),
+                }
+            }),
+        ];
+        for (what, change) in cases {
+            let mut t = handed.clone();
+            change(&mut t);
+            assert!(!t.handed_turn(), "{what}");
+        }
+        let back: TaskRecord =
+            serde_json::from_value(serde_json::to_value(&handed).unwrap()).unwrap();
+        assert_eq!(back.handed, handed.handed);
+        let spec: TaskSpec = serde_json::from_value(serde_json::json!({
+            "objective": "x", "handed": "auto"
+        }))
+        .unwrap();
+        assert!(spec.handed.is_none(), "a sent task never carries the mark");
     }
 
     #[test]

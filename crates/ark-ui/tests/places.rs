@@ -61,7 +61,7 @@ impl Adapter for Notes {
 
 /// `who` answers "Hello from <who>."; asked to file the notes it calls `notes.save`; asked to
 /// read slowly it calls `notes.read` and then says what it heard in between. "zzhand" starts
-/// Keeper; a brief from another agent answers "Built."; the continuation says "All done.".
+/// Keeper, "zzfile" starts Keeper on filing the notes; a brief from another agent answers "Built."; the continuation says "All done.".
 fn model(who: &'static str) -> Arc<MockProvider> {
     Arc::new(MockProvider::new("m", vec![]).with_fallback(move |req| {
         let said = |t: &str| req.messages.iter().any(|m| m.content.contains(t));
@@ -82,6 +82,10 @@ fn model(who: &'static str) -> Arc<MockProvider> {
         } else if said("zzrelay go") && !called {
             let mut start = call("agents.start");
             start.arguments = json!({ "to": "Keeper", "objective": "zzonward" });
+            (String::new(), vec![start])
+        } else if said("zzfile") && !called {
+            let mut start = call("agents.start");
+            start.arguments = json!({ "to": "Keeper", "objective": "file the notes" });
             (String::new(), vec![start])
         } else if said("zzhand") && !called {
             let mut start = call("agents.start");
@@ -2927,6 +2931,264 @@ async fn an_agent_here_hands_work_to_an_agent_on_the_linked_computer() {
         .filter(|t| t["owner"] == "keeper")
         .count();
     assert_eq!(runs, 1, "{b_graph}");
+}
+
+/// The task `id` as its project keeps it, in full.
+async fn task_record(host: &Arc<Host>, id: &str) -> Value {
+    resource_call(host, "project", "task", "", json!({ "task": id }))
+        .await
+        .unwrap()["task"]
+        .clone()
+}
+
+/// The task of `owner` in `host`'s project graph, once it has one.
+async fn task_of(host: &Arc<Host>, owner: &str) -> Value {
+    let mut graph = Value::Null;
+    for _ in 0..100 {
+        graph = resource_call(host, "project", "graph", "", json!({}))
+            .await
+            .unwrap();
+        if let Some(t) = graph["tasks"]
+            .as_array()
+            .and_then(|all| all.iter().find(|t| t["owner"] == owner))
+        {
+            return t.clone();
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no task of {owner}: {graph}");
+}
+
+/// Work handed on from another computer is not the person's turn there (ADR 0140): the hand-off
+/// says `handed` and the sending turn's `mode`, and the turn runs in the stricter of that and
+/// its chat's, which starts in Auto. A sender that names no mode asks. The person's own message
+/// is still their own turn and runs in the chat's mode.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_handed_turn_is_not_the_persons_own_turn_and_follows_the_stricter_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let saves = Arc::new(AtomicUsize::new(0));
+    let (b, _, _) = server(dir.path(), saves.clone()).await;
+    // One chat does one turn at a time, and one that asks waits: a second agent for the last case.
+    for name in ["keeper", "keeper2"] {
+        resource_call(
+            &b,
+            "project",
+            "spawn_agent",
+            "",
+            json!({"spec":{"name":name}}),
+        )
+        .await
+        .unwrap();
+    }
+    let send = async |agent: &str, request: &str, extra: Value| {
+        let mut input = json!({
+            "agent": agent, "request_id": request,
+            "task": { "objective": "file the notes" },
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            input[key] = value.clone();
+        }
+        let sent = resource_call(&b, "project", "submit_task", "", input)
+            .await
+            .unwrap();
+        sent["task"].as_str().unwrap().to_string()
+    };
+    let asking = async |id: &str| {
+        for _ in 0..100 {
+            let t = task_record(&b, id).await;
+            if !t["question"].is_null() {
+                return true;
+            }
+            if t["state"] == "done" {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("task {id} neither asked nor ended");
+    };
+
+    // The person's own message: their turn, the chat's mode (Auto), no question.
+    let own = send("keeper", "own", json!({})).await;
+    assert!(!asking(&own).await, "the person's turn runs in Auto");
+    let record = task_record(&b, &own).await;
+    assert_eq!(record["person"], true, "{record}");
+    assert!(record["handed"].is_null(), "{record}");
+    assert_eq!(saves.load(Ordering::SeqCst), 1);
+
+    // Handed on in Auto, to a chat in Auto: it runs without asking, and is not the person's.
+    let auto = send("keeper", "auto", json!({ "handed": true, "mode": "auto" })).await;
+    assert!(!asking(&auto).await, "Auto into Auto runs");
+    let record = task_record(&b, &auto).await;
+    assert!(
+        record["person"].is_null(),
+        "not the person's turn: {record}"
+    );
+    assert_eq!(record["handed"], "auto", "{record}");
+    assert_eq!(saves.load(Ordering::SeqCst), 2);
+
+    // Handed on from a chat that asks: it asks here too, though this chat is in Auto.
+    let manual = send(
+        "keeper",
+        "manual",
+        json!({ "handed": true, "mode": "manual" }),
+    )
+    .await;
+    assert!(asking(&manual).await, "Manual into Auto asks");
+    let record = task_record(&b, &manual).await;
+    assert!(record["person"].is_null(), "{record}");
+    assert_eq!(record["handed"], "manual", "{record}");
+
+    // A sender that names no mode (one older than this) asks.
+    let unnamed = send("keeper2", "unnamed", json!({ "handed": true })).await;
+    assert!(asking(&unnamed).await, "no mode asks");
+    assert_eq!(task_record(&b, &unnamed).await["handed"], "manual");
+    assert_eq!(
+        saves.load(Ordering::SeqCst),
+        2,
+        "neither asking turn changed anything"
+    );
+}
+
+/// An agent in an Auto chat hands work to an agent in an Auto chat on the linked computer: it
+/// runs there without asking, it is a handed turn and not the person's, and the answer returns
+/// to the sending chat (ADR 0140).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hand_off_between_auto_chats_runs_without_asking() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let saves_b = Arc::new(AtomicUsize::new(0));
+    let (b, port, token) = server(dir_b.path(), saves_b.clone()).await;
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper","title":"Keeper"}}),
+    )
+    .await
+    .unwrap();
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &a,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"lead"}}),
+    )
+    .await
+    .unwrap();
+    until("Keeper is listed here", async || {
+        row_of(
+            &a.call("agents", json!({"all":true})).await.unwrap(),
+            "keeper",
+        )
+        .is_some()
+    })
+    .await;
+    resource_call(
+        &a,
+        "project",
+        "submit_task",
+        "",
+        json!({"agent":"lead","task":{"objective":"zzfile go"}}),
+    )
+    .await
+    .unwrap();
+    let mut graph = Value::Null;
+    for _ in 0..60 {
+        graph = resource_call(&a, "project", "graph", "", json!({}))
+            .await
+            .unwrap();
+        if graph.to_string().contains("All done.") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(
+        graph.to_string().contains("All done."),
+        "the answer came back to the sending chat: {graph}"
+    );
+    assert_eq!(saves_b.load(Ordering::SeqCst), 1, "it ran there, unasked");
+    let keeper = task_of(&b, "keeper").await;
+    let record = task_record(&b, keeper["task"].as_str().unwrap()).await;
+    assert!(
+        record["person"].is_null(),
+        "not the person's turn: {record}"
+    );
+    assert_eq!(record["handed"], "auto", "{record}");
+    assert!(record["question"].is_null(), "{record}");
+}
+
+/// The same hand-off from a chat that asks before it changes anything asks on the other
+/// computer too, in a chat there that starts in Auto.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hand_off_from_a_chat_that_asks_asks_on_the_other_computer() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let saves_b = Arc::new(AtomicUsize::new(0));
+    let (b, port, token) = server(dir_b.path(), saves_b.clone()).await;
+    resource_call(
+        &b,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"keeper","title":"Keeper"}}),
+    )
+    .await
+    .unwrap();
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    resource_call(
+        &a,
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"lead"}}),
+    )
+    .await
+    .unwrap();
+    until("Keeper is listed here", async || {
+        row_of(
+            &a.call("agents", json!({"all":true})).await.unwrap(),
+            "keeper",
+        )
+        .is_some()
+    })
+    .await;
+    let started = resource_call(
+        &a,
+        "project",
+        "agent_conversation_start",
+        "",
+        json!({"agent":"lead"}),
+    )
+    .await
+    .unwrap();
+    let chat = started["conversation"].as_str().unwrap().to_string();
+    a.call(
+        "chat_execution_mode",
+        json!({ "session": chat, "mode": "manual", "revision": 0 }),
+    )
+    .await
+    .unwrap();
+    resource_call(
+        &a,
+        "project",
+        "submit_task",
+        "",
+        json!({"agent":"lead","task":{"objective":"zzfile go","thread":chat}}),
+    )
+    .await
+    .unwrap();
+    let mut keeper = Value::Null;
+    for _ in 0..100 {
+        keeper = task_of(&b, "keeper").await;
+        if !keeper["question"].is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!keeper["question"].is_null(), "it asks on B: {keeper}");
+    assert_eq!(saves_b.load(Ordering::SeqCst), 0, "nothing changed yet");
+    let record = task_record(&b, keeper["task"].as_str().unwrap()).await;
+    assert_eq!(record["handed"], "manual", "{record}");
 }
 
 /// Work handed on from another computer reaches no further (ADR 0140): B's agent, asked by A's,

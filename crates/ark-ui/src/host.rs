@@ -62,7 +62,7 @@ use ark_interact::interaction::load_trace;
 use ark_interact::orchestration::{event_line, Control, ControlOutcome};
 use ark_interact::trace::interpret;
 use ark_interact::{Effect, Interaction, Labels, PendingApproval, TurnControl};
-use ark_sdk::prelude::ark_core::{Focus, SessionId};
+use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
 use ark_sdk::prelude::ark_runtime::{instructions, learn::Signal, STATE_DIGEST_ITEMS};
 use ark_sdk::prelude::*;
 use base64::Engine as _;
@@ -4282,6 +4282,7 @@ impl Host {
                 let target = serde_json::from_value(input["target"].clone())?;
                 let mut task: TaskSpec = serde_json::from_value(input["task"].clone())?;
                 task.person = true;
+                task.handed = None;
                 let receipt = if let Some(receipt) = input["receipt"].as_str() {
                     o.admit_work_followup(target, task, "manual", &s("request_id"), receipt)
                         .await?
@@ -4590,18 +4591,26 @@ impl Host {
                         "idempotent chat turns accept only objective, context, thread and images"
                     );
                     let mut task: TaskSpec = serde_json::from_value(input["task"].clone())?;
-                    task.person = true;
+                    // An agent on another computer handed it on (ADR 0140): not the person's
+                    // turn, in the stricter of the sending turn's mode and its chat's, and it
+                    // reaches no further. A sender that names no mode asks.
+                    if input["handed"].as_bool() == Some(true) {
+                        task.person = false;
+                        task.group_turn = false;
+                        task.handed = Some(match input["mode"].as_str() {
+                            Some("auto") => ExecutionMode::Auto,
+                            _ => ExecutionMode::Manual,
+                        });
+                    } else {
+                        task.person = true;
+                        task.handed = None;
+                    }
                     anyhow::ensure!(
                         !task.objective.trim().is_empty(),
                         "a task needs an objective"
                     );
                     let original = serde_json::to_vec(&(&r.location, request_id, &task.thread))?;
                     let request = format!("chat-turn:{:x}", Sha256::digest(original));
-                    // An agent on another computer handed it on: it reaches no further (ADR 0140).
-                    // Kept before the turn exists, so no turn of the request runs unmarked.
-                    if input["handed"].as_bool() == Some(true) {
-                        reach::note_handed(&self.engine, project.id.as_str(), &request)?;
-                    }
                     return Ok(
                         json!({ "task": o.submit_once(&s("agent"), task, &request).await? }),
                     );

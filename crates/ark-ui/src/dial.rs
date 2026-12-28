@@ -1054,7 +1054,7 @@ impl ark_interact::ark_orchestrate::others::OtherAgents for HubOthers {
         self.reach(serde_json::json!({
             "op": "start", "project": h.project, "stand_in": h.stand_in, "from": h.from,
             "task": h.task, "to": h.to.name, "place": h.to.place,
-            "objective": h.objective, "context": h.context,
+            "objective": h.objective, "context": h.context, "mode": h.mode,
         }))
         .await
         .map(|_| ())

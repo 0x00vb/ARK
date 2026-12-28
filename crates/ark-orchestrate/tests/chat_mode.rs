@@ -445,6 +445,169 @@ async fn the_persons_turn_and_what_it_hands_on_follow_the_chat_a_group_turn_asks
     }
 }
 
+/// Work an agent on another computer handed on is a chat turn, not the person's own: it runs in
+/// the stricter of the sending turn's mode and its chat's (ADR 0140).
+#[tokio::test]
+async fn work_handed_on_from_another_computer_runs_in_the_stricter_of_its_mode_and_its_chats() {
+    for (sent, chat_mode, free) in [
+        (ExecutionMode::Auto, ExecutionMode::Auto, true),
+        (ExecutionMode::Manual, ExecutionMode::Auto, false),
+        (ExecutionMode::Auto, ExecutionMode::Manual, false),
+        (ExecutionMode::Manual, ExecutionMode::Manual, false),
+    ] {
+        let w = world(false);
+        w.agent("ceo", |s| s).await;
+        let chat = w.chat("ceo", chat_mode);
+        let mut turn = TaskSpec::new("zzreplay").thread(&chat);
+        turn.handed = Some(sent);
+        w.o.run("ceo", turn).await.unwrap();
+        let (ran, asked) = if free {
+            (strs(&REPLAY), vec![])
+        } else {
+            (vec![], strs(&REPLAY))
+        };
+        assert_eq!(w.ran(), ran, "sent in {sent:?} to a {chat_mode:?} chat");
+        assert_eq!(w.asked(), asked, "sent in {sent:?} to a {chat_mode:?} chat");
+    }
+}
+
+impl World {
+    /// A turn of `ceo` a stopped process left running, as an older version stored it, with the
+    /// `handed_turn` record that version kept for it.
+    fn stored_hand_off(&self, id: &str, chat: &str, extra: Value) -> Orchestrator {
+        let project = self.ark.find_or_create_project("team", "a test").unwrap();
+        let pid = project.id.as_str();
+        let mut task = json!({
+            "id": id, "project": pid, "owner": "ceo", "objective": "zzreplay", "context": "",
+            "origin": {"by": "external"}, "state": "running", "attempts": 1, "created_ms": 1,
+            "started_ms": 1, "max_attempts": 1, "budget": Budget::default(),
+            "usage": ark_orchestrate::Usage::default(), "model": "m",
+            "person": true, "thread": chat,
+            "handoff_key": format!("client:{pid}/ceo/chat-turn:{id}"),
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            task[key] = value.clone();
+        }
+        let store = &self.ark.engine().store;
+        store.put_record("orch_task", id, pid, &task).unwrap();
+        store
+            .put_record(
+                "handed_turn",
+                &format!("{pid}:chat-turn:{id}"),
+                pid,
+                &json!({}),
+            )
+            .unwrap();
+        // The process starts again: a second orchestrator reads the project's store.
+        let m = self.m.clone();
+        Orchestrator::builder(&self.ark, &project)
+            .approvals(Arc::new(ApprovalGate::new(Arc::new(Refuse(
+                self.asked.clone(),
+                false,
+            )))))
+            .configure_models(move |b| b.provider("m", m as Arc<dyn Provider>))
+            .build()
+            .unwrap()
+    }
+}
+
+/// A hand-off a stopped process left running, stored before the mark was a field, is marked as
+/// the project opens, before anything restarts it: its first run after the restart asks in an
+/// Auto chat, and it is not the person's turn (ADR 0140).
+#[tokio::test]
+async fn a_hand_off_open_across_the_update_is_marked_before_it_restarts_and_asks() {
+    let w = world(false);
+    w.agent("ceo", |s| s).await;
+    let chat = w.chat("ceo", ExecutionMode::Auto);
+    let o = w.stored_hand_off("t-old", &chat, json!({}));
+    let marked = o.task("t-old").unwrap();
+    assert_eq!(marked.handed, Some(ExecutionMode::Manual));
+    assert!(!marked.person);
+    let stored = w
+        .ark
+        .engine()
+        .store
+        .get_record("orch_task", "t-old")
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored["handed"], "manual", "kept, not only in memory");
+    o.wait("t-old").await.unwrap();
+    assert_eq!(w.ran(), Vec::<String>::new());
+    assert_eq!(w.asked(), strs(&REPLAY));
+}
+
+/// An ended hand-off with only the old record is marked too, so no later turn takes it for the
+/// person's latest turn in the chat.
+#[tokio::test]
+async fn an_ended_hand_off_with_only_the_old_record_is_marked_too() {
+    let w = world(false);
+    w.agent("ceo", |s| s).await;
+    let chat = w.chat("ceo", ExecutionMode::Auto);
+    let o = w.stored_hand_off(
+        "t-done",
+        &chat,
+        json!({ "state": "done", "finished_ms": 2, "result": "ok" }),
+    );
+    let t = o.task("t-done").unwrap();
+    assert_eq!(t.state, TaskState::Done);
+    assert_eq!((t.handed, t.person), (Some(ExecutionMode::Manual), false));
+    let stored = w
+        .ark
+        .engine()
+        .store
+        .get_record("orch_task", "t-done")
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored["handed"], "manual");
+    assert_eq!(w.asked(), Vec::<String>::new(), "nothing ran again");
+    assert_eq!(w.ran(), Vec::<String>::new());
+}
+
+/// A task that already has its mark keeps it at every start.
+#[tokio::test]
+async fn opening_a_project_again_keeps_the_mark_a_hand_off_already_has() {
+    let w = world(false);
+    w.agent("ceo", |s| s).await;
+    let chat = w.chat("ceo", ExecutionMode::Auto);
+    let o = w.stored_hand_off(
+        "t-auto",
+        &chat,
+        json!({ "person": false, "handed": "auto" }),
+    );
+    assert_eq!(o.task("t-auto").unwrap().handed, Some(ExecutionMode::Auto));
+    o.wait("t-auto").await.unwrap();
+    assert_eq!(w.ran(), strs(&REPLAY));
+    assert_eq!(w.asked(), Vec::<String>::new());
+    let project = w.ark.find_or_create_project("team", "a test").unwrap();
+    let again = Orchestrator::builder(&w.ark, &project).build().unwrap();
+    let t = again.task("t-auto").unwrap();
+    assert_eq!((t.handed, t.person), (Some(ExecutionMode::Auto), false));
+}
+
+/// The work a handed turn hands off with `work.later` posts once into that chat and runs in the
+/// sending turn's mode as far as the chat allows: free only when both are Auto.
+#[tokio::test]
+async fn the_work_a_handed_turn_hands_off_keeps_the_handed_mode() {
+    for (sent, free) in [(ExecutionMode::Auto, true), (ExecutionMode::Manual, false)] {
+        let w = world(true);
+        w.agent("ceo", |s| s).await;
+        let chat = w.chat("ceo", ExecutionMode::Auto);
+        let mut turn = TaskSpec::new("zzhand").thread(&chat);
+        turn.handed = Some(sent);
+        hand_off_of(&w, turn, || ()).await;
+        let later: Vec<_> = w.o.tasks().into_iter().filter(|t| t.reply).collect();
+        assert_eq!(later.len(), 1, "posted once, sent in {sent:?}");
+        assert_eq!(later[0].report_to.as_deref(), Some(chat.as_str()));
+        let (ran, asked) = if free {
+            (strs(&["process.start"]), vec![])
+        } else {
+            (vec![], strs(&["process.start"]))
+        };
+        assert_eq!(w.ran(), ran, "sent in {sent:?}");
+        assert_eq!(w.asked(), asked, "sent in {sent:?}");
+    }
+}
+
 /// ADR 0163: a program outside ARK gets no Auto, in an Auto chat and in what its work starts.
 #[tokio::test]
 async fn work_a_program_outside_asked_for_asks_and_so_does_what_it_starts() {
@@ -530,6 +693,11 @@ async fn hand_off(w: &World, chat: &str, group: bool, then: impl FnOnce()) {
     let mut turn = said("zzhand").thread(chat);
     turn.group_turn = group;
     turn.person = !group;
+    hand_off_of(w, turn, then).await
+}
+
+/// [`hand_off`] for a turn the caller made.
+async fn hand_off_of(w: &World, turn: TaskSpec, then: impl FnOnce()) {
     let id = w.o.submit("ceo", turn).unwrap();
     until("the work is queued", || {
         w.o.tasks()

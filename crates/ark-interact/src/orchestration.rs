@@ -1296,6 +1296,7 @@ pub async fn control(
         Control::Spawn(spec) => ControlOutcome::Agent(Box::new(o.spawn(*spec).await?)),
         Control::Submit { agent, mut task } => {
             task.person = true;
+            task.handed = None;
             if task.objective.trim().is_empty() {
                 anyhow::bail!("a task needs an objective");
             }

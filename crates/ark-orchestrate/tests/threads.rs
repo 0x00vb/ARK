@@ -370,6 +370,28 @@ async fn a_message_steers_only_its_own_conversation() {
     assert_eq!(inbox[0].thread, None);
 }
 
+/// A turn handed on from another computer is a chat turn: a message to its conversation reaches
+/// it while it runs (ADR 0140).
+#[tokio::test]
+async fn a_message_steers_a_turn_handed_on_from_another_computer() {
+    let f = fixture().await;
+    let one = f.o.start_thread("w").unwrap();
+    let mut spec = TaskSpec::new("job one").thread(&one);
+    spec.handed = Some(ark_core::ExecutionMode::Manual);
+    let a = f.o.submit("w", spec).unwrap();
+    until("it runs", || f.model.in_flight() == 1).await;
+    assert!(f
+        .o
+        .message_thread("user", "w", Some(&one), "STEER-HANDED", "")
+        .unwrap());
+    release(&f, &[&a]).await;
+    assert!(f
+        .model
+        .texts()
+        .iter()
+        .any(|t| t.contains("STEER-HANDED") && t.contains("job one")));
+}
+
 /// The `thread` of each stored message event to `w`, in order.
 fn message_threads(f: &Fixture) -> Vec<(String, Option<String>)> {
     f.o.events(0, 10_000)

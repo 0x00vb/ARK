@@ -9,8 +9,6 @@ use ark_interact::ark_orchestrate::AgentState;
 
 /// Work an agent here handed to an agent on a linked computer: `<project>:<stand-in task>`.
 const LINK_HANDOFF: &str = "link_handoff";
-/// A request an agent on another computer handed on: `<project>:<request>`.
-const HANDED_TURN: &str = "handed_turn";
 /// How often a hand-off's work there is read.
 const WATCH: std::time::Duration = std::time::Duration::from_secs(3);
 /// Reads in a row a computer that answers may refuse before the hand-off ends (a minute).
@@ -26,55 +24,23 @@ struct LinkHanded {
     request: String,
     objective: String,
     context: String,
+    /// The sending turn's mode, sent with the work. An older record has none: Manual.
+    #[serde(default)]
+    mode: ExecutionMode,
     /// Empty until the computer took the work.
     remote_task: String,
     done: bool,
 }
 
-/// Keep that the turns of `request` were handed on from another computer, so they reach no
-/// further.
-pub(crate) fn note_handed(engine: &Engine, project: &str, request: &str) -> anyhow::Result<()> {
-    engine.store.put_record(
-        HANDED_TURN,
-        &format!("{project}:{request}"),
-        project,
-        &json!({}),
-    )?;
-    Ok(())
-}
-
 impl Host {
-    /// Whether `task` is a turn handed on from another computer. A store that cannot say counts
-    /// as handed.
+    /// Whether `task` is a turn handed on from another computer. A turn open across the update
+    /// was marked when its project opened (`TaskSpec::handed`).
     fn handed(&self, project: &str, task: &str) -> bool {
-        let Some(key) = self
-            .siblings
+        self.siblings
             .project_orchestrator(&ProjectId(project.to_string()))
             .ok()
             .and_then(|o| o.task(task))
-            .and_then(|t| t.handoff_key)
-        else {
-            return false;
-        };
-        // A request a client sent once: `client:<project>/<agent>/<request>`.
-        let Some(request) = key
-            .strip_prefix("client:")
-            .and_then(|k| k.rsplit_once('/'))
-            .map(|(_, r)| r)
-        else {
-            return false;
-        };
-        match self
-            .engine
-            .store
-            .get_record(HANDED_TURN, &format!("{project}:{request}"))
-        {
-            Ok(found) => found.is_some(),
-            Err(e) => {
-                tracing::warn!("handed turn {task}: {e:#}");
-                true
-            }
-        }
+            .is_some_and(|t| t.handed.is_some())
     }
 }
 
@@ -216,6 +182,7 @@ impl Host {
             request: format!("{:x}", sha2::Sha256::digest(request.as_bytes())),
             objective: format!("{} asks: {}", h.from, h.objective),
             context: h.context,
+            mode: h.mode,
             remote_task: String::new(),
             done: false,
         };
@@ -239,8 +206,9 @@ impl Host {
         Ok(())
     }
 
-    /// Submit the work on its computer as the person's turn there (ADR 0140, Approvals),
-    /// marked as handed on so it reaches no further. The task's id there.
+    /// Submit the work on its computer as a turn handed on, in the sending turn's mode, so it
+    /// reaches no further and is not the person's own turn there (ADR 0140). The task's id
+    /// there.
     async fn link_send(&self, h: &LinkHanded) -> Result<String, String> {
         let chat = self
             .held_chat(&h.to_session)
@@ -255,7 +223,10 @@ impl Host {
                 ResourceKind::Project,
                 "",
                 ResourceOperationKind::SubmitTask,
-                json!({ "agent": h.to_agent, "request_id": h.request, "task": task, "handed": true }),
+                json!({
+                    "agent": h.to_agent, "request_id": h.request, "task": task, "handed": true,
+                    "mode": h.mode,
+                }),
             )
             .await
             .map_err(|e| e.to_string())?;

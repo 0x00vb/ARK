@@ -11,7 +11,8 @@ export const linksIn = (body) => [...String(body || "").matchAll(LINK)].map((m) 
 
 export const linksTo = (body, name) => linksIn(body).some((link) => same(link, name));
 
-export const relink = (body, from, to) => body.replace(LINK, (all, name) => (same(name, from) ? `[[${to}]]` : all));
+/// A name with square brackets cannot be written as a link: the text stays.
+export const relink = (body, from, to) => /[[\]]/.test(to) ? body : body.replace(LINK, (all, name) => (same(name, from) ? `[[${to}]]` : all));
 
 /// Draws the links under `root`; code stays as written.
 export function drawLinks(root, { known, open }) {
@@ -33,7 +34,10 @@ export function drawLinks(root, { known, open }) {
 /// While `[[` is open before the caret, the notes that match, under the lines being typed.
 export function offerLinks(page, names) {
   let list = null, picked = 0;
-  const close = () => { list?.remove(); list = null; };
+  const close = () => {
+    list?.previousElementSibling?.removeAttribute("aria-activedescendant");
+    list?.remove(); list = null;
+  };
   const typed = (area) => area.value.slice(0, area.selectionStart).match(/\[\[([^\[\]\n]*)$/)?.[1];
   const insert = (area, name) => {
     const start = area.selectionStart - typed(area).length;
@@ -42,15 +46,18 @@ export function offerLinks(page, names) {
     close();
     area.dispatchEvent(new Event("input", { bubbles: true }));
   };
-  const mark = () => [...list.children].forEach((row, i) => row.setAttribute("aria-selected", String(i === picked)));
+  const mark = () => {
+    [...list.children].forEach((row, i) => row.setAttribute("aria-selected", String(i === picked)));
+    list.previousElementSibling.setAttribute("aria-activedescendant", list.children[picked].id);
+  };
   const draw = (area) => {
     const words = typed(area)?.toLocaleLowerCase();
-    const found = words === undefined ? [] : names().filter((name) => name.toLocaleLowerCase().includes(words)).slice(0, 6);
+    const found = words === undefined ? [] : names().filter((name) => !/[[\]]/.test(name) && name.toLocaleLowerCase().includes(words)).slice(0, 6);
     close();
     if (!found.length) return;
     picked = 0;
-    list = h("div.note-offer", { role: "listbox", "aria-label": "Notes" }, ...found.map((name) => h("button.menu-item", {
-      type: "button", role: "option", tabindex: "-1", onpointerdown: (e) => e.preventDefault(), onclick: (e) => { e.stopPropagation(); insert(area, name); },
+    list = h("div.note-offer", { role: "listbox", "aria-label": "Notes" }, ...found.map((name, i) => h("button.menu-item", {
+      type: "button", id: `note-offer-${i}`, role: "option", tabindex: "-1", onpointerdown: (e) => e.preventDefault(), onclick: (e) => { e.stopPropagation(); insert(area, name); },
     }, h("span", name))));
     area.after(list);
     mark();

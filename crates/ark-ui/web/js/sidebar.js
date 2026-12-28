@@ -501,7 +501,8 @@ export class Sidebar {
     this.draw();
     if (!open || await this.readChats(entry) || this.recent.get(entry.key)?.rows || liveChats(entry).length) return;
     this.api.toast(`Could not load the chats with ${entry.label}. Try again.`);
-    void this.fold(entry, false);
+    // No choice is kept: it was the person's wish to open it.
+    void this.fold(entry, undefined);
   }
 
   /// The agents in list order with the chats of the open ones (board/evidence/orca-threads-20261215):

@@ -166,7 +166,7 @@ report "$(SKIP_TESTS=1 scan "a link's read timing out is the TimedOut type (link
 
 # Rule: the page's text sizes and corners come from one scale, whole pixels only.
 report "$(scan 'a text size or a corner off the scale' \
-  'font-size:[[:space:]]*[0-9]*\.[0-9]|border-radius:[[:space:]]*(5|7|9|11|13|15|18)px' \
+  'font-size:[[:space:]]*([0-9]*\.[0-9]+|[0-9]|10|18|19|2[1-35-9]|[3-9][0-9])px|border-radius:[[:space:]]*([013579]|1[135789]|2[013-9]|[3-9][0-9])px' \
   '' crates/ark-ui/web/app.css)"
 
 if [ "$fails" -gt 0 ]; then

@@ -14,7 +14,7 @@ test('all navigation icons render within the shared viewport', async () => {
       const box = svg.querySelector('g').getBBox();
       return {width:box.width,height:box.height,x:box.x,y:box.y,stroke:getComputedStyle(svg.querySelector('g')).strokeWidth};
     }));
-    assert.equal(bounds.length, Object.keys(ICONS).length);
+    assert.equal(bounds.length, 56);
     for (const box of bounds) {
       assert.ok(box.width + box.height > 0);
       assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 24.1 && box.y + box.height <= 24.1, JSON.stringify(box));

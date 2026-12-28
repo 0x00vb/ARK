@@ -57,7 +57,7 @@
 - Notes sit in folders. Drag a note onto a folder, or use Move to folder in its menu. A folder exists while a note is in it. `Board::folder` and `BoardChange::folder` hold its name.
 - Search in Notes, over titles, folders and what the notes say.
 - Notes link each other with `[[Name]]`. Typing `[[` offers the notes, a click opens the note or makes it, the linked note lists where it is mentioned, and links follow a new name.
-- An agent in the sidebar opens to its last three chats, the ones at work first.
+- A chevron on an agent in the sidebar shows its last three chats, the ones at work first.
 
 ### Changed
 

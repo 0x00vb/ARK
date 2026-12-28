@@ -49,8 +49,9 @@ function notes(el, ark, store, params) {
   }
 
   /// A new note, in the folder it was asked from, else beside the note in view.
-  async function create({ folder = current()?.folder || "", name: asked } = {}) {
-    const project = (folder && store.notes().find((n) => n.folder === folder && !n.place)?.project) || store.target();
+  async function create({ folder = current()?.folder || "", name: asked, project: beside } = {}) {
+    const homes = folder ? store.notes().filter((n) => n.folder === folder && !n.place).map((n) => n.project) : [];
+    const project = beside || [current()?.project, store.target()].find((p) => homes.includes(p)) || homes[0] || store.target();
     if (!project) return;
     const taken = new Set(store.notes().map((n) => n.goal));
     let name = asked || "Untitled";
@@ -158,15 +159,34 @@ function notes(el, ark, store, params) {
     return found.find((n) => n.project === project) || found[0];
   };
 
-  /// Other notes keep pointing at a note that got another name.
-  async function renamed(note, from, to) {
-    for (const n of store.notes()) if (!n.place && n.id !== note.id && linksTo(n.body, from)) await store.changeNote(n, { body: relink(n.body, from, to), was: n.body });
+  /// The notes whose link leads to this one, and not to another note of the same name.
+  const linkers = (note) => store.notes().filter((n) => !n.place && n.id !== note.id && linksTo(n.body, note.goal) && named(note.goal, n.project)?.id === note.id);
+
+  /// Those notes keep pointing at a note that got another name, also when an agent writes in
+  /// one meanwhile.
+  async function follow(notes, from, to) {
+    for (const { id, project, goal } of notes) {
+      const write = async () => {
+        const n = store.notes().find((x) => x.id === id);
+        if (!n || !linksTo(n.body, from)) return;
+        store.put(project, "boards", await store.op(project, "board_change", { board: id, change: { body: relink(n.body, from, to), was: n.body } }));
+        const draft = store.draft(id);
+        if (draft) store.setDraft(id, { text: relink(draft.text, from, to), base: relink(draft.base, from, to) });
+      };
+      try {
+        await write().catch(async (error) => {
+          if (!/changed since/.test(error?.message || "")) throw error;
+          await store.readOne(project);
+          await write();
+        });
+      } catch { ark.toast(`The link in “${goal}” still says “${from}”.`); }
+    }
   }
 
   /// The page is built once per note: what changes behind it never touches an open line.
   function build(note) {
     const far = !!note.place;
-    const title = h("textarea.note-title", { rows: 1, "aria-label": "Title", readonly: far, spellcheck: "true", enterkeyhint: "done" }, note.goal);
+    const title = h("textarea.note-title", { rows: 1, "aria-label": "Title", maxlength: "120", readonly: far, spellcheck: "true", enterkeyhint: "done" }, note.goal);
     const fit = () => { title.style.height = "0"; title.style.height = `${title.scrollHeight}px`; };
     title.oninput = () => { if (/\n/.test(title.value)) title.value = title.value.replace(/\s*\n\s*/g, " "); fit(); };
     let wide = 0;
@@ -174,7 +194,9 @@ function notes(el, ark, store, params) {
     const rename = () => {
       const now = current(), goal = title.value.trim();
       if (!now || !goal) { title.value = now?.goal || ""; fit(); return; }
-      if (goal !== now.goal) void store.changeNote(now, { goal }).then((ok) => { if (ok) void renamed(now, now.goal, goal); else { title.value = current()?.goal || ""; fit(); } });
+      if (goal === now.goal) return;
+      const from = now.goal, notes = linkers(now);
+      void store.changeNote(now, { goal }).then((ok) => { if (ok) void follow(notes, from, goal); else { title.value = current()?.goal || ""; fit(); } });
     };
     title.onblur = rename;
     title.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); rename(); body.querySelector("[data-lines]")?.focus(); } };
@@ -223,7 +245,7 @@ function notes(el, ark, store, params) {
     };
     const shownEditor = inlineEditor(body, { text: draft?.text ?? base, readOnly: far, drawn: (root) => drawLinks(root, {
       known: (name) => !!named(name, note.project),
-      open: (name) => { const to = named(name, note.project); if (to) pick(to.id); else if (!far) void create({ name }); },
+      open: (name) => { const to = named(name, note.project); if (to) pick(to.id); else if (!far) void create({ name, project: note.project }); },
     }), save });
     editor = shownEditor;
     const retry = () => {

@@ -223,6 +223,13 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     computer_unattended_get: () => ({ grant: null, apps: [], computer: null }),
   };
   page.on("pageerror", (error) => errors.push(error.message));
+  // WebKit reports a request cut off by a reload as a page error.
+  const reload = page.reload.bind(page);
+  page.reload = async () => {
+    const before = errors.length;
+    await reload();
+    errors.push(...errors.splice(before).filter((words) => !/\/rpc due to access control checks/.test(words)));
+  };
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, "http://fixture");
@@ -2453,6 +2460,28 @@ test("a note links others: [[ offers them, a click opens, the other says where i
   await page.locator(".note-link[data-new]").click();
   await page.waitForFunction(() => document.querySelector(".note-title")?.value === "Prices");
   assert.equal(control.boards.a.boards.at(-1).folder, "Clients", "beside the note that named it");
+}));
+
+test("a new name is followed only by the links that led to that note, also when one is written meanwhile", () => fixture(async (page, { control }) => {
+  await seed(page, control, "notes");
+  control.boards = noteBoards();
+  control.boards.b = { boards: [{ id: "b-far", goal: "Launch", created_ms: 9, body: "" }, { id: "b-x", goal: "Other", created_ms: 8, folder: "Clients", body: "See [[Launch]] and [[Fresh]]." }], items: [], tasks: {} };
+  await page.locator('#sidebar-rows [data-view="plan"]').click();
+  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  const body = (where, id) => control.boards[where].boards.find((b) => b.id === id).body;
+  const rename = async (id, to) => { await page.locator(`.note-item[data-id="${id}"]`).click(); await page.locator(".note-title").fill(to); await page.locator(".note-title").press("Enter"); };
+  // An agent writes on the page the link is on, after the window read it.
+  await page.locator('.note-item[data-id="b-far"]').waitFor();
+  control.boards.b.boards.find((b) => b.id === "b-x").body = "Agent line.\nSee [[Launch]] and [[Fresh]].";
+  await rename("b-far", "Roadmap");
+  for (let n = 0; n < 100 && !/Roadmap/.test(body("b", "b-x")); n++) await page.waitForTimeout(20);
+  assert.equal(body("b", "b-x"), "Agent line.\nSee [[Roadmap]] and [[Fresh]].", "the agent's line stays");
+  assert.match(body("a", "b-acme"), /\[\[Launch\]\]/, "the other project's link still leads to its own note");
+  // A note made from a link sits in the project of the page it is on, not of its folder's first note.
+  await page.locator('.note-item[data-id="b-x"]').click();
+  await page.locator(".note-link", { hasText: "Fresh" }).click();
+  await page.waitForFunction(() => document.querySelector(".note-title")?.value === "Fresh");
+  assert.ok(control.boards.b.boards.some((b) => b.goal === "Fresh" && b.folder === "Clients"));
 }));
 
 test("words of a note that could not be saved are there on coming back, and saved then", () => fixture(async (page, { control }) => {

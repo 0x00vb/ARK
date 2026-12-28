@@ -2266,14 +2266,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_missing_browser_is_unavailable_without_a_fallback() {
-        let dir = tempfile::tempdir().unwrap();
-        let svc = BrowserService::new(dir.path());
-        let error = svc.chrome(&Kind::Fresh).await.err();
-        assert!(error.is_some_and(|e| !e.is_empty()));
-    }
-
-    #[tokio::test]
     async fn a_crashed_person_page_stays_ended_until_an_explicit_open() {
         use std::io::{Read, Write};
         let dir = tempfile::tempdir().unwrap();

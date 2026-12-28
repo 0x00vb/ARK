@@ -2119,7 +2119,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .file-card-sub { font-size: 13px; color: var(--text-3); }
 /* An image shows as itself: its own proportions, no frame, no caption (BRAND.md section 13). */
 .file-card.image-preview { display: block; width: min(100%, 260px); max-width: 260px; padding: 0; border-radius: 22px; overflow: hidden; background: var(--well); }
-.file-card.image-preview .file-card-text { display: none; }
+.file-card.image-preview :is(.file-card-ico, .file-card-text) { display: none; }
 .file-card-image { display: block; width: 100%; height: auto; max-height: 360px; object-fit: cover; background: var(--well); }
 /* A file the turn changed or removed, with Restore beside it (ADR 0034). */
 .file-item { display: inline-flex; align-items: stretch; min-width: 0; animation: rise 220ms var(--ease) both; }

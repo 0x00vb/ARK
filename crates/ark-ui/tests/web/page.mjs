@@ -1488,7 +1488,9 @@ async function imageFailure(page) {
   await card.waitFor();
   assert.equal(await card.locator(".file-card-image").isHidden(), true);
   assert.equal(await card.evaluate((el) => el.classList.contains("image-preview")), false);
-  assert.match(await card.innerText(), /generated-image\s+Image/);
+  // One file is a link: its mark and its name say what it is.
+  assert.equal(await card.locator(".file-card-ico").isVisible(), true);
+  assert.equal(await card.innerText(), "generated-image");
 }
 scenarios["image-failure"] = imageFailure;
 

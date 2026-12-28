@@ -772,7 +772,7 @@ function fileCard(api, path, here, before, show) {
   const open = h("span.file-card-open", { "aria-hidden": "true", hidden: !here }, icon("chevron-right"));
   const preview = kind === "image" && here ? h("img.file-card-image", { alt: "", hidden: true }) : null;
   const card = h("button.file-card", { type: "button", "data-kind": kind, title: path, "aria-label": here ? `Open ${name}` : `${name}, removed`, disabled: !here, onclick: (e) => show(e.currentTarget) },
-    preview || h("span.file-card-ico", icon(KIND_ICON[kind])),
+    preview, h("span.file-card-ico", icon(KIND_ICON[kind])),
     h("span.file-card-text", h("span.file-card-name", shownName(path)), sub),
     open);
   if (preview) {

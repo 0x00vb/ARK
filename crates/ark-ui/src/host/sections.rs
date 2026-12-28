@@ -6,6 +6,7 @@ use ark_interact::ark_orchestrate::OrchError;
 use ark_sdk::prelude::ark_core::section::{
     Currency, FieldKind, Row, Section, SectionError, Value as Cell,
 };
+use ark_sdk::prelude::ark_core::section_groups::Grouping;
 use ark_sdk::prelude::ark_core::{self, section_import as import};
 use ark_sdk::prelude::ark_files;
 use ark_store::sections::{Batch, Offer, Proposal, RowOp, Search, SectionsError, MAX_ROWS};
@@ -28,6 +29,13 @@ enum Operation {
     List {},
     Rows {
         section: String,
+        #[serde(flatten)]
+        by: Search,
+    },
+    /// Those rows put together, for a chart.
+    Groups {
+        section: String,
+        group: Grouping,
         #[serde(flatten)]
         by: Search,
     },
@@ -174,6 +182,10 @@ pub(super) fn on(
         Operation::Rows { section, by } => o.read_sections(|store, scope| {
             let found = store.find_rows(scope, &section, &by, ROWS)?;
             Ok(serde_json::to_value(found)?)
+        }),
+        Operation::Groups { section, group, by } => o.read_sections(|store, scope| {
+            let groups = store.group_rows(scope, &section, &by, &group)?;
+            Ok(serde_json::to_value(groups)?)
         }),
         Operation::Row { row } => o.read_sections(|store, scope| {
             let linking = store.linking_rows(scope, &row, LINKING)?;

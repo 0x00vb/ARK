@@ -2,6 +2,6 @@
 // WebKit gives a page the person's language and drops the country, and "4.500" in Argentina is
 // four thousand five hundred. Where ARK does not know it, the browser's own.
 export const NUMBERS = (() => {
-  const country = globalThis.document?.documentElement.dataset.region;
+  const country = globalThis.document?.documentElement?.dataset.region;
   return /^[A-Z]{2}$/.test(country ?? "") ? `${new Intl.Locale(`und-${country}`).maximize().language}-${country}-u-nu-latn` : undefined;
 })();

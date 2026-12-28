@@ -565,3 +565,51 @@ async fn full_lesson_scopes_leave_room_for_the_signals_in_6000_tokens() {
     assert!(lessons > 0 && lessons < 72, "{lessons} lessons shown");
     assert_eq!(ids.len(), 40, "every signal fits beside the lessons");
 }
+
+#[tokio::test]
+async fn a_lesson_whose_when_names_a_secret_is_left_out_of_the_request() {
+    let w = World::new();
+    w.engine
+        .store
+        .record_lesson(
+            &w.project,
+            "scribe",
+            &format!("{}logins", memory::LESSON),
+            "Keep it out of the notes",
+            ark_core::Lesson {
+                scope: LessonScope::Person,
+                when: "when the person types a password".into(),
+                evidence: vec![],
+                missed: 0,
+            },
+        )
+        .unwrap();
+    w.signal(Signal::Stopped { task: "t1".into() });
+    let (input, _) = reflect::request(&w.engine.store, &w.target())
+        .unwrap()
+        .unwrap();
+    assert!(!input.contains("password"), "{input}");
+}
+
+#[test]
+fn an_unreadable_signal_record_is_deleted_and_the_others_are_read() {
+    let w = World::new();
+    w.signal(Signal::Stopped { task: "t1".into() });
+    w.engine
+        .store
+        .put_record(
+            learn::KIND,
+            "broken",
+            w.scope.as_str(),
+            &json!({"id": "broken", "signal": 42}),
+        )
+        .unwrap();
+    let read = learn::signals(&w.engine.store, &w.scope).unwrap();
+    assert_eq!(read.len(), 1);
+    assert!(w
+        .engine
+        .store
+        .get_record(learn::KIND, "broken")
+        .unwrap()
+        .is_none());
+}

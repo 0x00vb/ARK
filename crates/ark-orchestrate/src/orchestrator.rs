@@ -2490,8 +2490,15 @@ impl Inner {
         };
         let mut due = Vec::new();
         for (name, scope, active) in &idle {
-            let read = reflect::unread(&self.engine.store, scope)
-                .and_then(|unread| Ok((unread, reflect::pace(&self.engine.store, scope)?)));
+            // A pace that cannot be read counts as never served: the reflect's claim writes it
+            // again.
+            let read = reflect::unread(&self.engine.store, scope).map(|unread| {
+                let pace = reflect::pace(&self.engine.store, scope).unwrap_or_else(|error| {
+                    tracing::warn!(%error, agent = name, "unreadable reflect pace");
+                    reflect::Pace::default()
+                });
+                (unread, pace)
+            });
             match read {
                 Ok((unread, pace)) if reflect::due(&unread, &pace, now, *active) => {
                     due.push((name.as_str(), pace));

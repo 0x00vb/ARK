@@ -460,3 +460,23 @@ async fn an_agent_whose_reflect_fails_waits_its_window_and_the_next_agent_goes()
     assert_eq!(model.calls(), 1, "bbb was reflected on");
     assert_eq!(reflect::unread(store, &scopes[0]).unwrap().len(), 12);
 }
+
+#[tokio::test]
+async fn an_unreadable_pace_counts_as_never_served_and_is_written_again() {
+    let w = world(&[("scribe", "m")]).await;
+    let store = &w.ark.engine().store;
+    let scope = ProjectId(w.o.agent("scribe").unwrap().scope);
+    store
+        .put_record(
+            reflect::STATE_KIND,
+            scope.as_str(),
+            "learn",
+            &json!("broken"),
+        )
+        .unwrap();
+    w.signals("scribe", 12);
+    let t = now();
+    w.o.tick_schedules(t).await;
+    until(|| w.unread("scribe") == 0).await;
+    assert_eq!(reflect::pace(store, &scope).unwrap().last_ms, t);
+}

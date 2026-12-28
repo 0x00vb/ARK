@@ -97,21 +97,28 @@ pub fn record(
 fn stamp(now: u64) -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static LAST: AtomicU64 = AtomicU64::new(0);
-    let prev = LAST
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |last| {
-            Some(now.max(last + 1))
-        })
-        .unwrap_or_else(|last| last);
+    let (Ok(prev) | Err(prev)) = LAST.fetch_update(Ordering::AcqRel, Ordering::Acquire, |last| {
+        Some(now.max(last + 1))
+    });
     now.max(prev + 1)
 }
 
 /// The signals of `scope`, oldest first.
+/// A record that cannot be read is deleted: a signal is a hint, and one bad record must not stop
+/// the agent's learning.
 pub fn signals(store: &Store, scope: &ProjectId) -> Result<Vec<Stored>, AgentError> {
-    let mut all = store
-        .list_records(KIND, Some(scope.as_str()))?
-        .into_iter()
-        .map(serde_json::from_value)
-        .collect::<Result<Vec<Stored>, _>>()?;
+    let mut all = Vec::new();
+    for value in store.list_records(KIND, Some(scope.as_str()))? {
+        match serde_json::from_value::<Stored>(value.clone()) {
+            Ok(stored) => all.push(stored),
+            Err(error) => {
+                tracing::warn!(%error, scope = scope.as_str(), "unreadable signal, deleted");
+                if let Some(id) = value.get("id").and_then(|v| v.as_str()) {
+                    store.delete_record(KIND, id)?;
+                }
+            }
+        }
+    }
     all.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
     Ok(all)
 }

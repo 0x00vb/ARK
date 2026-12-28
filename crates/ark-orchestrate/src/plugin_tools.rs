@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::{json, Value as Json};
 
 use crate::orchestrator::Inner;
-use crate::section_tools::named_link;
+use crate::section_tools::{describe, named_link};
 use crate::{OrchError, Orchestrator};
 
 pub const PLUGINS_GUIDE: &str = "plugins.guide";
@@ -97,7 +97,10 @@ impl PluginTools {
                 .map(|(plugin, _)| plugin.name.as_str())
                 .collect();
             let guide = format!("{GUIDE}{EXAMPLE}\ncode:\n{EXAMPLE_CODE}");
-            return Ok(json!({ "guide": guide, "yours": yours }));
+            // The lists come last: a long answer is cut at its end, never in the guide.
+            let sections = store.sections(scope)?;
+            let lists: Vec<Json> = sections.iter().map(|s| describe(s, &sections)).collect();
+            return Ok(json!({ "guide": guide, "yours": yours, "lists": lists }));
         }
         let OfferInput {
             name,

@@ -2,7 +2,7 @@ A plugin is a page of its own over the person's lists: a form that writes in sev
 
 # Tables
 What it reads and writes. The person picks which of their lists each one is, and what is missing is made for it.
-- `role`, and each field's `name`: short words the code uses. `title` and `label`: what the person reads, in their language. When a list of theirs fits, use its title and its field names.
+- `role`, and each field's `name`: short words the code uses. `title` and `label`: what the person reads, in their language. `lists` is what they have: when one fits, copy its title and its field names letter by letter, and do not ask for another.
 - `access`: "read" or "write". Ask for "write" only where the code writes.
 - The first field is text and names the row. Kinds: text, number, money, date, choice (`options`: [{ "name", "label" }]), link (`role` of another table).
 - `"fixed": true` on a field it only reads in a table it writes.

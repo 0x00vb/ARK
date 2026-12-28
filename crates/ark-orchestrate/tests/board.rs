@@ -941,9 +941,19 @@ async fn an_agent_offers_its_own_plugins_and_nobody_elses() {
         task.person = true;
         task
     };
+    let kept = json!({ "id": "new", "by": "user", "proposal": "new", "shape": { "id": "tools", "title": "Lamps and tools", "fields": [{ "id": "name", "label": "Called", "kind": "text" }] } });
+    let (store, scope) = (&f.ark.engine().store, f.project.id.as_str());
+    store
+        .put_offer(scope, &serde_json::from_value(kept).unwrap())
+        .unwrap();
+    store.save_offer(scope, "new").unwrap();
     o.run("ann", said("make me a desk")).await.unwrap();
     let texts = model.texts();
     let seen = texts.last().unwrap();
+    assert!(
+        seen.contains("Lamps and tools") && seen.contains("Called"),
+        "the lists the person has: {seen}"
+    );
     assert!(seen.contains("At most 100 ops a write"), "{seen}");
     assert!(
         seen.contains("Nothing is lent"),
@@ -951,8 +961,6 @@ async fn an_agent_offers_its_own_plugins_and_nobody_elses() {
     );
     assert!(seen.contains("unknown variant `photo`"), "{seen}");
 
-    let store = &f.ark.engine().store;
-    let scope = f.project.id.as_str();
     let offers = store.plugin_offers(scope).unwrap();
     assert_eq!(offers.len(), 1);
     let first = offers[0].clone();
@@ -963,7 +971,7 @@ async fn an_agent_offers_its_own_plugins_and_nobody_elses() {
         ("ann", "1")
     );
     assert!(store.plugins(scope).unwrap().is_empty());
-    assert!(store.sections(scope).unwrap().is_empty());
+    assert_eq!(store.sections(scope).unwrap().len(), 1);
 
     // Another agent with the same name for it makes another; the same one, another version.
     for (agent, code) in [("ben", "2"), ("ann", "3")] {

@@ -303,7 +303,7 @@ fn values(section: &Section, input: Map<String, Json>) -> Result<Values, Section
         .collect()
 }
 
-fn describe(section: &Section, sections: &[Section]) -> Json {
+pub(crate) fn describe(section: &Section, sections: &[Section]) -> Json {
     let fields: Vec<Json> = section
         .shown()
         .map(|f| {

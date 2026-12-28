@@ -5,6 +5,7 @@
 
 import { chartFigure } from "./chart.js";
 import { h } from "./dom.js";
+import { NUMBERS } from "./numbers.js";
 
 const ROW_H = 26;
 /// Rows drawn at a time; more as the person scrolls.
@@ -135,7 +136,7 @@ export function sheetView(el, file, ctx) {
   /// What the grid leaves out of a large sheet, in words, or "".
   function shownPart() {
     const d = data();
-    const n = (x) => x.toLocaleString();
+    const n = (x) => x.toLocaleString(NUMBERS);
     const rows = d.more_rows ? `the first ${n(d.rows.length)} of ${n(d.rows.length + d.more_rows)} rows` : "";
     const cols = d.more_cols ? `the first ${n(d.cols)} of ${n(d.cols + d.more_cols)} columns` : "";
     if (!rows && !cols) return "";

@@ -259,7 +259,7 @@ export function chartFigure(chart, remote = false) {
   const { element, put } = plot();
   put({ ...chart, title: `${chart.title}, ${chart.type} chart` });
   const points = Math.max(...chart.series.map((s) => s.values?.length || 0));
-  return h("figure.sh-chart", h("figcaption", h("h2", chart.title), h("p", `${chart.sheet} · ${points.toLocaleString()} point${points === 1 ? "" : "s"}`)),
+  return h("figure.sh-chart", h("figcaption", h("h2", chart.title), h("p", `${chart.sheet} · ${points.toLocaleString(NUMBERS)} point${points === 1 ? "" : "s"}`)),
     element, legend,
     chart.sampled ? h("p.sh-chart-note", { role: "status" }, "Showing a representative sample of 1,000 points.") : null,
     remote ? h("p.sh-chart-note", "To open or change this chart in its original app, use the computer that holds this project.") : null,

@@ -450,7 +450,8 @@ impl RecordTransaction<'_> {
                         let called = name.as_ref().filter(|name| !linked.contains(name.as_str()));
                         let called = called.unwrap_or(&open.table.title);
                         let called = || Some(Value::Text(called.clone()));
-                        values.entry(id).or_insert_with(called);
+                        let own = values.entry(id).or_default();
+                        *own = own.take().or_else(called);
                     }
                     if let Some(name) = name {
                         names.insert(name.as_str(), row_of(at));

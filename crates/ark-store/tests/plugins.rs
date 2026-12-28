@@ -759,7 +759,7 @@ fn a_row_the_code_gives_no_name_is_kept_with_one() {
         "k",
         json!([
             { "op": "add", "role": "loans", "values": { "number": { "is": { "number": "7" } } } },
-            { "op": "add", "role": "loans", "name": "Ana", "values": {} },
+            { "op": "add", "role": "loans", "name": "Ana", "values": { "who": null } },
             { "op": "add", "role": "loans", "name": "handle", "values": { "who": { "is": { "text": "Eva" } } } },
             { "op": "add", "role": "loans", "name": "s", "values": {} },
             { "op": "add", "role": "loans", "values": { "who": { "is": { "text": "Leo" } }, "after": { "added": "s" } } }]),

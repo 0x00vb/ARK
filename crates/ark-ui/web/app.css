@@ -3581,6 +3581,7 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 .pl-text[data-as="title"] { font-size: 17px; font-weight: 600; }
 .pl-text[data-as="quiet"] { font-size: 13px; color: var(--text-2); }
 .pl-field .sched-input { min-height: 36px; }
+@media (pointer: coarse) { .pl-field .sched-input { min-height: 44px; } }
 .pl-field .sched-agents { min-height: 36px; align-items: center; }
 @container plugin (min-width: 560px) { .pl-screen > .btn.primary, .pl-column:not([data-side]) > .btn.primary { align-self: flex-start; min-width: 160px; } }
 .pl-field[data-inside] { grid-template-columns: minmax(0, 1fr); }

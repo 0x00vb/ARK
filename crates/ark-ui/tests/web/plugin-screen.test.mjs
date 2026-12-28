@@ -174,6 +174,17 @@ test("a list keeps to its place at every width, with few columns or many", async
   }
 });
 
+test("the lists of a plugin and its menu stay on one line", async () => {
+  await page.evaluate(() => {
+    document.body.innerHTML = `<div class="pl-page"><div class="sect-head"><nav class="pl-lists">${["Products", "Sales", "Sale lines", "Clients", "Shop"].map((name) => `<button class="btn ghost small">${name}</button>`).join("")}</nav><button class="icon-btn" id="menu">x</button></div></div>`;
+  });
+  for (const width of [320, 390, 640, 1180]) {
+    await page.setViewportSize({ width, height: 700 });
+    const at = await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(); return { apart: Math.abs(box("#menu").top + box("#menu").height / 2 - box(".pl-lists").top - box(".pl-lists").height / 2), out: box("#menu").right > innerWidth, over: box(".pl-lists").right > box("#menu").left }; });
+    assert.deepEqual(at, { apart: 0, out: false, over: false }, String(width));
+  }
+});
+
 test("a list with no room for its columns names each value, and lines up with the rest where it has room", async () => {
   const kinds = [["name", "Product"], ["code", "Code"], ["price", "Price", "money"], ["left", "Stock", "number"], ["many", "Quantity", "number"]];
   const body = [

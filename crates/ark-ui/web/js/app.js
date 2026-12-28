@@ -36,6 +36,8 @@ import { registerNow } from "./now.js";
 import "./agent-change.js";
 import { registerSections, SECTION } from "./sections.js";
 import { SectionStore } from "./section-store.js";
+import { show, shownFields } from "./section-values.js";
+import { plain } from "./text.js";
 import { glyph, keyOf, PLUGIN, registerPluginViews } from "./plugin-view.js";
 import { PlanStore, PERSON } from "./plan-store.js";
 import { quickAdd } from "./quick-add.js";
@@ -2209,7 +2211,7 @@ function known() {
     ...people.map((entry) => ({ title: entry.label, description: entry.place || entry.role || "", face: (size) => sidebar.face(entry, size),
       open: () => api.openAgentChat(entry.name, { project: entry.project, ...(entry.place ? { session: entry.session } : {}) }) })),
     ...work.items().filter((w) => w.state !== "done").map((w) => ({ title: w.title, description: dueWords(w.due), icon: "check", kind: "Task", open: () => showView("plan", { task: w.id }) })),
-    ...work.notes().map((n) => ({ title: n.goal, description: work.projectName(n.project), icon: "file", kind: "Note", open: () => showView("notes", { note: n.id }) })),
+    ...work.notes().map((n) => ({ title: n.goal, description: work.projectName(n.project), icon: "file", kind: "Note", words: n.body, open: () => showView("notes", { note: n.id }) })),
   ];
 }
 
@@ -2254,7 +2256,23 @@ async function searchChats({ scope = null, words = "" } = {}) {
   let loadState = "loading";
   let loadError = "";
   let selected = 0;
+  // The rows of the person's lists that hold what is typed, asked for as it changes.
+  let rows = [], asking = 0;
+  const askRows = (words) => {
+    clearTimeout(asking);
+    if (scope || !lists || words.length < 2) { rows = []; return; }
+    asking = setTimeout(async () => {
+      const found = await lists.search(words);
+      if (generation !== searchGeneration || input.value.trim() !== words) return;
+      rows = found.map(({ at, row, names }) => {
+        const [first, ...rest] = shownFields(at.section).map((f) => show(f, row.values[f.id], { names, decimals: at.decimals }));
+        return { title: first, description: rest.filter(Boolean).slice(0, 2).join(" · "), icon: "sheet", kind: at.section.title, open: () => showView(`${SECTION}${at.section.id}`, { row: row.id }) };
+      });
+      paint();
+    }, 120);
+  };
   const close = () => {
+    clearTimeout(asking);
     searchGeneration++;
     overlay.hidden = true;
     if (restore?.isConnected) restore.focus();
@@ -2295,12 +2313,12 @@ async function searchChats({ scope = null, words = "" } = {}) {
     }
   };
   const paint = () => {
-    const query = input.value.trim().toLocaleLowerCase();
-    const has = (item) => [item.title, item.description, item.project?.name].some(text => text?.toLocaleLowerCase().includes(query));
-    const starts = (item) => item.title?.toLocaleLowerCase().startsWith(query) ? 0 : 1;
+    const query = plain(input.value.trim());
+    const has = (item) => [item.title, item.description, item.project?.name, item.words].some(text => text && plain(text).includes(query));
+    const starts = (item) => plain(item.title || "").startsWith(query) ? 0 : 1;
     const shown = scope ? items.filter((item) => !query || has(item)).slice(0, 100)
       : !query ? [...items.slice(0, 20), ...local.filter((item) => item.kind && !["Task", "Note"].includes(item.kind))]
-      : [...[...local, ...items].filter(has).sort((a, b) => starts(a) - starts(b)).slice(0, 60), taskOf(input.value)].filter(Boolean);
+      : [...[...[...local, ...items].filter(has), ...rows].sort((a, b) => starts(a) - starts(b)).slice(0, 60), taskOf(input.value)].filter(Boolean);
     selected = Math.min(selected, Math.max(0, shown.length - 1));
     clear(list);
     list.setAttribute("aria-busy", String(loadState === "loading"));
@@ -2344,7 +2362,7 @@ async function searchChats({ scope = null, words = "" } = {}) {
     } else input.removeAttribute("aria-activedescendant");
     return shown;
   };
-  input.addEventListener("input", () => { selected = 0; paint(); });
+  input.addEventListener("input", () => { selected = 0; askRows(input.value.trim()); paint(); });
   input.addEventListener("keydown", (event) => {
     const shown = paint();
     if (event.key === "ArrowDown" && shown.length) { selected = (selected + 1) % shown.length; paint(); event.preventDefault(); }
@@ -2695,6 +2713,7 @@ function listAgents(shared = false) {
 /// The person's work across projects, when the app runs agents: Now, Plan and Notes, over one
 /// store. Each is read ahead, so opening one shows it at once.
 let work = null;
+let lists = null;
 let openSection = () => {}, openPlugin = () => {};
 let keptRows = () => [];
 function registerWork() {
@@ -2721,7 +2740,7 @@ function registerWork() {
     api.at({ ...location, session: row.session }).openFile(row.path);
   };
   registerDocuments(window.ark, { ...shared, call: (method, params) => transport.call(method, params), loadAgents, hidden: () => window.ark.hiddenFolders(), open: openDocument });
-  const sections = new SectionStore({ call: (method, params) => transport.call(method, params), loadAgents, runtime: () => state.runtime, hidden: () => window.ark.hiddenFolders() });
+  const sections = lists = new SectionStore({ call: (method, params) => transport.call(method, params), loadAgents, runtime: () => state.runtime, hidden: () => window.ark.hiddenFolders() });
   registerSections(window.ark, sections, kept);
   const plugins = registerPluginViews(window.ark, { sections, kept, call: (method, params) => transport.call(method, params), agents: () => listAgents(true) });
   openPlugin = plugins.open;

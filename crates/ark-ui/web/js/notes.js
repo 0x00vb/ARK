@@ -4,6 +4,7 @@
 
 import { h, clear, icon, agentFace, clip } from "./dom.js";
 import { bindContextMenu, contextMenu } from "./context-menu.js";
+import { plain } from "./text.js";
 import { draggable } from "./drag.js";
 import { drawLinks, linksTo, offerLinks, relink } from "./note-links.js";
 import { emptyState } from "./empty.js";
@@ -118,7 +119,7 @@ function notes(el, ark, store, kept, params) {
   };
 
   function noteRow(n, many, words) {
-    const at = words ? (n.body || "").toLocaleLowerCase().indexOf(words) : -1;
+    const at = words ? plain(n.body || "").indexOf(words) : -1;
     const row = h("button.note-item", { type: "button", "data-id": n.id, "aria-current": n.id === shown ? "true" : null, onclick: () => { pick(n.id); } },
       h("span.note-name", n.goal), many ? h("span.note-where", store.projectName(n.project)) : null,
       at >= 0 ? h("span.note-found", clip(`${at > 20 ? "…" : ""}${n.body.slice(Math.max(0, at - 20))}`, 80)) : null);
@@ -143,10 +144,10 @@ function notes(el, ark, store, kept, params) {
   function drawList(all) {
     const focused = rows.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     const many = new Set(all.map((n) => n.project)).size > 1;
-    const words = find.value.trim().toLocaleLowerCase();
+    const words = plain(find.value.trim());
     clear(rows);
     if (words) {
-      const found = all.filter((n) => `${n.goal}\n${n.folder || ""}\n${n.body || ""}`.toLocaleLowerCase().includes(words));
+      const found = all.filter((n) => plain(`${n.goal}\n${n.folder || ""}\n${n.body || ""}`).includes(words));
       rows.append(...found.map((n) => noteRow(n, many, words)));
       if (!found.length) rows.append(h("p.note-none", "No notes found"));
     } else {

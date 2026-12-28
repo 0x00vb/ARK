@@ -158,8 +158,9 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
       return resource({ ref: { kind: "project", location: { runtime: "fixture", project, session: "window-call" } }, operation: { kind: "agent_conversations", input: { agent, project } } });
     },
     // The Schedules view's window call: the same stand-in as a folder's schedule operations.
-    folder_sections: () => ({ sections: [], offers: [] }),
+    folder_sections: (params) => control.sections?.(params) ?? { sections: [], offers: [] },
     folder_plugins: () => ({ plugins: [] }),
+    folder_documents: () => ({ documents: [], more: 0 }),
     folder_schedule: ({ project, op, input, place }) => {
       // An agent on another computer: its schedules are that computer's.
       if (place) {
@@ -2648,3 +2649,36 @@ test("a menu wider than the least width stays inside a phone's window", () => fi
   });
   assert.ok(box.left >= 0 && box.right <= 390, JSON.stringify(box));
 }, { width: 390 }));
+
+const clients = { id: "clients", title: "Clients", fields: [{ id: "f1", label: "Name", kind: "text" }, { id: "f2", label: "Email", kind: "text" }, { id: "f3", label: "City", kind: "text" }] };
+const clientRow = { id: "row-1", section: "clients", rev: 1, values: { f1: { text: "Óptica Lúmina" }, f2: { text: "hi@lumina.test" }, f3: { text: "Rosario" } } };
+const withClients = (control) => {
+  control.sections = ({ project, op, input }) => {
+    if (project !== "a") return { sections: [], offers: [] };
+    if (op === "rows") return { rows: input.search === "lumina" || input.search === "rosario" || !input.search ? [clientRow] : [], names: {}, count: 1, totals: {}, counts: {}, more: false };
+    if (op === "row") return { row: clientRow, names: {}, linking: [] };
+    if (op === "preview") return new Promise(() => {});
+    return { sections: [{ section: clients, rows: 1 }], offers: [], decimals: {} };
+  };
+};
+
+test("Search finds a row of a list by any of its fields and a note by its text, and opens them", () => fixture(async (page, { control }) => {
+  withClients(control);
+  control.boards = { a: { boards: [{ id: "n1", goal: "Suppliers", body: "Pay Lúmina on Friday", created_ms: now }], items: [], tasks: {} } };
+  await page.reload();
+  await page.locator('#sidebar-rows [data-view="section:clients"]').waitFor();
+  await page.evaluate(() => window.ark.openView("notes"));
+  await page.locator(".note-item", { hasText: "Suppliers" }).waitFor();
+  await page.locator("#search-chats").click();
+  const input = page.locator(".palette-input"), titles = () => page.locator(".palette-item .palette-item-main > span:first-child").allTextContents();
+  await input.fill("lumina");
+  await page.locator(".palette-item", { hasText: "Óptica Lúmina" }).waitFor();
+  assert.ok((await titles()).includes("Suppliers"), `the note: ${await titles()}`);
+  await input.fill("rosario");
+  const row = page.locator(".palette-item", { hasText: "Óptica Lúmina" });
+  await row.waitFor();
+  assert.match(await row.innerText(), /Clients/);
+  await row.click();
+  await page.locator('.sect input, .sect textarea').filter({ visible: true }).first().waitFor();
+  assert.ok(await page.evaluate(() => [...document.querySelectorAll(".sect input, .sect textarea")].some((e) => e.value === "Óptica Lúmina")), "the row is open");
+}));

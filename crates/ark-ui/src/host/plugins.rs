@@ -9,6 +9,7 @@ use ark_sdk::prelude::ark_core::plugin::{suggest, Links, Plugin, PluginError};
 use ark_sdk::prelude::ark_core::section::Currency;
 use ark_store::plugins::{Installed, PluginWrite, PluginsError, Version};
 use ark_store::sections::Search;
+use ark_store::Store;
 use serde::Deserialize;
 
 use super::*;
@@ -17,6 +18,8 @@ const ROWS: usize = 200;
 const CHANGES: usize = 100;
 /// Open plugins kept. The one unused for longest goes first.
 const OPEN: usize = 32;
+/// Trials kept: each has a store of its own.
+const TRIALS: usize = 4;
 const UNUSED: Duration = Duration::from_secs(60 * 60);
 const PACE: Duration = Duration::from_secs(10);
 const WRITES: usize = 20;
@@ -26,15 +29,35 @@ const READS: usize = 60;
 pub(super) struct Open {
     project: String,
     plugin: String,
+    /// It runs on this and never on the person's lists.
+    trial: Option<Arc<Trial>>,
     used: Instant,
     reads: VecDeque<Instant>,
     writes: VecDeque<Instant>,
+}
+
+/// A copy of the lists a plugin is linked to. It goes with its handle.
+struct Trial {
+    store: Store,
+    _dir: tempfile::TempDir,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "op", content = "input", rename_all = "snake_case")]
 enum Operation {
     List {},
+    /// Those that wait for the person.
+    Offers {},
+    Discard {
+        plugin: String,
+    },
+    /// Opens a plugin that is not installed, on a copy of the lists. Nothing of it is kept.
+    Try {
+        plugin: Plugin,
+        links: Links,
+        #[serde(default)]
+        currency: Option<Currency>,
+    },
     /// The links a plugin would get, and what it replaces. Nothing changes.
     Suggest {
         plugin: Plugin,
@@ -152,6 +175,8 @@ impl Host {
         let changes = !matches!(
             operation,
             Operation::List {}
+                | Operation::Offers {}
+                | Operation::Try { .. }
                 | Operation::Suggest { .. }
                 | Operation::Changes { .. }
                 | Operation::Open { .. }
@@ -170,6 +195,33 @@ impl Host {
                 };
                 json!({ "plugins": plugins.iter().map(row).collect::<Vec<_>>() })
             }),
+            Operation::Offers {} => {
+                let offers = store.plugin_offers(scope);
+                offers.map(|offers| json!({ "offers": offers }))
+            }
+            Operation::Discard { plugin } => {
+                let done = store.discard_plugin_offer(scope, &plugin);
+                done.map(|()| json!({}))
+            }
+            Operation::Try {
+                plugin,
+                links,
+                currency,
+            } => {
+                let dir = tempfile::tempdir()?;
+                let trial = Store::open(dir.path())?;
+                let id = plugin.id.clone();
+                let part = store.try_plugin(scope, plugin, links, currency, &trial);
+                part.and_then(|part| {
+                    let trial = Trial {
+                        store: trial,
+                        _dir: dir,
+                    };
+                    let mut answer = self.open_plugin(project, &id, Some(Arc::new(trial)))?;
+                    answer["part"] = json!(part);
+                    Ok(answer)
+                })
+            }
             Operation::Suggest { plugin } => (|| {
                 plugin.check().map_err(PluginsError::Refused)?;
                 let installed = store.plugins(scope)?;
@@ -226,7 +278,7 @@ impl Host {
                 let undone = store.undo_plugin_since(scope, &plugin, at);
                 undone.map(|(undone, stay)| json!({ "undone": undone, "stay": stay }))
             }
-            Operation::Open { plugin } => self.open_plugin(project, &plugin),
+            Operation::Open { plugin } => self.open_plugin(project, &plugin, None),
         };
         if changes && done.is_ok() {
             o.change_sections(PERSON, |_, _| Ok(()))?;
@@ -241,8 +293,13 @@ impl Host {
         answer
     }
 
-    fn open_plugin(&self, project: &str, id: &str) -> Result<Value, PluginsError> {
-        let store = &self.engine.store;
+    fn open_plugin(
+        &self,
+        project: &str,
+        id: &str,
+        trial: Option<Arc<Trial>>,
+    ) -> Result<Value, PluginsError> {
+        let store = trial.as_ref().map_or(&*self.engine.store, |t| &t.store);
         let tables = store.plugin_tables(project, id)?;
         let mut plugins = store.plugins(project)?.into_iter();
         let version = plugins.find(|p| p.now.plugin.id == id).map(|p| p.now);
@@ -256,8 +313,13 @@ impl Host {
         answer["shapes"] = json!(tables);
         let mut open = self.plugins_open.lock().unwrap();
         open.retain(|_, open| open.used.elapsed() < UNUSED);
-        if open.len() >= OPEN {
-            let oldest = open.iter().min_by_key(|(_, open)| open.used);
+        let trials = open.values().filter(|open| open.trial.is_some()).count();
+        let full = trial.is_some() && trials >= TRIALS;
+        if full || open.len() >= OPEN {
+            let may_go = open
+                .iter()
+                .filter(|(_, open)| !full || open.trial.is_some());
+            let oldest = may_go.min_by_key(|(_, open)| open.used);
             if let Some(oldest) = oldest.map(|(handle, _)| handle.clone()) {
                 open.remove(&oldest);
             }
@@ -265,6 +327,7 @@ impl Host {
         let new = Open {
             project: project.to_string(),
             plugin: id.to_string(),
+            trial,
             used: Instant::now(),
             reads: VecDeque::new(),
             writes: VecDeque::new(),
@@ -282,14 +345,18 @@ impl Host {
             let opened = open.get_mut(handle).ok_or(PluginError::Ended);
             opened.and_then(|open| {
                 open.paced(matches!(ask, Ok(Ask::Write(_))))?;
-                Ok((open.project.clone(), open.plugin.clone()))
+                Ok((
+                    open.project.clone(),
+                    open.plugin.clone(),
+                    open.trial.clone(),
+                ))
             })
         };
-        let (project, plugin) = match opened {
+        let (project, plugin, trial) = match opened {
             Ok(opened) => opened,
             Err(why) => return Ok(json!({ "refused": why })),
         };
-        let store = &self.engine.store;
+        let store = trial.as_ref().map_or(&*self.engine.store, |t| &t.store);
         let Ok(ask) = ask else {
             return Ok(json!({ "refused": PluginError::Unreadable }));
         };
@@ -303,7 +370,7 @@ impl Host {
             Ask::Write(write) => {
                 let now = ark_os::time::now_ms();
                 let added = store.write_plugin_rows(&project, &plugin, &write, now);
-                if added.is_ok() {
+                if added.is_ok() && trial.is_none() {
                     let by = format!("plugin {plugin}");
                     self.plugins_of(&project)?
                         .change_sections(&by, |_, _| Ok(()))?;

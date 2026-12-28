@@ -16,7 +16,7 @@ use serde_json::to_value;
 
 use crate::{RecordTransaction, Store, StoreError};
 
-const SECTION: &str = "section";
+pub(crate) const SECTION: &str = "section";
 const PAST: &str = "section_past";
 const OFFER: &str = "section_offer";
 pub(crate) const ROW: &str = "section_row";

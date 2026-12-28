@@ -210,3 +210,39 @@ async fn one_whose_field_went_says_which_and_another_source_is_refused() {
     let listed = w.person("list", json!({})).await;
     assert_eq!(listed["plugins"][0]["refused"], lost);
 }
+
+#[tokio::test]
+async fn a_trial_is_seen_in_the_plugin_and_nowhere_else() {
+    let w = Window::open().await;
+    let suggested = w.person("suggest", json!({ "plugin": stage("1") })).await;
+    let trial = json!({ "plugin": stage("1"), "links": suggested["links"] });
+    let open = w.person("try", trial.clone()).await;
+    assert_eq!(open["part"], false);
+    let handle = &open["handle"];
+    let added = w.code(handle, "write", act("k", "Opening")).await;
+    assert!(added["added"]["0"].is_string(), "{added}");
+    let ask = json!({ "role": "acts" });
+    assert_eq!(w.code(handle, "rows", ask.clone()).await["count"], 1);
+
+    let section = json!({ "section": w.section });
+    let seen = w.ask("folder_sections", "rows", section.clone()).await;
+    assert_eq!(seen["count"], 0);
+    let list = w.person("list", json!({})).await;
+    assert_eq!(list, json!({ "plugins": [] }));
+
+    // Added after it was tried: the trial ends, and what it wrote is not there.
+    w.install(&stage("1")).await;
+    let ended = json!({ "refused": { "code": "ended" } });
+    assert_eq!(w.code(handle, "rows", ask.clone()).await, ended);
+    let kept = w.person("open", json!({ "plugin": "stage" })).await;
+    let kept = &kept["handle"];
+    assert_eq!(w.code(kept, "rows", ask.clone()).await["count"], 0);
+
+    // Trials end each other, never what is installed.
+    let first = w.person("try", trial.clone()).await;
+    for _ in 0..4 {
+        w.person("try", trial.clone()).await;
+    }
+    assert_eq!(w.code(&first["handle"], "rows", ask.clone()).await, ended);
+    assert_eq!(w.code(kept, "rows", ask).await["count"], 0);
+}

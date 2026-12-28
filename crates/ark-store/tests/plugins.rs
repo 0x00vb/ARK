@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use ark_core::plugin::{suggest, Links, Plugin, PluginError};
 use ark_core::section::{SectionError, Value};
-use ark_store::plugins::{PluginOffer, PluginWrite, PluginsError, MAX_PLUGIN_OFFERS, WRITES_A_DAY};
+use ark_store::plugins::{
+    PluginOffer, PluginWrite, PluginsError, MAX_PLUGIN_OFFERS, TRIED, WRITES_A_DAY,
+};
 use ark_store::sections::{Batch, Found, Offer, Search};
 use ark_store::Store;
 use serde_json::{json, Value as Json};
@@ -561,13 +563,19 @@ fn an_offered_plugin_does_nothing_until_the_person_installs_what_they_saw() {
     // The agent changed it while the person was looking at the first.
     let second = offered("desk", "2", "agent-1");
     store.offer_plugin(SCOPE, &second).unwrap();
-    assert_eq!(store.plugin_offers(SCOPE).unwrap(), [second.clone()]);
+    assert_eq!(
+        store.plugin_offers(SCOPE).unwrap(),
+        std::slice::from_ref(&second)
+    );
     let links = suggest(&first.plugin, &sections);
     let installed = store
         .install_plugin(SCOPE, first.plugin, links.clone(), None)
         .unwrap();
     assert_eq!(installed.now.plugin.version, "1");
-    assert_eq!(store.plugin_offers(SCOPE).unwrap(), [second.clone()]);
+    assert_eq!(
+        store.plugin_offers(SCOPE).unwrap(),
+        std::slice::from_ref(&second)
+    );
 
     store
         .install_plugin(SCOPE, second.plugin.clone(), links, None)
@@ -633,4 +641,79 @@ fn a_list_made_for_a_plugin_knows_the_other_names_of_its_columns() {
     let why = refused(store.install_plugin(SCOPE, desk, Links::new(), None));
     let (what, max) = ("names of a column", 20);
     assert_eq!(why, SectionError::TooMany { what, max }.into());
+}
+
+#[test]
+fn a_trial_writes_on_a_copy_and_nothing_comes_back() {
+    let store = library();
+    let loans = json!([{ "op": "add", "section": "s-loans", "row": "loan-0", "values": { "l1": { "text": "Ada" }, "l2": { "number": "7" }, "l3": { "link": "start-1" } } }]);
+    person(&store, "loan", loans);
+    let sections = store.sections(SCOPE).unwrap();
+    let all = |store: &Store, id: &str| {
+        let found = store.find_rows(SCOPE, id, &Search::default(), 10);
+        serde_json::to_value(found.unwrap()).unwrap()
+    };
+    let before = ["s-members", "s-books", "s-loans"].map(|id| all(&store, id));
+
+    let dir = tempfile::tempdir().unwrap();
+    let trial = Store::open(dir.path()).unwrap();
+    let mut plugin = desk();
+    // It asks for a column the list does not have: a trial adds it to the copy.
+    plugin.tables[0].fields.push(
+        serde_json::from_value(json!({ "name": "shelf", "label": "Shelf", "kind": "text" }))
+            .unwrap(),
+    );
+    let links = suggest(&plugin, &sections);
+    let part = store
+        .try_plugin(SCOPE, plugin, links, None, &trial)
+        .unwrap();
+    assert!(!part);
+    let ops = json!([
+        { "op": "add", "role": "loans", "values": { "who": { "is": { "text": "Bo" } }, "number": "next" } },
+        { "op": "increase", "row": "start-1", "field": "copies", "by": "-1" }]);
+    write(&trial, "try", ops).unwrap();
+    let tried = rows(&trial, "loans", json!({})).unwrap();
+    assert_eq!(tried.rows[0].values["number"], Value::Number(8.into()));
+    assert_eq!(
+        number(&trial, "start-1", "b2"),
+        Some(Value::Number(1.into()))
+    );
+
+    assert_eq!(store.sections(SCOPE).unwrap(), sections);
+    let after = ["s-members", "s-books", "s-loans"].map(|id| all(&store, id));
+    assert_eq!(after, before);
+    assert!(store.plugins(SCOPE).unwrap().is_empty());
+    assert!(store
+        .plugin_changes(SCOPE, "desk", u64::MAX, 9)
+        .unwrap()
+        .is_empty());
+    assert_eq!(all(&trial, "s-members")["count"], 0, "it is not linked");
+}
+
+#[test]
+fn a_trial_has_the_newest_rows_and_a_link_out_of_it_reads_as_blank() {
+    let store = library();
+    let ops = (0..=TRIED).map(|at| json!({ "op": "add", "section": "s-loans", "row": format!("many{}-{}", at / 100, at % 100), "values": { "l1": { "text": format!("Loan {at}") }, "l3": { "link": "start-1" } } }));
+    let ops: Vec<Json> = ops.collect();
+    for (at, some) in ops.chunks(100).enumerate() {
+        person(&store, &format!("many{at}"), json!(some));
+    }
+    let mut plugin = desk();
+    plugin.tables.remove(0);
+    plugin.tables[0].fields.remove(2);
+    let links = suggest(&plugin, &store.sections(SCOPE).unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let trial = Store::open(dir.path()).unwrap();
+    assert!(store
+        .try_plugin(SCOPE, plugin, links, None, &trial)
+        .unwrap());
+    let found = rows(&trial, "loans", json!({})).unwrap();
+    assert_eq!(found.count, TRIED);
+    let by = Search::default();
+    let whole = trial.find_rows(SCOPE, "s-loans", &by, 1).unwrap();
+    assert_eq!(
+        whole.rows[0].id,
+        format!("many{}-{}", TRIED / 100, TRIED % 100)
+    );
+    assert!(whole.names.is_empty());
 }

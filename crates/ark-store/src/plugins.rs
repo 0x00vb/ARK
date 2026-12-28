@@ -10,7 +10,7 @@ use ark_core::section::{Currency, Decimal, Row, Section, SectionError, Value, Va
 use ark_core::ArtifactId;
 use serde::{Deserialize, Serialize};
 
-use crate::sections::{read, ByPlugin, Found, RowOp, Search, SectionsError, Written};
+use crate::sections::{read, ByPlugin, Found, RowOp, Search, SectionsError, Written, ROW, SECTION};
 use crate::{RecordTransaction, Store, StoreError};
 
 const PLUGIN: &str = "plugin";
@@ -21,6 +21,8 @@ const USE: &str = "plugin_use";
 
 pub const MAX_PLUGINS: usize = 20;
 pub const MAX_PLUGIN_OFFERS: usize = 5;
+/// Rows of each list a trial has.
+pub const TRIED: usize = 2_000;
 pub const MAX_WRITES: usize = 100;
 pub const WRITES_A_DAY: u32 = 5_000;
 const DAY: u64 = 24 * 60 * 60 * 1000;
@@ -167,6 +169,45 @@ impl Store {
 
     pub fn discard_plugin_offer(&self, scope: &str, id: &str) -> Result<()> {
         self.transact_records(scope, |tx| Ok(tx.gone(OFFER, id)?))
+    }
+
+    /// Installs a plugin in `trial`, an empty store, over a copy of the lists it is linked to.
+    /// Nothing comes back from there. Answers whether a list has more rows than the copy.
+    pub fn try_plugin(
+        &self,
+        scope: &str,
+        plugin: Plugin,
+        links: Links,
+        currency: Option<Currency>,
+        trial: &Store,
+    ) -> Result<bool> {
+        plugin.check()?;
+        let mut part = false;
+        let (sections, rows) = self.transact_records::<_, PluginsError>(scope, |tx| {
+            tx.replaced(&plugin)?;
+            let sections = tx.sections()?;
+            let mut rows: Vec<Row> = Vec::new();
+            for section in &sections {
+                if links.values().any(|bound| bound.section == section.id) {
+                    let mut some = tx.section_rows(&section.id, TRIED + 1)?;
+                    part |= some.len() > TRIED;
+                    some.truncate(TRIED);
+                    rows.extend(read::<Row>(some)?);
+                }
+            }
+            Ok((sections, rows))
+        })?;
+        trial.transact_records::<_, PluginsError>(scope, |tx| {
+            for section in &sections {
+                tx.put(SECTION, &section.id, section)?;
+            }
+            for row in &rows {
+                tx.put(ROW, &row.id, row)?;
+            }
+            Ok(())
+        })?;
+        trial.install_plugin(scope, plugin, links, currency)?;
+        Ok(part)
     }
 
     /// Links an installed plugin again, as an install does.
@@ -431,7 +472,7 @@ impl RecordTransaction<'_> {
     /// The table a row is of. One of no table of the plugin reads as not there.
     fn open_row<'a>(&self, version: &'a Version, row: &str) -> Result<(Opened<'a>, Section)> {
         let unknown = || SectionError::UnknownRow(row.to_string());
-        let found: Row = self.one(crate::sections::ROW, row)?.ok_or_else(unknown)?;
+        let found: Row = self.one(ROW, row)?.ok_or_else(unknown)?;
         let mut links = version.links.iter();
         let role = links.find(|(_, bound)| bound.section == found.section);
         self.open(version, role.ok_or_else(unknown)?.0)

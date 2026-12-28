@@ -60,7 +60,7 @@ const NODE = {
 
 /// The description as a tree of only what is known.
 export function read(screen) {
-  let count = 0;
+  let count = 0, rows = 0;
   const keys = new Set();
   const one = (deep) => (node) => {
     if (++count > NODES || deep > DEEP) no("a smaller screen");
@@ -68,9 +68,12 @@ export function read(screen) {
     const key = text(node.key);
     if (keys.has(key)) no("each key once");
     keys.add(key);
+    if (Array.isArray(node.rows)) rows += node.rows.length;
     return { is: node.is, key, side: flag(node.side), ...NODE[node.is](node, one(deep + 1)) };
   };
-  return listOf(screen?.body, NODES).map(one(0));
+  const body = listOf(screen?.body, NODES).map(one(0));
+  if (rows > NODES) no("fewer rows");
+  return body;
 }
 
 /// Puts `wanted` in `el`, moving only what is out of its place: what is moved loses the focus.
@@ -148,7 +151,7 @@ export function pluginScreen(el, { decimals = {}, event }) {
       const held = control(n.field, by, (value) => send({ on: "change", key: n.key, value }));
       return { element: h("div.sect-field.pl-field", h("span.sect-label", { "aria-hidden": "true" }, n.field.label), held.element), put: (now) => held.take(now.value) };
     },
-    total: () => { const label = h("span.pl-label"), value = h("output.pl-value"); return { element: h("div.pl-total", label, value), put: (now) => { label.textContent = now.field.label; value.textContent = showWhole(now.field, now.value, by); } }; },
+    total: () => { const label = h("span.pl-label"), value = h("output.pl-value"); return { element: h("div.pl-total", label, value), put: (now) => { label.textContent = now.field.label; value.textContent = showWhole(now.field, now.value, by); value.setAttribute("aria-label", `${now.field.label} ${value.textContent}`); } }; },
     list,
   };
 
@@ -171,7 +174,7 @@ export function pluginScreen(el, { decimals = {}, event }) {
       if (n.press) {
         const press = () => send({ on: "press", key: n.key, row: r.id }, true);
         element.onclick = (e) => { if (!e.target.closest("button, input, textarea")) press(); };
-        element.onkeydown = (e) => { if (e.key === "Enter" && e.target === element) { e.preventDefault(); press(); } };
+        element.onkeydown = (e) => { if ((e.key === "Enter" || e.key === " ") && e.target === element) { e.preventDefault(); press(); } };
       }
       return { element, put: (now) => {
         for (const c of n.columns) cells.get(c.id)(now.values[c.id]);

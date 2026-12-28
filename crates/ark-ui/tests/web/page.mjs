@@ -4003,7 +4003,16 @@ scenarios["plugin-lists"] = async (page) => {
   await shot(page, "plugin-page");
   await page.locator(".side-row", { hasText: "Loans" }).click();
   await page.locator(".sect:visible .sect-row", { hasText: "Ladder" }).waitFor();
+  // Out of sight it goes on as it was, and hears later what changed.
+  const calls = [];
+  const heard = (r) => { if ((r.postData() || "").includes("plugin_call")) calls.push(r); };
+  page.on("request", heard);
+  await op("write", { key: "aside", ops: [{ op: "add", section: (await op("list")).sections.find((s) => s.section.title === "Tools").section.id, row: "aside-0", values: { a: { text: "Saw" }, b: { number: "2" } } }] });
+  await page.waitForTimeout(400);
+  assert.equal(calls.length, 0);
+  page.off("request", heard);
   await side.click();
+  await stock.filter({ hasText: "Saw 2" }).waitFor();
   await row("Ladder").waitFor();
 
   // What it changed, undone by the person. The screen follows.
@@ -4050,9 +4059,13 @@ scenarios["plugin-lists"] = async (page) => {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.ok(await row("Drill").isVisible(), "starting again does not empty the screen");
   await shot(page, "plugin-phone");
-  await add(desk("3"));
+  const reads = desk("3"), tools3 = reads.tables[0];
+  tools3.fields[2].fixed = false;
+  tools3.fields.push({ name: "state", label: "State", kind: "choice", options: [{ name: "lent", label: "Lent" }] });
+  await add(reads);
   await page.waitForTimeout(250);
   assert.ok(await sheet.evaluate((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth));
+  assert.deepEqual(await sheet.locator(".pl-does").allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, " ").trim())), ["New Changes Copies, Fee and State", "Adds and changes"], "what another version does more");
   await shot(page, "plugin-sheet-phone");
   await page.keyboard.press("Escape");
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
@@ -4067,6 +4080,10 @@ scenarios["plugin-lists"] = async (page) => {
   await more("Remove Lending desk");
   await toast.getByText("Its lists stay.").waitFor();
   await side.waitFor({ state: "detached" });
+  assert.equal(await page.locator("iframe").count(), 0, "one that was removed does not run");
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await side.waitFor();
+  await row("Drill").waitFor();
   await page.locator(".side-row", { hasText: "Loans" }).waitFor();
 };
 

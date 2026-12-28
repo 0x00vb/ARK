@@ -474,7 +474,8 @@ fn an_install_makes_what_is_missing_or_nothing() {
     assert_eq!(why, price, "an amount needs its currency");
     let mut twice = links.clone();
     twice.insert("tickets".into(), links["books"].clone());
-    refused(store.install_plugin(SCOPE, stall(), twice, euros()));
+    let why = refused(store.install_plugin(SCOPE, stall(), twice, euros()));
+    assert_eq!(why, SectionError::Taken("Books".into()).into());
     assert_eq!(
         store.sections(SCOPE).unwrap(),
         before,
@@ -524,6 +525,7 @@ fn a_field_it_only_reads_is_never_written() {
         json!({ "op": "set", "row": "start-1", "rev": 1, "values": { "title": null } }),
         json!({ "op": "add", "role": "books", "values": { "title": { "is": { "text": "x" } } } }),
         json!({ "op": "increase", "row": "start-1", "field": "title", "by": "1" }),
+        json!({ "op": "add", "role": "books", "values": { "title": "next" } }),
     ] {
         assert_eq!(refused(write(&store, "k", json!([op]))), fixed);
     }

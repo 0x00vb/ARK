@@ -125,6 +125,7 @@ test("what is not a component is refused whole, and the screen stays", async () 
     one({ is: "text", text: "a", as: "script" }), one({ is: "text", text: "a".repeat(5000) }), [deep],
     one({ is: "field", label: "a", kind: "file" }), one({ is: "field", label: "a", kind: "password" }), one({ is: "field", label: "a", kind: "money" }), one({ is: "field", label: "a", kind: "money", currency: "USD", value: { money: 1.5 } }),
     one({ is: "total", label: "a", kind: "number", value: { number: "1e999" } }), one({ is: "field", label: "a", kind: "date", value: { date: "2026-99-99" } }),
+    Array.from({ length: 5 }, (_, l) => ({ is: "list", key: `${l}`, columns: [], rows: Array.from({ length: 450 }, (_, i) => ({ id: `${i}` })) })),
     [{ is: "text", key: "k", text: "a" }, { is: "text", key: "k", text: "b" }], Array.from({ length: 2001 }, (_, i) => ({ is: "text", key: `${i}`, text: "" })),
   ]) assert.equal(await draw(body), "Unreadable", JSON.stringify(body)?.slice(0, 80));
   assert.equal(await page.locator(".pl-screen").innerHTML(), before);

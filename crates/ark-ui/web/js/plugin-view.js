@@ -106,7 +106,7 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
   const link = () => void installSheet(ark, { store, sections, project: at.project, installed: at });
   const refused = (why) => {
     blocked = why;
-    const line = why.code === "not_linked" ? h("button.btn.primary.small", { type: "button", onclick: link }, "Choose") : null;
+    const line = why.code === "not_linked" ? h("button.btn.primary.small", { type: "button", onclick: link }, "Choose") : h("button.btn.small", { type: "button", onclick: run }, "Try again");
     clear(stage).append(h("div.pl-stopped", h("p", why.code === "not_linked" ? reason(why) : "This did not open."), line));
   };
   const run = () => {
@@ -133,10 +133,19 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
     { label: `Remove ${at.name}`, danger: true, run: () => void remove() },
   ];
 
-  /// Its lists and what it wrote stay, so nothing is lost: adding it again brings it back.
+  /// Its lists and what it wrote stay, and Undo puts it back as it was.
   async function remove() {
-    const { name, id } = at;
-    try { await ask("remove", { plugin: id }); await store.refresh(); ark.toast(`${name} is gone. Its lists stay.`); } catch (error) { failed(error); }
+    const { project, id, name } = at, slot = key;
+    try {
+      const was = await store.ask(project, "open", { plugin: id }).catch(() => null);
+      await store.ask(project, "remove", { plugin: id });
+      await store.refresh();
+      const back = async () => {
+        const { icon, version, source, tables, code, links } = was;
+        try { await store.ask(project, "install", { plugin: { id, name, icon, version, source, tables, code }, links }); await store.refresh(); void ark.openView(PLUGIN + slot); } catch (error) { failed(error); }
+      };
+      ark.toast(`${name} is gone. Its lists stay.`, was ? { action: { label: "Undo", run: () => void back() } } : undefined);
+    } catch (error) { failed(error); }
   }
 
   async function changes() {
@@ -152,7 +161,7 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
         const undo = h("button.btn.ghost.small", { type: "button", "aria-label": `Undo ${what}, ${when.format(change.at)}` }, "Undo");
         undo.onclick = async () => {
           undo.disabled = true;
-          try { await sections.ask(at, "undo_write", { key: change.key }); await draw(); panel.querySelector(".pl-change button, button").focus(); } catch (error) {
+          try { await sections.ask({ project: at.project }, "undo_write", { key: change.key }); await draw(); panel.querySelector(".pl-change button, button").focus(); } catch (error) {
             undo.disabled = false;
             ark.toast(error.refused?.code === "stale" ? "It changed after this. Undo the later one first." : "Not undone. Try again.");
           }
@@ -168,16 +177,25 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
   }
 
   const shape = (p) => JSON.stringify([p.version, p.links]);
-  const off = store.on(() => {
+  // The window keeps the page while its row is there, and says when it is out of sight. A plugin
+  // goes on there, so a sale half done waits; one that was removed ends.
+  let hidden = false, missed = false;
+  store.on(() => {
     const now = store.find(key);
-    if (!now) return;
+    if (!now) { live?.stop(); live = at = null; panel.hidden = true; return; }
     const other = !at || shape(now) !== shape(at) || !!blocked && !now.refused;
     at = now;
     if (other) run(); else if (now.refused && !blocked) { live?.stop(); refused(now.refused); }
   });
-  const offRows = sections.on((changed) => { if (at && (!changed || changed.project === at.project)) live?.changed(); });
+  sections.on((changed) => {
+    if (!at || changed && changed.project !== at.project) return;
+    if (hidden) missed = true; else live?.changed();
+  });
   if (at) run(); else void store.refresh();
-  return () => { off(); offRows(); live?.stop(); at = null; };
+  return {
+    hide: () => { hidden = true; },
+    show: () => { hidden = false; if (missed) live?.changed(); missed = false; },
+  };
 }
 
 /// The sheet: what the plugin works with, by the names of the person's lists, and one button.
@@ -216,6 +234,13 @@ async function installSheet(ark, { store, sections, project, plugin, installed }
     const free = table.fields.filter((f) => !f.fixed).map((f) => f.label);
     // Without its first field there is no new row.
     return table.fields[0].fixed ? (free.length ? `Changes ${words(free)}` : "") : "Adds and changes";
+  };
+
+  /// Another version that does something this list did not have done to it says so.
+  const isNew = (table) => {
+    if (!before || !plugin) return false;
+    const was = before.tables.find((t) => t.role === table.role);
+    return !was || effect(was) !== effect(table) || table.fields.some((f) => !was.fields.some((o) => o.name === f.name));
   };
 
   function pick(table, section) {
@@ -261,7 +286,13 @@ async function installSheet(ark, { store, sections, project, plugin, installed }
         const options = shownFields(section).filter((f) => fits(need, f) && !taken.has(f.id)).map((f) => [f.id, f.label]);
         return h("div.pl-line.pl-inner", h("span.pl-what", need.label), menu(`${table.title}: ${need.label}`, options, "", "New field", (id) => tie(bound, need, section.fields.find((f) => f.id === id))));
       }) : [];
-      return h("div.pl-table", h("div.pl-line", h("span.pl-what", table.title), select, h("span.pl-does", effect(table))), inner);
+      // A choice of the person's that gets more options.
+      const more = section ? table.fields.filter((n) => n.kind === "choice" && bound.fields[n.name]).flatMap((need) => {
+        const added = need.options.filter((o) => !bound.options?.[need.name]?.[o.name]).map((o) => o.label);
+        return added.length ? [h("div.pl-line.pl-inner", h("span.pl-what", section.fields.find((f) => f.id === bound.fields[need.name]).label), h("span.pl-does", `Adds ${words(added)}`))] : [];
+      }) : [];
+      const does = h("span.pl-does", isNew(table) ? [h("span.pl-new", "New"), " "] : null, effect(table) || (isNew(table) ? "Reads" : ""));
+      return h("div.pl-table", h("div.pl-line", h("span.pl-what", table.title), select, does), inner, more);
     }));
     money.hidden = !amounts;
     if (amounts && !currency) {

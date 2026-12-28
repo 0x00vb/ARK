@@ -79,7 +79,8 @@ export function livePlugin({ open, call, kept, refused }) {
       if (run !== mine) return;
       if (next?.refused) { stop(); return refused(next.refused); }
       if (next && next.code !== plugin.code) return void start();
-      if (next) { plugin = next; got = await call(plugin.handle, op, input).catch(() => ({ refused: { code: "away" } })); }
+      if (!next) got = { refused: { code: "away" } };
+      else { plugin = next; got = await call(plugin.handle, op, input).catch(() => ({ refused: { code: "away" } })); }
     }
     if (run === mine) tell(got.refused ? { answer: ask, refused: got.refused } : { answer: ask, value: got });
   }

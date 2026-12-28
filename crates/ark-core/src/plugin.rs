@@ -500,6 +500,14 @@ pub fn make(
     currency: Option<Currency>,
 ) -> Result<Vec<Section>> {
     let id = || uuid::Uuid::new_v4().to_string();
+    let mut seen = BTreeSet::new();
+    for bound in links.values().filter(|b| !b.section.is_empty()) {
+        if !seen.insert(&bound.section) {
+            let twice = sections.iter().find(|s| s.id == bound.section);
+            let title = twice.map(|s| s.title.clone()).unwrap_or_default();
+            return Err(SectionError::Taken(title).into());
+        }
+    }
     // The sections first, so a link has where to go.
     let mut fresh = BTreeSet::new();
     for table in &plugin.tables {

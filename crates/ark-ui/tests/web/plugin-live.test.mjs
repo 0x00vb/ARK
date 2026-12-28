@@ -49,7 +49,7 @@ const open = (more = "") => page.evaluate(async ({ code, more }) => {
   const { livePlugin } = await import("/js/plugin-live.js");
   window.host = { rows: [], opens: 0, ended: false, refuse: null, code: code + more, kept: null, calls: [], said: null };
   window.live = livePlugin({
-    open: async () => host.refuse ? { refused: host.refuse } : { handle: `h${++host.opens}`, code: host.code, shapes: {}, decimals: {} },
+    open: async () => { if (host.lost) throw new Error("away"); return host.refuse ? { refused: host.refuse } : { handle: `h${++host.opens}`, code: host.code, shapes: {}, decimals: {} }; },
     call: async (handle, op, input) => {
       host.calls.push([handle, op]);
       if (host.ended && handle === "h1") return { refused: { code: "ended" } };
@@ -119,4 +119,23 @@ test("a screen that is closed ends its code", async () => {
   await page.evaluate(() => live.stop());
   assert.equal(await page.locator("iframe").count(), 0);
   assert.ok(await page.locator(".pl-over").isHidden());
+});
+
+test("a handle that ended while the runtime is away is told as away, and works later", async () => {
+  await open();
+  await page.locator(".pl-empty").waitFor();
+  await page.evaluate(() => { host.ended = true; host.refuse = null; host.lost = true; });
+  await type("Ada");
+  await page.locator(".pl-empty", { hasText: "away" }).waitFor();
+  await page.evaluate(() => { host.lost = false; });
+  await type("Bo"); await row("Bo");
+});
+
+test("started again twice, only the last one draws", async () => {
+  await open();
+  await page.locator(".pl-empty").waitFor();
+  await page.evaluate(() => { live.restart(); live.restart(); });
+  await page.locator(".pl-screen:not([inert]) .pl-empty").waitFor();
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator("iframe").count(), 1);
 });

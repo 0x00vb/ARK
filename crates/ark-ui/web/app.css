@@ -3579,6 +3579,7 @@ button.ticket-property:disabled { cursor: default; }
 .pl-what { overflow-wrap: anywhere; }
 .pl-inner > .pl-what { padding-inline-start: 16px; color: var(--text-2); }
 .pl-does { font-size: 13px; color: var(--text-2); }
+.pl-new { margin-inline-end: 8px; padding: 2px 6px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text); font-size: 12px; }
 .pl-sheet > .sched-why:empty { display: none; }
 .pl-sheet > footer { display: flex; justify-content: flex-end; gap: 8px; }
 @media (max-width: 640px) {

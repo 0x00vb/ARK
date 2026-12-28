@@ -4072,8 +4072,6 @@ scenarios["plugin-lists"] = async (page) => {
   await page.waitForTimeout(250);
   await shot(page, "plugin-phone-dark");
   await page.setViewportSize({ width: 1280, height: 800 });
-  // A call that a reload cuts reads as an error of the page.
-  await page.waitForTimeout(1000);
   await page.reload();
   await side.click();
   await row("Drill").waitFor();

@@ -260,6 +260,7 @@ async function installSheet(ark, { store, sections, project, plugin, installed }
 
   /// A list to choose from, with what is made when none fits first or last.
   const menu = (label, options, now, make, onpick) => {
+    if (!options.length) return h("span.pl-made", make);
     const select = h("select.sched-input", { "aria-label": label }, options.map(([id, text, off]) => h("option", { value: id, disabled: off }, text)), h("option", { value: "" }, make));
     select.value = now || "";
     select.onchange = () => { onpick(select.value); draw(select.getAttribute("aria-label")); };
@@ -299,7 +300,7 @@ async function installSheet(ark, { store, sections, project, plugin, installed }
       const counts = theirs.flatMap((s) => shownFields(s)).filter((f) => f.kind === "money").map((f) => f.currency);
       currency = counts.sort((a, b) => counts.filter((c) => c === b).length - counts.filter((c) => c === a).length)[0] || "";
       const names = new Intl.DisplayNames(undefined, { type: "currency" });
-      const select = h("select.sched-input", { "aria-label": "Amounts in" }, h("option", { value: "" }, ""), Intl.supportedValuesOf("currency").map((c) => h("option", { value: c }, `${c} ${names.of(c)}`)));
+      const select = h("select.sched-input", { "aria-label": "Amounts in" }, h("option", { value: "", disabled: true, hidden: true }, "Choose"), Intl.supportedValuesOf("currency").map((c) => h("option", { value: c }, `${c} ${names.of(c)}`)));
       select.value = currency;
       select.onchange = () => { currency = select.value; ready(); };
       clear(money).append(h("span.pl-what", "Amounts in"), select);
@@ -326,5 +327,5 @@ async function installSheet(ark, { store, sections, project, plugin, installed }
   draw();
   document.body.append(sheet);
   sheet.showModal();
-  add.focus();
+  (add.disabled ? money.querySelector("select") : add).focus();
 }

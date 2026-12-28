@@ -44,7 +44,7 @@ const NODE = {
   button: (n, _, paper) => ({ text: text(n.text), main: flag(n.main), off: flag(n.off), print: n.print == null ? null : { name: text(n.print.name), body: paper(n.print.body) } }),
   field: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), inside: flag(n.inside) }; },
   choice: (n) => ({ field: { id: "value", kind: "choice", label: text(n.label), options: listOf(n.options, 50).map((o) => ({ id: text(o.id), label: text(o.label), tone: TONES.includes(o.tone) ? o.tone : null })) }, value: n.value == null ? "" : text(n.value) }),
-  total: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value) }; },
+  total: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), quiet: flag(n.quiet) }; },
   list: (n) => {
     const columns = listOf(n.columns, 8).map((c) => ({ ...kindOf(c), id: text(c.key), edit: flag(c.edit) }));
     const seen = new Set();
@@ -165,7 +165,7 @@ export function pluginScreen(el, { decimals = {}, event }) {
       const held = control(n.field, by, (value) => send({ on: "change", key: n.key, value }));
       return { element: h("div.sect-field.pl-field", h("span.sect-label", { "aria-hidden": "true" }, n.field.label), held.element), put: (now) => held.take(now.value) };
     },
-    total: () => { const label = h("span.pl-label"), value = h("output.pl-value"); return { element: h("div.pl-total", label, value), put: (now) => { label.textContent = now.field.label; value.textContent = showWhole(now.field, now.value, by); value.setAttribute("aria-label", `${now.field.label} ${value.textContent}`); } }; },
+    total: (n) => { const label = h("span.pl-label"), value = h("output.pl-value"); return { element: h("div.pl-total", { "data-quiet": n.quiet ? "" : null }, label, value), put: (now) => { label.textContent = now.field.label; value.textContent = showWhole(now.field, now.value, by); value.setAttribute("aria-label", `${now.field.label} ${value.textContent}`); } }; },
     list,
   };
 
@@ -217,7 +217,7 @@ export function pluginScreen(el, { decimals = {}, event }) {
   }
 
   /// What cannot change in a part: another of these is another part.
-  const shape = ({ is, field, as, main, inside, columns, press, remove }) => JSON.stringify([is, field && { ...field, label: is === "total" ? "" : field.label }, as, main, inside, columns, press, remove]);
+  const shape = ({ is, field, as, main, inside, quiet, columns, press, remove }) => JSON.stringify([is, field && { ...field, label: is === "total" ? "" : field.label }, as, main, inside, quiet, columns, press, remove]);
   let next = null;
   function draw(node) {
     const key = `${node.key}\n${shape(node)}`;

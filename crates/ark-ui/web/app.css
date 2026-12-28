@@ -3539,6 +3539,7 @@ button.ticket-property:disabled { cursor: default; }
 .pl-total { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .pl-label { font-size: 13px; color: var(--text-2); }
 .pl-value { font-size: 24px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: end; }
+.pl-total[data-quiet] > .pl-value { font-size: 14px; font-weight: 500; }
 .pl-list .sect-heads { position: static; font-size: 12px; }
 .pl-list .sect-heads .sect-cell { color: var(--text-3); font-weight: 400; }
 .pl-list .sect-row[data-still] { cursor: default; }
@@ -3577,6 +3578,7 @@ button.ticket-property:disabled { cursor: default; }
 .pl-line { display: grid; grid-template-columns: 112px minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 12px; font-size: 14px; }
 .pl-line[hidden] { display: none; }
 .pl-line .sched-input { width: 100%; min-width: 0; }
+.pl-made { font-size: 13px; color: var(--text-2); }
 .pl-what { overflow-wrap: anywhere; }
 .pl-inner > .pl-what { padding-inline-start: 16px; color: var(--text-2); }
 .pl-does { font-size: 13px; color: var(--text-2); }

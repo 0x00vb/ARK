@@ -992,8 +992,8 @@ function popover(anchor, children, { above = false, end = false, onClose } = {})
   const el = h("div.popover", { role: "menu" }, children);
   document.body.append(el);
   const r = anchor.getBoundingClientRect();
-  const w = Math.max(240, r.width);
-  el.style.minWidth = `${w}px`;
+  el.style.minWidth = `${Math.max(240, r.width)}px`;
+  const w = el.offsetWidth;
   if (end) {
     el.style.right = `${Math.max(12, window.innerWidth - r.right)}px`;
     el.style.transformOrigin = "top right";
@@ -1004,6 +1004,8 @@ function popover(anchor, children, { above = false, end = false, onClose } = {})
   // Above is the default for a composer control. Menus fill in after they open, so an anchor
   // in the top half has no room there for one that grows.
   if (above && r.top < Math.max(height + 18, 360) && window.innerHeight - r.bottom > r.top) above = false;
+  // One that fits only above goes there, and does not cover its anchor.
+  if (!above && r.bottom + height + 18 > window.innerHeight && r.top >= height + 18) above = true;
   if (above) {
     el.style.bottom = `${Math.max(12, Math.min(window.innerHeight - r.top + 6, window.innerHeight - height - 12))}px`;
     el.classList.add("above");

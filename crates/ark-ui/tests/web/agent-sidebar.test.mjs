@@ -2634,3 +2634,17 @@ test("Enter in the name of a new note goes on to its text", () => fixture(async 
   for (let i = 0; i < 60 && control.boards.a.boards[0]?.body?.trim() !== "Pay on Friday"; i++) await page.waitForTimeout(50);
   assert.deepEqual([control.boards.a.boards[0].goal, control.boards.a.boards[0].body.trim()], ["Suppliers", "Pay on Friday"]);
 }));
+
+test("a menu wider than the least width stays inside a phone's window", () => fixture(async (page) => {
+  const box = await page.evaluate(() => {
+    const at = document.createElement("button");
+    at.style.cssText = "position: fixed; left: 200px; top: 100px";
+    const wide = document.createElement("div");
+    wide.style.width = "300px";
+    document.body.append(at);
+    window.ark.popover(at, wide);
+    const { left, right } = document.querySelector(".popover").getBoundingClientRect();
+    return { left, right };
+  });
+  assert.ok(box.left >= 0 && box.right <= 390, JSON.stringify(box));
+}, { width: 390 }));

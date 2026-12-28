@@ -153,3 +153,32 @@ for (const [name, size, scheme] of [["light", { width: 900, height: 560 }, "ligh
   assert.equal(await page.locator(".pl-screen .sect-dot").count(), 1, "a mark only where the code gives it a meaning");
   if (process.env.ARK_UI_SHOTS) await page.screenshot({ path: `${process.env.ARK_UI_SHOTS}/plugin-screen-${name}.png` });
 });
+
+test("only a press prints: the paper alone, black on white in the dark, on a roll and on a page", async () => {
+  const lines = Array.from({ length: 3 }, (_, i) => ({ id: `l${i}`, values: { name: { text: `A lamp with a long name ${i}` }, many: { number: "2" }, fee: { money: 123450 } } }));
+  const paper = { name: "Loan 128", body: [
+    { is: "text", key: "who", as: "title", text: "The corner" }, { is: "text", key: "where", as: "quiet", text: "12 Main Street" },
+    { is: "list", key: "lines", label: "Lines", columns: [{ key: "name", label: "Name" }, { key: "many", label: "Many", kind: "number" }, { key: "fee", label: "Fee", kind: "money", currency: "USD" }], rows: lines },
+    { is: "total", key: "sum", label: "Total", kind: "money", currency: "USD", value: { money: 370350 } }] };
+  const screen = (print) => [{ is: "text", key: "who", text: "On the screen" }, { is: "button", key: "print", text: "Print", print }];
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = "dark"; document.title = "ARK";
+    window.printed = []; window.print = () => { printed.push(document.title); };
+  });
+  assert.equal(await draw(screen(paper)), "drawn");
+  assert.deepEqual(await page.evaluate(() => printed), [], "drawing prints nothing");
+  await page.getByRole("button", { name: "Print" }).click();
+  await page.getByRole("button", { name: "Print" }).click();
+  assert.deepEqual(await page.evaluate(() => [printed, document.title, document.querySelectorAll(".pl-paper").length]), [["Loan 128", "Loan 128"], "ARK", 1]);
+  assert.deepEqual(await events(), [], "the code does not hear it");
+  assert.equal(await page.locator(".pl-paper").isVisible(), false);
+  await page.emulateMedia({ media: "print" });
+  assert.equal(await page.locator(".pl-screen").isVisible(), false);
+  for (const width of [272, 720]) {
+    await page.setViewportSize({ width, height: 600 });
+    const seen = await page.evaluate(() => ({ wide: document.documentElement.scrollWidth, cut: [...document.querySelectorAll(".pl-paper .sect-cell")].filter((c) => c.scrollWidth > c.clientWidth + 1).length, ink: getComputedStyle(document.querySelector(".pl-paper .pl-value")).color, ground: [document.documentElement, document.querySelector(".pl-paper .sect-heads")].map((e) => getComputedStyle(e).backgroundColor) }));
+    assert.deepEqual(seen, { wide: width, cut: 0, ink: "rgb(0, 0, 0)", ground: ["rgb(255, 255, 255)", "rgb(255, 255, 255)"] });
+    if (process.env.ARK_UI_SHOTS) await page.screenshot({ path: `${process.env.ARK_UI_SHOTS}/paper-${width}.png` });
+  }
+  for (const wrong of [{ name: "A", body: [{ is: "field", key: "a", label: "A" }] }, { name: "A", body: [{ is: "button", key: "a", text: "A" }] }, { name: 3, body: [] }, { name: "A" }]) assert.equal(await draw(screen(wrong)), "Unreadable");
+});

@@ -41,6 +41,7 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 | Point | Rule |
 |---|---|
 | Components | `column`, `row`, `text`, `button`, `field`, `choice`, `list`, `total`. Each has a key. An unknown one draws nothing. Text is text: no HTML, no address. No password field and no autofill |
+| Print | A property of a `button`: what goes on the paper, described with `column`, `row`, `text`, `list` and `total`. The person's press opens the system's print window, so code never opens it by itself, and it does not hear the press |
 | Events | `press`, `change`, `enter`, each with the component's key and its typed value. A scanner types and ends with Enter, so it is a `field` that keeps the focus |
 | Focus | Drawn again by key, so typing and focus stay. Focus does not leave the plugin by a redraw |
 | Money and dates | Typed values, written and read by the same code as sections |
@@ -52,7 +53,7 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 | Point | Rule |
 |---|---|
 | Linking | Two tables of a plugin are never the same section. Installing links each role to a section of the person and each needed field to a field of the same kind. What is missing (a section, a field, an option) is made with the plugin, all or nothing, and the sheet says so before. A section is suggested only when it has the table's name or every field. The code sees its own names only |
-| Calls | `rows` (by role: exact value of a field, search, sort, page), `write`, `print`, `keep` |
+| Calls | `rows` (by role: exact value of a field, search, sort, page), `write`, `keep` |
 | Write | Add, set and increase, on the fields it named of roles with `Write`. No removal. The section of each row is read in the same transaction. A row added in a write has a name in it, so a line can link to its sale. A number field can ask for `next`: the highest plus one, given in the transaction, so two windows never give one sale number |
 | Read | Only linked sections and named fields. Every row of a linked section is there; a field or an option it did not name is left out of it. An error carries only the field and the reason |
 | Who decides | The host, on every call. `plugin_open` answers with a handle bound to project, plugin, version, and real or trial. It ends after an hour without a call, an update, a removal or another link. The links are checked again at every call, so a field that goes stops it there. The page then opens it again |

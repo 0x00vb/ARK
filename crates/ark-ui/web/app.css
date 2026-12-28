@@ -3516,6 +3516,7 @@ button.ticket-property:disabled { cursor: default; }
 
 /* What a plugin describes (ADR 0174), in the pieces of a section. */
 .pl { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.pl-screen, .pl-paper { --w-text: minmax(96px, 1fr); --w-number: 88px; --w-money: 112px; --w-date: 96px; }
 .pl-screen { transition: opacity 150ms var(--ease); }
 .pl-screen[inert] { opacity: 0.5; transition-delay: 200ms; }
 .pl-over { display: flex; align-items: center; gap: 12px; margin: 0 24px 20px; padding: 8px 8px 8px 16px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow-menu); font-size: 13px; color: var(--text); }
@@ -3590,5 +3591,18 @@ button.ticket-property:disabled { cursor: default; }
   .pl-does:empty { display: none; }
   .pl-sheet .sched-input, .pl-sheet .btn { min-height: 44px; }
   .pl-sheet .sched-input { font-size: 16px; }
+}
+/* What a plugin prints: black on white in any theme, from a receipt's roll to a page. */
+.pl-paper { display: none; }
+@media print {
+  html:has(.pl-paper), body:has(> .pl-paper) { display: block; height: auto; overflow: visible; background: #fff; }
+  body:has(> .pl-paper) > :not(.pl-paper) { display: none !important; }
+  .pl-paper { container: plugin / inline-size; --bg: #fff; --text: #000; --text-2: #333; --text-3: #555; --hair: #ccc; --w-text: minmax(0, 2fr); --w-number: minmax(0, 0.7fr); --w-money: minmax(0, 1.2fr); --w-date: minmax(0, 1fr); display: flex; flex-direction: column; gap: 16px; color: #000; }
+  .pl-paper .pl-row > [data-side] { position: static; }
+  .pl-paper .sect-heads, .pl-paper .sect-row { column-gap: 8px; padding: 0; }
+  .pl-paper .sect-row { min-height: 0; padding-block: 6px; border-radius: 0; font-size: 13px; box-shadow: 0 1px 0 var(--hair); break-inside: avoid; }
+  .pl-paper .sect-cell { white-space: normal; overflow-wrap: anywhere; }
+  .pl-paper .pl-total { break-inside: avoid; }
+  @page { margin: 10mm; }
 }
 @media (prefers-reduced-motion: reduce) { .pl-sheet { transition: opacity 120ms var(--ease); } @starting-style { .pl-sheet[open] { translate: none; } } }

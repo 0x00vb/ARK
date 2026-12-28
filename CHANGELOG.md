@@ -23,7 +23,8 @@
   makes the sections, fields and options that are missing, all or nothing.
 - The window shows a plugin as a row of the sidebar with a page of its own: its code describes the
   screen and ARK draws it. `ark.addPlugin(plugin, project)` shows the sheet that adds one; its menu
-  has what it changed, each with Undo, its lists, the version before and Remove.
+  has what it changed, each with Undo, its lists, the version before and Remove. A button of a
+  plugin can print a part of it.
 - `agents.list` (ADR 0175): on the person's own chat turn, an agent lists every agent the person has, in every project and on every computer, with its project, folder, model, chats and their mode, whether it acts alone, its groups and its computer. It is loaded on demand. `ark_orchestrate::persons_agents` has the seam `PersonsAgents`, with `PersonAgent`, `ChatMode` and the typed `AgentsError`; the app fills it with `Orchestrator::set_persons_agents` or `OrchestratorSet::set_persons_agents`, and `ark-ui` does for every project from what the host keeps (no call to another computer; a chat on another computer shows no mode, an agent on one that does not answer is marked `away`). At most 50 agents at once, with `more` for the rest. `SessionRecord::mode` is the mode the next turn runs in. Without a seam no agent is offered the action.
 - Sections (ADR 0173): lists a person keeps, with their own typed fields, described as data.
   `ark_core::section`, `ark_store::sections`, the window call `folder_sections`, and for agents

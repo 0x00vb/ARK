@@ -8,8 +8,8 @@ import { parse, show, showWhole } from "./section-values.js";
 /// The most a pressed button waits for the code to draw.
 const BUSY = 5000;
 const NODES = 2000, DEEP = 6, LONG = 4000, SHORT = 80;
-/// What a column of a list takes.
-const WIDTH = { text: "minmax(96px, 1fr)", number: "88px", money: "112px", date: "96px" };
+/// What can be on paper: nothing to press or fill in.
+const PAPER = ["column", "row", "text", "list", "total"];
 const TONES = ["neutral", "good", "waiting", "bad"];
 const AS = { title: "h2", plain: "p", quiet: "p" };
 
@@ -41,7 +41,7 @@ const NODE = {
   column: (n, read) => ({ of: listOf(n.of, NODES).map(read) }),
   row: (n, read) => ({ of: listOf(n.of, 4).map(read) }),
   text: (n) => ({ text: text(n.text, LONG), as: Object.hasOwn(AS, n.as ?? "plain") ? n.as ?? "plain" : no("a look") }),
-  button: (n) => ({ text: text(n.text), main: flag(n.main), off: flag(n.off) }),
+  button: (n, _, paper) => ({ text: text(n.text), main: flag(n.main), off: flag(n.off), print: n.print == null ? null : { name: text(n.print.name), body: paper(n.print.body) } }),
   field: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), inside: flag(n.inside) }; },
   choice: (n) => ({ field: { id: "value", kind: "choice", label: text(n.label), options: listOf(n.options, 50).map((o) => ({ id: text(o.id), label: text(o.label), tone: TONES.includes(o.tone) ? o.tone : null })) }, value: n.value == null ? "" : text(n.value) }),
   total: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value) }; },
@@ -61,17 +61,18 @@ const NODE = {
 /// The description as a tree of only what is known.
 export function read(screen) {
   let count = 0, rows = 0;
-  const keys = new Set();
-  const one = (deep) => (node) => {
+  const all = (body, kinds, keys = new Set()) => listOf(body, NODES).map(one(0, kinds, keys));
+  const paper = (body) => all(body, PAPER);
+  const one = (deep, kinds, keys) => (node) => {
     if (++count > NODES || deep > DEEP) no("a smaller screen");
-    if (!node || typeof node !== "object" || !Object.hasOwn(NODE, node.is)) no("a component");
+    if (!node || typeof node !== "object" || !kinds.includes(node.is)) no("a component");
     const key = text(node.key);
     if (keys.has(key)) no("each key once");
     keys.add(key);
     if (Array.isArray(node.rows)) rows += node.rows.length;
-    return { is: node.is, key, side: flag(node.side), ...NODE[node.is](node, one(deep + 1)) };
+    return { is: node.is, key, side: flag(node.side), ...NODE[node.is](node, one(deep + 1, kinds, keys), paper) };
   };
-  const body = listOf(screen?.body, NODES).map(one(0));
+  const body = all(screen?.body, Object.keys(NODE));
   if (rows > NODES) no("fewer rows");
   return body;
 }
@@ -118,6 +119,19 @@ function control(field, by, sent) {
   };
 }
 
+/// Prints a part of a description already read, in the system's own window. It stays in the page,
+/// where only paper shows it: a window may take it after `print` answers.
+async function print({ name, body }, by) {
+  document.querySelector(".pl-paper")?.remove();
+  const paper = h("div.pl-paper", { "aria-hidden": "true" });
+  document.body.append(paper);
+  pluginScreen(paper, { ...by, event: () => {} }).show(body);
+  // The name of the file when it is saved as one.
+  const was = document.title;
+  document.title = name;
+  try { await window.print(); } finally { document.title = was; }
+}
+
 /// The screen of a plugin in `el`. `event` gets what the person did: `{ on, key, row, value }`.
 export function pluginScreen(el, { decimals = {}, event }) {
   const by = { decimals };
@@ -130,9 +144,9 @@ export function pluginScreen(el, { decimals = {}, event }) {
     row: () => { const element = h("div.pl-row"); return { element, put: (n) => place(element, n.of.map((c) => { const child = draw(c); child.toggleAttribute("data-side", c.side); return child; })) }; },
     text: (n) => { const element = h(`${AS[n.as]}.pl-text`, { "data-as": n.as }); return { element, put: (now) => { if (element.textContent !== now.text) element.textContent = now.text; } }; },
     button: (n) => {
-      let busy = 0, off = false;
-      const element = h("button.btn", { type: "button", class: n.main ? "primary" : "", onclick: () => { element.disabled = true; clearTimeout(busy); busy = setTimeout(() => { element.disabled = off; }, BUSY); send({ on: "press", key: n.key }, true); } });
-      return { element, put: (now) => { clearTimeout(busy); element.textContent = now.text; element.disabled = off = now.off; } };
+      let busy = 0, off = false, paper = null;
+      const element = h("button.btn", { type: "button", class: n.main ? "primary" : "", onclick: () => { if (paper) return void print(paper, by); element.disabled = true; clearTimeout(busy); busy = setTimeout(() => { element.disabled = off; }, BUSY); send({ on: "press", key: n.key }, true); } });
+      return { element, put: (now) => { clearTimeout(busy); element.textContent = now.text; element.disabled = off = now.off; paper = now.print; } };
     },
     field: (n) => {
       let now = n;
@@ -156,7 +170,7 @@ export function pluginScreen(el, { decimals = {}, event }) {
   };
 
   function list(n) {
-    const cols = [...n.columns.map((c) => WIDTH[c.kind]), ...(n.remove ? ["32px"] : [])].join(" ");
+    const cols = [...n.columns.map((c) => `var(--w-${c.kind})`), ...(n.remove ? ["32px"] : [])].join(" ");
     const heads = h("div.sect-heads", { role: "row" }, n.columns.map((c) => h("span.sect-cell", { role: "columnheader", "data-kind": c.kind }, c.label)));
     const empty = h("p.pl-empty");
     const table = h("div.pl-list", { role: "grid", "aria-label": n.label, style: { "--cols": cols } });
@@ -213,22 +227,25 @@ export function pluginScreen(el, { decimals = {}, event }) {
     return part.element;
   }
 
+  const put = (body) => {
+    const first = !parts.size, active = document.activeElement;
+    next = new Map();
+    const made = body.map(draw);
+    place(el, made);
+    parts = next;
+    const flat = (nodes) => nodes.flatMap((n) => [n, ...flat(n.of || [])]);
+    const target = flat(body).find((n) => n.focus);
+    const asked = sender && (active === sender || active === document.body || !active?.isConnected);
+    sender = null;
+    // On a touch screen the focus opens the keyboard over the page.
+    if (!target || matchMedia("(pointer: coarse)").matches) return;
+    if (asked || (first && (active === document.body || !active))) parts.get(`${target.key}\n${shape(target)}`).input()?.focus();
+  };
+
   return {
     /// Draws a description, or throws `Unreadable` and leaves what is there.
-    draw(screen) {
-      const body = read(screen);
-      const first = !parts.size, active = document.activeElement;
-      next = new Map();
-      const made = body.map(draw);
-      place(el, made);
-      parts = next;
-      const flat = (nodes) => nodes.flatMap((n) => [n, ...flat(n.of || [])]);
-      const target = flat(body).find((n) => n.focus);
-      const asked = sender && (active === sender || active === document.body || !active?.isConnected);
-      sender = null;
-      // On a touch screen the focus opens the keyboard over the page.
-      if (!target || matchMedia("(pointer: coarse)").matches) return;
-      if (asked || (first && (active === document.body || !active))) parts.get(`${target.key}\n${shape(target)}`).input()?.focus();
-    },
+    draw: (screen) => put(read(screen)),
+    /// Draws one that was read.
+    show: put,
   };
 }

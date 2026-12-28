@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use ark_core::plugin::{suggest, Links, Plugin, PluginError};
 use ark_core::section::{SectionError, Value};
-use ark_store::plugins::{PluginWrite, PluginsError, WRITES_A_DAY};
+use ark_store::plugins::{PluginOffer, PluginWrite, PluginsError, MAX_PLUGIN_OFFERS, WRITES_A_DAY};
 use ark_store::sections::{Batch, Found, Offer, Search};
 use ark_store::Store;
 use serde_json::{json, Value as Json};
@@ -531,4 +531,106 @@ fn a_field_it_only_reads_is_never_written() {
     }
     let less = json!([{ "op": "increase", "row": "start-1", "field": "copies", "by": "-1" }]);
     write(&store, "k", less).unwrap();
+}
+
+fn offered(id: &str, version: &str, source: &str) -> PluginOffer {
+    let plugin = Plugin {
+        id: id.into(),
+        version: version.into(),
+        source: source.into(),
+        ..desk()
+    };
+    let by = "Clerk".into();
+    PluginOffer { by, plugin }
+}
+
+#[test]
+fn an_offered_plugin_does_nothing_until_the_person_installs_what_they_saw() {
+    let store = library();
+    let sections = store.sections(SCOPE).unwrap();
+    let first = offered("desk", "1", "agent-1");
+    store.offer_plugin(SCOPE, &first).unwrap();
+    assert!(store.plugins(SCOPE).unwrap().is_empty());
+    assert_eq!(
+        refused(rows(&store, "books", json!({}))),
+        PluginError::UnknownPlugin("desk".into())
+    );
+    assert_eq!(store.sections(SCOPE).unwrap(), sections);
+    assert!(store.plugin_offers("elsewhere").unwrap().is_empty());
+
+    // The agent changed it while the person was looking at the first.
+    let second = offered("desk", "2", "agent-1");
+    store.offer_plugin(SCOPE, &second).unwrap();
+    assert_eq!(store.plugin_offers(SCOPE).unwrap(), [second.clone()]);
+    let links = suggest(&first.plugin, &sections);
+    let installed = store
+        .install_plugin(SCOPE, first.plugin, links.clone(), None)
+        .unwrap();
+    assert_eq!(installed.now.plugin.version, "1");
+    assert_eq!(store.plugin_offers(SCOPE).unwrap(), [second.clone()]);
+
+    store
+        .install_plugin(SCOPE, second.plugin.clone(), links, None)
+        .unwrap();
+    assert!(store.plugin_offers(SCOPE).unwrap().is_empty());
+    let again = refused(store.offer_plugin(SCOPE, &second));
+    assert_eq!(again, SectionError::Taken("Desk".into()).into());
+}
+
+#[test]
+fn only_who_made_a_plugin_offers_another_version_of_it() {
+    let store = installed();
+    let other = PluginError::OtherSource("desk".into());
+    let stolen = offered("desk", "2", "agent-2");
+    assert_eq!(refused(store.offer_plugin(SCOPE, &stolen)), other);
+
+    store
+        .offer_plugin(SCOPE, &offered("shelf", "1", "agent-1"))
+        .unwrap();
+    let other = PluginError::OtherSource("shelf".into());
+    let stolen = offered("shelf", "2", "agent-2");
+    assert_eq!(refused(store.offer_plugin(SCOPE, &stolen)), other);
+    assert_eq!(store.plugin_offers(SCOPE).unwrap()[0].plugin.version, "1");
+}
+
+#[test]
+fn offers_have_an_end_and_a_plugin_that_does_not_hold_is_not_one() {
+    let store = library();
+    let mut broken = offered("desk", "1", "agent-1");
+    broken.plugin.code = " ".into();
+    assert_eq!(
+        refused(store.offer_plugin(SCOPE, &broken)),
+        PluginError::Code
+    );
+    for at in 0..MAX_PLUGIN_OFFERS {
+        let offer = offered(&format!("p{at}"), "1", "agent-1");
+        store.offer_plugin(SCOPE, &offer).unwrap();
+    }
+    let more = offered("more", "1", "agent-1");
+    assert!(store.offer_plugin(SCOPE, &more).is_err());
+    store
+        .offer_plugin(SCOPE, &offered("p0", "2", "agent-1"))
+        .unwrap();
+    store.discard_plugin_offer(SCOPE, "p1").unwrap();
+    store.offer_plugin(SCOPE, &more).unwrap();
+}
+
+#[test]
+fn a_list_made_for_a_plugin_knows_the_other_names_of_its_columns() {
+    let store = library();
+    let mut desk = desk();
+    desk.tables.truncate(1);
+    desk.tables[0].title = "Shelf".into();
+    desk.tables[0].fields[1].also = vec!["Ejemplares".into()];
+    store
+        .install_plugin(SCOPE, desk.clone(), Links::new(), None)
+        .unwrap();
+    let sections = store.sections(SCOPE).unwrap();
+    let shelf = sections.iter().find(|s| s.title == "Shelf").unwrap();
+    assert_eq!(shelf.fields[1].also, ["Ejemplares"]);
+
+    desk.tables[0].fields[1].also = vec!["Ejemplares".into(); 21];
+    let why = refused(store.install_plugin(SCOPE, desk, Links::new(), None));
+    let (what, max) = ("names of a column", 20);
+    assert_eq!(why, SectionError::TooMany { what, max }.into());
 }

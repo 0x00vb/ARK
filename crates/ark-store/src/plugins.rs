@@ -14,10 +14,13 @@ use crate::sections::{read, ByPlugin, Found, RowOp, Search, SectionsError, Writt
 use crate::{RecordTransaction, Store, StoreError};
 
 const PLUGIN: &str = "plugin";
+/// Plugins that wait for the person, by the plugin's id: one of each.
+const OFFER: &str = "plugin_offer";
 /// What a plugin wrote today and how much its undo holds, by plugin.
 const USE: &str = "plugin_use";
 
 pub const MAX_PLUGINS: usize = 20;
+pub const MAX_PLUGIN_OFFERS: usize = 5;
 pub const MAX_WRITES: usize = 100;
 pub const WRITES_A_DAY: u32 = 5_000;
 const DAY: u64 = 24 * 60 * 60 * 1000;
@@ -68,6 +71,14 @@ pub struct Version {
     pub links: Links,
 }
 
+/// A plugin someone proposes. It cannot run and has no links until the person installs it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginOffer {
+    /// Who the person is told it comes from. `plugin.source` is who may offer another version.
+    pub by: String,
+    pub plugin: Plugin,
+}
+
 /// Changes a plugin makes together or not at all, once for each `key`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PluginWrite {
@@ -108,25 +119,54 @@ impl Store {
         self.transact_records(scope, |tx| {
             let made = make(&plugin, &mut links, &tx.sections()?, currency)?;
             tx.save_shapes(&made)?;
-            let old: Option<Installed> = tx.one(PLUGIN, &plugin.id)?;
-            let before = match old {
-                Some(old) if old.now.plugin.source != plugin.source => {
-                    return Err(PluginError::OtherSource(plugin.id).into());
-                }
+            let before = match tx.replaced(&plugin)? {
                 Some(old) if old.now.plugin == plugin => old.before,
-                Some(old) => Some(old.now),
-                None if tx.all::<Installed>(PLUGIN)?.len() >= MAX_PLUGINS => {
-                    let (what, max) = ("plugins", MAX_PLUGINS);
-                    return Err(SectionError::TooMany { what, max }.into());
-                }
-                None => None,
+                old => old.map(|old| old.now),
             };
+            // One offered since the person looked is another, and still waits.
+            let offered: Option<PluginOffer> = tx.one(OFFER, &plugin.id)?;
+            if offered.is_some_and(|offer| offer.plugin == plugin) {
+                tx.gone(OFFER, &plugin.id)?;
+            }
             let now = Version { plugin, links };
             tx.open_all(&now)?;
             let installed = Installed { now, before };
             tx.put(PLUGIN, &installed.now.plugin.id, &installed)?;
             Ok(installed)
         })
+    }
+
+    /// Keeps a plugin for the person to look at. It takes the place of an earlier one with its id.
+    pub fn offer_plugin(&self, scope: &str, offer: &PluginOffer) -> Result<()> {
+        let plugin = &offer.plugin;
+        plugin.check()?;
+        self.transact_records(scope, |tx| {
+            if tx
+                .replaced(plugin)?
+                .is_some_and(|old| old.now.plugin == *plugin)
+            {
+                return Err(SectionError::Taken(plugin.name.clone()).into());
+            }
+            match tx.one::<PluginOffer>(OFFER, &plugin.id)? {
+                Some(earlier) if earlier.plugin.source != plugin.source => {
+                    return Err(PluginError::OtherSource(plugin.id.clone()).into());
+                }
+                None if tx.list_records(OFFER)?.len() >= MAX_PLUGIN_OFFERS => {
+                    let (what, max) = ("open offers", MAX_PLUGIN_OFFERS);
+                    return Err(SectionError::TooMany { what, max }.into());
+                }
+                _ => {}
+            }
+            Ok(tx.put(OFFER, &plugin.id, offer)?)
+        })
+    }
+
+    pub fn plugin_offers(&self, scope: &str) -> Result<Vec<PluginOffer>> {
+        self.transact_records(scope, |tx| Ok(tx.all(OFFER)?))
+    }
+
+    pub fn discard_plugin_offer(&self, scope: &str, id: &str) -> Result<()> {
+        self.transact_records(scope, |tx| Ok(tx.gone(OFFER, id)?))
     }
 
     /// Links an installed plugin again, as an install does.
@@ -252,6 +292,21 @@ impl RecordTransaction<'_> {
     fn plugin(&self, id: &str) -> Result<Installed> {
         let found = self.one(PLUGIN, id)?;
         Ok(found.ok_or_else(|| PluginError::UnknownPlugin(id.to_string()))?)
+    }
+
+    /// What `plugin` would take the place of, when it may be installed.
+    fn replaced(&self, plugin: &Plugin) -> Result<Option<Installed>> {
+        let old: Option<Installed> = self.one(PLUGIN, &plugin.id)?;
+        match &old {
+            Some(old) if old.now.plugin.source != plugin.source => {
+                Err(PluginError::OtherSource(plugin.id.clone()).into())
+            }
+            None if self.list_records(PLUGIN)?.len() >= MAX_PLUGINS => {
+                let (what, max) = ("plugins", MAX_PLUGINS);
+                Err(SectionError::TooMany { what, max }.into())
+            }
+            _ => Ok(old),
+        }
     }
 
     fn open<'a>(&self, version: &'a Version, role: &str) -> Result<(Opened<'a>, Section)> {

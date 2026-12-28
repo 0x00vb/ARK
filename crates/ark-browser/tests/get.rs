@@ -612,19 +612,30 @@ impl BlobResolver for NoBlobs {
     }
 }
 
-/// The service reads `ARK_BROWSER_BIN` and `ARK_BROWSER_GET`: tests that set them take turns.
-static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// No installed browser, wherever this runs: the override names a file that is not there.
-fn no_installed_browser() {
-    std::env::set_var("ARK_BROWSER_BIN", "/no/such/browser");
-    std::env::remove_var("ARK_BROWSER_GET");
+/// Where a test installs a browser: nothing is there until it writes one, wherever this runs.
+fn installed(f: &Fixture) -> PathBuf {
+    f.dir.path().join("installed-browser")
 }
 
 fn service(f: &Fixture, getter: Arc<Getter>) -> Arc<BrowserService> {
     BrowserService::new(f.dir.path().join("service"))
         .allow_private(true)
         .getting(getter)
+        .installed_at(installed(f))
+}
+
+/// A service that never fetches a browser, as with `ARK_BROWSER_GET=off`.
+fn never_fetches(f: &Fixture) -> Arc<BrowserService> {
+    let root = f.dir.path().join("service");
+    let getter = Getter::new(
+        root.join("chrome"),
+        Source::Off,
+        Bounds::default(),
+        std::process::id(),
+    );
+    BrowserService::new(root)
+        .getting(getter)
+        .installed_at(installed(f))
 }
 
 fn unready(seen: Seen) -> Unready {
@@ -639,8 +650,6 @@ async fn an_installed_browser_wins_and_one_installed_later_is_found_at_next_star
     let Some(f) = Fixture::new(100_000).await else {
         return;
     };
-    let _env = ENV.lock().await;
-    no_installed_browser();
     f.server.set(Mode::Silent);
     let svc = service(&f, f.getter(1, bounds()));
     assert!(svc.browser().is_none());
@@ -652,14 +661,13 @@ async fn an_installed_browser_wins_and_one_installed_later_is_found_at_next_star
     })
     .await;
     // A browser is installed while ARK is still getting its own: the next look uses it.
-    let installed = f.dir.path().join("installed-browser");
+    let installed = installed(&f);
     std::fs::write(&installed, program(&f.dir.path().join("installed-ran"))).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    std::env::set_var("ARK_BROWSER_BIN", &installed);
     assert_eq!(svc.browser(), Some(installed));
     let next = surface.snapshot(640, 480).await;
     assert!(
@@ -682,8 +690,6 @@ async fn an_agent_call_waits_for_the_get_within_its_bound() {
     let Some(f) = Fixture::new(1_000_000).await else {
         return;
     };
-    let _env = ENV.lock().await;
-    no_installed_browser();
     f.server.set(Mode::Slow);
     let ctx = RunCtx::new(&NoBlobs);
     let open = json!({ "url": "http://127.0.0.1:1/" });
@@ -730,11 +736,7 @@ async fn a_fetch_turned_off_says_install_and_an_agent_is_told_so() {
     let Some(f) = Fixture::new(100_000).await else {
         return;
     };
-    let _env = ENV.lock().await;
-    no_installed_browser();
-    std::env::set_var("ARK_BROWSER_GET", "off");
-    let svc = BrowserService::new(f.dir.path().join("service")).allow_private(true);
-    std::env::remove_var("ARK_BROWSER_GET");
+    let svc = never_fetches(&f).allow_private(true);
     let why = unready(svc.surface("chat").snapshot(640, 480).await.unwrap());
     assert_eq!(
         why,
@@ -761,11 +763,7 @@ async fn an_address_that_is_refused_is_refused_before_the_wait_for_a_browser() {
     let Some(f) = Fixture::new(100_000).await else {
         return;
     };
-    let _env = ENV.lock().await;
-    no_installed_browser();
-    std::env::set_var("ARK_BROWSER_GET", "off");
-    let svc = BrowserService::new(f.dir.path().join("service"));
-    std::env::remove_var("ARK_BROWSER_GET");
+    let svc = never_fetches(&f);
     let error = svc
         .for_owner("agent")
         .run(

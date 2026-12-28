@@ -192,6 +192,9 @@ pub struct BrowserService {
     getter: Arc<Getter>,
     /// How long an agent waits for it before being told to try again.
     get_wait: Duration,
+    /// The one place an installed browser is looked for, instead of `ARK_BROWSER_BIN` and
+    /// where installers put one (tests: what is installed does not depend on the computer).
+    installed_at: Option<PathBuf>,
     /// Where profiles live: `fresh` (wiped at each start) and `signed-in` (kept).
     root: PathBuf,
     private: bool,
@@ -227,6 +230,7 @@ impl BrowserService {
                 std::process::id(),
             ),
             get_wait: GET_WAIT,
+            installed_at: None,
             private: false,
             signed_headless: std::env::var_os("ARK_BROWSER_HEADLESS").is_some(),
             idle: IDLE,
@@ -322,16 +326,31 @@ impl BrowserService {
         Arc::new(s)
     }
 
+    /// Look for an installed browser only at `path`, read again at each look (tests).
+    pub fn installed_at(self: Arc<Self>, path: impl Into<PathBuf>) -> Arc<Self> {
+        let mut s = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("set before sharing"));
+        s.installed_at = Some(path.into());
+        Arc::new(s)
+    }
+
+    /// The installed browser, read now.
+    fn installed(&self) -> Option<PathBuf> {
+        match &self.installed_at {
+            Some(path) => path.is_file().then(|| path.clone()),
+            None => cdp::find_browser(),
+        }
+    }
+
     /// A browser on this computer now: an installed one, else ARK's own when it is in place.
     /// Nothing is fetched.
     pub fn browser(&self) -> Option<PathBuf> {
-        cdp::find_browser().or_else(|| self.getter.installed())
+        self.installed().or_else(|| self.getter.installed())
     }
 
     /// A browser to run, or why not yet. The first need starts the fetch of ARK's own;
     /// `restart` asks again after a failure the person may have fixed.
     fn look(&self, restart: bool) -> Look {
-        match cdp::find_browser() {
+        match self.installed() {
             Some(path) => Look::Ready(path),
             None => self.getter.look(restart),
         }

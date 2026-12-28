@@ -28,8 +28,6 @@ async fn the_pinned_browser_is_fetched_from_google_and_opens_a_page() {
         eprintln!("skipped: set ARK_BROWSER_LIVE_GET=1");
         return;
     }
-    // No installed browser may answer instead of the fetched one.
-    std::env::set_var("ARK_BROWSER_BIN", "/no/such/browser");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -49,7 +47,10 @@ async fn the_pinned_browser_is_fetched_from_google_and_opens_a_page() {
 
     let store = tempfile::tempdir().unwrap();
     let store_path = store.path().to_path_buf();
-    let service = BrowserService::new(store.path().join("browser")).allow_private(true);
+    // No installed browser may answer instead of the fetched one.
+    let service = BrowserService::new(store.path().join("browser"))
+        .allow_private(true)
+        .installed_at(store.path().join("no-installed-browser"));
     assert!(service.browser().is_none(), "nothing fetched yet");
     let started = Instant::now();
     let opened = service

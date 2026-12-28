@@ -1201,7 +1201,9 @@ async fn a_far_browser_open_during_a_get_answers_within_the_link_limit_and_says_
         Bounds::default(),
         std::process::id(),
     );
-    let service = BrowserService::new(dir_b.path().join("browser")).getting(getter);
+    let service = BrowserService::new(dir_b.path().join("browser"))
+        .getting(getter)
+        .installed_at(dir_b.path().join("no-installed-browser"));
     let tokens = Tokens::in_store(dir_b.path());
     let token = tokens.create("laptop").unwrap();
     let provider: Arc<dyn ark_model::Provider> = model("B");

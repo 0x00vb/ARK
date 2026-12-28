@@ -197,7 +197,7 @@ test("only a press prints: the paper alone, black on white in the dark, on a rol
   for (const width of [272, 720]) {
     await page.setViewportSize({ width, height: 600 });
     const seen = await page.evaluate(() => ({ wide: document.documentElement.scrollWidth, cut: [...document.querySelectorAll(".pl-paper .sect-row > .sect-cell")].filter((c) => c.scrollWidth > c.clientWidth + 1).length, ink: getComputedStyle(document.querySelector(".pl-paper .pl-value")).color, ground: [document.documentElement, document.querySelector(".pl-paper .sect-heads")].map((e) => getComputedStyle(e).backgroundColor) }));
-    assert.deepEqual(seen, { wide: width, cut: 0, ink: "rgb(0, 0, 0)", ground: ["rgb(255, 255, 255)", "rgb(255, 255, 255)"] });
+    assert.deepEqual(seen, { wide: width, cut: 0, ink: "rgb(0, 0, 0)", ground: ["rgb(255, 255, 255)", "rgba(0, 0, 0, 0)"] }, "white, and nothing of its own under the headings");
     if (process.env.ARK_UI_SHOTS) await page.screenshot({ path: `${process.env.ARK_UI_SHOTS}/paper-${width}.png` });
   }
   for (const wrong of [{ name: "A", body: [{ is: "field", key: "a", label: "A" }] }, { name: "A", body: [{ is: "button", key: "a", text: "A" }] }, { name: 3, body: [] }, { name: "A" }]) assert.equal(await draw(screen(wrong)), "Unreadable");

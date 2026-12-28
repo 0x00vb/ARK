@@ -4260,6 +4260,23 @@ scenarios["plugin-offer"] = async (page) => {
   await inside.waitFor({ state: "hidden" });
   assert.equal(await by.innerText(), "Offered by ARK");
   assert.equal(await page.locator("iframe").count(), 0, "what is not tried does not run");
+  // Again, and closed while it opens: nothing is left running, and no copy.
+  const sent = [];
+  page.on("request", (r) => { const body = r.postData() || ""; if (body.includes("folder_plugins")) sent.push(JSON.parse(body)); });
+  await button("Try").click();
+  await who.waitFor();
+  assert.equal(await inside.locator(".sect-row").count(), 0, "a new copy");
+  await button("Back").click();
+  await page.evaluate(() => { const at = document.querySelector(".pl-sheet"); [...at.querySelectorAll("button")].find((b) => b.textContent === "Try").click(); at.close(); });
+  await page.waitForTimeout(600);
+  assert.equal(await page.locator("iframe").count(), 0);
+  const ops = JSON.stringify(sent);
+  assert.deepEqual([ops.match(/"op":"try"/g).length, ops.match(/"op":"close"/g).length], [2, 2]);
+  await page.evaluate(() => { const a = document.querySelector("a.app-link"); window.was = a.dataset.place; a.dataset.place = "plugins/made-none"; });
+  await link("Lending").click();
+  await page.locator("#toast").getByText("It is not here any more. Ask for it again.").waitFor();
+  await page.evaluate(() => { document.querySelector("a.app-link").dataset.place = window.was; });
+  await link("Lending").click();
 
   // Added: it starts empty, on the real lists.
   await button("Add Lending").click();

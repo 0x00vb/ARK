@@ -78,7 +78,7 @@ pub struct Version {
 pub struct PluginOffer {
     /// Who the person is told it comes from. `plugin.source` is who may offer another version.
     pub by: String,
-    /// When, in milliseconds. Past [`MAX_PLUGIN_OFFERS`] the oldest goes.
+    /// When, in milliseconds. Past [`MAX_PLUGIN_OFFERS`] the oldest of who made it goes.
     pub at: u64,
     pub plugin: Plugin,
 }
@@ -157,6 +157,8 @@ impl Store {
                     return Err(PluginError::OtherSource(plugin.id.clone()).into());
                 }
             }
+            // One who offers a lot drops their own, never another's.
+            others.retain(|other| other.plugin.source == plugin.source);
             others.sort_by_key(|other| std::cmp::Reverse(other.at));
             for old in others.iter().skip(MAX_PLUGIN_OFFERS - 1) {
                 tx.gone(OFFER, &old.plugin.id)?;

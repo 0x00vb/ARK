@@ -617,6 +617,8 @@ fn offers_have_an_end_and_a_plugin_that_does_not_hold_is_not_one() {
         };
         store.offer_plugin(SCOPE, &offer).unwrap();
     };
+    let theirs = offered("theirs", "1", "agent-2");
+    store.offer_plugin(SCOPE, &theirs).unwrap();
     for at in 0..MAX_PLUGIN_OFFERS {
         put(&format!("p{at}"), at);
     }
@@ -626,7 +628,7 @@ fn offers_have_an_end_and_a_plugin_that_does_not_hold_is_not_one() {
     let mut kept: Vec<_> = store.plugin_offers(SCOPE).unwrap();
     kept.sort_by_key(|offer| offer.at);
     let kept: Vec<_> = kept.iter().map(|offer| offer.plugin.id.as_str()).collect();
-    assert_eq!(kept, ["p2", "p3", "p4", "p0", "more"]);
+    assert_eq!(kept, ["theirs", "p2", "p3", "p4", "p0", "more"]);
 }
 
 #[test]

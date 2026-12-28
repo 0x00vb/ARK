@@ -57,6 +57,10 @@ enum Operation {
         #[serde(default)]
         currency: Option<Currency>,
     },
+    /// Ends a trial, with its copy.
+    Close {
+        handle: String,
+    },
     /// The links a plugin would get, and what it replaces. Nothing changes.
     Suggest {
         plugin: Plugin,
@@ -176,6 +180,7 @@ impl Host {
             Operation::List {}
                 | Operation::Offer { .. }
                 | Operation::Try { .. }
+                | Operation::Close { .. }
                 | Operation::Suggest { .. }
                 | Operation::Changes { .. }
                 | Operation::Open { .. }
@@ -217,6 +222,13 @@ impl Host {
                     answer["part"] = json!(part);
                     Ok(answer)
                 })
+            }
+            Operation::Close { handle } => {
+                let mut open = self.plugins_open.lock().unwrap();
+                open.retain(|at, open| {
+                    *at != handle || open.project != project || open.trial.is_none()
+                });
+                Ok(json!({}))
             }
             Operation::Suggest { plugin } => (|| {
                 plugin.check().map_err(PluginsError::Refused)?;

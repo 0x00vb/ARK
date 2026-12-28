@@ -238,6 +238,14 @@ async fn a_trial_is_seen_in_the_plugin_and_nowhere_else() {
     let kept = &kept["handle"];
     assert_eq!(w.code(kept, "rows", ask.clone()).await["count"], 0);
 
+    // Closed, a trial is over. What is installed is not closed like that.
+    let closed = w.person("try", trial.clone()).await;
+    for handle in [&closed["handle"], kept] {
+        w.person("close", json!({ "handle": handle })).await;
+    }
+    assert_eq!(w.code(&closed["handle"], "rows", ask.clone()).await, ended);
+    assert_eq!(w.code(kept, "rows", ask.clone()).await["count"], 0);
+
     // Trials end each other, never what is installed.
     let first = w.person("try", trial.clone()).await;
     for _ in 0..4 {

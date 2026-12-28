@@ -4369,9 +4369,11 @@ scenarios.sections = async (page) => {
 
 /// The code of a desk that lends tools: a name and Enter lends one, and the list says what is out.
 const DESK = String.raw`
-let n = 0, fees; const waits = new Map();
+let n = 0, fees, last = ""; const waits = new Map();
 const ask = (op, input) => new Promise((done) => { waits.set(++n, done); ark.send({ ask: n, op, input }); });
-const draw = async (wrong = "") => {
+// What was said stays when rows change, until the person does something else.
+const draw = async (wrong = last) => {
+  last = wrong;
   const tools = await ask("rows", { role: "tools" }), loans = await ask("rows", { role: "loans" });
   const out = loans.value?.rows || [];
   ark.send({ screen: { body: [{ is: "row", key: "all", of: [

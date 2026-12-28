@@ -207,7 +207,8 @@ function terminal(el, params, ark) {
   }));
 
   const ro = new ResizeObserver(() => fit());
-  ro.observe(el);
+  // Not `el`: while the pane, a size container, opens, WebKit gives what is in it a size of 0 first.
+  ro.observe(el.parentElement);
   const retheme = () => s.term && (s.term.options.theme = theme());
   addEventListener("ark:theme", retheme);
   const replay = async () => {
@@ -236,7 +237,7 @@ function terminal(el, params, ark) {
   }));
   return {
     focus: () => ({ surface: { kind_tag: "terminal", title: "Terminal" } }),
-    update: (p) => p?.locator && write(typedCommand(p.locator)),
+    update: (p) => { fit(); if (p?.locator) write(typedCommand(p.locator)); },
     refresh: () => setTimeout(() => { fit(); s.term?.focus(); }, 0),
     reconnect: replay,
     // Closing the tab keeps the shell; reopening re-attaches with its scrollback.

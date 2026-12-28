@@ -11,6 +11,17 @@
 | Needs | Every linked computer and ARK Cloud on this version |
 | Next | Desktop 0.38.0 pins this tag |
 
+# What the combined gate found before v0.74.0 (2026-12-28)
+
+| Item | State |
+|---|---|
+| Where | Tree `ark-combined`: slice D, automatic updates, the browser, charts and the plugin choice fix, on main as 734e107d. Logs `../board/evidence/auto-update-20261228/combined-ci*.log` |
+| Round 1, 2c5bc9d4 | 4 browser tests found this Mac's Chrome: `find_browser` looks in /Applications when the variable names no file. `BrowserService::installed_at(path)` (a9090815): tests say where the installed browser is, no test sets an environment variable. Passed here (Chrome) and on the other MacBook (none) |
+| Rounds 2 and 3 | A page walk or a WebKit file fails when the test reloads or leaves the page while a call is in flight. WebKit reports the cut fetch as an error of the page, even when the promise is caught, and a test's server sees "aborted". The product is not at fault. A change to the page that held calls at `beforeunload` was dropped: a save on a timer could wait and never be sent. The tests now drop only that error, only while the test itself navigates (`page.mjs`, `upload-drafts.test.mjs`). Each filter has three checks: dropped during a reload; fails with no reload; fails with the filter off. Two walks, 96 runs twelve at once: 7 of 96 failed before, 0 of 96 after |
+| Also | The image walk dropped before its chat had loaded ("This chat has no resource location", 1 of 96): it waits for the chat now. Playwright splits WebKit's text at the colon of "http:", so the filter reads the first line of the stack |
+| Round 4, 734e107d | All checks passed, 417 s. No product code changed after a9090815 |
+| Known, old | The Processes panel reports "ResizeObserver loop" under load: 4 of 60 runs, fifteen at once, on 734e107d. `processes.js` is unchanged since 0.73.0. Fix on branch `procpane` (c7c13dc7), the pattern of 9a956f37, not pushed: its run after waits for WebKit (card 76850499) |
+
 # What an agent is told to make a screen that works (2026-12-28)
 
 | Item | State |
@@ -32,13 +43,13 @@
 | Live fixes (2) | A bare name of an agent in another project answers with `"name in project"` (`elsewhere_hint`, `tools.rs`); Ask first and Auto are the only words for acting alone, with a second card row for scheduled work and work from other agents; the folder refusal lists its rules. Page test edited, not run |
 | Review fixes (QA, 2026-12-28) | Replay id lowercase hex only (`lower.rs`). A failed call or an unreadable answer is `NotKnown` ("may not have changed"); the far side answers each chat by title, keeps `done.chats`, and a chat it cannot read no longer ends the operation; the line names the chats that changed and those that did not. Undo sits before the far sentence. The merged chats row names up to three chats, else "In its chats (n chats)". `Acts` is `auto` and `manual` (`alone` and `ask` still read; a protocol input, not stored). `agents.move` may make a new last folder at Allow (`team::folder_or_new`, rules read again at Allow, card note "New folder", Undo leaves it) |
 | Review tests | MacBook: `ark-orchestrate` 497, `ark-core` and `ark-interact` with it 698 in all, `ark-ui` lib 158, `orchestration` 38, `hub` 41, `places` 69 of 70 (the known one); clippy `-D warnings` clean on the four crates. Each fix fails its test when reverted: id case, `NotKnown`, chats in the answer, unreadable chat, merged title, Undo of two rows, enum words, no folder made, no re-check at Allow, no rules for a new folder, no parent resolve |
-| Not verified | The page tests (`approval-card.test.mjs`, edited for the Undo position and the chat titles, not run), WebKit, `scripts/ci.sh`. A chat that fails to write on the far side (only an unreadable agent is tested). Not now at a real card for a new folder (the read makes nothing; tested at the host) |
+| Not verified | A chat that fails to write on the far side (only an unreadable agent is tested). Not now at a real card for a new folder (the read makes nothing; tested at the host) |
 
 # Automatic updates that restart only when quiet (ADR 0054 amendment) (2026-12-28)
 
 | Item | State |
 |---|---|
-| Plan | `../board/evidence/auto-update-20261228/PLAN.md`. Branch `autoupdate`, worktree `ark-autoupdate`, on main 97ba2808. Not merged, not tagged |
+| Plan | `../board/evidence/auto-update-20261228/PLAN.md`. Branch `autoupdate`, worktree `ark-autoupdate`, on main 97ba2808. In v0.74.0 |
 | Change | `ark-orchestrate/src/gate.rs` (`Admission`, a flag and a count), `enter()` in `Orchestrator::start`, the reflect spawn, `start_turn_with`, `apply_client_mutation` and `lend_begin`. `ark-ui/src/host/quiet.rs` (`Host::blocker`, `restart_when_quiet`, `person_input`, `hold`). `updates.rs`: the stored bool, the 6 h check, the 15 s watcher, a pure `decide`. Four Tauri commands (`ark_update_auto`, `ark_update_set_auto`, `ark_update_input`, `ark_update_hold`). Page: `ark.updates.auto/setAuto/input/hold`, the switch in Settings, General |
 | Decisions | Only a Terminal with a program in front blocks (the PTY's foreground group is not the shell's, or a program terminal that has not ended); an idle shell does not, and its scrollback is lost on an automatic restart. A program an agent started or one in a Terminal, or something open in a window (also a hidden one), is named in the notice after 24 h (`Waiting`). `Status::Ready` carries `auto` and `waiting_on`. Tasks waiting in `Queued` do not count (a restart recovers them); a refused submit stores no task. A queued message refused by the gate stays queued. The phone gets `503 mutation_unavailable` with `retryAfterSeconds` 5, which ark-ios already retries. `hold()` is taken once, in `web/js/hold.js` |
 | Not done | Linux restart not run. A real signed update through a release build (dogfood). A refused drain leaves a queued message waiting until the next turn end or relaunch (the window where the gate is closed and the restart is then called off lasts microseconds) |
@@ -48,14 +59,13 @@
 
 | Item | State |
 |---|---|
-| Where | Branch `browserget`, worktree `ark-browserget`, not pushed, not tagged. Plan `../board/evidence/browser-get-20261228/PLAN.md` (sections after 13 win) |
+| Where | In v0.74.0. Plan `../board/evidence/browser-get-20261228/PLAN.md` (sections after 13 win) |
 | Change | `ark_browser::get`: one `Getter` per process, one pure `GetState::apply`, pinned Chrome for Testing (159.0.8154.112, four platforms, `get/pins.rs` written by `scripts/browser-pins.mjs`). Every process holds a shared lock on `<copy>/in-use` for the copies it may run, and cleaning removes an old copy only when it takes that lock exclusive. Pinned sha256 before unpacking, https only, no redirects, resume by range, a lock whose file time is touched on progress, winner check on rename. The pane shows a bar, keeps the typed address, and after 10 minutes with no byte says "Install Chrome on {computer} to use the Browser." An agent's `browser.*` waits up to 10 minutes. `ARK_BROWSER_GET=off` (set by `scripts/ci.sh`) |
 | Breaking | `BrowserService::browser()` returns `Option<PathBuf>` and fetches nothing; `Surface::snapshot` returns `Seen`; `open` and `reload` return `Option<Unready>` |
 | Tests | Run on the other MacBook (no Chrome): `ark-browser` all, 98 pass (lib 56, `browser` 23, `get` 19; one lib test and the live one ignored); `hub` 40; `ark-ui` lib 152; `places` 63 of 64 (the known `resources_keep_the_opening_chat_location_after_the_window_moves`); clippy `-D warnings` on the workspace, fmt, hygiene, docs-crates. Here: `browser-route.test.mjs` 21, page scenario `browserget` (light, dark, 320 px, keyboard) and `framerefused`, `browserdown`, `visit`, `browserview`, `advanced_file_viewers`. Logs and screenshots `../board/evidence/browser-get-20261228/` |
 | Live | `ARK_BROWSER_LIVE_GET=1 cargo test -p ark-browser --test get_live -- --ignored --nocapture` on the MacBook: fetched the real archive from Google, ran `--version` ("Google Chrome for Testing 159.0.8154.112"), opened a page and read its title, in 18 s; its temporary store was deleted |
 | Mutations | Each fails the named test: hash check off (`a_wrong_hash_never_unpacks_or_runs_anything`), path and link checks off (`an_entry_or_link_outside_the_folder_is_refused`), a waiter that ignores freshness (`a_frozen_holder_does_not_stop_another_process_from_getting_its_own_copy`), freshness reversed (`two_processes_share_one_download`), the rename winner check off (`two_finished_copies_end_with_one_in_place`), the refused address after the wait (`an_address_that_is_refused_is_refused_before_the_wait_for_a_browser`), cleaning without the `in-use` lock (`a_copy_another_process_may_run_is_kept_and_a_free_one_is_removed`); page: no `waiting` branch, no queue, Back and Reload not held, the getting bar not cleared when the install line comes (the node and page tests) |
-| Not verified | Windows (fixtures ran on macOS), `--version` on Linux (the fixture only), the page in Desktop's own window, a second real computer through a link, the full `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` |
-| Next | Review by `qa`, then a release (`docs/RELEASING.md`, row 9b: the pins) and Desktop's pin |
+| Not verified | Windows (fixtures ran on macOS), `--version` on Linux (the fixture only), the page in Desktop's own window, a second real computer through a link |
 
 # Charts, Excel and the product pass on main, plugins in Chromium (2026-12-28)
 

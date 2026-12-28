@@ -1011,6 +1011,8 @@ function popover(anchor, children, { above = false, end = false, onClose } = {})
   if (!above && r.bottom + height + 18 > window.innerHeight && r.top >= height + 18) above = true;
   if (above) {
     el.style.bottom = `${Math.max(12, Math.min(window.innerHeight - r.top + 6, window.innerHeight - height - 12))}px`;
+    // One that grows after it opened scrolls, and keeps its top in the window.
+    el.style.maxHeight = `${Math.max(0, window.innerHeight - parseFloat(el.style.bottom) - 12)}px`;
     el.classList.add("above");
     el.style.transformOrigin = end ? "bottom right" : "bottom left";
   } else el.style.top = `${Math.max(12, Math.min(r.bottom + 6, window.innerHeight - height - 12))}px`;
@@ -2222,7 +2224,7 @@ function taskOf(words) {
   const people = work.mine(), found = quickAdd(words, people), at = found.agent || work.target();
   if (!found.title || !at) return null;
   return {
-    title: found.title, icon: "plus", kind: "Add task",
+    title: found.title, icon: "plus", kind: "Add task", task: true,
     description: [dueWords(found.due), found.agent && (found.agent.title || found.agent.name)].filter(Boolean).join(" · "),
     open: async () => {
       const made = await work.add(at, found.title, { owner: found.agent?.name || PERSON, ...(found.due ? { due: found.due } : {}) });
@@ -2258,19 +2260,21 @@ async function searchChats({ scope = null, words = "" } = {}) {
   let loadError = "";
   let selected = 0;
   // The rows of the person's lists that hold what is typed, asked for as it changes.
-  let rows = [], asking = 0;
+  let rows = [], asking = 0, chosen = null, moved = false;
   const askRows = (words) => {
     clearTimeout(asking);
     if (scope || !lists || words.length < 2) { rows = []; return; }
-    asking = setTimeout(async () => {
-      const found = await lists.search(words);
+    asking = setTimeout(() => lists.search(words, (at, found, names) => {
       if (generation !== searchGeneration || input.value.trim() !== words) return;
-      rows = found.map(({ at, row, names }) => {
+      rows = [...rows.filter((item) => item.asked === words), ...found.map((row) => {
         const [first, ...rest] = shownFields(at.section).map((f) => show(f, row.values[f.id], { names, decimals: at.decimals }));
-        return { title: first, description: rest.filter(Boolean).slice(0, 2).join(" · "), icon: "sheet", kind: at.section.title, open: () => showView(`${SECTION}${at.section.id}`, { row: row.id }) };
-      });
+        return { title: first, description: rest.filter(Boolean).slice(0, 2).join(" · "), words: rest.join("\n"), asked: words, icon: "sheet", kind: at.section.title, open: () => showView(`${SECTION}${at.section.id}`, { row: row.id }) };
+      })];
+      // What is chosen stays chosen while rows arrive; a new task only when the person went to it.
+      const on = moved || !chosen?.task ? chosen : null;
+      selected = Math.max(0, on ? paint().findIndex((item) => item === on || (item.task && on.task)) : 0);
       paint();
-    }, 120);
+    }), 120);
   };
   const close = () => {
     clearTimeout(asking);
@@ -2319,8 +2323,9 @@ async function searchChats({ scope = null, words = "" } = {}) {
     const starts = (item) => plain(item.title || "").startsWith(query) ? 0 : 1;
     const shown = scope ? items.filter((item) => !query || has(item)).slice(0, 100)
       : !query ? [...items.slice(0, 20), ...local.filter((item) => item.kind && !["Task", "Note"].includes(item.kind))]
-      : [...[...[...local, ...items].filter(has), ...rows].sort((a, b) => starts(a) - starts(b)).slice(0, 60), taskOf(input.value)].filter(Boolean);
+      : [...[...[...local, ...items].filter(has).sort((a, b) => starts(a) - starts(b)).slice(0, 60), ...rows.filter((item) => item.asked === input.value.trim() || has(item))].sort((a, b) => starts(a) - starts(b)), taskOf(input.value)].filter(Boolean);
     selected = Math.min(selected, Math.max(0, shown.length - 1));
+    chosen = shown[selected] || null;
     clear(list);
     list.setAttribute("aria-busy", String(loadState === "loading"));
     if (loadState === "loading" && !shown.length) {
@@ -2363,9 +2368,10 @@ async function searchChats({ scope = null, words = "" } = {}) {
     } else input.removeAttribute("aria-activedescendant");
     return shown;
   };
-  input.addEventListener("input", () => { selected = 0; askRows(input.value.trim()); paint(); });
+  input.addEventListener("input", () => { selected = 0; moved = false; askRows(input.value.trim()); paint(); });
   input.addEventListener("keydown", (event) => {
     const shown = paint();
+    if (event.key.startsWith("Arrow")) moved = true;
     if (event.key === "ArrowDown" && shown.length) { selected = (selected + 1) % shown.length; paint(); event.preventDefault(); }
     if (event.key === "ArrowUp" && shown.length) { selected = (selected + shown.length - 1) % shown.length; paint(); event.preventDefault(); }
     if (event.key === "Enter" && shown[selected]) { event.preventDefault(); void open(shown[selected]); }

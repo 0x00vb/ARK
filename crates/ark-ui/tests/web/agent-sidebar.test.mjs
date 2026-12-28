@@ -2683,6 +2683,28 @@ test("Search finds a row of a list by any of its fields and a note by its text, 
   assert.ok(await page.evaluate(() => [...document.querySelectorAll(".sect input, .sect textarea")].some((e) => e.value === "Óptica Lúmina")), "the row is open");
 }));
 
+test("a list that does not answer holds up no other, and rows that arrive leave the choice where it is", () => fixture(async (page, { control }) => {
+  const other = { ...clients, id: "far", title: "Far" };
+  let answer;
+  const late = new Promise((done) => { answer = done; });
+  control.sections = async ({ project, op, input }) => {
+    if (project !== "a") return { sections: [], offers: [] };
+    const page = (row) => ({ rows: [row], names: {}, count: 1, totals: {}, counts: {}, more: false });
+    if (op === "rows" && input.section === "far") { await late; return page({ ...clientRow, id: "row-2", section: "far", values: { f1: { text: "Lumina far" } } }); }
+    return op === "rows" ? page(clientRow) : { sections: [clients, other].map((section) => ({ section, rows: 1 })), offers: [], decimals: {} };
+  };
+  await page.reload();
+  await page.locator('#sidebar-rows [data-view="section:far"]').waitFor();
+  await page.locator("#search-chats").click();
+  await page.locator(".palette-input").fill("lumina");
+  await page.locator(".palette-item", { hasText: "Óptica Lúmina" }).waitFor();
+  const on = () => page.locator('.palette-item[aria-selected="true"]').innerText();
+  assert.match(await on(), /Óptica/, "the first row found, not a new task");
+  answer();
+  await page.locator(".palette-item", { hasText: "Lumina far" }).waitFor();
+  assert.match(await on(), /Óptica/, "the row that came later goes before it and does not take the choice");
+}));
+
 test("an empty page has its picture at one height, and names nobody the person does not have", () => fixture(async (page) => {
   const tops = {};
   for (const view of ["now", "plan", "notes", "documents"]) {

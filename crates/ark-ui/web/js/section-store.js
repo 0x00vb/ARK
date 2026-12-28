@@ -118,13 +118,12 @@ export class SectionStore {
 
   find(id) { return this.list().find((s) => s.section.id === id) || null; }
 
-  /// The first rows of every list that hold `words`, as `{ at, row, names }`. A list that does not answer
-  /// gives none.
-  async search(words) {
-    const lists = this.list().filter((s) => !s.unsaved && !s.away && s.rows);
-    const found = await Promise.all(lists.map((at) => this.ask(at, "rows", { section: at.section.id, search: words })
-      .then((got) => got.rows.slice(0, 5).map((row) => ({ at, row, names: got.names })), () => [])));
-    return found.flat();
+  /// The first rows of each list that hold `words`, given to `take(at, rows, names)` as that list
+  /// answers. One that does not answer holds up no other.
+  search(words, take) {
+    for (const at of this.list().filter((s) => !s.unsaved && !s.away && s.rows)) {
+      this.ask(at, "rows", { section: at.section.id, search: words }).then((got) => take(at, got.rows.slice(0, 5), got.names), () => {});
+    }
   }
 
   /// Writes `ops` once. `key` undoes them.

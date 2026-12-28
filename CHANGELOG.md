@@ -82,7 +82,15 @@
   other languages find their field, and the ones a person matched are remembered.
 - `ark_core::section_import` reads a table as rows: how a column writes amounts and dates is
   guessed from its values, told, and the person can change it.
-- `ark_files::csv_rows`: the cells of CSV text as they are written (`1.230` is not read as 1.23).
+- Import takes Excel workbooks (`.xlsx`, `.xlsm`) as it takes CSV, by the type of each cell: 1.234 in
+  a cell is 1.23 dollars, a day is that day, and nothing is asked about how a column is written. A
+  title over the names is passed over, in a CSV too. With several sheets the person picks one.
+- `section_import::read` takes cells (`Cell::Written`, `Number`, `Day`). `ark_files::csv_table` and
+  `ark_files::book_tables` read a file as them. `preview` and `import` take `text` or
+  `book: { data, sheet }`. `SectionError::NoTable`.
+- A whole number shown with zeros before it (`0042`) reads as shown, in the file view too
+  (`Fmt::Padded`). `#,##0.00 USD` is an amount, no longer a date.
+- An Office file that takes more than 512 MB once unpacked is refused.
 - Notes sit in folders. Drag a note onto a folder, or use Move to folder in its menu. A folder exists while a note is in it. `Board::folder` and `BoardChange::folder` hold its name.
 - Search in Notes, over titles, folders and what the notes say.
 - Notes link each other with `[[Name]]`. Typing `[[` offers the notes, a click opens the note or makes it, the linked note lists where it is mentioned, and links follow a new name.

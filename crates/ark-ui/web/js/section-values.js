@@ -148,6 +148,7 @@ export function refusal({ code, about }, section) {
     case "linked": return { at: null, words: "Something else uses it." };
     case "taken": return { at: null, words: "There is one with that name." };
     case "too_many": return { at: null, words: `This list is full: ${whole.format(about.max)} is the most.` };
+    case "no_table": return { at: null, words: "No table to read in that file. Save it as .xlsx, without a password, or as .csv." };
     case "too_big": return { at: null, words: "That is too much at once." };
     case "stale": return { at: null, words: "It changed since you opened it." };
     default: return { at: null, words: "Not saved. Try again." };

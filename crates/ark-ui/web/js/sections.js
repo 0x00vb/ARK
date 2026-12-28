@@ -7,6 +7,7 @@ import { NUMBERS } from "./numbers.js";
 import { boardCard, boardColumn } from "./board.js";
 import { bindContextMenu, contextMenu } from "./context-menu.js";
 import { draggable } from "./drag.js";
+import { base64 } from "./drop.js";
 import { echo, emptyState } from "./empty.js";
 import { registry } from "./ext.js";
 import { canChart, drawChart, grouping } from "./section-chart.js";
@@ -23,6 +24,9 @@ const WIDTH = { text: [120, "1fr"], link: [120, "1fr"], file: [120, "1fr"], choi
 const NAME = 180;
 const NARROW = 560;
 const MATCHED = "ark.sections.matched:";
+const TABLE = /\.(csv|tsv|txt|xls[xmb]?)$/i;
+/// The most bytes of a file a list is brought in from. The runtime has the same limit.
+const MAX_FILE = 12 << 20;
 
 const looks = () => { try { return JSON.parse(localStorage.getItem(LOOK)) || {}; } catch { return {}; } };
 
@@ -70,7 +74,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
   const bar = h("div.sect-bar", { hidden: true });
   const panel = h("div.sched-panel", { hidden: true });
   const said = h("div.sr-only", { role: "status" });
-  const chosen = h("input", { type: "file", accept: ".csv,.tsv,.txt,text/csv", hidden: true });
+  const chosen = h("input", { type: "file", accept: ".csv,.tsv,.txt,text/csv,.xlsx,.xlsm", hidden: true });
   el.append(head, matches, h("div.sect-body", table, lanes, figure, stage, panel), bar, said, chosen);
 
   let at = store.find(id), found = null, sort = null, form = null, last = null, bring = null, landing = null;
@@ -229,17 +233,22 @@ function sectionView(el, ark, store, kept, id, params, count) {
 
   // ---- bringing in a table -------------------------------------------------------------------
 
-  chosen.onchange = async () => {
+  async function fromFile(file) {
+    if (file.size > MAX_FILE) return ark.toast(refusal({ code: "too_big" }).words);
+    const table = /\.xls[xmb]?$/i.test(file.name) ? { book: { data: await base64(file) } } : { text: await file.text() };
+    await preview({ file: table, key: crypto.randomUUID() });
+  }
+  chosen.onchange = () => {
     const file = chosen.files[0];
     chosen.value = "";
-    if (file) await preview({ text: await file.text(), key: crypto.randomUUID() });
+    if (file) void fromFile(file);
   };
   el.addEventListener("dragover", (e) => { if (at && !at.unsaved && !at.away && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); e.stopPropagation(); } });
   el.addEventListener("drop", async (e) => {
-    const file = [...e.dataTransfer?.files || []].find((f) => /\.(csv|tsv|txt)$/i.test(f.name));
+    const file = [...e.dataTransfer?.files || []].find((f) => TABLE.test(f.name));
     if (!file || !at || at.unsaved || at.away) return;
     e.preventDefault(); e.stopPropagation();
-    await preview({ text: await file.text(), key: crypto.randomUUID() });
+    await fromFile(file);
   });
 
   /// Where the columns of a file like this one went the last time.
@@ -248,7 +257,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
 
   async function preview(next) {
     close();
-    const read = (columns, by) => ask("preview", { section: id, text: next.text, ...(columns ? { columns } : {}), ...(by ? { by } : {}) });
+    const read = (columns, by) => ask("preview", { section: id, ...next.file, ...(columns ? { columns } : {}), ...(by ? { by } : {}) });
     try {
       let got = await read(next.columns, next.by);
       const was = next.columns ? null : matched();
@@ -260,15 +269,15 @@ function sectionView(el, ark, store, kept, id, params, count) {
   }
 
   async function bringIn() {
-    const { key, digest, text, picks, by, count: added, change_count: changed } = bring;
+    const { key, digest, file, picks, by, count: added, change_count: changed } = bring;
     bar.querySelector(".primary").disabled = true;
     try {
-      await ask("import", { key, digest, section: id, text, columns: picks, by });
+      await ask("import", { key, digest, section: id, ...file, columns: picks, by });
       localStorage.setItem(MATCHED + id, JSON.stringify({ heads: heads(bring.columns), columns: picks.map(({ field }) => ({ field })) }));
       bring = null;
       done(key, [added || !changed ? `${count.format(added)} added` : "", changed ? `${count.format(changed)} changed` : ""].filter(Boolean).join(", "));
     } catch (error) {
-      if (error instanceof Refused && error.refused.code === "stale") return preview({ text, key, columns: picks, by });
+      if (error instanceof Refused && error.refused.code === "stale") return preview({ file, key, columns: picks, by });
       failed(error); drawBar();
     }
   }
@@ -278,10 +287,16 @@ function sectionView(el, ark, store, kept, id, params, count) {
     matches.hidden = !bring;
     clear(matches);
     if (!bring) return;
-    const again = (i, change) => { const picks = bring.picks.map((p, n) => (n === i ? { ...p, ...change } : p)); void preview({ text: bring.text, key: bring.key, columns: picks }); };
+    const again = (i, change) => { const picks = bring.picks.map((p, n) => (n === i ? { ...p, ...change } : p)); void preview({ file: bring.file, key: bring.key, columns: picks }); };
     const labelOf = (fid) => at.section.fields.find((f) => f.id === fid)?.label;
+    if (bring.sheets) {
+      const pick = h("select.sched-input", { "aria-label": "Sheet", onchange: () => void preview({ file: { book: { ...bring.file.book, sheet: pick.value } }, key: bring.key }) },
+        bring.sheets.map((name) => h("option", { value: name }, name)));
+      pick.value = bring.sheet;
+      matches.append(h("div.sect-match", h("span.sect-found-name", { "data-wide": "" }, "Sheet"), pick));
+    }
     if (bring.keys.length) {
-      const pick = h("select.sched-input", { "aria-label": "Rows already here", onchange: () => void preview({ text: bring.text, key: bring.key, columns: bring.picks, by: pick.value ? { field: pick.value } : "add" }) },
+      const pick = h("select.sched-input", { "aria-label": "Rows already here", onchange: () => void preview({ file: bring.file, key: bring.key, columns: bring.picks, by: pick.value ? { field: pick.value } : "add" }) },
         bring.keys.map((fid) => h("option", { value: fid }, `Change by ${labelOf(fid)}`)), h("option", { value: "" }, "Add again"));
       pick.value = bring.by.field || "";
       matches.append(h("div.sect-match", h("span.sect-found-name", { "data-wide": "" }, "Rows already here"), pick));

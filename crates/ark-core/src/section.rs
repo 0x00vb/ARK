@@ -65,6 +65,8 @@ pub enum SectionError {
     Linked(String),
     #[error("too much at once: at most {0} bytes")]
     TooBig(usize),
+    #[error("there is no table to read in that file")]
+    NoTable,
 }
 
 type Result<T> = std::result::Result<T, SectionError>;

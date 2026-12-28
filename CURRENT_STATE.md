@@ -1,3 +1,12 @@
+# Import from Excel into a section (2026-12-28)
+
+| Item | State |
+|---|---|
+| Where | Branch `xlsx-import`, not merged. Plan `../board/evidence/sections-20261228/PLAN-XLSX.md`, ADR 0173 |
+| Change | `Cell` keeps the type a file gives; `ark_files::book_tables` reads every row of every sheet; the line with the names is looked for; a Sheet picker; `NoTable`; codes with zeros before them (`Fmt::Padded`); 512 MB at most once unpacked |
+| Tests | `section_import` 11, `table` 2, `a_small_file_that_unpacks_to_too_much_is_refused`, `number_formats`, `sections` `a_workbook_comes_in_by_the_type_of_its_cells_and_one_undo_takes_it_back`, page scenario `section-excel` on a workbook written by openpyxl. The page scenarios `section-excel` and `sections` ran in Chromium on the other MacBook (macOS 27, where WebKit hangs). Pictures `../board/evidence/sections-20261228/xlsx/` |
+| Not verified | WebKit, the full gate, a workbook saved by Excel itself, two real computers, a phone |
+
 # A section as a chart (ADR 0173, amendment) (2026-12-28)
 
 | Item | State |

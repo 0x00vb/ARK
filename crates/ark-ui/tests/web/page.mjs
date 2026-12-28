@@ -3853,6 +3853,54 @@ scenarios["section-chart"] = async (page) => {
   await view.locator(".empty", { hasText: "Nothing for" }).waitFor();
 };
 
+scenarios["section-excel"] = async (page) => {
+  await page.waitForFunction(() => window.ark.summary()?.location?.project);
+  const op = (op, input = {}) => page.evaluate(([op, input]) => window.ark.call("folder_sections", { project: window.ark.summary().location.project, op, input }), [op, input]);
+  const view = page.locator(".sect:visible"), bar = view.locator(".sect-bar"), toast = page.locator("#toast");
+  const row = (words) => view.locator(".sect-row", { hasText: words });
+  const choose = (file) => view.locator('input[type="file"]').first().setInputFiles(file);
+  const { offer } = await op("offer", { proposal: "new", shape: { id: "new", title: "Products", fields: [
+    { id: "name", label: "Name", kind: "text" }, { id: "code", label: "Code", kind: "text" },
+    { id: "price", label: "Price", kind: "money", currency: "USD", also: ["Precio"] }, { id: "date", label: "Date", kind: "date" }] } });
+  await op("save", { offer: offer.id });
+  await page.locator(".side-row", { hasText: "Products" }).click();
+  await view.locator(".empty").waitFor();
+
+  await choose({ name: "old.xls", mimeType: "application/vnd.ms-excel", buffer: Buffer.from("\xd0\xcf\x11\xe0 not a workbook", "latin1") });
+  await toast.getByText("No table to read in that file.").waitFor();
+
+  await choose(new URL("./fixtures/prices.xlsx", import.meta.url).pathname);
+  await bar.getByRole("button", { name: "Bring in 2" }).waitFor();
+  assert.match(await row("Lámpara").innerText(), /0042[^]*1,493\.75/);
+  assert.match(await row("Mate").innerText(), /0107[^]*1\.23/);
+  await view.locator(".sect-wrong", { hasText: "Line 6" }).waitFor();
+  const sheet = view.getByLabel("Sheet", { exact: true });
+  assert.deepEqual(await sheet.locator("option").allInnerTexts(), ["Lista", "Mayorista"], "a sheet with nothing in it is no choice");
+  await shot(page, "section-excel");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await shot(page, "section-excel-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await bar.getByRole("button", { name: "Bring in 2" }).click();
+  await row("Lámpara").waitFor();
+
+  // The other sheet has the same codes, so it changes those rows, and one Undo takes that back.
+  await choose(new URL("./fixtures/prices.xlsx", import.meta.url).pathname);
+  await view.locator(".sect-says", { hasText: "2 the same" }).waitFor();
+  await sheet.selectOption("Mayorista");
+  await bar.getByRole("button", { name: "Change 2" }).waitFor();
+  assert.equal(await sheet.inputValue(), "Mayorista");
+  assert.equal(await row("Lámpara").locator('[data-changed][data-kind="money"]').innerText(), "1,493.75\n1,357.95");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await view.locator(".sect-two").first().waitFor();
+  assert.ok(await view.evaluate((e) => e.scrollWidth <= e.clientWidth), "nothing runs past the phone's edge");
+  await shot(page, "section-excel-phone");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await bar.getByRole("button", { name: "Change 2" }).click();
+  await row("1,357.95").waitFor();
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await row("1,493.75").waitFor();
+};
+
 scenarios.sections = async (page) => {
   await page.waitForFunction(() => window.ark.summary()?.location?.project);
   if (process.platform !== "linux") assert.match(await page.evaluate(() => window.saidRegion), /^[A-Z]{2}$/, "the page knows this computer's country");

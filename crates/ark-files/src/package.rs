@@ -9,22 +9,36 @@ pub struct Package {
     parts: Vec<(String, Vec<u8>)>,
 }
 
+/// The most bytes the parts of a file take once unpacked. A few packed kilobytes can hold more
+/// than the memory there is.
+const MAX_UNPACKED: u64 = 512 * 1024 * 1024;
+
 impl Package {
     pub fn read(bytes: &[u8]) -> Result<Package, Error> {
+        Self::read_within(bytes, MAX_UNPACKED)
+    }
+
+    fn read_within(bytes: &[u8], mut left: u64) -> Result<Package, Error> {
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes))
             .map_err(|e| Error::Format(format!("not an Office file ({e})")))?;
         let mut parts = Vec::with_capacity(zip.len());
         for i in 0..zip.len() {
-            let mut f = zip
+            let f = zip
                 .by_index(i)
                 .map_err(|e| Error::Format(format!("a damaged part ({e})")))?;
             if f.is_dir() {
                 continue;
             }
-            let mut data = Vec::with_capacity(f.size() as usize);
-            f.read_to_end(&mut data)
+            let name = f.name().to_string();
+            // The size a file says is not to be trusted, so what comes out is counted.
+            let mut data = Vec::with_capacity(f.size().min(left) as usize);
+            f.take(left + 1)
+                .read_to_end(&mut data)
                 .map_err(|e| Error::Format(format!("a damaged part ({e})")))?;
-            parts.push((f.name().to_string(), data));
+            left = left
+                .checked_sub(data.len() as u64)
+                .ok_or_else(|| Error::Format("the file is too large once unpacked".into()))?;
+            parts.push((name, data));
         }
         Ok(Package { parts })
     }
@@ -201,5 +215,16 @@ mod tests {
         let t = add_override("<Types></Types>", "x/y.xml", "t");
         assert!(t.contains("PartName=\"/x/y.xml\""));
         assert_eq!(remove_override(&t, "x/y.xml"), "<Types></Types>");
+    }
+
+    #[test]
+    fn a_small_file_that_unpacks_to_too_much_is_refused() {
+        let mut p = Package::new();
+        p.set("a.xml", vec![b' '; 600_000]);
+        p.set("b.xml", vec![b' '; 600_000]);
+        let bytes = p.write().unwrap();
+        assert!(bytes.len() < 10_000);
+        assert!(Package::read_within(&bytes, 1_200_000).is_ok());
+        assert!(Package::read_within(&bytes, 1_199_999).is_err());
     }
 }

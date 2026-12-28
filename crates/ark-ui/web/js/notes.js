@@ -146,7 +146,6 @@ function notes(el, ark, store, kept, params) {
   function drawList(all) {
     const same = JSON.stringify([all, all.map((n) => store.projectName(n.project)), shown, find.value, [...closed]]);
     if (same === drawn && rows.childElementCount) return;
-    drawn = same;
     const focused = rows.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     const many = new Set(all.map((n) => n.project)).size > 1;
     const words = plain(find.value.trim());
@@ -159,6 +158,7 @@ function notes(el, ark, store, kept, params) {
       rows.append(...folders().map((name) => folderRow(name, all.filter((n) => n.folder === name), many)), ...all.filter((n) => !n.folder).map((n) => noteRow(n, many)));
     }
     if (focused) rows.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus();
+    drawn = same;
   }
 
   /// The note a link of `from` names: one of the same project on the same computer first.

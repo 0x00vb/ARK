@@ -127,6 +127,30 @@ async fn a_turn_is_described_traced_stored_and_restored() {
     );
 }
 
+/// A window opened the chat before another run wrote its turn there: the next turn is stored only
+/// once the chat is read again.
+#[tokio::test]
+async fn a_chat_another_run_wrote_to_is_caught_up_before_its_next_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctl = TurnControl::new();
+    let mut writer = open(dir.path());
+    let first = writer.run_turn("read the notes", &ctl, |_, _| {}).await;
+    assert_eq!(first.index, Some(0));
+    let id = writer.session().id().as_str().to_string();
+    let (mut stale, mut read) = (open(dir.path()), open(dir.path()));
+    assert!(stale.resume(&id).unwrap() && read.resume(&id).unwrap());
+    assert!(!read.catch_up().unwrap(), "nothing was written since");
+    let second = writer.run_turn("read them again", &ctl, |_, _| {}).await;
+    assert_eq!(second.index, Some(1));
+
+    let lost = stale.run_turn("and now", &ctl, |_, _| {}).await;
+    assert!(lost.result.is_err(), "a turn on the old copy is not stored");
+    assert!(read.catch_up().unwrap());
+    assert_eq!(read.transcript(None, 10).unwrap().len(), 2);
+    let third = read.run_turn("and now", &ctl, |_, _| {}).await;
+    assert_eq!(third.index, Some(2));
+}
+
 #[tokio::test]
 async fn commands_return_structured_reports_and_effects() {
     let dir = tempfile::tempdir().unwrap();

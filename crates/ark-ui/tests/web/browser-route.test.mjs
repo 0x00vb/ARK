@@ -7,8 +7,8 @@ const source = await readFile(new URL("../../web/js/workbench.js", import.meta.u
 const destination = { runtime: "destination", project: "notes", session: "chat" };
 const url = "http://localhost:3000/home";
 
-async function fixture({ remoteResource = false, destinationBrowser = true, fail = false, nativeBridge = true, snapshot, navigate, control } = {}) {
-  const nodes = [], calls = [], timers = new Map();
+async function fixture({ computer, remoteResource = false, destinationBrowser = true, fail = false, nativeBridge = true, snapshot, navigate, control } = {}) {
+  const nodes = [], calls = [], timers = new Map(), delays = new Map();
   let sequence = 0;
   const document = { activeElement: null };
   const h = (selector, ...args) => {
@@ -33,7 +33,7 @@ async function fixture({ remoteResource = false, destinationBrowser = true, fail
   const context = createContext({ document, devicePixelRatio: 1, performance: { now: () => 0 },
     window: { open: (...args) => calls.push({ kind: "window.open", args }) },
     requestAnimationFrame: () => 0, addEventListener() {}, removeEventListener() {},
-    setTimeout: callback => { const id = ++sequence; timers.set(id, callback); return id; },
+    setTimeout: (callback, delay) => { const id = ++sequence; timers.set(id, callback); delays.set(id, delay); return id; },
     clearTimeout: id => timers.delete(id),
   });
   const exports = {
@@ -58,7 +58,7 @@ async function fixture({ remoteResource = false, destinationBrowser = true, fail
   const api = {
     location: destination, remoteResource, destinationBrowser,
     browserView: nativeBridge ? { show: native("show"), act: native("act"), listen: native("listen"), reach: native("reach") } : undefined,
-    online: () => true, setPanelTitle() {}, reportFocus() {}, toast() {},
+    online: () => true, computer: computer && (() => computer), setPanelTitle() {}, reportFocus() {}, toast() {},
     resourceRef: (kind, id, location) => ({ kind, id, location: { ...location } }),
     resource: async (ref, kind, input) => {
       calls.push({ ref, kind, input });
@@ -79,6 +79,7 @@ async function fixture({ remoteResource = false, destinationBrowser = true, fail
   return { nodes, calls, panel, state, settle,
     retry: () => nodes.find(node => node.tag === "button" && node.children.includes("Try again")),
     error: () => nodes.find(node => node.classes.includes("wb-refused") && node.children.some(child => child?.tag === "p")),
+    fire: async (which) => { const due = [...timers].filter(([id]) => which(delays.get(id))); for (const [id, callback] of due) { timers.delete(id); callback(); } await settle(); },
     poll: async () => { const pending = [...timers.values()]; timers.clear(); for (const callback of pending) callback(); await settle(); },
   };
 }
@@ -296,3 +297,45 @@ for (const [title, operation] of [["Back", "browser_back"], ["Reload", "browser_
     assert.equal(f.error().hidden, true);
   });
 }
+
+test("a computer that has no browser says which one, once, with Try again", async () => {
+  for (const [why, words] of [["install", "Install Chrome on macbook to use the Browser."], ["no_space", "Free up 1 GB on macbook for the Browser."]]) {
+    const f = await fixture({ computer: "macbook", snapshot: () => ({ state: "unavailable", why }) });
+    assert.equal(f.error().children[0].textContent, words);
+    assert.equal(f.error().hidden, false);
+    f.panel.dispose();
+  }
+});
+
+test("while the browser is being fetched what was typed waits and opens once, and Back and Reload are held", async () => {
+  let ready = false;
+  const f = await fixture({
+    snapshot: () => (ready ? frame(url) : { state: "getting", percent: 40, stalled: false, stuck: false }),
+    navigate: () => (ready ? {} : { state: "getting", percent: 40, stalled: false, stuck: false }),
+  });
+  const navigations = () => f.calls.filter(call => call.kind === "browser_navigate").length;
+  const button = title => f.nodes.find(node => node.tag === "button" && node.title === title);
+  assert.equal(button("Reload").disabled, true);
+  assert.equal(button("Back").disabled, true);
+  await f.poll();
+  assert.equal(navigations(), 1, "asked once, then it waits");
+  ready = true;
+  await f.poll();
+  await f.poll();
+  assert.equal(navigations(), 2, "opened once when the browser was there");
+  assert.equal(button("Reload").disabled, false);
+  f.panel.dispose();
+});
+
+test("a getting bar waiting to show never shows beside the line that says to install Chrome", async () => {
+  let stuck = false;
+  const f = await fixture({ computer: "macbook", snapshot: () => ({ state: "getting", percent: 10, stalled: false, stuck }) });
+  const opening = f.nodes.find(node => node.classes.includes("opening"));
+  assert.equal(opening.hidden, true, "nothing before 300 ms");
+  stuck = true;
+  await f.fire(delay => delay !== 300);
+  assert.equal(f.error().children[0].textContent, "Install Chrome on macbook to use the Browser.");
+  await f.fire(delay => delay === 300);
+  assert.equal(opening.hidden, true, "the reveal was cancelled when the install line came");
+  f.panel.dispose();
+});

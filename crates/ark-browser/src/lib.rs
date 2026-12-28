@@ -2,7 +2,8 @@
 //!
 //! The Browser capability: agents open pages, read them, click and type, in the Chromium-family
 //! browser the person already has (Chrome, Edge, Brave), driven over the DevTools protocol
-//! ([`cdp`]). Nothing else to install. Why native and not an MCP server: ADR 0015.
+//! ([`cdp`]). On a computer with none, ARK fetches a Chrome for Testing of its own on first
+//! need ([`get`], ADR 0177). Why native and not an MCP server: ADR 0015.
 //!
 //! | Browser | What | Shared how |
 //! |---|---|---|
@@ -30,10 +31,12 @@ use serde_json::{json, Value};
 pub mod accounts;
 pub mod cdp;
 pub mod challenge;
+pub mod get;
 pub mod upload;
 
 use accounts::{AccountId, Effect, Env, Locks, Pacing, Registry};
 use cdp::Chrome;
+use get::{Getter, Look, Source, Unready};
 
 pub const OPEN: &str = "browser.open";
 pub const READ: &str = "browser.read";
@@ -51,6 +54,10 @@ const WAIT_MAX: u64 = 900;
 
 /// How long the signed-in browser stays with an agent after its last use, while another waits.
 pub const IDLE: Duration = Duration::from_secs(60);
+/// How long an agent waits for ARK's own browser to be fetched.
+const GET_WAIT: Duration = Duration::from_secs(600);
+/// How often a waiting agent looks again.
+const GET_POLL: Duration = Duration::from_millis(250);
 /// How long an agent waits for the signed-in browser before giving up.
 const LEASE_WAIT: Duration = Duration::from_secs(600);
 const SNAPSHOT_JS: &str = include_str!("snapshot.js");
@@ -181,7 +188,10 @@ async fn keep_fresh(
 
 /// The browsers of one ARK process. Cheap to share; browsers start on first use.
 pub struct BrowserService {
-    bin: Option<PathBuf>,
+    /// ARK's own browser, fetched when this computer has none installed (ADR 0177).
+    getter: Arc<Getter>,
+    /// How long an agent waits for it before being told to try again.
+    get_wait: Duration,
     /// Where profiles live: `fresh` (wiped at each start) and `signed-in` (kept).
     root: PathBuf,
     private: bool,
@@ -204,8 +214,19 @@ impl BrowserService {
         let root = root.into();
         upload::sweep(&root, upload::STALE_COPY);
         let env = Env::system();
+        let source = if std::env::var("ARK_BROWSER_GET").is_ok_and(|v| v == "off") {
+            Source::Off
+        } else {
+            Source::Pinned
+        };
         Arc::new(BrowserService {
-            bin: cdp::find_browser(),
+            getter: Getter::new(
+                root.join("chrome"),
+                source,
+                get::Bounds::default(),
+                std::process::id(),
+            ),
+            get_wait: GET_WAIT,
             private: false,
             signed_headless: std::env::var_os("ARK_BROWSER_HEADLESS").is_some(),
             idle: IDLE,
@@ -287,9 +308,68 @@ impl BrowserService {
         self.local_pages.set(pages).is_ok()
     }
 
-    /// The browser ARK found, if any.
-    pub fn browser(&self) -> Option<&PathBuf> {
-        self.bin.as_ref()
+    /// Where ARK's own browser comes from, and its bounds (tests, a mirror).
+    pub fn getting(self: Arc<Self>, getter: Arc<Getter>) -> Arc<Self> {
+        let mut s = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("set before sharing"));
+        s.getter = getter;
+        Arc::new(s)
+    }
+
+    /// How long an agent waits for ARK's own browser to be fetched (tests).
+    pub fn get_wait(self: Arc<Self>, wait: Duration) -> Arc<Self> {
+        let mut s = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("set before sharing"));
+        s.get_wait = wait;
+        Arc::new(s)
+    }
+
+    /// A browser on this computer now: an installed one, else ARK's own when it is in place.
+    /// Nothing is fetched.
+    pub fn browser(&self) -> Option<PathBuf> {
+        cdp::find_browser().or_else(|| self.getter.installed())
+    }
+
+    /// A browser to run, or why not yet. The first need starts the fetch of ARK's own;
+    /// `restart` asks again after a failure the person may have fixed.
+    fn look(&self, restart: bool) -> Look {
+        match cdp::find_browser() {
+            Some(path) => Look::Ready(path),
+            None => self.getter.look(restart),
+        }
+    }
+
+    /// Why there is no browser to run yet, or `None` when there is one (or one runs).
+    async fn unready(&self, restart: bool) -> Option<Unready> {
+        if self
+            .state
+            .lock()
+            .await
+            .fresh
+            .as_ref()
+            .is_some_and(|c| c.alive())
+        {
+            return None;
+        }
+        match self.look(restart) {
+            Look::Ready(_) => None,
+            Look::Unready(why) => Some(why),
+        }
+    }
+
+    /// Wait for a browser, up to `get_wait`.
+    async fn until_ready(&self) -> Waited {
+        let until = Instant::now() + self.get_wait;
+        loop {
+            match self.look(false) {
+                Look::Ready(_) => return Waited::Ready,
+                Look::Unready(why @ Unready::Unavailable { .. }) => return Waited::Unready(why),
+                Look::Unready(why) => {
+                    if Instant::now() >= until {
+                        return Waited::Unready(why);
+                    }
+                }
+            }
+            tokio::time::sleep(GET_POLL).await;
+        }
     }
 
     /// The tools of one agent (or conversation), named `owner`.
@@ -327,10 +407,10 @@ impl BrowserService {
     }
 
     async fn chrome(&self, kind: &Kind) -> std::result::Result<Arc<Chrome>, String> {
-        let bin = self.bin.clone().ok_or_else(|| {
-            "no Chrome, Edge or Brave found on this computer (set ARK_BROWSER_BIN to one)"
-                .to_string()
-        })?;
+        let bin = match self.look(false) {
+            Look::Ready(path) => path,
+            Look::Unready(why) => return Err(why.words()),
+        };
         let mut st = self.state.lock().await;
         let running = match kind {
             Kind::Fresh => st.fresh.clone(),
@@ -630,6 +710,21 @@ impl BrowserService {
     }
 }
 
+/// Whether a browser could be asked yet.
+enum Waited {
+    Ready,
+    Unready(Unready),
+}
+
+/// What a person's Browser pane is shown: the page, or why there is none yet. Both answer
+/// as one object; only a pane that is not ready carries a `state`.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(untagged)]
+pub enum Seen {
+    Frame(SurfaceSnapshot),
+    Unready(Unready),
+}
+
 /// A rendered frame and its accessible state.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct SurfaceSnapshot {
@@ -721,14 +816,20 @@ impl Surface {
         Ok(replacement)
     }
 
-    pub async fn open(&self, url: &str) -> std::result::Result<(), String> {
+    /// Open `url`. `Some` says why the browser is not ready: nothing was opened, and the
+    /// caller keeps the address for when it is.
+    pub async fn open(&self, url: &str) -> std::result::Result<Option<Unready>, String> {
         let url = reqwest::Url::parse(url)
             .map_err(|_| "the Browser needs an http or https address".to_string())?;
         if !matches!(url.scheme(), "http" | "https") {
             return Err("the Browser opens http and https pages".into());
         }
+        if let Some(why) = self.svc.unready(true).await {
+            return Ok(Some(why));
+        }
         let page = self.page(true).await?;
-        page.navigate(url.as_str()).await
+        page.navigate(url.as_str()).await?;
+        Ok(None)
     }
 
     pub async fn resize(
@@ -753,11 +854,10 @@ impl Surface {
         Ok(())
     }
 
-    pub async fn snapshot(
-        &self,
-        width: u32,
-        height: u32,
-    ) -> std::result::Result<SurfaceSnapshot, String> {
+    pub async fn snapshot(&self, width: u32, height: u32) -> std::result::Result<Seen, String> {
+        if let Some(why) = self.svc.unready(false).await {
+            return Ok(Seen::Unready(why));
+        }
         let page = self.adopt_popup(self.page(false).await?).await?;
         let state = page
             .eval("({url: location.href, title: document.title, loading: document.readyState !== 'complete'})")
@@ -771,7 +871,7 @@ impl Surface {
             )
             .await?;
         let image = surface_image(shot["data"].as_str().unwrap_or(""))?;
-        Ok(SurfaceSnapshot {
+        Ok(Seen::Frame(SurfaceSnapshot {
             image,
             media_type: "image/jpeg",
             url: state["url"].as_str().unwrap_or("").to_string(),
@@ -779,7 +879,7 @@ impl Surface {
             loading: state["loading"].as_bool().unwrap_or(false),
             width: width.clamp(320, 1920),
             height: height.clamp(240, 1200),
-        })
+        }))
     }
 
     pub async fn pointer(
@@ -892,8 +992,13 @@ impl Surface {
         page.eval("history.back()").await.map(|_| ())
     }
 
-    pub async fn reload(&self) -> std::result::Result<(), String> {
-        self.page_command("Page.reload").await
+    /// Reload the page. `Some` says why the browser is not ready: this asks again.
+    pub async fn reload(&self) -> std::result::Result<Option<Unready>, String> {
+        if let Some(why) = self.svc.unready(true).await {
+            return Ok(Some(why));
+        }
+        self.page_command("Page.reload").await?;
+        Ok(None)
     }
 
     pub async fn stop(&self) -> std::result::Result<(), String> {
@@ -1211,6 +1316,21 @@ fn element_ref(action: &str, input: &Value) -> Result<u64> {
 }
 
 impl Browser {
+    /// What an action answers while the computer has no browser to use: still getting its own
+    /// (a result, not an error: the agent asks again) or none to be had (a tool error).
+    /// `None` when there is one.
+    async fn not_ready(&self) -> Option<Result<ActionOutput>> {
+        let Waited::Unready(why) = self.svc.until_ready().await else {
+            return None;
+        };
+        Some(match why {
+            Unready::Getting { .. } => Ok(ActionOutput::json(
+                json!({ "status": "preparing", "message": why.words() }),
+            )),
+            Unready::Unavailable { .. } => Err(tool(why.words())),
+        })
+    }
+
     async fn open(&self, input: &Value, workspace: Option<&Path>) -> Result<ActionOutput> {
         let raw = input["url"].as_str().unwrap_or("").trim();
         // `localhost:3000` parses with `localhost` as its scheme: without `://`, an address on
@@ -1258,6 +1378,9 @@ impl Browser {
                     return Err(tool(self.refusal(&e, signed && this_computer(&url))));
                 }
             }
+        }
+        if let Some(answer) = self.not_ready().await {
+            return answer;
         }
         let page = self.svc.page(&self.owner, &kind).await.map_err(tool)?;
         self.svc.choose(&self.owner, kind).await;
@@ -1813,6 +1936,11 @@ impl Adapter for Browser {
 
     async fn run(&self, action: &str, input: Value, ctx: &RunCtx<'_>) -> Result<ActionOutput> {
         let workspace = ctx.workspace.as_deref();
+        if !matches!(action, WAIT | OPEN) {
+            if let Some(answer) = self.not_ready().await {
+                return answer;
+            }
+        }
         match action {
             OPEN => self.open(&input, workspace).await,
             SCREENSHOT => self.screenshot(workspace).await,
@@ -2056,7 +2184,7 @@ mod tests {
         for signed in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let service = BrowserService::new(dir.path()).signed_in_headless(true);
-            if service.bin.is_none() {
+            if service.browser().is_none() {
                 eprintln!("skipped: no installed Chromium-family browser");
                 return;
             }
@@ -2138,20 +2266,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_missing_browser_is_unavailable_without_a_fallback() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut svc = std::sync::Arc::try_unwrap(BrowserService::new(dir.path()))
-            .unwrap_or_else(|_| panic!("fresh service"));
-        svc.bin = None;
-        svc.private = true;
-        svc.signed_headless = true;
-        svc.idle = Duration::from_secs(1);
-        let svc = std::sync::Arc::new(svc);
-        let error = svc.surface("chat").snapshot(640, 480).await.unwrap_err();
-        assert!(error.contains("no Chrome"), "{error}");
-    }
-
-    #[tokio::test]
     async fn a_crashed_person_page_stays_ended_until_an_explicit_open() {
         use std::io::{Read, Write};
         let dir = tempfile::tempdir().unwrap();
@@ -2179,6 +2293,9 @@ mod tests {
         let error = surface.snapshot(640, 480).await.unwrap_err();
         assert!(error.contains("ended"), "{error}");
         surface.open(&url).await.unwrap();
-        assert_eq!(surface.snapshot(640, 480).await.unwrap().title, "Alive");
+        let crate::Seen::Frame(frame) = surface.snapshot(640, 480).await.unwrap() else {
+            panic!("the page is not shown");
+        };
+        assert_eq!(frame.title, "Alive");
     }
 }

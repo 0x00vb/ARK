@@ -6,10 +6,10 @@ export function extensionFileView(el, file, ctx, viewer) {
   const { ark } = ctx;
   let alive = true, generation = 0, controller = null, selection = null, pending = null;
   const scene = h('div.fv-scene');
-  const state = h('div.fv-opening', { role: 'status', 'aria-live': 'polite', hidden: true });
+  const state = h('div.opening', { role: 'status', 'aria-live': 'polite', hidden: true });
   el.append(scene, state);
   // With no view yet the state is the pane's only content, so it sits in the middle.
-  const show = () => { state.classList.toggle('fv-center', !controller); state.hidden = false; };
+  const show = () => { state.classList.toggle('opening-center', !controller); state.hidden = false; };
 
   const close = p => p?.id && ark.call('file_snapshot_cancel', { path: file.path, request: p.id }).catch(() => {});
   const cancel = () => {

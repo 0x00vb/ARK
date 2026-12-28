@@ -88,6 +88,7 @@ const state = { summary: null, ui: {}, runtime: null, sessionId: null, running: 
 const secondaryChats = new Map();
 let activeSession = null;
 const resourceOnline = new Map();
+const resourceNames = new Map();
 const resourceUpdate = new Map();
 const focusWrites = new Map();
 const locationKey = (location) => `${location?.runtime || ""}:${location?.project || ""}:${location?.session || ""}`;
@@ -479,6 +480,8 @@ function scopedApi(location) {
   scoped.agentChatFiles = () => !!state.agentChatFiles && !scoped.outdated();
   scoped.destinationBrowser = scoped.remoteResource || transport.kind === "browser";
   scoped.online = () => resourceOnline.get(locationKey(location)) !== false;
+  // The name of the chat's computer, "" for this one.
+  scoped.computer = () => resourceNames.get(locationKey(location)) || "";
   // The computer's name while its ARK is too old to open files here, else "".
   scoped.outdated = () => resourceUpdate.get(locationKey(location)) || "";
   if (scoped.destinationBrowser) scoped.browserView = undefined;
@@ -1537,7 +1540,10 @@ function applySummary(s) {
   state.sessionId = s.session.id;
   primarySurface?.setAttribute("data-session", state.sessionId);
   state.title = s.session.title || (s.session.turns ? "Untitled chat" : "");
-  if (s.location) resourceOnline.set(locationKey(s.location), !s.place || s.place.state === "ok");
+  if (s.location) {
+    resourceOnline.set(locationKey(s.location), !s.place || s.place.state === "ok");
+    resourceNames.set(locationKey(s.location), s.place?.name || "");
+  }
   showTitle();
   if (projectChanged || runtimeChanged) {
     for (const [id, entry] of views) {

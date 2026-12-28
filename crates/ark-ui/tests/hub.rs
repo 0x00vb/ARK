@@ -2476,19 +2476,19 @@ async fn a_hub_opens_a_joined_computers_files_terminal_and_browser() {
     .await;
 
     // Browser: the call reaches the computer, which answers for its own browser.
-    let error = page(
+    let answer = page(
         "browser",
         "",
         "browser_open",
         json!({ "url": "http://localhost:1" }),
     )
-    .await
-    .unwrap_err()
-    .to_string();
-    assert!(
-        !error.contains("not open to"),
-        "the hub's browser call was refused: {error}"
-    );
+    .await;
+    if let Err(error) = answer {
+        assert!(
+            !error.to_string().contains("not open to"),
+            "the hub's browser call was refused: {error}"
+        );
+    }
 }
 
 /// The computer's own rules still hold: a path outside the project folder is refused.

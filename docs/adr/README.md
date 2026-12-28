@@ -221,3 +221,4 @@ Local integration decisions:
 - [0174-a-plugin-describes-its-screen-and-ark-draws-it](0174-a-plugin-describes-its-screen-and-ark-draws-it.md)
 - [0175-an-agent-manages-the-persons-other-agents-on-the-persons-turn](0175-an-agent-manages-the-persons-other-agents-on-the-persons-turn.md)
 - [0176-documents-are-looked-for-not-kept](0176-documents-are-looked-for-not-kept.md)
+- [0177-ark-fetches-its-own-browser-when-none-is-installed](0177-ark-fetches-its-own-browser-when-none-is-installed.md)

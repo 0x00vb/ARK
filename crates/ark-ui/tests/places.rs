@@ -1165,6 +1165,113 @@ async fn the_model_picker_of_a_held_chat_reads_the_accounts_of_its_computer() {
     assert!(usage.is_array(), "{usage}");
 }
 
+/// A far Browser pane asks every 250 ms and a call over the link may take 8 s. While the
+/// computer still gets its own browser, the answer is `getting` at once, with no words.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_far_browser_open_during_a_get_answers_within_the_link_limit_and_says_getting() {
+    use ark_sdk::prelude::ark_browser::get::{Bounds, Getter, Pin, Platform, Source};
+    use ark_sdk::prelude::ark_browser::BrowserService;
+    let Some(platform) = Platform::current() else {
+        return;
+    };
+    // Nothing is installed, and the archive's server accepts and never answers.
+    std::env::set_var("ARK_BROWSER_BIN", "/no/such/browser");
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", silent.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = silent.accept().await {
+            held.push(stream);
+        }
+    });
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let pin = Pin {
+        platform,
+        version: "1.0.0.0",
+        sha256: "00",
+        bytes: 1000,
+        exe: "chrome/chrome",
+    };
+    let getter = Getter::new(
+        dir_b.path().join("browser/chrome"),
+        Source::Given {
+            base,
+            pins: vec![pin],
+        },
+        Bounds::default(),
+        std::process::id(),
+    );
+    let service = BrowserService::new(dir_b.path().join("browser")).getting(getter);
+    let tokens = Tokens::in_store(dir_b.path());
+    let token = tokens.create("laptop").unwrap();
+    let provider: Arc<dyn ark_model::Provider> = model("B");
+    let ark = Ark::builder()
+        .store_root(dir_b.path())
+        .provider(provider)
+        .browser_with(service)
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let (_b, served) = ArkUi::new(App::new("Test").ark(ark))
+        .access(Access::Tokens(tokens))
+        .serve_background("127.0.0.1:0")
+        .await
+        .unwrap();
+    let a = linked(
+        dir_a.path(),
+        served.port,
+        &token,
+        Arc::new(AtomicUsize::new(0)),
+    )
+    .await;
+    a.call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+
+    let started = std::time::Instant::now();
+    let opened = resource_call(
+        &a,
+        "browser",
+        "browser_open",
+        "",
+        json!({ "url": "http://localhost:3000" }),
+    )
+    .await
+    .unwrap();
+    let seen = resource_call(
+        &a,
+        "browser",
+        "browser_snapshot",
+        "",
+        json!({ "width": 640, "height": 480 }),
+    )
+    .await
+    .unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        started.elapsed()
+    );
+    for answer in [opened, seen] {
+        assert_eq!(answer["state"], "getting", "{answer}");
+        assert!(answer["percent"].is_u64(), "{answer}");
+        let keys: std::collections::BTreeSet<&str> = answer
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            ["percent", "state", "stalled", "stuck"]
+                .into_iter()
+                .collect(),
+            "no words cross the link: {answer}"
+        );
+    }
+}
+
 /// Worker offers and their opaque setup actions come from the chat's runtime. A remote chat
 /// never falls back to a similarly configured worker on this computer.
 #[cfg(unix)]

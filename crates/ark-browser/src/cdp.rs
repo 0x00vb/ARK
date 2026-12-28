@@ -727,12 +727,19 @@ async fn wait_for_port(file: &Path) -> Result<String, String> {
     Err("the browser did not start within 10 s".into())
 }
 
-/// An installed Chromium-family browser: `ARK_BROWSER_BIN`, else Chrome, Edge, Brave or
-/// Chromium in their usual places.
+/// An installed Chromium-family browser: `ARK_BROWSER_BIN` when it is a file, else Chrome,
+/// Edge, Brave or Chromium in their usual places. An unusable `ARK_BROWSER_BIN` is ignored,
+/// with one warning.
 pub fn find_browser() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("ARK_BROWSER_BIN") {
         let p = PathBuf::from(p);
-        return p.is_file().then_some(p);
+        if p.is_file() {
+            return Some(p);
+        }
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            tracing::warn!(path = %p.display(), "ARK_BROWSER_BIN is not a file and is ignored");
+        });
     }
     ark_os::find::app(&BROWSERS)
 }

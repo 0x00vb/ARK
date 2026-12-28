@@ -33,30 +33,44 @@
 | Not verified | Windows (fixtures ran on macOS), `--version` on Linux (the fixture only), the page in Desktop's own window, a second real computer through a link, the full `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` |
 | Next | Review by `qa`, then a release (`docs/RELEASING.md`, row 9b: the pins) and Desktop's pin |
 
+# Charts, Excel and the product pass on main, plugins in Chromium (2026-12-28)
+
+| Item | State |
+|---|---|
+| Where | On main, not tagged: the three sections below, and what their gate found |
+| Gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on fdfb1df7, 598 s, every step passed: Rust 2564 of 2564, page scenarios 80 of 80, node 72 of 72, WebKit 458 (1 skipped), release build, simulated bench. Only this file changed after. Five rounds before it failed or were stopped. Log `../board/evidence/sections-20261228/charts/ci.log` |
+| Plugins in Chromium | None started there, so none would on Windows: `TEMPORARY`, a constant of its worker, cannot be deleted. The cleaning leaves a constant that is a plain value. The three plugin test files and both plugin scenarios pass in Chromium (`ARK_UI_BROWSER=chromium`) |
+| A chat behind its store | A chat opened while an agent works in it stayed empty when the agent ended, and the next answer there could not be stored. `Interaction::catch_up`, when a task ends and before each turn |
+| Also found | A menu in the list of notes closed at any news; the head of a list whose first read failed was out of sight; the ResizeObserver error of the Terminal test (card e717e507): 3 of 48 under load before, 0 of 48 after |
+| Cost | Simulated bench: success the same, +0.2%, about 40 tokens more a request, from the longer lines that say when a screen is right. Baseline regenerated |
+| Reviews | qa (haiku) twice, by reading: the wall change has no blocker; the first version of `catch_up` had one (an answer lost), fixed with a test. Its other two fixes (grants stay, a chat held elsewhere) have no test. The session that builds Desktop read the result: no blocker |
+| Not verified | Windows or WebView2 itself, a phone, right to left, the native window, two real computers |
+| Known | In Chromium, Escape in the board's owner menu does not give the focus back (card 645ecbb1). `processes` and `computer-picture` fail there on the other MacBook, the cause not looked for |
+
 # What a person met walking every screen (2026-12-28)
 
 | Item | State |
 |---|---|
-| Where | Branch `polish`, on `charts`, with the Excel import under it. The list of 20: `../board/evidence/product-pass-20261228/README.md`, pictures after in `fixed/` |
+| Where | On main, not tagged. The list of 20: `../board/evidence/product-pass-20261228/README.md`, pictures after in `fixed/` |
 | Change | Defects 3, 4, 5, 9, 11, 15, 16, 19 here (page only); 13, 14, 17, 18 in ark-desktop, branch `polish` |
 | Tests | One each in `agent-sidebar.test.mjs`; every one fails on the page before. `sections` undoes by key after an import that was discarded. In Chromium on the other MacBook `section-excel`, `section-chart` and `sections` pass; `plugin-lists`, `plugin-offer` and `documents` fail there, the same without this branch |
 | Review | qa (haiku), by reading: fail, for pictures it was not given and edge cases. Fixed: a slow list held up the others, the choice moved while rows arrived (both with a test), 60 matches hid the rows, a menu that grows, an empty page in a short window. Not reviewed again |
-| Not verified | The full gate, the native window, a phone, right to left |
+| Not verified | The native window, a phone, right to left |
 
 # Import from Excel into a section (2026-12-28)
 
 | Item | State |
 |---|---|
-| Where | Branch `polish`, not merged. Plan `../board/evidence/sections-20261228/PLAN-XLSX.md`, ADR 0173 |
+| Where | On main, not tagged. Plan `../board/evidence/sections-20261228/PLAN-XLSX.md`, ADR 0173 |
 | Change | `Cell` keeps the type a file gives; `ark_files::book_tables` reads every row of every sheet; the line with the names is looked for; a Sheet picker; `NoTable`; codes with zeros before them (`Fmt::Padded`); 512 MB at most once unpacked |
 | Tests | `section_import` 11, `table` 2, `a_small_file_that_unpacks_to_too_much_is_refused`, `number_formats`, `sections` `a_workbook_comes_in_by_the_type_of_its_cells_and_one_undo_takes_it_back`, page scenario `section-excel` on a workbook written by openpyxl. The page scenarios `section-excel` and `sections` ran in Chromium on the other MacBook (macOS 27, where WebKit hangs). Pictures `../board/evidence/sections-20261228/xlsx/` |
-| Not verified | WebKit, the full gate, a workbook saved by Excel itself, two real computers, a phone |
+| Not verified | A workbook saved by Excel itself, two real computers, a phone |
 
 # A section as a chart (ADR 0173, amendment) (2026-12-28)
 
 | Item | State |
 |---|---|
-| Where | Branch `charts`, on `plugin-offer`. Plan `../board/evidence/sections-20261228/PLAN-CHARTS.md` |
+| Where | On main, not tagged. Plan `../board/evidence/sections-20261228/PLAN-CHARTS.md` |
 | Change | `ark_core::section_groups`, `Store::group_rows`, `Search::part`, the op `groups`; `chart.js` (moved out of `sheet.js`, drawn at its real width), `section-chart.js`; `chart` in a plugin's screen |
 | Tests | `ark-store` `section_groups` (10,000 rows in 0.18 s, debug build), page scenario `a_section_is_seen_as_a_chart_and_each_mark_opens_its_rows`, `plugin-screen.test.mjs`, `palette.test.mjs` |
 | Not built | Candles, heat, 3D, export of the picture, the iPhone, weeks |

@@ -46,9 +46,8 @@ struct Trial {
 #[serde(tag = "op", content = "input", rename_all = "snake_case")]
 enum Operation {
     List {},
-    /// Those that wait for the person.
-    Offers {},
-    Discard {
+    /// One that waits for the person, whole.
+    Offer {
         plugin: String,
     },
     /// Opens a plugin that is not installed, on a copy of the lists. Nothing of it is kept.
@@ -175,7 +174,7 @@ impl Host {
         let changes = !matches!(
             operation,
             Operation::List {}
-                | Operation::Offers {}
+                | Operation::Offer { .. }
                 | Operation::Try { .. }
                 | Operation::Suggest { .. }
                 | Operation::Changes { .. }
@@ -195,14 +194,11 @@ impl Host {
                 };
                 json!({ "plugins": plugins.iter().map(row).collect::<Vec<_>>() })
             }),
-            Operation::Offers {} => {
-                let offers = store.plugin_offers(scope);
-                offers.map(|offers| json!({ "offers": offers }))
-            }
-            Operation::Discard { plugin } => {
-                let done = store.discard_plugin_offer(scope, &plugin);
-                done.map(|()| json!({}))
-            }
+            Operation::Offer { plugin } => store.plugin_offers(scope).and_then(|offers| {
+                let mut offers = offers.into_iter();
+                let offer = offers.find(|offer| offer.plugin.id == plugin);
+                Ok(json!(offer.ok_or(PluginError::UnknownPlugin(plugin))?))
+            }),
             Operation::Try {
                 plugin,
                 links,

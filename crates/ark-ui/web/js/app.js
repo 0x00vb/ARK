@@ -9,7 +9,7 @@ import { Thread, approvalCard } from "./conversation.js";
 import { projectPath } from "./reader.js";
 import { Composer } from "./composer.js";
 import { createChatSurface } from "./chat-surface.js";
-import { chatView, PLACED } from "./chat-view.js";
+import { chatView, PLACED, writerAt } from "./chat-view.js";
 import { acceptDrops, uploadFolder } from "./drop.js";
 import { besideViews, besideDrag } from "./beside.js";
 import { setChip, withContext } from "./context-chips.js";
@@ -73,7 +73,7 @@ function openAddress(url, { summary = activeSummary(), offered = false } = {}) {
 }
 setOpener((url) => openAddress(url));
 openLinksOutside(document);
-openPlaces(document, (view, section) => (view === "settings" ? api.openSettings(section) : view === "section" ? openSection(section) : showView(view === "plugins" ? "marketplace" : view)));
+openPlaces(document, (view, section, link) => (view === "settings" ? api.openSettings(section) : view === "section" ? openSection(section) : view === "plugins" && section ? openPlugin(section, writerAt(link) || ((text) => api.compose(text, { append: true }))) : showView(view === "plugins" ? "marketplace" : view)));
 const pageParams = new URL(location.href).searchParams;
 const detachedSession = pageParams.get("detached") || "";
 const detachedWindow = !!detachedSession;
@@ -2693,7 +2693,7 @@ function listAgents(shared = false) {
 /// The person's work across projects, when the app runs agents: Now, Plan and Notes, over one
 /// store. Each is read ahead, so opening one shows it at once.
 let work = null;
-let openSection = () => {};
+let openSection = () => {}, openPlugin = () => {};
 let keptRows = () => [];
 function registerWork() {
   const loadAgents = () => listAgents(true);
@@ -2721,7 +2721,8 @@ function registerWork() {
   registerDocuments(window.ark, { ...shared, call: (method, params) => transport.call(method, params), loadAgents, hidden: () => window.ark.hiddenFolders(), open: openDocument });
   const sections = new SectionStore({ call: (method, params) => transport.call(method, params), loadAgents, runtime: () => state.runtime, hidden: () => window.ark.hiddenFolders() });
   registerSections(window.ark, sections, kept);
-  const plugins = registerPluginViews(window.ark, { sections, kept, call: (method, params) => transport.call(method, params) });
+  const plugins = registerPluginViews(window.ark, { sections, kept, call: (method, params) => transport.call(method, params), agents: () => listAgents(true) });
+  openPlugin = plugins.open;
   window.ark.addPlugin = plugins.add;
   keptRows = () => keptItems(kept, {
     sections: () => sections.list(), plugin: (key) => { const p = plugins.store.find(key); return p && { name: p.name, icon: glyph(p) }; }, note: (id) => store.notes().find((n) => n.id === id),

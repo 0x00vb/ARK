@@ -111,6 +111,7 @@ impl PluginTools {
         let version = before.max().unwrap_or(0).saturating_add(1).to_string();
         let offer = PluginOffer {
             by: self.by.clone(),
+            at: ark_os::time::now_ms(),
             plugin: Plugin {
                 id,
                 name,
@@ -139,7 +140,7 @@ impl Adapter for PluginTools {
     }
 
     fn summary(&self) -> Option<&str> {
-        Some("a page of its own over the person's lists, when they ask for a screen or a tool a list is not enough for; start with plugins.guide")
+        Some("a screen of its own over their sections, when a list is not enough; plugins.guide first")
     }
 
     fn actions(&self) -> Vec<ActionDescriptor> {

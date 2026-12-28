@@ -35,7 +35,7 @@ function clean(keep) {
 }
 
 /// Starts `code`. `onSaid(value)` for what it sends, `onEnded(why)` once: "stopped", "too much" or
-/// "failed". Returns `{ send, stop }`.
+/// "failed", with what it said when it failed. Returns `{ send, stop }`.
 export function runPlugin(code, { onSaid, onEnded }) {
   const script = new URL("./plugin-frame.js", import.meta.url).href;
   const frame = document.createElement("iframe");
@@ -44,12 +44,12 @@ export function runPlugin(code, { onSaid, onEnded }) {
   frame.srcdoc = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${script}; worker-src blob:"><script src="${script}"></script>`;
   let over = false, early = [];
   const pass = (value) => frame.contentWindow.postMessage({ to: JSON.stringify(value) }, "*");
-  const finish = (why) => {
+  const finish = (why, said = "") => {
     if (over) return;
     over = true;
     removeEventListener("message", hear);
     frame.remove();
-    onEnded(why);
+    onEnded(why, said);
   };
   const hear = ({ source, data }) => {
     if (over || source !== frame.contentWindow) return;
@@ -62,7 +62,7 @@ export function runPlugin(code, { onSaid, onEnded }) {
     else if (data.ended) {
       // For who writes it. The person reads only that it stopped.
       if (data.said) console.warn("A plugin's code:", data.said);
-      finish(data.ended);
+      finish(data.ended, data.said);
     }
     else {
       let said;

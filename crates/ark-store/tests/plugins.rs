@@ -543,7 +543,7 @@ fn offered(id: &str, version: &str, source: &str) -> PluginOffer {
         ..desk()
     };
     let by = "Clerk".into();
-    PluginOffer { by, plugin }
+    PluginOffer { by, at: 0, plugin }
 }
 
 #[test]
@@ -610,17 +610,23 @@ fn offers_have_an_end_and_a_plugin_that_does_not_hold_is_not_one() {
         refused(store.offer_plugin(SCOPE, &broken)),
         PluginError::Code
     );
-    for at in 0..MAX_PLUGIN_OFFERS {
-        let offer = offered(&format!("p{at}"), "1", "agent-1");
+    let put = |id: &str, at: usize| {
+        let offer = PluginOffer {
+            at: at as u64,
+            ..offered(id, "1", "agent-1")
+        };
         store.offer_plugin(SCOPE, &offer).unwrap();
+    };
+    for at in 0..MAX_PLUGIN_OFFERS {
+        put(&format!("p{at}"), at);
     }
-    let more = offered("more", "1", "agent-1");
-    assert!(store.offer_plugin(SCOPE, &more).is_err());
-    store
-        .offer_plugin(SCOPE, &offered("p0", "2", "agent-1"))
-        .unwrap();
-    store.discard_plugin_offer(SCOPE, "p1").unwrap();
-    store.offer_plugin(SCOPE, &more).unwrap();
+    // Offered again, it is not the oldest.
+    put("p0", 100);
+    put("more", 101);
+    let mut kept: Vec<_> = store.plugin_offers(SCOPE).unwrap();
+    kept.sort_by_key(|offer| offer.at);
+    let kept: Vec<_> = kept.iter().map(|offer| offer.plugin.id.as_str()).collect();
+    assert_eq!(kept, ["p2", "p3", "p4", "p0", "more"]);
 }
 
 #[test]

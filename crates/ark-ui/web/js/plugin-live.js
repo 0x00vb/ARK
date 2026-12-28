@@ -15,25 +15,29 @@ const WORDS = { failed: "This stopped working.", "too much": "This stopped worki
 
 /// `open()` answers the plugin with its code and a handle, `call(handle, op, input)` what the
 /// runtime says, both `{ refused }` for a no. `kept` reads and writes what the code keeps.
-/// `refused(why)` when it cannot open, `list(role)` shows one of its lists. Returns `{ element, changed, stop, restart }`: `changed()` says that
-/// rows it may show are others now.
-export function livePlugin({ open, call, kept, refused, list }) {
+/// `refused(why)` when it cannot open, `list(role)` shows one of its lists. `fix(said)`, where
+/// someone can mend the code, is asked for by the person with why it stopped. Returns
+/// `{ element, changed, stop, restart }`: `changed()` says that rows it may show are others now.
+export function livePlugin({ open, call, kept, refused, list, fix = null }) {
   const screenEl = h("div.pl-screen");
   const again = h("button.btn.small", { type: "button", onclick: () => void start() }, "Reopen");
+  let because = "";
+  const mend = fix && h("button.btn.primary.small", { type: "button", onclick: () => fix(because) }, "Ask to fix it");
   const words = h("span");
-  const line = h("div.pl-over", { role: "status", hidden: true }, words, again);
+  const line = h("div.pl-over", { role: "status", hidden: true }, words, again, mend);
   const element = h("div.pl", screenEl, line);
   let run = null, plugin = null, screen = null, waiting = 0, turn = 0;
 
-  const over = (why) => {
+  const over = (why, said = "") => {
     clearTimeout(waiting);
     run = null;
     if (!WORDS[why]) return;
     screenEl.inert = true;
+    because = said || (why === "silent" ? "It did not answer for 5 seconds." : why === "too much" ? "It sent too much at once." : "");
     words.textContent = WORDS[why];
     line.hidden = false;
   };
-  const stop = (why = "stopped") => { const was = run; run = null; was?.stop(); over(why); };
+  const stop = (why = "stopped", said) => { const was = run; run = null; was?.stop(); over(why, said); };
   const tell = (what) => {
     if (!run) return;
     run.send(what);
@@ -54,7 +58,7 @@ export function livePlugin({ open, call, kept, refused, list }) {
     // What was on screen stays until there is something to draw.
     screenEl.inert = true;
     screen = pluginScreen(screenEl, { decimals: got.decimals, event: (event) => tell({ event }), open: list });
-    const live = runPlugin(got.code, { onSaid: (said) => { if (run === live) hear(said); }, onEnded: (why) => { if (run === live) over(why); } });
+    const live = runPlugin(got.code, { onSaid: (said) => { if (run === live) hear(said); }, onEnded: (why, said) => { if (run === live) over(why, said); } });
     run = live;
     tell({ start: { shapes: got.shapes, kept: kept.read() } });
   }
@@ -62,12 +66,12 @@ export function livePlugin({ open, call, kept, refused, list }) {
   function hear(said) {
     if (said?.heard) return clearTimeout(waiting);
     if (said && "screen" in said) {
-      try { screenEl.inert = false; screen.draw(said.screen); } catch (error) { console.warn("A plugin's screen:", String(error.message).slice(0, 500)); stop("failed"); }
+      try { screenEl.inert = false; screen.draw(said.screen); } catch (error) { const said = `The screen is not one ARK can draw. It needs ${error.message}`.slice(0, 500); console.warn("A plugin's screen:", said); stop("failed", said); }
     } else if (said && "keep" in said) {
       const text = JSON.stringify(said.keep);
       if (text.length > KEPT) stop("too much"); else kept.write(said.keep);
     } else if (Number.isSafeInteger(said?.ask) && (said.op === "rows" || said.op === "write")) void answer(said);
-    else stop("failed");
+    else stop("failed", "It sent something that is not a screen, a question or what it keeps.");
   }
 
   async function answer({ ask, op, input }) {

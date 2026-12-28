@@ -56,9 +56,9 @@ export function linkWords(url) {
 }
 
 /// The places of this app a reply can link to, `[words](ark:settings/models)`; a section by its
-/// id, `ark:section/<id>`.
+/// id, `ark:section/<id>`, and a plugin, offered or in use, by its own, `ark:plugins/<id>`.
 const PLACES = new Set(["settings", "now", "plan", "notes", "plugins", "section"]);
-const NAMES_ONE = { settings: false, section: true };
+const NAMES_ONE = { settings: false, section: true, plugins: false };
 const placeOf = (place) => place.split("/");
 
 export function isPlace(place) {
@@ -66,12 +66,12 @@ export function isPlace(place) {
   return PLACES.has(view) && more === undefined && (section === undefined ? !NAMES_ONE[view] : view in NAMES_ONE && section !== "");
 }
 
-/// Sends clicks on those links to `open(view, section)`.
+/// Sends clicks on those links to `open(view, section, link)`.
 export function openPlaces(doc, open) {
   doc.addEventListener("click", (e) => {
     const a = e.target.closest?.("a.app-link");
     if (!a || e.defaultPrevented || e.button !== 0) return;
     e.preventDefault();
-    if (isPlace(a.dataset.place)) open(...placeOf(a.dataset.place));
+    if (isPlace(a.dataset.place)) { const [view, section] = placeOf(a.dataset.place); open(view, section, a); }
   });
 }

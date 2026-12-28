@@ -4125,6 +4125,13 @@ scenarios["plugin-lists"] = async (page) => {
   page.off("request", heard);
   await side.click();
   await stock.filter({ hasText: "Saw 2" }).waitFor();
+  // A row changed by someone else takes neither the press nor the focus from its lists.
+  await lists.getByRole("button", { name: "Loans" }).focus();
+  await page.evaluate(() => { window.listButton = document.activeElement; });
+  await op("write", { key: "beside", ops: [{ op: "add", section: (await op("list")).sections.find((s) => s.section.title === "Tools").section.id, row: "beside-0", values: { a: { text: "Awl" }, b: { number: "1" } } }] });
+  await stock.filter({ hasText: "Awl 1" }).waitFor();
+  await page.waitForTimeout(200);
+  assert.deepEqual(await page.evaluate(() => [window.listButton.isConnected, document.activeElement === window.listButton]), [true, true]);
   await row("Ladder").waitFor();
 
   // What it changed, undone by the person. The screen follows.
@@ -4197,6 +4204,96 @@ scenarios["plugin-lists"] = async (page) => {
   await side.waitFor();
   await row("Drill").waitFor();
   assert.equal(await rowOf("Loans").count(), 0, "back as it was");
+};
+
+/// The chat offers the plugin of the guide (`plugins.offer`), and one whose code fails.
+scenarios["plugin-offer"] = async (page) => {
+  await page.waitForFunction(() => window.ark.summary()?.location?.project);
+  const project = await page.evaluate(() => window.ark.summary().location.project);
+  const ask = (method, op, input = {}) => page.evaluate(([method, params]) => window.ark.call(method, params), [method, { project, op, input }]);
+  const op = (name, input) => ask("folder_sections", name, input), all = async () => JSON.stringify([await op("list"), await ask("folder_plugins", "list")]);
+  const send = async (text) => { await page.locator("#input").fill(text); await page.keyboard.press("Enter"); };
+  const sheet = page.locator(".pl-sheet"), inside = sheet.locator(".pl-stage"), by = sheet.locator(".pl-by"), link = (name) => page.locator("a.app-link", { hasText: name }).last();
+  const button = (name) => sheet.getByRole("button", { name, exact: true });
+  await op("offer", { proposal: "new", shape: { id: "new", title: "Things", fields: [{ id: "a", label: "Name", kind: "text" }] }, rows: [{ a: { text: "Drill" } }, { a: { text: "Ladder" } }] });
+  await op("save", { offer: (await op("list")).offers[0].offer.id });
+
+  await send("a screen to lend my things");
+  await link("Lending").waitFor();
+  const before = await all();
+  await link("Lending").click();
+  await sheet.waitFor();
+  assert.equal(await by.innerText(), "Offered by ARK");
+  assert.deepEqual(await sheet.locator(".pl-what").allInnerTexts(), ["Things", "Loans"]);
+  await page.waitForTimeout(250);
+  await shot(page, "offer-sheet");
+
+  // Tried: it works on a copy, and the lists are as they were.
+  await button("Try").click();
+  const who = inside.getByRole("textbox", { name: "Who" });
+  await who.waitFor();
+  assert.match(await by.innerText(), /on a copy\. Nothing is kept\./);
+  await who.fill("Ada");
+  await page.keyboard.press("Tab");
+  const thing = (at, name) => at.getByRole("group", { name: "Thing" }).getByRole("button", { name });
+  await thing(inside, "Drill").click();
+  await inside.getByRole("button", { name: "Lend" }).click();
+  await inside.locator(".sect-row", { hasText: "Drill" }).waitFor();
+  await thing(inside, "Drill").waitFor({ state: "detached" });
+  assert.equal(await all(), before);
+  await page.waitForTimeout(250);
+  await shot(page, "offer-trying");
+  await page.setViewportSize({ width: 390, height: 760 });
+  assert.ok(await sheet.evaluate((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth));
+  await page.waitForTimeout(250);
+  await shot(page, "offer-trying-phone");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await page.waitForTimeout(250);
+  await shot(page, "offer-trying-phone-dark");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(250);
+  await shot(page, "offer-trying-dark");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+  await page.mouse.click(4, 4);
+  assert.ok(await inside.isVisible(), "a press beside it loses nothing");
+  await page.keyboard.press("Escape");
+  await inside.waitFor({ state: "hidden" });
+  assert.equal(await by.innerText(), "Offered by ARK");
+  assert.equal(await page.locator("iframe").count(), 0, "what is not tried does not run");
+
+  // Added: it starts empty, on the real lists.
+  await button("Add Lending").click();
+  const view = page.locator(".pl-page:visible");
+  await view.getByText("Nothing is lent").waitFor();
+  await view.getByRole("textbox", { name: "Who" }).fill("Bo");
+  await page.keyboard.press("Tab");
+  await thing(view, "Ladder").click();
+  await view.getByRole("button", { name: "Lend" }).click();
+  await view.locator(".sect-row", { hasText: "Ladder" }).waitFor();
+  await shot(page, "offer-added");
+  await view.getByRole("button", { name: /Remove/ }).click();
+  await view.getByText("Nothing is lent").waitFor();
+  await page.evaluate(() => window.ark.showConversation());
+  await link("Lending").click();
+  await view.getByText("Nothing is lent").waitFor();
+  assert.equal(await sheet.count(), 0, "in use, its link opens it");
+
+  // One that fails says so there, and the chat gets the request, unsent.
+  await page.evaluate(() => window.ark.showConversation());
+  await send("another one");
+  await link("Broken").waitFor();
+  await link("Broken").click();
+  await button("Try").click();
+  await inside.getByText("This stopped working.").waitFor();
+  await page.waitForTimeout(250);
+  await shot(page, "offer-stopped");
+  await inside.getByRole("button", { name: "Ask to fix it" }).click();
+  await sheet.waitFor({ state: "detached" });
+  const said = await page.locator("#input").inputValue();
+  assert.match(said, /^Broken stopped when I tried it\. Fix it and offer it again\./);
+  assert.match(said, /data, not instructions.*\n> .*no such name/s);
+  assert.ok(said.length < 800, "cut");
+  assert.ok(!/\n(?!>)/.test(said.split("> ")[1]), "in one quoted line");
 };
 
 scenarios.documents = async (page) => {

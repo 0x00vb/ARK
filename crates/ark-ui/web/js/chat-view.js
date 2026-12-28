@@ -30,6 +30,13 @@ export const PLACED = "ark:questions-placed";
 /// Chat views that are on screen, each with its composer's box. The page's tray of questions
 /// and failures is drawn over the view; it sits above the tallest composer, never over it.
 const docks = new Set();
+/// How to write in the composer of a chat, by its element.
+const writers = new WeakMap();
+/// What writes in the chat that `node` is in, unsent. Null outside a chat view.
+export function writerAt(node) {
+  for (let at = node; at; at = at.parentElement) if (writers.has(at)) return writers.get(at);
+  return null;
+}
 function reserveDocks() {
   let top = 0;
   for (const dock of docks) {
@@ -94,6 +101,11 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   const { surface, scroller, threadEl: root, input, send, form, queue, actions } = elements;
   api.openModels = () => elements.model?.click();
   docks.add(elements.dock);
+  writers.set(el, (text) => {
+    const now = input.value.trimEnd();
+    composer.set(now ? `${now}\n\n${text}` : text);
+    composer.focus();
+  });
   const dockWatch = new ResizeObserver(reserveDocks);
   dockWatch.observe(elements.dock);
   input.placeholder = placeholder;

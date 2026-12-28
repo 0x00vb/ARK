@@ -78,6 +78,8 @@ pub struct Version {
 pub struct PluginOffer {
     /// Who the person is told it comes from. `plugin.source` is who may offer another version.
     pub by: String,
+    /// When, in milliseconds. Past [`MAX_PLUGIN_OFFERS`] the oldest goes.
+    pub at: u64,
     pub plugin: Plugin,
 }
 
@@ -149,15 +151,15 @@ impl Store {
             {
                 return Err(SectionError::Taken(plugin.name.clone()).into());
             }
-            match tx.one::<PluginOffer>(OFFER, &plugin.id)? {
-                Some(earlier) if earlier.plugin.source != plugin.source => {
+            let mut others: Vec<PluginOffer> = tx.all(OFFER)?;
+            if let Some(at) = others.iter().position(|o| o.plugin.id == plugin.id) {
+                if others.remove(at).plugin.source != plugin.source {
                     return Err(PluginError::OtherSource(plugin.id.clone()).into());
                 }
-                None if tx.list_records(OFFER)?.len() >= MAX_PLUGIN_OFFERS => {
-                    let (what, max) = ("open offers", MAX_PLUGIN_OFFERS);
-                    return Err(SectionError::TooMany { what, max }.into());
-                }
-                _ => {}
+            }
+            others.sort_by_key(|other| std::cmp::Reverse(other.at));
+            for old in others.iter().skip(MAX_PLUGIN_OFFERS - 1) {
+                tx.gone(OFFER, &old.plugin.id)?;
             }
             Ok(tx.put(OFFER, &plugin.id, offer)?)
         })
@@ -165,10 +167,6 @@ impl Store {
 
     pub fn plugin_offers(&self, scope: &str) -> Result<Vec<PluginOffer>> {
         self.transact_records(scope, |tx| Ok(tx.all(OFFER)?))
-    }
-
-    pub fn discard_plugin_offer(&self, scope: &str, id: &str) -> Result<()> {
-        self.transact_records(scope, |tx| Ok(tx.gone(OFFER, id)?))
     }
 
     /// Installs a plugin in `trial`, an empty store, over a copy of the lists it is linked to.

@@ -544,24 +544,6 @@ impl Orchestrator {
                 if header.work_item.is_none() {
                     return Ok(());
                 }
-                if let Some(work) = &header.work_item {
-                    let item: WorkItem =
-                        serde_json::from_value(tx.get_record(WORK, work)?.ok_or_else(|| {
-                            OrchError::NotAllowed("the work item is unavailable".into())
-                        })?)?;
-                    if let Some(id) = item.run {
-                        let run: crate::automation::Run = serde_json::from_value(
-                            tx.get_record(crate::automation::RUN, &id)?.ok_or_else(|| {
-                                OrchError::NotAllowed("the automation execution is missing".into())
-                            })?,
-                        )?;
-                        if !run.phase.is_final() {
-                            return Err(OrchError::NotAllowed(
-                                "wait for this automation to finish before adding a message".into(),
-                            ));
-                        }
-                    }
-                }
                 if let Some(value) = tx.get_record(
                     GENERAL_SLOT,
                     &format!("{conversation}/{}", header.turn_count),

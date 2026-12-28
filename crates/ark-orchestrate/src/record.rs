@@ -418,8 +418,8 @@ pub struct AgentRecord {
     pub created_ms: u64,
     #[serde(default)]
     pub updated_ms: u64,
-    /// The local day (`YYYY-MM-DD`) `unattended_tokens` counts, and the tokens its scheduled and
-    /// automation runs spent that day (ADR 0154).
+    /// The local day (`YYYY-MM-DD`) `unattended_tokens` counts, and the tokens its scheduled
+    /// runs spent that day (ADR 0154).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub unattended_day: String,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -497,12 +497,12 @@ pub struct TaskRecord {
     pub elsewhere: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submission: Option<String>,
+    /// Names the Automation run a task belonged to. Written by no code now; a stored task that
+    /// has it is skipped when a project opens and left out of listings (ADR 0169).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_scope: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub execution_step: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_owner: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -680,7 +680,7 @@ fn yes() -> bool {
 
 impl TaskRecord {
     /// A turn of a chat with the agent: the person's own or a group chat's member turn. Not
-    /// delegated or started by an agent, scheduled, an automation, Work, a board item's, or
+    /// delegated or started by an agent, scheduled, Work, a board item's, or
     /// work already handed off by `work.later` (ADR 0118) or opened by `agents.open_chat`
     /// (ADR 0152).
     pub(crate) fn is_chat_turn(&self) -> bool {
@@ -778,7 +778,6 @@ impl TaskRecord {
             submission: None,
             run: None,
             execution_scope: None,
-            execution_step: None,
             execution_owner: None,
             conversation: None,
             thread: spec.thread.clone(),
@@ -1163,7 +1162,9 @@ mod tests {
         let cases: [(&str, Change); 10] = [
             ("group turn", |t| t.group_turn = true),
             ("not the person", |t| t.person = false),
-            ("automation run", |t| t.run = Some("r".into())),
+            ("a task of a removed Automation run", |t| {
+                t.run = Some("r".into())
+            }),
             ("schedule", |t| t.schedule = Some("s".into())),
             ("work conversation", |t| t.conversation = Some("c".into())),
             ("submission", |t| t.submission = Some("s".into())),

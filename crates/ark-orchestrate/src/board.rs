@@ -236,8 +236,6 @@ pub struct WorkItem {
     pub conversation: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub archived_by: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run: Option<String>,
     /// Its place in its column (lower first).
     #[serde(default)]
     pub rank: f64,
@@ -272,7 +270,6 @@ impl WorkItem {
             tasks: Vec::new(),
             conversation: None,
             archived_by: Vec::new(),
-            run: None,
             rank: 0.0,
             log: Vec::new(),
             by: by.to_string(),

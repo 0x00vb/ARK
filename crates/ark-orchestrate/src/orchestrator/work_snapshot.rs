@@ -54,10 +54,8 @@ impl Orchestrator {
 }
 
 pub struct WorkEntry {
-    pub delivery_error: Option<String>,
     pub receipts: Vec<WorkReceipt>,
     pub targets: std::collections::BTreeMap<String, WorkTarget>,
-    pub run: Option<crate::automation::Run>,
     pub item: WorkItem,
     pub tasks: Vec<TaskRecord>,
     pub missing_tasks: Vec<String>,
@@ -169,27 +167,7 @@ fn entry(
         .collect::<Result<Vec<_>, _>>()?;
     general.sort_by_key(|(receipt, _, _)| (receipt.turn, receipt.created_ms));
     let failures = resolution::failures(tx, user, &item, &tasks, &general)?;
-    let run: Option<crate::automation::Run> = item
-        .run
-        .as_ref()
-        .map(|id| -> Result<_, OrchError> {
-            Ok(serde_json::from_value(
-                tx.get_record(crate::automation::RUN, id)?.ok_or_else(|| {
-                    OrchError::NotAllowed("the automation execution is missing".into())
-                })?,
-            )?)
-        })
-        .transpose()?;
-    let delivery_error = if let Some(run) = &run {
-        tx.get_record(super::automation_reports::REPORT, &run.id)?
-            .map(serde_json::from_value::<super::automation_reports::ReportDelivery>)
-            .transpose()?
-            .and_then(|delivery| delivery.error)
-    } else {
-        None
-    };
     Ok(WorkEntry {
-        delivery_error,
         targets: submissions
             .iter()
             .map(|submission| (submission.receipt.id.clone(), submission.target.clone()))
@@ -199,7 +177,6 @@ fn entry(
             .filter(|submission| submission.receipt.parent.is_none())
             .map(|submission| submission.receipt)
             .collect(),
-        run,
         item,
         tasks,
         missing_tasks,
@@ -329,24 +306,12 @@ impl WorkEntry {
             .retain(|(receipt, _, _)| receipt.conversation == selected.conversation);
         self.receipts
             .retain(|receipt| receipt.conversation == selected.conversation);
-        self.run = self
-            .run
-            .take()
-            .filter(|run| run.conversation == selected.conversation);
-        self.item.run = self.run.as_ref().map(|run| run.id.clone());
-        if self.run.is_none() {
-            self.delivery_error = None;
-        }
         self.failures.retain(|failure| match &failure.run {
             WorkRunRef::Task { task } => tasks.contains(task),
             WorkRunRef::General { receipt } => self
                 .receipts
                 .iter()
                 .any(|candidate| &candidate.id == receipt),
-            WorkRunRef::Automation { run } => self
-                .run
-                .as_ref()
-                .is_some_and(|candidate| &candidate.id == run),
         });
         self.target = self.targets.get(&latest.id).cloned();
         self.item.conversation = Some(selected.conversation);

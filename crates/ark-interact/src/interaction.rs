@@ -641,45 +641,6 @@ impl OrchestratorSet {
         }
     }
 
-    pub fn answer_with_engine(
-        &self,
-        engine: &Engine,
-        question: &str,
-        decision: ApprovalDecision,
-    ) -> anyhow::Result<()> {
-        if let Some((run, retained)) =
-            ark_orchestrate::automation_question(&engine.store, question)?
-        {
-            anyhow::ensure!(
-                matches!(
-                    decision,
-                    ApprovalDecision::AllowOnce | ApprovalDecision::Deny
-                ),
-                "this approval applies only to this question"
-            );
-            if let Some(prior) = retained.decision {
-                anyhow::ensure!(
-                    prior == decision,
-                    "this question already has another answer"
-                );
-                return Ok(());
-            }
-            let orchestrator = self
-                .list()
-                .into_iter()
-                .find(|o| o.project().id.as_str() == run.project)
-                .ok_or_else(|| anyhow::anyhow!("the original project's work is unavailable"))?;
-            orchestrator.answer_automation_question(
-                &run.id,
-                question,
-                &retained.digest,
-                decision,
-            )?;
-            return Ok(());
-        }
-        self.answer(question, decision)
-    }
-
     /// Answer the question a task keeps, in whichever project it waits. Errs when no task
     /// waits on that question any more.
     pub fn answer(&self, question: &str, decision: ApprovalDecision) -> anyhow::Result<()> {

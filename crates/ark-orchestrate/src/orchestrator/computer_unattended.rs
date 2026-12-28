@@ -1,7 +1,7 @@
 //! The Computer without a question: one agent's bounded, revocable grant (ADR 0157).
 //!
 //! The person gives it, from the app's window, for one agent: which apps, which actions, how
-//! many sends, until when. A scheduled or automation run of that agent then uses the Computer
+//! many sends, until when. A scheduled run of that agent then uses the Computer
 //! inside it without asking. Outside it, ADR 0128 holds and the run asks once a turn. Only the
 //! person's methods write it; no tool does.
 
@@ -299,15 +299,6 @@ pub(crate) fn revoke(store: &Store, project: &str, agent: &str) -> Result<bool, 
 }
 
 impl super::Inner {
-    /// Whether the person gave `agent` a grant that is in force now.
-    pub(super) fn has_live_computer_grant(&self, agent: &str) -> bool {
-        let now = now_ms();
-        matches!(
-            load(&self.engine.store, self.project.id.as_str(), agent),
-            Ok(Some(grant)) if grant.is_live(now, local_offset(now))
-        )
-    }
-
     /// Before a run nobody watches uses the Computer: the system must already allow it, and
     /// this never shows the system's prompt (ADR 0157).
     pub(super) fn computer_preflight(

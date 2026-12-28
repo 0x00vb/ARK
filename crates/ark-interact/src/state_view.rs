@@ -1,9 +1,8 @@
 //! One projection of "what state is this in, in words". A task, an agent, a schedule, a piece
-//! of general work, an automation run and a work item each map to a [`StateWords`]; every
+//! of general work and a work item each map to a [`StateWords`]; every
 //! front-end and every report reads the word, the tone and the two flags from here and keeps no
 //! table of its own.
 
-use ark_orchestrate::automation::RunPhase;
 use ark_orchestrate::{AgentState, GeneralWorkState, ScheduleState, TaskState, WorkState};
 use serde::Serialize;
 
@@ -118,24 +117,6 @@ pub fn work(state: State) -> StateWords {
     }
 }
 
-/// The work state an automation run stands for. `resolved`: every failure it left was dealt with.
-pub fn run_state(phase: RunPhase, resolved: bool) -> State {
-    match phase {
-        RunPhase::Pending => State::Waiting,
-        RunPhase::Running => State::InProgress,
-        RunPhase::WaitingApproval => State::Attention,
-        RunPhase::Completed => State::Completed,
-        RunPhase::Failed if resolved => State::Resolved,
-        RunPhase::Failed => State::Failed,
-        RunPhase::Interrupted => State::Interrupted,
-        RunPhase::Cancelled => State::Cancelled,
-    }
-}
-
-pub fn run(phase: RunPhase) -> StateWords {
-    work(run_state(phase, false))
-}
-
 /// A board item: done, or waiting for the person (blocked and theirs), or neither.
 pub fn board_item(state: WorkState, needs_person: bool) -> StateWords {
     match state {
@@ -169,14 +150,6 @@ pub fn task_calendar(state: TaskState) -> &'static str {
     match state {
         TaskState::Waiting | TaskState::Suspended => "needs_you",
         _ => calendar(task(state)),
-    }
-}
-
-/// The calendar shows an interrupted run as needing the person.
-pub fn run_calendar(phase: RunPhase) -> &'static str {
-    match phase {
-        RunPhase::Interrupted => "needs_you",
-        _ => calendar(run(phase)),
     }
 }
 
@@ -364,25 +337,6 @@ mod tests {
                 "{state:?}"
             );
         }
-        let phases = [
-            (RunPhase::Pending, State::Waiting, "planned"),
-            (RunPhase::Running, State::InProgress, "running"),
-            (RunPhase::WaitingApproval, State::Attention, "needs_you"),
-            (RunPhase::Completed, State::Completed, "completed"),
-            (RunPhase::Failed, State::Failed, "failed"),
-            (RunPhase::Interrupted, State::Interrupted, "needs_you"),
-            (RunPhase::Cancelled, State::Cancelled, "cancelled"),
-        ];
-        for (phase, state, calendar_word) in phases {
-            assert_eq!(run_state(phase, false), state, "{phase:?}");
-            assert_eq!(run(phase), work(state), "{phase:?}");
-            assert_eq!(run_calendar(phase), calendar_word, "{phase:?}");
-            assert_eq!(
-                run(phase).ended,
-                phase.is_final() || phase == RunPhase::Interrupted
-            );
-        }
-        assert_eq!(run_state(RunPhase::Failed, true), State::Resolved);
     }
 
     #[test]

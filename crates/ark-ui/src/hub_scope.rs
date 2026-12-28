@@ -12,7 +12,7 @@
 //! | Only the calls in [`CALLS`] | Everything else an owner token opens is refused before it runs |
 //! | A message cannot carry an execution mode | A turn the hub sends runs under this computer's own rules |
 //! | Answers only by this computer's own ids, never on to a computer this one reaches | Only what this computer raised crosses |
-//! | `chat_resource`: chat authority, the operations [`opens`] lists for the resource kind | No screen capture, process stop, schedule change, automation, grant, skill or agent create |
+//! | `chat_resource`: chat authority, the operations [`opens`] lists for the resource kind | No screen capture, process stop, schedule change, grant, skill or agent create |
 //! | Files, Terminal, Browser, results: only on a chat this computer anchors for the hub (`Host::hub_allows`) | The person's own chats are never a door |
 //! | `SubmitTask` only as a person's chat turn (`request_id`, objective, context, thread, images) | A task spec cannot carry anything else |
 
@@ -467,7 +467,6 @@ mod tests {
             ("project", "grant_remove", json!({})),
             ("project", "skill_package_install", json!({})),
             ("project", "schedule", json!({})),
-            ("project", "automation_save", json!({})),
             ("project", "workspace", json!({})),
             (
                 "project",

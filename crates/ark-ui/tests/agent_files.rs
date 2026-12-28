@@ -291,7 +291,7 @@ async fn only_an_agent_chat_of_the_locations_project_names_an_agent_folder() {
         "{e}"
     );
 
-    // A work item's or an automation's conversation in the agent's scope is not a chat of it.
+    // A work item's conversation in the agent's scope is not a chat of it.
     let store = ark_store::Store::open(dir.path().join("store")).unwrap();
     let id = chat["session"].as_str().unwrap();
     let mut record = store.get_session(id).unwrap().unwrap();

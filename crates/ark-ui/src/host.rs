@@ -39,7 +39,6 @@ mod client_creation;
 mod client_ops;
 pub(crate) use client_ops::{ClientUploadError, CLIENT_UPLOAD_BYTES, CLIENT_UPLOAD_PART_BYTES};
 mod client_work;
-pub(crate) mod webhooks;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -346,15 +345,6 @@ async fn forward_attention(
                 host.emit(json!({ "kind": "approval_closed", "id": question }));
             }
             EventKind::Posted { .. } => {}
-            EventKind::Automation { run: Some(id), .. } => {
-                match ark_interact::ark_orchestrate::stored_automation_run(&host.engine.store, id) {
-                    Ok(Some(run)) => {
-                        host.emit(json!({ "kind": "sessions", "session": run.conversation }))
-                    }
-                    Ok(None) => {}
-                    Err(error) => tracing::error!(%error, "could not refresh execution attention"),
-                }
-            }
             _ => continue,
         }
         host.notify_soon();
@@ -924,7 +914,6 @@ pub struct Host {
     chat_skills: Vec<String>,
     /// What lists and connects capabilities while a turn holds the interaction.
     caps: ark_interact::capabilities::Parts,
-    webhooks: webhooks::State,
     labels: Labels,
     feed: Arc<Feed>,
     approvals: Mutex<HashMap<u64, (Value, oneshot::Sender<ApprovalDecision>)>>,
@@ -1500,7 +1489,6 @@ impl Host {
             engine: ix.ark().shared_engine(),
             chat_skills: ix.ark().skill_names().to_vec(),
             caps: ark_interact::capabilities::Parts::of(ix.ark()),
-            webhooks: Default::default(),
             labels: ix.labels().clone(),
             commands: serde_json::to_value(ix.commands()).unwrap_or_default(),
             siblings: ix.siblings(),
@@ -3622,28 +3610,7 @@ impl Host {
             input: operation.input,
         };
         match operation.kind {
-            O::Automations
-            | O::WebhookSetup
-            | O::WebhookProbe
-            | O::WebhookGet
-            | O::AutomationRevoke
-            | O::AutomationPreview
-            | O::AutomationHistory
-            | O::AutomationStart
-            | O::AutomationGet
-            | O::AutomationSave
-            | O::AutomationLayout
-            | O::AutomationPrepare
-            | O::AutomationActivate
-            | O::AutomationPause
-            | O::AutomationPreviewInputs
-            | O::AutomationValidate
-            | O::AutomationBeginStart
-            | O::AutomationAcknowledgeStart
-            | O::AutomationCancelStart
-            | O::AutomationRun
-            | O::AutomationExecution
-            | O::WorkAdmit
+            O::WorkAdmit
             | O::WorkReceipt
             | O::WorkExecute
             | O::WorkList
@@ -4265,7 +4232,7 @@ impl Host {
         }
     }
 
-    /// Automations, webhooks, work and tasks.
+    /// Work and tasks.
     async fn resource_work(self: &Arc<Self>, call: ResourceCall) -> anyhow::Result<Value> {
         let ResourceCall {
             r,
@@ -4280,207 +4247,6 @@ impl Host {
         let n = |k: &str| input[k].as_u64();
         use ResourceOperationKind as O;
         match kind {
-            O::Automations => {
-                let o = self.resource_orchestrator(&r).await?;
-                self.resource_subscribers.subscribe(
-                    ResourceKind::Project,
-                    project.id.as_str(),
-                    "orch",
-                    r.clone(),
-                );
-                Ok(serde_json::to_value(o.automation_page(
-                    input["cursor"].as_str(),
-                    n("limit").unwrap_or(50) as usize,
-                )?)?)
-            }
-            O::WebhookSetup => {
-                let o = self.resource_orchestrator(&r).await?;
-                self.webhook_setup(&o, &input)
-            }
-            O::WebhookProbe => {
-                let o = self.resource_orchestrator(&r).await?;
-                Ok(serde_json::to_value(
-                    self.webhook_probe(&o, &s("endpoint"), &s("connection"))
-                        .await?,
-                )?)
-            }
-            O::WebhookGet => {
-                let o = self.resource_orchestrator(&r).await?;
-                let entry = o.automation(&s("automation"))?;
-                let endpoint = entry
-                    .definition
-                    .webhook
-                    .as_deref()
-                    .map(|id| o.webhook_endpoint(id))
-                    .transpose()?;
-                let deliveries = endpoint
-                    .as_ref()
-                    .map(|endpoint| o.webhook_deliveries(&endpoint.id))
-                    .transpose()?
-                    .unwrap_or_default();
-                Ok(
-                    json!({"endpoint":endpoint,"deliveries":deliveries,"connection":self.webhook_options()}),
-                )
-            }
-            O::AutomationRevoke => {
-                let o = self.resource_orchestrator(&r).await?;
-                o.revoke_automation_activation(&s("activation"), &s("digest"))?;
-                Ok(json!({}))
-            }
-            O::AutomationPreview => {
-                let o = self.resource_orchestrator(&r).await?;
-                Ok(serde_json::to_value(o.preview_automation(
-                    serde_json::from_value(input["draft"].clone())?,
-                )?)?)
-            }
-            O::AutomationHistory => {
-                let o = self.resource_orchestrator(&r).await?;
-                self.resource_subscribers.subscribe(
-                    ResourceKind::Project,
-                    project.id.as_str(),
-                    "orch",
-                    r.clone(),
-                );
-                Ok(serde_json::to_value(o.automation_history(
-                    &s("automation"),
-                    input["cursor"].as_str(),
-                    n("limit").unwrap_or(20) as usize,
-                )?)?)
-            }
-            O::AutomationStart => {
-                let o = self.resource_orchestrator(&r).await?;
-                Ok(serde_json::to_value(o.execute_automation_run(&s("run"))?)?)
-            }
-            O::AutomationGet => {
-                let o = self.resource_orchestrator(&r).await?;
-                self.resource_subscribers.subscribe(
-                    ResourceKind::Project,
-                    project.id.as_str(),
-                    "orch",
-                    r.clone(),
-                );
-                if let Some(schedule) = input["legacy_schedule"].as_str() {
-                    return Ok(json!({"legacy":o.legacy_automation(schedule)?}));
-                }
-                Ok(
-                    json!({"entry":o.automation(&s("automation"))?, "layout":o.automation_layout(&s("automation"))?, "activation":o.automation_active_permission(&s("automation"))?}),
-                )
-            }
-            O::AutomationSave => {
-                let o = self.resource_orchestrator(&r).await?;
-                if input["cancel"].as_bool() == Some(true) {
-                    return Ok(
-                        json!({"saved":o.cancel_automation_save_source(&s("request"), input["automation"].as_str(), n("expected"), serde_json::from_value(input["draft"].clone())?, input.get("legacy").filter(|value| !value.is_null()).cloned().map(serde_json::from_value).transpose()?)?}),
-                    );
-                }
-                let receipt = o.save_automation_source(
-                    &s("request"),
-                    input["automation"].as_str(),
-                    n("expected"),
-                    serde_json::from_value(input["draft"].clone())?,
-                    input
-                        .get("legacy")
-                        .filter(|value| !value.is_null())
-                        .cloned()
-                        .map(serde_json::from_value)
-                        .transpose()?,
-                )?;
-                Ok(serde_json::to_value(receipt)?)
-            }
-            O::AutomationLayout => {
-                let o = self.resource_orchestrator(&r).await?;
-                Ok(serde_json::to_value(o.save_automation_layout(
-                    &s("automation"),
-                    n("expected").unwrap_or(0),
-                    serde_json::from_value(input["layout"].clone())?,
-                )?)?)
-            }
-            O::AutomationPrepare => {
-                let o = self.resource_orchestrator(&r).await?;
-                Ok(serde_json::to_value(
-                    o.prepare_automation_activation(
-                        &s("automation"),
-                        n("expected").ok_or_else(|| anyhow::anyhow!("which revision?"))?,
-                    )
-                    .await?,
-                )?)
-            }
-            O::AutomationActivate => {
-                let o = self.resource_orchestrator(&r).await?;
-                Ok(serde_json::to_value(o.activate_automation(
-                    &s("automation"),
-                    &s("activation"),
-                    &s("digest"),
-                )?)?)
-            }
-            O::AutomationPause => {
-                let o = self.resource_orchestrator(&r).await?;
-                Ok(serde_json::to_value(o.pause_automation(&s("automation"))?)?)
-            }
-            O::AutomationPreviewInputs => {
-                let o = self.resource_orchestrator(&r).await?;
-                let payload = json!({"inputs": input["inputs"]});
-                anyhow::ensure!(
-                    serde_json::to_vec(&payload)?.len() <= crate::webhook::MAX_BODY,
-                    "the webhook body exceeds 64 KiB"
-                );
-                Ok(serde_json::to_value(o.preview_webhook_inputs(
-                    &s("automation"),
-                    n("expected").ok_or_else(|| anyhow::anyhow!("which revision?"))?,
-                    serde_json::from_value(input["inputs"].clone())?,
-                )?)?)
-            }
-            O::AutomationValidate => {
-                let o = self.resource_orchestrator(&r).await?;
-                let draft: ark_interact::ark_orchestrate::automation::Draft =
-                    serde_json::from_value(input["draft"].clone())?;
-                let mut issues = o.validate_automation_draft(&draft)?;
-                let activation_issues = draft.activation_issues();
-                let can_save = match draft.storage_validated() {
-                    Ok(_) => true,
-                    Err(message) => {
-                        issues.push(ark_interact::ark_orchestrate::automation::ValidationIssue {
-                            step: None,
-                            field: "Definition".into(),
-                            message,
-                        });
-                        false
-                    }
-                };
-                Ok(
-                    json!({"can_save":can_save,"issues":issues,"activation_issues":activation_issues}),
-                )
-            }
-            O::AutomationBeginStart => {
-                let o = self.resource_orchestrator(&r).await?;
-                Ok(serde_json::to_value(o.begin_automation_start(
-                    serde_json::from_value(input.clone())?,
-                )?)?)
-            }
-            O::AutomationAcknowledgeStart => {
-                let o = self.resource_orchestrator(&r).await?;
-                Ok(serde_json::to_value(o.acknowledge_automation_start(
-                    serde_json::from_value(input.clone())?,
-                )?)?)
-            }
-            O::AutomationCancelStart => {
-                let o = self.resource_orchestrator(&r).await?;
-                Ok(
-                    json!({"run":o.cancel_automation_start(&s("automation"), n("expected").ok_or_else(|| anyhow::anyhow!("which revision?"))?, &s("request"), serde_json::from_value(input["inputs"].clone())?)?}),
-                )
-            }
-            O::AutomationRun => {
-                let o = self.resource_orchestrator(&r).await?;
-                let run = o
-                    .admit_manual_automation_run(serde_json::from_value(input.clone())?)
-                    .await?;
-                o.execute_automation_run(&run.id)?;
-                Ok(serde_json::to_value(run)?)
-            }
-            O::AutomationExecution => {
-                let o = self.resource_orchestrator(&r).await?;
-                Ok(serde_json::to_value(o.automation_run(&s("run"))?)?)
-            }
             O::WorkAdmit => {
                 let o = self.resource_orchestrator(&r).await?;
                 let target = serde_json::from_value(input["target"].clone())?;
@@ -4629,13 +4395,6 @@ impl Host {
                                 ));
                             }
                         }
-                        if let Some(run) = &entry.run {
-                            for step in &run.steps {
-                                if run.revision.draft.steps.iter().any(|definition| definition.id == step.id && matches!(definition.action, ark_interact::ark_orchestrate::automation::StepAction::Agent { target: ark_interact::ark_orchestrate::WorkTarget::General { .. }, .. })) {
-                                    sessions.insert((step.conversation.clone(), run.revision.draft.steps.iter().find(|definition| definition.id == step.id).map(|definition| definition.name.clone()).unwrap_or_else(|| step.id.clone())));
-                                }
-                            }
-                        }
                         for (id, label) in sessions {
                             if let Some(record) = self.engine.store.get_session(&id)? {
                                 if record["usage"]["model_calls"].as_u64().unwrap_or(0) > 0 {
@@ -4672,15 +4431,14 @@ impl Host {
                         }
                         _ => vec![],
                     };
-                    let template =
-                        if item.run.is_none() && !item.conversation_missing && selected.is_some() {
-                            Some(o.work_template(
-                                &item.id,
-                                selected.as_ref().map(|receipt| receipt.id.as_str()),
-                            )?)
-                        } else {
-                            None
-                        };
+                    let template = if !item.conversation_missing && selected.is_some() {
+                        Some(o.work_template(
+                            &item.id,
+                            selected.as_ref().map(|receipt| receipt.id.as_str()),
+                        )?)
+                    } else {
+                        None
+                    };
                     return Ok(
                         json!({"item":item,"transcript":transcript,"retained":retained,"conversations":conversations,"usage":usage,"template":template,"active_receipt":selected.map(|receipt| receipt.id)}),
                     );
@@ -4709,9 +4467,6 @@ impl Host {
                         .collect();
                     anyhow::ensure!(conversations.len() <= 1, "choose the execution to stop");
                     let conversation = entry.item.conversation.as_deref();
-                    if let Some(run) = entry.run.as_ref() {
-                        o.cancel_automation_run(&run.id)?;
-                    }
                     for task in entry.tasks.iter().filter(|task| {
                         !task.state.is_final()
                             && (selected.is_none() || task.conversation.as_deref() == conversation)
@@ -4733,18 +4488,7 @@ impl Host {
                     return Ok(json!({}));
                 }
                 let decision: ApprovalDecision = serde_json::from_value(input["decision"].clone())?;
-                if let Some(run) = input["id"]["run"].as_str() {
-                    anyhow::ensure!(
-                        entry.item.run.as_deref() == Some(run),
-                        "that approval belongs to another work item"
-                    );
-                    o.answer_automation_question(
-                        run,
-                        input["id"]["question"].as_str().unwrap_or_default(),
-                        input["id"]["digest"].as_str().unwrap_or_default(),
-                        decision,
-                    )?;
-                } else if let Some(question) = input["id"].as_str() {
+                if let Some(question) = input["id"].as_str() {
                     let task = entry
                         .tasks
                         .iter()
@@ -4855,11 +4599,6 @@ impl Host {
                     .await?
                 {
                     ControlOutcome::Submitted { task } => Ok(json!({ "task": task })),
-                    ControlOutcome::AutomationSubmitted {
-                        run,
-                        work,
-                        conversation,
-                    } => Ok(json!({"execution":run,"work":work,"conversation":conversation})),
                     _ => Ok(json!({})),
                 }
             }
@@ -4938,14 +4677,7 @@ impl Host {
                         let receipt = o
                             .schedule_run_receipt(&schedule, request)?
                             .ok_or_else(|| anyhow::anyhow!("the execution receipt is missing"))?;
-                        return Ok(match receipt.kind {
-                            ark_interact::ark_orchestrate::ScheduleExecutionKind::Task => {
-                                json!({"task":execution,"receipt":receipt})
-                            }
-                            ark_interact::ark_orchestrate::ScheduleExecutionKind::Automation => {
-                                json!({"execution":execution,"receipt":receipt})
-                            }
-                        });
+                        return Ok(json!({"task":execution,"receipt":receipt}));
                     }
                 }
                 let control = match kind {
@@ -4957,11 +4689,6 @@ impl Host {
                 };
                 match self.control_on(&o, control).await? {
                     ControlOutcome::Submitted { task } => Ok(json!({ "task": task })),
-                    ControlOutcome::AutomationSubmitted {
-                        run,
-                        work,
-                        conversation,
-                    } => Ok(json!({"execution":run,"work":work,"conversation":conversation})),
                     _ => Ok(json!({})),
                 }
             }
@@ -5020,11 +4747,6 @@ impl Host {
                 };
                 match self.control_on(&o, control).await? {
                     ControlOutcome::Submitted { task } => Ok(json!({ "task": task })),
-                    ControlOutcome::AutomationSubmitted {
-                        run,
-                        work,
-                        conversation,
-                    } => Ok(json!({"execution":run,"work":work,"conversation":conversation})),
                     _ => Ok(json!({})),
                 }
             }
@@ -5991,8 +5713,7 @@ impl Host {
                     serde_json::from_value(params["decision"].clone())?;
                 // A question a task kept, whose run is gone (a restart): its id is a string.
                 if let Some(question) = params["id"].as_str() {
-                    self.orchs
-                        .answer_with_engine(&self.engine, question, decision)?;
+                    self.orchs.answer(question, decision)?;
                     self.emit(json!({ "kind": "approval_closed", "id": question }));
                     return Ok(Some(json!({})));
                 }

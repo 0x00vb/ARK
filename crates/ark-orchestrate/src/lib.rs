@@ -59,9 +59,8 @@ pub use event::{EventKind, OrchEvent};
 pub use graph::{AgentNode, ContextUse, Edge, EdgeKind, Graph, MessageEdge, TaskNode};
 pub use models::{AgentModels, ModelResolver, Models, ModelsBuilder, StoreLedger};
 pub use orchestrator::{
-    agent_chat_scope, agent_threads, agent_threads_with, automation_attention_runs,
-    automation_projects_with_work, automation_question, known, latest_thread_preview, person_tasks,
-    said, stored_automation_run, valid_name, AgentThread, GeneralWorkResult, GeneralWorkStart,
+    agent_chat_scope, agent_threads, agent_threads_with, known, latest_thread_preview,
+    person_tasks, said, valid_name, AgentThread, GeneralWorkResult, GeneralWorkStart,
     GeneralWorkState, GrantWindow, GroupChange, Known, NamedProfile, Orchestrator,
     OrchestratorBuilder, Said, UnattendedComputerGrant, WorkEntry, WorkFailure, WorkPage,
     WorkReceipt, WorkRunRef, WorkTarget, WorkTemplate, EMPTY_ANSWER, INTERRUPTED, RESTARTED,
@@ -106,6 +105,4 @@ pub enum OrchError {
     Json(#[from] serde_json::Error),
 }
 
-pub mod automation;
-
-pub use schedule::{ScheduleExecutionKind, ScheduleRunReceipt};
+pub use schedule::ScheduleRunReceipt;

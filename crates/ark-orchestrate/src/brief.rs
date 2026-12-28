@@ -190,7 +190,6 @@ mod tests {
             submission: None,
             run: None,
             execution_scope: None,
-            execution_step: None,
             execution_owner: None,
             conversation: None,
             thread: None,

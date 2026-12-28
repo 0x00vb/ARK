@@ -392,17 +392,10 @@ pub fn schedule_calendar(
     let mut events = Vec::new();
     let snapshot = o.calendar_snapshot(from, to)?;
     let tasks = snapshot.tasks;
-    let runs = snapshot.runs;
-    let mut occupied: std::collections::HashSet<_> = tasks
+    let occupied: std::collections::HashSet<_> = tasks
         .iter()
         .filter_map(|task| Some((task.schedule.clone()?, task.slot?)))
         .collect();
-    for run in &runs {
-        if let ark_orchestrate::automation::RunOrigin::Schedule { schedule, slot_ms } = &run.origin
-        {
-            occupied.insert((schedule.clone(), *slot_ms));
-        }
-    }
     let records = snapshot.schedules;
     // An item its agent starts at its time shows once, as that start.
     let starts: std::collections::HashSet<String> = records
@@ -489,30 +482,6 @@ pub fn schedule_calendar(
         events.push(json!({"id": format!("run-{}", task.id), "title": title(&task.objective),
             "start": instant(start)?, "end": instant(end)?, "all_day":false, "end_known": task.finished_ms.is_some(), "state":state, "delivery":"agent_run", "agent": task.owner,
             "source_record":task.schedule, "source_revision":revision, "next_action":"Recorded run. An open run has no recorded finish time."}));
-    }
-    for run in runs {
-        use ark_orchestrate::automation::RunOrigin;
-        let start = run.created_ms;
-        let end = if run.phase.is_final() {
-            run.updated_ms.max(start + 1)
-        } else {
-            start.saturating_add(60_000)
-        };
-        if start >= to || run.phase.is_final() && end <= from {
-            continue;
-        }
-        anyhow::ensure!(
-            events.len() < 1000,
-            "Calendar has more than 1000 occurrences; choose a shorter period"
-        );
-        let state = state_view::run_calendar(run.phase);
-        let source = match &run.origin {
-            RunOrigin::Schedule { schedule, .. } | RunOrigin::ScheduleManual { schedule, .. } => {
-                schedule
-            }
-            _ => &run.automation,
-        };
-        events.push(json!({"id":format!("automation-{}",run.id),"title":title(&run.revision.draft.name),"start":instant(start)?,"end":instant(end.max(start+1))?,"all_day":false,"end_known":run.phase.is_final(),"state":state,"delivery":"agent_run","source_record":source,"source_revision":run.revision.digest,"next_action":"Recorded execution. Open Work for its conversation."}));
     }
     let civil = |ms: u64| -> anyhow::Result<jiff::civil::Date> {
         let at = jiff::Timestamp::from_millisecond(i64::try_from(ms)?)?;
@@ -1092,8 +1061,7 @@ pub fn event_line(k: &EventKind) -> Option<(String, Tone)> {
             format!("removed the board \"{}\"", clip(goal, 60)),
             Tone::Muted,
         ),
-        EventKind::Automation { .. }
-        | EventKind::Retired
+        EventKind::Retired
         | EventKind::Group { .. }
         | EventKind::AgentSpawned { .. }
         | EventKind::AgentState { .. }
@@ -1274,11 +1242,6 @@ pub enum ControlOutcome {
     Submitted {
         task: String,
     },
-    AutomationSubmitted {
-        run: String,
-        work: String,
-        conversation: String,
-    },
     /// `delivered`: it reached a running task (else it waits for the next one).
     Messaged {
         agent: String,
@@ -1297,9 +1260,6 @@ impl ControlOutcome {
             ControlOutcome::Submitted { task } => Report::new()
                 .success(format!("started task {task}"))
                 .note(format!("Follow it with /agents {task}")),
-            ControlOutcome::AutomationSubmitted { run, .. } => {
-                Report::new().success(format!("started execution {run}"))
-            }
             ControlOutcome::Messaged { agent, delivered } => Report::new().success(if *delivered {
                 format!("sent into {agent}'s running task")
             } else {
@@ -1389,19 +1349,9 @@ pub async fn control(
                 s.next_label().unwrap_or_default()
             ))
         }
-        Control::RunSchedule { schedule } => {
-            let execution = o.run_schedule_now(&schedule).await?;
-            if o.task(&execution).is_some() {
-                ControlOutcome::Submitted { task: execution }
-            } else {
-                let run = o.automation_run(&execution)?;
-                ControlOutcome::AutomationSubmitted {
-                    run: run.id,
-                    work: run.work,
-                    conversation: run.conversation,
-                }
-            }
-        }
+        Control::RunSchedule { schedule } => ControlOutcome::Submitted {
+            task: o.run_schedule_now(&schedule).await?,
+        },
         Control::AddWork { title, change } => {
             let work = o.add_work(PERSON, &title, change)?;
             if let Err(error) = start_on_time(o, &work) {

@@ -724,7 +724,6 @@ fn default_retries() -> u32 {
 pub struct CalendarSnapshot {
     pub schedules: Vec<ScheduleRecord>,
     pub tasks: Vec<crate::TaskRecord>,
-    pub runs: Vec<crate::automation::Run>,
 }
 
 /// The limits a person sets on each run of a schedule: minutes of work and tokens. A field left
@@ -1515,19 +1514,11 @@ mod tests {
 
 pub(crate) const MANUAL_RECEIPT: &str = "orch_schedule_manual_receipt";
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScheduleExecutionKind {
-    Task,
-    Automation,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ScheduleRunReceipt {
     pub schedule: String,
     pub request: String,
     pub execution: String,
-    pub kind: ScheduleExecutionKind,
     pub created_ms: u64,
 }
 
@@ -1536,12 +1527,13 @@ pub(crate) fn manual_receipt_id(
     schedule: &str,
     request: &str,
 ) -> Result<String, crate::OrchError> {
-    crate::automation::RunOrigin::ScheduleManual {
-        schedule: schedule.into(),
-        request: request.into(),
+    if [schedule, request].into_iter().any(|value| {
+        value.trim().is_empty() || value.len() > 256 || value.chars().any(|c| c.is_control())
+    }) {
+        return Err(crate::OrchError::NotAllowed(
+            "an execution needs a bounded trigger identity".into(),
+        ));
     }
-    .validate()
-    .map_err(crate::OrchError::NotAllowed)?;
     Ok(format!(
         "sr-{}",
         blake3::hash(&serde_json::to_vec(&(project, schedule, request))?).to_hex()

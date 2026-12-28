@@ -22,22 +22,6 @@ pub(super) struct SavedResult {
 }
 
 impl SavedResult {
-    pub(super) fn capture(session: &Session, input: &str, outcome: &HarnessOutcome) -> Self {
-        Self {
-            conversation: session.id().to_string(),
-            index: session.turn_count(),
-            input: input.into(),
-            answer: outcome.answer.clone(),
-            cited: outcome.cited.clone(),
-            metrics: outcome.metrics.clone(),
-            steps: outcome.steps,
-            trivial: outcome.trivial,
-            cancelled: outcome.cancelled,
-            interrupted: outcome.interrupted,
-            steered: outcome.steered.clone(),
-            ran_out: outcome.ran_out,
-        }
-    }
     pub(super) fn outcome(&self) -> HarnessOutcome {
         HarnessOutcome {
             answer: self.answer.clone(),
@@ -94,9 +78,7 @@ impl Inner {
                             {
                                 continue;
                             }
-                            if task.run.is_none() {
-                                tx.put_artifact(&artifact)?;
-                            }
+                            tx.put_artifact(&artifact)?;
                             if !task.outputs.iter().any(|file| file.id == id.as_str()) {
                                 task.outputs.push(ArtifactRef {
                                     id: id.to_string(),
@@ -159,23 +141,6 @@ impl Inner {
                     }
                 } else {
                     tx.insert_record(RESULT, id, &value)?;
-                }
-                if let Some(run_id) = &task.run {
-                    let mut run: crate::automation::Run = serde_json::from_value(
-                        tx.get_record(crate::automation::RUN, run_id)?
-                            .ok_or_else(|| {
-                                OrchError::NotAllowed("the execution is unavailable".into())
-                            })?,
-                    )?;
-                    if !outcome.answer.is_empty()
-                        && run
-                            .steps
-                            .iter()
-                            .any(|step| step.receipt.as_deref() == Some(id))
-                    {
-                        run.output.text = outcome.answer.clone();
-                        tx.put_record(crate::automation::RUN, run_id, &serde_json::to_value(run)?)?;
-                    }
                 }
                 Ok(())
             })?;

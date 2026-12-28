@@ -97,8 +97,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
     tokens: Tokens,
     working: Arc<tokio::sync::Semaphore>,
 ) -> anyhow::Result<()> {
-    let read = read_request(&mut sock, ListenerSurface::ClientOnly, &host, &working);
-    let Ok(Ok((req, working, _))) = tokio::time::timeout(READ_TIMEOUT, read).await else {
+    let read = read_request(&mut sock, ListenerSurface::ClientOnly, &working);
+    let Ok(Ok((req, working))) = tokio::time::timeout(READ_TIMEOUT, read).await else {
         return refuse(&mut sock, "400 Bad Request", "", b"bad request").await;
     };
     drop(working);

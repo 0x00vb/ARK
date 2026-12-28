@@ -1599,22 +1599,20 @@ async fn a_picture_goes_with_a_chat_turn_and_every_other_use_of_one_is_refused()
 }
 
 #[tokio::test]
-async fn work_and_automation_lists_subscribe_to_project_changes_without_opening_the_board() {
-    for method in ["work_list", "automations"] {
-        let dir = tempfile::tempdir().unwrap();
-        let host = open(dir.path(), Arc::default()).await;
-        let location = host.call("summary", json!({})).await.unwrap()["location"].clone();
-        host.0.call("resource",json!({"ref":{"location":location,"kind":"project","id":""},"operation":{"kind":method,"input":{}}})).await.unwrap();
-        let mut events = host.subscribe();
-        host.call("spawn_agent", json!({"spec":{"name":"new-helper"}}))
-            .await
-            .unwrap();
-        let event = wait_for(&mut events, "scoped project update", |event| {
-            orch_type(event, "agent_spawned") && event.get("ref").is_some()
-        })
-        .await;
-        assert_eq!(event["ref"]["location"], location);
-    }
+async fn the_work_list_subscribes_to_project_changes_without_opening_the_board() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(dir.path(), Arc::default()).await;
+    let location = host.call("summary", json!({})).await.unwrap()["location"].clone();
+    host.0.call("resource",json!({"ref":{"location":location,"kind":"project","id":""},"operation":{"kind":"work_list","input":{}}})).await.unwrap();
+    let mut events = host.subscribe();
+    host.call("spawn_agent", json!({"spec":{"name":"new-helper"}}))
+        .await
+        .unwrap();
+    let event = wait_for(&mut events, "scoped project update", |event| {
+        orch_type(event, "agent_spawned") && event.get("ref").is_some()
+    })
+    .await;
+    assert_eq!(event["ref"]["location"], location);
 }
 
 #[tokio::test]

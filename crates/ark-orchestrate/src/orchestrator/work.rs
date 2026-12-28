@@ -267,7 +267,6 @@ impl Inner {
             if task.submission.is_some() && task.result.is_some() {
                 return Err(OrchError::NotAllowed("this task already has an answer; restore its saved result instead of repeating the work".into()));
             }
-                    if task.run.is_some() { return Err(OrchError::NotAllowed("retry this step through its automation execution".into())); }
                     if task.execution_owner.is_some()
                         && task
                             .pid
@@ -339,9 +338,6 @@ impl Inner {
             let Some(item) = data.items.get_mut(id) else {
                 return Ok(((), vec![]));
             };
-            if item.run.is_some() {
-                return Ok(((), vec![]));
-            }
             let receipt_id = format!("{id}/{}", task.id);
             let receipt = serde_json::json!([
                 task.state,
@@ -529,16 +525,6 @@ impl Inner {
                         .get(id)
                         .is_some_and(|task| !task.state.is_final())
                 });
-                let active_run = if let Some(run) = &item.run {
-                    let value = tx.get_record(crate::automation::RUN, run)?.ok_or_else(|| {
-                        OrchError::NotAllowed("the automation execution is missing".into())
-                    })?;
-                    !serde_json::from_value::<crate::automation::Run>(value)?
-                        .phase
-                        .is_final()
-                } else {
-                    false
-                };
                 let mut active_general = false;
                 for value in tx.list_records(admission::SUBMISSION)? {
                     let submission: admission::Submission = serde_json::from_value(value)?;
@@ -553,7 +539,7 @@ impl Inner {
                         );
                     }
                 }
-                if active_task || active_run || active_general {
+                if active_task || active_general {
                     return Err(OrchError::NotAllowed(if agent {
                         "its state follows the task working on it; change its note or what blocks it instead".into()
                     } else {

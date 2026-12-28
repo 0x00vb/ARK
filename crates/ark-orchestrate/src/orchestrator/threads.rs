@@ -164,7 +164,7 @@ fn not_ready(what: &str, written: &str, ready: &[ReadyModel], tied: &[&ReadyMode
     )
 }
 
-/// The lane of the agent's default conversation. Work and automations run on it too.
+/// The lane of the agent's default conversation. Work runs on it too.
 pub(super) const DEFAULT_LANE: &str = "default";
 
 /// One conversation of an agent, as a list shows it.
@@ -184,7 +184,7 @@ pub struct AgentThread {
 }
 
 /// The conversation of its own `task` runs in, when that is not the agent's default one
-/// (`session`). Work and automation tasks always run on the default lane.
+/// (`session`). Work tasks always run on the default lane.
 pub(super) fn own_thread<'a>(task: &'a TaskRecord, session: Option<&str>) -> Option<&'a str> {
     if task.conversation.is_some() || task.run.is_some() || task.submission.is_some() {
         return None;
@@ -202,7 +202,7 @@ pub(super) fn same_thread(thread: Option<&str>, lane: Option<&str>, session: Opt
     thread.filter(|t| Some(*t) != session) == lane
 }
 
-/// A conversation of an agent: a session in its scope that is not Work's or an automation's.
+/// A conversation of an agent: a session in its scope that is not Work's.
 fn is_conversation(record: &SessionRecord, scope: &str) -> bool {
     record.project.as_str() == scope
         && record.work_item.is_none()
@@ -213,7 +213,7 @@ fn is_conversation(record: &SessionRecord, scope: &str) -> bool {
 /// The scope of the agent whose conversation `session` is, when that agent belongs to
 /// `project`. Read from the store alone: the session's project must be the scope of a live
 /// agent of `project`, whose own project is a child of `project`, and the session must be a
-/// conversation of it (not Work's or an automation's). Anything else is `None`.
+/// conversation of it (not Work's). Anything else is `None`.
 pub fn agent_chat_scope(
     engine: &Engine,
     project: &str,
@@ -384,7 +384,7 @@ pub fn agent_threads_with(
     Ok(out)
 }
 
-/// The person's own tasks in `project` (not Work's, an automation's or another agent's), oldest
+/// The person's own tasks in `project` (not Work's or another agent's), oldest
 /// first. Read once per project and passed to [`latest_thread_preview`].
 pub fn person_tasks(engine: &Engine, project: &str) -> Result<Vec<TaskRecord>, OrchError> {
     let mut tasks: Vec<TaskRecord> = Vec::new();

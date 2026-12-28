@@ -513,7 +513,7 @@ pub(crate) fn thread_of(input: &Value) -> anyhow::Result<Option<String>> {
     }
 }
 
-/// A session that is a person's own chat: not Work's, not an automation's.
+/// A session that is a person's own chat: not Work's.
 fn general(record: &SessionRecord) -> bool {
     record.work_item.is_none()
         && !record.execution_managed

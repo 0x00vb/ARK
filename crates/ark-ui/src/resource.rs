@@ -106,27 +106,6 @@ pub enum ResourceOperationKind {
     SpawnAgent,
     CreateAgent,
     SubmitTask,
-    Automations,
-    AutomationGet,
-    AutomationHistory,
-    AutomationPreview,
-    AutomationStart,
-    WebhookSetup,
-    WebhookGet,
-    WebhookProbe,
-    AutomationRevoke,
-    AutomationSave,
-    AutomationLayout,
-    AutomationPrepare,
-    AutomationActivate,
-    AutomationPause,
-    AutomationRun,
-    AutomationCancelStart,
-    AutomationValidate,
-    AutomationPreviewInputs,
-    AutomationBeginStart,
-    AutomationAcknowledgeStart,
-    AutomationExecution,
     WorkAdmit,
     WorkReceipt,
     WorkExecute,
@@ -247,27 +226,6 @@ impl ResourceOperationKind {
             | O::Agents
             | O::CreateAgent
             | O::SpawnAgent
-            | O::Automations
-            | O::AutomationHistory
-            | O::AutomationPreview
-            | O::WebhookSetup
-            | O::WebhookGet
-            | O::WebhookProbe
-            | O::AutomationRevoke
-            | O::AutomationStart
-            | O::AutomationGet
-            | O::AutomationSave
-            | O::AutomationLayout
-            | O::AutomationPrepare
-            | O::AutomationActivate
-            | O::AutomationPause
-            | O::AutomationRun
-            | O::AutomationBeginStart
-            | O::AutomationAcknowledgeStart
-            | O::AutomationValidate
-            | O::AutomationPreviewInputs
-            | O::AutomationCancelStart
-            | O::AutomationExecution
             | O::WorkAdmit
             | O::WorkReceipt
             | O::WorkExecute

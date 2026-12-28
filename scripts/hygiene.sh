@@ -21,7 +21,6 @@ crates/ark-runtime/src/budget.rs||clip collapses whitespace
 crates/ark-runtime/src/skills.rs||clip keeps the ellipsis inside the length
 crates/ark-runtime/src/evidence.rs||clip appends a truncation note for the model
 crates/ark-interact/src/groups.rs||clip ends with three dots
-crates/ark-ui/src/host/webhooks.rs||now_ms returns a Result
 crates/ark-browser/src/accounts.rs||now_ms is the clock seam of a trait, faked in tests
 crates/ark-ui/src/host/placed.rs||debt: same meaning as ark_os::time::now_ms
 crates/ark-orchestrate/tests/chat_mode.rs||debt: same body as ark_os::time::now_ms

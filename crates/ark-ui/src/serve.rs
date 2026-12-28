@@ -80,7 +80,6 @@ impl AccountPairing {
 /// never opens another runtime.
 #[derive(Clone)]
 pub struct ClientListener {
-    webhook_origin: Option<String>,
     tokens: Tokens,
     route_id: Option<String>,
     account_pairing: Option<AccountPairing>,
@@ -89,7 +88,6 @@ pub struct ClientListener {
 impl ClientListener {
     pub fn new(tokens: Tokens) -> Self {
         Self {
-            webhook_origin: None,
             tokens,
             route_id: None,
             account_pairing: None,
@@ -102,15 +100,6 @@ impl ClientListener {
             anyhow::bail!("a client listener route id cannot be empty");
         }
         self.route_id = Some(route_id);
-        Ok(self)
-    }
-
-    pub fn webhook_origin(mut self, origin: &str) -> anyhow::Result<Self> {
-        self.webhook_origin = Some(
-            crate::host::webhooks::webhook_base(origin)?
-                .origin()
-                .ascii_serialization(),
-        );
         Ok(self)
     }
 
@@ -135,7 +124,6 @@ impl ClientListener {
             addr,
             ServeConfig {
                 assets: None,
-                webhook_origin: self.webhook_origin,
                 access: Access::Tokens(self.tokens),
                 entry: None,
                 surface: ListenerSurface::ClientOnly,
@@ -287,7 +275,6 @@ enum ListenerSurface {
 }
 
 struct ServeConfig {
-    webhook_origin: Option<String>,
     assets: Option<Arc<Assets>>,
     access: Access,
     entry: Option<String>,
@@ -349,7 +336,6 @@ pub(crate) async fn serve(
         addr,
         ServeConfig {
             assets: Some(assets),
-            webhook_origin: None,
             access,
             entry,
             surface: ListenerSurface::Full,
@@ -366,7 +352,6 @@ async fn serve_with(
     config: ServeConfig,
 ) -> anyhow::Result<(Served, tokio::task::JoinHandle<()>)> {
     let ServeConfig {
-        webhook_origin,
         assets,
         access,
         entry,
@@ -447,7 +432,6 @@ async fn serve_with(
         member: None,
         dialed: false,
     };
-    let webhook_listener = host.register_webhook_listener(port, webhook_origin.as_deref())?;
     // Streams of the runtime this one joined arrive as connections (ADR 0138).
     let (dialed_tx, mut dialed) = tokio::sync::mpsc::channel::<tokio::io::DuplexStream>(16);
     let member = match (check.as_ref(), surface) {
@@ -473,7 +457,6 @@ async fn serve_with(
         }
         let _member = Member(member);
         let _account_hub = account_hub;
-        let _webhook_listener = webhook_listener;
         let _provider_authorization_guard = provider_authorization
             .as_ref()
             .zip(provider_listener_id.as_ref())
@@ -716,7 +699,6 @@ enum RequestReadError {
     HeaderTooLarge,
     HeadTimeout,
     Busy,
-    WebhookLimited,
 }
 impl std::fmt::Display for RequestReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -725,23 +707,17 @@ impl std::fmt::Display for RequestReadError {
             Self::HeaderTooLarge => "header too large",
             Self::HeadTimeout => "request head timeout",
             Self::Busy => "connection limit reached",
-            Self::WebhookLimited => "webhook traffic limit reached",
         })
     }
 }
 impl std::error::Error for RequestReadError {}
 
-/// A request and the places reading it took: a working place, and a webhook's own.
-type ReadRequest = (
-    Request,
-    tokio::sync::OwnedSemaphorePermit,
-    Option<tokio::sync::OwnedSemaphorePermit>,
-);
+/// A request and the working place reading it took.
+type ReadRequest = (Request, tokio::sync::OwnedSemaphorePermit);
 
 async fn read_request<S: AsyncRead + Unpin>(
     sock: &mut S,
     surface: ListenerSurface,
-    host: &Host,
     working: &Arc<tokio::sync::Semaphore>,
 ) -> anyhow::Result<ReadRequest> {
     let mut buf = Vec::new();
@@ -785,16 +761,7 @@ async fn read_request<S: AsyncRead + Unpin>(
         .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
         .and_then(|(_, v)| v.parse().ok())
         .unwrap_or(0);
-    let webhook_permit = if path.starts_with("/webhooks/v1/") {
-        Some(
-            host.admit_webhook_http()
-                .ok_or(RequestReadError::WebhookLimited)?,
-        )
-    } else {
-        None
-    };
     let body_limit = match (surface, path.as_str()) {
-        (_, path) if path.starts_with("/webhooks/v1/") => crate::webhook::MAX_BODY,
         (ListenerSurface::ClientOnly, "/client/v1/pair")
         | (ListenerSurface::ClientOnly, "/client/v1/account-pair") => CLIENT_PAIR_BODY_BYTES,
         (ListenerSurface::ClientOnly, "/client/v1/uploads") => CLIENT_UPLOAD_BODY_BYTES,
@@ -825,7 +792,6 @@ async fn read_request<S: AsyncRead + Unpin>(
             body,
         },
         working,
-        webhook_permit,
     ))
 }
 
@@ -970,9 +936,9 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
     let entry = entry.as_ref();
     let account_pairing = account_pairing.as_ref();
     let route_id = route_id.as_ref();
-    let (req, working, _webhook_permit) = match tokio::time::timeout(
+    let (req, working) = match tokio::time::timeout(
         READ_TIMEOUT,
-        read_request(&mut sock, surface, &host, &limits.working),
+        read_request(&mut sock, surface, &limits.working),
     )
     .await
     {
@@ -983,19 +949,6 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 Some(RequestReadError::Busy)
             ) {
                 return busy(&mut sock).await;
-            }
-            if matches!(
-                error.downcast_ref::<RequestReadError>(),
-                Some(RequestReadError::WebhookLimited)
-            ) {
-                return respond_with(
-                    &mut sock,
-                    "429 Too Many Requests",
-                    "application/json",
-                    "Retry-After: 1\r\n",
-                    br#"{"error":"webhook traffic limit reached","retry_after_secs":1}"#,
-                )
-                .await;
             }
             if matches!(
                 error.downcast_ref::<RequestReadError>(),
@@ -1086,42 +1039,6 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
     let authed = token_authed || session.is_some();
     if surface == ListenerSurface::ClientOnly && !client_listener_path(&req.path) {
         return respond(&mut sock, "404 Not Found", "text/plain", b"not found").await;
-    }
-    if let Some(endpoint) = req.path.strip_prefix("/webhooks/v1/") {
-        if req.method != "POST" {
-            return respond(
-                &mut sock,
-                "405 Method Not Allowed",
-                "application/json",
-                br#"{"error":"Use a signed POST request"}"#,
-            )
-            .await;
-        }
-        if !req.query.is_empty() {
-            return respond(
-                &mut sock,
-                "400 Bad Request",
-                "application/json",
-                br#"{"error":"Webhook parameters belong in signed inputs"}"#,
-            )
-            .await;
-        }
-        return match host
-            .receive_webhook(endpoint, &req.headers, &req.body)
-            .await
-        {
-            Ok(reply) => respond(&mut sock, reply.status, "application/json", &reply.body).await,
-            Err(error) => {
-                tracing::error!(%error,"webhook transport failed");
-                respond(
-                    &mut sock,
-                    "503 Service Unavailable",
-                    "application/json",
-                    br#"{"error":"Webhook is temporarily unavailable"}"#,
-                )
-                .await
-            }
-        };
     }
     if req.path.starts_with("/client/v1/") && !client_authed && !client_credential.is_empty() {
         host.forget_client_terminal_routes(&client_device_id(client_credential));
@@ -3392,10 +3309,7 @@ async fn member_request<S: AsyncRead + AsyncWrite + Unpin>(
 }
 
 fn client_listener_path(path: &str) -> bool {
-    path == "/health"
-        || path == "/client/bootstrap"
-        || path.starts_with("/client/v1/")
-        || path.starts_with("/webhooks/v1/")
+    path == "/health" || path == "/client/bootstrap" || path.starts_with("/client/v1/")
 }
 
 fn client_pair_response(paired: &crate::access::Session) -> anyhow::Result<Vec<u8>> {

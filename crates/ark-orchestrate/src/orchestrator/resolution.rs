@@ -6,7 +6,6 @@ const RESOLUTION: &str = "orch_work_resolution";
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkRunRef {
-    Automation { run: String },
     Task { task: String },
     General { receipt: String },
 }
@@ -41,25 +40,6 @@ fn failure(
     run: WorkRunRef,
 ) -> Result<Option<WorkFailure>, OrchError> {
     let (value, error, interrupted) = match &run {
-        WorkRunRef::Automation { run: id } => {
-            let Some(value) = tx.get_record(crate::automation::RUN, id)? else {
-                return Ok(None);
-            };
-            let execution: crate::automation::Run = serde_json::from_value(value)?;
-            if !matches!(
-                execution.phase,
-                crate::automation::RunPhase::Failed | crate::automation::RunPhase::Interrupted
-            ) {
-                return Ok(None);
-            }
-            (
-                serde_json::to_value((&execution.phase, &execution.error, &execution.output))?,
-                execution
-                    .error
-                    .unwrap_or_else(|| "The execution stopped".into()),
-                execution.phase == crate::automation::RunPhase::Interrupted,
-            )
-        }
         WorkRunRef::Task { task } => {
             let Some(value) = tx.get_record(TASK, task)? else {
                 return Ok(None);
@@ -145,18 +125,12 @@ pub(super) fn failures(
 ) -> Result<Vec<WorkFailure>, OrchError> {
     let refs = tasks
         .iter()
-        .filter(|task| task.run.is_none())
         .map(|task| WorkRunRef::Task {
             task: task.id.clone(),
         })
         .chain(general.iter().map(|(receipt, _, _)| WorkRunRef::General {
             receipt: receipt.id.clone(),
-        }))
-        .chain(
-            item.run
-                .iter()
-                .map(|run| WorkRunRef::Automation { run: run.clone() }),
-        );
+        }));
     let mut failures = Vec::new();
     for run in refs {
         let Some(mut failed) = failure(tx, run)? else {
@@ -193,7 +167,6 @@ impl Orchestrator {
                 .get(work)
                 .ok_or_else(|| OrchError::NotAllowed("the work item is unavailable".into()))?;
             let belongs = match &run {
-                WorkRunRef::Automation { run } => item.run.as_ref() == Some(run),
                 WorkRunRef::Task { task } => {
                     let mut cursor = Some(task.as_str());
                     let mut seen = std::collections::HashSet::new();

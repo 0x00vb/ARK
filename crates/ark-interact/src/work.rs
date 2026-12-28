@@ -29,11 +29,6 @@ impl State {
 #[derive(Clone, Debug, Serialize)]
 #[serde(untagged)]
 pub enum ApprovalRef {
-    Automation {
-        run: String,
-        question: String,
-        digest: String,
-    },
     Task(String),
     Conversation(u64),
 }
@@ -57,8 +52,6 @@ pub struct ConversationQuestion {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct WorkView {
-    pub delivery_error: Option<String>,
-    pub run: Option<String>,
     pub id: String,
     pub project: String,
     pub title: String,
@@ -91,16 +84,10 @@ pub struct Page {
 }
 
 pub fn retained_answer(entry: &WorkEntry) -> Option<String> {
-    let followup = !entry.general.is_empty() || entry.tasks.iter().any(|task| task.run.is_none());
-    if let Some(run) = &entry.run {
-        if !followup && !run.output.text.is_empty() {
-            return Some(run.output.text.clone());
-        }
-    }
     let task = entry
         .tasks
         .iter()
-        .filter(|task| task.result.is_some() && (entry.run.is_none() || task.run.is_none()))
+        .filter(|task| task.result.is_some())
         .max_by_key(|task| (task.finished_ms, task.created_ms));
     let general = entry
         .general
@@ -165,47 +152,6 @@ fn view(entry: WorkEntry, labels: &Labels, conversations: &[ConversationQuestion
                 choices: approval_choices(&question.request),
             }),
     );
-    if let Some(run) = &entry.run {
-        if run.phase == ark_orchestrate::automation::RunPhase::WaitingApproval
-            && !run.cancel_requested
-        {
-            for question in run
-                .steps
-                .iter()
-                .filter_map(|step| step.question.as_ref())
-                .chain(run.questions.values())
-                .filter(|question| question.decision.is_none())
-            {
-                questions.push(Question {
-                    files: question.files.clone(),
-                    request: question.action.clone(),
-                    id: ApprovalRef::Automation {
-                        run: run.id.clone(),
-                        question: question.id.clone(),
-                        digest: question.digest.clone(),
-                    },
-                    task: question
-                        .action
-                        .as_ref()
-                        .and_then(|request| request.task.clone()),
-                    title: question.title.clone(),
-                    detail: question.detail.clone(),
-                    choices: vec![
-                        Choice {
-                            label: "Approve".into(),
-                            decision: ark_sdk::prelude::ApprovalDecision::AllowOnce,
-                            hint: None,
-                        },
-                        Choice {
-                            label: "Deny".into(),
-                            decision: ark_sdk::prelude::ApprovalDecision::Deny,
-                            hint: None,
-                        },
-                    ],
-                });
-            }
-        }
-    }
     let general_has = |wanted| entry.general.iter().any(|(_, state, _)| *state == wanted);
     let running = entry
         .tasks
@@ -248,7 +194,7 @@ fn view(entry: WorkEntry, labels: &Labels, conversations: &[ConversationQuestion
                     || !result.outputs.is_empty()
             })
     });
-    let mut state = if !questions.is_empty() {
+    let state = if !questions.is_empty() {
         State::Attention
     } else if running {
         State::InProgress
@@ -274,14 +220,6 @@ fn view(entry: WorkEntry, labels: &Labels, conversations: &[ConversationQuestion
     } else {
         State::Waiting
     };
-    if let Some(run) = &entry.run {
-        if questions.is_empty()
-            && entry.general.is_empty()
-            && entry.tasks.iter().all(|task| task.run.is_some())
-        {
-            state = state_view::run_state(run.phase, unresolved.is_empty());
-        }
-    }
     let summary = retained_answer(&entry).map(|answer| clip(&answer, 600));
     let error = unresolved
         .last()
@@ -303,14 +241,6 @@ fn view(entry: WorkEntry, labels: &Labels, conversations: &[ConversationQuestion
                 .iter()
                 .filter_map(|(_, _, result)| result.as_ref())
                 .flat_map(|result| result.outputs.iter()),
-        )
-        .chain(
-            entry
-                .run
-                .iter()
-                .flat_map(|run| run.steps.iter())
-                .filter_map(|step| step.output.as_ref())
-                .flat_map(|output| output.files.iter()),
         )
         .filter(|artifact| output_ids.insert(artifact.id.clone()))
         .cloned()
@@ -341,9 +271,7 @@ fn view(entry: WorkEntry, labels: &Labels, conversations: &[ConversationQuestion
         .iter()
         .rev()
         .find(|task| {
-            task.run.is_none()
-                && matches!(task.state, TaskState::Failed | TaskState::Cancelled)
-                && task.result.is_none()
+            matches!(task.state, TaskState::Failed | TaskState::Cancelled) && task.result.is_none()
         })
         .map(|task| task.id.clone());
     let cancel_conversation = entry
@@ -351,8 +279,6 @@ fn view(entry: WorkEntry, labels: &Labels, conversations: &[ConversationQuestion
         .iter()
         .any(|(_, state, _)| state_view::general(*state).working);
     WorkView {
-        delivery_error: entry.delivery_error,
-        run: entry.item.run.clone(),
         target: entry.target,
         start_receipt: entry.start_receipt,
         id: entry.item.id,
@@ -371,32 +297,19 @@ fn view(entry: WorkEntry, labels: &Labels, conversations: &[ConversationQuestion
         error,
         failures: entry.failures,
         outputs,
-        origin: if let Some(run) = &entry.run {
-            match run.origin {
-                ark_orchestrate::automation::RunOrigin::Manual { .. }
-                | ark_orchestrate::automation::RunOrigin::ScheduleManual { .. } => "manual",
-                ark_orchestrate::automation::RunOrigin::Schedule { .. } => "schedule",
-                ark_orchestrate::automation::RunOrigin::Webhook { .. } => "webhook",
-            }
-            .into()
-        } else if entry.tasks.iter().any(|task| task.schedule.is_some()) {
+        origin: if entry.tasks.iter().any(|task| task.schedule.is_some()) {
             "schedule".into()
         } else {
             "manual".into()
         },
-        updated_ms: entry
-            .run
-            .as_ref()
-            .map(|run| run.updated_ms.max(entry.item.updated_ms))
-            .unwrap_or(entry.item.updated_ms),
+        updated_ms: entry.item.updated_ms,
         cancel_tasks: entry
             .tasks
             .iter()
             .filter(|task| !task.state.is_final())
             .map(|task| task.id.clone())
             .collect(),
-        cancel_conversation: cancel_conversation
-            || entry.run.as_ref().is_some_and(|run| !run.phase.is_final()),
+        cancel_conversation,
         retry_task,
     }
 }

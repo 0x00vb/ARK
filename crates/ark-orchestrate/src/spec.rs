@@ -306,7 +306,7 @@ impl Budget {
         self.max_delegations = Some(n);
         self
     }
-    /// What a scheduled or automation run has where its task and agent set nothing (ADR 0154).
+    /// What a scheduled run has where its task and agent set nothing (ADR 0154).
     /// The step limit is a ceiling; time, tokens and model calls are what bound the run.
     pub fn unattended() -> Budget {
         Budget {

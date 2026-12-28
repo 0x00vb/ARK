@@ -382,84 +382,6 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
             choices: Vec::new(),
         });
     }
-    for run in
-        ark_orchestrate::automation_attention_runs(&engine.store, now.saturating_sub(KEPT_MS))?
-    {
-        let Some(place) = names.place(&run.project, Some(&run.conversation), None) else {
-            continue;
-        };
-        if !run.cancel_requested
-            && run.phase == ark_orchestrate::automation::RunPhase::WaitingApproval
-        {
-            for pending in run
-                .steps
-                .iter()
-                .filter_map(|step| step.question.as_ref())
-                .chain(run.questions.values())
-                .filter(|question| question.decision.is_none())
-            {
-                let mut detail = pending.detail.clone();
-                if !pending.files.is_empty() {
-                    detail.push_str(&format!(
-                        "\nFiles: {}",
-                        pending
-                            .files
-                            .iter()
-                            .map(|file| file.name.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ));
-                }
-                items.push(Item {
-                    runtime: None,
-                    id: pending.id.clone(),
-                    kind: Kind::Question,
-                    project: run.project.clone(),
-                    chat: Some(run.conversation.clone()),
-                    task: None,
-                    agent: None,
-                    title: pending.title.clone(),
-                    place: place.clone(),
-                    line: detail,
-                    at_ms: run.updated_ms,
-                    choices: vec![
-                        Choice {
-                            label: "Approve".into(),
-                            decision: ark_sdk::prelude::ApprovalDecision::AllowOnce,
-                            hint: None,
-                        },
-                        Choice {
-                            label: "Deny".into(),
-                            decision: ark_sdk::prelude::ApprovalDecision::Deny,
-                            hint: None,
-                        },
-                    ],
-                });
-            }
-        } else if run.phase.is_final()
-            || run.phase == ark_orchestrate::automation::RunPhase::Interrupted
-        {
-            let id = format!("automation-result/{}/{}", run.id, run.updated_ms);
-            if cleared.contains(&id) {
-                continue;
-            }
-            let failed = run.phase != ark_orchestrate::automation::RunPhase::Completed;
-            items.push(Item {
-                runtime: None,
-                id,
-                kind: if failed { Kind::Failed } else { Kind::Finished },
-                project: run.project.clone(),
-                chat: Some(run.conversation.clone()),
-                task: None,
-                agent: None,
-                title: run.revision.draft.name.clone(),
-                place,
-                line: clip(run.error.as_deref().unwrap_or(&run.output.text), 500),
-                at_ms: run.updated_ms,
-                choices: vec![],
-            });
-        }
-    }
     items.sort_by(|a, b| {
         b.is_question()
             .cmp(&a.is_question())
@@ -708,19 +630,6 @@ pub fn opened(engine: &Engine, item: &Item, n: usize) -> Report {
 
 /// What the work said: its result, or why it failed.
 pub fn text(engine: &Engine, item: &Item) -> Option<String> {
-    if let Some(reference) = item.id.strip_prefix("automation-result/") {
-        let (id, at) = reference.rsplit_once('/')?;
-        return match ark_orchestrate::stored_automation_run(&engine.store, id) {
-            Ok(Some(run)) if Some(run.updated_ms) == at.parse::<u64>().ok() => {
-                Some(run.error.unwrap_or(run.output.text))
-            }
-            Ok(_) => None,
-            Err(error) => {
-                tracing::error!(%error, "could not read saved work");
-                Some("Could not load the saved result".into())
-            }
-        };
-    }
     if item.task.is_none() {
         return Some(item.line.clone());
     }

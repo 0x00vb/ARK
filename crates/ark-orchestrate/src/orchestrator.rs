@@ -54,28 +54,15 @@ use crate::tools::{self, AgentTools};
 use crate::OrchError;
 
 mod admission;
-mod authority;
-mod automation_attention;
-mod automation_children;
-pub use automation_attention::{
-    automation_attention_runs, automation_projects_with_work, automation_question,
-    stored_automation_run,
-};
-mod automation_reports;
-mod automation_schedule;
-mod automations;
 mod computer_unattended;
 pub use computer_unattended::{GrantWindow, UnattendedComputerGrant};
 mod elsewhere;
 mod exchange;
 mod general;
 mod groups;
-pub use groups::GroupChange;
-mod legacy_automation;
-mod runs;
-mod webhooks;
 pub use admission::{WorkReceipt, WorkTarget};
 pub use general::{GeneralWorkResult, GeneralWorkStart, GeneralWorkState};
+pub use groups::GroupChange;
 mod ownership;
 mod pictures;
 mod resolution;
@@ -163,7 +150,7 @@ impl<'a> OrchestratorBuilder<'a> {
         self.max_parallel = n.max(1);
         self
     }
-    /// Tokens one agent's scheduled and automation runs may spend in a local day (default
+    /// Tokens one agent's scheduled runs may spend in a local day (default
     /// [`UNATTENDED_TOKENS_PER_DAY`]). Once spent, the agent's next such run does not start.
     pub fn unattended_tokens_per_day(mut self, n: u64) -> Self {
         self.daily_tokens = n;
@@ -312,7 +299,7 @@ const RUNS_KEPT: usize = 50;
 /// Runs in a row that did not finish before a schedule pauses itself.
 const MAX_FAILURES: u32 = 3;
 
-/// Tokens one agent's scheduled and automation runs may spend in a local day (ADR 0154).
+/// Tokens one agent's scheduled runs may spend in a local day (ADR 0154).
 pub const UNATTENDED_TOKENS_PER_DAY: u64 = 20_000_000;
 
 impl Orchestrator {
@@ -1405,6 +1392,46 @@ impl Orchestrator {
             })
     }
 
+    pub fn calendar_snapshot(
+        &self,
+        from: u64,
+        to: u64,
+    ) -> Result<crate::schedule::CalendarSnapshot, OrchError> {
+        if from >= to || to - from > 62 * 86_400_000 {
+            return Err(OrchError::NotAllowed(
+                "the calendar window must be at most 62 days".into(),
+            ));
+        }
+        self.inner
+            .engine
+            .store
+            .transact_records(self.project().id.as_str(), |tx| {
+                let schedules = tx
+                    .records_page(SCHEDULE, "created_ms", None, 1001)?
+                    .into_iter()
+                    .map(serde_json::from_value::<ScheduleRecord>)
+                    .collect::<Result<Vec<_>, _>>()?;
+                let tasks = tx
+                    .records_overlapping(
+                        TASK,
+                        "created_ms",
+                        "finished_ms",
+                        from..to,
+                        Some("schedule"),
+                        1001,
+                    )?
+                    .into_iter()
+                    .map(serde_json::from_value::<TaskRecord>)
+                    .collect::<Result<Vec<_>, _>>()?;
+                if schedules.len() > 1000 || tasks.len() > 1000 {
+                    return Err(OrchError::NotAllowed(
+                        "the calendar has too many executions; choose a shorter period".into(),
+                    ));
+                }
+                Ok(crate::schedule::CalendarSnapshot { schedules, tasks })
+            })
+    }
+
     /// A schedule's runs, newest first: each is a task with its state, result, error, outputs
     /// and times; its trace is [`task_trace`](Self::task_trace).
     pub fn schedule_runs(&self, id: &str, limit: usize) -> Vec<TaskRecord> {
@@ -1971,14 +1998,10 @@ impl Inner {
             .transact_records(self.project.id.as_str(), |tx| {
                 let record: Option<ScheduleRecord> = tx
                     .get_record(SCHEDULE, id)?
-                    .map(serde_json::from_value)
-                    .transpose()?;
-                if let Some(record) = &record {
-                    if record.target.is_some() {
-                        return Err(OrchError::NotAllowed(
-                            "stop this schedule through its automation".into(),
-                        ));
-                    }
+                    .map(serde_json::from_value::<ScheduleRecord>)
+                    .transpose()?
+                    .filter(|record| !record.retired());
+                if record.is_some() {
                     tx.delete_record(SCHEDULE, id)?;
                 }
                 Ok::<_, OrchError>(record)
@@ -2024,13 +2047,12 @@ impl Inner {
             .engine
             .store
             .transact_records(self.project.id.as_str(), |tx| {
-                let mut s: ScheduleRecord =
-                    serde_json::from_value(tx.get_record(SCHEDULE, id)?.ok_or(unavailable)?)?;
-                if s.target.is_some() {
-                    return Err(OrchError::NotAllowed(
-                        "edit this schedule through its automation".into(),
-                    ));
-                }
+                let mut s = tx
+                    .get_record(SCHEDULE, id)?
+                    .map(serde_json::from_value::<ScheduleRecord>)
+                    .transpose()?
+                    .filter(|s| !s.retired())
+                    .ok_or(unavailable)?;
                 f(&mut s)?;
                 s.version = s.version.checked_add(1).ok_or_else(|| {
                     OrchError::NotAllowed("the schedule version limit was reached".into())
@@ -4262,7 +4284,7 @@ impl Inner {
                 item,
             )
         };
-        let unattended = task.schedule.is_some() || task.run.is_some();
+        let unattended = task.schedule.is_some();
         let mut task = task;
         if unattended {
             if let Some(error) = self.daily_limit_reached(&agent) {
@@ -4332,12 +4354,11 @@ impl Inner {
 
         // Its tools: the allowed app actions, its agent tools, diagrams, rules.
         // The app's tools and the plugins connected now, as this agent may use them.
-        let mut registry: Registry = self.engine.tools_for(&scope).filtered(|a| {
-            spec.tools.iter().any(|p| action_matches(p, a))
-                && (task.run.is_none() || !a.starts_with("agents."))
-        });
+        let mut registry: Registry = self
+            .engine
+            .tools_for(&scope)
+            .filtered(|a| spec.tools.iter().any(|p| action_matches(p, a)));
         let person_turn = task.person
-            && task.run.is_none()
             && task.schedule.is_none()
             && matches!(task.origin, crate::record::Origin::External);
         if person_turn
@@ -4380,27 +4401,25 @@ impl Inner {
         let schedule = chat_turn
             .then(|| self.schedule_offer(spec, &task, &agent))
             .flatten();
-        if task.run.is_none() {
-            registry.register(Arc::new(AgentTools {
-                orch: self.me.clone(),
-                agent: owner.to_string(),
-                task: id.to_string(),
-                delegates: delegates.clone(),
-                contacts,
-                can_create: spec.tools.iter().any(|p| action_matches(p, tools::CREATE)),
-                schedule,
-                comes_back: threads::continues_chat(&task) && !agent.on_program(),
-                opens_chat: threads::continues_chat(&task)
-                    && !agent.on_program()
-                    && spec
-                        .tools
-                        .iter()
-                        .any(|p| action_matches(p, tools::OPEN_CHAT)),
-            }));
-        }
-        // The project's board, as far as its `tools` allow; never in an automation's steps.
+        registry.register(Arc::new(AgentTools {
+            orch: self.me.clone(),
+            agent: owner.to_string(),
+            task: id.to_string(),
+            delegates: delegates.clone(),
+            contacts,
+            can_create: spec.tools.iter().any(|p| action_matches(p, tools::CREATE)),
+            schedule,
+            comes_back: threads::continues_chat(&task) && !agent.on_program(),
+            opens_chat: threads::continues_chat(&task)
+                && !agent.on_program()
+                && spec
+                    .tools
+                    .iter()
+                    .any(|p| action_matches(p, tools::OPEN_CHAT)),
+        }));
+        // The project's board, as far as its `tools` allow;
         let mut board = Registry::new();
-        if task.run.is_none() && !crate::board::names_the_person(owner) {
+        if !crate::board::names_the_person(owner) {
             board.register(Arc::new(tools::BoardTools {
                 orch: self.me.clone(),
                 writer: tools::BoardWriter::Agent(owner.to_string()),
@@ -4410,32 +4429,6 @@ impl Inner {
         let board_offered = !board.adapters().is_empty();
         for a in board.adapters() {
             registry.register(a.clone());
-        }
-        if let Some(run_id) = &task.run {
-            let run = match self.engine.store.transact_records::<_, OrchError>(
-                self.project.id.as_str(),
-                |tx| {
-                    Ok(serde_json::from_value::<crate::automation::Run>(
-                        tx.get_record(crate::automation::RUN, run_id)?
-                            .ok_or_else(|| {
-                                OrchError::NotAllowed("the execution is missing".into())
-                            })?,
-                    )?)
-                },
-            ) {
-                Ok(run) => run,
-                Err(error) => return Attempt::Fatal(error.to_string()),
-            };
-            let Some(step) = &task.execution_step else {
-                return Attempt::Fatal("the task has no execution step".into());
-            };
-            registry.register(Arc::new(automation_children::RunTools {
-                inner: self.arc(),
-                run,
-                step: step.clone(),
-                parent: Some(task.id.clone()),
-                capacity: None,
-            }));
         }
         if spec.diagrams {
             registry.register(Arc::new(ark_tools::diagram::Diagrams));
@@ -4528,11 +4521,7 @@ impl Inner {
         // A person's chat with the agent shares its memory and can look back at its other chats.
         // A task another agent delegated is not that chat: it works from its brief alone.
         // An outside program's work reads neither the person's memory nor their chats.
-        if task.submission.is_none()
-            && task.run.is_none()
-            && task.outside.is_empty()
-            && task.origin == Origin::External
-        {
+        if task.submission.is_none() && task.outside.is_empty() && task.origin == Origin::External {
             let input = format!("{}\n{}", task.objective, task.context);
             match ark_runtime::memory::offered(&self.engine.store, &scope, &input) {
                 Ok(true) => registry.register(Arc::new(ark_runtime::memory::MemoryTool::new(
@@ -4575,8 +4564,7 @@ impl Inner {
         let allow_mutate = spec.allow_mutate
             && task.outside.is_empty()
             && !self.sent_through_group(&task.origin, owner);
-        let changes = (allow_mutate && task.run.is_none() && self.approvals.is_none())
-            .then_some(CHANGES_FREE);
+        let changes = (allow_mutate && self.approvals.is_none()).then_some(CHANGES_FREE);
         let mut profile = self.agent_profile(spec, &delegates, changes);
         if !turn_on.is_empty() {
             // The app's sources first (accounts, installs), then the agent's own.
@@ -4655,12 +4643,7 @@ impl Inner {
         };
 
         let mut session = if let Some(conversation) = &task.conversation {
-            let opened = if task.run.is_some() {
-                Session::open_for_execution(&self.engine, conversation)
-            } else {
-                Session::open(&self.engine, conversation)
-            };
-            match opened {
+            match Session::open(&self.engine, conversation) {
                 Ok(Some(session))
                     if session.record().project == self.project.id
                         || task.execution_scope.as_deref()
@@ -4713,22 +4696,15 @@ impl Inner {
                 Err(error) => return Attempt::Fatal(error.to_string()),
             }
         }
-        let approvals = if let Some(run) = &task.run {
-            match self.automation_approvals(run, id) {
-                Ok(gate) => Some(gate),
-                Err(error) => return Attempt::Fatal(error.to_string()),
-            }
-        } else {
-            self.approvals.as_ref().map(|gate| {
-                Arc::new(ApprovalGate::new(Arc::new(OnBehalf {
-                    orch: self.clone(),
-                    agent: owner.to_string(),
-                    task: id.to_string(),
-                    gate: gate.clone(),
-                    outside: !task.outside.is_empty(),
-                })))
-            })
-        };
+        let approvals = self.approvals.as_ref().map(|gate| {
+            Arc::new(ApprovalGate::new(Arc::new(OnBehalf {
+                orch: self.clone(),
+                agent: owner.to_string(),
+                task: id.to_string(),
+                gate: gate.clone(),
+                outside: !task.outside.is_empty(),
+            })))
+        });
         let pictures = match self
             .start_pictures(
                 &task.images,
@@ -4765,7 +4741,7 @@ impl Inner {
             .done_before(done);
 
         // The grant for unattended runs is the person's, not an outside program's (ADR 0163).
-        if (task.schedule.is_some() || task.run.is_some()) && task.outside.is_empty() {
+        if task.schedule.is_some() && task.outside.is_empty() {
             match computer_unattended::load(&self.engine.store, self.project.id.as_str(), owner) {
                 Ok(Some(grant)) => {
                     if let Err(why) = self.computer_preflight(&spec.tools, &grant) {
@@ -4784,30 +4760,6 @@ impl Inner {
                 &self.slot_root(&task),
                 self.computer.clone(),
             )));
-        }
-        if let Some(run) = &task.run {
-            match self
-                .run_guard(run, false)
-                .map(|guard| guard.for_agent(owner))
-                .and_then(|guard| {
-                    guard.ensure_current()?;
-                    Ok(guard)
-                }) {
-                Ok(guard) => {
-                    let Some(gate) = &approvals else {
-                        return Attempt::Fatal("the execution has no approval route".into());
-                    };
-                    let guarded = engine.guarded(guard.clone());
-                    match self
-                        .resume_automation_actions(&guarded, &scope, id, gate, &guard, &cancel)
-                        .await
-                    {
-                        Ok(calls) => harness = harness.guard(guard).done_before(calls),
-                        Err(error) => return Attempt::Fatal(error.to_string()),
-                    }
-                }
-                Err(error) => return Attempt::Fatal(error.to_string()),
-            }
         }
         let session_id = session.id().to_string();
         if let Some(task) = self.state.lock().unwrap().tasks.get_mut(id) {
@@ -5012,7 +4964,7 @@ impl Inner {
         }
     }
 
-    /// Why an agent's scheduled and automation runs may not start today, when it has spent its
+    /// Why an agent's scheduled runs may not start today, when it has spent its
     /// daily tokens on them.
     fn daily_limit_reached(&self, agent: &AgentRecord) -> Option<String> {
         let spent = if agent.unattended_day == crate::schedule::local_day(now_ms()) {
@@ -5084,7 +5036,7 @@ impl Inner {
                         if role == "reason" {
                             r.used_model = model.clone();
                         }
-                        if r.schedule.is_some() || r.run.is_some() {
+                        if r.schedule.is_some() {
                             unattended_tokens =
                                 usage.prompt_tokens as u64 + usage.completion_tokens as u64;
                         }
@@ -5413,7 +5365,7 @@ impl Inner {
         });
         self.sync_agent_state(&owner);
         // Results go back up: the parent's agent can use what this task produced.
-        if let (Some(parent), true) = (&rec.parent, rec.run.is_none() && !rec.outputs.is_empty()) {
+        if let (Some(parent), true) = (&rec.parent, !rec.outputs.is_empty()) {
             let parent_owner = {
                 let st = self.state.lock().unwrap();
                 st.tasks.get(parent).map(|t| t.record.owner.clone())
@@ -5499,7 +5451,7 @@ impl Inner {
         if let Some((agent, thread)) = wake {
             self.continue_chat(&agent, thread).await;
         }
-        if rec.conversation.is_none() && rec.run.is_none() && rec.submission.is_none() {
+        if rec.conversation.is_none() && rec.submission.is_none() {
             self.continue_chat(&rec.owner, rec.thread.clone()).await;
         }
     }

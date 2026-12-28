@@ -6,7 +6,7 @@ use crate::record::TaskImage;
 
 impl Inner {
     /// What was admitted for `spec`, or why it is refused. Pictures belong to a message the
-    /// person sent from their own chat: delegation, `agents.start`, schedules, automations,
+    /// person sent from their own chat: delegation, `agents.start`, schedules,
     /// group turns and results posted into a chat refuse them.
     pub(super) fn admit_images(
         &self,

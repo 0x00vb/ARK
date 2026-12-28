@@ -3582,7 +3582,7 @@ pub fn reads_as_note(text: &str) -> bool {
 }
 
 /// The default step limit of a turn the person is present for, and of work started from a
-/// chat. Scheduled and automation runs have [`UNATTENDED_STEPS`] as a ceiling, beside limits on
+/// chat. Scheduled runs have [`UNATTENDED_STEPS`] as a ceiling, beside limits on
 /// time, tokens and model calls (ADR 0154).
 pub const DEFAULT_STEPS: usize = 40;
 pub const UNATTENDED_STEPS: usize = 200;

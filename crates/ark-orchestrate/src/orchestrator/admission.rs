@@ -101,7 +101,7 @@ impl Orchestrator {
             .await
     }
 
-    /// Admit a followup, returning `None` while its conversation or automation is busy.
+    /// Admit a followup, returning `None` while its conversation is busy.
     /// Rejections remain errors and do not create an admission.
     pub async fn try_admit_work_followup(
         &self,
@@ -167,33 +167,6 @@ impl Orchestrator {
                     }
                     if agent.state == AgentState::Suspended {
                         return Err(OrchError::NotAllowed("the selected agent is paused".into()));
-                    }
-                    if let Some(id) = &task.run {
-                        let run: crate::automation::Run = serde_json::from_value(
-                            tx.get_record(crate::automation::RUN, id)?.ok_or_else(|| {
-                                OrchError::NotAllowed("the execution is unavailable".into())
-                            })?,
-                        )?;
-                        if run
-                            .owner
-                            .as_ref()
-                            .is_none_or(|owner| owner.token != self.inner.execution_token)
-                            || !matches!(
-                                run.phase,
-                                crate::automation::RunPhase::Running
-                                    | crate::automation::RunPhase::WaitingApproval
-                            )
-                            || run.cancel_requested
-                            || !run.steps.iter().any(|step| {
-                                (step.receipt.as_ref() == Some(&task.id)
-                                    || task.execution_step.as_deref() == Some(&step.id))
-                                    && step.phase == crate::automation::StepPhase::Running
-                            })
-                        {
-                            return Err(OrchError::NotAllowed(
-                                "this task is outside the current automation step".into(),
-                            ));
-                        }
                     }
                     if task.submission.as_deref() != Some(receipt_id)
                         || task.conversation.as_deref()
@@ -372,9 +345,6 @@ impl Inner {
             return Err(OrchError::NotAllowed(
                 "the admitted model selection is unavailable".into(),
             ));
-        }
-        if task.run.is_some() {
-            models.require_host_tools()?;
         }
         Ok(Arc::new(models))
     }
@@ -609,16 +579,6 @@ impl Inner {
                     };
                     WorkItem::new(project, &board.id, PERSON, spec.objective.trim())
                 };
-                if let Some(run) = &item.run {
-                    let run: crate::automation::Run = serde_json::from_value(
-                        tx.get_record(crate::automation::RUN, run)?.ok_or_else(|| {
-                            OrchError::NotAllowed("the automation execution is missing".into())
-                        })?,
-                    )?;
-                    if !run.phase.is_final() {
-                        return Ok((None, false, None, None, None));
-                    }
-                }
                 let selected_conversation = if let Some(receipt) = selected_receipt {
                     let selected: Submission = serde_json::from_value(tx.get_record(SUBMISSION, receipt)?.ok_or_else(|| OrchError::NotAllowed("the selected execution is unavailable".into()))?)?;
                     if selected.receipt.work != item.id || selected.target != target || selected.receipt.parent.is_some() {
@@ -765,7 +725,7 @@ impl Inner {
                         current.version = current.version.checked_add(1).ok_or_else(|| OrchError::NotAllowed("the schedule version limit was reached".into()))?;
                         if let Some(request) = schedule.request {
                             let key = crate::schedule::manual_receipt_id(project, &current.id, request)?;
-                            tx.insert_record(crate::schedule::MANUAL_RECEIPT, &key, &serde_json::to_value(crate::ScheduleRunReceipt { schedule: current.id.clone(), request: request.into(), execution: task.id.clone(), kind: crate::ScheduleExecutionKind::Task, created_ms: now_ms() })?)?;
+                            tx.insert_record(crate::schedule::MANUAL_RECEIPT, &key, &serde_json::to_value(crate::ScheduleRunReceipt { schedule: current.id.clone(), request: request.into(), execution: task.id.clone(), created_ms: now_ms() })?)?;
                             task.handoff_key = Some(key);
                         }
                         tx.put_record(SCHEDULE, &current.id, &serde_json::to_value(&current)?)?;

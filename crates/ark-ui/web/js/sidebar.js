@@ -706,8 +706,8 @@ export class Sidebar {
   }
 
   paintCurrent() {
-    // One place is current: a view of the person's work, or an agent and its chat in view.
-    const current = this.pending || (MAIN.includes(this.view) || registry.views.get(this.view)?.row ? null : this.current);
+    // One place is current: a view of the person's work, Settings, or an agent and its chat in view.
+    const current = this.pending || (this.view === SETTINGS || MAIN.includes(this.view) || registry.views.get(this.view)?.row ? null : this.current);
     const chat = this.nav.chatInView?.();
     const shown = `live:${this.current}:${chat || this.recent.get(this.current)?.rows?.find((row) => row.default)?.id}`;
     for (const [key, item] of this.items) {

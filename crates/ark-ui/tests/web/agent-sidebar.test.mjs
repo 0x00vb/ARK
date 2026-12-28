@@ -2696,3 +2696,11 @@ test("an empty page has its picture at one height, and names nobody the person d
   const all = Object.values(tops);
   assert.ok(Math.max(...all) - Math.min(...all) <= 2, JSON.stringify(tops));
 }));
+
+test("with Settings open, no agent reads as chosen", () => fixture(async (page) => {
+  const chosen = () => page.locator('.sidebar [aria-current="true"], .sidebar [aria-current="page"]').evaluateAll((all) => all.map((el) => el.id || el.dataset.key));
+  assert.equal((await chosen()).length, 1);
+  await page.locator("#open-settings").click();
+  await page.waitForFunction(() => document.querySelector("#open-settings").getAttribute("aria-current") === "true");
+  assert.deepEqual(await chosen(), ["open-settings"]);
+}));

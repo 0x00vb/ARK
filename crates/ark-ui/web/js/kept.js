@@ -1,25 +1,27 @@
-// What the person keeps in the sidebar under the main rows, in their order: sections, notes and
-// documents. A preference of this browser for one runtime. A section is there until it is hidden,
-// the others once they are shown.
+// What the person keeps in the sidebar under the main rows, in their order: sections, plugins,
+// notes and documents. A preference of this browser for one runtime. A section and a plugin are
+// there until they are hidden, the others once they are shown.
 
 import { kindOf, KIND_ICON } from "./file.js";
 
 const KEY = "ark-rows:";
-const SECTION = "section:";
+const SECTION = "section:", PLUGIN = "plugin:";
+/// What is there without being asked for.
+const STANDS = new Set(["section", "plugin"]);
 
 const sameRow = (a, b) => a.kind === b.kind && (a.kind === "file"
   ? a.project === b.project && a.place === b.place && a.path === b.path && a.session === b.session
   : a.id === b.id);
 
-const FIELDS = { section: ["id"], note: ["id"], file: ["project", "place", "path", "session"] };
+const FIELDS = { section: ["id"], plugin: ["id"], note: ["id"], file: ["project", "place", "path", "session"] };
 const valid = (row) => !!FIELDS[row?.kind]?.every((field) => typeof row[field] === "string");
 
 export class Kept {
-  /// `runtime()`: its id. `sections()`: the ids of the ones there are. `failed()`: says that
+  /// `runtime()`: its id. `standing()`: `{ kind, id }` of every section and plugin there is. `failed()`: says that
   /// nothing could be written.
-  constructor({ runtime, sections, failed }) {
+  constructor({ runtime, standing, failed }) {
     this.runtime = runtime;
-    this.sections = sections;
+    this.standing = standing;
     this.failed = failed;
     this.listeners = new Set();
     globalThis.addEventListener?.("storage", (e) => { if (e.key === KEY + runtime()) this.changed(); });
@@ -43,23 +45,22 @@ export class Kept {
 
   shown(row) {
     const at = this.rows().find((r) => sameRow(r, row));
-    return at ? !at.out : row.kind === "section";
+    return at ? !at.out : STANDS.has(row.kind);
   }
 
   show(row, on) {
     // Each keeps the place it is seen in; what is shown now goes last.
     const rows = this.order();
-    if (row.kind !== "section") return this.save(on ? [...rows, row] : rows.filter((r) => !sameRow(r, row)));
-    const next = { kind: "section", id: row.id, ...(on ? {} : { out: true }) };
+    if (!STANDS.has(row.kind)) return this.save(on ? [...rows, row] : rows.filter((r) => !sameRow(r, row)));
+    const next = { kind: row.kind, id: row.id, ...(on ? {} : { out: true }) };
     return this.save(rows.map((r) => (sameRow(r, row) ? next : r)));
   }
 
-  /// Every row in its order, hidden ones and those of a computer not read yet too; a section
-  /// that has no place yet after the others.
+  /// Every row in its order, hidden ones and those of a computer not read yet too; what
+  /// stands and has no place yet after the others.
   order() {
     const rows = this.rows();
-    const named = new Set(rows.filter((r) => r.kind === "section").map((r) => r.id));
-    return [...rows, ...this.sections().filter((id) => !named.has(id)).map((id) => ({ kind: "section", id }))];
+    return [...rows, ...this.standing().filter((row) => !rows.some((r) => sameRow(r, row)))];
   }
 
   /// `row` goes to where `to` is.
@@ -76,9 +77,9 @@ export class Kept {
   }
 }
 
-/// What the sidebar draws, in the person's order. `sections()` the ones there are, `note(id)` what
+/// What the sidebar draws, in the person's order. `sections()` and `plugin(id)` the ones there are, `note(id)` what
 /// a note is now, `open` how each kind opens.
-export function keptItems(kept, { sections, note, open }) {
+export function keptItems(kept, { sections, plugin, note, open }) {
   const listed = new Map(sections().map((s) => [s.section.id, s]));
   const items = kept.order().flatMap((row) => {
     if (row.kind === "section") {
@@ -87,6 +88,10 @@ export function keptItems(kept, { sections, note, open }) {
       // One with something to keep or discard shows until that is answered.
       if (!offer && !kept.shown(row)) return [];
       return [{ row, label: section.title, icon: "sheet", view: SECTION + row.id, waits: !!offer }];
+    }
+    if (row.kind === "plugin") {
+      const found = kept.shown(row) && plugin(row.id);
+      return found ? [{ row, label: found.name, icon: found.icon, view: PLUGIN + row.id }] : [];
     }
     if (row.kind === "file") return [{ row, label: row.path.split("/").pop(), icon: KIND_ICON[kindOf(row.path)] || "file" }];
     const found = note(row.id);

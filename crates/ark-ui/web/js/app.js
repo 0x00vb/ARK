@@ -36,6 +36,7 @@ import { registerNow } from "./now.js";
 import "./agent-change.js";
 import { registerSections, SECTION } from "./sections.js";
 import { SectionStore } from "./section-store.js";
+import { glyph, keyOf, PLUGIN, registerPluginViews } from "./plugin-view.js";
 import { PlanStore, PERSON } from "./plan-store.js";
 import { quickAdd } from "./quick-add.js";
 import { dueWords } from "./due.js";
@@ -2678,7 +2679,7 @@ function registerWork() {
     call: (method, params) => transport.call(method, params), runtime: () => state.runtime, loadAgents,
     hidden: () => window.ark.hiddenFolders(), scopeFilter, picked: () => sidebar.picked(), toast,
   });
-  const kept = new Kept({ runtime: () => state.runtime, sections: () => sections.list().map((s) => s.section.id), failed: () => toast("Could not save the sidebar preference") });
+  const kept = new Kept({ runtime: () => state.runtime, standing: () => [...sections.list().map((s) => ({ kind: "section", id: s.section.id })), ...plugins.store.list().map((p) => ({ kind: "plugin", id: keyOf(p) }))], failed: () => toast("Could not save the sidebar preference") });
   const shared = { store, kept, hasAgents: hasAgentView };
   registerNow(window.ark, { ...shared, waiting, loadAgents, approvals: () => [...state.approvals.values()], decide });
   registerPlan(window.ark, { ...shared, runtime: () => state.runtime, loadAgents, scopeFilter, agentAt: (element) => sidebar.agentAt(element),
@@ -2697,11 +2698,13 @@ function registerWork() {
   registerDocuments(window.ark, { ...shared, call: (method, params) => transport.call(method, params), loadAgents, hidden: () => window.ark.hiddenFolders(), open: openDocument });
   const sections = new SectionStore({ call: (method, params) => transport.call(method, params), loadAgents, runtime: () => state.runtime, hidden: () => window.ark.hiddenFolders() });
   registerSections(window.ark, sections, kept);
+  const plugins = registerPluginViews(window.ark, { sections, kept, call: (method, params) => transport.call(method, params) });
+  window.ark.addPlugin = plugins.add;
   keptRows = () => keptItems(kept, {
-    sections: () => sections.list(), note: (id) => store.notes().find((n) => n.id === id),
-    open: { section: ({ id }) => fromSidebar(`${SECTION}${id}`), note: ({ id }) => fromSidebar("notes", { note: id }), file: (row) => void openDocument(row) },
+    sections: () => sections.list(), plugin: (key) => { const p = plugins.store.find(key); return p && { name: p.name, icon: glyph(p) }; }, note: (id) => store.notes().find((n) => n.id === id),
+    open: { section: ({ id }) => fromSidebar(`${SECTION}${id}`), plugin: ({ id }) => fromSidebar(`${PLUGIN}${id}`), note: ({ id }) => fromSidebar("notes", { note: id }), file: (row) => void openDocument(row) },
   });
-  for (const from of [kept, store, sections]) from.on(() => sidebar.drawKept());
+  for (const from of [kept, store, sections, plugins.store]) from.on(() => sidebar.drawKept());
   openSection = async (id) => {
     if (!sections.find(id)) await sections.refresh();
     if (sections.find(id)) void showView(`${SECTION}${id}`); else toast("That list is not here any more.");

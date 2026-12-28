@@ -19,8 +19,11 @@
 - Approval card for a request that lists what it changes: `ApprovalRequest::items` (`ark_core::ApprovalItem`, at most 50 rows with 20 changes each, `more` counts the rest) and `Choice::safe_default`. The page shows one row per agent with its face, scrolls the list inside the card, focuses Not now, gives Allow no `↩`, and answers Escape only when focus is inside the card. A card the runtime could not take gives the buttons back with "Not sent. Try again."
 - `Adapter::prepare` and `Registry::prepare` (ark-tools): an adapter may complete a call with the current values and list what it will change before the person is asked, or refuse it so no card is shown. The call then runs with what was shown. Default: no change.
 - `ark_core::plugin` and `ark_store::plugins`: a plugin reads and writes only the sections and
-  fields a person links it to, and what it changes can be undone for 30 days (ADR 0174). No screen
-  uses it yet.
+  fields a person links it to, and what it changes can be undone for 30 days (ADR 0174). An install
+  makes the sections, fields and options that are missing, all or nothing.
+- The window shows a plugin as a row of the sidebar with a page of its own: its code describes the
+  screen and ARK draws it. `ark.addPlugin(plugin, project)` shows the sheet that adds one; its menu
+  has what it changed, each with Undo, its lists, the version before and Remove.
 - `agents.list` (ADR 0175): on the person's own chat turn, an agent lists every agent the person has, in every project and on every computer, with its project, folder, model, chats and their mode, whether it acts alone, its groups and its computer. It is loaded on demand. `ark_orchestrate::persons_agents` has the seam `PersonsAgents`, with `PersonAgent`, `ChatMode` and the typed `AgentsError`; the app fills it with `Orchestrator::set_persons_agents` or `OrchestratorSet::set_persons_agents`, and `ark-ui` does for every project from what the host keeps (no call to another computer; a chat on another computer shows no mode, an agent on one that does not answer is marked `away`). At most 50 agents at once, with `more` for the rest. `SessionRecord::mode` is the mode the next turn runs in. Without a seam no agent is offered the action.
 - Sections (ADR 0173): lists a person keeps, with their own typed fields, described as data.
   `ark_core::section`, `ark_store::sections`, the window call `folder_sections`, and for agents

@@ -23,6 +23,9 @@ function clean(names) {
       if (Object(self[name]) === self[name]) throw new Error("not clean");
     }
   }
+  // A failure while it waits for something is one too.
+  const later = self.setTimeout.bind(self);
+  listen("unhandledrejection", ({ reason }) => later(() => { throw reason; }));
   const ark = Object.freeze({ send: (value) => post(text(value)), on: (fn) => listen("message", (event) => { fn(read(event.data)); post('{"heard":true}'); }) });
   Object.defineProperty(self, "ark", { value: ark });
 }

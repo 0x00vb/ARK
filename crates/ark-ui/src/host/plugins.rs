@@ -46,6 +46,13 @@ enum Operation {
         #[serde(default)]
         currency: Option<Currency>,
     },
+    /// Other links for one that is installed.
+    Link {
+        plugin: String,
+        links: Links,
+        #[serde(default)]
+        currency: Option<Currency>,
+    },
     /// Goes back to the version before.
     Restore {
         plugin: String,
@@ -141,9 +148,13 @@ impl Host {
         }))?;
         let o = self.plugins_of(project)?;
         let (store, scope) = (&self.engine.store, project);
-        let changes_sections = matches!(
+        // An open window lists the plugins again after this too.
+        let changes = !matches!(
             operation,
-            Operation::UndoSince { .. } | Operation::Install { .. }
+            Operation::List {}
+                | Operation::Suggest { .. }
+                | Operation::Changes { .. }
+                | Operation::Open { .. }
         );
         let done = match operation {
             Operation::List {} => store.plugins(scope).map(|plugins| {
@@ -190,6 +201,14 @@ impl Host {
                 let done = store.install_plugin(scope, plugin, links, currency);
                 done.map(|done| self.closed(project, &id, told(&done.now)))
             }
+            Operation::Link {
+                plugin,
+                links,
+                currency,
+            } => {
+                let done = store.link_plugin(scope, &plugin, links, currency);
+                done.map(|done| self.closed(project, &plugin, told(&done.now)))
+            }
             Operation::Restore { plugin } => {
                 let done = store.restore_plugin(scope, &plugin);
                 done.map(|done| self.closed(project, &plugin, told(&done.now)))
@@ -209,7 +228,7 @@ impl Host {
             }
             Operation::Open { plugin } => self.open_plugin(project, &plugin),
         };
-        if changes_sections && done.is_ok() {
+        if changes && done.is_ok() {
             o.change_sections(PERSON, |_, _| Ok(()))?;
         }
         refusal(done)

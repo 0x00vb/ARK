@@ -87,6 +87,9 @@ pub enum Access {
 pub struct Need {
     pub name: String,
     pub label: String,
+    /// It only reads this one, in a table it may write.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed: bool,
     #[serde(flatten)]
     pub kind: NeedKind,
 }
@@ -388,17 +391,25 @@ impl Opened<'_> {
         }
     }
 
+    /// The section's field for the plugin's `name`, when it may write that one.
+    pub fn field_to_write(&self, name: &str) -> Result<&str> {
+        match self.table.fields.iter().any(|n| n.name == name && n.fixed) {
+            true => Err(PluginError::ReadOnly(name.to_string())),
+            false => self.field(name),
+        }
+    }
+
     /// The section's field for the plugin's `name`.
     pub fn field(&self, name: &str) -> Result<&str> {
         self.shape.field(name)?;
         Ok(&self.bound.fields[name])
     }
 
-    /// Values in the section's words, each checked as the plugin's own.
+    /// Values to write, in the section's words, each checked as the plugin's own.
     pub fn values(&self, values: BTreeMap<String, Option<Value>>) -> Result<Values> {
         let mut out = Values::new();
         for (name, value) in values {
-            let id = self.field(&name)?.to_string();
+            let id = self.field_to_write(&name)?.to_string();
             if let Some(value) = &value {
                 self.shape.field(&name)?.check(value)?;
             }

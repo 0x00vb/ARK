@@ -3912,6 +3912,164 @@ scenarios.sections = async (page) => {
   await page.locator(".side-row", { hasText: "Payments" }).waitFor();
 };
 
+/// The code of a desk that lends tools: a name and Enter lends one, and the list says what is out.
+const DESK = String.raw`
+let n = 0, fees; const waits = new Map();
+const ask = (op, input) => new Promise((done) => { waits.set(++n, done); ark.send({ ask: n, op, input }); });
+const draw = async (wrong = "") => {
+  const tools = await ask("rows", { role: "tools" }), loans = await ask("rows", { role: "loans" });
+  const out = loans.value?.rows || [];
+  ark.send({ screen: { body: [{ is: "row", key: "all", of: [
+    { is: "column", key: "left", of: [
+      { is: "field", key: "tool", label: "Tool", inside: true, focus: true, empties: !wrong, wrong },
+      { is: "list", key: "loans", label: "Loans", empty: "Nothing is out", columns: [{ key: "what", label: "Tool" }, { key: "number", label: "Number", kind: "number" }], rows: out.map((r) => ({ id: r.id, values: r.values })) }] },
+    { is: "column", key: "right", side: true, of: [
+      { is: "total", key: "fees", label: "Fees", kind: "money", currency: fees, value: { money: out.reduce((sum, r) => sum + (r.values.fee?.money || 0), 0) } },
+      { is: "text", key: "left_", as: "quiet", text: (tools.value?.rows || []).map((r) => r.values.name.text + " " + (r.values.copies?.number || "none")).join(", ") }] }] }] } });
+};
+ark.on(async (m) => {
+  if (m.answer) { waits.get(m.answer)(m); return waits.delete(m.answer); }
+  if (m.changed) return draw();
+  if (m.start) { fees = m.start.shapes.find((t) => t.id === "tools").fields.find((f) => f.id === "fee").currency; return draw(); }
+  const name = m.event.value?.text || "";
+  if (name === "break") throw new Error("broken");
+  const found = (await ask("rows", { role: "tools", search: name })).value?.rows.find((r) => r.values.name.text.toLowerCase() === name.toLowerCase());
+  if (!found) return draw("Not found");
+  const done = await ask("write", { key: "lend-" + Date.now(), ops: [
+    { op: "add", role: "loans", values: { what: { is: found.values.name }, number: "next", tool: { is: { link: found.id } }, fee: found.values.fee ? { is: found.values.fee } : null } },
+    { op: "increase", row: found.id, field: "copies", by: "-1" }] });
+  draw(done.refused ? (done.refused.code === "below_minimum" ? "None left" : done.refused.code) : "");
+});`;
+const desk = (version, more = {}) => ({
+  id: "desk", name: "Lending desk", icon: "box", version, source: "ARK, here", code: DESK, tables: [
+    { role: "tools", title: "Tools", access: "write", fields: [
+      { name: "name", label: "Name", kind: "text", fixed: true }, { name: "copies", label: "Copies", kind: "number", min: "0" }, { name: "fee", label: "Fee", kind: "money", fixed: true }] },
+    { role: "loans", title: "Loans", access: "write", fields: [
+      { name: "what", label: "Name", kind: "text" }, { name: "number", label: "Number", kind: "number" }, { name: "tool", label: "Tool", kind: "link", role: "tools" }, { name: "fee", label: "Fee", kind: "money", total: true }] }],
+  ...more,
+});
+
+scenarios["plugin-lists"] = async (page) => {
+  await page.waitForFunction(() => window.ark.summary()?.location?.project);
+  const project = await page.evaluate(() => window.ark.summary().location.project);
+  const op = (op, input = {}) => page.evaluate(([project, op, input]) => window.ark.call("folder_sections", { project, op, input }), [project, op, input]);
+  const add = (plugin) => page.evaluate(([plugin, project]) => window.ark.addPlugin(plugin, project), [plugin, project]);
+  const sheet = page.locator(".pl-sheet"), view = page.locator(".pl-page:visible"), panel = view.locator(".sched-panel"), toast = page.locator("#toast");
+  const row = (words) => view.locator(".sect-row", { hasText: words });
+  const tool = view.getByRole("textbox", { name: "Tool" }), stock = view.locator('.pl-text[data-as="quiet"]');
+  const more = async (item) => { await view.getByRole("button", { name: "More" }).click(); await page.getByRole("menuitem", { name: item, exact: true }).click(); };
+  const side = page.locator(".side-row", { hasText: "Lending desk" });
+
+  // The person has a list of tools, without a fee.
+  await op("offer", { proposal: "new", shape: { id: "new", title: "Tools", fields: [{ id: "a", label: "Name", kind: "text" }, { id: "b", label: "Copies", kind: "number", min: "0" }, { id: "c", label: "Notes", kind: "text" }] },
+    rows: [{ a: { text: "Drill" }, b: { number: "1" } }, { a: { text: "Ladder" }, b: { number: "3" } }] });
+  await op("save", { offer: (await op("list")).offers[0].offer.id });
+  await page.locator(".side-row", { hasText: "Tools" }).waitFor();
+
+  // The sheet: what is found is filled in, what is missing is made, and an amount needs a currency.
+  await add(desk("1"));
+  await sheet.waitFor();
+  assert.equal(await sheet.getByLabel("Tools", { exact: true }).evaluate((s) => s.selectedOptions[0].text), "Tools");
+  assert.equal(await sheet.getByLabel("Tools: Fee").evaluate((s) => s.selectedOptions[0].text), "New field");
+  assert.equal(await sheet.getByLabel("Loans", { exact: true }).evaluate((s) => s.selectedOptions[0].text), "New list");
+  assert.deepEqual(await sheet.locator(".pl-does").allInnerTexts(), ["Changes Copies", "Adds and changes"]);
+  const go = sheet.getByRole("button", { name: "Add Lending desk" });
+  assert.ok(await go.isDisabled());
+  await sheet.getByLabel("Amounts in").selectOption("USD");
+  await page.waitForTimeout(250);
+  await shot(page, "plugin-sheet");
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached" });
+  assert.equal(await side.count(), 0, "nothing is added without the button");
+  await add(desk("1"));
+  await sheet.getByLabel("Amounts in").selectOption("USD");
+  await go.click();
+
+  // It opens, and works on the person's own lists.
+  await side.waitFor();
+  await view.getByText("Nothing is out").waitFor();
+  await tool.fill("drill");
+  await page.keyboard.press("Enter");
+  await row("Drill").waitFor();
+  await stock.filter({ hasText: "Drill 0" }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.matches(".pl-page textarea"));
+  await page.keyboard.type("drill");
+  await page.keyboard.press("Enter");
+  await view.getByText("None left").waitFor();
+  assert.equal(await row("Drill").count(), 1, "all of it or nothing");
+  await page.keyboard.type("Ladder");
+  await page.keyboard.press("Enter");
+  await row("Ladder").waitFor();
+  await shot(page, "plugin-page");
+  await page.locator(".side-row", { hasText: "Loans" }).click();
+  await page.locator(".sect:visible .sect-row", { hasText: "Ladder" }).waitFor();
+  await side.click();
+  await row("Ladder").waitFor();
+
+  // What it changed, undone by the person. The screen follows.
+  await more("Changes");
+  await panel.locator(".pl-change").nth(1).waitFor();
+  await page.waitForTimeout(250);
+  await shot(page, "plugin-changes");
+  await panel.getByRole("button", { name: /^Undo/ }).first().click();
+  await page.waitForFunction(() => document.querySelectorAll(".pl-page .pl-change").length === 1);
+  await page.keyboard.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+  await row("Ladder").waitFor({ state: "detached" });
+  const tools = (await op("list")).sections.find((s) => s.section.title === "Tools").section;
+  assert.equal((await op("rows", { section: tools.id, search: "Ladder" })).rows[0].values.b.number, "3");
+
+  // Code that fails leaves its screen and one way back.
+  await tool.fill("break");
+  await page.keyboard.press("Enter");
+  await view.getByText("This stopped working.").waitFor();
+  await shot(page, "plugin-stopped");
+  await view.getByRole("button", { name: "Reopen" }).click();
+  await row("Drill").waitFor();
+  assert.equal(await row("Ladder").count(), 0);
+
+  // A field it needs goes: it says which, and choosing makes or finds it.
+  await op("offer", { proposal: "edit", section: tools.id, base_rev: tools.rev, changes: [{ change: "remove_field", id: "b" }] });
+  await op("save", { offer: (await op("list")).offers[0].offer.id });
+  await view.getByText("Tools has no Copies").waitFor();
+  await shot(page, "plugin-lost");
+  await view.getByRole("button", { name: "Choose" }).click();
+  await sheet.getByLabel("Tools: Copies").waitFor();
+  await sheet.getByRole("button", { name: "Save" }).click();
+  await tool.waitFor();
+
+  // Another version, and back. Hidden, and gone; the lists stay.
+  await add(desk("2", { name: "Lending desk", code: DESK.replace("Nothing is out", "All is here") }));
+  await sheet.getByRole("button", { name: "Update" }).click();
+  await sheet.waitFor({ state: "detached" });
+  await more("Back to version 1");
+  await view.locator(".pl-screen:not([inert])").waitFor();
+  await row("Drill").waitFor();
+  await page.setViewportSize({ width: 390, height: 760 });
+  await tool.waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.ok(await row("Drill").isVisible(), "starting again does not empty the screen");
+  await shot(page, "plugin-phone");
+  await add(desk("3"));
+  await page.waitForTimeout(250);
+  assert.ok(await sheet.evaluate((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth));
+  await shot(page, "plugin-sheet-phone");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await page.waitForTimeout(250);
+  await shot(page, "plugin-phone-dark");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // A call that a reload cuts reads as an error of the page.
+  await page.waitForTimeout(1000);
+  await page.reload();
+  await side.click();
+  await row("Drill").waitFor();
+  await more("Remove Lending desk");
+  await toast.getByText("Its lists stay.").waitFor();
+  await side.waitFor({ state: "detached" });
+  await page.locator(".side-row", { hasText: "Loans" }).waitFor();
+};
+
 scenarios.documents = async (page) => {
   await page.waitForFunction(() => window.ark.summary()?.location?.project);
   const agents = () => page.evaluate(() => window.ark.view({ id: "agent", title: "Agent", agentConversation: true, render: (el) => el.append("the agent's chat") }));

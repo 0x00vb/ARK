@@ -1498,6 +1498,13 @@ async fn a_section_is_kept_and_changed_by_the_person() {
     drive_app("sections", vec![], Duration::ZERO, true).await;
 }
 
+/// A plugin over the person's lists: added with what it lacks, used, undone, linked again, taken
+/// away.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_works_on_the_persons_lists() {
+    drive_app("plugin-lists", vec![], Duration::ZERO, true).await;
+}
+
 /// The person finds a document, opens it, and keeps it, a note and a list in the sidebar, in
 /// their order, also after the window is opened again.
 #[tokio::test(flavor = "multi_thread")]

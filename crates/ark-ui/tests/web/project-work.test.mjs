@@ -46,6 +46,7 @@ async function fixture(run, { boot = false, searchProjects = false, holdHello = 
     chat_execution_mode: (params) => { summary.execution_mode = params.mode; summary.execution_mode_revision = 1; return summary; },
     projects: () => projects,
     folder_sections: () => ({ sections: [], offers: [] }),
+    folder_plugins: () => ({ plugins: [] }),
     agents: () => [],
     sessions: () => sessions,
     agent_contacts: params => {

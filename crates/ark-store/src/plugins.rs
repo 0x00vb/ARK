@@ -129,6 +129,18 @@ impl Store {
         })
     }
 
+    /// Links an installed plugin again, as an install does.
+    pub fn link_plugin(
+        &self,
+        scope: &str,
+        id: &str,
+        links: Links,
+        currency: Option<Currency>,
+    ) -> Result<Installed> {
+        let installed = self.transact_records(scope, |tx| tx.plugin(id))?;
+        self.install_plugin(scope, installed.now.plugin, links, currency)
+    }
+
     /// Goes back to the version before, with what that one was allowed.
     pub fn restore_plugin(&self, scope: &str, id: &str) -> Result<Installed> {
         self.transact_records(scope, |tx| {
@@ -334,7 +346,7 @@ impl RecordTransaction<'_> {
                 },
                 PluginOp::Increase { row, field, by } => RowOp::Increase {
                     row: row.clone(),
-                    field: open.field(field)?.to_string(),
+                    field: open.field_to_write(field)?.to_string(),
                     by: *by,
                 },
             };

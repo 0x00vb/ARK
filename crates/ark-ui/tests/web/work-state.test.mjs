@@ -44,6 +44,7 @@ async function fixture(run, { detached = false, empty = false, coarse = false, r
     if (method === "hello") return { summary, ui: {}, commands: [], seq: 0, working: [{ session: "chat-b", project: "a" }], approvals, runtime: "fixture" };
     if (method === "projects") return projects;
     if (method === "folder_sections") return { sections: [], offers: [] };
+    if (method === "folder_plugins") return { plugins: [] };
     if (method === "sessions") return params.project === "a" ? sessions : [];
     if (method === "agents") return [];
     if (method === "rename_session") return null;

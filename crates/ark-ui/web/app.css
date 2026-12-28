@@ -3517,7 +3517,7 @@ button.ticket-property:disabled { cursor: default; }
 /* What a plugin describes (ADR 0174), in the pieces of a section. */
 .pl { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .pl-screen { transition: opacity 150ms var(--ease); }
-.pl-screen[inert] { opacity: 0.5; }
+.pl-screen[inert] { opacity: 0.5; transition-delay: 200ms; }
 .pl-over { display: flex; align-items: center; gap: 12px; margin: 0 24px 20px; padding: 8px 8px 8px 16px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow-menu); font-size: 13px; color: var(--text); }
 .pl-over[hidden] { display: none; }
 .pl-over > span { flex: 1; min-width: 0; }
@@ -3551,3 +3551,43 @@ button.ticket-property:disabled { cursor: default; }
   .pl-row > [data-side] { position: sticky; top: auto; bottom: -24px; flex: none; margin: 0 -24px -24px; padding: 16px 24px max(16px, env(safe-area-inset-bottom)); background: var(--bg); box-shadow: 0 -1px 0 var(--hair); }
   .pl-list .sect-heads, .pl-list .sect-row { column-gap: 8px; padding: 0; }
 }
+
+/* The page of a plugin: ARK's head over it, and a thin line where its own space starts. */
+.pl-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.pl-page .sect-head { padding-block: 4px; }
+.pl-stage { display: flex; flex: 1; min-height: 0; margin: 0 24px 24px; border-radius: 16px; box-shadow: inset 0 0 0 1px var(--hair); overflow: hidden; }
+.pl-stage .pl-screen { padding: 20px; }
+.pl-stopped { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; width: 100%; padding: 32px; text-align: center; font-size: 14px; color: var(--text-2); }
+.pl-stopped > p { margin: 0; }
+.pl-panel { padding: 16px; }
+.pl-panel > header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.pl-panel h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.pl-change { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; min-height: 40px; font-size: 13px; }
+.pl-change > time { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.pl-sheet { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); box-sizing: border-box; padding: 24px; border: 0; border-radius: 22px; background: var(--card); color: var(--text); box-shadow: var(--shadow-float); overflow-y: auto; opacity: 1; transition: opacity 200ms var(--ease), translate 200ms var(--ease); }
+.pl-sheet[open] { display: flex; flex-direction: column; gap: 20px; }
+@starting-style { .pl-sheet[open] { opacity: 0; translate: 0 8px; } }
+.pl-sheet::backdrop { background: color-mix(in srgb, var(--bg) 60%, transparent); }
+.pl-sheet > header { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px; }
+.pl-sheet h2 { margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.pl-sheet-icon { grid-row: 1 / 3; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--hover); }
+.pl-by { font-size: 13px; color: var(--text-3); }
+.pl-lines, .pl-table { display: flex; flex-direction: column; gap: 8px; }
+.pl-line { display: grid; grid-template-columns: 112px minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 12px; font-size: 14px; }
+.pl-line[hidden] { display: none; }
+.pl-line .sched-input { width: 100%; min-width: 0; }
+.pl-what { overflow-wrap: anywhere; }
+.pl-inner > .pl-what { padding-inline-start: 16px; color: var(--text-2); }
+.pl-does { font-size: 13px; color: var(--text-2); }
+.pl-sheet > .sched-why:empty { display: none; }
+.pl-sheet > footer { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 640px) {
+  .pl-stage { margin: 0; border-radius: 0; box-shadow: inset 0 1px 0 var(--hair); }
+  .pl-stage .pl-screen { padding: 16px; }
+  .pl-line { grid-template-columns: 96px minmax(0, 1fr); }
+  .pl-does { grid-column: 2; }
+  .pl-does:empty { display: none; }
+  .pl-sheet .sched-input, .pl-sheet .btn { min-height: 44px; }
+  .pl-sheet .sched-input { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) { .pl-sheet { transition: opacity 120ms var(--ease); } @starting-style { .pl-sheet[open] { translate: none; } } }

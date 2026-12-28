@@ -1,7 +1,7 @@
 // One open plugin: its code where it can reach nothing (`plugin-run.js`), the rows it was given,
 // and its screen (`plugin-screen.js`). What crosses, all of it:
 //
-//   to the code     { start: { shapes, kept } }, { event }, { answer: n, value } or { answer: n, refused }
+//   to the code     { start: { shapes, kept } }, { event }, { changed }, { answer: n, value } or { answer: n, refused }
 //   from the code   { screen }, { ask: n, op: "rows" | "write", input }, { keep }
 
 import { h } from "./dom.js";
@@ -15,7 +15,8 @@ const WORDS = { failed: "This stopped working.", "too much": "This stopped worki
 
 /// `open()` answers the plugin with its code and a handle, `call(handle, op, input)` what the
 /// runtime says, both `{ refused }` for a no. `kept` reads and writes what the code keeps.
-/// `refused(why)` when it cannot open. Returns `{ element, stop, restart }`.
+/// `refused(why)` when it cannot open. Returns `{ element, changed, stop, restart }`: `changed()` says that
+/// rows it may show are others now.
 export function livePlugin({ open, call, kept, refused }) {
   const screenEl = h("div.pl-screen");
   const again = h("button.btn.small", { type: "button", onclick: () => void start() }, "Reopen");
@@ -50,8 +51,8 @@ export function livePlugin({ open, call, kept, refused }) {
     if (got.refused) return refused(got.refused);
     plugin = got;
     line.hidden = true;
-    screenEl.inert = false;
-    screenEl.replaceChildren();
+    // What was on screen stays until there is something to draw.
+    screenEl.inert = true;
     screen = pluginScreen(screenEl, { decimals: got.decimals, event: (event) => tell({ event }) });
     const live = runPlugin(got.code, { onSaid: (said) => { if (run === live) hear(said); }, onEnded: (why) => { if (run === live) over(why); } });
     run = live;
@@ -61,7 +62,7 @@ export function livePlugin({ open, call, kept, refused }) {
   function hear(said) {
     if (said?.heard) return clearTimeout(waiting);
     if (said && "screen" in said) {
-      try { screen.draw(said.screen); } catch { stop("failed"); }
+      try { screenEl.inert = false; screen.draw(said.screen); } catch { stop("failed"); }
     } else if (said && "keep" in said) {
       const text = JSON.stringify(said.keep);
       if (text.length > KEPT) stop("too much"); else kept.write(said.keep);
@@ -84,5 +85,5 @@ export function livePlugin({ open, call, kept, refused }) {
   }
 
   void start();
-  return { element, stop: () => { turn++; stop(); }, restart: () => void start() };
+  return { element, changed: () => tell({ changed: true }), stop: () => { turn++; stop(); }, restart: () => void start() };
 }

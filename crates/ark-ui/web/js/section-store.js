@@ -96,6 +96,9 @@ export class SectionStore {
     return got;
   }
 
+  /// The projects on this computer.
+  localProjects() { return [...this.parts.values()].filter((part) => !part.at.place).map((part) => part.at.project); }
+
   /// Every section, and every new one that waits for the person's Save, by title.
   list() {
     const all = [], known = new Set();

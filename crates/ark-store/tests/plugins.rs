@@ -509,3 +509,24 @@ fn an_install_makes_what_is_missing_or_nothing() {
         2
     );
 }
+
+#[test]
+fn a_field_it_only_reads_is_never_written() {
+    let store = library();
+    let mut plugin = serde_json::to_value(desk()).unwrap();
+    plugin["tables"][0]["fields"][0]["fixed"] = json!(true);
+    let plugin: Plugin = serde_json::from_value(plugin).unwrap();
+    let links = suggest(&plugin, &store.sections(SCOPE).unwrap());
+    store.install_plugin(SCOPE, plugin, links, None).unwrap();
+    let fixed = PluginError::ReadOnly("title".into());
+    for op in [
+        json!({ "op": "set", "row": "start-1", "rev": 1, "values": { "title": { "is": { "text": "x" } } } }),
+        json!({ "op": "set", "row": "start-1", "rev": 1, "values": { "title": null } }),
+        json!({ "op": "add", "role": "books", "values": { "title": { "is": { "text": "x" } } } }),
+        json!({ "op": "increase", "row": "start-1", "field": "title", "by": "1" }),
+    ] {
+        assert_eq!(refused(write(&store, "k", json!([op]))), fixed);
+    }
+    let less = json!([{ "op": "increase", "row": "start-1", "field": "copies", "by": "-1" }]);
+    write(&store, "k", less).unwrap();
+}

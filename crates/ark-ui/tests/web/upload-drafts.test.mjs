@@ -29,6 +29,7 @@ async function fixture(run, outcome = "success", runtime = "fixture") {
     if (method === "chat_read") return { summary: summary(chats.find(chat => chat.id === params.session)), transcript: [], approvals: [], running: null };
     if (method === "projects") return projects.map(p => ({ ...p, current: p.id === current.project }));
     if (method === "folder_sections") return { sections: [], offers: [] };
+    if (method === "folder_plugins") return { plugins: [] };
     if (method === "agents") return [];
     if (method === "sessions") return chats.filter(c => c.project === params.project).map(c => ({ ...c, turns: 1, updated_at: Date.now() }));
     if (["transcript", "plugins", "computers"].includes(method)) return [];

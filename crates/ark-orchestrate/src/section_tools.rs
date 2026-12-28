@@ -453,7 +453,13 @@ impl SectionTools {
                     let why = "the person has not saved that section yet: to add rows before they do, offer it again whole, with `rows`";
                     return Err(OrchError::NotAllowed(why.into()));
                 }
-                let section = named(&sections, &input.section).map_err(refused)?;
+                let section = named(&sections, &input.section).map_err(|why| match why {
+                    SectionError::UnknownSection(_) => OrchError::NotAllowed(format!(
+                        "there is no section `{}` yet: propose it with sections.offer, with these rows in `rows`",
+                        input.section
+                    )),
+                    other => refused(other),
+                })?;
                 let mut written = Vec::new();
                 let mut ops = Vec::new();
                 for (i, row) in input.rows.into_iter().enumerate() {
@@ -537,7 +543,7 @@ impl Adapter for SectionTools {
     }
 
     fn summary(&self) -> Option<&str> {
-        Some("lists the person keeps and comes back to, like clients, stock or expenses, open in their sidebar; a spreadsheet is for sending or opening elsewhere")
+        Some("records the person keeps adding to, like clients, stock, sales or expenses, with totals and search, in their sidebar; a new one starts with sections.offer. Use it unless they ask for a file")
     }
 
     fn actions(&self) -> Vec<ActionDescriptor> {
@@ -569,7 +575,7 @@ impl Adapter for SectionTools {
             })),
             ActionDescriptor::new(
                 SECTIONS_WRITE,
-                "add or change rows of a saved section, all or none. Records only: it moves no money and tells nobody. Put `link` in your answer",
+                "add or change rows of a section that sections.list shows, all or none. Records only: it moves no money and tells nobody. Put `link` in your answer",
                 RiskTier::Mutate,
             )
             .with_input_schema(json!({

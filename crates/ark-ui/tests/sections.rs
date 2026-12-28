@@ -330,6 +330,12 @@ async fn a_new_section_is_offered_whole_and_one_save_keeps_it() {
             { "label": "Stock", "kind": "number", "total": true }] })
     };
     let pear = json!({ "Name": "Pear", "Price": "1500", "Stock": 12 });
+    let none = json!({ "section": "Goods", "rows": [{ "values": pear.clone() }] });
+    let why = w.agent("sections.write", none).await.unwrap_err();
+    assert!(
+        why.contains("sections.offer"),
+        "it says how to start one: {why}"
+    );
     let first = w.agent("sections.offer", goods(json!([pear]))).await;
     let first = first.unwrap();
     let row = json!([{ "values": { "Name": "Bread" } }]);

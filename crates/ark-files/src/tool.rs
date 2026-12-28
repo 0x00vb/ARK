@@ -120,7 +120,7 @@ impl Adapter for Files {
                 })),
             ActionDescriptor::new(
                 WRITE,
-                "create or replace a whole file: text; a document (.docx) from Markdown; a spreadsheet (.xlsx, .csv) from rows",
+                "create or replace a whole file: text; a document (.docx) from Markdown; a spreadsheet (.xlsx, .csv) from rows, to send or open in another program",
                 RiskTier::Mutate,
             )
             .auto_eligible()

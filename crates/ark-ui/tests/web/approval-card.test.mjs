@@ -39,6 +39,7 @@ const page_html = `<!doctype html><link rel="stylesheet" href="/app.css">
 import { createChatSurface } from "/js/chat-surface.js";
 import { Thread, approvalCard } from "/js/conversation.js";
 import { agentChangeLine } from "/js/agent-change.js";
+import { registry } from "/js/ext.js";
 // A window fixture answers what the page asks at open, sections and agents included.
 const calls = [];
 const api = {
@@ -68,6 +69,29 @@ window.ask = ({ items, choices, line = "Put 5 agents in Auto", agent = "Alfred" 
   return id;
 };
 window.line = (output) => { const box = document.createElement("div"); s.threadEl.append(box); box.append(agentChangeLine(output, api)); return box; };
+// A stored turn whose one call has a renderer that throws.
+window.boom = () => {
+  registry.toolRenderers.push({ match: (action) => action === "x.boom", renderInline() { throw new Error("boom detail"); } });
+  const turn = thread.storedTurnView({ key: "k", input: "hi", activity: [
+    { kind: "tool", label: "Boom", call: "c1", action: "x.boom" },
+    { kind: "result", label: "done", call: "c1", action: "x.boom", tone: "muted" },
+  ] });
+  s.threadEl.append(turn.el);
+};
+// A stored turn drawn the way an app's view draws one: its call is read through inspect, which
+// is given the turn, and the line comes of what that returns.
+window.keyed = () => {
+  window.inspected = [];
+  const view = new Thread(s.threadEl, s.scroller, api, { inspect: async (turn) => {
+    window.inspected.push(turn.key);
+    return { invocation: { output: { change: "ac-1", agents: ["Dog Bot"], left: [] } } };
+  } });
+  const turn = view.storedTurnView({ key: "k1", input: "hi", activity: [
+    { kind: "tool", label: "Change", call: "c1", action: "agents.permissions" },
+    { kind: "result", label: "done", call: "c1", action: "agents.permissions", tone: "muted" },
+  ] });
+  s.threadEl.append(turn.el);
+};
 window.theme = (name) => { document.documentElement.dataset.theme = name; };
 window.ready = true;
 </script>`;
@@ -222,6 +246,59 @@ test("rows name the agent, the computer and each chat that changes, and say why 
   await context.close();
 });
 
+test("four agents show in full before the list scrolls", async () => {
+  const { context, page, errors } = await open({ width: 900, height: 800 });
+  await ask(page, { items: FIVE.map((r) => ({ ...r, chats: [change("Hola, respondé solo: hola")] })), choices: CHOICES });
+  await page.waitForFunction(() => document.querySelector(".approval-list")?.hasAttribute("data-more"));
+  const m = await page.evaluate(() => {
+    const list = document.querySelector(".approval-list").getBoundingClientRect();
+    const rows = [...document.querySelectorAll(".approval-item")].map((r) => r.getBoundingClientRect());
+    return { fourth: rows[3].bottom <= list.bottom + 1, fifth: rows[4].bottom > list.bottom };
+  });
+  assert.deepEqual(m, { fourth: true, fifth: true });
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a row says the title the person gave and draws the face of the agent's name, as the sidebar does", async () => {
+  const { context, page, errors } = await open();
+  await ask(page, { items: [{ ...row("zeta-bot", [change("General")]), title: "Alpha Bot" }], choices: CHOICES });
+  assert.match(await page.locator(".approval-item-name").innerText(), /^Alpha Bot/);
+  assert.equal(await page.locator(".approval-item .agent-face").first().innerText(), "Z");
+  assert.match(await page.locator(".approval-item").getAttribute("aria-label"), /^Alpha Bot, /);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a stored turn reads its call with its own key, so the Undo line is drawn", async () => {
+  const { context, page, errors } = await open();
+  await page.evaluate(() => window.keyed());
+  await page.locator(".agent-change").waitFor();
+  assert.equal(await page.locator(".agent-change").innerText(), "Changed Dog Bot. Undo");
+  assert.deepEqual(await page.evaluate(() => window.inspected), ["k1"]);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("a renderer that fails draws one plain line with Retry, and the cause goes to the console", async () => {
+  const { context, page, errors } = await open();
+  const logged = [];
+  page.on("console", (m) => { if (m.type() === "error") logged.push(m.text()); });
+  await page.evaluate(() => window.boom());
+  const box = page.locator(".turn-result");
+  await box.getByRole("button", { name: "Retry" }).waitFor();
+  assert.match(await box.innerText(), /^Could not show this\.\s*Retry$/);
+  assert.equal(logged.length, 1, logged.join("\n"));
+  assert.match(logged[0], /ark: could not draw/);
+  assert.match(logged[0], /x\.boom/);
+  await box.getByRole("button", { name: "Retry" }).click();
+  await page.waitForFunction(() => document.querySelector(".turn-result")?.innerText.startsWith("Could not show this."));
+  assert.match(await box.innerText(), /^Could not show this\.\s*Retry$/);
+  assert.ok(!/boom/.test(await box.innerText()), "no error text for the person");
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
 test("twelve agents scroll inside the card, never the window, and long names stay on one line", async () => {
   const { context, page, errors } = await open({ width: 360, height: 640 });
   await ask(page, { items: MANY, choices: CHOICES, line: "Put 12 agents in Auto" });
@@ -237,7 +314,7 @@ test("twelve agents scroll inside the card, never the window, and long names sta
       title: document.querySelector(".approval-item").title,
     };
   });
-  assert.ok(m.scrolls && m.height <= 160 && m.more, JSON.stringify(m));
+  assert.ok(m.scrolls && m.height <= 252 && m.more, JSON.stringify(m));
   assert.ok(m.page && m.wide && m.one, JSON.stringify(m));
   assert.match(m.title, /redagro-bot-with-a-rather-long-name-0/);
   // The list takes the keys that scroll it.

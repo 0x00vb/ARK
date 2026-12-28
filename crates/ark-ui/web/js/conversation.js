@@ -234,6 +234,8 @@ export class Thread {
   /// and `from` (`{ name, avatar(size) }`) when another agent wrote its message, not the person.
   storedTurnView(t) {
     const turn = new TurnView(this, t.input, t.index, t.note, (t.images || []).map((path) => ({ path })), t.from);
+    // Set before the steps replay: a row's `inspect` reads it while the turn is drawn.
+    turn.key = t.key;
     turn.el.classList.add("stored");
     // Activity replays in order: narration where it was written, steering where it was read.
     // Turns stored before traces were kept only have the steered list.
@@ -585,7 +587,8 @@ class TurnView {
           if (!row.isConnected || !box.isConnected) return;
           clear(box); await renderer.renderInline(box, detail, scoped); row.dataset.inlineResult = "ready";
         } catch (error) {
-          if (box.isConnected) clear(box).append(h("span", error.message), h("button.link", {onclick: load}, "Retry"));
+          console.error("ark: could not draw", row.dataset.action, error);
+          clear(box).append(h("span", "Could not show this."), h("button.link", {onclick: load}, "Retry"));
         }
       };
       void load();
@@ -881,14 +884,15 @@ function itemRow(item) {
   const spoken = changes.map((c) => [c.title, `${c.before} to ${c.after}`].filter(Boolean).join(", "));
   const one = changes.length === 1 && !changes[0].title ? changes[0] : null;
   const many = changes.length > (one ? 1 : 0);
+  const name = item.title || item.agent;
   const head = h("div.approval-item-head",
-    h("span.approval-item-name", item.agent, at ? h("span.approval-item-place", at) : null),
+    h("span.approval-item-name", name, at ? h("span.approval-item-place", at) : null),
     one ? h("span.approval-item-change", arrow(one)) : null,
     item.note ? h("span.approval-item-note", item.note) : null);
   return h("div.approval-item", {
     role: "listitem",
-    title: `${item.agent}${at}`,
-    "aria-label": [`${item.agent}${at}`, ...spoken, item.note].filter(Boolean).join(", "),
+    title: `${name}${at}`,
+    "aria-label": [`${name}${at}`, ...spoken, item.note].filter(Boolean).join(", "),
     "data-unsendable": changes.length ? null : "",
   },
     agentFace(item.agent, 24, item.look || ""),

@@ -21,6 +21,17 @@ pub enum ExecutionMode {
     Auto,
 }
 
+impl ExecutionMode {
+    /// The mode in the words a person reads, as the chat's own control says it.
+    pub fn word(self) -> &'static str {
+        match self {
+            ExecutionMode::Plan => "Plan",
+            ExecutionMode::Manual => "Ask first",
+            ExecutionMode::Auto => "Auto",
+        }
+    }
+}
+
 /// Rows an approval lists at most. Every front-end gets the same bound.
 pub const ITEMS_MAX: usize = 50;
 
@@ -41,7 +52,11 @@ pub struct ItemChange {
 /// several things (agents now, later files or schedules) lists them here instead of in its text.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApprovalItem {
+    /// The agent's stable name: it seeds the face, as the sidebar's does.
     pub agent: String,
+    /// What the person calls it (the title they gave); empty when they gave none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
     /// The style of its face.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub look: String,
@@ -63,6 +78,15 @@ fn is_zero(n: &usize) -> bool {
 }
 
 impl ApprovalItem {
+    /// The name the person reads: the title they gave, else the name.
+    pub fn shown(&self) -> &str {
+        if self.title.is_empty() {
+            &self.agent
+        } else {
+            &self.title
+        }
+    }
+
     /// The rows as every front-end bounds them: at most [`ITEMS_MAX`] rows, each with at most
     /// [`ITEM_CHANGES_MAX`] lines.
     pub fn capped(mut items: Vec<ApprovalItem>) -> Vec<ApprovalItem> {
@@ -87,7 +111,7 @@ impl ApprovalItem {
                 .as_ref()
                 .map_or(String::new(), |place| format!(" on {place}"));
             if let Some(note) = &item.note {
-                out.push(format!("{}{at}: {note}", item.agent));
+                out.push(format!("{}{at}: {note}", item.shown()));
             }
             for change in &item.chats {
                 let part = if change.title.is_empty() {
@@ -97,11 +121,13 @@ impl ApprovalItem {
                 };
                 out.push(format!(
                     "{}{at}{part}: {} to {}",
-                    item.agent, change.before, change.after
+                    item.shown(),
+                    change.before,
+                    change.after
                 ));
             }
             if item.more > 0 {
-                out.push(format!("{}: and {} more", item.agent, item.more));
+                out.push(format!("{}: and {} more", item.shown(), item.more));
             }
         }
         if left_out > 0 {
@@ -394,6 +420,7 @@ mod tests {
     fn row(name: &str, changes: usize) -> ApprovalItem {
         ApprovalItem {
             agent: name.into(),
+            title: String::new(),
             look: String::new(),
             place: None,
             chats: (0..changes)

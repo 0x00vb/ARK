@@ -2800,6 +2800,22 @@ impl Host {
             .unwrap_or(Value::Null)
     }
 
+    /// The headline of a question: an agent asks under the title the person gave it.
+    fn approval_headline(&self, request: &ApprovalRequest) -> String {
+        // The title the person gave the asking agent; its name when no open project holds the
+        // task (a question kept from before a restart), so the card still names who asks.
+        let shown = request.agent.as_deref().and_then(|agent| {
+            let task = request.task.as_deref()?;
+            self.orchs
+                .list()
+                .into_iter()
+                .find(|o| o.task(task).is_some())
+                .and_then(|o| o.agent(agent))
+                .map(|a| a.spec.shown().to_string())
+        });
+        ark_interact::approval_title_as(request, shown.as_deref().or(request.agent.as_deref()))
+    }
+
     /// Questions tasks keep whose run is not waiting live in this process (it restarted), in
     /// the shape `hello` lists questions. Their id is the question's.
     fn kept_questions(&self, live: &[Value]) -> Vec<Value> {
@@ -2819,7 +2835,7 @@ impl Host {
                     "id": q.id,
                     "request": q.request,
                     "line": self.labels.approval_line(&q.request),
-                    "title": ark_interact::approval_title(&q.request),
+                    "title": self.approval_headline(&q.request),
                     "choices": ark_interact::approval_choices(&q.request),
                     "session": Value::Null,
                     "chat": Value::Null,
@@ -8002,7 +8018,7 @@ async fn forward_approvals(
         let id = host.next_id.fetch_add(1, Ordering::SeqCst);
         let line = host.labels.approval_line(&pending.request);
         let (reply, answer) = oneshot::channel();
-        let title = ark_interact::approval_title(&pending.request);
+        let title = host.approval_headline(&pending.request);
         let choices = ark_interact::approval_choices(&pending.request);
         // An orchestrated agent's question belongs to its task, not to a chat.
         let about = conv

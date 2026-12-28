@@ -567,7 +567,7 @@ impl Adapter for AgentTools {
             v.push(
                 ActionDescriptor::new(
                     AGENTS_LIST,
-                    "list every agent the person has, in every project and on every computer: its project, folder, model, its chats with their mode (plan, manual is Ask first, auto; none when the chat is on another computer), whether it acts alone, its groups, its computer and whether that computer is away; at most 50, most recent first, and `more` says how many were left out",
+                    "list every agent the person has, in every project and on every computer: its name as the person knows it, its project, folder, model, its chats with their mode (Plan, Ask first or Auto; none when the chat is on another computer), whether it acts alone, its groups, its computer and whether that computer is away; at most 50, most recent first, and `more` says how many were left out. Use these names and words when you tell the person",
                     RiskTier::Observe,
                 )
                 .volatile(),
@@ -577,7 +577,7 @@ impl Adapter for AgentTools {
             v.push(
                 ActionDescriptor::new(
                     AGENTS_PERMISSIONS,
-                    "change what the person's agents may do, after the person allows it on one card: a chat's mode (plan, manual is Ask first, auto) or whether an agent acts alone. Name each agent and project as agents.list gave them, and each chat by its title. Never the agent you are, and not agents on another computer. A change applies only if the agent was left as listed",
+                    "change what the person's agents may do, after the person allows it on one card: a chat's mode (Plan, Ask first or Auto) or whether an agent acts alone. Name each agent by the name or id and each project as agents.list gave them, and each chat by its title. Never the agent you are, and not agents on another computer. A change applies only if the agent was left as listed",
                     RiskTier::Mutate,
                 )
                 .person_only()
@@ -597,7 +597,7 @@ impl Adapter for AgentTools {
                                 "to": {
                                     "type": "string",
                                     "enum": ["plan", "manual", "auto", "alone", "ask"],
-                                    "description": "chat_mode: plan, manual or auto. acts_alone: alone, or ask to have it ask first"
+                                    "description": "chat_mode: plan, manual (Ask first) or auto. acts_alone: alone, or ask to have it ask first"
                                 }
                             }
                         }
@@ -736,8 +736,11 @@ impl Adapter for AgentTools {
                 }
                 let by = self.asker(&orch);
                 let applied = seam.apply_permissions(&by, changes).await.map_err(error)?;
-                let mut agents: Vec<&str> =
-                    applied.changed.iter().map(|c| c.agent.as_str()).collect();
+                let mut agents: Vec<String> = applied
+                    .changed
+                    .iter()
+                    .map(|c| seam.title_of(&c.project, &c.agent))
+                    .collect();
                 agents.dedup();
                 let left: Vec<Value> = applied.left.iter().map(AgentsError::left_json).collect();
                 Ok(ActionOutput::json(json!({

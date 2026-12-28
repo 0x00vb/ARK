@@ -6,7 +6,9 @@
 
 - `ApprovalRequest` has a new public field, `items`, and `Choice` a new one, `safe_default`: a struct literal of either needs them (`Vec::new()`, `false`).
 - `PersonsAgents` has two new required methods, `resolve_permissions` and `apply_permissions`: an implementation outside ark-ui needs them (return `AgentsError::Unavailable` to offer nothing).
-- `AgentsError` has new variants (`NoSuchAgent`, `Itself`, `ChangedSince`, `Refused`, `Unchanged`, `Ended`, `MovedTo`): a `match` over it needs them.
+- `AgentsError` has new variants (`NoSuchAgent`, `SameName`, `Itself`, `ChangedSince`, `Refused`, `Unchanged`, `Ended`, `MovedTo`): a `match` over it needs them.
+- `ApprovalItem` has a new public field, `title`: the name the person gave the agent (`String::new()` to show its name). `agent` stays the name that seeds the face.
+- `PersonAgent` has a new field, `id` (the agent's own name when it is not its title; `None` otherwise). `PersonAgent::name` is now the agent's title, and `agents.list` gives chat modes as `Plan`, `Ask first` and `Auto` (before: `plan`, `manual`, `auto`). A caller that matched the old words reads the new ones.
 - `section::Row` has a new field, `wrote`: `None` for a row you build. `sections::Search` has
   `equals`: add `..Search::default()`.
 - `section::Field` and `plugin::Need` have a new field, `also`: other names for its column in a
@@ -88,6 +90,7 @@
 
 ### Fixed
 
+- An agent's change of the person's other agents (`agents.permissions`, ADR 0175) now shows in an app's agent chat as it does in the chat: the Undo line is drawn, live and after a reload (a view gave a stored turn its key after its steps were drawn, so the call that feeds the line failed unseen). The question shows as one card, in the conversation, not also in the tray over the composer (`chatView` tells the page, which keeps in the tray only what no view on screen shows; a chat hidden or closed while it asks sends its question back to the tray). An agent named in a call is found by its name or its title, and `agents.list` gives its name as `id` when that is not its title; a word two agents go by is refused, never guessed. A view that cannot draw a result says "Could not show this." with Retry. The card and the model say the agent's title ("Redagro Sales", "Alfred"), and `agents.list` gives the chat modes as the app does (Plan, Ask first, Auto). The refusal for an agent changing itself says only what is true. The card's list shows four rows before it scrolls.
 - A CSV an agent makes holds the result of a formula ("447000"), not its text ("=SUM(B2:B4)"), which most
   programs that import a CSV do not compute. Changing cells of a CSV keeps the formulas it has.
 - An agent knows what day it is: each turn says today and tomorrow with their weekdays. It guessed both

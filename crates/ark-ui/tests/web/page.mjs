@@ -920,12 +920,10 @@ async function agents(page) {
 }
 scenarios.agents = agents;
 
-// An app draws an agent's tasks with the chat's view, the way an app projects its runs (ADR
-// 0076), and the view behaves as the chat: streamed text grows in place, the agent's question
-// shows in its turn and in the tray, a tool row opens on `task_call`, a turn drawn from
-// `task`'s feed keeps its work block, and Stop cancels the running task.
-async function agentChat(page) {
-  await page.evaluate(async () => {
+/// An app's conversation of one agent, drawn with `ark.chatView` as an app does: one chat of the
+/// agent, set to ask before every change. `probe` is the window's handle on it.
+async function mountAgentChat(page, spec) {
+  await page.evaluate(async (spec) => {
     const ark = window.ark;
     const probe = (window.probe = { stops: 0 });
     const streams = new Map();
@@ -941,7 +939,7 @@ async function agentChat(page) {
       if (busy) return busy.then(draw);
       busy = (async () => {
         const graph = await ark.call("graph");
-        const mine = graph.tasks.filter((t) => t.owner === "scribe").sort((a, b) => a.created_ms - b.created_ms);
+        const mine = graph.tasks.filter((t) => t.owner === spec.name).sort((a, b) => a.created_ms - b.created_ms);
         const next = [];
         for (const t of mine) {
           const { feed } = await ark.call("task", { task: t.task });
@@ -969,9 +967,9 @@ async function agentChat(page) {
     });
     ark.on("ark:approval", (m) => { approvals.set(m.id, m); paint(); });
     ark.on("ark:approval_closed", (m) => { approvals.delete(m.id); paint(); });
-    ark.panel({ id: "agent-chat", title: "Scribe", fill: true, render(el) {
+    ark.panel({ id: "agent-chat", title: spec.name, fill: true, render(el) {
       view = ark.chatView(el, {
-        submit: (text) => ark.call("submit_task", { agent: "scribe", task: { objective: text, thread: probe.chat } }),
+        submit: (text) => ark.call("submit_task", { agent: spec.name, task: { objective: text, thread: probe.chat } }),
         stop: () => {
           probe.stops++;
           const t = turns.find((x) => x.live);
@@ -982,25 +980,36 @@ async function agentChat(page) {
       probe.view = view;
     } });
     ark.openPanel("agent-chat");
-    await ark.call("spawn_agent", { spec: { name: "scribe", tools: ["notes.*"] } });
+    await ark.call("spawn_agent", { spec });
     // A chat set to ask before every change (a new chat is Auto, ADR 0107 and 0123).
-    probe.chat = (await ark.call("agent_conversation_start", { agent: "scribe" })).conversation;
+    probe.chat = (await ark.call("agent_conversation_start", { agent: spec.name })).conversation;
     await ark.call("chat_execution_mode", { session: probe.chat, mode: "manual", revision: 0 });
-  });
+  }, spec);
+}
+
+// An app draws an agent's tasks with the chat's view, the way an app projects its runs (ADR
+// 0076), and the view behaves as the chat: streamed text grows in place, the agent's question
+// shows once, in its turn (the tray keeps none that a view shows), a tool row opens on
+// `task_call`, a turn drawn from `task`'s feed keeps its work block, and Stop cancels the
+// running task.
+async function agentChat(page) {
+  await mountAgentChat(page, { name: "scribe", tools: ["notes.*"] });
   const pane = page.locator(".chat-view");
   await pane.locator("textarea").fill("Save the notes");
   await pane.locator("textarea").press("Enter");
 
-  // The agent's question shows in its turn, and in the tray.
+  // The agent's question shows in its turn, and only there: one question, one card.
   const card = pane.locator(".turn .agent > .approval");
   await card.waitFor();
   const id = await card.getAttribute("data-id");
   assert.match(await card.innerText(), /scribe wants to:/);
-  assert.equal(await page.locator(`#asks .approval[data-id="${id}"]`).count(), 1, "the tray keeps the question");
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator(`.approval[data-id="${id}"]`).count(), 1, "one card for the question");
+  assert.equal(await page.locator(`#asks .approval[data-id="${id}"]`).count(), 0, "the tray does not repeat what the view shows");
   await shot(page, "agent-chat-approval");
   await card.locator('button[data-decision="allow_once"]').click();
   await page.locator(`.approval[data-id="${id}"]`).first().waitFor({ state: "detached" });
-  assert.equal(await page.locator(`.approval[data-id="${id}"]`).count(), 0, "answered in the view, both cards go");
+  assert.equal(await page.locator(`.approval[data-id="${id}"]`).count(), 0, "answered in the view, the card goes");
 
   // The answer streams, and the work block above it is not drawn again per chunk.
   await page.waitForFunction(() => document.querySelector(".chat-view .turn .prose.streaming")?.textContent.includes("Saved."));
@@ -1038,15 +1047,15 @@ async function agentChat(page) {
   assert.match(shown, /"title": "Notes"/);
   await shot(page, "agent-chat-call");
 
-  // Answered in the tray, the question leaves the view too.
+  // Answered in its one card, the question is gone.
   await pane.locator("textarea").fill("Write a long answer");
   await pane.locator("textarea").press("Enter");
   const again = pane.locator(".turn:last-child .agent > .approval");
   await again.waitFor();
   const second = await again.getAttribute("data-id");
-  await page.locator(`#asks .approval[data-id="${second}"] button[data-decision="allow_once"]`).click();
+  await again.locator('button[data-decision="allow_once"]').click();
   await page.locator(`.approval[data-id="${second}"]`).first().waitFor({ state: "detached" });
-  assert.equal(await page.locator(`.approval[data-id="${second}"]`).count(), 0, "answered in the tray, both cards go");
+  assert.equal(await page.locator(`.approval[data-id="${second}"]`).count(), 0, "answered in its card, nothing is left");
 
   // While a task runs and nothing is typed, the send button is Stop; typed text is a message.
   await page.waitForFunction(() => document.querySelectorAll(".chat-view .turn").length === 2 && document.querySelector(".chat-view .turn:last-child .prose.streaming"));
@@ -1064,6 +1073,80 @@ async function agentChat(page) {
   assert.equal(await pane.locator(".composer").getAttribute("data-running"), "false");
 }
 scenarios["agent-chat"] = agentChat;
+
+// An agent changes another agent's chat from its own chat, drawn as an app draws it (ADR 0175):
+// the question is one card, in the turn and not also in the tray, at a wide and a narrow window;
+// after Allow the result line has Undo, live and when the chat is drawn again; Put back restores
+// Ask first. The card and the line say the title the person gave, not the agent's name.
+async function agentChange(page) {
+  const project = await page.evaluate(async () => (await window.ark.call("summary")).project.name);
+  await mountAgentChat(page, { name: "alfred", title: "Alfred" });
+  // The agent it changes: a chat named Weekly plan that asks before every change, with a turn.
+  const dog = await page.evaluate(async () => {
+    const ark = window.ark;
+    await ark.call("spawn_agent", { spec: { name: "dog", title: "Dog Bot" } });
+    const chat = (await ark.call("agent_conversation_start", { agent: "dog" })).conversation;
+    await ark.call("chat_execution_mode", { session: chat, mode: "manual", revision: 0 });
+    const { task } = await ark.call("submit_task", { agent: "dog", task: { objective: "hi", thread: chat } });
+    for (let i = 0; i < 500; i++) {
+      if ((await ark.call("task", { task })).task.state === "done") break;
+      await new Promise((ok) => setTimeout(ok, 20));
+    }
+    await ark.call("chat_rename", { session: chat, title: "Weekly plan" });
+    return chat;
+  });
+  const mode = () => page.evaluate(async (chat) => {
+    const read = await window.ark.call("chat_read", { session: chat });
+    return (read.summary || read).execution_mode;
+  }, dog);
+  assert.equal(await mode(), "manual");
+
+  const pane = page.locator(".chat-view");
+  await pane.locator("textarea").fill(`zzchange[${project}] put the bots in auto`);
+  await pane.locator("textarea").press("Enter");
+  const card = pane.locator(".turn .agent > .approval");
+  await card.waitFor();
+  const id = await card.getAttribute("data-id");
+  assert.match(await card.innerText(), /Alfred wants to:/);
+  assert.match(await card.locator(".approval-item-name").innerText(), /^Dog Bot/);
+  for (const width of [1180, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.waitForTimeout(350);
+    assert.equal(await page.locator(`.approval[data-id="${id}"]:visible`).count(), 1, `one card at ${width}px`);
+    assert.equal(await page.locator(`#asks .approval[data-id="${id}"]`).count(), 0, `none in the tray at ${width}px`);
+  }
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await shot(page, "agent-change-card");
+  // The chat closed while it asks: the question waits in the tray, never nowhere.
+  await page.evaluate(() => window.ark.closePanel("agent-chat"));
+  await page.locator(`#asks .approval[data-id="${id}"]`).waitFor({ state: "visible" });
+  await page.evaluate(() => window.ark.openPanel("agent-chat"));
+  const shown = page.locator(`.approval[data-id="${id}"]:visible`);
+  await shown.waitFor();
+  await page.waitForFunction((id) => {
+    const cards = document.querySelectorAll(`.approval[data-id="${id}"]`);
+    return [...cards].filter((c) => c.getClientRects().length).length === 1;
+  }, id);
+  assert.equal(await shown.count(), 1, "one card after the chat opens again");
+  assert.equal(await mode(), "manual", "nothing changes before Allow");
+  await shown.locator('button[data-decision="allow_once"]').click();
+
+  const line = pane.locator(".agent-change");
+  await line.waitFor();
+  assert.equal(await line.innerText(), "Changed Dog Bot. Undo");
+  assert.equal(await mode(), "auto");
+  await shot(page, "agent-change-line");
+
+  // Drawn again from the records, the chat has the same line with Undo.
+  await page.evaluate(async () => { window.probe.view.reset(); await window.probe.draw(); });
+  await page.waitForFunction(() => document.querySelectorAll(".chat-view .agent-change").length === 1);
+  assert.equal(await line.innerText(), "Changed Dog Bot. Undo");
+  assert.equal(await page.locator(".chat-view .approval").count(), 0);
+  await line.getByRole("button", { name: "Undo" }).click();
+  await page.waitForFunction(() => /^Put back Dog Bot\./.test(document.querySelector(".chat-view .agent-change")?.innerText || ""));
+  assert.equal(await mode(), "manual", "Put back restores Ask first");
+}
+scenarios["agent-change"] = agentChange;
 
 // A board per goal, beside the chat: the chat plans one and it opens by itself; the person adds,
 // drags and completes cards and opens one in its place; an agent given a card moves it by itself;

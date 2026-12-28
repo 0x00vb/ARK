@@ -162,6 +162,55 @@ async fn drive_app(scenario: &str, script: Vec<Completion>, chunk: Duration, age
             }
         }));
     }
+    if scenario == "agent-change" {
+        // The asking agent changes `Dog Bot`'s chat when the person's message holds
+        // `zzchange[<project name>]`.
+        model = Arc::new(MockProvider::new("m", vec![]).with_fallback(|request| {
+            let said = request
+                .messages
+                .iter()
+                .find(|m| m.role == ark_model::Role::User && m.content.contains("zzchange["));
+            let Some(said) = said else {
+                return say("ok", false);
+            };
+            let project = said
+                .content
+                .split("zzchange[")
+                .nth(1)
+                .and_then(|rest| rest.split(']').next())
+                .unwrap_or_default();
+            let step = |id: &str, name: &str, arguments: Value| Completion {
+                content: String::new(),
+                tool_calls: vec![ToolCall {
+                    id: id.into(),
+                    name: name.into(),
+                    arguments,
+                }],
+                usage: Usage::default(),
+            };
+            match request
+                .messages
+                .iter()
+                .filter(|m| m.tool_call_id.is_some())
+                .count()
+            {
+                0 => step(
+                    "load-1",
+                    "load_action",
+                    json!({ "name": "agents.permissions" }),
+                ),
+                1 => step(
+                    "change-1",
+                    "agents.permissions",
+                    json!({ "changes": [{
+                        "agent": "Dog Bot", "project": project, "setting": "chat_mode",
+                        "chat": "Weekly plan", "to": "auto"
+                    }] }),
+                ),
+                _ => say("Done.", false),
+            }
+        }));
+    }
     if scenario == "withdrawn" {
         model = Arc::new(CutOff {
             inner: model,
@@ -1643,6 +1692,13 @@ async fn a_process_shows_its_output_and_opens_its_page() {
         ),
     ];
     drive("processes", script, Duration::ZERO).await;
+}
+
+/// An agent changes another agent's chat mode from its own chat, drawn as an app draws it
+/// (ADR 0175): one card, then the line with Undo, live and after the chat is drawn again.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_chat_shows_one_card_and_the_undo_line_of_a_change() {
+    drive_app("agent-change", vec![], Duration::ZERO, true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

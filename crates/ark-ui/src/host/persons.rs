@@ -48,6 +48,13 @@ impl PersonsAgents for Persons {
     ) -> Result<Applied, AgentsError> {
         self.host()?.apply_permissions(by, changes).await
     }
+
+    fn title_of(&self, project: &str, agent: &str) -> String {
+        match self.host.upgrade() {
+            Some(host) => host.title_of(project, agent),
+            None => agent.to_string(),
+        }
+    }
 }
 
 impl Persons {
@@ -108,7 +115,8 @@ impl Host {
             rows.push((
                 agent.updated_ms,
                 PersonAgent {
-                    name: agent.name.clone(),
+                    name: agent.spec.shown().to_string(),
+                    id: (agent.spec.shown() != agent.name).then(|| agent.name.clone()),
                     project: entry.project.name.clone(),
                     folder: own_folder.or_else(|| entry.project.workspace.clone()),
                     model: agent.spec.model.clone(),
@@ -136,7 +144,8 @@ impl Host {
             rows.push((
                 agent.updated_ms,
                 PersonAgent {
-                    name: agent.name.clone(),
+                    name: agent.spec.shown().to_string(),
+                    id: (agent.spec.shown() != agent.name).then(|| agent.name.clone()),
                     project: project.name,
                     folder: placed.folder.clone(),
                     model: agent.spec.model.clone(),
@@ -210,20 +219,21 @@ impl Host {
         let mut changes = Vec::new();
         let mut items: Vec<ApprovalItem> = Vec::new();
         let mut elsewhere: Option<String> = None;
+        let mut rows_of: HashMap<(String, String), usize> = HashMap::new();
         for ask in asks {
-            let here: Vec<&ClientAgent> = local
+            // The live agents of the asked project, here and on other computers, that go by the
+            // asked name or title. Two agents is SameName: neither is guessed.
+            let live: Vec<&ClientAgent> = local
                 .iter()
                 .filter(|e| {
-                    e.agent.name == ask.agent
-                        && e.project.name == ask.project
+                    e.project.name == ask.project
                         && e.agent.state != AgentState::Terminated
                         && e.agent.is_colleague()
                 })
                 .collect();
-            let mut far = Vec::new();
+            let mut live_far = Vec::new();
             for p in &placed {
-                if p.record.name == ask.agent
-                    && p.record.state != AgentState::Terminated
+                if p.record.state != AgentState::Terminated
                     && p.record.is_colleague()
                     && self
                         .engine
@@ -232,9 +242,18 @@ impl Host {
                         .map_err(unavailable)?
                         .is_some_and(|project| project.name == ask.project)
                 {
-                    far.push(p);
+                    live_far.push(p);
                 }
             }
+            let named = |name: &str, title: &str| name == ask.agent || title == ask.agent;
+            let here: Vec<&ClientAgent> = live
+                .into_iter()
+                .filter(|e| named(&e.agent.name, e.agent.spec.shown()))
+                .collect();
+            let far: Vec<_> = live_far
+                .into_iter()
+                .filter(|p| named(&p.record.name, p.record.spec.shown()))
+                .collect();
             let entry = match (here.as_slice(), far.as_slice()) {
                 ([entry], []) => {
                     if entry.project.id.as_str() == by.project && entry.agent.name == by.agent {
@@ -247,6 +266,7 @@ impl Host {
                     elsewhere.get_or_insert_with(|| place.clone());
                     let row = ApprovalItem {
                         agent: placed.record.name.clone(),
+                        title: placed.record.spec.shown().to_string(),
                         look: placed.record.spec.look.clone(),
                         place: Some(place.clone()),
                         chats: Vec::new(),
@@ -256,27 +276,29 @@ impl Host {
                     items.push(row);
                     continue;
                 }
-                _ => return Err(AgentsError::NoSuchAgent),
+                ([], []) => return Err(AgentsError::NoSuchAgent),
+                _ => return Err(AgentsError::SameName),
             };
             let (change, line) = self.read_change(entry, &ask.want)?;
             let Some(change) = change else { continue };
-            let row = match items
-                .iter_mut()
-                .find(|i| i.agent == entry.agent.name && i.place.is_none())
-            {
-                Some(row) => row,
-                None => {
-                    items.push(ApprovalItem {
-                        agent: entry.agent.name.clone(),
-                        look: entry.agent.spec.look.clone(),
-                        place: None,
-                        chats: Vec::new(),
-                        more: 0,
-                        note: None,
-                    });
-                    items.last_mut().expect("a row was just added")
-                }
-            };
+            // One row per agent, though two may share a title.
+            let key = (
+                entry.project.id.as_str().to_string(),
+                entry.agent.name.clone(),
+            );
+            let at = *rows_of.entry(key).or_insert_with(|| {
+                items.push(ApprovalItem {
+                    agent: entry.agent.name.clone(),
+                    title: entry.agent.spec.shown().to_string(),
+                    look: entry.agent.spec.look.clone(),
+                    place: None,
+                    chats: Vec::new(),
+                    more: 0,
+                    note: None,
+                });
+                items.len() - 1
+            });
+            let row = &mut items[at];
             row.chats.push(line);
             changes.push(change);
         }
@@ -420,7 +442,7 @@ impl Host {
                 let record: SessionRecord = serde_json::from_value(value).map_err(unavailable)?;
                 if record.mode() != *from {
                     return Err(AgentsError::ChangedSince {
-                        agent: change.agent.clone(),
+                        agent: self.title_of(&change.project, &change.agent),
                     });
                 }
                 let conv = self
@@ -446,7 +468,7 @@ impl Host {
                 };
                 if agent.spec.allow_mutate != *from {
                     return Err(AgentsError::ChangedSince {
-                        agent: change.agent.clone(),
+                        agent: agent.spec.shown().to_string(),
                     });
                 }
                 let mut spec = agent.spec;
@@ -459,15 +481,26 @@ impl Host {
         }
     }
 
+    /// The title the person gave an agent of a top project, else its name. An agent no longer
+    /// here keeps the name.
+    fn title_of(&self, project: &str, agent: &str) -> String {
+        self.siblings
+            .project_orchestrator(&ProjectId(project.to_string()))
+            .ok()
+            .and_then(|o| o.agent(agent))
+            .map(|a| a.spec.shown().to_string())
+            .unwrap_or_else(|| agent.to_string())
+    }
+
     /// Why an agent is not here to change: it was deleted, or it moved to another computer.
     fn gone(&self, change: &Change) -> AgentsError {
         match placed_read(&self.engine.store, &change.project, &change.agent) {
             Some(placed) => AgentsError::MovedTo {
-                agent: change.agent.clone(),
+                agent: placed.record.spec.shown().to_string(),
                 place: placed.place,
             },
             None => AgentsError::Ended {
-                agent: change.agent.clone(),
+                agent: self.title_of(&change.project, &change.agent),
             },
         }
     }
@@ -491,7 +524,7 @@ impl Host {
                 change.reversed()
             };
             match self.set_change(&step).await {
-                Ok(()) => done.push(change.agent.clone()),
+                Ok(()) => done.push(self.title_of(&change.project, &change.agent)),
                 Err(error) => left.push(error.left_json()),
             }
         }
@@ -503,6 +536,7 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ark_interact::ark_orchestrate::persons_agents::Acts;
     use ark_interact::ark_orchestrate::Orchestrator;
     use ark_interact::App;
     use ark_sdk::prelude::ark_core::ExecutionMode;
@@ -589,5 +623,90 @@ mod tests {
             .list_records(ark_interact::ark_orchestrate::agent_change::RECORD, None)
             .unwrap()
             .is_empty());
+    }
+
+    /// An agent goes by its name or its title; a word two agents go by is never guessed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_word_two_agents_go_by_is_refused_and_each_is_named_by_what_the_list_gives() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = host(dir.path()).await;
+        for (name, title) in [
+            ("bot-a", "Bot"),
+            ("bot-b", "Bot"),
+            ("helper", "Desk"),
+            ("desk-2", "helper"),
+        ] {
+            project_call(
+                &host,
+                "spawn_agent",
+                json!({"spec":{"name": name, "title": title}}),
+            )
+            .await;
+        }
+        let by = Asker {
+            project: "p".into(),
+            agent: "alfred".into(),
+            chat: None,
+        };
+        let project = host
+            .client_agents()
+            .unwrap()
+            .into_iter()
+            .find(|e| e.agent.name == "bot-a")
+            .unwrap()
+            .project
+            .name;
+        let ask = |agent: &str| Ask {
+            agent: agent.into(),
+            project: project.clone(),
+            want: Want::ActsAlone { to: Acts::Alone },
+        };
+        assert_eq!(
+            host.resolve_permissions(&by, &[ask("Bot")]).err(),
+            Some(AgentsError::SameName)
+        );
+        // The two are told apart by what agents.list gives them, never by guessing.
+        let listed = host.persons_agents().unwrap();
+        let ids: Vec<String> = listed
+            .iter()
+            .filter(|a| a.name == "Bot")
+            .map(|a| a.id.clone().unwrap())
+            .collect();
+        assert_eq!(ids.len(), 2, "{ids:?}");
+        let one = host.resolve_permissions(&by, &[ask(&ids[0])]).unwrap();
+        assert_eq!(
+            one.items
+                .iter()
+                .map(|i| i.agent.as_str())
+                .collect::<Vec<_>>(),
+            [ids[0].as_str()]
+        );
+        let one = host.resolve_permissions(&by, &[ask("bot-a")]).unwrap();
+        assert_eq!(
+            one.items
+                .iter()
+                .map(|i| i.agent.as_str())
+                .collect::<Vec<_>>(),
+            ["bot-a"]
+        );
+        // "helper" is one agent's name and the other's title: refused, not guessed.
+        assert_eq!(
+            host.resolve_permissions(&by, &[ask("helper")]).err(),
+            Some(AgentsError::SameName)
+        );
+        for (asked, agent) in [("desk-2", "desk-2"), ("Desk", "helper")] {
+            let one = host.resolve_permissions(&by, &[ask(asked)]).unwrap();
+            assert_eq!(
+                one.items
+                    .iter()
+                    .map(|i| i.agent.as_str())
+                    .collect::<Vec<_>>(),
+                [agent]
+            );
+        }
+        assert_eq!(
+            host.resolve_permissions(&by, &[ask("nobody")]).err(),
+            Some(AgentsError::NoSuchAgent)
+        );
     }
 }

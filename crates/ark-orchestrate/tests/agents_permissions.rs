@@ -126,6 +126,7 @@ fn change() -> Change {
 fn row() -> ApprovalItem {
     ApprovalItem {
         agent: "redagro-cmo".into(),
+        title: "Redagro CMO".into(),
         look: String::new(),
         place: None,
         chats: vec![ItemChange {
@@ -204,6 +205,13 @@ impl PersonsAgents for Desk {
                 .collect(),
             left: self.left.clone(),
         })
+    }
+
+    fn title_of(&self, _project: &str, agent: &str) -> String {
+        match agent {
+            "redagro-cmo" => "Redagro CMO".into(),
+            other => other.into(),
+        }
     }
 }
 
@@ -317,7 +325,11 @@ async fn the_person_is_asked_on_one_card_and_what_runs_is_what_they_were_shown()
     let (ok, output) = output_of(&ark, &o, &t.id);
     assert_eq!(ok, Some(true));
     assert_eq!(output["change"], "ac-1");
-    assert_eq!(output["agents"], json!(["redagro-cmo"]));
+    assert_eq!(
+        output["agents"],
+        json!(["Redagro CMO"]),
+        "the model gets the title the person gave, as the sidebar shows it"
+    );
 }
 
 #[tokio::test]
@@ -371,6 +383,14 @@ async fn a_call_the_app_refuses_is_never_asked_and_the_model_is_told_why() {
         assert!(last.contains("refused:"), "{last}");
         assert!(last.contains(said_to_model), "{refusal:?}: {last}");
     }
+}
+
+#[test]
+fn the_refusal_for_changing_itself_says_only_what_is_true() {
+    let said = AgentsError::Itself.to_string();
+    assert!(said.contains("cannot change its own chats"), "{said}");
+    assert!(said.contains("Another agent can"), "{said}");
+    assert!(!said.contains("from the app"), "{said}");
 }
 
 #[tokio::test]

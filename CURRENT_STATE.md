@@ -1,3 +1,14 @@
+# What the live check of slice B found (ADR 0175) (2026-12-28)
+
+| Item | State |
+|---|---|
+| Found | The session that builds Desktop drove slice B live (Haiku, one run, `../board/evidence/agent-manages-agents-20261228/live-b/`): the rules held; no Undo line in Desktop's agent chat, the card twice (in the turn and the tray), raw names, "manual" for Ask first, a refusal that named a control that does not exist, the third row cut |
+| Change | `chatView` gives a stored turn its key before its steps are drawn (the call that feeds the Undo line failed unseen); a result that cannot be drawn says "Could not show this." with Retry, the cause to the console. The tray holds only agent questions no view on screen shows, settled when a view is hidden, shown, closed or opened. Titles on the card and to the model, `PersonAgent.id` for the name when it is not the title; a word two agents go by is `SameName`, never guessed. `agents.list` says Plan, Ask first, Auto. Four rows before the list scrolls |
+| Tests | Page scenario `an_agent_chat_shows_one_card_and_the_undo_line_of_a_change` through a real agent chat (one card at 1180 and 390 px, a closed chat sends its question to the tray, Allow, Undo line live and after a redraw, Put back). Mutations: tray filter off, key after the steps, no observer: each fails it. `approval-card.test.mjs` 17, `persons` lib `a_word_two_agents_go_by_is_refused_and_each_is_named_by_what_the_list_gives` (fails when a name wins over a title) |
+| Gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on 8c9eb5aa, 626 s: Rust, node 70 of 70, release build, simulated bench +0.0% pass; WebKit 438 of 441, page scenarios 76 of 77. The three: `each agent ... opens its own Terminal` (ResizeObserver, card e717e507), `a note links others` and the page scenario `dictation` ("checking" for "unavailable"); each passes alone (5 of 5, 5 of 5, 3 of 3), the whole `agent-sidebar` file 129 of 129 twice. After the gate only the `SameName` words changed: ark-orchestrate lib, `agents_list`, `agents_permissions`, persons lib, clippy, fmt, hygiene pass |
+| Reviews | qa (haiku) four times: a question lost when its chat was hidden, two agents with one title unreachable, a title equal to another's name resolved without a word, the Breaking lines; each fixed, the last with a test. Pass on the fourth |
+| Not verified | Three live runs by the session that builds Desktop (next), dark mode live, the phone |
+
 # A list imported again changes the rows it has; what the till's first walk found (2026-12-28)
 
 | Item | State |

@@ -10,13 +10,19 @@ use tokio::sync::{mpsc, oneshot};
 
 /// The question's headline, the same in every front-end: who asks, and for which task.
 pub fn approval_title(req: &ApprovalRequest) -> String {
+    approval_title_as(req, req.agent.as_deref())
+}
+
+/// The headline with the asking agent named `agent`: the title the person gave it, which the
+/// request does not carry (it has the agent's name).
+pub fn approval_title_as(req: &ApprovalRequest, agent: Option<&str>) -> String {
     // The same call was under way when the work stopped (ADR 0048): the question is whether to
     // make it again, not whether to make it.
     if req.cut_short {
         return CUT_SHORT_TITLE.into();
     }
     if req.action == "acquire_capability" {
-        return match &req.agent {
+        return match agent {
             Some(a) => format!("{a} needs this to finish:"),
             None => "ARK needs this to finish:".into(),
         };
@@ -28,7 +34,7 @@ pub fn approval_title(req: &ApprovalRequest) -> String {
     } else {
         ""
     };
-    match &req.agent {
+    match agent {
         Some(a) => format!("{a} wants to{what}:"),
         None => format!("ARK wants to{what}:"),
     }
@@ -306,6 +312,7 @@ mod tests {
         assert!(approval_choices(&listed).iter().all(|c| !c.safe_default));
         listed.items = vec![ApprovalItem {
             agent: "redagro-cmo".into(),
+            title: String::new(),
             look: String::new(),
             place: None,
             chats: Vec::new(),

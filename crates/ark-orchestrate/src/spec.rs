@@ -122,6 +122,15 @@ fn all_tools() -> Vec<String> {
 }
 
 impl AgentSpec {
+    /// The name the person reads: the title they gave, else the name.
+    pub fn shown(&self) -> &str {
+        if self.title.is_empty() {
+            &self.name
+        } else {
+            &self.title
+        }
+    }
+
     pub fn new(name: impl Into<String>) -> Self {
         AgentSpec {
             name: name.into(),

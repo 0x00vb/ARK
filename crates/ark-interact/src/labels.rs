@@ -39,11 +39,7 @@ pub fn computer_activity_line(
 
 /// What a chat does with changes, in the words a person reads (never "manual").
 pub fn mode_word(mode: ExecutionMode) -> &'static str {
-    match mode {
-        ExecutionMode::Plan => "Plan",
-        ExecutionMode::Manual => "Ask first",
-        ExecutionMode::Auto => "Auto",
-    }
+    mode.word()
 }
 
 /// Whether an agent may change things with nobody in its chat, in the words a person reads.
@@ -229,7 +225,7 @@ fn agents_approval(request: &ApprovalRequest) -> Option<String> {
         .filter(|row| !row.chats.is_empty())
         .collect();
     let who = match rows.as_slice() {
-        [one] => one.agent.clone(),
+        [one] => one.shown().to_string(),
         many => format!("{} agents", many.len()),
     };
     let mut after: Vec<&str> = rows
@@ -947,6 +943,7 @@ mod tests {
                 .iter()
                 .map(|(agent, before, after)| ApprovalItem {
                     agent: (*agent).into(),
+                    title: String::new(),
                     look: String::new(),
                     place: None,
                     chats: if after.is_empty() {

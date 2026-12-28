@@ -158,6 +158,7 @@ impl PersonsAgents for Roster {
 fn agent(name: &str, project: &str, computer: &str, mode: ExecutionMode) -> PersonAgent {
     PersonAgent {
         name: name.into(),
+        id: None,
         project: project.into(),
         folder: None,
         model: Some("m".into()),
@@ -271,7 +272,7 @@ async fn the_persons_own_turn_loads_agents_list_and_sees_every_project_and_compu
         .expect("an agent of another project");
     assert_eq!(cmo["project"], "redagro");
     assert_eq!(cmo["computer"], "macbook");
-    assert_eq!(cmo["chats"][0]["mode"], "auto");
+    assert_eq!(cmo["chats"][0]["mode"], "Auto");
     assert_eq!(cmo["acts_alone"], true);
     assert_eq!(cmo["groups"][0], "Board");
     assert_eq!(cmo["folder"], "/work/redagro/marketing");
@@ -279,7 +280,12 @@ async fn the_persons_own_turn_loads_agents_list_and_sees_every_project_and_compu
         .iter()
         .find(|a| a["name"] == "redagro-sales")
         .unwrap();
-    assert_eq!(sales["chats"][0]["mode"], "plan");
+    assert_eq!(sales["chats"][0]["mode"], "Plan");
+    let alfred = listed.iter().find(|a| a["name"] == "alfred").unwrap();
+    assert_eq!(
+        alfred["chats"][0]["mode"], "Ask first",
+        "the model reads the app's words, never `manual`"
+    );
     assert!(sales.get("folder").is_none(), "no folder is left out");
 
     assert_eq!(roster.asked.load(Ordering::SeqCst), 1);

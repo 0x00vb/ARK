@@ -13,15 +13,34 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ChatMode {
     pub chat: String,
-    /// `None` for a chat on another computer: its mode is not kept here.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// `None` for a chat on another computer: its mode is not kept here. The model reads it in
+    /// the app's words: Plan, Ask first, Auto.
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "mode_in_words"
+    )]
     pub mode: Option<ExecutionMode>,
+}
+
+fn mode_in_words<S: serde::Serializer>(
+    mode: &Option<ExecutionMode>,
+    out: S,
+) -> Result<S::Ok, S::Error> {
+    match mode {
+        Some(mode) => out.serialize_str(mode.word()),
+        None => out.serialize_none(),
+    }
 }
 
 /// One of the person's agents.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PersonAgent {
+    /// The title the person gave it, as the sidebar shows it; the name when it has none.
     pub name: String,
+    /// Its own name, when that is not its title. A call names the agent by either; two agents of
+    /// one project with one title are told apart only by this.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// The top project it belongs to.
     pub project: String,
     /// The folder it works in, when it has one of its own.
@@ -49,11 +68,16 @@ pub enum AgentsError {
     NotPersonTurn,
     #[error("the list of agents is not available now")]
     Unavailable,
-    /// A project, agent or chat the person has no live agent for, or one named twice.
+    /// A project, agent or chat the person has no live agent for.
     #[error("no agent, project or chat of the person has that name; read agents.list again")]
     NoSuchAgent,
+    /// Two agents of one project go by the name or title asked for: neither is guessed.
+    #[error(
+        "two agents in that project go by that name; name the one you mean by its id or title from agents.list, or, when they share both, the person renames one"
+    )]
+    SameName,
     /// The asking agent: it never changes its own chats, whichever chat it is asked in.
-    #[error("an agent cannot change its own chats or its own acting alone; the person does")]
+    #[error("an agent cannot change its own chats or whether it acts alone. Another agent can, when the person asks it in that agent's chat")]
     Itself,
     /// The value was not the one the person was shown when the change applied.
     #[error("{agent} was changed since the person was asked, so it was left as it is")]
@@ -236,4 +260,10 @@ pub trait PersonsAgents: Send + Sync {
         by: &Asker,
         changes: Vec<Change>,
     ) -> Result<Applied, AgentsError>;
+
+    /// The title the person gave an agent, for the words the model and the person read. The
+    /// name when it has none or is gone.
+    fn title_of(&self, _project: &str, agent: &str) -> String {
+        agent.to_string()
+    }
 }

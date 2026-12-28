@@ -9,7 +9,7 @@ import { Thread, approvalCard } from "./conversation.js";
 import { projectPath } from "./reader.js";
 import { Composer } from "./composer.js";
 import { createChatSurface } from "./chat-surface.js";
-import { chatView } from "./chat-view.js";
+import { chatView, PLACED } from "./chat-view.js";
 import { acceptDrops, uploadFolder } from "./drop.js";
 import { besideViews, besideDrag } from "./beside.js";
 import { setChip, withContext } from "./context-chips.js";
@@ -1826,9 +1826,32 @@ function refreshAgentsSoon() {
   }, 250);
 }
 
+/// A question an app's conversation shows on screen. The tray does not repeat it.
+function inPlace(id) {
+  return [...document.querySelectorAll(`.chat-view .approval[data-id="${CSS.escape(String(id))}"]`)].some((card) => card.getClientRects().length > 0);
+}
+
+/// The tray holds the agents' questions that no conversation on screen shows, and no other.
+function settleTray() {
+  for (const msg of state.approvals.values()) {
+    if (!msg.request?.agent) continue;
+    const there = document.querySelector(`#asks .approval[data-id="${CSS.escape(String(msg.id))}"]`);
+    if (inPlace(msg.id)) there?.remove();
+    else if (!there) ask(msg);
+  }
+}
+addEventListener(PLACED, settleTray);
+// A view hidden, shown, closed or opened (another page, the side pane, the side by side columns)
+// hides or shows the cards it holds without drawing them again: settle the tray once a frame.
+let settling = false;
+new MutationObserver(() => {
+  if (settling || ![...state.approvals.values()].some((m) => m.request?.agent)) return;
+  settling = true;
+  requestAnimationFrame(() => { settling = false; settleTray(); });
+}).observe(document.body, { attributes: true, attributeFilter: ["hidden"], childList: true, subtree: true });
+
 function ask(msg) {
-  // An app's conversation may show the same question in place; the tray keeps its own card.
-  if (document.querySelector(`#asks .approval[data-id="${msg.id}"]`)) return;
+  if (document.querySelector(`#asks .approval[data-id="${msg.id}"]`) || inPlace(msg.id)) return;
   const card = approvalCard(msg, decide);
   // Another chat's question says which chat, and opens it.
   if (msg.session && !msg.request?.agent) {

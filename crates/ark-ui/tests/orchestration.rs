@@ -2922,9 +2922,13 @@ async fn an_agent_on_the_persons_turn_sees_their_agents_of_every_project() {
     } else {
         "This computer"
     };
-    for expected in ["alfred", "redagro-cmo", "redagro", "manual", here] {
+    for expected in ["alfred", "redagro-cmo", "redagro", "Ask first", here] {
         assert!(listed.contains(expected), "{expected}: {listed}");
     }
+    assert!(
+        !listed.contains("manual"),
+        "the model reads the app's words: {listed}"
+    );
 }
 
 /// A model that does nothing unless the person's message holds `zzchange`, and then asks to put
@@ -2978,15 +2982,21 @@ async fn the_persons_two_projects(
     model: Arc<MockProvider>,
 ) -> (Client, String) {
     let host = open_with(dir, Arc::new(AtomicUsize::new(0)), model).await;
-    host.call("spawn_agent", json!({"spec":{"name":"alfred"}}))
-        .await
-        .unwrap();
+    host.call(
+        "spawn_agent",
+        json!({"spec":{"name":"alfred","title":"Alfred"}}),
+    )
+    .await
+    .unwrap();
     host.call("switch_project", json!({"name":"redagro"}))
         .await
         .unwrap();
-    host.call("spawn_agent", json!({"spec":{"name":"redagro-cmo"}}))
-        .await
-        .unwrap();
+    host.call(
+        "spawn_agent",
+        json!({"spec":{"name":"redagro-cmo","title":"Redagro CMO"}}),
+    )
+    .await
+    .unwrap();
     let chat = asking_chat(&host, "redagro-cmo").await;
     let bot = host
         .call(
@@ -3039,19 +3049,30 @@ async fn alfred_is_asked(host: &Client) -> Value {
 async fn an_allowed_change_shows_one_card_and_can_be_put_back_until_it_is_changed_again() {
     let dir = tempfile::tempdir().unwrap();
     let (host, chat) =
-        the_persons_two_projects(dir.path(), changes_permissions("redagro-cmo", "redagro")).await;
+        the_persons_two_projects(dir.path(), changes_permissions("Redagro CMO", "redagro")).await;
     let mut rx = host.subscribe();
     assert_eq!(mode_of(dir.path(), &chat).0, "manual");
 
     let task = alfred_is_asked(&host).await;
     let ask = wait_for(&mut rx, "the card", |v| v["kind"] == "approval").await;
     let row = &ask["request"]["items"][0];
-    assert_eq!(row["agent"], "redagro-cmo");
+    assert_eq!(
+        row["agent"], "redagro-cmo",
+        "the face is seeded by the name"
+    );
+    assert_eq!(
+        row["title"], "Redagro CMO",
+        "the row says the title the person gave"
+    );
     assert_eq!(
         row["chats"],
         json!([{ "title": "Weekly plan", "before": "Ask first", "after": "Auto" }])
     );
-    assert_eq!(ask["line"], "Put redagro-cmo in Auto");
+    assert_eq!(ask["line"], "Put Redagro CMO in Auto");
+    assert_eq!(
+        ask["title"], "Alfred wants to:",
+        "the heading says the asking agent as the sidebar does"
+    );
     let choices = ask["choices"].as_array().unwrap();
     let decisions: Vec<_> = choices.iter().map(|c| c["decision"].clone()).collect();
     assert_eq!(decisions, [json!("allow_once"), json!("deny")], "no Always");
@@ -3081,7 +3102,7 @@ async fn an_allowed_change_shows_one_card_and_can_be_put_back_until_it_is_change
         .call("agent_change_undo", json!({ "change": id }))
         .await
         .unwrap();
-    assert_eq!(undone["agents"], json!(["redagro-cmo"]));
+    assert_eq!(undone["agents"], json!(["Redagro CMO"]));
     assert_eq!(undone["left"], json!([]));
     assert_eq!(mode_of(dir.path(), &chat).0, "manual");
 
@@ -3089,7 +3110,7 @@ async fn an_allowed_change_shows_one_card_and_can_be_put_back_until_it_is_change
         .call("agent_change_undo", json!({ "change": id, "redo": true }))
         .await
         .unwrap();
-    assert_eq!(redone["agents"], json!(["redagro-cmo"]));
+    assert_eq!(redone["agents"], json!(["Redagro CMO"]));
     assert_eq!(mode_of(dir.path(), &chat).0, "auto");
 
     // A newer change by hand: Undo leaves it and names the agent.
@@ -3105,7 +3126,7 @@ async fn an_allowed_change_shows_one_card_and_can_be_put_back_until_it_is_change
         .await
         .unwrap();
     assert_eq!(refused["agents"], json!([]));
-    assert_eq!(refused["left"][0]["agent"], "redagro-cmo");
+    assert_eq!(refused["left"][0]["agent"], "Redagro CMO");
     assert_eq!(refused["left"][0]["kind"], "changed");
     assert_eq!(mode_of(dir.path(), &chat).0, "plan");
 

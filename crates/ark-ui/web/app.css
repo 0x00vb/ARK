@@ -1049,9 +1049,10 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   max-height: 160px; overflow: auto;
 }
 .approval-summary { font-size: 13px; color: var(--text-2); }
-/* What a call changes, one row each: the list scrolls inside the card, never the window. */
+/* What a call changes, one row each: the list scrolls inside the card, never the window. Four
+   rows show before it scrolls (a row is about 60px with a chat line), less in a short window. */
 .approval-list {
-  margin: 8px 0 6px; max-height: 160px; overflow: auto;
+  margin: 8px 0 6px; max-height: min(252px, 45vh); overflow: auto;
   background: var(--code-bg); border-radius: 8px; outline: none;
 }
 .approval-list:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }

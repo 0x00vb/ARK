@@ -7,7 +7,8 @@
 // `status` (a muted line for a run that waits), `after` (an app's node under the reply) and
 // `author` (`{ name, avatar(size) }`: who wrote the reply, when several write in one view).
 // Two fields change in place, without drawing the turn again: `streaming` (the text being
-// written now) and `approvals` (questions the run waits on, as `ark:approval` brought them).
+// written now) and `approvals` (questions the run waits on, as `ark:approval` brought them). A
+// question drawn here is not also in the page's tray over the composer.
 // `call(key, id)` loads a tool call's detail so its row opens; `stop()` is the chat's Stop.
 // `exchanges` (ADR 0119) is `{ project, agent, session?, name?, look? }`, or a function returning
 // it, or null, read at each use: a view that switches agent and chat gives the new one and calls
@@ -21,6 +22,10 @@ import { createChatSurface } from "./chat-surface.js";
 import { exchangeLine, exchangeView } from "./exchange.js";
 
 const NEAR_END = 80;
+
+/// Sent on the window when a view drew or took away a question's card. A question a view shows
+/// has no second card in the tray over the composer: one question, one card.
+export const PLACED = "ark:questions-placed";
 
 /// Chat views that are on screen, each with its composer's box. The page's tray of questions
 /// and failures is drawn over the view; it sits above the tallest composer, never over it.
@@ -100,6 +105,14 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   composer.placeholder = placeholder;
   let views = new Map();
   let drawn = false;
+  /// A question was drawn or taken away since the page was told: the tray draws only the
+  /// questions no view shows.
+  let placed = false;
+  const tellTray = () => {
+    if (!placed) return;
+    placed = false;
+    dispatchEvent(new Event(PLACED));
+  };
   /// Questions this view has drawn, and those answered here (they stay answered when drawn again).
   const seen = new Set();
   const decided = new Set();
@@ -140,7 +153,9 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     entry.streamed = text;
     const want = new Map((turn.approvals || []).map((m) => [String(m.id), m]));
     for (const card of entry.view.agent.querySelectorAll(":scope > .approval")) {
-      if (!want.has(card.dataset.id)) card.remove();
+      if (want.has(card.dataset.id)) continue;
+      card.remove();
+      placed = true;
     }
     for (const [id, msg] of want) {
       if (entry.view.agent.querySelector(`:scope > .approval[data-id="${CSS.escape(id)}"]`)) continue;
@@ -149,6 +164,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
       const focus = !seen.has(id) && surface.contains(document.activeElement) && !input.value.trim();
       seen.add(id);
       const card = entry.view.approval(msg, decide, { focus });
+      placed = true;
       if (decided.has(id)) {
         card.classList.add("decided");
         for (const b of card.querySelectorAll("button")) b.disabled = true;
@@ -172,6 +188,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   function drop(entry) {
     entry.view.stop();
     entry.view.el.remove();
+    placed = true;
   }
 
   function render(turns, { greet = "" } = {}) {
@@ -184,6 +201,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
       views = new Map();
       if (root.querySelector(".greeting")?.dataset.key !== String(greet)) thread.greet(greet);
       drawn = true;
+      tellTray();
       return;
     }
     thread.dropWelcome();
@@ -195,8 +213,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
       let entry = views.get(key);
       // Text that is not the drawn text continued (taken back, say) draws the turn again.
       if (!entry || entry.sig !== sig || !(turn.streaming || "").startsWith(entry.streamed)) {
-        const view = thread.storedTurnView(turn);
-        view.key = key;
+        const view = thread.storedTurnView({ ...turn, key });
         // A turn that arrives after the first draw comes in the way a chat's new turn does.
         if (drawn && !entry) view.el.classList.remove("stored");
         if (entry) {
@@ -217,6 +234,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     views = next;
     drawn = true;
     decorate();
+    tellTray();
     const kept = anchor && views.get(anchor[0])?.view.el;
     if (stick) thread.scroll(true);
     else if (kept) scroller.scrollTop = kept.offsetTop - anchorOffset;
@@ -229,6 +247,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     thread.clear();
     thread.stick = true;
     drawn = false;
+    tellTray();
   }
 
   // ---- what agents said to each other ------------------------------------------------------
@@ -389,6 +408,8 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
       elements.release();
       surface.remove();
       reserveDocks();
+      placed = true;
+      tellTray();
     },
   };
 }

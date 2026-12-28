@@ -31,6 +31,7 @@ mod tool;
 mod view;
 mod xml;
 
+pub use format::csv_rows;
 pub use images::{images, AttachedImage, MAX_IMAGES, MAX_IMAGES_BYTES, MAX_IMAGE_BYTES};
 pub use model::{
     Block, BlockKind, Cell, Content, Document, Edit, Fmt, Kind, Media, Sheet, Value, Workbook,

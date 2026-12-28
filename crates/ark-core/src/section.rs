@@ -4,6 +4,7 @@
 //! same [`apply`], and write its rows through the same [`Section::write`], so what one of them
 //! may not do, none may.
 
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
@@ -20,7 +21,8 @@ pub const MAX_ID: usize = 64;
 /// The largest amount a page (IEEE doubles) reads exactly.
 pub const MAX_MONEY: i64 = (1 << 53) - 1;
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize)]
+#[serde(tag = "code", content = "about", rename_all = "snake_case")]
 pub enum SectionError {
     #[error("no section `{0}`")]
     UnknownSection(String),
@@ -228,6 +230,8 @@ pub enum FieldKind {
     Link {
         section: String,
     },
+    /// A file of the project, by its path in it.
+    File,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -263,6 +267,9 @@ pub struct Section {
     pub fields: Vec<Field>,
     #[serde(default)]
     pub rev: u64,
+    /// Out of sight with its rows, until it is brought back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,6 +282,7 @@ pub enum Value {
     Date(Day),
     Choice(String),
     Link(String),
+    File(String),
 }
 
 /// Values to write, by field. `None` clears one.
@@ -376,6 +384,14 @@ fn check_label(label: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether `path` stays in the folder it starts from. It may name no file: one can go later.
+fn is_inside(path: &str) -> bool {
+    let plain = |part: &str| !["", ".", ".."].contains(&part);
+    path.chars().count() <= MAX_TEXT
+        && !path.contains(['\\', '\0', ':'])
+        && path.split('/').all(plain)
+}
+
 /// Whether two names read the same to a person.
 pub fn same_name(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
@@ -462,7 +478,8 @@ impl Section {
                 FieldKind::Text
                 | FieldKind::Number { .. }
                 | FieldKind::Money { .. }
-                | FieldKind::Date => {}
+                | FieldKind::Date
+                | FieldKind::File => {}
             }
         }
         if let ViewKind::Board { by } = &self.view {
@@ -481,6 +498,60 @@ impl Section {
             Some(Value::Text(name)) => name.clone(),
             _ => String::new(),
         }
+    }
+
+    /// The sum of each amount and number shown, over `rows`. One too big to be exact is left out.
+    pub fn totals<'a>(&self, rows: impl Iterator<Item = &'a Row>) -> BTreeMap<String, Value> {
+        let mut sums: BTreeMap<&str, Option<Value>> = BTreeMap::new();
+        for field in self.shown() {
+            match field.kind {
+                FieldKind::Money { .. } => sums.insert(&field.id, Some(Value::Money(0))),
+                FieldKind::Number { .. } => {
+                    sums.insert(&field.id, Some(Value::Number(Decimal::default())))
+                }
+                _ => None,
+            };
+        }
+        for row in rows {
+            for (id, sum) in &mut sums {
+                let Some(value) = row.values.get(*id) else {
+                    continue;
+                };
+                *sum = match (sum.take(), value) {
+                    (Some(Value::Money(sum)), Value::Money(value)) => sum
+                        .checked_add(*value)
+                        .filter(|sum| (-MAX_MONEY..=MAX_MONEY).contains(sum))
+                        .map(Value::Money),
+                    (Some(Value::Number(sum)), Value::Number(value)) => {
+                        sum.checked_add(*value).map(Value::Number)
+                    }
+                    _ => None,
+                };
+            }
+        }
+        let known = |(id, sum): (&str, Option<Value>)| Some((id.to_string(), sum?));
+        sums.into_iter().filter_map(known).collect()
+    }
+
+    /// How many `rows` have each option, by field and option.
+    pub fn counts<'a>(
+        &self,
+        rows: impl Iterator<Item = &'a Row>,
+    ) -> BTreeMap<String, BTreeMap<String, usize>> {
+        let choices = |f: &&Field| matches!(f.kind, FieldKind::Choice { .. });
+        let mut counts: BTreeMap<String, BTreeMap<String, usize>> = self
+            .shown()
+            .filter(choices)
+            .map(|f| (f.id.clone(), BTreeMap::new()))
+            .collect();
+        for row in rows {
+            for (id, counts) in &mut counts {
+                if let Some(Value::Choice(option)) = row.values.get(id) {
+                    *counts.entry(option.clone()).or_default() += 1;
+                }
+            }
+        }
+        counts
     }
 
     /// Whether what a row shows has `text` in it (lower case). A link shows its row's id.
@@ -568,7 +639,28 @@ impl Field {
                     .ok_or_else(|| SectionError::UnknownOption(text.to_string()))?,
             ),
             FieldKind::Link { .. } => Value::Link(text.to_string()),
+            FieldKind::File => Value::File(text.to_string()),
         })
+    }
+
+    /// How two values of this field sort. `names` has the rows links point to.
+    pub fn order(&self, a: &Value, b: &Value, names: &BTreeMap<String, String>) -> Ordering {
+        let place = |id: &str| match &self.kind {
+            FieldKind::Choice { options } => options.iter().position(|o| o.id == id),
+            _ => None,
+        };
+        let name = |id: &str| names.get(id).map(|name| name.to_lowercase());
+        match (a, b) {
+            (Value::Text(a), Value::Text(b)) | (Value::File(a), Value::File(b)) => {
+                a.to_lowercase().cmp(&b.to_lowercase())
+            }
+            (Value::Number(a), Value::Number(b)) => a.cmp(b),
+            (Value::Money(a), Value::Money(b)) => a.cmp(b),
+            (Value::Date(a), Value::Date(b)) => a.0.cmp(&b.0),
+            (Value::Choice(a), Value::Choice(b)) => place(a).cmp(&place(b)),
+            (Value::Link(a), Value::Link(b)) => name(a).cmp(&name(b)),
+            _ => Ordering::Equal,
+        }
     }
 
     /// `value` as [`read`](Self::read) takes it.
@@ -591,7 +683,10 @@ impl Field {
             (_, Value::Number(number)) => number.to_string(),
             (_, Value::Money(minor)) => minor.to_string(),
             (_, Value::Date(day)) => day.0.clone(),
-            (_, Value::Text(text) | Value::Choice(text) | Value::Link(text)) => text.clone(),
+            (
+                _,
+                Value::Text(text) | Value::Choice(text) | Value::Link(text) | Value::File(text),
+            ) => text.clone(),
         }
     }
 
@@ -628,6 +723,8 @@ impl Field {
             (FieldKind::Choice { .. }, _) => wrong("one of its options"),
             (FieldKind::Link { .. }, Value::Link(id)) => check_id(id),
             (FieldKind::Link { .. }, _) => wrong("a row of its section"),
+            (FieldKind::File, Value::File(path)) if is_inside(path) => Ok(()),
+            (FieldKind::File, _) => wrong("the path of a file in the project"),
         }
     }
 }
@@ -648,6 +745,29 @@ mod tests {
                 { "id": "fee", "label": "Fee", "kind": "money", "currency": "USD" }]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_file_is_named_by_its_path_in_the_project() {
+        let field = Field {
+            id: "f".into(),
+            label: "Draft".into(),
+            kind: FieldKind::File,
+            removed: false,
+        };
+        let takes = |path: &str| field.check(&field.read(path).unwrap()).is_ok();
+        assert!(takes("drafts/Chapter 1.docx"));
+        for path in [
+            "/etc/passwd",
+            "../x",
+            "a/../../x",
+            "a//b",
+            "C:\\x",
+            "~\0",
+            "",
+        ] {
+            assert!(!takes(path), "{path}");
+        }
     }
 
     fn row(section: &Section) -> Row {

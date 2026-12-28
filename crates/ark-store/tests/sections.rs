@@ -1,7 +1,7 @@
 //! Sections in the store: offers, undo, rows written together, and what a restart keeps.
 
 use ark_core::section::{Section, SectionError, Value};
-use ark_store::sections::{Batch, Offer, SectionsError, MAX_ROWS};
+use ark_store::sections::{Batch, Offer, Search, SectionsError, MAX_ROWS};
 use ark_store::Store;
 use serde_json::{json, Value as Json};
 
@@ -19,6 +19,12 @@ fn edit(rev: u64, changes: Json) -> Json {
 
 fn batch(key: &str, ops: Json) -> Batch {
     serde_json::from_value(json!({ "key": key, "by": "user", "ops": ops })).unwrap()
+}
+
+fn search(text: &str, after: Option<&str>) -> Search {
+    let (text, after) = (text.to_string(), after.map(str::to_string));
+    let sort = None;
+    Search { text, sort, after }
 }
 
 fn refused<T: std::fmt::Debug>(result: Result<T, SectionsError>) -> SectionError {
@@ -197,16 +203,20 @@ fn a_full_section_pages_in_order_and_refuses_one_more() {
         })
         .unwrap();
     let started = std::time::Instant::now();
-    let first = store.find_rows(SCOPE, "scenes", "", None, 200).unwrap();
+    let first = store
+        .find_rows(SCOPE, "scenes", &search("", None), 200)
+        .unwrap();
     let after = first.rows.last().map(|row| row.id.as_str());
-    let second = store.find_rows(SCOPE, "scenes", "", after, 200).unwrap();
+    let second = store
+        .find_rows(SCOPE, "scenes", &search("", after), 200)
+        .unwrap();
     eprintln!("two pages of {MAX_ROWS} rows: {:?}", started.elapsed());
     assert_eq!((first.rows.len(), first.more), (200, true));
     assert_eq!(first.rows[0].seq, MAX_ROWS as u64);
     assert_eq!(second.rows[0].seq, MAX_ROWS as u64 - 200);
     let started = std::time::Instant::now();
     let opening = store
-        .find_rows(SCOPE, "scenes", "OPENING", None, 200)
+        .find_rows(SCOPE, "scenes", &search("OPENING", None), 200)
         .unwrap();
     eprintln!("a search of {MAX_ROWS} rows: {:?}", started.elapsed());
     assert_eq!((opening.rows.len(), opening.more), (1, false));
@@ -227,7 +237,9 @@ fn a_full_section_pages_in_order_and_refuses_one_more() {
         refused(store.undo_rows(SCOPE, "out")),
         SectionError::TooMany { .. }
     ));
-    let at_pier = store.find_rows(SCOPE, "scenes", "pier", None, 200).unwrap();
+    let at_pier = store
+        .find_rows(SCOPE, "scenes", &search("pier", None), 200)
+        .unwrap();
     assert_eq!(at_pier.rows.len(), 2, "a search finds a linked row's name");
 }
 
@@ -363,10 +375,14 @@ fn other_full_sections_do_not_slow_one_down() {
         assert!(took.as_secs() < 2, "{what} took {took:?}");
     };
     timed("a page", &|| {
-        store.find_rows(SCOPE, "scenes", "", None, 200).unwrap();
+        store
+            .find_rows(SCOPE, "scenes", &search("", None), 200)
+            .unwrap();
     });
     timed("a search of every row", &|| {
-        store.find_rows(SCOPE, "scenes", "zzz", None, 200).unwrap();
+        store
+            .find_rows(SCOPE, "scenes", &search("zzz", None), 200)
+            .unwrap();
     });
     timed("a write", &|| {
         let ops = json!([{ "op": "set", "row": "start-1", "rev": 1, "values": { "name": { "text": "x" } } }]);
@@ -483,4 +499,147 @@ fn a_row_has_a_size_limit() {
     store
         .write_rows(SCOPE, &batch("fits", row("fits", 15)))
         .unwrap();
+}
+
+#[test]
+fn rows_come_sorted_with_totals_counts_and_what_links_to_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    book(&store);
+    let state = json!([{ "change": "add_field", "field": { "id": "state", "label": "State", "kind": "choice", "options": [
+        { "id": "draft", "label": "Draft" }, { "id": "final", "label": "Final" }] } }]);
+    offer(&store, edit(0, state)).unwrap();
+    let ops = json!([
+        { "op": "add", "section": "places", "row": "more-0", "values": { "name": { "text": "attic" } } },
+        { "op": "add", "section": "scenes", "row": "more-1", "values": { "name": { "text": "Night" }, "place": { "link": "more-0" }, "fee": { "money": 50 }, "state": { "choice": "final" } } },
+        { "op": "add", "section": "scenes", "row": "more-2", "values": { "name": { "text": "Dawn" }, "place": { "link": "start-0" }, "state": { "choice": "draft" } } },
+        { "op": "add", "section": "scenes", "row": "more-3", "values": { "name": { "text": "Fall" }, "fee": { "money": 7 }, "state": { "choice": "draft" } } }]);
+    store.write_rows(SCOPE, &batch("more", ops)).unwrap();
+    let find = |by: Json, limit: usize| {
+        let by: Search = serde_json::from_value(by).unwrap();
+        store.find_rows(SCOPE, "scenes", &by, limit).unwrap()
+    };
+    let ids =
+        |by: Json| -> Vec<String> { find(by, 10).rows.into_iter().map(|row| row.id).collect() };
+    assert_eq!(ids(json!({})), ["more-3", "more-2", "more-1", "start-1"]);
+    let by = |field: &str, down: bool| json!({ "sort": { "field": field, "down": down } });
+    assert_eq!(
+        ids(by("name", false)),
+        ["more-2", "more-3", "more-1", "start-1"]
+    );
+    // Nothing there goes last, both ways.
+    assert_eq!(
+        ids(by("fee", false)),
+        ["more-3", "more-1", "start-1", "more-2"]
+    );
+    assert_eq!(
+        ids(by("fee", true)),
+        ["start-1", "more-1", "more-3", "more-2"]
+    );
+    assert_eq!(
+        ids(by("place", false)),
+        ["more-1", "more-2", "start-1", "more-3"]
+    );
+    assert_eq!(
+        ids(by("state", true)),
+        ["more-1", "more-3", "more-2", "start-1"]
+    );
+
+    // The totals are of all rows found, not of the page.
+    let page = find(json!({ "sort": { "field": "fee" }, "after": "more-3" }), 1);
+    assert_eq!(
+        (page.rows[0].id.as_str(), page.more, page.count),
+        ("more-1", true, 4)
+    );
+    assert_eq!(page.totals["fee"], Value::Money(1107));
+    assert_eq!(page.counts["state"]["draft"], 2);
+    let some = find(json!({ "search": "pier" }), 10);
+    assert_eq!((some.count, &some.totals["fee"]), (2, &Value::Money(1050)));
+
+    let linking = store.linking_rows(SCOPE, "start-0", 1).unwrap();
+    assert_eq!(
+        (linking.len(), linking[0].count, linking[0].rows.len()),
+        (1, 2, 1)
+    );
+    assert_eq!(linking[0].totals["fee"], Value::Money(1050));
+    assert!(store.linking_rows(SCOPE, "more-1", 1).unwrap().is_empty());
+}
+
+#[test]
+fn a_removed_section_comes_back_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    book(&store);
+    assert_eq!(
+        refused(store.remove_section(SCOPE, "places")),
+        SectionError::Linked("Places".into())
+    );
+    let before = store.sections(SCOPE).unwrap();
+    store.remove_section(SCOPE, "scenes").unwrap();
+    assert_eq!(store.sections(SCOPE).unwrap().len(), 1);
+    let gone = SectionError::UnknownSection("scenes".into());
+    let set = json!([{ "op": "set", "row": "start-1", "rev": 1, "values": {} }]);
+    assert_eq!(refused(store.write_rows(SCOPE, &batch("s", set))), gone);
+    assert_eq!(
+        refused(store.find_rows(SCOPE, "scenes", &search("", None), 9)),
+        gone
+    );
+    // Its place goes meanwhile, so that link comes back empty.
+    let pier = json!([{ "op": "remove", "row": "start-0", "rev": 1 }]);
+    store.write_rows(SCOPE, &batch("p", pier)).unwrap();
+    store.undo_section(SCOPE, "scenes").unwrap();
+    assert_eq!(store.sections(SCOPE).unwrap()[1].fields, before[1].fields);
+    let row = store.section_row(SCOPE, "start-1").unwrap();
+    assert_eq!(row.values["name"], Value::Text("Opening".into()));
+    assert!(!row.values.contains_key("place"));
+}
+
+#[test]
+fn a_full_table_comes_in_and_goes_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    book(&store);
+    let row = |i: usize| {
+        let name = Some(Value::Text(format!("Place {i}")));
+        std::collections::BTreeMap::from([("name".to_string(), name)])
+    };
+    let rows: Vec<_> = (0..MAX_ROWS - 1).map(row).collect();
+    let started = std::time::Instant::now();
+    let import = || store.import_rows(SCOPE, "places", "all", "user", rows.clone());
+    import().unwrap();
+    import().unwrap();
+    eprintln!("{} rows in: {:?}", rows.len(), started.elapsed());
+    assert_eq!(store.count_section_rows(SCOPE, "places").unwrap(), MAX_ROWS);
+    let started = std::time::Instant::now();
+    store.undo_rows(SCOPE, "all").unwrap();
+    eprintln!("and out: {:?}", started.elapsed());
+    assert_eq!(store.count_section_rows(SCOPE, "places").unwrap(), 1);
+}
+
+#[test]
+fn a_section_comes_back_only_when_there_is_room_and_what_it_links_to_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    book(&store);
+    store.remove_section(SCOPE, "scenes").unwrap();
+    store.remove_section(SCOPE, "places").unwrap();
+    assert_eq!(
+        refused(store.undo_section(SCOPE, "scenes")),
+        SectionError::UnknownSection("places".into())
+    );
+    store.undo_section(SCOPE, "places").unwrap();
+    for i in 0..39 {
+        let shape = json!({ "id": format!("s{i}"), "title": format!("S{i}"), "fields": [{ "id": "name", "label": "Name", "kind": "text" }] });
+        let new = json!({ "id": "new", "by": "user", "proposal": "new", "shape": shape });
+        offer(&store, new).unwrap();
+    }
+    assert!(matches!(
+        refused(store.undo_section(SCOPE, "scenes")),
+        SectionError::TooMany { .. }
+    ));
+    store.remove_section(SCOPE, "s0").unwrap();
+    store.undo_section(SCOPE, "scenes").unwrap();
+    assert!(store
+        .find_rows(SCOPE, "scenes", &search("", None), 9)
+        .is_ok());
 }

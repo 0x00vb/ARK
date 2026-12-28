@@ -26,6 +26,11 @@ pub(crate) fn keep_charset(old: &[u8], new: Vec<u8>) -> Vec<u8> {
     }
 }
 
+/// The cells of CSV text as they are written, by row.
+pub fn csv_rows(text: &str) -> Vec<Vec<String>> {
+    csv::rows(text)
+}
+
 /// One sheet from CSV text.
 pub fn csv_sheet(text: &str) -> crate::model::Sheet {
     csv::parse(text, csv::delimiter(text))

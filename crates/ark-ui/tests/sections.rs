@@ -155,6 +155,10 @@ async fn an_agent_writes_plain_words_and_a_wrong_one_writes_nothing() {
         .await
         .unwrap();
     assert_eq!(read["rows"][0]["values"]["Fee"], "10.50");
+    assert_eq!(
+        (&read["count"], &read["totals"]["Fee"]),
+        (&json!(1), &json!("10.50"))
+    );
     let found = w.person("rows", all.clone()).await.unwrap();
     assert_eq!(found["rows"][0]["values"]["fee"], json!({ "money": 1050 }));
     assert_eq!(found["rows"][0]["by"], "chat");
@@ -176,9 +180,24 @@ async fn a_second_edit_is_told_and_an_export_runs_nothing() {
     let first = json!({ "key": "k2", "ops": set("=2") });
     assert_eq!(w.person("write", first).await.unwrap(), json!({}));
     let second = json!({ "key": "k3", "ops": set("Dusk") });
+    let told = w.person("write", second).await.unwrap();
+    assert_eq!(told["refused"], json!({ "code": "stale" }));
+    assert_eq!(told["rows"][0]["values"]["name"], json!({ "text": "=2" }));
+    let wrong =
+        json!([{ "op": "set", "row": "k1-0", "rev": 2, "values": { "fee": { "text": "ten" } } }]);
+    let told = w
+        .person("write", json!({ "key": "k4", "ops": wrong }))
+        .await
+        .unwrap();
+    let about = json!({ "field": "Fee", "wants": "an amount" });
     assert_eq!(
-        w.person("write", second).await.unwrap(),
-        json!({ "stale": true })
+        told,
+        json!({ "refused": { "code": "wrong_kind", "about": about } })
+    );
+    let row = w.person("row", json!({ "row": "k1-0" })).await.unwrap();
+    assert_eq!(
+        (&row["row"]["rev"], &row["linking"]),
+        (&json!(2), &json!([]))
     );
     let file = w
         .person("export", json!({ "section": scenes["id"] }))
@@ -238,4 +257,62 @@ async fn a_title_reads_the_same_in_any_case_and_a_number_may_have_a_lowest() {
         .await
         .unwrap_err();
     assert!(why.contains("cannot go below 0"), "{why}");
+}
+
+#[tokio::test]
+async fn a_table_is_shown_before_it_comes_in_and_goes_with_one_undo() {
+    let w = Window::open().await;
+    let id = w.scenes().await["id"].clone();
+    let text = "name;Fee\nOpening;1.230\nNight;$ 12,50\nDawn;ten\n";
+    let shown = w
+        .person("preview", json!({ "section": id, "text": text }))
+        .await
+        .unwrap();
+    assert_eq!(
+        (&shown["count"], &shown["wrong_count"]),
+        (&json!(2), &json!(1))
+    );
+    assert_eq!(shown["columns"][1]["style"], "decimal_comma");
+    assert_eq!(shown["rows"][0]["fee"], json!({ "money": 123000 }));
+    assert_eq!(shown["wrong"][0]["line"], 4);
+    let all = json!({ "section": id });
+    let rows = w.person("rows", all.clone()).await.unwrap();
+    assert_eq!(rows["count"], 0, "a preview writes nothing");
+
+    let import =
+        |digest: &str| json!({ "section": id, "text": text, "key": "in", "digest": digest });
+    let told = w.person("import", import("other")).await.unwrap();
+    assert_eq!(
+        told["refused"],
+        json!({ "code": "stale" }),
+        "it reads otherwise than shown"
+    );
+    let import = import(shown["digest"].as_str().unwrap());
+    for _ in 0..2 {
+        let done = w.person("import", import.clone()).await.unwrap();
+        assert_eq!(done, json!({ "count": 2, "wrong_count": 1 }));
+    }
+    let rows = w.person("rows", all.clone()).await.unwrap();
+    assert_eq!(rows["totals"]["fee"], json!({ "money": 124250 }));
+    // An export comes back in as it went out.
+    let file = w.person("export", all.clone()).await.unwrap();
+    let again = json!({ "section": id, "text": file["text"] });
+    let shown = w.person("preview", again).await.unwrap();
+    assert_eq!(
+        (&shown["count"], &shown["wrong_count"]),
+        (&json!(2), &json!(0))
+    );
+    assert_eq!(shown["rows"][0]["fee"], json!({ "money": 123000 }));
+    w.person("undo_write", json!({ "key": "in" }))
+        .await
+        .unwrap();
+    assert_eq!(w.person("rows", all.clone()).await.unwrap()["count"], 0);
+
+    w.person("remove", all.clone()).await.unwrap();
+    assert!(w
+        .agent("sections.read", json!({ "section": "Scenes" }))
+        .await
+        .is_err());
+    w.person("undo", all.clone()).await.unwrap();
+    assert_eq!(w.person("rows", all).await.unwrap()["count"], 0);
 }

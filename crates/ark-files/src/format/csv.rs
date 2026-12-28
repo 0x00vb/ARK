@@ -94,11 +94,7 @@ pub fn parse(text: &str, d: u8) -> Sheet {
     parse_upto(text, d, None)
 }
 
-fn put(sheet: &mut Sheet, r: u32, c: u32, s: &mut String, was_quoted: bool) {
-    let v = std::mem::take(s);
-    if v.is_empty() {
-        return;
-    }
+fn put(sheet: &mut Sheet, r: u32, c: u32, v: String, was_quoted: bool) {
     let value = match (was_quoted, crate::model::parse_number(&v)) {
         (false, Some(n)) => Value::Number(n),
         _ => Value::Text(v),
@@ -130,10 +126,23 @@ fn rows_left(rest: &str) -> u32 {
     rows + u32::from(content)
 }
 
-/// [`parse`], stopping at the end of the row where the sheet reaches `limit` cells.
-pub fn parse_upto(text: &str, d: u8, limit: Option<usize>) -> Sheet {
-    let mut sheet = Sheet::new("Sheet1");
+/// Every cell with something in it, as it is written. Stops at the end of the row where they
+/// reach `limit`, and answers how many rows are left.
+fn cells(
+    text: &str,
+    d: u8,
+    limit: Option<usize>,
+    mut cell: impl FnMut(u32, u32, String, bool),
+) -> u32 {
     let d = d as char;
+    let mut kept = 0;
+    let mut put = |r, c, cur: &mut String, quoted| {
+        if !cur.is_empty() {
+            kept += 1;
+            cell(r, c, std::mem::take(cur), quoted);
+        }
+        kept
+    };
     let (mut r, mut c) = (0u32, 0u32);
     let mut cur = String::new();
     let mut quoted = false;
@@ -155,7 +164,7 @@ pub fn parse_upto(text: &str, d: u8, limit: Option<usize>) -> Sheet {
             quoted = true;
             was_quoted = true;
         } else if ch == d {
-            put(&mut sheet, r, c, &mut cur, was_quoted);
+            put(r, c, &mut cur, was_quoted);
             was_quoted = false;
             c += 1;
         } else if ch == '\n' || ch == '\r' {
@@ -164,20 +173,45 @@ pub fn parse_upto(text: &str, d: u8, limit: Option<usize>) -> Sheet {
                 chars.next();
                 end += 1;
             }
-            put(&mut sheet, r, c, &mut cur, was_quoted);
+            let kept = put(r, c, &mut cur, was_quoted);
             was_quoted = false;
             r += 1;
             c = 0;
-            if limit.is_some_and(|l| sheet.cells.len() >= l) {
-                sheet.unread = rows_left(&text[end..]);
-                break;
+            if limit.is_some_and(|l| kept >= l) {
+                return rows_left(&text[end..]);
             }
         } else {
             cur.push(ch);
         }
     }
-    put(&mut sheet, r, c, &mut cur, was_quoted);
-    let _ = (&mut r, &mut c);
+    put(r, c, &mut cur, was_quoted);
+    0
+}
+
+/// The rows as they are written: `1.230` stays so, where a [`Sheet`] has the number 1.23.
+pub fn rows(text: &str) -> Vec<Vec<String>> {
+    let text = text.trim_start_matches('\u{feff}');
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    cells(text, delimiter(text), None, |r, c, cell, _| {
+        let (r, c) = (r as usize, c as usize);
+        if rows.len() <= r {
+            rows.resize_with(r + 1, Vec::new);
+        }
+        if rows[r].len() <= c {
+            rows[r].resize(c + 1, String::new());
+        }
+        rows[r][c] = cell;
+    });
+    rows
+}
+
+/// [`parse`], stopping at the end of the row where the sheet reaches `limit` cells.
+pub fn parse_upto(text: &str, d: u8, limit: Option<usize>) -> Sheet {
+    let mut sheet = Sheet::new("Sheet1");
+    let unread = cells(text, d, limit, |r, c, cell, quoted| {
+        put(&mut sheet, r, c, cell, quoted)
+    });
+    sheet.unread = unread;
     // Formulas typed into a CSV stay formulas.
     let formulas: Vec<(u32, u32)> = sheet
         .cells
@@ -232,6 +266,15 @@ pub fn write(sheet: &Sheet, d: u8, crlf: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rows_keep_what_is_written() {
+        let text = "\u{feff}Name;Fee\r\n\"a;\"\"b\";1.230\r\n;2\r\n\r\n;=1+1";
+        let read = super::rows(text);
+        assert_eq!(read[..2], [["Name", "Fee"], ["a;\"b", "1.230"]]);
+        assert!(read[3].is_empty());
+        assert_eq!(read[4], ["", "=1+1"]);
+    }
+
     #[test]
     fn a_large_csv_reads_its_start_and_counts_the_rest() {
         let rows = crate::READ_CELLS / 2 + 10;

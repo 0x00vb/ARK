@@ -14,6 +14,13 @@
   `ark_core::section`, `ark_store::sections`, the window call `folder_sections`, and for agents
   `sections.list`, `sections.read`, `sections.write` and `sections.offer`. An offer changes nothing
   until the person saves it. No page draws them yet.
+- `folder_sections` gives what a screen of rows needs: totals and counts of all rows found, a sort
+  by any field, what links to a row, refusals as `{refused: {code, about}}` with the rows as they
+  are now after a stale write, `remove` with its undo, and `preview` and `import` of CSV text.
+- A `file` field: the path of a file in the project.
+- `ark_core::section_import` reads a table as rows: how a column writes amounts and dates is
+  guessed from its values, told, and the person can change it.
+- `ark_files::csv_rows`: the cells of CSV text as they are written (`1.230` is not read as 1.23).
 - Notes sit in folders. Drag a note onto a folder, or use Move to folder in its menu. A folder exists while a note is in it. `Board::folder` and `BoardChange::folder` hold its name.
 - Search in Notes, over titles, folders and what the notes say.
 - Notes link each other with `[[Name]]`. Typing `[[` offers the notes, a click opens the note or makes it, the linked note lists where it is mentioned, and links follow a new name.

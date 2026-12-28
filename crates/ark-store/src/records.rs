@@ -512,23 +512,16 @@ impl RecordTransaction<'_> {
         rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
     }
 
-    /// Rows of a section, newest first, after the row at `(seq, id)`. The query spells out what
-    /// the index `section_rows` holds, or SQLite reads every row of the project.
-    pub(crate) fn section_rows(
-        &self,
-        section: &str,
-        after: Option<(u64, String)>,
-        limit: usize,
-    ) -> Result<Vec<Value>> {
-        let (seq, id) = after.map_or((i64::MAX, None), |(seq, id)| (seq as i64, Some(id)));
+    /// Rows of a section, newest first. The query spells out what the index `section_rows`
+    /// holds, or SQLite reads every row of the project.
+    pub(crate) fn section_rows(&self, section: &str, limit: usize) -> Result<Vec<Value>> {
         let mut statement = self.tx.prepare_cached(
             "SELECT json FROM records WHERE kind='section_row' AND scope=?1
-             AND json_extract(json,'$.section')=?2 AND json_extract(json,'$.seq')<=?3
-             AND (?4 IS NULL OR json_extract(json,'$.seq')<?3 OR id>?4)
-             ORDER BY json_extract(json,'$.seq') DESC,id LIMIT ?5",
+             AND json_extract(json,'$.section')=?2
+             ORDER BY json_extract(json,'$.seq') DESC,id LIMIT ?3",
         )?;
         let rows = statement.query_map(
-            rusqlite::params![self.scope, section, seq, id, limit as i64],
+            rusqlite::params![self.scope, section, limit as i64],
             |row| row.get::<_, String>(0),
         )?;
         rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()

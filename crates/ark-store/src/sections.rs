@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ark_core::section::{
     self, Change, Decimal, FieldKind, Row, Section, SectionError, Value, Values,
 };
+use ark_core::section_import::Names;
 use ark_core::ArtifactId;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::to_value;
@@ -26,10 +27,11 @@ const BATCH: &str = "section_batch";
 pub const MAX_SECTIONS: usize = 40;
 pub const MAX_ROWS: usize = 10_000;
 pub const MAX_OPS: usize = 100;
-const PAGE: usize = 200;
 pub const MAX_OFFERS: usize = 20;
 /// Of a batch, and of the rows as they were that it keeps for its undo.
 const MAX_BATCH_BYTES: usize = 1 << 20;
+/// Of rows brought in at once.
+const MAX_IMPORT_BYTES: usize = 16 << 20;
 const MAX_ROW_BYTES: usize = 64 << 10;
 const PAST_KEPT: usize = 50;
 const BATCHES_KEPT: u64 = 200;
@@ -57,13 +59,46 @@ pub struct Offered {
     pub shape: Option<Section>,
 }
 
-/// Rows found, and whether there are more after the last.
+/// Which rows, and in what order: newest first when nothing says.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Search {
+    #[serde(default, rename = "search")]
+    pub text: String,
+    #[serde(default)]
+    pub sort: Option<Sort>,
+    /// The last row of the page before.
+    #[serde(default)]
+    pub after: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Sort {
+    pub field: String,
+    #[serde(default)]
+    pub down: bool,
+}
+
+/// Rows of one section that link to a row, by one field.
+#[derive(Clone, Debug, Serialize)]
+pub struct Linking {
+    pub section: String,
+    pub field: String,
+    pub count: usize,
+    pub totals: BTreeMap<String, Value>,
+    /// The newest.
+    pub rows: Vec<Row>,
+}
+
+/// A page of the rows found, and what all of them add up to.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Found {
     pub rows: Vec<Row>,
     pub more: bool,
     /// The names of the rows these link to, by id.
     pub names: BTreeMap<String, String>,
+    pub count: usize,
+    pub totals: BTreeMap<String, Value>,
+    pub counts: BTreeMap<String, BTreeMap<String, usize>>,
 }
 
 /// A change someone proposes. Nothing changes until the person saves it.
@@ -113,6 +148,17 @@ pub enum RowOp {
     },
 }
 
+impl RowOp {
+    pub fn row(&self) -> &str {
+        match self {
+            Self::Add { row, .. }
+            | Self::Set { row, .. }
+            | Self::Increase { row, .. }
+            | Self::Remove { row, .. } => row,
+        }
+    }
+}
+
 /// Row changes made together or not at all, once for each `key`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Batch {
@@ -152,7 +198,7 @@ struct Past {
 
 impl Store {
     pub fn sections(&self, scope: &str) -> Result<Vec<Section>> {
-        self.transact_records(scope, |tx| tx.all(SECTION))
+        self.transact_records(scope, |tx| tx.sections())
     }
 
     pub fn section_offers(&self, scope: &str) -> Result<Vec<Offered>> {
@@ -200,31 +246,47 @@ impl Store {
                 .one(OFFER, id)?
                 .ok_or_else(|| SectionError::UnknownSection(id.to_string()))?;
             let shape = tx.offered(&offer)?;
-            let past = Past {
-                section: shape.id.clone(),
-                shape: tx.one(SECTION, &shape.id)?,
-                rev: shape.rev,
-            };
-            tx.put(PAST, &past_id(&past), &past)?;
-            for old in tx.pasts(&shape.id, PAST_KEPT + 1)?.iter().skip(PAST_KEPT) {
-                tx.gone(PAST, &past_id(old))?;
-            }
-            tx.put(SECTION, &shape.id, &shape)?;
+            tx.reshape(&shape)?;
             tx.gone(OFFER, id)?;
             Ok(shape)
+        })
+    }
+
+    /// Takes a section and its rows out of sight. [`undo_section`](Self::undo_section) brings
+    /// all of it back.
+    pub fn remove_section(&self, scope: &str, id: &str) -> Result<()> {
+        self.transact_records(scope, |tx| {
+            let now = tx.section(id)?;
+            if tx.linking(id)?.iter().any(|s| s.id != id) {
+                return Err(SectionError::Linked(now.title).into());
+            }
+            tx.reshape(&Section {
+                rev: now.rev + 1,
+                removed: true,
+                ..now
+            })
         })
     }
 
     /// Takes back the last saved change. `None`: the section was new, and is gone.
     pub fn undo_section(&self, scope: &str, id: &str) -> Result<Option<Section>> {
         self.transact_records(scope, |tx| {
-            let now = tx.section(id)?;
+            let now: Section = tx
+                .one(SECTION, id)?
+                .ok_or_else(|| SectionError::UnknownSection(id.to_string()))?;
             let last = tx.pasts(id, 1)?.pop().ok_or(SectionError::Stale)?;
             let back = last.shape.as_ref().map(|past| section::revert(&now, past));
             match &back {
                 Some(shape) => {
                     tx.check_title(shape)?;
-                    tx.put(SECTION, id, shape)?
+                    tx.check_targets(shape)?;
+                    if now.removed {
+                        tx.check_room()?;
+                    }
+                    tx.put(SECTION, id, shape)?;
+                    if now.removed {
+                        tx.drop_lost_links(id)?;
+                    }
                 }
                 None if tx.count_rows(id)? > 0 => return Err(SectionError::NotEmpty.into()),
                 None if tx.linking(id)?.iter().any(|s| s.id != id) => {
@@ -239,47 +301,85 @@ impl Store {
         })
     }
 
-    /// Rows of a section with `text` in them, newest first, at most `limit`, after the row
-    /// `after`.
-    pub fn find_rows(
-        &self,
-        scope: &str,
-        id: &str,
-        text: &str,
-        after: Option<&str>,
-        limit: usize,
-    ) -> Result<Found> {
-        let text = text.trim().to_lowercase();
+    /// Rows of a section, at most `limit`, with the totals and counts of all that were found.
+    pub fn find_rows(&self, scope: &str, id: &str, by: &Search, limit: usize) -> Result<Found> {
+        let text = by.text.trim().to_lowercase();
         self.transact_records(scope, |tx| {
             let section = tx.section(id)?;
-            let mut last = match after {
-                Some(id) => Some(tx.one::<Row>(ROW, id)?.ok_or(SectionError::Stale)?),
-                None => None,
-            };
-            let mut found = Found::default();
             let mut names = BTreeMap::new();
-            loop {
-                let page = tx.rows(id, last.as_ref(), PAGE)?;
-                let ended = page.len() < PAGE;
-                last = page.last().cloned();
-                for row in page {
-                    if text.is_empty()
-                        || section.has(&row, &text)
-                        || tx.link_names(&row, &mut names)?.contains(&text)
+            let mut rows = tx.all_rows(id)?;
+            if !text.is_empty() {
+                let mut found = Vec::new();
+                for row in rows {
+                    if section.has(&row, &text) || tx.link_names(&row, &mut names)?.contains(&text)
                     {
-                        found.rows.push(row);
+                        found.push(row);
                     }
                 }
-                found.more = found.rows.len() > limit;
-                if ended || found.more {
-                    break;
-                }
+                rows = found;
             }
-            found.rows.truncate(limit);
-            for row in &found.rows {
+            if let Some(sort) = &by.sort {
+                let field = section.field(&sort.field)?;
+                if matches!(field.kind, FieldKind::Link { .. }) {
+                    for row in &rows {
+                        tx.link_names(row, &mut names)?;
+                    }
+                }
+                // Rows with nothing there go last both ways; equal ones stay newest first.
+                rows.sort_by(
+                    |a, b| match (a.values.get(&field.id), b.values.get(&field.id)) {
+                        (Some(a), Some(b)) if sort.down => field.order(b, a, &names),
+                        (Some(a), Some(b)) => field.order(a, b, &names),
+                        (a, b) => b.is_some().cmp(&a.is_some()),
+                    },
+                );
+            }
+            let mut found = Found {
+                count: rows.len(),
+                totals: section.totals(rows.iter()),
+                counts: section.counts(rows.iter()),
+                ..Found::default()
+            };
+            if let Some(after) = &by.after {
+                let last = rows.iter().position(|row| row.id == *after);
+                rows.drain(..=last.ok_or(SectionError::Stale)?);
+            }
+            found.more = rows.len() > limit;
+            rows.truncate(limit);
+            for row in &rows {
                 tx.link_names(row, &mut found.names)?;
             }
+            found.rows = rows;
             Ok(found)
+        })
+    }
+
+    /// What links to the row `id`, at most `limit` rows of each section and field.
+    pub fn linking_rows(&self, scope: &str, id: &str, limit: usize) -> Result<Vec<Linking>> {
+        self.transact_records(scope, |tx| {
+            let row = tx.row(id)?;
+            let mut linking = Vec::new();
+            for from in tx.linking(&row.section)? {
+                let rows = tx.all_rows(&from.id)?;
+                for field in from.shown() {
+                    let links = |row: &&Row| {
+                        matches!(row.values.get(&field.id), Some(Value::Link(to)) if to == id)
+                    };
+                    if !matches!(&field.kind, FieldKind::Link { section } if *section == row.section)
+                    {
+                        continue;
+                    }
+                    let found: Vec<&Row> = rows.iter().filter(links).collect();
+                    linking.push(Linking {
+                        section: from.id.clone(),
+                        field: field.id.clone(),
+                        count: found.len(),
+                        totals: from.totals(found.iter().copied()),
+                        rows: found.into_iter().take(limit).cloned().collect(),
+                    });
+                }
+            }
+            Ok(linking)
         })
     }
 
@@ -293,17 +393,64 @@ impl Store {
 
     /// Runs a batch. The same batch again changes nothing.
     pub fn write_rows(&self, scope: &str, batch: &Batch) -> Result<()> {
+        self.run_batch(scope, batch, MAX_OPS, MAX_BATCH_BYTES)
+    }
+
+    /// Adds rows read from elsewhere, as one batch with one undo.
+    pub fn import_rows(
+        &self,
+        scope: &str,
+        section: &str,
+        key: &str,
+        by: &str,
+        rows: Vec<Values>,
+    ) -> Result<()> {
+        let add = |(at, values)| RowOp::Add {
+            section: section.to_string(),
+            row: format!("{key}-{at}"),
+            values,
+        };
+        let batch = Batch {
+            key: key.to_string(),
+            by: by.to_string(),
+            ops: rows.into_iter().enumerate().map(add).collect(),
+        };
+        self.run_batch(scope, &batch, MAX_ROWS, MAX_IMPORT_BYTES)
+    }
+
+    /// The rows the links of `section` may point to, by name.
+    pub fn names_to_link(&self, scope: &str, section: &Section) -> Result<Names> {
+        self.transact_records(scope, |tx| {
+            let mut names = Names::new();
+            for field in section.shown() {
+                let FieldKind::Link { section: to } = &field.kind else {
+                    continue;
+                };
+                let to = tx.section(to)?;
+                let mut known: BTreeMap<String, Option<String>> = BTreeMap::new();
+                for row in tx.all_rows(&to.id)? {
+                    let id = Some(row.id.clone());
+                    let name = to.name_of(&row).trim().to_lowercase();
+                    known.entry(name).and_modify(|id| *id = None).or_insert(id);
+                }
+                names.insert(to.id, known);
+            }
+            Ok(names)
+        })
+    }
+
+    fn run_batch(&self, scope: &str, batch: &Batch, max: usize, max_bytes: usize) -> Result<()> {
         section::check_id(&batch.key)?;
-        if batch.ops.len() > MAX_OPS {
+        if batch.ops.len() > max {
             return Err(SectionError::TooMany {
                 what: "changes at once",
-                max: MAX_OPS,
+                max,
             }
             .into());
         }
         let text = serde_json::to_vec(batch)?;
-        if text.len() > MAX_BATCH_BYTES {
-            return Err(SectionError::TooBig(MAX_BATCH_BYTES).into());
+        if text.len() > max_bytes {
+            return Err(SectionError::TooBig(max_bytes).into());
         }
         let digest = ArtifactId::of_bytes(&text).0;
         self.transact_records(scope, |tx| {
@@ -315,6 +462,7 @@ impl Store {
                 };
             }
             let mut written = Written::default();
+            let mut seen = BTreeSet::new();
             for op in &batch.ops {
                 if let RowOp::Add { row, .. } = op {
                     let number = row.rsplit_once('-').filter(|(key, _)| *key == batch.key);
@@ -323,12 +471,12 @@ impl Store {
                     }
                 }
                 let touched = tx.run(op, &batch.by)?;
-                if !written.touched.iter().any(|t| t.id == touched.id) {
+                if seen.insert(touched.id.clone()) {
                     written.touched.push(touched);
                 }
             }
             tx.check_whole(&written.touched)?;
-            fits(&written, MAX_BATCH_BYTES)?;
+            fits(&written, max_bytes)?;
             let seq = tx.last_batch()? + 1;
             tx.put(BATCH, &batch_id(seq), &written)?;
             if let Some(old) = seq.checked_sub(BATCHES_KEPT) {
@@ -429,8 +577,31 @@ impl RecordTransaction<'_> {
             .unwrap_or(0))
     }
 
+    fn check_room(&self) -> Result<()> {
+        match self.sections()?.len() < MAX_SECTIONS {
+            true => Ok(()),
+            false => Err(SectionError::TooMany {
+                what: "sections",
+                max: MAX_SECTIONS,
+            }
+            .into()),
+        }
+    }
+
+    /// Refuses a shape that links to a section that is not there.
+    fn check_targets(&self, shape: &Section) -> Result<()> {
+        for field in &shape.fields {
+            if let FieldKind::Link { section } = &field.kind {
+                if *section != shape.id {
+                    self.section(section)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn check_title(&self, shape: &Section) -> Result<()> {
-        let sections: Vec<Section> = self.all(SECTION)?;
+        let sections = self.sections()?;
         let same = |s: &Section| s.id != shape.id && section::same_name(&s.title, &shape.title);
         match sections.iter().any(same) {
             true => Err(SectionError::Taken(shape.title.clone()).into()),
@@ -440,7 +611,7 @@ impl RecordTransaction<'_> {
 
     /// Sections with a field, shown or removed, that points to the section `id`.
     fn linking(&self, id: &str) -> Result<Vec<Section>> {
-        let mut sections: Vec<Section> = self.all(SECTION)?;
+        let mut sections = self.sections()?;
         sections.retain(|s| {
             s.fields
                 .iter()
@@ -486,21 +657,14 @@ impl RecordTransaction<'_> {
     /// Refuses when a row still links to one of the rows `ids` of `section`.
     fn check_unlinked(&self, section: &str, ids: &BTreeSet<&str>) -> Result<()> {
         for from in self.linking(section)? {
-            let mut last = None;
-            loop {
-                let page = self.rows(&from.id, last.as_ref(), PAGE)?;
-                let mut values = page.iter().flat_map(|row| row.values.values());
-                let linked = values.find_map(|value| match value {
-                    Value::Link(id) if ids.contains(id.as_str()) => Some(id.clone()),
-                    _ => None,
-                });
-                if let Some(id) = linked {
-                    return Err(SectionError::Linked(id).into());
-                }
-                if page.len() < PAGE {
-                    break;
-                }
-                last = page.into_iter().last();
+            let rows = self.all_rows(&from.id)?;
+            let mut values = rows.iter().flat_map(|row| row.values.values());
+            let linked = values.find_map(|value| match value {
+                Value::Link(id) if ids.contains(id.as_str()) => Some(id.clone()),
+                _ => None,
+            });
+            if let Some(id) = linked {
+                return Err(SectionError::Linked(id).into());
             }
         }
         Ok(())
@@ -527,18 +691,61 @@ impl RecordTransaction<'_> {
         read(self.records_page_matching(PAST, "section", id, "rev", None, limit)?)
     }
 
-    fn rows(&self, id: &str, after: Option<&Row>, limit: usize) -> Result<Vec<Row>> {
-        let after = after.map(|row| (row.seq, self.key(&row.id)));
-        read(self.section_rows(id, after, limit)?)
+    /// Every row of a section, newest first.
+    fn all_rows(&self, id: &str) -> Result<Vec<Row>> {
+        read(self.section_rows(id, MAX_ROWS)?)
     }
 
     fn count_rows(&self, id: &str) -> Result<usize> {
         Ok(self.count_section_rows(id)?)
     }
 
+    /// By title, so an edit does not move one in a list.
+    fn sections(&self) -> Result<Vec<Section>> {
+        let mut sections: Vec<Section> = self.all(SECTION)?;
+        sections.retain(|section| !section.removed);
+        sections.sort_by_key(|section| section.title.to_lowercase());
+        Ok(sections)
+    }
+
+    /// Writes a section's new shape and keeps the one it had.
+    fn reshape(&self, shape: &Section) -> Result<()> {
+        let past = Past {
+            section: shape.id.clone(),
+            shape: self.one(SECTION, &shape.id)?,
+            rev: shape.rev,
+        };
+        self.put(PAST, &past_id(&past), &past)?;
+        for old in self.pasts(&shape.id, PAST_KEPT + 1)?.iter().skip(PAST_KEPT) {
+            self.gone(PAST, &past_id(old))?;
+        }
+        self.put(SECTION, &shape.id, shape)
+    }
+
+    /// Empties the links of a section to rows that went while it was out of sight.
+    fn drop_lost_links(&self, id: &str) -> Result<()> {
+        for mut row in self.all_rows(id)? {
+            let mut lost = Vec::new();
+            for (field, value) in &row.values {
+                if let Value::Link(to) = value {
+                    if self.one::<Row>(ROW, to)?.is_none() {
+                        lost.push(field.clone());
+                    }
+                }
+            }
+            if !lost.is_empty() {
+                row.values.retain(|field, _| !lost.contains(field));
+                row.rev += 1;
+                self.put(ROW, &row.id, &row)?;
+            }
+        }
+        Ok(())
+    }
+
     fn section(&self, id: &str) -> Result<Section> {
         Ok(self
-            .one(SECTION, id)?
+            .one::<Section>(SECTION, id)?
+            .filter(|section| !section.removed)
             .ok_or_else(|| SectionError::UnknownSection(id.to_string()))?)
     }
 
@@ -555,13 +762,7 @@ impl RecordTransaction<'_> {
                 if self.one::<Section>(SECTION, &shape.id)?.is_some() {
                     return Err(SectionError::Taken(shape.title.clone()).into());
                 }
-                if self.list_records(SECTION)?.len() >= MAX_SECTIONS {
-                    return Err(SectionError::TooMany {
-                        what: "sections",
-                        max: MAX_SECTIONS,
-                    }
-                    .into());
-                }
+                self.check_room()?;
                 shape.clone()
             }
             Proposal::Edit {
@@ -577,13 +778,7 @@ impl RecordTransaction<'_> {
             }
         };
         self.check_title(&shape)?;
-        for field in &shape.fields {
-            if let FieldKind::Link { section } = &field.kind {
-                if *section != shape.id {
-                    self.section(section)?;
-                }
-            }
-        }
+        self.check_targets(&shape)?;
         Ok(shape)
     }
 
@@ -595,7 +790,7 @@ impl RecordTransaction<'_> {
                 if self.one::<Row>(ROW, row)?.is_some() {
                     return Err(SectionError::Taken(row.clone()).into());
                 }
-                let last = self.rows(section, None, 1)?;
+                let last: Vec<Row> = read(self.section_rows(section, 1)?)?;
                 let new = Row {
                     id: row.clone(),
                     section: section.clone(),

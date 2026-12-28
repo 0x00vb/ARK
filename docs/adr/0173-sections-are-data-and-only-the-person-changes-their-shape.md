@@ -12,7 +12,7 @@ them. Generated code would give each list its own look, its own bugs and its own
 
 | Decision | Detail |
 |---|---|
-| A section is data | `ark_core::section`: a title, fields of six kinds, a list or board view. No code, no colour, no markup |
+| A section is data | `ark_core::section`: a title, fields of seven kinds, a list or board view. No code, no colour, no markup |
 | One set of rules | `section::apply` changes a shape and `Section::write` changes a row, for the person, an agent and an app |
 | An agent offers, the person saves | `sections.offer` stores an offer that changes nothing. Save, discard and undo exist only in the window's `folder_sections` call |
 | Values are typed | Amounts are integers in minor units, numbers have four exact decimals, dates and options are checked. A model writes plain words and `Field::read` turns them into values |
@@ -21,6 +21,10 @@ them. Generated code would give each list its own look, its own bugs and its own
 | A row's id is never used again | It is the key of the batch that added it, `-` and a number, and a key runs once. An old screen or an old undo cannot reach another row |
 | Existing records | Six kinds in the scoped record store, their ids under the project's. No new table; one index, over rows |
 | No business names in ARK | Templates belong to the app |
+| Read whole | A list, a search, a sort and their totals read every row of the section: one path, right for the most rows a section has (about 80 ms in a debug build) |
+| A file is a path | A file field names a file of the project. It is added, opened and edited as any other, by the person or an agent; a section keeps no copy. The section checks the path's words; the project's file calls resolve it and refuse one that leaves the folder |
+| Brought in after a look | The window call `preview` tells how it read each column, which ones it is not sure of, and the lines that do not fit. `import` takes the preview's digest and is refused when the table reads otherwise now. It then runs as one batch, with one undo |
+| Removed, not deleted | A removed section keeps its rows out of sight. Undo brings all of it back, without links to rows that went meanwhile. It is refused while a section it links to is out of sight |
 | Loaded when needed | `TurnTools::on_demand`: the capability index names the four actions, and the model loads the one it needs |
 
 ## Consequences
@@ -32,8 +36,8 @@ them. Generated code would give each list its own look, its own bugs and its own
 - The last 200 batches of a project can be undone. Every batch leaves its key and a digest for
   ever: sent again it changes nothing, and it is refused if it was undone, however late.
 - A row has at most 64 KiB, and a batch at most 1 MiB with the rows it keeps for its undo.
-- With 40 sections of 10,000 rows (debug build, one Mac): a write 2 ms, a page 3 ms, a search of
-  a whole section 88 ms. Removing rows reads each section that links to theirs, once a batch.
+- With 40 sections of 10,000 rows (debug build, one Mac): a write 2 ms, a page or a search
+  80 to 90 ms. Removing rows reads each section that links to theirs, once a batch.
 - A row or a section that others link to cannot be removed. Nothing points at what is gone.
 - Each request that can use sections carries one more line in the capability index (about 23
   tokens in the simulated benchmark). The schemas are loaded on demand: offered directly they

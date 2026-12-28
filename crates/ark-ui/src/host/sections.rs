@@ -6,12 +6,19 @@ use ark_interact::ark_orchestrate::OrchError;
 use ark_sdk::prelude::ark_core::section::{
     Currency, FieldKind, Row, Section, SectionError, Value as Cell,
 };
-use ark_store::sections::{Batch, Offer, Proposal, RowOp, SectionsError, MAX_ROWS};
+use ark_sdk::prelude::ark_core::{self, section_import as import};
+use ark_sdk::prelude::ark_files;
+use ark_store::sections::{Batch, Offer, Proposal, RowOp, Search, SectionsError, MAX_ROWS};
 use serde::Deserialize;
 
 use super::*;
 
 const ROWS: usize = 200;
+/// Rows of each section shown inside a row they link to.
+const LINKING: usize = 20;
+/// Lines of a table shown before it comes in, and lines told that do not fit.
+const PREVIEW: usize = 50;
+const MAX_TABLE: usize = 16 << 20;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", content = "input", rename_all = "snake_case")]
@@ -19,10 +26,12 @@ enum Operation {
     List {},
     Rows {
         section: String,
-        #[serde(default)]
-        search: String,
-        #[serde(default)]
-        after: Option<String>,
+        #[serde(flatten)]
+        by: Search,
+    },
+    /// One row as it is now, and what links to it.
+    Row {
+        row: String,
     },
     Offer(Proposal),
     Save {
@@ -45,6 +54,54 @@ enum Operation {
     Export {
         section: String,
     },
+    Remove {
+        section: String,
+    },
+    /// What `text` (CSV) would add, before anything is written.
+    Preview(Table),
+    /// Adds the lines that fit, all or none. `undo_write` with `key` takes them all back.
+    Import {
+        key: String,
+        /// The preview's. When the lines read otherwise now, nothing comes in.
+        digest: String,
+        #[serde(flatten)]
+        table: Table,
+    },
+}
+
+#[derive(Deserialize)]
+struct Table {
+    section: String,
+    text: String,
+    /// What the person changed about each column.
+    #[serde(default)]
+    columns: Option<Vec<import::Pick>>,
+}
+
+impl Table {
+    /// The table as it reads now, and a digest of that.
+    fn read(
+        &self,
+        store: &ark_store::Store,
+        scope: &str,
+    ) -> Result<(import::Import, String), SectionsError> {
+        if self.text.len() > MAX_TABLE {
+            return Err(SectionError::TooBig(MAX_TABLE).into());
+        }
+        let section = find(store, scope, &self.section)?;
+        let names = store.names_to_link(scope, &section)?;
+        let table = ark_files::csv_rows(&self.text);
+        let import = import::read(&section, &table, self.columns.as_deref(), &names)?;
+        let digest = ark_core::ArtifactId::of_bytes(&serde_json::to_vec(&import)?).0;
+        Ok((import, digest))
+    }
+}
+
+fn find(store: &ark_store::Store, scope: &str, id: &str) -> Result<Section, SectionsError> {
+    let mut sections = store.sections(scope)?.into_iter();
+    Ok(sections
+        .find(|section| section.id == id)
+        .ok_or_else(|| SectionError::UnknownSection(id.to_string()))?)
 }
 
 impl Host {
@@ -62,6 +119,10 @@ impl Host {
         let o = self.siblings.project_orchestrator(&top.id)?;
         let input = params.get("input").cloned().unwrap_or_else(|| json!({}));
         let operation = serde_json::from_value(json!({ "op": params["op"], "input": input }))?;
+        let touched: Vec<String> = match &operation {
+            Operation::Write { ops, .. } => ops.iter().map(|op| op.row().to_string()).collect(),
+            _ => Vec::new(),
+        };
         let done = match operation {
             Operation::List {} => o.read_sections(|store, scope| {
                 let mut listed = Vec::new();
@@ -71,13 +132,13 @@ impl Host {
                 }
                 Ok(json!({ "sections": listed, "offers": store.section_offers(scope)? }))
             }),
-            Operation::Rows {
-                section,
-                search,
-                after,
-            } => o.read_sections(|store, scope| {
-                let found = store.find_rows(scope, &section, &search, after.as_deref(), ROWS)?;
+            Operation::Rows { section, by } => o.read_sections(|store, scope| {
+                let found = store.find_rows(scope, &section, &by, ROWS)?;
                 Ok(serde_json::to_value(found)?)
+            }),
+            Operation::Row { row } => o.read_sections(|store, scope| {
+                let linking = store.linking_rows(scope, &row, LINKING)?;
+                Ok(json!({ "row": store.section_row(scope, &row)?, "linking": linking }))
             }),
             Operation::Offer(mut what) => {
                 let id = uuid::Uuid::new_v4().to_string();
@@ -114,20 +175,51 @@ impl Host {
                 Ok(json!({}))
             }),
             Operation::Export { section } => o.read_sections(|store, scope| {
-                let shape = store
-                    .sections(scope)?
-                    .into_iter()
-                    .find(|s| s.id == section)
-                    .ok_or(SectionError::UnknownSection(section))?;
-                let found = store.find_rows(scope, &shape.id, "", None, MAX_ROWS)?;
+                let shape = find(store, scope, &section)?;
+                let found = store.find_rows(scope, &shape.id, &Search::default(), MAX_ROWS)?;
                 let name = format!("{}.csv", shape.title);
                 Ok(json!({ "name": name, "text": csv(&shape, &found.rows, &found.names) }))
             }),
+            Operation::Remove { section } => o.change_sections(PERSON, |store, scope| {
+                store.remove_section(scope, &section)?;
+                Ok(json!({}))
+            }),
+            Operation::Preview(table) => o.read_sections(|store, scope| {
+                let (mut import, digest) = table.read(store, scope)?;
+                let (fits, wrong) = (import.rows.len(), import.wrong.len());
+                import.rows.truncate(PREVIEW);
+                import.wrong.truncate(PREVIEW);
+                let mut told = serde_json::to_value(import)?;
+                told["count"] = json!(fits);
+                told["wrong_count"] = json!(wrong);
+                told["digest"] = json!(digest);
+                Ok(told)
+            }),
+            Operation::Import { key, digest, table } => {
+                o.change_sections(PERSON, |store, scope| {
+                    let (import, now) = table.read(store, scope)?;
+                    if now != digest {
+                        return Err(SectionError::Stale.into());
+                    }
+                    let (count, wrong) = (import.rows.len(), import.wrong.len());
+                    store.import_rows(scope, &table.section, &key, PERSON, import.rows)?;
+                    Ok(json!({ "count": count, "wrong_count": wrong }))
+                })
+            }
         };
         match done {
-            // Someone changed it first. The page shows both and the person picks.
-            Err(OrchError::Sections(SectionsError::Refused(SectionError::Stale))) => {
-                Ok(json!({ "stale": true }))
+            // The page has its own words for each code. When someone changed a row first, it shows
+            // both and the person picks.
+            Err(OrchError::Sections(SectionsError::Refused(why))) => {
+                let mut told = json!({ "refused": why });
+                if why == SectionError::Stale {
+                    let now = |row: &String| {
+                        o.read_sections(|store, scope| store.section_row(scope, row))
+                            .ok()
+                    };
+                    told["rows"] = json!(touched.iter().filter_map(now).collect::<Vec<_>>());
+                }
+                Ok(told)
             }
             done => Ok(done?),
         }

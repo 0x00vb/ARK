@@ -13,7 +13,7 @@ use ark_core::section::{
     ViewKind,
 };
 use ark_core::{ActionDescriptor, RiskTier};
-use ark_store::sections::{Batch, Offer, Proposal, RowOp};
+use ark_store::sections::{Batch, Offer, Proposal, RowOp, Search};
 use ark_tools::{ActionOutput, Adapter, AdapterError, RunCtx};
 use serde::Deserialize;
 use serde_json::{json, Map, Value as Json};
@@ -38,10 +38,8 @@ pub(crate) struct SectionTools {
 #[derive(Deserialize)]
 struct ReadInput {
     section: String,
-    #[serde(default)]
-    search: String,
-    #[serde(default)]
-    after: Option<String>,
+    #[serde(flatten)]
+    by: Search,
 }
 
 #[derive(Deserialize)]
@@ -105,6 +103,7 @@ enum KindInput {
     Date,
     Choice,
     Link,
+    File,
 }
 
 #[derive(Deserialize)]
@@ -161,6 +160,7 @@ fn field(input: FieldInput, sections: &[Section]) -> Result<Field, SectionError>
         KindInput::Text => FieldKind::Text,
         KindInput::Number => FieldKind::Number { min: input.min },
         KindInput::Date => FieldKind::Date,
+        KindInput::File => FieldKind::File,
         KindInput::Money => FieldKind::Money {
             currency: input.currency.clone().ok_or_else(|| wrong("a currency"))?,
         },
@@ -195,6 +195,7 @@ impl OfferInput {
                 view: ViewKind::List,
                 fields: fields.collect::<Result<_, _>>()?,
                 rev: 0,
+                removed: false,
             };
             if let Some(view) = self.view {
                 shape.view = view_of(&view, &shape)?;
@@ -281,6 +282,7 @@ fn describe(section: &Section, sections: &[Section]) -> Json {
                     json!(format!("amount in {}", String::from(currency.clone())))
                 }
                 FieldKind::Date => json!("date, YYYY-MM-DD"),
+                FieldKind::File => json!("the path of a file in the project"),
                 FieldKind::Choice { options } => json!(options
                     .iter()
                     .filter(|o| !o.removed)
@@ -341,13 +343,7 @@ impl SectionTools {
                 let input: ReadInput = serde_json::from_value(input)?;
                 let section = named(&sections, &input.section).map_err(refused)?;
                 let found = orch.read_sections(|store, scope| {
-                    store.find_rows(
-                        scope,
-                        &section.id,
-                        &input.search,
-                        input.after.as_deref(),
-                        READ,
-                    )
+                    store.find_rows(scope, &section.id, &input.by, READ)
                 })?;
                 let rows = found
                     .rows
@@ -355,6 +351,12 @@ impl SectionTools {
                     .map(|row| plain(section, row, &found.names));
                 let mut told =
                     json!({ "section": section.title, "rows": rows.collect::<Vec<_>>() });
+                told["count"] = json!(found.count);
+                let totals = section.shown().filter_map(|f| {
+                    let total = found.totals.get(&f.id)?;
+                    Some((f.label.clone(), json!(f.show(total))))
+                });
+                told["totals"] = Json::Object(totals.collect());
                 if let Some(row) = found.rows.last().filter(|_| found.more) {
                     told["more_after"] = json!(row.id);
                 }
@@ -450,7 +452,7 @@ impl Adapter for SectionTools {
             .volatile(),
             ActionDescriptor::new(
                 SECTIONS_READ,
-                "read rows of a section, newest first; `more_after` in the answer goes in `after` for the next ones",
+                "read rows of a section, newest first, with the count and totals of all that match; `more_after` in the answer goes in `after` for the next ones",
                 RiskTier::Read,
             )
             .volatile()
@@ -493,7 +495,7 @@ impl Adapter for SectionTools {
                     "add": { "type": "array", "description": "fields; a new section's first is text and names each row", "items": {
                         "type": "object", "required": ["label", "kind"], "properties": {
                             "label": { "type": "string" },
-                            "kind": { "type": "string", "enum": ["text", "number", "money", "date", "choice", "link"] },
+                            "kind": { "type": "string", "enum": ["text", "number", "money", "date", "choice", "link", "file"] },
                             "options": options.clone(),
                             "min": { "type": "string", "description": "number: the lowest it may be, like \"0\"" },
                             "currency": { "type": "string", "description": "money: USD, ARS" },

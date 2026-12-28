@@ -39,6 +39,7 @@ function section(el, ark) {
     timer = setTimeout(save, REST);
   });
   field.addEventListener("blur", save);
+  window.addEventListener("pagehide", save);
 
   const load = async () => {
     try {
@@ -54,7 +55,7 @@ function section(el, ark) {
   };
   el.append(field, said);
   load();
-  return { refresh: load, dispose: save };
+  return { refresh: load, dispose: () => { window.removeEventListener("pagehide", save); void save(); } };
 }
 
 export function registerInstructions(ark) {

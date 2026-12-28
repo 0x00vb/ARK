@@ -14,8 +14,8 @@ will use it before you build it") had to be repeated to each agent, and again to
 | One text | `ark_runtime::instructions`: one record in the store, at most 4000 characters, written in Settings, Agents. No text changes nothing in any prompt |
 | Where it goes | After an agent's own instructions in the system prompt, for every agent, helper and ARK itself. The agent's own role wins where the two disagree |
 | Cache | The text is part of the stable system prompt. It changes only when the person changes it, so a provider's prefix cache is written again once per change |
-| Who writes it | Only the person, in a window (`instructions_set`). No tool writes it |
-| Every computer | `instructions_share` crosses to linked and joined computers, both ways. The newest text wins by the time it was written; a new text is always later than the one it replaces, so a clock that runs ahead cannot hold an old text |
+| Who writes it | The person, in a window (`instructions_set`), on any of their computers. No tool writes it |
+| Every computer | `instructions_share` crosses to linked and joined computers, both ways. The newest text wins by the time it was written; a new text is always later than the one it replaces, so a clock that runs ahead cannot hold an old text. Two texts written on computers that did not see each other are ordered by their clocks |
 | A computer that is away | It hears the text when it answers again, with the listing of its agents |
 | An older ARK | It does not know the call and keeps its own agents as they were |
 

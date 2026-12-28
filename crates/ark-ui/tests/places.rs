@@ -4134,7 +4134,91 @@ async fn the_schedules_of_agents_on_the_linked_computer_are_listed_and_kept_ther
         "other"
     );
     ask("delete", here.clone(), Some(id)).await.unwrap();
-    assert_eq!(ask("list", here, None).await.unwrap(), json!([]));
+    assert_eq!(ask("list", here.clone(), None).await.unwrap(), json!([]));
+
+    // Tasks: only what this computer lists is changed from here.
+    let hers = b
+        .call(
+            "folder_board",
+            json!({"project": there, "op": "add", "input": {"title": "Loner's", "owner": "loner"}}),
+        )
+        .await
+        .unwrap();
+    let theirs = b
+        .call(
+            "folder_board",
+            json!({"project": there, "op": "board_add", "input": {"goal": "Loner's board"}}),
+        )
+        .await
+        .unwrap();
+    b.call(
+        "folder_board",
+        json!({"project": there, "op": "add", "input": {"title": "On it", "owner": "loner", "board": theirs["id"]}}),
+    )
+    .await
+    .unwrap();
+    let board = async |op: &str, input: Value| {
+        a.call(
+            "folder_board",
+            json!({"project": here, "place": "vps", "op": op, "input": input}),
+        )
+        .await
+    };
+    let mine = board("add", json!({"title": "Scout's", "owner": "scout"}))
+        .await
+        .unwrap();
+    board(
+        "change",
+        json!({"item": mine["id"], "change": {"title": "Scout's own"}}),
+    )
+    .await
+    .unwrap();
+    for (op, input) in [
+        (
+            "change",
+            json!({"item": hers["id"], "change": {"title": "x"}}),
+        ),
+        ("remove", json!({"item": hers["id"]})),
+        ("board_remove", json!({"board": "no-such-board"})),
+        ("board_remove", json!({"board": theirs["id"]})),
+        ("add", json!({"title": "x", "owner": "loner"})),
+    ] {
+        board(op, input.clone())
+            .await
+            .expect_err(&format!("{op} {input}"));
+    }
+    // Scout's task went on the latest board, beside loner's: it is renamed, never removed.
+    board(
+        "board_change",
+        json!({"board": theirs["id"], "change": {"goal": "Shared"}}),
+    )
+    .await
+    .unwrap();
+    // A board made from here is changed from here while it is still empty.
+    let new = board("board_add", json!({"goal": "New"})).await.unwrap();
+    board(
+        "board_change",
+        json!({"board": new["id"], "change": {"goal": "Newer"}}),
+    )
+    .await
+    .unwrap();
+    board("board_remove", json!({"board": new["id"]}))
+        .await
+        .unwrap();
+    let there_now = b
+        .call(
+            "folder_board",
+            json!({"project": there, "op": "list", "input": {}}),
+        )
+        .await
+        .unwrap();
+    let titles: Vec<_> = there_now["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Loner's", "On it", "Scout's own"], "{there_now}");
     // A made-there agent's schedule is listed the same way, from its own folder.
     let theirs = ask("list", keeper["project"].clone(), None).await.unwrap();
     assert_eq!(theirs[0]["agent"], "keeper", "{theirs}");

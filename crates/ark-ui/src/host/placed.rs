@@ -978,12 +978,70 @@ impl Host {
             other => anyhow::bail!("there is no board operation `{other}`"),
         };
         if let Some(kind) = change {
+            self.placed_work_is_ours(project, place, &chat, &names, kind, &input)
+                .await?;
             return match tokio::time::timeout(CHANGE, self.place_op(&chat, kind, input)).await {
                 Ok(answer) => answer,
                 Err(_) => anyhow::bail!("{place} did not answer in time"),
             };
         }
-        let asked = self.place_op(&chat, ResourceOperationKind::Board, json!({}));
+        self.placed_board_view(project, place, &chat, &names).await
+    }
+
+    /// Refuses a change of an item, a board or an owner the person does not see here.
+    async fn placed_work_is_ours(
+        &self,
+        project: &str,
+        place: &str,
+        chat: &HeldChat,
+        names: &[String],
+        kind: ResourceOperationKind,
+        input: &Value,
+    ) -> anyhow::Result<()> {
+        if ark_interact::held::is_mirror(&self.engine, project) {
+            return Ok(());
+        }
+        let owner = input["owner"]
+            .as_str()
+            .or(input["change"]["owner"].as_str());
+        if let Some(owner) = owner.filter(|o| *o != ark_interact::ark_orchestrate::board::PERSON) {
+            anyhow::ensure!(
+                names.iter().any(|n| n == owner),
+                "{owner} does not work on {place}"
+            );
+        }
+        let (item, board) = (&input["item"], &input["board"]);
+        if item.is_null() && board.is_null() {
+            return Ok(());
+        }
+        let asked = self.place_op(chat, ResourceOperationKind::Board, json!({}));
+        let Ok(view) = tokio::time::timeout(READ, asked).await else {
+            anyhow::bail!("{place} did not answer in time");
+        };
+        let view = view?;
+        let items = view["items"].as_array().map_or(&[][..], Vec::as_slice);
+        let ours = |i: &Value| names.iter().any(|n| i["owner"] == n.as_str());
+        let item_ok = item.is_null() || items.iter().any(|i| i["id"] == *item && ours(i));
+        // A new board has no items yet: it is refused only for holding others'.
+        let mut on_board = items.iter().filter(|i| i["board"] == *board).peekable();
+        let board_ok = board.is_null() || on_board.peek().is_none() || on_board.clone().any(ours);
+        anyhow::ensure!(item_ok && board_ok, "that is no longer on {place}");
+        // Removing a board removes its items.
+        anyhow::ensure!(
+            kind != ResourceOperationKind::BoardDelete || on_board.all(ours),
+            "Other agents have tasks there too"
+        );
+        Ok(())
+    }
+
+    async fn placed_board_view(
+        &self,
+        project: &str,
+        place: &str,
+        chat: &HeldChat,
+        names: &[String],
+    ) -> anyhow::Result<Value> {
+        let asked = self.place_op(chat, ResourceOperationKind::Board, json!({}));
         let Ok(view) = tokio::time::timeout(READ, asked).await else {
             anyhow::bail!("{place} did not answer in time");
         };

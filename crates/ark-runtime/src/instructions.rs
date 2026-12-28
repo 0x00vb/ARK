@@ -5,9 +5,12 @@
 use crate::AgentError;
 use ark_store::Store;
 use serde::{Deserialize, Serialize};
+use std::sync::{Mutex, PoisonError};
 
 const KIND: &str = "every_agent_instructions";
 const ID: &str = "person";
+/// Held from the read of what is kept to the write that depends on it.
+static WRITING: Mutex<()> = Mutex::new(());
 
 /// The most characters the text may have, as for one agent's standing instructions.
 pub const MAX_CHARS: usize = 4000;
@@ -41,6 +44,7 @@ fn write(store: &Store, new: &Instructions) -> Result<(), AgentError> {
 /// Keep what the person wrote here at `now_ms`. Always newer than what was kept, also when
 /// another computer's clock runs ahead.
 pub fn set(store: &Store, text: &str, now_ms: i64) -> Result<Instructions, AgentError> {
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let kept = read(store)?;
     let new = Instructions {
         text: text.trim().to_string(),
@@ -53,6 +57,7 @@ pub fn set(store: &Store, text: &str, now_ms: i64) -> Result<Instructions, Agent
 /// Take what another of the person's computers keeps when it is newer. Returns what is kept
 /// here after it.
 pub fn take_newer(store: &Store, theirs: Instructions) -> Result<Instructions, AgentError> {
+    let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let kept = read(store)?;
     if theirs.at_ms <= kept.at_ms {
         return Ok(kept);

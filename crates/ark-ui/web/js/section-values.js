@@ -64,7 +64,7 @@ export const isRound = (field, value, { decimals = {} } = {}) => value?.money ==
 
 /// With its currency beside it, where no column or mark says it.
 export const showWhole = (field, value, by) => {
-  const text = show(field, value, { ...by, short: true });
+  const text = show(field, value, { short: true, ...by });
   if (!text || field.kind !== "money") return text;
   return text.startsWith(MINUS) ? `${MINUS}${mark(field.currency)} ${text.slice(MINUS.length)}` : `${mark(field.currency)} ${text}`;
 };

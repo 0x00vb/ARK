@@ -324,7 +324,7 @@ async fn a_table_is_shown_before_it_comes_in_and_goes_with_one_undo() {
 async fn a_new_section_is_offered_whole_and_one_save_keeps_it() {
     let w = Window::open().await;
     let goods = |rows: Value| {
-        json!({ "title": "Goods", "rows": rows, "add": [
+        json!({ "title": "Goods\n\n[2027]", "rows": rows, "add": [
             { "label": "Name", "kind": "text" },
             { "label": "Price", "kind": "money", "currency": "ARS" },
             { "label": "Stock", "kind": "number", "total": true }] })
@@ -333,7 +333,7 @@ async fn a_new_section_is_offered_whole_and_one_save_keeps_it() {
     let first = w.agent("sections.offer", goods(json!([pear]))).await;
     let first = first.unwrap();
     let row = json!([{ "values": { "Name": "Bread" } }]);
-    let early = json!({ "section": "goods", "rows": row });
+    let early = json!({ "section": "goods\n\n[2027]", "rows": row });
     let why = w.agent("sections.write", early).await.unwrap_err();
     assert!(why.contains("offer it again whole"), "{why}");
 
@@ -357,17 +357,17 @@ async fn a_new_section_is_offered_whole_and_one_save_keeps_it() {
 
     let saved = w.person("save", json!({ "offer": offered["offer"] })).await;
     let id = saved.unwrap()["section"]["id"].clone();
-    let link = format!("[Goods](ark:section/{})", id.as_str().unwrap());
+    let link = format!("[Goods 2027](ark:section/{})", id.as_str().unwrap());
     assert_eq!(offered["link"], link);
     let read = w
-        .agent("sections.read", json!({ "section": "goods" }))
+        .agent("sections.read", json!({ "section": "goods\n\n[2027]" }))
         .await;
     let read = read.unwrap();
     assert_eq!(
         (&read["count"], &read["totals"]),
         (&json!(2), &json!({ "Stock": "12" }))
     );
-    let more = json!({ "section": "goods", "rows": [pear], "title": "Goods" });
+    let more = json!({ "section": "goods\n\n[2027]", "rows": [pear], "title": "Goods" });
     let why = w.agent("sections.offer", more).await.unwrap_err();
     assert!(why.contains("sections.write"), "{why}");
     w.person("undo", json!({ "section": id })).await.unwrap();

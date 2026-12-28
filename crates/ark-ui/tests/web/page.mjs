@@ -3678,7 +3678,15 @@ scenarios.sections = async (page) => {
   await view.locator(".sect-row:nth-child(2)", { hasText: "Retainer" }).waitFor();
   await view.getByRole("columnheader", { name: /Amount/ }).click();
   await view.locator(".sect-row:nth-child(2)", { hasText: "Hosting" }).waitFor();
+  // Sorting on a slow computer does not take the person out of what they do next.
+  const slow = async (route) => { await new Promise((ok) => setTimeout(ok, 400)); await route.continue(); };
+  await page.route("**/rpc", slow);
   await view.getByRole("columnheader", { name: /Amount/ }).click();
+  await view.locator(".sect-find").focus();
+  await view.getByRole("columnheader", { name: /Amount/ }).and(view.locator(":not([aria-sort])")).waitFor();
+  await page.waitForTimeout(50);
+  assert.ok(await view.locator(".sect-find").evaluate((e) => e === document.activeElement), "the search keeps the focus");
+  await page.unroute("**/rpc", slow);
 
   await page.keyboard.press("Escape");
   await view.locator(".sect-find").fill("logo");
@@ -3772,8 +3780,9 @@ scenarios.sections = async (page) => {
   }
 
   // A new list comes with what the person gave, from a link in the chat, and one Save keeps both.
-  const goods = (await op("offer", { proposal: "new", rows: [["Pear", 150000, "12"], ["Bread", 90000, "0"]].map(([name, price, stock]) => ({ name: { text: name }, price: { money: price }, stock: { number: stock } })), shape: { id: "new", title: "Goods", fields: [
+  const offerGoods = async () => (await op("offer", { proposal: "new", rows: [["Pear", 150000, "12"], ["Bread", 90000, "0"]].map(([name, price, stock]) => ({ name: { text: name }, price: { money: price }, stock: { number: stock } })), shape: { id: "new", title: "Goods", fields: [
     { id: "name", label: "Name", kind: "text" }, { id: "price", label: "Price", kind: "money", currency: "USD" }, { id: "stock", label: "Stock", kind: "number" }] } })).shape.id;
+  let goods = await offerGoods();
   await page.evaluate((id) => document.body.insertAdjacentHTML("beforeend", `<a id="told" class="app-link" href="#" data-place="section/${id}">Goods</a>`), goods);
   await page.evaluate(() => document.getElementById("told").click());
   await row("Pear").waitFor();
@@ -3781,12 +3790,22 @@ scenarios.sections = async (page) => {
   await shot(page, "sections-offer-rows");
   await page.setViewportSize({ width: 390, height: 780 });
   await view.locator(".sect-two").first().waitFor();
+  assert.match(await row("Pear").innerText(), /1,500$/);
   assert.match(await row("Bread").innerText(), /Stock 0/, "a number alone says what it is");
   await shot(page, "sections-offer-rows-390");
   await page.setViewportSize({ width: 1280, height: 800 });
-  await bar.getByRole("button", { name: "Save" }).click();
-  await bar.waitFor({ state: "hidden" });
-  assert.deepEqual((await rows()).sort(), ["Bread", "Pear"]);
+  const keep = async () => {
+    await bar.getByRole("button", { name: "Save" }).click();
+    await bar.waitFor({ state: "hidden" });
+    assert.deepEqual((await rows()).sort(), ["Bread", "Pear"]);
+  };
+  await keep();
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await page.locator(".side-row", { hasText: "Goods" }).waitFor({ state: "detached" });
+  goods = await offerGoods();
+  await page.locator(".side-row", { hasText: "Goods" }).click();
+  await row("Pear").waitFor();
+  await keep();
   assert.equal(await view.locator(".sect-totals").count(), 0, "prices are not added up");
   await view.getByRole("button", { name: "More" }).click();
   await page.getByRole("menuitem", { name: "Totals" }).click();

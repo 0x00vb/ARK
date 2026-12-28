@@ -143,6 +143,13 @@ impl Labels {
                 if action.starts_with("process.") {
                     return process_result(summary);
                 }
+                // What came back is for the agent; the person sees the section itself.
+                if action == ark_orchestrate::SECTIONS_OFFER {
+                    return "waiting for you to save it".into();
+                }
+                if action.starts_with("sections.") {
+                    return "done".into();
+                }
                 match action.starts_with("files.") {
                     true => match line.rfind(" (version ") {
                         Some(i) => line[..i].to_string(),

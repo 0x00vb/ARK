@@ -110,4 +110,6 @@ pub enum OrchError {
 }
 
 pub use schedule::ScheduleRunReceipt;
-pub use section_tools::{SECTIONS_LIST, SECTIONS_OFFER, SECTIONS_READ, SECTIONS_WRITE};
+pub use section_tools::{
+    offered_link, SECTIONS_LIST, SECTIONS_OFFER, SECTIONS_READ, SECTIONS_WRITE,
+};

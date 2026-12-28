@@ -856,3 +856,57 @@ async fn an_agent_on_the_board_keeps_to_its_place() {
     assert!(!impostor.texts()[0].contains("board."));
     assert_eq!(o.work_item(&mine.id).unwrap().note, "");
 }
+
+#[tokio::test]
+async fn an_agent_reads_a_sections_link_and_rows_whole() {
+    let rows: Vec<_> = (0..30)
+        .map(|n| json!({ "Name": format!("A thing with quite a long name, number {n}") }))
+        .collect();
+    let goods = json!({ "title": "Goods of the shop on the corner", "rows": rows,
+        "add": [{ "label": "Name", "kind": "text" }] });
+    let load = |name: &str| calls(vec![("load_action", json!({ "name": name }))]);
+    let chat = Script::new(
+        "chat",
+        vec![
+            load("sections.offer"),
+            calls(vec![("sections.offer", goods)]),
+            answer("Offered."),
+        ],
+    );
+    let f = fixture(chat.clone());
+    let o = orch(&f, vec![]);
+    let mut session = f.ark.start_session(&f.project.id).unwrap();
+    let opts = || TurnOptions {
+        tools: vec![o.section_tools()],
+        ..Default::default()
+    };
+    f.ark
+        .ask_session(&mut session, "keep my goods", opts(), |_| {})
+        .await
+        .unwrap();
+    let store = &f.ark.engine().store;
+    let scope = f.project.id.as_str();
+    let offers = store.section_offers(scope).unwrap();
+    assert_eq!(offers.len(), 1, "{:?}", chat.texts().pop());
+    let offer = offers.into_iter().next().unwrap();
+    let id = offer.shape.unwrap().id;
+    let link = format!("[Goods of the shop on the corner](ark:section/{id})");
+    let seen = chat.texts().pop().unwrap();
+    assert!(seen.contains(&link), "{seen}");
+
+    store.save_offer(scope, &offer.offer.id).unwrap();
+    let read = json!({ "section": "Goods of the shop on the corner" });
+    chat.push(vec![
+        load("sections.read"),
+        calls(vec![("sections.read", read)]),
+        answer("Read."),
+    ]);
+    f.ark
+        .ask_session(&mut session, "what do I have", opts(), |_| {})
+        .await
+        .unwrap();
+    let seen = chat.texts().pop().unwrap();
+    for n in 0..30 {
+        assert!(seen.contains(&format!("number {n}\"")), "row {n}: {seen}");
+    }
+}

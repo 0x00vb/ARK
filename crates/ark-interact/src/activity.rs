@@ -70,6 +70,10 @@ pub struct Activity {
     /// offer to put back (ADR 0034).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub before: Vec<FileBefore>,
+    /// Opens what a `Result` left for the person to look at (a section it offered), as an answer
+    /// writes a link. A front-end shows it when the answer does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 impl Activity {
@@ -84,6 +88,7 @@ impl Activity {
             action: None,
             files: Vec::new(),
             before: Vec::new(),
+            link: None,
         }
     }
     fn detail(mut self, d: impl Into<String>) -> Self {
@@ -152,6 +157,7 @@ pub fn describe(
             a.action = Some(action.clone());
             a.files = files.clone();
             a.before = before.clone();
+            a.link = ark_orchestrate::offered_link(action, summary).filter(|_| *ok);
             a
         }
         HarnessEvent::Duplicate { action, reused } => {
@@ -382,6 +388,23 @@ pub fn with_artifact_names(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_section_an_agent_offered_can_be_opened_from_the_turn() {
+        let said = |action: &str, ok: bool| {
+            let ev = json!({ "type": "tool_result", "id": "c1", "action": action, "ok": ok,
+                "summary": json!({ "link": "[Goods](ark:section/s-1)", "rows": 2 }).to_string(),
+                "invocation": "i", "duration_ms": 1, "context_tokens": 1, "raw_tokens": 1 });
+            let ev: HarnessEvent = serde_json::from_value(ev).unwrap();
+            describe(&Labels::default(), &HashMap::new(), &ev).unwrap()
+        };
+        let offered = said(ark_orchestrate::SECTIONS_OFFER, true);
+        assert_eq!(offered.link.as_deref(), Some("[Goods](ark:section/s-1)"));
+        assert_eq!(offered.label, "waiting for you to save it");
+        assert_eq!(said(ark_orchestrate::SECTIONS_READ, true).label, "done");
+        assert!(said(ark_orchestrate::SECTIONS_READ, true).link.is_none());
+        assert!(said(ark_orchestrate::SECTIONS_OFFER, false).link.is_none());
+    }
 
     #[test]
     fn rules_name_the_file_they_come_from() {

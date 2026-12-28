@@ -6,13 +6,14 @@
 //! them into typed values, so a wrong one is refused with what the field takes.
 
 use std::collections::BTreeMap;
-use std::sync::Weak;
+use std::sync::{Arc, Weak};
 
 use ark_core::section::{
     Change, ChoiceOption, Field, FieldKind, Row, Section, SectionError, Tone, Value, Values,
     ViewKind,
 };
 use ark_core::{ActionDescriptor, RiskTier};
+use ark_runtime::distill::Distiller;
 use ark_store::sections::{Batch, Offer, Offered, Proposal, RowOp, Search};
 use ark_tools::{ActionOutput, Adapter, AdapterError, RunCtx};
 use serde::Deserialize;
@@ -28,6 +29,8 @@ pub const SECTIONS_OFFER: &str = "sections.offer";
 
 /// Rows `sections.read` answers at once.
 const READ: usize = 50;
+/// How much of a result the model is shown, in characters; it reads the rest on demand.
+const SHOWN: usize = 12_000;
 
 pub(crate) struct SectionTools {
     pub orch: Weak<Inner>,
@@ -333,9 +336,38 @@ fn describe(section: &Section, sections: &[Section]) -> Json {
     json!({ "title": section.title, "fields": fields })
 }
 
+/// A section's result goes to the model as it is: its rows and its link are the point.
+pub(crate) fn distiller() -> Distiller {
+    Arc::new(|action: &str, out: &Json| {
+        if !action.starts_with("sections.") {
+            return None;
+        }
+        let whole = out.to_string();
+        let n = whole.chars().count();
+        if n <= SHOWN {
+            return Some((whole, Vec::new()));
+        }
+        let shown = ark_os::text::cut(&whole, SHOWN);
+        let how = "get_evidence on this result reads all of it, or sections.read with fewer rows";
+        Some((
+            format!("{shown}\n(cut: {SHOWN} of {n} characters; {how})"),
+            Vec::new(),
+        ))
+    })
+}
+
+/// The link that opens the section a call offered, from what the call answered.
+pub fn offered_link(action: &str, answer: &str) -> Option<String> {
+    let answer: Json = serde_json::from_str(answer)
+        .ok()
+        .filter(|_| action == SECTIONS_OFFER)?;
+    answer["link"].as_str().map(str::to_string)
+}
+
 /// What an answer says to open the section.
 fn link(section: &Section) -> String {
     let title = section.title.replace(['[', ']'], "");
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
     format!("[{title}](ark:section/{})", section.id)
 }
 
@@ -505,7 +537,7 @@ impl Adapter for SectionTools {
     }
 
     fn summary(&self) -> Option<&str> {
-        Some("lists the person keeps in ARK and comes back to: products, clients, orders, expenses. They open and edit them from the sidebar. When they want to keep track of things like these, offer one with their rows; a spreadsheet file is for something to send or to open elsewhere")
+        Some("lists the person keeps and comes back to, like clients, stock or expenses, open in their sidebar; a spreadsheet is for sending or opening elsewhere")
     }
 
     fn actions(&self) -> Vec<ActionDescriptor> {

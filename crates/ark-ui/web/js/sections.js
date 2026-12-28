@@ -321,7 +321,7 @@ function sectionView(el, ark, store, id, params, count) {
 
   const choiceMark = (field, value) => { const o = value && optionOf(field, value.choice); return o ? [h("span.sect-dot", { "data-tone": o.tone }), o.label] : ""; };
   const cell = (field, row, words = (f, value) => show(f, value, inColumn(f))) => h("span.sect-cell", { role: "gridcell", "data-kind": field.kind, "data-new": isNew(field) ? "" : null }, field.kind === "choice" ? choiceMark(field, row.values[field.id]) : words(field, row.values[field.id]));
-  const alone = (field, value) => showNamed(field, value, by());
+  const alone = (field, value) => showNamed(field, value, inColumn(field));
 
   function listRow(row, fields, shown, i) {
     const wide = width >= NARROW;
@@ -349,7 +349,8 @@ function sectionView(el, ark, store, id, params, count) {
       return h("button.sect-headcell", { type: "button", role: "columnheader", "data-kind": f.kind, "data-new": isNew(f) ? "" : null, disabled: !!bring || isNew(f), "aria-sort": on ? (sort.down ? "descending" : "ascending") : null, onclick: () => {
         // Up, down, and back to the newest first.
         sort = !on ? { field: f.id, down: isAmount(f) || f.kind === "date" } : sort.down === (isAmount(f) || f.kind === "date") ? { field: f.id, down: !sort.down } : null;
-        void load().then(() => table.querySelector(`.sect-headcell:nth-child(${shown.indexOf(f) + 1})`)?.focus());
+        // Drawing takes the heading away. Someone who went on meanwhile is left where they are.
+        void load().then(() => document.activeElement === document.body && table.querySelector(`.sect-headcell:nth-child(${shown.indexOf(f) + 1})`)?.focus());
       } }, h("span.sect-found-name", f.kind === "money" ? `${f.label} ${mark(f.currency)}` : f.label), on ? icon(sort.down ? "arrow-down" : "arrow-up") : null);
     }));
     const totals = !bring && shown.some((f) => found.totals[f.id]) && rows.length > 1 ? h("div.sect-totals", { role: "row" }, shown.map((f, i) => h("span.sect-cell", { role: "gridcell", "data-kind": f.kind }, i ? (found.totals[f.id] ? show(f, found.totals[f.id], inColumn(f)) : "") : count.format(found.count)))) : null;
@@ -378,7 +379,7 @@ function sectionView(el, ark, store, id, params, count) {
         const lines = extra.filter((f) => row.values[f.id]);
         const amount = lines.find(isAmount), other = lines.find((f) => f !== amount);
         const card = boardCard({ "data-id": row.id, onclick: () => openRow(row) }, h("div.bd-body", h("span.bd-title", show(naming, row.values[naming.id])),
-          lines.length ? h("div.sect-foot", h("span.sect-found-name", other ? (other.kind === "choice" ? choiceMark(other, row.values[other.id]) : show(other, row.values[other.id], by())) : ""), amount ? h("span.sect-total", alone(amount, row.values[amount.id])) : null) : null));
+          lines.length ? h("div.sect-foot", h("span.sect-found-name", other ? (other.kind === "choice" ? choiceMark(other, row.values[other.id]) : show(other, row.values[other.id], by())) : ""), amount ? h("span.sect-total", showNamed(amount, row.values[amount.id], by())) : null) : null));
         bindContextMenu(card, () => [{ label: "Open", run: () => openRow(row) }, ...listed.filter((c) => !at.away && c.id !== o.id && !c.removed).map((c) => ({ label: `Move to ${c.label}`, run: () => void move(row, field, c) })), at.away ? null : { label: "Delete", danger: true, run: () => void removeRow(row) }]);
         draggable(card, { target: (under) => { const lane = under.closest?.(".sect-cols .bd-col"); return lane ? { element: lane, value: lane.dataset.state } : null; }, drop: (to) => { const lane = listed.find((c) => c.id === to); if (to !== o.id && !lane.removed) void move(row, field, lane); } });
         return card;

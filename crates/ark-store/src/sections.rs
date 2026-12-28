@@ -786,9 +786,12 @@ impl RecordTransaction<'_> {
     ) -> Result<BTreeMap<String, String>> {
         let mut names = BTreeMap::new();
         for id in rows {
-            if let Some(row) = self.one::<Row>(ROW, id)? {
-                let name = self.section(&row.section)?.name_of(&row);
-                names.insert(id.to_string(), name);
+            let Some(row) = self.one::<Row>(ROW, id)? else {
+                continue;
+            };
+            // One out of sight still has its name.
+            if let Some(section) = self.one::<Section>(SECTION, &row.section)? {
+                names.insert(id.to_string(), section.name_of(&row));
             }
         }
         Ok(names)

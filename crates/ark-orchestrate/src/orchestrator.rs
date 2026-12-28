@@ -631,7 +631,7 @@ impl Orchestrator {
                 orch: Arc::downgrade(&self.inner),
                 by: tools::CHAT.to_string(),
             }),
-            distiller: None,
+            distiller: Some(crate::section_tools::distiller()),
             on_demand: true,
         }
     }
@@ -4722,6 +4722,7 @@ impl Inner {
         let mut per_agent_distillers = Vec::new();
         if board_offered {
             per_agent_distillers.push(tools::board_distiller());
+            per_agent_distillers.push(crate::section_tools::distiller());
         }
         // What it can ask to turn on mid-task (the Computer), as far as its `tools` allow.
         let mut turn_on: Vec<Arc<dyn ark_runtime::AcquisitionProvider>> = Vec::new();

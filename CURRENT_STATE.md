@@ -1,3 +1,14 @@
+# Sections after their first walk (2026-12-28)
+
+| Item | State |
+|---|---|
+| Found | A first walk by the session that builds Desktop: no agent offered a section by itself, the rows given were lost, nothing to press in the chat, a total of prices, bare numbers on a phone |
+| Change | An offer of a new section carries its rows and one Save keeps both; totals only where asked; the answer, or the turn when the answer forgot, has a link to the section; `sections.*` results reach the model whole up to 12,000 characters (the generic summary cut the link at 40 and showed a long list by its count); a sort that ends late no longer takes the focus from the search |
+| Live | Haiku, one run each, on c42938f3 (before the last two): offered a section 5 of 5, every row kept 5 of 5, a file where a file is right 3 of 3, no total on a price, the link in the answer 3 of 5 |
+| Review | qa (haiku): fail (an offer that links to a removed section stopped the whole list), fixed with a test, with the cents of a column on a phone and a title of two lines. The fixes were not reviewed again |
+| Not verified | The link under the answer and whole results with a live model; two real computers; a real phone |
+| Next | Documents in the sidebar (branch `documents`) |
+
 # An agent lists the person's agents, slice A (ADR 0175) (2026-12-28)
 
 | Item | State |

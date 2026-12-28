@@ -680,6 +680,7 @@ fn a_new_section_is_saved_with_its_first_rows_and_undone_with_them() {
     assert!(found.totals.is_empty(), "nobody asked to add prices up");
     assert!(store.undo_section(SCOPE, "props").unwrap().is_none());
     assert_eq!(store.sections(SCOPE).unwrap().len(), 2);
+    assert!(store.section_row(SCOPE, "props-0").is_err());
 
     // What the person wrote after keeps it.
     let mut third = props("c", json!([lamp]));
@@ -691,6 +692,24 @@ fn a_new_section_is_saved_with_its_first_rows_and_undone_with_them() {
     assert_eq!(why, SectionError::NotEmpty);
     let kept = store.find_rows(SCOPE, "tools", &search("", None), 10);
     assert_eq!(kept.unwrap().count, 2);
+}
+
+#[test]
+fn an_offer_that_links_to_a_removed_section_does_not_hide_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    book(&store);
+    let props = json!({ "id": "a", "by": "chat", "proposal": "new", "rows": [{ "name": { "text": "Lamp" }, "scene": { "link": "start-1" } }],
+        "shape": { "id": "props", "title": "Props", "fields": [
+            { "id": "name", "label": "Name", "kind": "text" },
+            { "id": "scene", "label": "Scene", "kind": "link", "section": "scenes" }] } });
+    let props: Offer = serde_json::from_value(props).unwrap();
+    store.put_offer(SCOPE, &props).unwrap();
+    store.remove_section(SCOPE, "scenes").unwrap();
+    assert!(store.section_offers(SCOPE).unwrap()[0].shape.is_none());
+    store.undo_section(SCOPE, "scenes").unwrap();
+    assert!(store.section_offers(SCOPE).unwrap()[0].shape.is_some());
+    store.save_offer(SCOPE, "a").unwrap();
 }
 
 #[test]

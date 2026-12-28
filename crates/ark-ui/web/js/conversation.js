@@ -250,6 +250,7 @@ export class Thread {
     // The chat's last turn did not finish: one way on. It is the person's next message.
     if (t.resume) turn.resume();
     turn.fileCards();
+    turn.placeLinks();
     if (t.after) turn.agent.append(t.after);
     turn.keepWorkingLast();
     turn.footer(t.footer, t.index);
@@ -380,6 +381,8 @@ class TurnView {
     this.rows = new Map();
     /// Files of the project the turn wrote, in the order it first wrote them.
     this.files = new Set();
+    /// Links to what the turn left for the person to look at (a section it offered).
+    this.links = new Set();
     /// Files the turn changed or removed: the version from before its first change (ADR 0034).
     this.before = new Map();
     this.started = performance.now();
@@ -551,6 +554,7 @@ class TurnView {
 
   result(a, ev) {
     for (const f of a.files || []) this.files.add(f);
+    if (a.link) this.links.add(a.link);
     for (const b of a.before || []) if (!this.before.has(b.path)) this.before.set(b.path, b.artifact);
     const row = this.rows.get(a.call);
     if (!row) return;
@@ -701,6 +705,15 @@ class TurnView {
     this.agent.append(h(`div.turn-files${few ? ".few" : ""}`, paths.map((path) => fileCard(this.api, path, this.files.has(path), this.before.get(path), (card) => this.thread.openFile(path, card)))));
   }
 
+  /// The way to what the turn left to look at, when the answer does not give it.
+  placeLinks() {
+    this.agent.querySelector(".turn-links")?.remove();
+    const box = h("div.prose.turn-links", { html: markdown([...this.links].join("\n\n")) });
+    const said = new Set([...this.agent.querySelectorAll(".prose.answer a.app-link")].map((a) => a.dataset.place));
+    for (const a of box.querySelectorAll("a.app-link")) if (said.has(a.dataset.place)) (a.closest("p") || a).remove();
+    if (box.querySelector("a.app-link")) this.agent.append(box);
+  }
+
   /// Makes a file's name in the answer's code marks a link to it, when it is one file of the
   /// turn. Returns the files the answer links to.
   linkFiles(paths) {
@@ -750,6 +763,7 @@ class TurnView {
     } else if (msg.cancelled && !this.agent.querySelector(".notice")) this.notice("Stopped.", "muted");
     if (msg.ok && !msg.cancelled && msg.answer && !this.agent.querySelector(".prose.answer")) this.text(msg.answer, true);
     this.fileCards();
+    this.placeLinks();
     this.footer(msg.footer, msg.index);
     for (const card of this.agent.querySelectorAll(".approval:not(.decided)")) card.remove();
     if (msg.resume) this.resume();

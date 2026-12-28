@@ -35,6 +35,8 @@ window.view = chatView(document.getElementById("host"), api, { submit: async () 
 window.view.render([
   { key: "ok", input: "Write it", answer: "Written.", elapsed_ms: 72000, activity: [tool("a", "Writing videos/demo/package.json"), result("a"), tool("b", "Reading record.mjs"), result("b")] },
   { key: "bad", input: "Move it", answer: "The folder is missing.", activity: [tool("c", "Reading notes.md"), result("c"), tool("d", "Moving out/demo.mp4"), result("d", true)] },
+  { key: "offer", input: "Keep my stock", answer: "Your list is ready to save.", activity: [tool("f", "Proposing the section Goods"), { ...result("f"), link: "[Goods & more](ark:section/s-1)" }, tool("g", "Proposing the section Goods"), { ...result("g"), link: "[Goods & more](ark:section/s-1)" }] },
+  { key: "said", input: "Keep my stock", answer: "Open [Goods](ark:section/s-1) to save it.", activity: [tool("h", "Proposing the section Goods"), { ...result("h"), link: "[Goods](ark:section/s-1)" }] },
   { key: "live", input: "Again", activity: [tool("e", "Rendering the video")], working: { label: "Rendering the video", since: Date.now() } },
 ]);
 window.review = () => {
@@ -88,7 +90,7 @@ test("a finished turn shows no step line; a failed step keeps one that opens the
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(`${base}/t.html`);
   await page.waitForFunction(() => window.ready);
-  const turn = (key) => page.locator(".turn").nth(["ok", "bad", "live"].indexOf(key));
+  const turn = (key) => page.locator(".turn").nth(["ok", "bad", "offer", "said", "live"].indexOf(key));
 
   assert.equal(await turn("ok").locator(".work").isVisible(), false, "work that went right has no line");
   assert.equal(await page.getByText(/more step/).count(), 0);
@@ -162,7 +164,7 @@ test("a finished turn that took steps says how long it worked, and that line ope
   assert.equal(await line.getAttribute("aria-expanded"), "true");
   await line.click();
   await page.waitForFunction(() => document.querySelectorAll(".turn")[0].querySelectorAll('.work[data-open="true"]').length === 0);
-  assert.equal(await page.locator(".turn").nth(2).locator(".worked").count(), 0, "a running turn has no such line");
+  assert.equal(await page.locator(".turn").nth(4).locator(".worked").count(), 0, "a running turn has no such line");
   // Live: the turn's own time when it ends; a turn with no step says nothing.
   await page.evaluate(() => { window.live(); window.liveTurn.done({ ok: true, answer: "Done.", elapsed_ms: 4200 }); });
   assert.equal(await page.evaluate(() => window.liveTurn.agent.querySelector(".worked")?.textContent), "Worked for 4s");
@@ -178,4 +180,16 @@ test("a finished turn that took steps says how long it worked, and that line ope
   assert.equal(await page.locator("#review-box .worked").count(), 0, "a step to review stays open by itself: no line that opens nothing");
   assert.deepEqual(errors, []);
   await context.close();
+});
+
+test("a section an agent offered opens from its turn, once, also when the answer forgot it", async () => {
+  const page = await browser.newPage();
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  const links = (n) => page.locator(".turn").nth(n).locator("a.app-link");
+  assert.deepEqual(await links(2).allInnerTexts(), ["Goods & more"], "offered twice, one way to it");
+  assert.equal(await links(2).getAttribute("data-place"), "section/s-1");
+  assert.deepEqual(await links(3).allInnerTexts(), ["Goods"], "the answer's own link is enough");
+  assert.equal(await page.locator(".turn").nth(3).locator(".turn-links").count(), 0);
+  await page.close();
 });

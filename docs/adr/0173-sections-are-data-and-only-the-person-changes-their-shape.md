@@ -15,7 +15,7 @@ them. Generated code would give each list its own look, its own bugs and its own
 | A section is data | `ark_core::section`: a title, fields of seven kinds, a list or board view. No code, no colour, no markup |
 | One set of rules | `section::apply` changes a shape and `Section::write` changes a row, for the person, an agent and an app |
 | An agent offers, the person saves | `sections.offer` stores an offer that changes nothing. Save, discard and undo exist only in the window's `folder_sections` call |
-| A new section comes with its rows | `Proposal::New` holds the rows the person already gave. The offer shows them, one Save keeps the shape and the rows, and Undo takes both back unless something was written after. An agent that offers the same name again replaces its offer and keeps its link |
+| A new section comes with its rows | `Proposal::New` holds the rows the person already gave. The offer shows them, one Save keeps the shape and the rows, and Undo right after takes both back. It is refused once a row was written; after another change of the shape it takes back that change. An agent that offers the same name again replaces its offer and keeps its link |
 | A field adds up when it is told to | `total` on a number or an amount, off by default: a sum of sales means something, a sum of prices does not. The person changes it in the section's menu, an agent offers it |
 | An answer opens the section | `sections.offer` and `sections.write` answer with `[title](ark:section/<id>)`, for the agent to put in its reply |
 | Values are typed | Amounts are integers in minor units, numbers have four exact decimals, dates and options are checked. A model writes plain words and `Field::read` turns them into values |

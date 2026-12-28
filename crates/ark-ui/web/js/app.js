@@ -2,7 +2,7 @@
 // conversation, composer, sidebar and side pane to the host's event stream.
 
 import { contextMenu, controlActions, bindContextMenu } from "./context-menu.js";
-import { connect } from "./transport.js";
+import { connect, reportInput } from "./transport.js";
 import { h, icon, clear, $, hydrateIcons, tokens, ago, agentFace } from "./dom.js";
 import { markdown } from "./md.js";
 import { Thread, approvalCard } from "./conversation.js";
@@ -16,7 +16,7 @@ import { setChip, withContext } from "./context-chips.js";
 import { Sidebar, ARK, agentKey, hiddenProjects, sidebarGrip } from "./sidebar.js";
 import { openRecent } from "./recent.js";
 import { Topbar } from "./topbar.js";
-import { SETTINGS, settingsView, registerAppearance } from "./settings.js";
+import { SETTINGS, settingsView, registerAppearance, registerUpdates } from "./settings.js";
 import { Pane, invocationView, artifactView } from "./pane.js";
 import { registry, installApi, dispatchExt, presenterFor, onExt, waitForExtension, loadedExtensions, viewForCommand } from "./ext.js";
 import { registerBuiltins, BUILTINS } from "./workbench.js";
@@ -53,6 +53,7 @@ import { openLinksOutside, openPlaces, setOpener } from "./links.js";
 import { hereUrl, loopbackPort } from "./ports.js";
 
 const transport = connect();
+if (transport.updates) reportInput(transport.updates);
 const openInBrowser = (url) => transport.openLink
   ? transport.openLink(url).catch(() => window.open(url, "_blank", "noopener"))
   : window.open(url, "_blank", "noopener");
@@ -2622,6 +2623,7 @@ async function bootOnce(again) {
     topbar.render();
     // ARK's own Settings sections.
     registerAppearance(window.ark);
+    registerUpdates(window.ark);
     registerInstructions(window.ark);
     registerGrants(window.ark);
     registerMarketplace(window.ark);

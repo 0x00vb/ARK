@@ -1,19 +1,22 @@
 //! Signed updates for a packaged native app.
 //!
 //! The consumer enables `ark-ui/desktop-updater` and supplies Tauri's updater endpoint and
-//! public key. On macOS and Linux, ARK checks, downloads and installs in the background. It
-//! never restarts the app: work keeps running, and the installed version opens after the person
-//! next quits ARK. Windows stays disabled because Tauri must exit to launch its installer.
+//! public key. On macOS and Linux, ARK checks, downloads and installs in the background. By
+//! default it never restarts the app: work keeps running, and the installed version opens after
+//! the person next quits ARK. With the person's switch on ("update automatically") it also
+//! checks every six hours and restarts once, when nothing works and the person is away
+//! ([`crate::host::Blocker`]). It waits for that; it never stops anything. Windows stays
+//! disabled because Tauri must exit to launch its installer.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(target_os = "macos")]
 use std::fs::OpenOptions;
 
-use serde::Serialize;
-use tauri::AppHandle;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 
@@ -43,6 +46,11 @@ pub enum Status {
     Ready {
         current: String,
         version: String,
+        /// The person's switch: ARK restarts on its own when nothing works.
+        auto: bool,
+        /// After a day of waiting: the program an agent started that keeps the restart waiting.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        waiting_on: Option<String>,
     },
     Failed {
         current: String,
@@ -71,6 +79,90 @@ static STATUS: LazyLock<Mutex<Status>> = LazyLock::new(|| Mutex::new(Status::def
 static LISTENER: LazyLock<Mutex<Option<tauri::ipc::Channel<serde_json::Value>>>> =
     LazyLock::new(|| Mutex::new(None));
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+static AUTO: AtomicBool = AtomicBool::new(false);
+
+/// How often an app left open looks for a new version, with the switch on.
+const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+/// How often the restart looks for quiet.
+const WATCH_EVERY: Duration = Duration::from_secs(15);
+/// Quiet must hold this long before the app restarts.
+const QUIET_FOR: Duration = Duration::from_secs(120);
+/// After this long Ready, the notice names the program that keeps it waiting.
+const NAME_AFTER: Duration = Duration::from_secs(24 * 3600);
+
+/// What is stored of the person's choice, in the app's config folder, apart from the ARK store:
+/// it is about the app bundle.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Settings {
+    auto: bool,
+}
+
+fn settings_path(app: &AppHandle) -> anyhow::Result<std::path::PathBuf> {
+    Ok(app.path().app_config_dir()?.join("updates.json"))
+}
+
+/// The stored switch. Missing: off. Unreadable: off, with a warning.
+fn load(app: &AppHandle) -> bool {
+    let read = settings_path(app).and_then(|path| match std::fs::read(&path) {
+        Ok(bytes) => Ok(serde_json::from_slice::<Settings>(&bytes)?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
+        Err(error) => Err(error.into()),
+    });
+    match read {
+        Ok(settings) => settings.auto,
+        Err(error) => {
+            tracing::warn!(%error, "the automatic update setting could not be read; it is off");
+            false
+        }
+    }
+}
+
+/// Whether the person turned automatic updates on.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+pub(crate) fn auto() -> bool {
+    AUTO.load(Ordering::Acquire)
+}
+
+/// Keep the person's choice. A failed write changes nothing.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+pub(crate) fn set_auto(app: &AppHandle, on: bool) -> anyhow::Result<()> {
+    let path = settings_path(app)?;
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    std::fs::write(&path, serde_json::to_vec(&Settings { auto: on })?)?;
+    AUTO.store(on, Ordering::Release);
+    if let Status::Ready {
+        current, version, ..
+    } = status()
+    {
+        set(Status::Ready {
+            current,
+            version,
+            auto: on,
+            waiting_on: None,
+        });
+    }
+    Ok(())
+}
+
+/// What the watcher does with a ready update.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Wait,
+    Restart,
+}
+
+/// Restart only with the switch on, an update ready, and quiet for [`QUIET_FOR`] in a row.
+fn decide(auto: bool, ready: bool, quiet_since: Option<Instant>, now: Instant) -> Step {
+    match quiet_since {
+        Some(since) if auto && ready && now.saturating_duration_since(since) >= QUIET_FOR => {
+            Step::Restart
+        }
+        _ => Step::Wait,
+    }
+}
 
 /// The last known update state. It is process-local and contains no credentials.
 pub(crate) fn status() -> Status {
@@ -132,12 +224,87 @@ pub(crate) fn start(app: AppHandle) {
     set(Status::Idle {
         current: current(&app),
     });
+    AUTO.store(load(&app), Ordering::Release);
+    let checker = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(8)).await;
         if matches!(status(), Status::Idle { .. }) {
-            check_and_install(app).await;
+            check_and_install(checker.clone()).await;
+        }
+        loop {
+            tokio::time::sleep(CHECK_EVERY).await;
+            let free = matches!(
+                status(),
+                Status::Idle { .. } | Status::Current { .. } | Status::Failed { .. }
+            );
+            if auto() && free {
+                check_and_install(checker.clone()).await;
+            }
         }
     });
+    tauri::async_runtime::spawn(watch(app));
+}
+
+/// With the switch on and an update ready, restart once the app has been quiet for
+/// [`QUIET_FOR`]. Nothing is stopped: a blocker only makes the watcher wait.
+#[cfg_attr(debug_assertions, allow(dead_code))]
+async fn watch(app: AppHandle) {
+    let mut quiet_since: Option<Instant> = None;
+    let mut ready_since: Option<Instant> = None;
+    loop {
+        tokio::time::sleep(WATCH_EVERY).await;
+        let ready = restart_ready();
+        if !auto() || !ready {
+            quiet_since = None;
+            ready_since = None;
+            continue;
+        }
+        let now = Instant::now();
+        let ready_for = now.saturating_duration_since(*ready_since.get_or_insert(now));
+        let host = app.state::<crate::desktop::State>().0.clone();
+        let blocker = host.blocker();
+        quiet_since = match (&blocker, quiet_since) {
+            (None, None) => Some(now),
+            (None, kept) => kept,
+            (Some(_), _) => None,
+        };
+        name_the_program(ready_for, &blocker);
+        if decide(auto(), ready, quiet_since, now) == Step::Restart {
+            let restarter = app.clone();
+            if let Err(blocker) = host.restart_when_quiet(move || restarter.restart()) {
+                tracing::debug!(?blocker, "the update restart waits");
+                quiet_since = None;
+            }
+        }
+    }
+}
+
+/// Once Ready for a day, say which program keeps the restart waiting; say nothing again when
+/// it stops.
+fn name_the_program(ready_for: Duration, blocker: &Option<crate::host::Blocker>) {
+    let Status::Ready {
+        current,
+        version,
+        auto,
+        waiting_on,
+    } = status()
+    else {
+        return;
+    };
+    let named = match blocker {
+        Some(crate::host::Blocker::Program(program)) if ready_for >= NAME_AFTER => {
+            Some(program.clone())
+        }
+        _ => None,
+    };
+    if named != waiting_on {
+        set(Status::Ready {
+            current,
+            version,
+            auto,
+            waiting_on: named,
+        });
+    }
 }
 
 /// Check now, for a consumer's Settings action. A launch check already in progress is reused.
@@ -255,13 +422,20 @@ async fn check_and_install(app: AppHandle) {
     set(Status::Ready {
         current: installed,
         version: version.clone(),
+        auto: auto(),
+        waiting_on: None,
     });
     tracing::info!(%version, "native update is ready for restart");
+    let body = if auto() {
+        "ARK restarts to update when no agent is working."
+    } else {
+        "It will be used after you quit and open ARK."
+    };
     let _ = app
         .notification()
         .builder()
         .title(format!("ARK {version} is ready"))
-        .body("It will be used after you quit and open ARK.")
+        .body(body)
         .show();
 }
 
@@ -313,9 +487,37 @@ mod tests {
         set(Status::Ready {
             current: "1.0.0".into(),
             version: "1.1.0".into(),
+            auto: false,
+            waiting_on: None,
         });
         assert!(!busy());
         assert!(restart_ready());
+    }
+
+    #[test]
+    fn it_restarts_only_with_the_switch_on_an_update_ready_and_two_quiet_minutes() {
+        let start = Instant::now();
+        let quiet = Some(start);
+        let later = start + QUIET_FOR;
+        assert_eq!(decide(true, true, quiet, later), Step::Restart);
+        assert_eq!(decide(false, true, quiet, later), Step::Wait);
+        assert_eq!(decide(true, false, quiet, later), Step::Wait);
+        assert_eq!(decide(true, true, None, later), Step::Wait);
+        assert_eq!(
+            decide(true, true, quiet, later - Duration::from_secs(1)),
+            Step::Wait
+        );
+    }
+
+    #[test]
+    fn the_choice_is_stored_as_one_bool() {
+        let on: Settings = serde_json::from_str(r#"{"auto":true}"#).unwrap();
+        assert!(on.auto);
+        assert!(!serde_json::from_str::<Settings>("{}").unwrap().auto);
+        assert_eq!(
+            serde_json::to_string(&Settings { auto: true }).unwrap(),
+            r#"{"auto":true}"#
+        );
     }
 
     #[cfg(target_os = "macos")]

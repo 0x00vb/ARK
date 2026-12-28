@@ -461,6 +461,15 @@ impl Terminals {
         })
     }
 
+    /// Whether a shell or program still runs in a Terminal.
+    pub fn any_open(&self) -> bool {
+        self.shells
+            .lock()
+            .unwrap()
+            .values()
+            .any(|s| !s.state.lock().unwrap().ended)
+    }
+
     /// End a shell. Its process gets a hangup when the PTY closes.
     pub fn close(&self, session: &str) {
         if let Some(s) = self.shells.lock().unwrap().remove(session) {

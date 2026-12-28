@@ -164,6 +164,15 @@ impl Host {
             .unwrap_or_default())
     }
 
+    /// Whether a message waits in any chat's queue.
+    pub(super) fn any_queued(&self) -> anyhow::Result<bool> {
+        Ok(!self
+            .engine
+            .store
+            .transact_records::<_, anyhow::Error>("", |tx| Ok(tx.list_records(QUEUE)?))?
+            .is_empty())
+    }
+
     /// Whether any message waits in `session`'s queue.
     pub(super) fn is_any_queued(&self, session: &str) -> anyhow::Result<bool> {
         Ok(!self.queue_items(session)?.is_empty())

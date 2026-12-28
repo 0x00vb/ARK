@@ -247,6 +247,9 @@ impl Host {
         if call.pictures() > lent::MAX_PICTURES {
             return Err(refuse(code::TOO_LARGE, "Too many pictures."));
         }
+        let admitted = ark_interact::ark_orchestrate::admission()
+            .enter()
+            .ok_or_else(|| refuse(code::BUSY, "ARK is restarting."))?;
         let permit = Arc::clone(&self.lending.slots)
             .try_acquire_owned()
             .map_err(|_| refuse(code::BUSY, "This computer is busy with other replies."))?;
@@ -259,6 +262,7 @@ impl Host {
             call,
             host: self.clone(),
             _permit: permit,
+            _admitted: admitted,
         })
     }
 }
@@ -268,6 +272,7 @@ pub(crate) struct LendRun {
     call: Call,
     host: Arc<Host>,
     _permit: tokio::sync::OwnedSemaphorePermit,
+    _admitted: ark_interact::ark_orchestrate::Ticket<'static>,
 }
 
 impl Drop for LendRun {

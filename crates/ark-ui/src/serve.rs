@@ -2559,6 +2559,15 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                     )
                     .await
                 }
+                Err(crate::host::ClientMutationError::Restarting) => {
+                    client_error(
+                        &mut sock,
+                        "restarting",
+                        "ARK is restarting. Try again in a moment.",
+                        "503 Service Unavailable",
+                    )
+                    .await
+                }
                 Err(crate::host::ClientMutationError::InvalidCounter) => {
                     client_error(
                         &mut sock,

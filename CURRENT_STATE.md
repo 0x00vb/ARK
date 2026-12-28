@@ -1,3 +1,13 @@
+# A section as a chart (ADR 0173, amendment) (2026-12-28)
+
+| Item | State |
+|---|---|
+| Where | Branch `charts`, on `plugin-offer`. Plan `../board/evidence/sections-20261228/PLAN-CHARTS.md` |
+| Change | `ark_core::section_groups`, `Store::group_rows`, `Search::part`, the op `groups`; `chart.js` (moved out of `sheet.js`, drawn at its real width), `section-chart.js`; `chart` in a plugin's screen |
+| Tests | `ark-store` `section_groups` (10,000 rows in 0.18 s, debug build), page scenario `a_section_is_seen_as_a_chart_and_each_mark_opens_its_rows`, `plugin-screen.test.mjs`, `palette.test.mjs` |
+| Not built | Candles, heat, 3D, export of the picture, the iPhone, weeks |
+| Not verified | A phone, right to left, a computer that answers slowly |
+
 # An agent moves, makes and reaches across projects, slice C (ADR 0175) (2026-12-28)
 
 | Item | State |

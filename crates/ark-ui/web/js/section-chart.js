@@ -28,7 +28,8 @@ export function grouping(section) {
   return { field: field.id, ...(field.kind === "date" && picked.step ? { step: picked.step } : {}), ...(sum ? { of: sum.id } : {}) };
 }
 
-/// `found`: the rows of the same search. `press` takes the part of a mark and its name.
+/// Draws in `place`, again and again. `found`: the rows of the same search. `press` takes the part of a mark and its name.
+const drawn = new WeakMap();
 export function drawChart(place, { at, how, got, found, change, press }) {
   const { section, decimals } = at, field = section.fields.find((f) => f.id === how.field);
   // A sum too large to be exact is not there: how many is said instead.
@@ -59,8 +60,14 @@ export function drawChart(place, { at, how, got, found, change, press }) {
     names: names.map((n) => n.full),
     series: [{ name: what, categories: names.map((n) => n.short), values: marks.map((g) => (sum ? drawnAt(sum, g.total, { decimals }) : g.count)), texts: marks.map(written) }],
   };
-  place.replaceChildren(h("div.chart-head", h("div.chart-total", total), title),
-    ...(marks.length ? [plot(chart, { press: (i) => press(marks[i].part, names[i].full) })] : []),
-    ...(loose ? [h("button.chart-loose", { type: "button", onclick: () => press("none", partName(field, "none").full) }, partName(field, "none").full, h("strong", written(loose)))] : []));
+  if (!drawn.has(place)) drawn.set(place, plot());
+  const figure = drawn.get(place);
+  if (marks.length) figure.put(chart, (i) => press(marks[i].part, names[i].full));
+  const head = h("div.chart-head", h("div.chart-total", total), title);
+  const under = (loose ? [h("button.chart-loose", { type: "button", onclick: () => press("none", partName(field, "none").full) }, partName(field, "none").full, h("strong", written(loose)))] : []);
+  for (const child of [...place.children]) if (child !== figure.element || !marks.length) child.remove();
+  if (marks.length && !figure.element.isConnected) place.append(figure.element);
+  place.prepend(head);
+  place.append(...under);
   if (focused) place.querySelector(`[data-pick="${focused}"]`)?.focus();
 }

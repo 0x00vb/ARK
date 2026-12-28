@@ -1,9 +1,10 @@
 // Draws what a plugin's code describes, with ARK's own components (ADR 0174). The description is
 // not trusted: it is read into a closed set first, and what does not fit is refused whole.
 
+import { figure } from "./chart.js";
 import { h, icon } from "./dom.js";
 import { inputs } from "./section-inputs.js";
-import { parse, show, showWhole } from "./section-values.js";
+import { drawnAt, parse, show, showWhole } from "./section-values.js";
 
 /// How long after a key the code hears of it.
 const TYPING = 120;
@@ -16,6 +17,7 @@ const PAPER = ["column", "row", "text", "list", "total"];
 const LEAST = { text: 96, number: 56, money: 88, date: 80 };
 const ROOMS = [432, 560, 920];
 const TONES = ["neutral", "good", "waiting", "bad"];
+const CHARTS = { columns: ["column", 60], bars: ["bar", 60], line: ["line", 400] };
 const AS = { title: "h2", plain: "p", quiet: "p" };
 
 /// The code described something that is not a screen.
@@ -50,6 +52,15 @@ const NODE = {
   field: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), live: flag(n.live), inside: flag(n.inside) }; },
   choice: (n) => ({ field: { id: "value", kind: "choice", label: text(n.label), options: listOf(n.options, 50).map((o) => ({ id: text(o.id), label: text(o.label), tone: TONES.includes(o.tone) ? o.tone : null })) }, value: n.value == null ? "" : text(n.value) }),
   total: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), quiet: flag(n.quiet) }; },
+  chart: (n) => {
+    const field = kindOf({ ...n, kind: n.kind ?? "number" });
+    if (field.kind !== "number" && field.kind !== "money") no("an amount");
+    const as = Object.hasOwn(CHARTS, n.as ?? "columns") ? n.as ?? "columns" : no("a look"), most = CHARTS[as][1];
+    const points = listOf(n.points, most).map((p) => ({ id: text(p.id), label: text(p.label) }));
+    if (new Set(points.map((p) => p.id)).size < points.length) no("each point once");
+    const series = listOf(n.series, 4).map((s) => { const values = listOf(s.values, most).map((v) => valueOf(field, v)); return { label: text(s.label ?? ""), values: values.length === points.length ? values : no("a value for each point") }; });
+    return { field, as, points, series: series.length ? series : no("a series"), press: flag(n.press) };
+  },
   list: (n) => {
     const columns = listOf(n.columns, 8).map((c) => ({ ...kindOf(c), id: text(c.key), edit: flag(c.edit) }));
     const seen = new Set();
@@ -173,6 +184,17 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
       return { element: h("div.sect-field.pl-field", h("span.sect-label", { "aria-hidden": "true" }, n.field.label), held.element), put: (now) => held.take(now.value) };
     },
     total: (n) => { const label = h("span.pl-label"), value = h("output.pl-value"); return { element: h("div.pl-total", { "data-quiet": n.quiet ? "" : null }, label, value), put: (now) => { label.textContent = now.field.label; value.textContent = showWhole(now.field, now.value, { ...by, short: false }); value.setAttribute("aria-label", `${now.field.label} ${value.textContent}`); } }; },
+    chart: (n) => {
+      const drawn = figure();
+      return { element: drawn.element, put: (now) => {
+        // Nothing yet is not a chart of nothing.
+        drawn.element.hidden = !now.points.length;
+        if (!now.points.length) return;
+        drawn.put({ title: now.field.label, type: CHARTS[now.as][0], series: now.series.map((s) => ({
+          name: s.label, categories: now.points.map((p) => p.label), values: s.values.map((v) => (v ? drawnAt(now.field, v, by) : null)), texts: s.values.map((v) => showWhole(now.field, v, by)) })) },
+        now.press ? (i) => send({ on: "press", key: n.key, row: now.points[i].id }) : null);
+      } };
+    },
     list,
   };
 

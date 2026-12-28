@@ -11,7 +11,7 @@
 - `ApprovalItem` has a new public field, `title`: the name the person gave the agent (`String::new()` to show its name). `agent` stays the name that seeds the face.
 - `PersonAgent` has a new field, `id` (the agent's own name when it is not its title; `None` otherwise). `PersonAgent::name` is now the agent's title, and `agents.list` gives chat modes as `Plan`, `Ask first` and `Auto` (before: `plan`, `manual`, `auto`). A caller that matched the old words reads the new ones.
 - `section::Row` has a new field, `wrote`: `None` for a row you build. `sections::Search` has
-  `equals`: add `..Search::default()`.
+  `equals` and `part`: add `..Search::default()`.
 - `section::Field` and `plugin::Need` have a new field, `also`: other names for its column in a
   list from elsewhere. `Vec::new()` keeps what it did.
 - `OrchError::Sections` and `EventKind::Sections`: a `match` over either needs the new case.
@@ -20,6 +20,10 @@
 
 ### Added
 
+- A section as a chart, beside List and Board: its rows by a date, a choice or a link, how many or
+  what they add up to. A press on a mark shows its rows. `Store::group_rows`,
+  `ark_core::section_groups`, `Search::part`, and `chart` as a component of a plugin's screen
+  (ADR 0173 and 0174). The charts of a workbook use the same drawing and fit a phone.
 - `agents.move` and the widened `agents.create`, `agents.start` and `agents.message` (ADR 0175, slice C): on the person's own chat turn, an agent moves another agent's folder (one card, once a turn, with Undo), makes an agent in another project and folder (it starts in Ask first and never acts alone), and starts work or leaves a note for `name in project`. Work started in another project runs in Ask first, also for an agent that acts alone, and its answer comes back to the asking chat once. Agents a request made in other projects count against its creation limit with the ones made here. Work that cannot be followed ends its stand-in as "<agent> did not finish".
 - `agents.permissions` (ADR 0175, slice B): on the person's own chat turn, an agent asks to change the mode of another agent's chats on this computer (Plan, Ask first, Auto) or whether it acts alone. One approval card lists every agent, its chats, and before and after. There is no Always choice, a value changed since the card was shown is left as it is and named, and an agent never changes itself. Each call is kept 30 days as an `agent_change` record, and the page's Undo (window call `agent_change_undo`, Redo for 10 seconds) puts the values back by the same rule. An agent on another computer shows on the card as not sendable. `PersonsAgents` gained `resolve_permissions` and `apply_permissions`, and `AgentsError` the kinds this slice produces.
 - Approval card for a request that lists what it changes: `ApprovalRequest::items` (`ark_core::ApprovalItem`, at most 50 rows with 20 changes each, `more` counts the rest) and `Choice::safe_default`. The page shows one row per agent with its face, scrolls the list inside the card, focuses Not now, gives Allow no `↩`, and answers Escape only when focus is inside the card. A card the runtime could not take gives the buttons back with "Not sent. Try again."

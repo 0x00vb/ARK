@@ -2291,6 +2291,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .sh-chart figcaption { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
 .sh-chart h2 { margin: 0; font-size: 15px; line-height: 1.3; font-weight: 600; letter-spacing: -.01em; }
 .sh-chart figcaption p, .sh-chart-note { margin: 0; color: var(--text-3); font-size: 12px; }
+.chart[hidden] { display: none; }
 .chart-plot { position: relative; direction: ltr; }
 .chart-plot svg { display: block; width: 100%; overflow: visible; }
 .chart-plot .axis { stroke: var(--text-3); stroke-width: 1; opacity: 0.6; }

@@ -110,10 +110,10 @@ test('text, secondary text, status colours and button labels read on every palet
         };
         return ['--bg', '--text', '--text-2', '--accent', '--accent-fg', '--sidebar', '--err', '--warn'].map(read);
       });
-      seen[theme] = { text: +ratio(text, bg).toFixed(2), text2: +ratio(text2, bg).toFixed(2), button: +ratio(fg, accent).toFixed(2), text2Sidebar: +ratio(text2, sidebar).toFixed(2), err: +ratio(err, bg).toFixed(2), warn: +ratio(warn, bg).toFixed(2) };
+      seen[theme] = { text: +ratio(text, bg).toFixed(2), text2: +ratio(text2, bg).toFixed(2), button: +ratio(fg, accent).toFixed(2), text2Sidebar: +ratio(text2, sidebar).toFixed(2), mark: +ratio(accent, bg).toFixed(2), err: +ratio(err, bg).toFixed(2), warn: +ratio(warn, bg).toFixed(2) };
       const r = seen[theme];
       for (const [label, value, floor] of [['--text on --bg', r.text, 4.5], ['--text-2 on --bg', r.text2, 3], ['--text-2 on --sidebar', r.text2Sidebar, 3],
-        ['--err on --bg', r.err, 3], ['--warn on --bg', r.warn, 3], ['--accent-fg on --accent', r.button, 4.5]]) {
+        ['--accent (the marks of a chart) on --bg', r.mark, 3], ['--err on --bg', r.err, 3], ['--warn on --bg', r.warn, 3], ['--accent-fg on --accent', r.button, 4.5]]) {
         // The classic Dark and Light accents are user-set (--app-accent-*), so their label colour is not held to the button floor.
         if (label === '--accent-fg on --accent' && ['light', 'dark'].includes(theme)) continue;
         if (value < floor) failures.push(`${theme} ${label}: ${value} < ${floor}`);

@@ -49,13 +49,13 @@ export function ticks(values, wanted = 4) {
 const categoriesOf = (chart) => chart.series.find((s) => s.categories?.length)?.categories || (chart.series[0].x_values?.length ? chart.series[0].x_values.map(number) : chart.series[0].values.map((_, i) => String(i + 1)));
 const valuesOf = (chart) => chart.series.flatMap((s) => s.values);
 
-/// The drawing of `chart`, that follows the width of its place. A series may bring `texts`, its
-/// values as they are written, and the chart `names`, its categories in full. With `press`, each
-/// mark is a button that calls it with its place.
-export function plot(chart, { press } = {}) {
+/// A drawing that follows the width of its place; `put` draws a chart in it. A series may bring
+/// `texts`, its values as they are written, and the chart `names`, its categories in full. With
+/// `press`, each mark is a button that calls it with its place.
+export function plot() {
+  let chart = null, press = null, names = [];
   const tip = h("div.chart-tip", { hidden: true, "aria-hidden": "true" });
   const place = h("div.chart-plot", tip);
-  const names = chart.names || categoriesOf(chart);
   const said = (series, i) => series.texts?.[i] ?? (series.values[i] == null ? "" : number(series.values[i]));
   let focus = 0, width = 0;
 
@@ -72,7 +72,7 @@ export function plot(chart, { press } = {}) {
 
   /// What is pressed and pointed at: the whole band of a category, not only its mark.
   function band(i, box, at, marks) {
-    const label = [names[i], ...chart.series.map((s) => [chart.series.length > 1 ? s.name : "", said(s, i)].filter(Boolean).join(" "))].filter(Boolean).join(": ");
+    const label = `${names[i]}: ${chart.series.filter((s) => s.values[i] != null).map((s) => (chart.series.length > 1 ? `${s.name} ${said(s, i)}` : said(s, i))).join(", ")}`;
     const el = svg("g", { class: "chart-band", "data-at": i, ...(press ? { role: "button", tabindex: i === focus ? 0 : -1, "aria-label": label } : {}) },
       svg("rect", { ...box, class: "chart-hit", rx: 6 }), marks);
     const on = () => { hide(); el.dataset.on = ""; show(i, ...at); };
@@ -109,7 +109,23 @@ export function plot(chart, { press } = {}) {
     const now = Math.round(box.contentRect.width);
     if (now && now !== width) requestAnimationFrame(() => { width = now; draw(); });
   }).observe(place);
-  return place;
+  return { element: place, put: (next, pressed = null) => {
+    chart = next; press = pressed; names = chart.names || categoriesOf(chart);
+    focus = Math.min(focus, Math.max(0, names.length - 1));
+    if (width) draw();
+  } };
+}
+
+/// What each colour and shape is. Nothing for one series: the title says it.
+function legendOf(items) {
+  return h("ul.sh-chart-legend", { hidden: items.length < 2 }, items.map((item, i) => h("li",
+    h("span.sh-chart-key", { style: { "--series": color(i) }, dataset: { shape: String(i % 3), dash: String(i % 4) } }), h("span", item))));
+}
+
+/// A chart with its legend, drawn again in place.
+export function figure() {
+  const { element, put } = plot(), whole = h("div.chart", element);
+  return { element: whole, put: (chart, press) => { put(chart, press); whole.querySelector("ul")?.remove(); whole.append(legendOf(chart.series.map((s) => s.name))); } };
 }
 
 /// The values at the side, with a line across at each. Gives the scale and where the marks start.
@@ -228,13 +244,12 @@ export function chartFigure(chart, remote = false) {
     return h("figure.sh-chart.unsupported", h("figcaption", h("h2", chart.title || "Chart unavailable"), h("p", `${chart.type === "unsupported" ? "This chart type" : "This chart"} is not shown here.`)));
   }
   const pie = ["pie", "doughnut"].includes(chart.type);
-  const legendItems = pie ? (chart.series[0].categories || chart.series[0].values.map((_, i) => String(i + 1))) : chart.series;
-  const legend = h("ul.sh-chart-legend", { hidden: legendItems.length < 2 }, legendItems.map((item, i) => h("li",
-    h("span.sh-chart-key", { style: { "--series": color(i) }, dataset: { shape: String(i % 3), dash: String(i % 4) } }),
-    h("span", pie ? item : (item.name || `Series ${i + 1}`)))));
+  const legend = legendOf(pie ? categoriesOf(chart) : chart.series.map((s, i) => s.name || `Series ${i + 1}`));
+  const { element, put } = plot();
+  put({ ...chart, title: `${chart.title}, ${chart.type} chart` });
   const points = Math.max(...chart.series.map((s) => s.values?.length || 0));
   return h("figure.sh-chart", h("figcaption", h("h2", chart.title), h("p", `${chart.sheet} · ${points.toLocaleString()} point${points === 1 ? "" : "s"}`)),
-    plot({ ...chart, title: `${chart.title}, ${chart.type} chart` }), legend,
+    element, legend,
     chart.sampled ? h("p.sh-chart-note", { role: "status" }, "Showing a representative sample of 1,000 points.") : null,
     remote ? h("p.sh-chart-note", "To open or change this chart in its original app, use the computer that holds this project.") : null,
     chartTable(chart, chart.title));

@@ -226,3 +226,34 @@ test("a live field is heard while it is typed, once, and a button opens a list",
   await page.waitForTimeout(200);
   assert.deepEqual(await events(), []);
 });
+
+test("a chart of what the code gives: named, pressed, drawn again in place, and refused when it does not fit", async () => {
+  const chart = (more = {}) => [{ is: "chart", key: "c", label: "Lent", kind: "money", currency: "USD", press: true,
+    points: [{ id: "mon", label: "Mon" }, { id: "tue", label: "<b>Tue</b>" }], series: [{ label: "Desk", values: [{ money: 123450 }, null] }, { label: "Van", values: [{ money: -500 }, { money: 0 }] }], ...more }];
+  const says = () => page.locator(".chart-band").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")));
+  assert.equal(await draw(chart()), "drawn");
+  await page.locator(".chart-band").nth(1).waitFor();
+  assert.deepEqual(await says(), ["Mon: Desk $ 1,234.50, Van \u2212$ 5", "<b>Tue</b>: Van $ 0"]);
+  assert.deepEqual(await page.locator(".sh-chart-legend li").allInnerTexts(), ["Desk", "Van"]);
+  assert.equal(await page.locator(".pl-screen b").count(), 0);
+  await page.locator(".chart-band").nth(0).focus();
+  await page.keyboard.press("ArrowRight");
+  // The screen comes again with other amounts: the person stays on the same mark.
+  await draw(chart({ series: [{ label: "Desk", values: [{ money: 100 }, { money: 200 }] }] }));
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "<b>Tue</b>: $ 2");
+  assert.equal(await page.locator(".sh-chart-legend").isVisible(), false);
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await events(), [{ on: "press", key: "c", row: "tue" }]);
+  assert.equal(await draw(chart({ points: [], series: [{ values: [] }] })), "drawn");
+  assert.equal(await page.locator(".chart").isVisible(), false);
+  const many = (n) => ({ points: Array.from({ length: n }, (_, i) => ({ id: `p${i}`, label: `Point ${i}` })), series: [{ values: Array.from({ length: n }, (_, i) => ({ money: i })) }] });
+  assert.equal(await draw(chart({ as: "line", ...many(400) })), "drawn");
+  for (const wrong of [many(61), { as: "line", ...many(401) }, { as: "pie" }, { kind: "text" }, { series: [] }, { series: [{ values: [{ money: 1 }] }] }, { series: [{ values: [{ money: 1.5 }, null] }] },
+    { points: [{ id: "a", label: "A" }, { id: "a", label: "B" }] }, { series: Array(5).fill({ values: [null, null] }) }]) assert.equal(await draw(chart(wrong)), "Unreadable", JSON.stringify(wrong).slice(0, 80));
+  await page.setViewportSize({ width: 390, height: 700 });
+  for (const as of ["columns", "bars", "line"]) {
+    await draw(chart({ as }));
+    await page.waitForTimeout(80);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), as);
+  }
+});

@@ -50,8 +50,19 @@ them. Generated code would give each list its own look, its own bugs and its own
   tokens in the simulated benchmark). The schemas are loaded on demand: offered directly they
   cost about 800 tokens a request in the person's chat.
 
+## Amendment: a chart of a section (2026-12-28)
+
+| Part | Decision |
+|---|---|
+| Where it is worked out | In the store, over every row the search finds. The page has 200 rows, so it never adds up |
+| A group | `Part`: days from and to, one option or linked row, all but some, or nothing there. The same value finds its rows (`Search::part`), so a mark and its list cannot disagree |
+| Sums | Only of a field whose total is on. The groups add up to the total of the same search |
+| Limits | 60 dates, then the step grows; past 60 years the oldest are one. 12 options or rows, the rest are one |
+| Drawing | `chart.js`, for a workbook, a section and a plugin. One series in the accent, so it reads in every theme |
+| Kept | Nothing in the store. What the person last picked stays in that window |
+
 ## Tests
 
-`ark-core` `section::tests`, `crates/ark-store/tests/sections.rs`, `crates/ark-ui/tests/sections.rs`,
+`ark-core` `section::tests`, `crates/ark-store/tests/sections.rs` and `section_groups.rs`, `crates/ark-ui/tests/sections.rs`,
 `crates/ark-ui/tests/hub.rs` `the_persons_work_on_the_team_is_done_from_any_window`, and the page
 scenario `a_section_is_kept_and_changed_by_the_person`.

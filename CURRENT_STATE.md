@@ -1,3 +1,14 @@
+# On main, not tagged: sections, the runtime half (2026-12-28)
+
+| Item | State |
+|---|---|
+| Asked | The owner: lists a person keeps in ARK (their own fields), made by asking, on every client. Plan `../board/evidence/sections-20261228/PLAN.md`, slices 1, 2 and 4a. ADR 0173 |
+| Change | `ark_core::section`, `section_import`; `ark_store::sections`; `sections.*` for agents, loaded on demand; the window call `folder_sections` (rows with totals, counts, sort, links to a row; offers; import; remove; undo). No page draws them yet |
+| Gates | qa (haiku) four times on the runtime: each blocker fixed with a test (a repeated batch, undo over a newer row, a row back in a section that is gone, amounts and dates read for sure when they were not). Design gate of the screens: fail, corrected in `DESIGN-SCREENS.md` |
+| Checks | `scripts/ci.sh` without page tests (no page change): 2411 of 2412, the one a race in the test's own wait (`account_scopes_survive_restart_...`), fixed after and 5 of 5 alone; clippy, release build. Simulated bench: success the same, about 23 tokens more a request (one index line), cost +0.1%, baseline regenerated and compared again. After the gate only that test and the baseline changed |
+| Not verified | A live model using `sections.*`; any screen; import from Excel files |
+| Next | The screens on `ui-round`'s components, then plugins with code (ADR 0174) |
+
 # On main, not tagged: the UI round, every computer alike, runs end for silence (2026-12-28)
 
 | Item | State |

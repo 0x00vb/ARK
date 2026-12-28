@@ -23,11 +23,15 @@ const once = (value) => {
   const said = inner && typeof inner === "object" ? Object.values(inner) : [];
   return said.length === 1 && !more.length ? { [kind]: said[0] } : value;
 };
-const each = (values, how) => Object.fromEntries(Object.entries(values).map(([name, value]) => [name, how(value)]));
-const plain = (input) => ({
+/// `"Ana"` in a text field is `{ text: "Ana" }`. An amount is never guessed: 45 is not said to be cents.
+const BARE = new Set(["text", "date", "choice", "link"]);
+const kinds = (shapes, role) => new Map(shapes.filter((shape) => !role || shape.id === role).flatMap((shape) => shape.fields.map((field) => [field.id, field.kind])));
+const typed = (value, kind) => (typeof value === "string" && BARE.has(kind) ? { [kind]: value } : once(value));
+const each = (values, how) => Object.fromEntries(Object.entries(values).map(([name, value]) => [name, how(value, name)]));
+const plain = (input, shapes) => ({
   ...input,
-  ...(input?.equals && { equals: each(input.equals, once) }),
-  ...(Array.isArray(input?.ops) && { ops: input.ops.map((op) => op?.values ? { ...op, values: each(op.values, (put) => put?.is ? { ...put, is: once(put.is) } : put) } : op) }),
+  ...(input?.equals && { equals: each(input.equals, (value, name) => typed(value, kinds(shapes, input.role).get(name))) }),
+  ...(Array.isArray(input?.ops) && { ops: input.ops.map((op) => op?.values ? { ...op, values: each(op.values, (put, name) => put?.is ? { ...put, is: typed(put.is, kinds(shapes, op.role).get(name)) } : put) } : op) }),
 });
 
 /// `open()` answers the plugin with its code and a handle, `call(handle, op, input)` what the
@@ -102,7 +106,7 @@ export function livePlugin({ open, call, kept, refused, list, fix = null }) {
   }
 
   async function answer({ ask, op, input: said }) {
-    const mine = run, input = plain(said);
+    const mine = run, input = plain(said, plugin.shapes);
     let got = await call(plugin.handle, op, input).catch(() => ({ refused: { code: "away" } }));
     // An hour without a call ends a handle. The same version goes on as if nothing happened.
     if (got.refused?.code === "ended" && run === mine) {

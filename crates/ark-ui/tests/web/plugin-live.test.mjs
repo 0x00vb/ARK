@@ -49,7 +49,7 @@ const open = (more = "", fixes = false) => page.evaluate(async ({ code, more, fi
   const { livePlugin } = await import("/js/plugin-live.js");
   window.host = { rows: [], opens: 0, ended: false, refuse: null, code: code + more, kept: null, calls: [], said: null, fixes };
   window.live = livePlugin({
-    open: async () => { if (host.lost) throw new Error("away"); return host.refuse ? { refused: host.refuse } : { handle: `h${++host.opens}`, code: host.code, shapes: {}, decimals: {} }; },
+    open: async () => { if (host.lost) throw new Error("away"); return host.refuse ? { refused: host.refuse } : { handle: `h${++host.opens}`, code: host.code, shapes: [], decimals: {} }; },
     call: async (handle, op, input) => {
       host.calls.push([handle, op]);
       if (host.ended && handle === "h1") return { refused: { code: "ended" } };
@@ -86,7 +86,7 @@ test("a value put in a value again is written as one, and a whole one as it is",
         { op: "set", row: "r1", rev: 2, values: { paid: { is: { money: { money: 1250 } } }, state: { is: { choice: { choice: "out" } } }, since: { is: { date: { date: "2027-01-31" } } } } },
         { op: "increase", row: "r1", field: "stock", by: "-1" }] } });
       ark.send({ ask: 2, op: "rows", input: { role: "loans", equals: { who: { text: { text: "Ana" } } } } }); });`;
-    window.live = livePlugin({ open: async () => ({ handle: "h", code, shapes: {}, decimals: {} }), call: async (_, op, input) => { inputs.push(input); return {}; }, kept: { read: () => null, write() {} }, refused() {}, list() {} });
+    window.live = livePlugin({ open: async () => ({ handle: "h", code, shapes: [], decimals: {} }), call: async (_, op, input) => { inputs.push(input); return {}; }, kept: { read: () => null, write() {} }, refused() {}, list() {} });
     document.body.append(live.element);
   });
   await page.waitForFunction(() => inputs.length === 2);
@@ -95,6 +95,30 @@ test("a value put in a value again is written as one, and a whole one as it is",
       { op: "add", role: "loans", values: { who: { is: { text: "Ana" } }, thing: { is: { link: "r1" } }, paid: { is: { money: 1250 } }, number: "next", back: null } },
       { op: "set", row: "r1", rev: 2, values: { paid: { is: { money: 1250 } }, state: { is: { choice: "out" } }, since: { is: { date: "2027-01-31" } } } },
       { op: "increase", row: "r1", field: "stock", by: "-1" }] },
+    { role: "loans", equals: { who: { text: "Ana" } } },
+  ]);
+});
+
+test("a value sent with no kind takes the one of its field; an amount and an unknown field stay as sent", async () => {
+  await page.evaluate(async () => {
+    const { livePlugin } = await import("/js/plugin-live.js");
+    window.inputs = [];
+    const shapes = [{ id: "loans", fields: [["who", "text"], ["since", "date"], ["state", "choice"], ["thing", "link"], ["paid", "money"], ["many", "number"]].map(([id, kind]) => ({ id, kind })) }, { id: "sales", fields: [{ id: "who", kind: "link" }] }];
+    const code = `ark.on((m) => { if (!m.start) return;
+      ark.send({ ask: 1, op: "write", input: { key: "k", ops: [
+        { op: "add", role: "loans", values: { who: { is: "Ana" }, since: { is: "2026-12-28" }, state: { is: "out" }, thing: { is: "r1" }, paid: { is: "45" }, many: { is: "2" }, other: { is: "x" } } },
+        { op: "add", role: "sales", values: { who: { is: "c1" } } },
+        { op: "set", row: "r1", rev: 2, values: { since: { is: "2026-12-29" } } }] } });
+      ark.send({ ask: 2, op: "rows", input: { role: "loans", equals: { who: "Ana" } } }); });`;
+    window.live = livePlugin({ open: async () => ({ handle: "h", code, shapes, decimals: {} }), call: async (_, op, input) => { inputs.push(input); return {}; }, kept: { read: () => null, write() {} }, refused() {}, list() {} });
+    document.body.append(live.element);
+  });
+  await page.waitForFunction(() => inputs.length === 2);
+  assert.deepEqual(await page.evaluate(() => inputs), [
+    { key: "k", ops: [
+      { op: "add", role: "loans", values: { who: { is: { text: "Ana" } }, since: { is: { date: "2026-12-28" } }, state: { is: { choice: "out" } }, thing: { is: { link: "r1" } }, paid: { is: "45" }, many: { is: "2" }, other: { is: "x" } } },
+      { op: "add", role: "sales", values: { who: { is: { link: "c1" } } } },
+      { op: "set", row: "r1", rev: 2, values: { since: { is: { date: "2026-12-29" } } } }] },
     { role: "loans", equals: { who: { text: "Ana" } } },
   ]);
 });

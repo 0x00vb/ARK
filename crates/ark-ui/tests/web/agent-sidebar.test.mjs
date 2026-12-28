@@ -2704,3 +2704,14 @@ test("with Settings open, no agent reads as chosen", () => fixture(async (page) 
   await page.waitForFunction(() => document.querySelector("#open-settings").getAttribute("aria-current") === "true");
   assert.deepEqual(await chosen(), ["open-settings"]);
 }));
+
+test("an import takes away the Undo of the change before it", () => fixture(async (page, { control }) => {
+  withClients(control);
+  await page.reload();
+  await page.locator('#sidebar-rows [data-view="section:clients"]').click();
+  await page.locator(".sect-row").first().waitFor();
+  await page.evaluate(() => window.ark.toast("Saved", { action: { label: "Undo", run() {} } }));
+  await page.locator("#toast button").waitFor();
+  await page.locator('.sect input[type="file"]').setInputFiles({ name: "more.csv", mimeType: "text/csv", buffer: Buffer.from("Name\nAda\n") });
+  await page.waitForFunction(() => !document.querySelector("#toast button"), null, { timeout: 2000 });
+}));

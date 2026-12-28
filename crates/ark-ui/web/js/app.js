@@ -970,7 +970,7 @@ function retitle(key, title) {
 
 let toastTimer;
 /// A short message. With `action` (`{ label, run }`), a button that undoes or follows up; the
-/// message then stays long enough to reach it.
+/// message then stays long enough to reach it. No message takes the one shown away.
 function toast(msg, { action } = {}) {
   const t = $("#toast");
   delete t.dataset.persist;
@@ -984,8 +984,9 @@ function toast(msg, { action } = {}) {
     t.append(" ", h("button.link", { type: "button", onclick: () => { hide(); action.run(); } }, action.label));
     t.dataset.persist = "";
   }
-  t.dataset.show = "true";
   clearTimeout(toastTimer);
+  if (!msg) return hide();
+  t.dataset.show = "true";
   toastTimer = setTimeout(hide, action ? 6000 : 3200);
 }
 

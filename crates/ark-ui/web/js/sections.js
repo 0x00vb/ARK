@@ -259,6 +259,8 @@ function sectionView(el, ark, store, kept, id, params, count) {
 
   async function preview(next) {
     close();
+    // The Undo of the change before would read as the one of this import.
+    ark.toast("");
     const read = (columns, by) => ask("preview", { section: id, ...next.file, ...(columns ? { columns } : {}), ...(by ? { by } : {}) });
     try {
       let got = await read(next.columns, next.by);

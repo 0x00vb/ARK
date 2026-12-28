@@ -347,18 +347,18 @@ else:
     let search_task =
         tokio::spawn(async move { Provider::web_search(&search_model, "fixture", 1).await });
     let marker = keys.accounts.directory(&a.id).unwrap().join("search-pid");
-    tokio::time::timeout(std::time::Duration::from_secs(3), async {
-        while !marker.exists() {
+    // The shell makes the file before it writes the number in it.
+    let search_pid: u32 = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let said = std::fs::read_to_string(&marker).unwrap_or_default();
+            if let Some(pid) = said.strip_suffix('\n').and_then(|pid| pid.parse().ok()) {
+                return pid;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     })
     .await
     .unwrap();
-    let search_pid: u32 = std::fs::read_to_string(&marker)
-        .unwrap()
-        .trim()
-        .parse()
-        .unwrap();
     assert_eq!(accounts::active(&a.id), 1);
     keys.accounts.begin_reconnect(&a.id).unwrap();
     assert!(

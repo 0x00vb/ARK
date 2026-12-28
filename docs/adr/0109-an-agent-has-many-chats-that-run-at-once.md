@@ -44,3 +44,7 @@ concurrent memory suggestions. Host tests for the new calls.
 ## Amendment 2026-12-15: an agent chat may have its own model
 
 A conversation of an agent with `SessionRecord.model` set runs its turns on that model, not the agent's (`thread_models`). An agent opens such a chat on the model the person names (0152).
+
+## Note 2026-12-27
+
+Where this decision says the default lane serves Work and automations, Automations are removed (ADR 0169): the lane serves the first chat and Work.

@@ -45,3 +45,7 @@ The worst case of one unattended run moves from 768,000 tokens (16 steps x 48,00
 - `UNATTENDED_STEPS` stays public and is now 200.
 - Continuations start at once, not after a pause. A schedule's next slot is skipped while one is open (`skipped`), as with any open run.
 - The daily total is kept on the agent record and restarts each local day. A crash can lose the last unsaved tokens of a run.
+
+## Note 2026-12-27
+
+Automation steps no longer exist (ADR 0169), so the bounds, the daily cap and the continuations apply to scheduled runs only. Where this decision says "automation step" or `runs.rs`, read nothing: that code is gone.

@@ -1,6 +1,6 @@
 # 0062. Event automations use durable events and run-scoped authority
 
-Status: Proposed
+Status: Superseded by 0169
 Date: 2026-10-10
 
 ## Context
@@ -72,3 +72,7 @@ The first implementation follows A0 to A4 in `docs/AUTOMATIONS.md`. Required che
 duplicate and out-of-order delivery, activation cutovers, cursor expiry, every crash boundary,
 authority escape attempts, prompt injection, reply loops, overflow, disconnect and disk full.
 Mail and WhatsApp fixtures must pass through the same event and automation APIs.
+
+## Note 2026-12-27
+
+Automations and webhooks are removed (ADR 0169). This decision was never built beyond the Automation runtime that 0169 removes.

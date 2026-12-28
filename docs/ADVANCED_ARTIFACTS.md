@@ -394,8 +394,7 @@ system will later reuse:
 
 After ARK has observed the same successful pattern twice, a later learning change may offer
 `Do this again` and then `Run when...`. It must save an inspectable project routine, not silently
-rewrite the base prompt. Maps, models and CAD use the existing schedule and proposed event
-automation path. They do not get a second automation engine.
+rewrite the base prompt. Maps, models and CAD use the existing schedule path.
 
 ## Delivery gates and targets
 

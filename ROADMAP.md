@@ -147,14 +147,6 @@ credential); ARK never holds funds or card data and names no merchant, protocol 
 runtime. Plan, risks and order (T0 to T5): `../ark-cloud/docs/COMMERCE.md`. Trigger: the
 owner's go, after ARK Desktop is public.
 
-Event automations (planned, ADR 0062): schedules keep their shipped record and join event starts
-in one person-visible automation view and the existing task path. Provider events are saved before
-acknowledgement, matched deterministically and start one run per stable event id. Every event run
-has a mandatory narrow authority that broader grants and `--yes` cannot widen. The first proofs
-are Mail from an exact address on an outbound NAS poller and WhatsApp Business through a verified
-webhook. Design, states, NAS and scale path, delivery gates:
-[`docs/AUTOMATIONS.md`](docs/AUTOMATIONS.md).
-
 | Kept out on purpose | Until |
 |---|---|
 | Remote MCP servers (HTTP/SSE `url` entries) | a consumer needs one; stdio servers only today |
@@ -428,11 +420,3 @@ per version: the `Breaking` sections of [`CHANGELOG.md`](CHANGELOG.md).
 | 0.3 | 0.4 | `ActionDescriptor::reusable: bool` becomes `reuse: Reuse`; `Selection` marks; new event variants `Retry`, `Stall` |
 | 0.2 | 0.3 | `ArkCli::new(app)` with an `ark_interact::App`; `Command::run` returns `Reply`; `ToolRenderer` becomes `ToolLabeler` |
 | 0.1 | 0.2 | `HarnessEvent` owned and serializable with new variants |
-
-## Work and automation limits
-
-Sequences have at most eight steps. Agent, Approval and Result are supported. Branches,
-loops and parallel graph editing are deferred. Codex subscription execution does not certify
-host-controlled actions and is refused for protected automation runs. Ordinary chat remains
-available. Public webhook use requires an existing HTTPS listener configuration; local
-connection evidence does not establish external reachability.

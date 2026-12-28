@@ -78,3 +78,7 @@ Review amendment (2026-12-18):
   never reaches the store.
 - `crates/ark-ui/tests/web/unattended.test.mjs`: the Details row, off, on with its date,
   expired, revoked, and the editor.
+
+## Note 2026-12-27
+
+The Automation rows (`authority.rs`, `automations.rs`) are removed with Automations (ADR 0169). The grant applies to scheduled runs.

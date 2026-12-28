@@ -76,7 +76,7 @@ sequenceDiagram
 | Resume: grant kept, event, call runs | `ark-runtime/src/approval.rs:remember`, `ark-runtime/src/harness.rs:flush` |
 | Deny | `ark-runtime/src/engine.rs:deny_pending` |
 | A dropped question is a "no" | `ark-interact/src/approval.rs:PendingApproval` (drop), `ChannelApprover` |
-| An agent's task keeps its question (survives a restart; string id in `approve`) | `ark-orchestrate/src/orchestrator.rs:OnBehalf`, `ask`, `answer_question`; `ark-interact/src/interaction.rs:answer_with_engine` |
+| An agent's task keeps its question (survives a restart; string id in `approve`) | `ark-orchestrate/src/orchestrator.rs:OnBehalf`, `ask`, `answer_question`; `ark-interact/src/interaction.rs:answer` |
 
 ## C. Hand-off to another agent
 
@@ -139,7 +139,6 @@ schedule's agent.
 | Run the task | flow C: `start`, `drive`, `attempt`, `finish` |
 | Next slot, save | `ark-orchestrate/src/schedule.rs:advance`, `ark-orchestrate/src/orchestrator.rs:keep_schedule` |
 | Too many failures in a row | `ark-orchestrate/src/orchestrator.rs:pause_failing` |
-| Old automation targets (planned for removal) | `ark-orchestrate/src/orchestrator/automation_schedule.rs:dispatch_due_automation` |
 | Words for a schedule row | `ark-interact/src/orchestration.rs:schedule_view`, `ark-interact/src/state_view.rs:schedule` |
 
 ## E. The page and the runtime

@@ -11,6 +11,19 @@
   `ark_runtime::notebook::write_session_log`, `ark_interact::orchestration::task_report`,
   `Orchestrator::webhook_connection_id`, `Recorder::cache_writes`,
   `ark_account::pairing::SharedRuntimePairingVerifier`.
+- Removed Automations and webhooks (ADR 0169). Gone: `ark_orchestrate::automation`, the
+  `Orchestrator` methods for automations and webhooks (`save_automation`, `activate_automation`,
+  `execute_automation_run`, `automation_run`, `webhook_endpoint` and the rest),
+  `ark_orchestrate::{automation_attention_runs, automation_projects_with_work,
+  automation_question, stored_automation_run, ScheduleExecutionKind}`, `ark_tools::events`,
+  `ark_ui::ClientListener::webhook_origin`,
+  `ark_interact::interaction::OrchestratorSet::answer_with_engine` (use `answer`), the 21 resource operations `automations`, `automation_*` and `webhook_*`, and the
+  `/webhooks/v1/` route. Removed fields: `WorkItem::run`, `WorkEntry::{run, delivery_error}`,
+  `WorkView::{run, delivery_error}`, `TaskRecord::execution_step`, `CalendarSnapshot::runs`,
+  `ScheduleRunReceipt::kind`; removed variants: `EventKind::Automation` (a stored one reads as
+  the new `EventKind::Retired`), `WorkRunRef::Automation`, `ApprovalRef::Automation`,
+  `ControlOutcome::AutomationSubmitted`. Stored records are kept and not read. The client
+  protocol schema is unchanged.
 - `ark_files::snapshot::Progress::phase` is a `Phase` enum, not a `&'static str`.
 - `ark_orchestrate::WorkItem::state` and `done_ms` are private: read them with `state()` and
   `done_ms()`. Columns change only through the crate's `move_to` and `set_state`.

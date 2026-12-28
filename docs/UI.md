@@ -348,7 +348,7 @@ messages byte for byte (invocation ids aside), and the tool list, which differs 
 
 ## The calm page
 
-ADR 0103, ADR 0110, ADR 0112. One sidebar: Search and + (a new agent, from the app's `ark.newAgent`) at the top, agent tiles centered, the profile and the app's views at the foot; its edge drags to resize or hide it. There are no Work or Automations pages: an agent makes and runs them when asked.
+ADR 0103, ADR 0110, ADR 0112. One sidebar: Search and + (a new agent, from the app's `ark.newAgent`) at the top, agent tiles centered, the profile and the app's views at the foot; its edge drags to resize or hide it. There is no Work page: an agent makes and runs work when asked.
 
 | Part | Behavior |
 |---|---|

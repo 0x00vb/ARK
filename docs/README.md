@@ -20,7 +20,6 @@ Proposals and iteration notes that no longer describe the code live in `archive/
 | [`GOOGLE.md`](GOOGLE.md) | work on Google sign-in, Mail, Calendar |
 | [`PLUGINS.md`](PLUGINS.md), [`SKILL_PACKAGES.md`](SKILL_PACKAGES.md) | work on plugins or skills |
 | [`ADVANCED_ARTIFACTS.md`](ADVANCED_ARTIFACTS.md), [`DATA.md`](DATA.md), [`CALENDAR.md`](CALENDAR.md) | work on files, data work, calendar files |
-| [`AUTOMATIONS.md`](AUTOMATIONS.md), [`AUTOMATION_EXECUTION.md`](AUTOMATION_EXECUTION.md), [`AUTOMATION_WEBHOOKS.md`](AUTOMATION_WEBHOOKS.md) | touch the automation system (no page uses it since v0.36.0; planned for removal, board card `clean-s1`) |
 | [`WORK_ADMISSION.md`](WORK_ADMISSION.md) | change how submitted work is stored before it runs |
 | [`BENCH.md`](BENCH.md) | measure a change (`ark-bench`) |
 | [`OPERATIONS.md`](OPERATIONS.md) | run ARK: store, logs, limits |

@@ -28,3 +28,7 @@ The runtime protocol, records, revisions, activation and webhook endpoints do no
 - The Studio selection hand-off that only the Work ticket page offered is gone; Studio docks the
   normal chat.
 - Automations cannot be deleted from the page yet (no delete operation exists); pausing stops them.
+
+## Note 2026-12-27
+
+Automation runs are removed (ADR 0169). Work keeps one chat per item.

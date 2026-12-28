@@ -49,8 +49,8 @@ let done = orch.run("lead", TaskSpec::new("compare the two reviews").artifacts([
 `run(agent, task)` is the whole contract. The orchestrator then:
 
 1. waits for the tasks in `after`, and fails the task if one of them did not finish;
-2. waits for the agent's lane (one task at a time per chat of the agent; its first chat, Work and
-   automations share one lane, ADR 0109) and for a slot on the agent's account;
+2. waits for the agent's lane (one task at a time per chat of the agent; its first chat and
+   Work share one lane, ADR 0109) and for a slot on the agent's account;
 3. builds the agent's view: its allowed tools, its agent tools, its rules, its own project,
    its conversation carry-over, and a brief of the task;
 4. runs one harness turn in the agent's project, on the agent's models;
@@ -98,7 +98,7 @@ personality. The result lists who was created and who joined.
 |---|---|
 | Membership | `AgentSpec.groups`, the group ids. Removing the id ends contact and rules |
 | Contact | members may `agents.message` and `agents.start` each other; a group adds no `agents.delegate`. Work started only through the group asks before any state-changing action, even on an agent with `allow_mutate`; such an agent takes no message from a member only through the group |
-| Rules | rule set `group-<id>`, every rule `always` (a call's `rules` replaces them, omitted keeps them), read by each member's next task (scheduled and automation runs too). At most 20 rules of 300 characters per group and 20 per agent across groups |
+| Rules | rule set `group-<id>`, every rule `always` (a call's `rules` replaces them, omitted keeps them), read by each member's next task (scheduled runs too). At most 20 rules of 300 characters per group and 20 per agent across groups |
 | Same name | the same name in the folder is the same group; a retry with the same input changes nothing. New agents are made first; if one cannot be made, those made end and nothing else is written, and a retry makes them again. Members already on the group's record join too |
 | Window | `group_update` and `group_delete` remove the id from members left out; delete removes the rule set; `ark:group` follows every change |
 | Offered | only on the person's own turn and only before any other tool, as `role.set` is (ADR 0116) |
@@ -167,7 +167,7 @@ orch.unschedule(&s.id)?;
 | A run is made once per time: a task for (schedule, slot) found after a crash is not made again; a stop, pause or change waits for the tick | nothing runs twice, nothing stopped runs |
 | A run that fails for a reason that may pass tries again after 5, then 10 minutes (`retries`, default 2), continuing what it did; out of credit does not. Stop and Pause cancel a run that only waits to try again | a network gone at 02:00 does not lose the night's work |
 | 3 runs in a row that did not finish pause the schedule when the third ends, and say why in its chat | money is not spent on a run that keeps failing |
-| A scheduled run (and an automation step) is bounded by time (90 minutes), tokens (4,000,000), model calls (250) and a 200 step ceiling, filled where its task and then its agent set nothing; `agents.schedule` takes `budget {max_minutes, max_tokens}`, cut to those. The same call or error three times within ten steps ends it. An agent's scheduled work stops starting after 20,000,000 tokens in a local day (ADR 0154) | a step count is a poor limit; time, cost and loops are not |
+| A scheduled run is bounded by time (90 minutes), tokens (4,000,000), model calls (250) and a 200 step ceiling, filled where its task and then its agent set nothing; `agents.schedule` takes `budget {max_minutes, max_tokens}`, cut to those. The same call or error three times within ten steps ends it. An agent's scheduled work stops starting after 20,000,000 tokens in a local day (ADR 0154) | a step count is a poor limit; time, cost and loops are not |
 | A run that ends on a limit or on `ran_out` after making progress queues one continuation with its answer and the changes it made (`done_before`), up to 3 per slot; then `ScheduleRecord.partial` says why. A partial run is not a failure unless its continuation does not start (the limit of 3, or a refused admission); a schedule the person paused or stopped is not counted, nor is a run the daily token cap stopped | a long job finishes across runs without repeating anything |
 | A schedule keeps its newest 50 finished task records (their events stay, as for any task) | a schedule every few minutes does not fill the store with tasks |
 | Ending an agent (`terminate`) ends its schedules | an ended agent runs nothing |
@@ -443,7 +443,7 @@ To follow a run: load `graph()`, then apply events after its `seq`.
 | Terminal, headless | `app -p "/agents"` prints the same report; any slash command runs this way (`app -p "/task lead summarize notes.md"`) |
 | Window | read: `graph`, `agents`, `tools`, `task`, `task_trace`, `orch_events {after, limit}`. Control: `spawn_agent`, `submit_task`, `cancel_task`, `retry_task`, `suspend_agent`, `resume_agent`, `terminate_agent`, `message_agent`. Live: `{kind: "orch", event, line, tone, activity}`, which page scripts receive as `ark:orch`. With `App::orchestrate` each project has its own orchestrator. Details: [`UI.md`](UI.md#protocol) |
 | Jobs | `TaskSpec.expect` (ADR 0159): files the task must leave. A run that closes without one written since the task started fails with `expected output missing`, `TaskRecord.missing`. `TaskRecord::end()` says why a final task ended in one word; `used_model` and `written` say which model answered and which files its calls wrote. `ark job` (see [`CLI.md`](CLI.md#jobs)) starts, reads and stops one on a served runtime |
-| Pictures | `TaskSpec.images` (the person's, ADR 0121): read and fingerprinted at admission (`TaskRecord.images`: path, sha256, size), read again and compared when the turn starts, shown to the model with the task message, stored with the turn, listed on `TaskNode.images`. Refused for delegation, `agents.start`, schedules, automations, group turns and posted results. A program's brief lists their paths (`ATTACHED IMAGES`) and gets no picture |
+| Pictures | `TaskSpec.images` (the person's, ADR 0121): read and fingerprinted at admission (`TaskRecord.images`: path, sha256, size), read again and compared when the turn starts, shown to the model with the task message, stored with the turn, listed on `TaskNode.images`. Refused for delegation, `agents.start`, schedules, group turns and posted results. A program's brief lists their paths (`ATTACHED IMAGES`) and gets no picture |
 
 ## Limits
 
@@ -474,7 +474,7 @@ memory) and one folder, and has many chats.
 |---|---|
 | A chat | A session in the agent's scope. Its first chat is `agent.session`; `start_thread(agent)` adds one. `threads(agent)` lists them |
 | A person's task | `TaskSpec::new(..).thread(id)` runs in that chat. No thread: the first chat. A thread that is not a chat of this agent is refused, and agents on an agent program have one chat |
-| At once | One task per chat; different chats run at the same time. The first chat, Work and automations share one lane |
+| At once | One task per chat; different chats run at the same time. The first chat and Work share one lane |
 | What runs | `AgentRecord.running`; the agent's state is derived from it (Running, Waiting when all running tasks wait on a delegation, Idle) |
 | Messages | `message_thread(agent, thread, ..)` steers that chat's running task. With no thread: the first chat's running task, else the only running task, else the inbox |
 | Looking back | In a person's chat, an agent with other chats gets `conversations.search` and `conversations.read` (bounded excerpts, on request only) and `memory.suggest` under the general chat's rule. Delegated tasks get neither |

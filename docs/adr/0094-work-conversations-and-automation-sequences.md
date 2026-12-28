@@ -30,3 +30,7 @@ A0 and A1 are sources for selective reuse, not an accepted merge. Reuse the stor
 Keep existing clients able to read conversations, results and approvals. An unsupported editing operation fails explicitly. Do not substitute an execution program or silently broaden authority.
 
 Use independent plan, design and implementation QA. Test storage failures, concurrent admission, restart, cancellation, uncertain effects, project boundaries and real app interaction. Synthetic providers establish deterministic contracts. They do not establish real execution or product acceptance. Core releases before the consumer pin changes.
+
+## Note 2026-12-27
+
+The automation sequences of this decision are removed (ADR 0169). Work conversations are unchanged.

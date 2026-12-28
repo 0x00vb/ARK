@@ -167,7 +167,7 @@ The stall guard ends a turn that stops making progress. Progress is new informat
 result the turn has not seen, the first use of a retrieval or a state edit, a newly loaded
 action. Three steps in a row without it get a nudge to change course; five end the loop and
 force a final answer. Repeating a search, a hypothesis or a failing call does not count. The
-step limit (40 by default, 16 for scheduled and automation runs) still applies to work that keeps making progress.
+step limit (40 by default, 16 for scheduled runs) still applies to work that keeps making progress.
 
 A text reply that is only a note on the next step (one line, or one that announces work it did
 not do) is sent back, and again after each step that runs a call, at most eight times a turn

@@ -27,6 +27,8 @@ export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 
 # The tests bring their own agent programs. The ones installed on this computer take seconds to
 # answer, longer than ARK waits for them.
 export ARK_CLAUDE_BIN=/no-claude ARK_CODEX_BIN=/no-codex ARK_OPENCODE_BIN=/no-opencode
+# No test fetches a browser from the internet (ADR 0177). The live fetch test is run by hand.
+export ARK_BROWSER_GET=off
 failed=
 run() {
   "$@" || failed="$failed

@@ -5113,15 +5113,27 @@ impl Host {
             | O::BrowserReload
             | O::BrowserStop
             | O::BrowserClose) => {
-                let surface = self
-                    .browser
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("Chromium is not available on that computer"))?
-                    .surface(&r.location.session);
+                use ark_sdk::prelude::ark_browser::get::{Unavailable, Unready};
+                let Some(service) = self.browser.as_ref() else {
+                    return match browser_op {
+                        O::BrowserOpen | O::BrowserNavigate | O::BrowserSnapshot => {
+                            Ok(serde_json::to_value(Unready::Unavailable {
+                                why: Unavailable::Install,
+                            })?)
+                        }
+                        _ => Err(anyhow::anyhow!(
+                            "the Browser is not available on that computer"
+                        )),
+                    };
+                };
+                let surface = service.surface(&r.location.session);
+                let not_ready = |why: Option<Unready>| match why {
+                    Some(why) => serde_json::to_value(why).map_err(anyhow::Error::from),
+                    None => Ok(json!({})),
+                };
                 match browser_op {
                     O::BrowserOpen | O::BrowserNavigate => {
-                        surface.open(&s("url")).await.map_err(anyhow::Error::msg)?;
-                        Ok(json!({}))
+                        not_ready(surface.open(&s("url")).await.map_err(anyhow::Error::msg)?)
                     }
                     O::BrowserSnapshot => Ok(serde_json::to_value(
                         surface
@@ -5189,8 +5201,7 @@ impl Host {
                         Ok(json!({}))
                     }
                     O::BrowserReload => {
-                        surface.reload().await.map_err(anyhow::Error::msg)?;
-                        Ok(json!({}))
+                        not_ready(surface.reload().await.map_err(anyhow::Error::msg)?)
                     }
                     O::BrowserStop => {
                         surface.stop().await.map_err(anyhow::Error::msg)?;

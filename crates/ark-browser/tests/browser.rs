@@ -13,6 +13,14 @@ use ark_browser::{
 use ark_tools::{Adapter, BlobResolver, RunCtx};
 use serde_json::{json, Value};
 
+/// The page a person's surface shows now.
+async fn shot(surface: &ark_browser::Surface) -> ark_browser::SurfaceSnapshot {
+    match surface.snapshot(640, 480).await.unwrap() {
+        ark_browser::Seen::Frame(frame) => frame,
+        ark_browser::Seen::Unready(why) => panic!("no page yet: {why:?}"),
+    }
+}
+
 struct NoBlobs;
 impl BlobResolver for NoBlobs {
     fn path(&self, _: &ark_core::ArtifactId) -> Option<std::path::PathBuf> {
@@ -420,46 +428,46 @@ async fn a_person_surface_has_its_own_context_frames_navigation_and_popups() {
     let second = svc.surface("chat-b");
     first.resize(640, 480, 1.0).await.unwrap();
     first.open(&base).await.unwrap();
-    let frame = first.snapshot(640, 480).await.unwrap();
+    let frame = shot(&first).await;
     assert_eq!(frame.title, "Greeter");
     assert_eq!(frame.media_type, "image/jpeg");
     assert!(frame.image.len() > 100, "a rendered frame is returned");
 
     second.open(&format!("{base}/whoami")).await.unwrap();
-    assert_eq!(second.snapshot(640, 480).await.unwrap().title, "Who");
-    assert_eq!(first.snapshot(640, 480).await.unwrap().title, "Greeter");
+    assert_eq!(shot(&second).await.title, "Who");
+    assert_eq!(shot(&first).await.title, "Greeter");
 
     first
         .open(&format!("{base}/hello?name=Surface"))
         .await
         .unwrap();
-    assert_eq!(first.snapshot(640, 480).await.unwrap().title, "Hello");
+    assert_eq!(shot(&first).await.title, "Hello");
     first.back().await.unwrap();
     for _ in 0..20 {
-        if first.snapshot(640, 480).await.unwrap().title == "Greeter" {
+        if shot(&first).await.title == "Greeter" {
             break;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    assert_eq!(first.snapshot(640, 480).await.unwrap().title, "Greeter");
+    assert_eq!(shot(&first).await.title, "Greeter");
     first.open(&base).await.unwrap();
     for _ in 0..20 {
-        if !first.snapshot(640, 480).await.unwrap().loading {
+        if !shot(&first).await.loading {
             break;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     first.text("Keys").await.unwrap();
-    assert_eq!(first.snapshot(640, 480).await.unwrap().title, "Keys");
+    assert_eq!(shot(&first).await.title, "Keys");
     first.key("keyDown", "Enter", "Enter", 0).await.unwrap();
     first.key("keyUp", "Enter", "Enter", 0).await.unwrap();
     for _ in 0..20 {
-        if first.snapshot(640, 480).await.unwrap().title == "Hello" {
+        if shot(&first).await.title == "Hello" {
             break;
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    assert_eq!(first.snapshot(640, 480).await.unwrap().title, "Hello");
+    assert_eq!(shot(&first).await.title, "Hello");
 
     first.open(&format!("{base}/popup")).await.unwrap();
     first
@@ -472,7 +480,7 @@ async fn a_person_surface_has_its_own_context_frames_navigation_and_popups() {
         .unwrap();
     let mut title = String::new();
     for _ in 0..40 {
-        title = first.snapshot(640, 480).await.unwrap().title;
+        title = shot(&first).await.title;
         if title == "Hello" {
             break;
         }

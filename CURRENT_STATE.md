@@ -1,13 +1,14 @@
-# Automations and webhooks removed (2026-12-27)
+# Core 0.72.0: a smaller core with explicit state (2026-12-27)
 
 | Item | State |
 |---|---|
-| Where | Branch `clean`, three commits over 7a78aa8 (S1 commit 10), not pushed, not released |
-| Change | The Automation runtime, the webhook listener and route, 21 resource operations, `ark_tools::events` and `ClientListener::webhook_origin` are gone (ADR 0169). Schedules, Work, approvals and the ADR 0154 bounds are unchanged |
-| Old stores | Nothing migrated. `EventKind::Retired` and `WorkRunRef::Retired` read old events and Work references; a schedule with `target` and a task with `run` are skipped, also in the calendar, Work failures and manual runs |
-| Tests | `a_store_with_automation_records_opens_and_runs_only_plain_schedules` (old events, a Work submission with an automation parent, a resolution, a failed legacy task, a retired schedule and its manual key); `legacy_schedule_run_now_key_is_shared_across_concurrent_instances_and_restart` |
-| Consumers | Desktop `mobile.rs` uses `webhook_origin`: change it in the commit that moves the ARK pin. The protocol schema is unchanged |
-| Next | `ark_runtime::guard::CallGuard` has only a test implementor: remove it in a later change |
+| Latest tag | v0.72.0 (2026-12-27), over v0.71.0. Worktree `ark-clean` (branch `clean`), owner OK ("continue y hace el release", release on this Mac) |
+| Change | Automations and webhooks removed (ADR 0169, 16,779 lines); state changes through one transition for tasks, schedules, work items, stored turns, a chat turn's live state and links (ADR 0167); typed link errors (ADR 0168); state words from the runtime (`state_view`, page `state.js`); status strings as enums; dead code and copied helpers removed; `scripts/hygiene.sh` in `ci.sh`; `docs/FLOWS.md`, `docs/EXTENDING.md`; ADR 0166 (learning from the person's actions) accepted, built on branch `learn`, not in this tag |
+| Old stores | Nothing migrated. `EventKind::Retired` and `WorkRunRef::Retired` read old events and Work references; a schedule with `target` and a task with `run` are skipped, also in the calendar, Work failures and manual runs. The owner's store has 9 stored automation events and 2 automation definitions |
+| Gates | qa (haiku) on each step; commit 10 failed once (a stored Work parent of an automation would stop a store from opening), fixed with `a_store_with_automation_records_opens_and_runs_only_plain_schedules` |
+| Release commit | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` here, run past failures (1374 s): fmt, protocol, docs, hygiene, version, macOS 11, clippy pass; Rust tests 2310 passed, 0 failed, 19 ignored (722 s); real-host page suite 70 of 70 (the two scenarios failing since v0.35.0 pass now); node 57 of 57; WebKit 381 of 383, 1 skipped, the one failure `agent-sidebar` "⌘N, the tile menu and /new" (5 s timeout under load, known since v0.48.0) passes 3 of 3 alone; release build; simulated bench no regression. Logs `../board/evidence/clean-core-20261227/ark-0.72.0-ci.log`, `ark-0.72.0-cmdN-rerun.log` |
+| Consumers | Desktop drops `ClientListener::webhook_origin` in the pin bump. The client protocol schema is unchanged |
+| Next | S3 learning (branch `learn`: signals, lessons, review fixes, reflect in progress, bench); `CallGuard` has only a test implementor |
 
 # Core 0.71.0: one plan, one place for every computer, a team run from outside (2026-12-27)
 
@@ -17,7 +18,7 @@
 | Holds | The sections below down to "Core 0.70.2" |
 | Dogfood | Desktop debug build on this code, two servers on one Mac, three runs of three: three chats in columns send to their own computer; a computer that stops keeps its columns ("Ops is away", no toast); one that comes back is seen after 0.4, 2.4 and 0.4 s |
 | Desktop on this code | UI 470 of 470, Rust 508 of 508, clippy both feature sets. `release-macos.test.mjs` 18 of 26 not runnable in the session that built this (its stand-in `rm` loops with that shell's own guard); script unchanged |
-| Release commit | Every `ci.sh` step, page tests included, run past failures: only the two page scenarios known since v0.35.0 fail (`an_apps_conversation_draws_exactly_as_the_chat`, `primary_buttons_read_in_light_and_dark_with_any_accent`, card 787801b6) |
+| Release commit | Every `ci.sh` step, page tests included, run past failures: only the two page scenarios known since v0.35.0 fail (`an_apps_conversation_draws_exactly_as_the_chat`, `primary_buttons_read_in_light_and_dark_with_any_accent`, card 787801b6; both pass from v0.72.0) |
 | Not verified | Two real computers, a real SSH link from Windows, a phone on mobile data, a slow link, a real Claude Code or Codex driving a team, a live model in Auto |
 | Needs | Every joined computer and ARK Cloud on this version before their folders, tasks and notes appear |
 | Next | Desktop pins this tag. Cleanup and proof work: cards `clean-s1`, `clean-s2`, `clean-s3` |

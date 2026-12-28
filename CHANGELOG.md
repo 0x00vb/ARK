@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.72.0] - 2026-12-27
+
 ### Breaking
 
 - Removed public items nothing calls: `Store::list_running_invocations`,

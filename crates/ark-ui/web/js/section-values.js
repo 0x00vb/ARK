@@ -1,13 +1,15 @@
 // What a section's fields hold, as a person reads and types it. Amounts and numbers are exact:
 // they are read and written digit by digit, never through a floating number.
 
-const parts = new Intl.NumberFormat().formatToParts(-12345678.9);
+import { NUMBERS } from "./numbers.js";
+
+const parts = new Intl.NumberFormat(NUMBERS).formatToParts(-12345678.9);
 const said = (type, or) => parts.find((p) => p.type === type)?.value || or;
 const POINT = said("decimal", ".");
 const MINUS = said("minusSign", "-");
 /// The mark as `plainNumber` compares it: Arabic has its own.
 const LATIN_POINT = POINT === "٫" ? "." : POINT;
-const whole = new Intl.NumberFormat(undefined, { useGrouping: true });
+const whole = new Intl.NumberFormat(NUMBERS, { useGrouping: true });
 
 export const label = (field) => field.label;
 export const shownFields = (section) => section.fields.filter((f) => !f.removed);
@@ -33,7 +35,7 @@ function unitsToPlain(units, places) {
 /// or `ARS`.
 export function mark(currency) {
   try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency }).formatToParts(1).find((p) => p.type === "currency").value;
+    return new Intl.NumberFormat(NUMBERS, { style: "currency", currency }).formatToParts(1).find((p) => p.type === "currency").value;
   } catch { return currency; }
 }
 

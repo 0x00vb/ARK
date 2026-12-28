@@ -20,6 +20,8 @@
 
 ### Added
 
+- Numbers and amounts are written and read as in the country the computer is set to: "4.500" in
+  Argentina is four thousand five hundred (`ark_os::region`).
 - A plugin keeps what the person did when its code forgets the name of a new row or wraps a value
   twice, and the field that names a row is found under any label (ADR 0174).
 - The details pane draws `asks` of an identity: rows for where an agent asks before it acts.

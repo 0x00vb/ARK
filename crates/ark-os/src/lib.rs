@@ -13,6 +13,7 @@
 //! | [`ports`] | the TCP ports this runtime listens on itself |
 //! | [`fs`] | replacing a file atomically; names every OS accepts; files only their owner reads; folders only their owner changes |
 //! | [`time`] | the current Unix time; the local UTC offset |
+//! | [`region`] | the country the computer is set to, for how numbers are written |
 //! | [`shell`] | the person's interactive shell, for a terminal |
 //! | [`text`] | cutting text to a length for display |
 //!
@@ -24,6 +25,7 @@ pub mod fs;
 pub mod open;
 pub mod ports;
 pub mod process;
+pub mod region;
 pub mod shell;
 pub mod text;
 pub mod time;

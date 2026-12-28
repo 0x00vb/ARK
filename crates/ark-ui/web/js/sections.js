@@ -3,6 +3,7 @@
 // changes nothing until the person saves it.
 
 import { h, clear, icon } from "./dom.js";
+import { NUMBERS } from "./numbers.js";
 import { boardCard, boardColumn } from "./board.js";
 import { bindContextMenu, contextMenu } from "./context-menu.js";
 import { draggable } from "./drag.js";
@@ -28,7 +29,7 @@ const looks = () => { try { return JSON.parse(localStorage.getItem(LOOK)) || {};
 /// One view of the window for each section, so the sidebar, Search and the title know it.
 export function registerSections(ark, store, kept) {
   const known = new Map();
-  const count = new Intl.NumberFormat();
+  const count = new Intl.NumberFormat(NUMBERS);
   const sync = () => {
     const now = new Map(store.list().map((s) => [`${SECTION}${s.section.id}`, s]));
     let moved = false;

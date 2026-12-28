@@ -26,6 +26,18 @@ test("an amount is read as its language writes it", () => {
   }
 });
 
+test("numbers are those of the computer's country, in Latin digits, whatever the language of the page", async () => {
+  const at = async (region) => {
+    globalThis.document = { documentElement: { dataset: { region } } };
+    try { const { NUMBERS } = await import(`../../web/js/numbers.js?${region}`); return new Intl.NumberFormat(NUMBERS, { minimumFractionDigits: 2 }).format(1234567.5); } finally { delete globalThis.document; }
+  };
+  assert.equal(await at("AR"), "1.234.567,50");
+  assert.equal(await at("US"), "1,234,567.50");
+  assert.equal(await at("IN"), "12,34,567.50");
+  assert.match(await at("EG"), /^[\d.,]+$/);
+  assert.equal(await at("<!--ark:region-->"), await at(""));
+});
+
 test("the sign goes before the currency", () => {
   assert.equal(en.showWhole(money(), { money: -5 }, by), "-$ 0.05");
   assert.equal(en.showWhole(money(), { money: 5 }, by), "$ 0.05");

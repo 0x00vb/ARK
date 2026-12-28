@@ -3,6 +3,7 @@
 // drawn at the width it has, so its text keeps its size.
 
 import { h } from "./dom.js";
+import { NUMBERS } from "./numbers.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const SERIES = ["var(--accent)", "var(--seg-2)", "var(--seg-1)", "var(--seg-3)", "var(--seg-5)", "var(--seg-6)"];
@@ -17,8 +18,8 @@ function svg(name, attrs = {}, ...children) {
   return el;
 }
 
-const number = (n) => Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 });
-const compact = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const number = (n) => Number(n).toLocaleString(NUMBERS, { maximumFractionDigits: 2 });
+const compact = new Intl.NumberFormat(NUMBERS, { notation: "compact", maximumFractionDigits: 1 });
 const color = (i) => SERIES[i % SERIES.length];
 
 let ruler;

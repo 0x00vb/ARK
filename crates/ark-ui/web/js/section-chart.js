@@ -4,6 +4,7 @@
 import { plot } from "./chart.js";
 import { contextMenu } from "./context-menu.js";
 import { h, icon } from "./dom.js";
+import { NUMBERS } from "./numbers.js";
 import { drawnAt, isAmount, partName, showWhole, shownFields } from "./section-values.js";
 
 /// What each section's chart shows, on this computer.
@@ -11,7 +12,7 @@ const PICKS = "ark.sections.chart";
 /// Dates past this many are a line.
 const COLUMNS = 12;
 const STEPS = { day: "Day", month: "Month", year: "Year" };
-const count = new Intl.NumberFormat();
+const count = new Intl.NumberFormat(NUMBERS);
 
 const picks = () => { try { return JSON.parse(localStorage.getItem(PICKS)) || {}; } catch { return {}; } };
 const byFields = (section) => shownFields(section).filter((f) => ["date", "choice", "link"].includes(f.kind));

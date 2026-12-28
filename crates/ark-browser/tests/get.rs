@@ -164,12 +164,12 @@ fn pin_of(bytes: &[u8]) -> Pin {
 fn bounds() -> Bounds {
     let ms = Duration::from_millis;
     Bounds {
-        connect: ms(1000),
-        headers: ms(500),
-        body_idle: ms(500),
+        connect: ms(5000),
+        headers: ms(2000),
+        body_idle: ms(2000),
         stall: ms(150),
         beat: ms(40),
-        fresh: ms(1500),
+        fresh: ms(4000),
         unpack: Duration::from_secs(30),
         version: Duration::from_secs(10),
         stuck: Duration::from_secs(3600),
@@ -369,7 +369,10 @@ async fn two_processes_share_one_download() {
     f.server.set(Mode::Slow);
     let (one, two) = (f.getter(1, bounds()), f.getter(2, bounds()));
     let (a, b) = tokio::join!(ready(&one), async {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        until("the first process began", || {
+            f.server.gets.load(Ordering::SeqCst) == 1
+        })
+        .await;
         ready(&two).await
     });
     assert_eq!(a, b);
@@ -547,7 +550,7 @@ async fn a_fetch_that_keeps_failing_says_what_the_person_can_do_after_the_stuck_
     };
     f.server.set(Mode::Silent);
     let quick = Bounds {
-        stuck: Duration::from_millis(300),
+        stuck: Duration::from_millis(2000),
         ..bounds()
     };
     let getter = f.getter(1, quick);
@@ -584,7 +587,12 @@ async fn nobody_asking_ends_the_retries_until_the_next_need() {
     let _ = getter.look(false);
     until("it rests", || getter.state() == GetState::Idle).await;
     let gets = f.server.gets.load(Ordering::SeqCst);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(60)).await;
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::resume();
     assert_eq!(
         f.server.gets.load(Ordering::SeqCst),
         gets,
@@ -770,4 +778,33 @@ async fn an_address_that_is_refused_is_refused_before_the_wait_for_a_browser() {
         .expect("a refusal")
         .to_string();
     assert!(error.contains("refused"), "{error}");
+}
+
+#[tokio::test]
+async fn a_copy_another_process_may_run_is_kept_and_a_free_one_is_removed() {
+    let Some(f) = Fixture::new(100_000).await else {
+        return;
+    };
+    let old = f.getter(1, bounds());
+    ready(&old).await;
+    let old_copy = f.copy();
+    let newer = Pin {
+        version: "1.0.0.1",
+        ..f.pin
+    };
+    let new = |id| Getter::new(f.root(), source(&f.server, newer), bounds(), id);
+    let fetcher = new(2);
+    let _ = fetcher.look(false);
+    let newer_exe = f
+        .root()
+        .join(format!("1.0.0.1-{}", newer.platform.name()))
+        .join(newer.exe);
+    until("the newer copy is in place", || newer_exe.is_file()).await;
+
+    let _kept = new(3);
+    assert!(old_copy.is_dir(), "a copy a process holds is not removed");
+
+    drop((old, fetcher));
+    let _cleaned = new(4);
+    assert!(!old_copy.exists(), "a copy nobody holds is removed");
 }

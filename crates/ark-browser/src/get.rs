@@ -10,6 +10,7 @@
 //! | Path | Holds |
 //! |---|---|
 //! | `<version>-<platform>/` | a complete copy. It exists only once every file is in place |
+//! | `<version>-<platform>/in-use` | held shared by every process that may start Chrome from the copy, for its life. Cleaning takes it exclusive and skips the copy when it cannot |
 //! | `.get-<id>/lock` | held by the process that fetches; touched while bytes or entries move |
 //! | `.get-<id>/archive.zip` | the download so far, resumed with a range request |
 //! | `.get-<id>/unpack/` | the archive after the hash matched; renamed to the copy when it ran |
@@ -548,6 +549,8 @@ pub struct Getter {
     id: u32,
     state: tokio::sync::watch::Sender<GetState>,
     asked: Mutex<Option<Instant>>,
+    /// The shared locks on the copies this process may start Chrome from, kept for its life.
+    uses: Mutex<Vec<(PathBuf, std::fs::File)>>,
 }
 
 /// The task of one fetch: its two failure streaks and when a byte last arrived.
@@ -563,20 +566,40 @@ impl Getter {
     /// A getter whose copies and partial downloads live under `root`. Old copies and the
     /// folders of fetches that ended are removed once the current copy is in place.
     pub fn new(root: impl Into<PathBuf>, source: Source, bounds: Bounds, id: u32) -> Arc<Getter> {
-        let root = root.into();
-        if let Some((_, pin)) = source.pin() {
-            if installed(&root.join(pin.folder()), &pin).is_some() {
-                clean(&root, &pin, id, bounds.fresh);
-            }
-        }
-        Arc::new(Getter {
+        let getter = Arc::new(Getter {
             source,
-            root,
+            root: root.into(),
             bounds,
             id,
             state: tokio::sync::watch::channel(GetState::Idle).0,
             asked: Mutex::new(None),
-        })
+            uses: Mutex::new(Vec::new()),
+        });
+        if let Some((_, pin)) = getter.source.pin() {
+            let current = getter.root.join(pin.folder());
+            if getter.installed_held(&current, &pin).is_some() {
+                clean(&getter.root, &pin, id, getter.bounds.fresh);
+            }
+        }
+        getter
+    }
+
+    /// A complete copy's program, with a shared lock on the copy kept until this process ends,
+    /// so no other process cleans it away while this one may start Chrome from it.
+    fn installed_held(&self, copy: &Path, pin: &Pin) -> Option<PathBuf> {
+        let exe = installed(copy, pin)?;
+        let mut uses = self.uses.lock().unwrap();
+        if !uses.iter().any(|(held, _)| held == copy) {
+            match open_in_use(copy)
+                .and_then(|file| file.try_lock_shared().map(|()| file).map_err(Into::into))
+            {
+                Ok(file) => uses.push((copy.to_path_buf(), file)),
+                Err(error) => {
+                    tracing::debug!(%error, copy = %copy.display(), "a copy was not marked in use");
+                }
+            }
+        }
+        Some(exe)
     }
 
     pub fn state(&self) -> GetState {
@@ -591,13 +614,14 @@ impl Getter {
     /// A browser of ARK's own that is in place, without fetching: this version's or an older.
     pub fn installed(&self) -> Option<PathBuf> {
         let (_, pin) = self.source.pin()?;
-        installed(&self.root.join(pin.folder()), &pin).or_else(|| self.older(&pin))
+        self.installed_held(&self.root.join(pin.folder()), &pin)
+            .or_else(|| self.older(&pin))
     }
 
     fn older(&self, pin: &Pin) -> Option<PathBuf> {
         older_copies(&self.root, pin)
             .into_iter()
-            .find_map(|(_, path)| installed(&path, pin))
+            .find_map(|(_, path)| self.installed_held(&path, pin))
     }
 
     /// A browser to run now, or why not yet. The first need starts the fetch; `restart` also
@@ -614,7 +638,7 @@ impl Getter {
                 self.send(GetEvent::Again);
             }
         }
-        if let Some(path) = installed(&target, &pin) {
+        if let Some(path) = self.installed_held(&target, &pin) {
             self.send(GetEvent::Unpacked(path));
             return self.view();
         }
@@ -715,7 +739,7 @@ impl Getter {
         let target = self.root.join(pin.folder());
         ark_os::fs::private_dir(&self.root).map_err(|e| Failure::io("the folder", e))?;
         self.wait_for_others(&target, &pin).await;
-        if let Some(path) = installed(&target, &pin) {
+        if let Some(path) = self.installed_held(&target, &pin) {
             return Ok(path);
         }
         let name = format!(".get-{}", self.id);
@@ -738,7 +762,7 @@ impl Getter {
         if let Err(error) = std::fs::remove_dir_all(&folder) {
             tracing::debug!(%error, "the fetch folder was not removed");
         }
-        installed(&target, &pin)
+        self.installed_held(&target, &pin)
             .ok_or_else(|| Failure::new(GetError::Disk, "the copy is not where it was put"))
     }
 
@@ -948,10 +972,27 @@ fn remove_folder(path: &Path) {
     }
 }
 
-/// Remove old copies and the folders of fetches nobody runs, beside the copy in place.
+fn open_in_use(copy: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(copy.join("in-use"))
+}
+
+/// Whether no process holds the copy: its `in-use` lock was taken exclusive, then let go.
+fn unused(copy: &Path) -> bool {
+    open_in_use(copy).is_ok_and(|file| file.try_lock().is_ok())
+}
+
+/// Remove old copies no process holds, and the folders of fetches nobody runs, beside the
+/// copy in place.
 fn clean(root: &Path, pin: &Pin, id: u32, fresh: Duration) {
     for (_, path) in older_copies(root, pin) {
-        remove_folder(&path);
+        if unused(&path) {
+            remove_folder(&path);
+        }
     }
     for other in others(root, &format!(".get-{id}")) {
         if let Probe::Free(lock) = probe(&other, fresh) {

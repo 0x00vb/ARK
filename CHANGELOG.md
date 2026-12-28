@@ -85,6 +85,8 @@
 - Import takes Excel workbooks (`.xlsx`, `.xlsm`) as it takes CSV, by the type of each cell: 1.234 in
   a cell is 1.23 dollars, a day is that day, and nothing is asked about how a column is written. A
   title over the names is passed over, in a CSV too. With several sheets the person picks one.
+- Bringing in a list with a column whose field was guessed works at the first press. It asked again
+  without a word.
 - `section_import::read` takes cells (`Cell::Written`, `Number`, `Day`). `ark_files::csv_table` and
   `ark_files::book_tables` read a file as them. `preview` and `import` take `text` or
   `book: { data, sheet }`. `SectionError::NoTable`.

@@ -345,6 +345,25 @@ async fn a_table_is_shown_before_it_comes_in_and_goes_with_one_undo() {
 }
 
 #[tokio::test]
+async fn a_guessed_column_comes_in_at_the_first_press() {
+    let w = Window::open().await;
+    let id = w.scenes().await["id"].clone();
+    let table = json!({ "section": id, "text": "Scene;Fee\nOpening;10.00\n" });
+    let shown = w.person("preview", table.clone()).await.unwrap();
+    assert_eq!(shown["columns"][0]["unsure"], true, "{shown}");
+    let mut import = table;
+    import["key"] = json!("in");
+    import["digest"] = shown["digest"].clone();
+    import["by"] = shown["by"].clone();
+    let picks = shown["columns"].as_array().unwrap().iter();
+    import["columns"] = picks
+        .map(|c| json!({ "field": c["field"], "style": c["style"] }))
+        .collect();
+    let told = w.person("import", import).await.unwrap();
+    assert_eq!(told["refused"], Value::Null, "{told}");
+}
+
+#[tokio::test]
 async fn a_workbook_comes_in_by_the_type_of_its_cells_and_one_undo_takes_it_back() {
     use ark_files::{Cell, Content, Fmt, Sheet, Workbook};
     use base64::Engine as _;

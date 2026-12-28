@@ -145,7 +145,8 @@ impl File {
 }
 
 impl Table {
-    /// The table as it reads now, and a digest of that.
+    /// The table as it reads now, and a digest of what it writes. How a column was matched is not
+    /// in it: a guess the person accepts is sent as theirs, and is the same import.
     fn read(
         &self,
         lines: &Lines,
@@ -165,7 +166,9 @@ impl Table {
             &rows,
             &self.by,
         )?;
-        let digest = ark_core::ArtifactId::of_bytes(&serde_json::to_vec(&import)?).0;
+        let digest =
+            ark_core::ArtifactId::of_bytes(&serde_json::to_vec(&(&import.rows, &import.changes))?)
+                .0;
         Ok((import, digest))
     }
 }

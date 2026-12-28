@@ -203,7 +203,7 @@ test("files expose an open action and preserve removed state across light, dark 
     await file.click();
     assert.equal(await page.evaluate(() => window.openedFile), "Supplier comparison.md");
     const box = await file.boundingBox();
-    assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= width);
+    assert.ok(box.height >= 28 && box.x >= 0 && box.x + box.width <= width, JSON.stringify(box));
     await file.focus();
     await page.keyboard.press("Enter");
     if (process.env.ARK_UI_SHOTS) {

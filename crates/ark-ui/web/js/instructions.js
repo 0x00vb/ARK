@@ -57,8 +57,6 @@ function section(el, ark) {
   return { refresh: load, dispose: save };
 }
 
-/// Offer the section when the host keeps the words.
-export async function registerInstructions(ark) {
-  const has = await ark.call("instructions").then((v) => typeof v?.text === "string", () => false);
-  if (has) ark.setting({ id: "instructions", title: "For every agent", page: "agents", builtin: true, render: (el) => section(el, ark) });
+export function registerInstructions(ark) {
+  ark.setting({ id: "instructions", title: "For every agent", page: "agents", builtin: true, render: (el) => section(el, ark) });
 }

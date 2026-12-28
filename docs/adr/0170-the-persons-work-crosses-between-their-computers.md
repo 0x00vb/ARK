@@ -42,3 +42,6 @@ answer would run twice. A message to an agent goes as `SubmitTask`, which has on
 |---|---|
 | Add `terminate_agent` to the lists | The next operation would fail the same way |
 | Let every operation cross | Permissions and the screen are what a computer decides for itself |
+
+A schedule from another computer sets who, what and when. Its limits and the files it must leave
+(ADR 0154, 0159) are set where it runs: a call that carries them is refused.

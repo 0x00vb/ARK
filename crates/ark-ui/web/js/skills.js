@@ -40,9 +40,7 @@ function section(el, ark) {
     list,
     h("div.plugin-add",
       h("label.plugin-label", "Add skills"),
-      h("div.skill-add", pkg, open),
-      h("div.plugin-bar",
-        again)));
+      h("div.skill-add", pkg, open, again)));
   load();
   return { refresh: load };
 }

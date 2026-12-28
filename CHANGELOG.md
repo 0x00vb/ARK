@@ -1,5 +1,35 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Notes sit in folders. Drag a note onto a folder, or use Move to folder in its menu. A folder exists while a note is in it. `Board::folder` and `BoardChange::folder` hold its name.
+- Search in Notes, over titles, folders and what the notes say.
+- Notes link each other with `[[Name]]`. Typing `[[` offers the notes, a click opens the note or makes it, the linked note lists where it is mentioned, and links follow a new name.
+- Agents, tasks, notes and schedules on another computer or ARK Cloud are made, changed and deleted from any window, as the ones here (ADR 0170). Both computers need this version. `ResourceOperationKind` gains `BoardNew` and `ScheduleSet`.
+- A chevron on an agent in the sidebar shows its last three chats, the ones at work first.
+- Settings, Agents, For every agent: one text every agent reads after its own role, the same on every computer (ADR 0171). `ark_runtime::instructions`; window calls `instructions`, `instructions_set`.
+- A web address in a reply is a link with short words (a GitHub pull request reads `owner/repo#12`), and `[Models](ark:settings/models)` opens that place of the app.
+- `ark.setting` takes `page`: "general" or "agents" makes the section a part of that page.
+
+### Changed
+
+- Settings has six pages in place of ten: Account, General, Agents, Models, Devices, Advanced. A section with nothing to set is not shown.
+- A turn with up to three files shows them as links, not cards. A file the answer links to is not repeated, and a file's name in the answer opens it. Links are underlined.
+
+- The project list no longer groups or labels projects by computer. Two projects of one name show their folder.
+- Tasks in Plan sit on one grid: state, title, note, date, agent.
+- One scale for text sizes, corners and motion in the page, checked by `scripts/hygiene.sh`.
+- What waits on the person is amber everywhere.
+- A text box grows with its text instead of showing a resize corner.
+
+### Fixed
+
+- Deleting an agent that runs on ARK Cloud no longer says "not open to a computer that joined".
+- A chat stays at its newest message when a step closes or an answer is redrawn. The page took that move for the person scrolling up.
+- The field in use in a schedule's form keeps the focus and the caret when the list updates behind it.
+
 ## [0.73.0] - 2026-12-28
 
 ### Breaking
@@ -51,28 +81,6 @@
 - "Forget that" runs when the person's turn starts (`memory::forget_that`), forgets the newest
   sentence, else the newest lesson, or all that share a word with what they name, and tells the
   agent what it forgot (`Harness::forgot`, `Harness::lessons_from`).
-
-### Added
-
-- Notes sit in folders. Drag a note onto a folder, or use Move to folder in its menu. A folder exists while a note is in it. `Board::folder` and `BoardChange::folder` hold its name.
-- Search in Notes, over titles, folders and what the notes say.
-- Notes link each other with `[[Name]]`. Typing `[[` offers the notes, a click opens the note or makes it, the linked note lists where it is mentioned, and links follow a new name.
-- Agents, tasks, notes and schedules on another computer or ARK Cloud are made, changed and deleted from any window, as the ones here (ADR 0170). Both computers need this version. `ResourceOperationKind` gains `BoardNew` and `ScheduleSet`.
-- A chevron on an agent in the sidebar shows its last three chats, the ones at work first.
-
-### Changed
-
-- The project list no longer groups or labels projects by computer. Two projects of one name show their folder.
-- Tasks in Plan sit on one grid: state, title, note, date, agent.
-- One scale for text sizes, corners and motion in the page, checked by `scripts/hygiene.sh`.
-- What waits on the person is amber everywhere.
-- A text box grows with its text instead of showing a resize corner.
-
-### Fixed
-
-- Deleting an agent that runs on ARK Cloud no longer says "not open to a computer that joined".
-- A chat stays at its newest message when a step closes or an answer is redrawn. The page took that move for the person scrolling up.
-- The field in use in a schedule's form keeps the focus and the caret when the list updates behind it.
 
 ## [0.72.0] - 2026-12-27
 

@@ -11,7 +11,7 @@ export const SETTINGS = "ark:settings";
 /// The pages that hold several sections.
 const SHARED = {
   general: { title: "General", icon: "settings" },
-  agents: { title: "Agents", icon: "group" },
+  agents: { title: "Agents", icon: "users" },
   advanced: { title: "Advanced", icon: "code" },
 };
 /// The order of the pages; an app's own come before them, Advanced closes the list.
@@ -94,7 +94,7 @@ export const settingsView = {
       mark(all);
       const part = id !== page.id && page.parts[0].id !== id && drawn.get(id);
       if (part) part.el.scrollIntoView({ block: "start" });
-      else if (id) body.scrollIntoView({ block: "nearest" });
+      else el.scrollIntoView({ block: "start" });
     };
 
     // A list only when there is more than one page.

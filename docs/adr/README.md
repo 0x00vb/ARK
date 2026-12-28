@@ -215,3 +215,4 @@ Local integration decisions:
 - [0168-errors-are-typed-text-is-read-only-at-the-boundary](0168-errors-are-typed-text-is-read-only-at-the-boundary.md)
 - [0169-automations-and-webhooks-are-removed](0169-automations-and-webhooks-are-removed.md)
 - [0170-the-persons-work-crosses-between-their-computers](0170-the-persons-work-crosses-between-their-computers.md)
+- [0171-what-the-person-tells-every-agent](0171-what-the-person-tells-every-agent.md)

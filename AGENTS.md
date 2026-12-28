@@ -124,6 +124,7 @@ reason, never a silent skip.
 | State words come from the runtime | `state_view.rs` decides ended, working, needs you; the page keeps no state table | `state.js` `viewOf` | `hygiene.sh` |
 | Typed errors | A caller that branches on why a call failed reads the kind, never the text. Words are read only where the error is made | `ark_client::Failure` | `hygiene.sh` |
 | Typed enums over status strings | Keep the serde names, so stored data and the protocol do not change | `TaskState`, `WorkState` | review |
+| One scale on the page | Text is 11, 12, 13, 14, 15, 17, 20 or 24 px; corners are 4, 6, 8, 10, 12, 14, 16 px or round; motion uses `var(--ease)` | `web/app.css` | `hygiene.sh` (sizes, corners), review |
 | No dead code | Delete it; never comment it out or keep it "for later" | | clippy `-D warnings`, review |
 | No dashes in docs | The writing style below, in `AGENTS.md` and `docs/` | | `hygiene.sh` |
 

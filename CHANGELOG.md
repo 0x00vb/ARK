@@ -52,6 +52,21 @@
   sentence, else the newest lesson, or all that share a word with what they name, and tells the
   agent what it forgot (`Harness::forgot`, `Harness::lessons_from`).
 
+### Added
+
+- Notes sit in folders. Drag a note onto a folder, or use Move to folder in its menu. A folder exists while a note is in it. `Board::folder` and `BoardChange::folder` hold its name.
+- Search in Notes, over titles, folders and what the notes say.
+- Notes link each other with `[[Name]]`. Typing `[[` offers the notes, a click opens the note or makes it, the linked note lists where it is mentioned, and links follow a new name.
+- An agent in the sidebar opens to its last three chats, the ones at work first.
+
+### Changed
+
+- The project list no longer groups or labels projects by computer. Two projects of one name show their folder.
+- Tasks in Plan sit on one grid: state, title, note, date, agent.
+- One scale for text sizes, corners and motion in the page, checked by `scripts/hygiene.sh`.
+- What waits on the person is amber everywhere.
+- A text box grows with its text instead of showing a resize corner.
+
 ### Fixed
 
 - A chat stays at its newest message when a step closes or an answer is redrawn. The page took that move for the person scrolling up.

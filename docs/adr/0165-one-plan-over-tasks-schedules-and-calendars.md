@@ -28,6 +28,18 @@ No new record. The views read what exists.
 | One store | `plan-store.js` reads every project through `folder_board`, paints what it read last, and shows a change before the runtime answers. A refused change goes back |
 | Notifications | Now lists them. Questions keep their cards over the composer in every other view |
 
+## Amendment, 2026-12-28: folders and links in Notes
+
+| Topic | Rule |
+|---|---|
+| Folder | `Board.folder`, a name of at most 60 characters. One level. It exists while a note is in it, so there is no folder record and no empty folder |
+| Across projects | Notes of several projects with the same folder name show in one folder |
+| Link | `[[Name]]` in the page. It is read from the text, never stored apart. A note of the same project wins when two share a name |
+| New name | The window rewrites the links in the other notes, each with `BoardChange.was` |
+| Another computer | Its notes are read only here, their folder included |
+
+Not taken: nested folders and a graph of links. Nothing yet shows a person needs them.
+
 ## Rejected
 
 | Option | Why not |

@@ -164,6 +164,11 @@ report "$(SKIP_TESTS=1 scan "a link's read timing out is the TimedOut type (link
   '(contains|starts_with|ends_with|strip_prefix)\([^)]*"timed out|==[[:space:]]*"timed out"' \
   '' $rust_src)"
 
+# Rule: the page's text sizes and corners come from one scale, whole pixels only.
+report "$(scan 'a text size or a corner off the scale' \
+  'font-size:[[:space:]]*[0-9]*\.[0-9]|border-radius:[[:space:]]*(5|7|9|11|13|15|18)px' \
+  '' crates/ark-ui/web/app.css)"
+
 if [ "$fails" -gt 0 ]; then
   printf 'hygiene: %s violation(s). The rules are in AGENTS.md, "Code rules".\n' "$fails"
   exit 1

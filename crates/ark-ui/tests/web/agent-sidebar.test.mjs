@@ -1838,7 +1838,7 @@ test("the sign-in screen is one quiet line that keeps Settings › Devices toget
   for (const width of [1180, 700]) {
     await page.setViewportSize({ width, height: 800 });
     const look = await line.evaluate((node) => ({ size: getComputedStyle(node).fontSize, weight: getComputedStyle(node).fontWeight, lines: Math.round(node.getBoundingClientRect().height / parseFloat(getComputedStyle(node).lineHeight)) }));
-    assert.deepEqual(look, { size: "13.5px", weight: "400", lines: 1 }, `at ${width}`);
+    assert.deepEqual(look, { size: "14px", weight: "400", lines: 1 }, `at ${width}`);
     const box = await empty.boundingBox();
     assert.ok(box.width >= 300 && Math.abs(box.x + box.width / 2 - width / 2) <= 2, `centered and not squeezed at ${width}: ${JSON.stringify(box)}`);
     assert.ok(box.y > 120 && box.y + box.height < 700, `in the middle of the window, not at the top at ${width}`);

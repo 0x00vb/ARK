@@ -53,21 +53,24 @@ export function drawChart(place, { at, how, got, change, press }) {
     pick(field.label, "By", byFields(section).map((f) => ({ label: f.label, current: f.id === field.id, run: () => set({ field: f.id }) }))),
     got.step ? pick(STEPS[got.step], "Step", Object.entries(STEPS).map(([step, words]) => ({ label: words, current: step === got.step, run: () => set({ step }) }))) : null);
   const total = sum ? showWhole(sum, got.totals[sum.id], { decimals }) : count.format(got.count);
-  const focused = place.contains(document.activeElement) ? document.activeElement.dataset.pick : null;
   const chart = {
     title: `${what} by ${field.label}`,
     type: !dated ? "bar" : marks.length > COLUMNS ? "line" : "column",
     names: names.map((n) => n.full),
     series: [{ name: what, categories: names.map((n) => n.short), values: marks.map((g) => (sum ? drawnAt(sum, g.total, { decimals }) : g.count)), texts: marks.map(written) }],
   };
-  if (!drawn.has(place)) drawn.set(place, plot());
-  const figure = drawn.get(place);
+  if (!drawn.has(place)) drawn.set(place, { figure: plot(), head: h("div.chart-head"), said: "" });
+  const kept = drawn.get(place), { figure, head } = kept;
   if (marks.length) figure.put(chart, (i) => press(marks[i].part, names[i].full));
-  const head = h("div.chart-head", h("div.chart-total", total), title);
+  // Rows come while a menu of the title is open: only a title that says something else is another.
+  const said = JSON.stringify([what, got.step, byFields(section).map((f) => [f.id, f.label, f.id === field.id]), sums(section).map((f) => [f.id, f.label])]);
+  const focused = head.contains(document.activeElement) ? document.activeElement.dataset.pick : null;
+  if (said !== kept.said) { kept.said = said; head.replaceChildren(h("div.chart-total"), title); }
+  head.querySelector(".chart-total").textContent = total;
   const under = (loose ? [h("button.chart-loose", { type: "button", onclick: () => press("none", partName(field, "none").full) }, partName(field, "none").full, h("strong", written(loose)))] : []);
-  for (const child of [...place.children]) if (child !== figure.element || !marks.length) child.remove();
+  for (const child of [...place.children]) if (child !== head && (child !== figure.element || !marks.length)) child.remove();
   if (marks.length && !figure.element.isConnected) place.append(figure.element);
-  place.prepend(head);
+  if (!head.isConnected) place.prepend(head);
   place.append(...under);
-  if (focused) place.querySelector(`[data-pick="${focused}"]`)?.focus();
+  if (focused && !head.contains(document.activeElement)) place.querySelector(`[data-pick="${focused}"]`)?.focus();
 }

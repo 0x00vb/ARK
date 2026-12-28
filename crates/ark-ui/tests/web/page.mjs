@@ -3801,7 +3801,12 @@ scenarios["section-chart"] = async (page) => {
 
   // Many dates are a line. What was picked is still there after a search.
   await write("u", talks, Array.from({ length: 24 }, (_, i) => talk(`Old ${i}`, `${2024 + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, "0")}-03`, "s1", 50000 + (i * 7919) % 40000)));
-  await pick("By", "Day"); await pick("Show", "Fee");
+  // Rows that come while a menu of the title is open leave it open.
+  await view.locator('[data-pick="By"]').click();
+  await write("v", talks, [talk("While it is open", "2026-06-20", "s1", 100)]);
+  await view.locator(".chart-total", { hasText: "41" }).waitFor();
+  await page.locator(".popover .menu-item").filter({ hasText: "Day" }).click();
+  await pick("Show", "Fee");
   await view.locator(".chart-line").waitFor();
   assert.equal(await bands().count(), 30);
   await page.waitForTimeout(200);

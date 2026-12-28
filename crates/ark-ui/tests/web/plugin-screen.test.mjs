@@ -154,6 +154,26 @@ for (const [name, size, scheme] of [["light", { width: 900, height: 560 }, "ligh
   if (process.env.ARK_UI_SHOTS) await page.screenshot({ path: `${process.env.ARK_UI_SHOTS}/plugin-screen-${name}.png` });
 });
 
+test("a list keeps to its place at every width, with few columns or many", async () => {
+  for (const columns of [4, 5, 8]) {
+    const kinds = ["text", "number", "money", "money", "date", "number", "money", "text"].slice(0, columns);
+    const of = { text: { text: "Cable, by the metre" }, number: { number: "12" }, money: { money: 1250000 }, date: { date: "2026-12-28" } };
+    const body = desk([]);
+    Object.assign(body[0].of[0].of[1], { columns: kinds.map((kind, i) => ({ key: `c${i}`, label: `C${i}`, kind, edit: i === 1, ...(kind === "money" ? { currency: "USD" } : {}) })), rows: [{ id: "a", values: Object.fromEntries(kinds.map((kind, i) => [`c${i}`, of[kind]])) }] });
+    await page.setViewportSize({ width: 1300, height: 700 });
+    assert.equal(await draw(body), "drawn");
+    for (let width = 320; width <= 1300; width += 20) {
+      await page.setViewportSize({ width, height: 700 });
+      const wrong = await page.evaluate(() => {
+        const box = (e) => e.getBoundingClientRect(), list = box(document.querySelector(".pl-list")), row = document.querySelector(".pl-list .sect-row");
+        const cells = [...row.children].filter((c) => box(c).width), first = box(row.firstElementChild), x = box(row.querySelector(".pl-remove"));
+        return { out: cells.filter((c) => box(c).right > list.right + 1 || box(c).left < list.left - 1).length, cut: cells.filter((c) => c.matches(".sect-cell:first-child, .sect-cell:not([data-kind=text])") && c.scrollWidth > c.clientWidth + 1).length, away: x.top > first.bottom || x.bottom < first.top };
+      });
+      assert.deepEqual(wrong, { out: 0, cut: 0, away: false }, `${columns} columns at ${width}`);
+    }
+  }
+});
+
 test("only a press prints: the paper alone, black on white in the dark, on a roll and on a page", async () => {
   const lines = Array.from({ length: 3 }, (_, i) => ({ id: `l${i}`, values: { name: { text: `A lamp with a long name ${i}` }, many: { number: "2" }, fee: { money: 123450 } } }));
   const paper = { name: "Loan 128", body: [
@@ -176,7 +196,7 @@ test("only a press prints: the paper alone, black on white in the dark, on a rol
   assert.equal(await page.locator(".pl-screen").isVisible(), false);
   for (const width of [272, 720]) {
     await page.setViewportSize({ width, height: 600 });
-    const seen = await page.evaluate(() => ({ wide: document.documentElement.scrollWidth, cut: [...document.querySelectorAll(".pl-paper .sect-cell")].filter((c) => c.scrollWidth > c.clientWidth + 1).length, ink: getComputedStyle(document.querySelector(".pl-paper .pl-value")).color, ground: [document.documentElement, document.querySelector(".pl-paper .sect-heads")].map((e) => getComputedStyle(e).backgroundColor) }));
+    const seen = await page.evaluate(() => ({ wide: document.documentElement.scrollWidth, cut: [...document.querySelectorAll(".pl-paper .sect-row > .sect-cell")].filter((c) => c.scrollWidth > c.clientWidth + 1).length, ink: getComputedStyle(document.querySelector(".pl-paper .pl-value")).color, ground: [document.documentElement, document.querySelector(".pl-paper .sect-heads")].map((e) => getComputedStyle(e).backgroundColor) }));
     assert.deepEqual(seen, { wide: width, cut: 0, ink: "rgb(0, 0, 0)", ground: ["rgb(255, 255, 255)", "rgb(255, 255, 255)"] });
     if (process.env.ARK_UI_SHOTS) await page.screenshot({ path: `${process.env.ARK_UI_SHOTS}/paper-${width}.png` });
   }

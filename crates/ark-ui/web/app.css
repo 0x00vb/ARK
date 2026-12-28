@@ -3516,7 +3516,7 @@ button.ticket-property:disabled { cursor: default; }
 
 /* What a plugin describes (ADR 0174), in the pieces of a section. */
 .pl { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.pl-screen, .pl-paper { --w-text: minmax(96px, 1fr); --w-number: 88px; --w-money: 112px; --w-date: 96px; }
+.pl-screen, .pl-paper { --w-text: minmax(96px, 1fr); --w-number: minmax(56px, 88px); --w-money: minmax(88px, 112px); --w-date: minmax(80px, 96px); }
 .pl-screen { transition: opacity 150ms var(--ease); }
 .pl-screen[inert] { opacity: 0.5; transition-delay: 200ms; }
 .pl-over { display: flex; align-items: center; gap: 12px; margin: 0 24px 20px; padding: 8px 8px 8px 16px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow-menu); font-size: 13px; color: var(--text); }
@@ -3526,8 +3526,12 @@ button.ticket-property:disabled { cursor: default; }
 .pl-screen, .pl-column { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .pl-row { display: flex; align-items: flex-start; gap: 24px; min-width: 0; }
 .pl-row > * { flex: 1; min-width: 0; }
+.pl-row:has(> .pl-field) { flex-wrap: wrap; gap: 16px 24px; }
+.pl-row > .pl-field { flex: 1 1 240px; }
 .pl-row > .btn { flex: none; }
 .pl-row > [data-side] { position: sticky; top: 0; flex: 0 0 280px; }
+.pl-row > [data-side] > .btn { justify-content: center; min-height: 40px; }
+.pl-row > [data-side] > .pl-field:not([data-inside]) { grid-template-columns: 64px minmax(0, 1fr); }
 .pl-screen .btn.primary { align-self: stretch; justify-content: center; min-height: 40px; }
 .pl-text { margin: 0; font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
 .pl-text[data-as="title"] { font-size: 17px; font-weight: 600; }
@@ -3540,6 +3544,9 @@ button.ticket-property:disabled { cursor: default; }
 .pl-label { font-size: 13px; color: var(--text-2); }
 .pl-value { font-size: 24px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: end; }
 .pl-total[data-quiet] > .pl-value { font-size: 14px; font-weight: 500; }
+.pl-list { container: pl-list / inline-size; }
+.pl-list :is(.sect-heads, .sect-row) { grid-template-columns: var(--cols); column-gap: 12px; }
+.pl-list .sect-row > .sect-cell:first-child { white-space: normal; overflow-wrap: anywhere; }
 .pl-list .sect-heads { position: static; font-size: 12px; }
 .pl-list .sect-heads .sect-cell { color: var(--text-3); font-weight: 400; }
 .pl-list .sect-row[data-still] { cursor: default; }
@@ -3554,9 +3561,29 @@ button.ticket-property:disabled { cursor: default; }
   .pl-list .sect-heads, .pl-list .sect-row { column-gap: 8px; padding: 0; }
 }
 
+/* A list with no room for its columns: the first one over the others. */
+.pl-list { --to: -1; }
+.pl-list[data-remove] { --to: -2; }
+.pl-list .sect-row > :first-child { grid-area: var(--first, auto); }
+.pl-list .pl-remove { grid-area: var(--last, auto); justify-self: end; }
+@container pl-list (width < 432px) {
+  .pl-list[data-room="432"] .sect-heads { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pl-list[data-room="432"] .sect-row { --cols: repeat(var(--under), minmax(0, 1fr)); --first: 1 / 1 / 2 / var(--to); --last: 1 / -2 / 2 / -1; padding-block: 4px; row-gap: 4px; }
+}
+@container pl-list (width < 560px) {
+  .pl-list[data-room="560"] .sect-heads { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pl-list[data-room="560"] .sect-row { --cols: repeat(var(--under), minmax(0, 1fr)); --first: 1 / 1 / 2 / var(--to); --last: 1 / -2 / 2 / -1; padding-block: 4px; row-gap: 4px; }
+}
+@container pl-list (width < 920px) {
+  .pl-list[data-room="920"] .sect-heads { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pl-list[data-room="920"] .sect-row { --cols: repeat(var(--under), minmax(0, 1fr)); --first: 1 / 1 / 2 / var(--to); --last: 1 / -2 / 2 / -1; padding-block: 4px; row-gap: 4px; }
+}
+
 /* The page of a plugin: ARK's head over it, and a thin line where its own space starts. */
 .pl-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .pl-page .sect-head { padding-block: 4px; }
+.sect-head > .pl-lists { order: 0; display: flex; gap: 4px; min-width: 0; margin-inline-start: -12px; overflow-x: auto; scrollbar-width: none; }
+.pl-lists > .btn { flex: none; color: var(--text-2); }
 .pl-stage { display: flex; flex: 1; min-height: 0; margin: 0 24px 24px; border-radius: 16px; box-shadow: inset 0 0 0 1px var(--hair); overflow: hidden; }
 .pl-stage .pl-screen { padding: 20px; }
 .pl-stopped { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; width: 100%; padding: 32px; text-align: center; font-size: 14px; color: var(--text-2); }

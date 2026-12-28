@@ -190,6 +190,8 @@ async fn a_chats_turns_read_back_as_lines_and_a_talk() {
         t.o.run("ceo", TaskSpec::new("brief the board"))
             .await
             .unwrap();
+    // Its reply is in before the next message to it, or the order is not one order.
+    settled(&t.o, "cmo").await;
     let second = t.o.run("ceo", TaskSpec::new("go on")).await.unwrap();
     settled(&t.o, "cmo").await;
     settled(&t.o, "cso").await;

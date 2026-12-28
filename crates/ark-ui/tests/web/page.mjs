@@ -3970,8 +3970,7 @@ scenarios["plugin-lists"] = async (page) => {
   await add(desk("1"));
   await sheet.waitFor();
   assert.equal(await sheet.getByLabel("Tools", { exact: true }).evaluate((s) => s.selectedOptions[0].text), "Tools");
-  assert.equal(await sheet.getByLabel("Tools: Fee").evaluate((s) => s.selectedOptions[0].text), "New field");
-  assert.equal(await sheet.getByLabel("Loans", { exact: true }).evaluate((s) => s.selectedOptions[0].text), "New list");
+  assert.deepEqual(await sheet.locator(".pl-made").allInnerTexts(), ["New field", "New list"], "nothing to choose is not a menu");
   assert.deepEqual(await sheet.locator(".pl-does").allInnerTexts(), ["Changes Copies", "Adds and changes"]);
   const go = sheet.getByRole("button", { name: "Add Lending desk" });
   assert.ok(await go.isDisabled());
@@ -3988,6 +3987,10 @@ scenarios["plugin-lists"] = async (page) => {
   // It opens, and works on the person's own lists.
   await side.waitFor();
   await view.getByText("Nothing is out").waitFor();
+  // The list made for it is on its page, the person's own stays in the sidebar too.
+  const lists = view.getByRole("navigation", { name: "Lists" }), rowOf = (name) => page.locator(".side-row", { hasText: name });
+  assert.deepEqual(await lists.getByRole("button").allInnerTexts(), ["Tools", "Loans"]);
+  assert.deepEqual([await rowOf("Tools").count(), await rowOf("Loans").count()], [1, 0]);
   await tool.fill("drill");
   await page.keyboard.press("Enter");
   await row("Drill").waitFor();
@@ -4001,7 +4004,7 @@ scenarios["plugin-lists"] = async (page) => {
   await page.keyboard.press("Enter");
   await row("Ladder").waitFor();
   await shot(page, "plugin-page");
-  await page.locator(".side-row", { hasText: "Loans" }).click();
+  await lists.getByRole("button", { name: "Loans" }).click();
   await page.locator(".sect:visible .sect-row", { hasText: "Ladder" }).waitFor();
   // Out of sight it goes on as it was, and hears later what changed.
   const calls = [];
@@ -4043,7 +4046,7 @@ scenarios["plugin-lists"] = async (page) => {
   await view.getByText("Tools has no Copies").waitFor();
   await shot(page, "plugin-lost");
   await view.getByRole("button", { name: "Choose" }).click();
-  await sheet.getByLabel("Tools: Copies").waitFor();
+  await sheet.getByText("New field").waitFor();
   await sheet.getByRole("button", { name: "Save" }).click();
   await tool.waitFor();
 
@@ -4079,10 +4082,11 @@ scenarios["plugin-lists"] = async (page) => {
   await toast.getByText("Its lists stay.").waitFor();
   await side.waitFor({ state: "detached" });
   assert.equal(await page.locator("iframe").count(), 0, "one that was removed does not run");
+  await rowOf("Loans").waitFor();
   await toast.getByRole("button", { name: "Undo" }).click();
   await side.waitFor();
   await row("Drill").waitFor();
-  await page.locator(".side-row", { hasText: "Loans" }).waitFor();
+  assert.equal(await rowOf("Loans").count(), 0, "back as it was");
 };
 
 scenarios.documents = async (page) => {

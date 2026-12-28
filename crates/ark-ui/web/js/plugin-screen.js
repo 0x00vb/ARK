@@ -10,6 +10,9 @@ const BUSY = 5000;
 const NODES = 2000, DEEP = 6, LONG = 4000, SHORT = 80;
 /// What can be on paper: nothing to press or fill in.
 const PAPER = ["column", "row", "text", "list", "total"];
+// The least each `--w-*` of app.css takes, and the widths under which a list folds there.
+const LEAST = { text: 96, number: 56, money: 88, date: 80 };
+const ROOMS = [432, 560, 920];
 const TONES = ["neutral", "good", "waiting", "bad"];
 const AS = { title: "h2", plain: "p", quiet: "p" };
 
@@ -172,8 +175,9 @@ export function pluginScreen(el, { decimals = {}, event }) {
   function list(n) {
     const cols = [...n.columns.map((c) => `var(--w-${c.kind})`), ...(n.remove ? ["32px"] : [])].join(" ");
     const heads = h("div.sect-heads", { role: "row" }, n.columns.map((c) => h("span.sect-cell", { role: "columnheader", "data-kind": c.kind }, c.label)));
+    const need = n.columns.reduce((sum, c) => sum + LEAST[c.kind] + 12, n.remove ? 56 : 12);
     const empty = h("p.pl-empty");
-    const table = h("div.pl-list", { role: "grid", "aria-label": n.label, style: { "--cols": cols } });
+    const table = h("div.pl-list", { role: "grid", "aria-label": n.label, "data-room": n.columns.length > 2 ? ROOMS.find((room) => room >= need) : null, "data-remove": n.remove ? "" : null, style: { "--cols": cols, "--under": Math.min(n.columns.length - 1, 3) } });
     let rows = new Map();
     const rowOf = (r) => {
       const cells = new Map();

@@ -53,7 +53,8 @@ export class Kept {
     const rows = this.order();
     if (!STANDS.has(row.kind)) return this.save(on ? [...rows, row] : rows.filter((r) => !sameRow(r, row)));
     const next = { kind: row.kind, id: row.id, ...(on ? {} : { out: true }) };
-    return this.save(rows.map((r) => (sameRow(r, row) ? next : r)));
+    // One that was just made may not be read yet.
+    return this.save(rows.some((r) => sameRow(r, row)) ? rows.map((r) => (sameRow(r, row) ? next : r)) : [...rows, next]);
   }
 
   /// Every row in its order, hidden ones and those of a computer not read yet too; what

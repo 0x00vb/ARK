@@ -62,7 +62,7 @@ export function livePlugin({ open, call, kept, refused }) {
   function hear(said) {
     if (said?.heard) return clearTimeout(waiting);
     if (said && "screen" in said) {
-      try { screenEl.inert = false; screen.draw(said.screen); } catch { stop("failed"); }
+      try { screenEl.inert = false; screen.draw(said.screen); } catch (error) { console.warn("A plugin's screen:", error.message); stop("failed"); }
     } else if (said && "keep" in said) {
       const text = JSON.stringify(said.keep);
       if (text.length > KEPT) stop("too much"); else kept.write(said.keep);

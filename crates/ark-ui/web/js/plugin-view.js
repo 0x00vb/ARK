@@ -6,6 +6,7 @@ import { contextMenu } from "./context-menu.js";
 import { registry } from "./ext.js";
 import { ICONS } from "./icons.js";
 import { livePlugin } from "./plugin-live.js";
+import { SECTION } from "./sections.js";
 import { shownFields } from "./section-values.js";
 
 export const PLUGIN = "plugin:";
@@ -66,6 +67,9 @@ export class PluginStore {
   find(key) { return this.all.find((p) => keyOf(p) === key) || null; }
 }
 
+/// The rows of the sidebar of the lists a plugin uses, in its own order.
+const listsOf = ({ tables, links }) => tables.map((t) => ({ kind: "section", id: links[t.role]?.section })).filter((row) => row.id);
+
 export const keyOf = ({ project, id }) => `${project}/${id}`;
 
 /// One view for each plugin. Answers `{ store, add }`: `add(plugin, project)` shows the sheet.
@@ -90,7 +94,7 @@ export function registerPluginViews(ark, { sections, kept, call }) {
   store.on(sync);
   // A list that changed may be one a plugin needs.
   sections.on(() => void store.refresh());
-  return { store, add: (plugin, project) => installSheet(ark, { store, sections, project, plugin }) };
+  return { store, add: (plugin, project) => installSheet(ark, { store, sections, kept, project, plugin }) };
 }
 
 function pluginView(el, ark, { store, sections, kept, call, key }) {
@@ -98,12 +102,18 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
   const more = h("button.icon-btn", { type: "button", "aria-label": "More", "aria-haspopup": "menu", onclick: (e) => contextMenu(e, more, items()) }, icon("more"));
   const stage = h("div.pl-stage");
   const panel = h("div.sched-panel", { hidden: true });
-  el.append(h("div.sect-head", more), h("div.sect-body", stage, panel));
+  // What it works with is one press away, so those rows do not fill the sidebar.
+  const lists = h("nav.pl-lists", { "aria-label": "Lists" });
+  const nameLists = () => clear(lists).append(...listsOf(at || { tables: [], links: {} }).flatMap(({ id }) => {
+    const title = sections.find(id)?.section.title;
+    return title ? [h("button.btn.ghost.small", { type: "button", onclick: () => void ark.openView(SECTION + id) }, title)] : [];
+  }));
+  el.append(h("div.sect-head", lists, more), h("div.sect-body", stage, panel));
   let at = store.find(key), live = null, blocked = null;
   const ask = (op, input) => store.ask(at.project, op, input);
   const failed = (error) => ark.toast(error.refused ? reason(error.refused) : "Not saved. Try again.");
 
-  const link = () => void installSheet(ark, { store, sections, project: at.project, installed: at });
+  const link = () => void installSheet(ark, { store, sections, kept, project: at.project, installed: at });
   const refused = (why) => {
     blocked = why;
     const line = why.code === "not_linked" ? h("button.btn.primary.small", { type: "button", onclick: link }, "Choose") : h("button.btn.small", { type: "button", onclick: run }, "Try again");
@@ -138,11 +148,13 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
     const { project, id, name } = at, slot = key;
     try {
       const was = await store.ask(project, "open", { plugin: id }).catch(() => null);
+      const aside = listsOf(at).filter((row) => !kept.shown(row));
       await store.ask(project, "remove", { plugin: id });
+      for (const row of aside) kept.show(row, true);
       await store.refresh();
       const back = async () => {
         const { icon, version, source, tables, code, links } = was;
-        try { await store.ask(project, "install", { plugin: { id, name, icon, version, source, tables, code }, links }); await store.refresh(); void ark.openView(PLUGIN + slot); } catch (error) { failed(error); }
+        try { await store.ask(project, "install", { plugin: { id, name, icon, version, source, tables, code }, links }); for (const row of aside) kept.show(row, false); await store.refresh(); void ark.openView(PLUGIN + slot); } catch (error) { failed(error); }
       };
       ark.toast(`${name} is gone. Its lists stay.`, was ? { action: { label: "Undo", run: () => void back() } } : undefined);
     } catch (error) { failed(error); }
@@ -191,6 +203,9 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
     if (!at || changed && changed.project !== at.project) return;
     if (hidden) missed = true; else live?.changed();
   });
+  sections.on(nameLists);
+  store.on(nameLists);
+  nameLists();
   if (at) run(); else void store.refresh();
   return {
     hide: () => { hidden = true; },
@@ -200,7 +215,7 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
 
 /// The sheet: what the plugin works with, by the names of the person's lists, and one button.
 /// `plugin` for a new one or another version, `installed` to link one again.
-async function installSheet(ark, { store, sections, project, plugin, installed }) {
+async function installSheet(ark, { store, sections, kept, project, plugin, installed }) {
   const about = plugin || installed;
   let suggested;
   if (plugin) {
@@ -260,7 +275,7 @@ async function installSheet(ark, { store, sections, project, plugin, installed }
 
   /// A list to choose from, with what is made when none fits first or last.
   const menu = (label, options, now, make, onpick) => {
-    if (!options.length) return h("span.pl-made", make);
+    if (options.every(([, , off]) => off)) return h("span.pl-made", make);
     const select = h("select.sched-input", { "aria-label": label }, options.map(([id, text, off]) => h("option", { value: id, disabled: off }, text)), h("option", { value: "" }, make));
     select.value = now || "";
     select.onchange = () => { onpick(select.value); draw(select.getAttribute("aria-label")); };
@@ -313,15 +328,18 @@ async function installSheet(ark, { store, sections, project, plugin, installed }
   async function save() {
     add.disabled = true;
     const input = { links, ...(money.hidden ? {} : { currency }) };
+    let done;
     try {
-      if (plugin) await store.ask(project, "install", { plugin, ...input }); else await store.ask(project, "link", { plugin: installed.id, ...input });
-      await Promise.all([store.refresh(), sections.refresh()]);
-      sheet.close();
-      if (plugin) void ark.openView(PLUGIN + keyOf({ project, id: plugin.id }));
+      done = await (plugin ? store.ask(project, "install", { plugin, ...input }) : store.ask(project, "link", { plugin: installed.id, ...input }));
     } catch (error) {
       why.textContent = error.refused ? reason(error.refused) : "Not added. Try again.";
-      ready();
+      return ready();
     }
+    // The lists made for it are on its page. The person's own stay where they were.
+    for (const row of listsOf(done)) if (!theirs.some((s) => s.id === row.id)) kept.show(row, false);
+    await Promise.all([store.refresh(), sections.refresh()]);
+    sheet.close();
+    if (plugin) void ark.openView(PLUGIN + keyOf({ project, id: plugin.id }));
   }
 
   draw();

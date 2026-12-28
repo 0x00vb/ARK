@@ -13,21 +13,24 @@ clearTimeout setInterval clearInterval queueMicrotask`.split(/\s+/);
 /// Leaves the code one name of ours, `ark`: `ark.send(value)` and `ark.on(fn)`. It does not start
 /// where something of the browser's could not be taken away. What it heard is answered for it, so
 /// code that hangs shows.
-function clean(names) {
-  const keep = new Set(names), text = JSON.stringify, read = JSON.parse;
-  const post = self.postMessage.bind(self), listen = self.addEventListener.bind(self);
-  for (let at = self; at && at !== Object.prototype; at = Object.getPrototypeOf(at)) {
-    for (const name of Reflect.ownKeys(at)) {
-      if (keep.has(name) || name === "constructor") continue;
-      if (!Reflect.deleteProperty(at, name)) Reflect.defineProperty(at, name, { value: undefined });
-      if (Object(self[name]) === self[name]) throw new Error("not clean");
+///
+/// The code's own functions are there before its first line: one called `Set` would be used here in
+/// place of the real one. So this takes nothing by its name but what it hands on.
+function clean(keep) {
+  const { constructor: Real } = {}, all = this;
+  const { JSON: { stringify: text, parse: read } } = all;
+  const post = all.postMessage.bind(all), listen = all.addEventListener.bind(all), later = all.setTimeout.bind(all);
+  for (let at = all; at && at !== Real.prototype; at = Real.getPrototypeOf(at)) {
+    for (const name of [...Real.getOwnPropertyNames(at), ...Real.getOwnPropertySymbols(at)]) {
+      if (keep.includes(name) || name === "constructor") continue;
+      if (!delete at[name]) Real.defineProperty(at, name, { value: undefined });
+      if (Real(all[name]) === all[name]) throw "not clean";
     }
   }
   // A failure while it waits for something is one too.
-  const later = self.setTimeout.bind(self);
   listen("unhandledrejection", ({ reason }) => later(() => { throw reason; }));
-  const ark = Object.freeze({ send: (value) => post(text(value)), on: (fn) => listen("message", (event) => { fn(read(event.data)); post('{"heard":true}'); }) });
-  Object.defineProperty(self, "ark", { value: ark });
+  const ark = Real.freeze({ send: (value) => post(text(value)), on: (fn) => listen("message", (event) => { fn(read(event.data)); post('{"heard":true}'); }) });
+  Real.defineProperty(all, "ark", { value: ark });
 }
 
 /// Starts `code`. `onSaid(value)` for what it sends, `onEnded(why)` once: "stopped", "too much" or
@@ -51,11 +54,15 @@ export function runPlugin(code, { onSaid, onEnded }) {
     if (over || source !== frame.contentWindow) return;
     if (data.ready) {
       if (!early) return;
-      source.postMessage({ code: `(${clean})(${JSON.stringify(KEEP)});\n${code}` }, "*");
+      source.postMessage({ code: `(${clean})(${JSON.stringify(KEEP)});\n(() => {\n${code}\n})();` }, "*");
       early.forEach(pass);
       early = null;
     }
-    else if (data.ended) finish(data.ended);
+    else if (data.ended) {
+      // For who writes it. The person reads only that it stopped.
+      if (data.said) console.warn("A plugin's code:", data.said);
+      finish(data.ended);
+    }
     else {
       let said;
       try { said = JSON.parse(data.said); } catch { return finish("failed"); }

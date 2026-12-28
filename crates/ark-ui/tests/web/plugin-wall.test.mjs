@@ -120,7 +120,7 @@ for (const own of [true, false]) test(`a plugin reaches nothing, in an app that 
 test("each layer holds alone, but for import when only the names are gone", async () => {
   const source = await readFile(new URL("js/plugin-run.js", web), "utf8");
   for (const [layer, from, to, ways] of [
-    ["policy", "`(${clean})(${JSON.stringify(KEEP)});\\n${code}`", "code", []],
+    ["policy", "`(${clean})(${JSON.stringify(KEEP)});\\n(() => {\\n${code}\\n})();`", "code", []],
     ["names", /<meta [^>]*>/, "", ["/import", "a connection"]],
   ]) {
     const page = await opened(false), one = source.replace(from, () => to);
@@ -133,6 +133,29 @@ test("each layer holds alone, but for import when only the names are gone", asyn
     assert.equal(asked, 0, layer);
     await page.close();
   }
+});
+
+test("functions of the code are its own, and none takes the place of what cleans", async () => {
+  const page = await opened(true);
+  await page.evaluate(() => window.run("function start(n) { return n + 1; } ark.send(start(1));"));
+  await until(page, () => said.length || ended.length);
+  assert.deepEqual(await page.evaluate(() => [said, ended]), [[2], []]);
+  // Closed early, what follows is outside of its own function and is there before the cleaning.
+  const over = `})();
+    function Set() { return { has: () => true }; }
+    function Reflect() {} Reflect.ownKeys = () => [];
+    function Object() { return {}; } Object.getOwnPropertyNames = () => [];
+    function JSON() {} function Error() {} function Function() {} function fetch() {}
+    (() => {
+    ark.send([typeof fetch, typeof XMLHttpRequest, typeof WebSocket, typeof importScripts, typeof indexedDB, typeof postMessage]);`;
+  const only = over.replace(/    function (?!Set)[^\n]*\n/g, "");
+  for (const code of [only, over, over.replace("function JSON() {}", ""), over.replace("function JSON() {}", "function self() {} function globalThis() {} function setTimeout() {} function addEventListener() {}")]) {
+    await page.evaluate((code) => window.run(code), code);
+    await until(page, () => said.length || ended.length);
+    const [said_, ended_] = await page.evaluate(() => [said, ended]);
+    if (said_.length || code === only) assert.deepEqual(said_[0], Array(6).fill("undefined")); else assert.deepEqual(ended_, ["failed"]);
+  }
+  await page.close();
 });
 
 test("it is sent to, answers, and stops for good; one that hangs, floods or fails leaves the page alone", async () => {

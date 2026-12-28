@@ -8,13 +8,13 @@ const say = (message) => parent.postMessage(message, "*");
 
 setInterval(() => { sent = 0; size = 0; }, 1000);
 
-function end(why) {
+function end(why, said) {
   if (!worker) return;
   worker.onmessage = null;
   worker.onerror = null;
   worker.terminate();
   worker = null;
-  say({ ended: why });
+  say({ ended: why, said: String(said || "").slice(0, 500) });
 }
 
 addEventListener("message", ({ source, data }) => {
@@ -28,6 +28,6 @@ addEventListener("message", ({ source, data }) => {
     if (typeof said !== "string" || ++sent > MESSAGES || (size += said.length) > SIZE) return end("too much");
     say({ said });
   };
-  worker.onerror = (event) => { event.preventDefault(); end("failed"); };
+  worker.onerror = (event) => { event.preventDefault(); end("failed", event.message); };
 });
 say({ ready: true });

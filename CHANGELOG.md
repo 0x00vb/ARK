@@ -126,6 +126,8 @@
 
 - A plugin runs in Chromium too, the engine of the window on Windows: a constant there that cannot be
   deleted (`TEMPORARY`) stopped every one. A new list no longer shows a New button that goes away.
+- A chat opened while an agent works in it shows what the agent wrote when it ends. It stayed empty
+  (`Interaction::catch_up`).
 - An open menu in the list of notes no longer closes when news arrives that changes no note.
 - Search finds a row of a list by any of its fields, and a note by its text, with or without accents.
 - Enter in the name of a new note goes on to its text.

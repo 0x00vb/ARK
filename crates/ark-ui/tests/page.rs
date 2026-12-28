@@ -1635,7 +1635,8 @@ async fn the_board_is_worked_by_the_person_and_the_agents() {
             say("Chapter 3 is drafted.", false),
             say("Chapter 3 is drafted.", false),
         ],
-        Duration::ZERO,
+        // Long enough that the window opens the writer's chat while it still works.
+        Duration::from_millis(400),
         true,
     )
     .await;

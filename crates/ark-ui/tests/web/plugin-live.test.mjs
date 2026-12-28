@@ -76,6 +76,27 @@ test("what the person types is written, read again and drawn", async () => {
   assert.deepEqual(await rows(), ["Ada", "Bo"]);
 });
 
+test("a value put in a value again is written as one, and a whole one as it is", async () => {
+  await page.evaluate(async () => {
+    const { livePlugin } = await import("/js/plugin-live.js");
+    window.inputs = [];
+    const code = `ark.on((m) => { if (!m.start) return;
+      ark.send({ ask: 1, op: "write", input: { key: "k", ops: [
+        { op: "add", role: "loans", values: { who: { is: { text: { text: "Ana" } } }, thing: { is: { link: { choice: "r1" } } }, paid: { is: { money: 1250 } }, number: "next", back: null } },
+        { op: "increase", row: "r1", field: "stock", by: "-1" }] } });
+      ark.send({ ask: 2, op: "rows", input: { role: "loans", equals: { who: { text: { text: "Ana" } } } } }); });`;
+    window.live = livePlugin({ open: async () => ({ handle: "h", code, shapes: {}, decimals: {} }), call: async (_, op, input) => { inputs.push(input); return {}; }, kept: { read: () => null, write() {} }, refused() {}, list() {} });
+    document.body.append(live.element);
+  });
+  await page.waitForFunction(() => inputs.length === 2);
+  assert.deepEqual(await page.evaluate(() => inputs), [
+    { key: "k", ops: [
+      { op: "add", role: "loans", values: { who: { is: { text: "Ana" } }, thing: { is: { link: "r1" } }, paid: { is: { money: 1250 } }, number: "next", back: null } },
+      { op: "increase", row: "r1", field: "stock", by: "-1" }] },
+    { role: "loans", equals: { who: { text: "Ana" } } },
+  ]);
+});
+
 test("an hour later it goes on; another version starts again with what was kept", async () => {
   await open();
   await page.locator(".pl-empty").waitFor();

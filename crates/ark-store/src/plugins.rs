@@ -425,7 +425,13 @@ impl RecordTransaction<'_> {
             open.may_write()?;
             let op = match op {
                 PluginOp::Add { name, values, .. } => {
-                    let values = self.put_values(&open, &section, values, &names)?;
+                    let mut values = self.put_values(&open, &section, values, &names)?;
+                    // A row the code gives no name has one, so what the person did is kept.
+                    if let Some(first) = section.fields.first() {
+                        let called = name.as_ref().unwrap_or(&open.table.title);
+                        let called = || Some(Value::Text(called.clone()));
+                        values.entry(first.id.clone()).or_insert_with(called);
+                    }
                     if let Some(name) = name {
                         names.insert(name.as_str(), row_of(at));
                     }

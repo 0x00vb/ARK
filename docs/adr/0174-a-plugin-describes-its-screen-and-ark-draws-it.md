@@ -44,6 +44,8 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 | Open a list | A property of a `button`: the role of one of its tables. The person's press shows that list, never another, and the code does not hear it |
 | Typing | A `field` tells the code each value that can be read while it is typed (`on: "typing"`), and `change` when it is left. It was opt-in (`live`): in live runs a model left it out, and the main button stayed off until the person left the last field |
 | Values without a kind | `"Ana"` is read as `{ text: "Ana" }` where the part says its kind. What is not of that kind is still refused, and the refusal names the part |
+| A value put in a value | `{ text: { text: "Ana" } }` is written as `{ text: "Ana" }`. In live runs a model wrapped what a field had said, and every write was refused |
+| A row without its name | A new row whose code leaves out the first field is called as the `add` is named, else as its table. The first text field of a table and of the section it is linked to are the same one, whatever each calls it. A person's sale was lost for the lack of a name |
 | Print | A property of a `button`: what goes on the paper, described with `column`, `row`, `text`, `list` and `total`. The person's press opens the system's print window, so code never opens it by itself, and it does not hear the press |
 | Events | `press`, `change`, `enter`, each with the component's key and its typed value. A scanner types and ends with Enter, so it is a `field` that keeps the focus |
 | Focus | Drawn again by key, so typing and focus stay. Focus does not leave the plugin by a redraw |

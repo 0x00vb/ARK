@@ -17,6 +17,19 @@ const MISTAKES = new Set(["name_field", "wrong_kind", "unknown_field", "unknown_
 const REPEATS = new Set(["unknown_option", "unknown_name"]);
 const WORDS = { failed: "This stopped working.", "too much": "This stopped working.", silent: "Not responding" };
 
+/// What a pick or a field said, put in a value again: `{ text: { text: "Ana" } }` is `{ text: "Ana" }`.
+const once = (value) => {
+  const [[kind, inner] = [], ...more] = Object.entries(value ?? {});
+  const said = inner && typeof inner === "object" ? Object.values(inner) : [];
+  return said.length === 1 && !more.length ? { [kind]: said[0] } : value;
+};
+const each = (values, how) => Object.fromEntries(Object.entries(values).map(([name, value]) => [name, how(value)]));
+const plain = (input) => ({
+  ...input,
+  ...(input?.equals && { equals: each(input.equals, once) }),
+  ...(Array.isArray(input?.ops) && { ops: input.ops.map((op) => op?.values ? { ...op, values: each(op.values, (put) => put?.is ? { ...put, is: once(put.is) } : put) } : op) }),
+});
+
 /// `open()` answers the plugin with its code and a handle, `call(handle, op, input)` what the
 /// runtime says, both `{ refused }` for a no. `kept` reads and writes what the code keeps.
 /// `refused(why)` when it cannot open, `list(role)` shows one of its lists. `fix(said)`, where
@@ -88,8 +101,8 @@ export function livePlugin({ open, call, kept, refused, list, fix = null }) {
     else stop("failed", "It sent something that is not a screen, a question or what it keeps.");
   }
 
-  async function answer({ ask, op, input }) {
-    const mine = run;
+  async function answer({ ask, op, input: said }) {
+    const mine = run, input = plain(said);
     let got = await call(plugin.handle, op, input).catch(() => ({ refused: { code: "away" } }));
     // An hour without a call ends a handle. The same version goes on as if nothing happened.
     if (got.refused?.code === "ended" && run === mine) {

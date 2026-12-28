@@ -20,6 +20,8 @@
 
 ### Added
 
+- A plugin keeps what the person did when its code forgets the name of a new row or wraps a value
+  twice, and the field that names a row is found under any label (ADR 0174).
 - The details pane draws `asks` of an identity: rows for where an agent asks before it acts.
 - A section as a chart, beside List and Board: its rows by a date, a choice or a link, how many or
   what they add up to. A press on a mark shows its rows. `Store::group_rows`,

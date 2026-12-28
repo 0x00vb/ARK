@@ -70,7 +70,7 @@ request.
 | Lessons in the request | at most half of the 6,000 tokens (`LESSON_TOKENS`), so the signals always have room; no signal to show, no call |
 | Order of writes | the signals are marked read, then the reply's items are written: a write that fails loses that reply and never applies it twice (a `missed` counted twice would retire a lesson) |
 | A turn meanwhile | the agent is checked again just before its window is taken. A turn that starts during the call runs: the reflect has its own model lane, and the run picked its lessons when it started |
-| Records that cannot be read | a day or setting record is an error: no reflect runs until it is fixed or the day ends, rather than a cap read as zero. A signal record is deleted (a hint, not a fact). A pace record counts as never served, and the reflect's claim writes it again. An agent whose signals cannot be listed is left out of the tick; the others go on |
+| Records that cannot be read | a day or setting record is an error: no reflect runs until it is fixed or the day ends, rather than a cap read as zero. A signal record is left out and logged (a hint, not a fact); it is never deleted by an id read from a record that cannot be read. A pace record counts as never served, and the reflect's claim writes it again. An agent whose signals cannot be listed is left out of the tick; the others go on |
 | A lesson forgotten during a call | its evidence is deleted, so the reply cannot write it back from those signals. The same topic comes back only from other signals the request held: new evidence of the same habit |
 
 0003 asks a benchmark for a model call: section 8 is it.

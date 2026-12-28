@@ -592,7 +592,7 @@ async fn a_lesson_whose_when_names_a_secret_is_left_out_of_the_request() {
 }
 
 #[test]
-fn an_unreadable_signal_record_is_deleted_and_the_others_are_read() {
+fn an_unreadable_signal_record_is_left_out_and_the_others_are_read() {
     let w = World::new();
     w.signal(Signal::Stopped { task: "t1".into() });
     w.engine
@@ -606,10 +606,4 @@ fn an_unreadable_signal_record_is_deleted_and_the_others_are_read() {
         .unwrap();
     let read = learn::signals(&w.engine.store, &w.scope).unwrap();
     assert_eq!(read.len(), 1);
-    assert!(w
-        .engine
-        .store
-        .get_record(learn::KIND, "broken")
-        .unwrap()
-        .is_none());
 }

@@ -104,18 +104,15 @@ fn stamp(now: u64) -> u64 {
 }
 
 /// The signals of `scope`, oldest first.
-/// A record that cannot be read is deleted: a signal is a hint, and one bad record must not stop
-/// the agent's learning.
+/// A record that cannot be read is left out and logged: a signal is a hint, and one bad record
+/// must not stop the agent's learning. It is not deleted: its key is not known here.
 pub fn signals(store: &Store, scope: &ProjectId) -> Result<Vec<Stored>, AgentError> {
     let mut all = Vec::new();
     for value in store.list_records(KIND, Some(scope.as_str()))? {
-        match serde_json::from_value::<Stored>(value.clone()) {
+        match serde_json::from_value::<Stored>(value) {
             Ok(stored) => all.push(stored),
             Err(error) => {
-                tracing::warn!(%error, scope = scope.as_str(), "unreadable signal, deleted");
-                if let Some(id) = value.get("id").and_then(|v| v.as_str()) {
-                    store.delete_record(KIND, id)?;
-                }
+                tracing::warn!(%error, scope = scope.as_str(), "unreadable signal, left out");
             }
         }
     }

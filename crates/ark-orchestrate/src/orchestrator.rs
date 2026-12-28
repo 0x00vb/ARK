@@ -2493,10 +2493,7 @@ impl Inner {
             // A pace that cannot be read counts as never served: the reflect's claim writes it
             // again.
             let read = reflect::unread(&self.engine.store, scope).map(|unread| {
-                let pace = reflect::pace(&self.engine.store, scope).unwrap_or_else(|error| {
-                    tracing::warn!(%error, agent = name, "unreadable reflect pace");
-                    reflect::Pace::default()
-                });
+                let pace = reflect::pace(&self.engine.store, scope).unwrap_or_default();
                 (unread, pace)
             });
             match read {

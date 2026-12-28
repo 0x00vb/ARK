@@ -202,7 +202,7 @@ function notes(el, ark, store, kept, params) {
       void store.changeNote(now, { goal }).then((ok) => { if (ok) void follow(notes, from, goal); else { title.value = current()?.goal || ""; fit(); } });
     };
     title.onblur = rename;
-    title.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); rename(); body.querySelector("[data-lines]")?.focus(); } };
+    title.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); rename(); shownEditor.start(); } };
     const more = far ? null : h("button.icon-btn", { type: "button", title: "More", "aria-label": "Note options", "aria-haspopup": "menu", onclick: (e) => contextMenu(e, more, noteItems(current(), () => more)) }, icon("more"));
     const where = h("button.note-crumb", { type: "button", "aria-haspopup": "menu", disabled: far, onclick: (e) => contextMenu(e, where, moveItems(current(), () => where)) });
     const back = h("button.icon-btn.note-back", { type: "button", "aria-label": "All notes", onclick: () => pick(null) }, icon("chevron-left"));

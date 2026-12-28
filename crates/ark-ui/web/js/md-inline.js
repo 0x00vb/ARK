@@ -310,6 +310,11 @@ export function inlineEditor(page, { text, readOnly, save, drawn, idle }) {
 
   return {
     content,
+    /// Writes from the top of the page, also when nothing is on it.
+    start() {
+      const [first] = blocks();
+      if (first) activate(first, "start"); else append();
+    },
     // An open block counts: the file is not read again over what is being typed.
     dirty: () => !!box || pending || !!saving,
     flush: flushNow,

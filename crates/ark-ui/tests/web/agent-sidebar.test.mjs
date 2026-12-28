@@ -2620,3 +2620,17 @@ for (const [theme, width] of [["dark", 1180], ["light", 420]]) test(`Now, Plan a
     await shot(page, `${view}-${theme}-${width}`);
   }
 }, { scheds: twoFolders(), theme, width, coarse: width < 700 }));
+
+// ---- defects a person met walking every screen ------------------------------------------------
+
+test("Enter in the name of a new note goes on to its text", () => fixture(async (page, { control }) => {
+  await page.evaluate(() => window.ark.openView("notes"));
+  await page.locator(".empty-action", { hasText: "New note" }).click();
+  await page.locator(".note-title").waitFor();
+  await page.keyboard.type("Suppliers");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Pay on Friday");
+  await page.locator(".note-title").click();
+  for (let i = 0; i < 60 && control.boards.a.boards[0]?.body?.trim() !== "Pay on Friday"; i++) await page.waitForTimeout(50);
+  assert.deepEqual([control.boards.a.boards[0].goal, control.boards.a.boards[0].body.trim()], ["Suppliers", "Pay on Friday"]);
+}));

@@ -18,7 +18,7 @@ async function fixture(run, outcome = "success", runtime = "fixture") {
   let current = chats[0];
   const summary = (chat = current) => ({ name: "Notes", tagline: "", model: "mock", grants: [], project: projects.find(p => p.id === chat.project), session: { ...chat, turns: 0 }, location: { runtime: "fixture", project: chat.project, session: chat.id }, execution_mode: "auto", execution_mode_revision: 0 });
   const events = new Set(), errors = [], calls = [], files = [];
-  let release, started, pending = 0;
+  let release, started, pending = 0, leaving = 0;
   const waiting = new Promise(resolve => { started = resolve; });
   const rpc = async (method, params) => {
     calls.push({ method, params });
@@ -86,7 +86,11 @@ async function fixture(run, outcome = "success", runtime = "fixture") {
       assert.ok(path.startsWith(root.endsWith(sep) ? root : root + sep));
       res.setHeader("content-type", path.endsWith(".js") ? "text/javascript" : path.endsWith(".css") ? "text/css" : "text/html");
       res.end(await readFile(path));
-    } catch (error) { errors.push(error.message); res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: false, error: error.message })); }
+    } catch (error) {
+      // A call the page still had in flight when the test reloads it is cut by the browser.
+      if (leaving > 0 && error.message === "aborted") return;
+      errors.push(error.message); res.writeHead(500, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: false, error: error.message }));
+    }
     finally { pending--; }
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -96,6 +100,13 @@ async function fixture(run, outcome = "success", runtime = "fixture") {
     if (localStorage.getItem(key) === null) localStorage.setItem(key, "Existing remote draft");
   }, runtime);
   const page = await context.newPage(); page.setDefaultTimeout(5000);
+  for (const name of ["goto", "reload"]) {
+    const go = page[name].bind(page);
+    page[name] = async (...args) => {
+      leaving++;
+      try { return await go(...args); } finally { leaving--; }
+    };
+  }
   page.on("pageerror", error => errors.push(error.message));
   const settle = async () => {
     let previous = -1;

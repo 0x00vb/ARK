@@ -21,10 +21,10 @@ const PACE: Duration = Duration::from_secs(10);
 const WRITES: usize = 20;
 const READS: usize = 60;
 
-/// An open plugin: what the person allowed when it opened.
+/// An open plugin. What it is allowed is read again at every call.
 pub(super) struct Open {
     project: String,
-    version: Version,
+    plugin: String,
     used: Instant,
     reads: VecDeque<Instant>,
     writes: VecDeque<Instant>,
@@ -207,7 +207,7 @@ impl Host {
     /// Ends the open ones of a plugin that changed.
     fn closed(&self, project: &str, plugin: &str, answer: Value) -> Value {
         let mut open = self.plugins_open.lock().unwrap();
-        open.retain(|_, open| open.project != project || open.version.plugin.id != plugin);
+        open.retain(|_, open| open.project != project || open.plugin != plugin);
         answer
     }
 
@@ -234,7 +234,7 @@ impl Host {
         }
         let new = Open {
             project: project.to_string(),
-            version,
+            plugin: id.to_string(),
             used: Instant::now(),
             reads: VecDeque::new(),
             writes: VecDeque::new(),
@@ -245,16 +245,14 @@ impl Host {
 
     /// What the code of an open plugin asks.
     pub(super) fn plugin_call(&self, handle: &str, params: &Value) -> anyhow::Result<Value> {
-        let Ok(ask) = serde_json::from_value::<Ask>(params.clone()) else {
-            return Ok(json!({ "refused": PluginError::Unreadable }));
-        };
+        let ask = serde_json::from_value::<Ask>(params.clone());
         let opened = {
             let mut open = self.plugins_open.lock().unwrap();
             open.retain(|_, open| open.used.elapsed() < UNUSED);
             let opened = open.get_mut(handle).ok_or(PluginError::Ended);
             opened.and_then(|open| {
-                open.paced(matches!(ask, Ask::Write(_)))?;
-                Ok((open.project.clone(), open.version.plugin.id.clone()))
+                open.paced(matches!(ask, Ok(Ask::Write(_))))?;
+                Ok((open.project.clone(), open.plugin.clone()))
             })
         };
         let (project, plugin) = match opened {
@@ -262,6 +260,9 @@ impl Host {
             Err(why) => return Ok(json!({ "refused": why })),
         };
         let store = &self.engine.store;
+        let Ok(ask) = ask else {
+            return Ok(json!({ "refused": PluginError::Unreadable }));
+        };
         match ask {
             Ask::Rows { role, by } => {
                 let found = store.plugin_rows(&project, &plugin, &role, &by, ROWS);

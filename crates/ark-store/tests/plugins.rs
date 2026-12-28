@@ -416,3 +416,26 @@ fn refused_scope(store: &Store) -> bool {
         .plugin_rows("elsewhere", "desk", "books", &by, 1)
         .is_err()
 }
+
+#[test]
+fn a_write_sent_again_after_a_new_install_is_still_the_same_write() {
+    let store = installed();
+    let ops =
+        json!([{ "op": "add", "role": "loans", "values": { "who": { "is": { "text": "Ada" } } } }]);
+    let added = write(&store, "sale-1", ops.clone()).unwrap();
+    let links = store.plugins(SCOPE).unwrap()[0].now.links.clone();
+    store.remove_plugin(SCOPE, "desk").unwrap();
+    store.install_plugin(SCOPE, desk(), links).unwrap();
+    assert_eq!(write(&store, "sale-1", ops.clone()).unwrap(), added);
+    assert_eq!(rows(&store, "loans", json!({})).unwrap().count, 1);
+    let key = store.plugin_changes(SCOPE, "desk", u64::MAX, 1).unwrap()[0]
+        .key
+        .clone();
+    store.undo_rows(SCOPE, &key).unwrap();
+    let why = refused(write(&store, "sale-1", ops));
+    assert_eq!(
+        why,
+        SectionError::Stale.into(),
+        "undone, it is not said to be there"
+    );
+}

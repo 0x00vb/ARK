@@ -149,7 +149,8 @@ test("it is sent to, answers, and stops for good; one that hangs, floods or fail
   assert.deepEqual(await page.evaluate(() => { plugin.stop(); return ended; }), ["stopped"], "the page is not held by it");
   for (const [code, why] of [
     ["for (;;) ark.send('x');", "too much"],
-    ["ark.send('x'.repeat(300000));", "too much"],
+    ["ark.send('x'.repeat(1100000));", "too much"],
+    ["for (let i = 0; i < 9; i++) ark.send('x'.repeat(200000));", "too much"],
     ["throw new Error('no');", "failed"],
     ["this is not code", "failed"],
   ]) {

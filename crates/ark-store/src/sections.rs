@@ -198,6 +198,7 @@ struct Ran {
 /// What a batch changed.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Written {
+    #[serde(default)]
     pub(crate) key: String,
     pub(crate) touched: Vec<Touched>,
     #[serde(flatten)]
@@ -218,6 +219,7 @@ pub(crate) struct Touched {
     pub(crate) section: String,
     before: Option<Row>,
     /// Whether the batch left it there.
+    #[serde(default)]
     left: bool,
 }
 

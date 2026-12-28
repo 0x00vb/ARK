@@ -33,7 +33,7 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 |---|---|
 | Where it runs | A `srcdoc` frame with `sandbox allow-scripts` and its own policy in it (`default-src 'none'`, its start script, `worker-src blob:`) starts the worker from the code as text. It needs no route, and it holds in an app that sends no policy, as Desktop does |
 | Both layers | The policy, and the host's first lines, which delete every name the browser gives a worker but a short list. Measured alone, the policy lets nothing out. The names alone let `import()` out |
-| What it says | The frame wraps each message, so the code cannot speak for the frame. More than 200 in a second, or one over 256 KB, ends it. The page checks each against a closed schema |
+| What it says | The frame wraps each message, so the code cannot speak for the frame. More than 200 messages or 1 MB in a second ends it. The page checks each against a closed schema |
 | Stopping | From the frame, by ending the worker. The page never waits for the code |
 
 ### The screen
@@ -54,9 +54,9 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 | Linking | Two tables of a plugin are never the same section. Installing links each role to a section of the person and each needed field to a field of the same kind. A missing field, or a missing section, is an offer the person saves (ADR 0173). The code sees its own names only |
 | Calls | `rows` (by role: exact value of a field, search, sort, page), `write`, `print`, `keep` |
 | Write | Add, set and increase, on the fields it named of roles with `Write`. No removal. The section of each row is read in the same transaction. A row added in a write has a name in it, so a line can link to its sale. A number field can ask for `next`: the highest plus one, given in the transaction, so two windows never give one sale number |
-| Read | Only linked sections and named fields. An error carries only the field and the reason |
-| Who decides | The host, on every call. `plugin_open` answers with a handle bound to project, plugin, version, and real or trial. It ends after an hour without a call, an update, a removal, another link, or a change of a linked section's fields. The page then opens it again |
-| Undo | What a plugin's write replaced is kept 30 days, apart from the person's last 200. At most 5,000 writes a day and 64 MB kept: past either it stops writing, it loses nothing. "Changes" in its menu lists them, each with Undo, and one for all since a moment |
+| Read | Only linked sections and named fields. Every row of a linked section is there; a field or an option it did not name is left out of it. An error carries only the field and the reason |
+| Who decides | The host, on every call. `plugin_open` answers with a handle bound to project, plugin, version, and real or trial. It ends after an hour without a call, an update, a removal or another link. The links are checked again at every call, so a field that goes stops it there. The page then opens it again |
+| Undo | What a plugin's write replaced is kept at least 30 days, apart from the person's last 200. At most 5,000 writes a day and 64 MB kept: past either it stops writing, it loses nothing. A row someone changed later is never undone over that change: the later one goes back first, whoever made it. "Changes" in its menu lists them, each with Undo, and one for all since a moment |
 | Limits | 256 KB of code, 2,000 components, 100 operations a write, 20 writes and 60 reads in 10 s |
 | Author | The row says which plugin wrote it (`Wrote::plugin`), a type apart from the name. Row ids and keys are made by the host. An agent reads its text as data from outside. A `file` field is refused |
 | `keep` | Up to 64 KB for this window, given back when it starts again: a sale half done survives a reload. It is not storage |

@@ -140,6 +140,16 @@ async fn a_handle_ends_with_what_was_allowed_when_it_opened() {
             "{change}"
         );
     }
+    w.install(&stage("1")).await;
+    let first = w.person("open", json!({ "plugin": "stage" })).await;
+    for _ in 0..32 {
+        w.person("open", json!({ "plugin": "stage" })).await;
+    }
+    assert_eq!(
+        w.code(&first["handle"], "rows", ask.clone()).await,
+        ended,
+        "the oldest goes"
+    );
     assert_eq!(w.code(&json!("made up"), "rows", ask).await, ended);
 }
 

@@ -6,7 +6,8 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
 
-const { webkit } = createRequire(import.meta.url)("playwright-core");
+// `ARK_UI_BROWSER=chromium` uses the engine behind WebView2 on Windows.
+const engine = createRequire(import.meta.url)("playwright-core")[process.env.ARK_UI_BROWSER || "webkit"];
 const web = new URL("../../web/", import.meta.url);
 let browser, server, page;
 
@@ -18,7 +19,7 @@ before(async () => {
     answer.end(path ? await readFile(new URL(path, web)).catch(() => "") : `<!doctype html><link rel="stylesheet" href="/app.css"><body>`);
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
-  browser = await webkit.launch({ headless: true });
+  browser = await engine.launch({ headless: true });
 });
 after(async () => { await browser?.close(); server.close(); });
 beforeEach(async () => { await page?.close(); page = await browser.newPage({ locale: "en-US" }); await page.goto(`http://127.0.0.1:${server.address().port}/`); });
@@ -45,23 +46,25 @@ ark.on(async (m) => {
   draw(done.refused ? "Not saved" : "");
 });`;
 
-const open = (more = "") => page.evaluate(async ({ code, more }) => {
+const open = (more = "", fixes = false) => page.evaluate(async ({ code, more, fixes }) => {
   const { livePlugin } = await import("/js/plugin-live.js");
-  window.host = { rows: [], opens: 0, ended: false, refuse: null, code: code + more, kept: null, calls: [], said: null };
+  window.host = { rows: [], opens: 0, ended: false, refuse: null, code: code + more, kept: null, calls: [], said: null, fixes };
   window.live = livePlugin({
-    open: async () => { if (host.lost) throw new Error("away"); return host.refuse ? { refused: host.refuse } : { handle: `h${++host.opens}`, code: host.code, shapes: {}, decimals: {} }; },
+    open: async () => { if (host.lost) throw new Error("away"); return host.refuse ? { refused: host.refuse } : { handle: `h${++host.opens}`, code: host.code, shapes: [], decimals: {} }; },
     call: async (handle, op, input) => {
       host.calls.push([handle, op]);
       if (host.ended && handle === "h1") return { refused: { code: "ended" } };
       if (host.down) throw new Error("away");
+      if (op === "write" && host.no) return { refused: host.no };
       if (op === "write") { host.rows.push({ id: `r${host.rows.length}`, values: { who: input.ops[0].values.who.is } }); return { added: {} }; }
       return { rows: host.rows };
     },
     kept: { read: () => host.kept, write: (value) => { host.kept = value; } },
     refused: (why) => { host.said = why; },
+    fix: host.fixes ? (said) => { host.fixed = said; } : null,
   });
   document.body.replaceChildren(live.element);
-}, { code: CODE, more });
+}, { code: CODE, more, fixes });
 const type = async (words) => { await page.getByRole("textbox", { name: "Who" }).fill(words); await page.keyboard.press("Enter"); };
 const rows = () => page.locator(".sect-row").allTextContents();
 const row = (text) => page.locator(".sect-row", { hasText: text }).waitFor();
@@ -72,6 +75,53 @@ test("what the person types is written, read again and drawn", async () => {
   await type("Ada"); await row("Ada");
   await type("Bo"); await row("Bo");
   assert.deepEqual(await rows(), ["Ada", "Bo"]);
+});
+
+test("a value put in a value again is written as one, and a whole one as it is", async () => {
+  await page.evaluate(async () => {
+    const { livePlugin } = await import("/js/plugin-live.js");
+    window.inputs = [];
+    const code = `ark.on((m) => { if (!m.start) return;
+      ark.send({ ask: 1, op: "write", input: { key: "k", ops: [
+        { op: "add", role: "loans", values: { who: { is: { text: { text: "Ana" } } }, thing: { is: { link: { choice: "r1" } } }, paid: { is: { money: 1250 } }, number: "next", back: null } },
+        { op: "set", row: "r1", rev: 2, values: { paid: { is: { money: { money: 1250 } } }, state: { is: { choice: { choice: "out" } } }, since: { is: { date: { date: "2027-01-31" } } } } },
+        { op: "increase", row: "r1", field: "stock", by: "-1" }] } });
+      ark.send({ ask: 2, op: "rows", input: { role: "loans", equals: { who: { text: { text: "Ana" } } } } }); });`;
+    window.live = livePlugin({ open: async () => ({ handle: "h", code, shapes: [], decimals: {} }), call: async (_, op, input) => { inputs.push(input); return {}; }, kept: { read: () => null, write() {} }, refused() {}, list() {} });
+    document.body.append(live.element);
+  });
+  await page.waitForFunction(() => inputs.length === 2);
+  assert.deepEqual(await page.evaluate(() => inputs), [
+    { key: "k", ops: [
+      { op: "add", role: "loans", values: { who: { is: { text: "Ana" } }, thing: { is: { link: "r1" } }, paid: { is: { money: 1250 } }, number: "next", back: null } },
+      { op: "set", row: "r1", rev: 2, values: { paid: { is: { money: 1250 } }, state: { is: { choice: "out" } }, since: { is: { date: "2027-01-31" } } } },
+      { op: "increase", row: "r1", field: "stock", by: "-1" }] },
+    { role: "loans", equals: { who: { text: "Ana" } } },
+  ]);
+});
+
+test("a value sent with no kind takes the one of its field; an amount and an unknown field stay as sent", async () => {
+  await page.evaluate(async () => {
+    const { livePlugin } = await import("/js/plugin-live.js");
+    window.inputs = [];
+    const shapes = [{ id: "loans", fields: [["who", "text"], ["since", "date"], ["state", "choice"], ["thing", "link"], ["paid", "money"], ["many", "number"]].map(([id, kind]) => ({ id, kind })) }, { id: "sales", fields: [{ id: "who", kind: "link" }] }];
+    const code = `ark.on((m) => { if (!m.start) return;
+      ark.send({ ask: 1, op: "write", input: { key: "k", ops: [
+        { op: "add", role: "loans", values: { who: { is: "Ana" }, since: { is: "2026-12-28" }, state: { is: "out" }, thing: { is: "r1" }, paid: { is: "45" }, many: { is: "2" }, other: { is: "x" } } },
+        { op: "add", role: "sales", values: { who: { is: "c1" } } },
+        { op: "set", row: "r1", rev: 2, values: { since: { is: "2026-12-29" } } }] } });
+      ark.send({ ask: 2, op: "rows", input: { role: "loans", equals: { who: "Ana" } } }); });`;
+    window.live = livePlugin({ open: async () => ({ handle: "h", code, shapes, decimals: {} }), call: async (_, op, input) => { inputs.push(input); return {}; }, kept: { read: () => null, write() {} }, refused() {}, list() {} });
+    document.body.append(live.element);
+  });
+  await page.waitForFunction(() => inputs.length === 2);
+  assert.deepEqual(await page.evaluate(() => inputs), [
+    { key: "k", ops: [
+      { op: "add", role: "loans", values: { who: { is: { text: "Ana" } }, since: { is: { date: "2026-12-28" } }, state: { is: { choice: "out" } }, thing: { is: { link: "r1" } }, paid: { is: "45" }, many: { is: "2" }, other: { is: "x" } } },
+      { op: "add", role: "sales", values: { who: { is: { link: "c1" } } } },
+      { op: "set", row: "r1", rev: 2, values: { since: { is: { date: "2026-12-29" } } } }] },
+    { role: "loans", equals: { who: { text: "Ana" } } },
+  ]);
 });
 
 test("an hour later it goes on; another version starts again with what was kept", async () => {
@@ -138,4 +188,36 @@ test("started again twice, only the last one draws", async () => {
   await page.locator(".pl-screen:not([inert]) .pl-empty").waitFor();
   await page.waitForTimeout(100);
   assert.equal(await page.locator("iframe").count(), 1);
+});
+
+test("in a trial, a write only the code can mend says so and goes on; one of the person's does not", async () => {
+  await open("", true);
+  const line = page.locator(".pl-over"), refuse = (no) => page.evaluate((no) => { host.no = no; }, no);
+  await page.locator(".pl-empty", { hasText: "None" }).waitFor();
+  await refuse({ code: "stale" });
+  await type("Ada");
+  await page.getByText("Not saved").waitFor();
+  assert.ok(await line.isHidden(), "it may work the next time");
+  await refuse({ code: "name_field" });
+  await type("Ada");
+  await line.getByText("It could not save this.").waitFor();
+  assert.ok(await line.getByRole("button", { name: "Reopen" }).isHidden(), "opening it again does not mend it");
+  assert.ok(await page.getByRole("textbox", { name: "Who" }).isEnabled());
+  await line.getByRole("button", { name: "Ask to fix it" }).click();
+  assert.equal(await page.evaluate(() => host.fixed), "ARK refused its write: name_field. It sent: add loans { who }");
+  await refuse({ code: "unknown_option", about: "Ada" });
+  await type("Ada");
+  await page.waitForFunction(() => host.calls.filter(([, op]) => op === "write").length === 3);
+  await line.getByRole("button", { name: "Ask to fix it" }).click();
+  assert.equal(await page.evaluate(() => host.fixed), "ARK refused its write: unknown_option. It sent: add loans { who }", "never what was typed");
+  await refuse(null);
+  await type("Ada"); await row("Ada");
+  assert.ok(await line.isHidden(), "one that works takes it away");
+  // In use there is nobody to ask: the plugin says it its own way.
+  await open();
+  await page.locator(".pl-empty", { hasText: "None" }).waitFor();
+  await refuse({ code: "name_field" });
+  await type("Ada");
+  await page.getByText("Not saved").waitFor();
+  assert.ok(await line.isHidden());
 });

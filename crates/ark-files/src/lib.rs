@@ -28,16 +28,17 @@ mod images;
 pub mod model;
 mod package;
 pub mod snapshot;
+mod table;
 mod tool;
 mod view;
 mod xml;
 
 pub use documents::{Look, Paper};
-pub use format::csv_rows;
 pub use images::{images, AttachedImage, MAX_IMAGES, MAX_IMAGES_BYTES, MAX_IMAGE_BYTES};
 pub use model::{
     Block, BlockKind, Cell, Content, Document, Edit, Fmt, Kind, Media, Sheet, Value, Workbook,
 };
+pub use table::{book_tables, csv_table, Table};
 pub use tool::{distill, Files, ACTIONS, EDIT, LIST, READ, SEARCH, WRITE};
 pub use view::{Listing, Window, MAX_LISTING};
 

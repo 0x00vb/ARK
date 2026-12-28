@@ -1,5 +1,6 @@
 // What a person types in a section is what is kept, to the last cent.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 
 /// The module as a person with this language has it.
@@ -24,6 +25,28 @@ test("an amount is read as its language writes it", () => {
     const got = who.parse(money(), typed, by);
     assert.deepEqual(got.value?.money ?? null, units, typed);
   }
+});
+
+test("numbers are those of the computer's country, in Latin digits, whatever the language of the page", async () => {
+  const at = async (region) => {
+    globalThis.document = { documentElement: { dataset: { region } } };
+    try { const { NUMBERS } = await import(`../../web/js/numbers.js?${region}`); return new Intl.NumberFormat(NUMBERS, { minimumFractionDigits: 2 }).format(1234567.5); } finally { delete globalThis.document; }
+  };
+  assert.equal(await at("AR"), "1.234.567,50");
+  assert.equal(await at("US"), "1,234,567.50");
+  assert.equal(await at("IN"), "12,34,567.50");
+  assert.match(await at("EG"), /^[\d.,]+$/);
+  assert.equal(await at("<!--ark:region-->"), await at(""));
+});
+
+test("what is typed and shown in a section follows the computer's country", () => {
+  const run = (region) => execFileSync(process.execPath, ["--input-type=module", "-e", `
+    globalThis.document = { documentElement: { dataset: { region: ${JSON.stringify(region)} } } };
+    const { parse, show } = await import(${JSON.stringify(new URL("../../web/js/section-values.js", import.meta.url).href)});
+    const field = { id: "m", label: "Amount", kind: "money", currency: "ARS" }, by = { decimals: { ARS: 2 } };
+    console.log(JSON.stringify([parse(field, "4.500", by).value.money, show(field, { money: 450050 }, by)]));`], { encoding: "utf8", env: { ...process.env, LC_ALL: "en_US.UTF-8" } }).trim();
+  assert.equal(run("AR"), JSON.stringify([450000, "4.500,50"]));
+  assert.equal(run("US"), JSON.stringify([450, "4,500.50"]));
 });
 
 test("the sign goes before the currency", () => {

@@ -725,3 +725,54 @@ fn a_trial_has_the_newest_rows_and_a_link_out_of_it_reads_as_blank() {
     );
     assert!(whole.names.is_empty());
 }
+
+#[test]
+fn the_field_that_names_a_row_is_the_same_one_whatever_it_is_called() {
+    let store = library();
+    let mut plugin = desk();
+    plugin.tables[0].fields[0].label = "Nombre".into();
+    let links = suggest(&plugin, &store.sections(SCOPE).unwrap());
+    let known = suggest(&desk(), &store.sections(SCOPE).unwrap());
+    assert!(links["books"].fields.contains_key("title"));
+    assert_eq!(links["books"], known["books"]);
+}
+
+#[test]
+fn a_name_it_may_not_write_is_not_given_for_it() {
+    let store = library();
+    let mut plugin = desk();
+    plugin.tables[0].fields[0].fixed = true;
+    let links = suggest(&plugin, &store.sections(SCOPE).unwrap());
+    store.install_plugin(SCOPE, plugin, links, None).unwrap();
+    let before = rows(&store, "books", json!({})).unwrap().count;
+    let add = json!([{ "op": "add", "role": "books", "name": "Dune", "values": {} }]);
+    let why = refused(write(&store, "k", add));
+    assert_eq!(why, PluginError::Refused(SectionError::NameField));
+    assert_eq!(rows(&store, "books", json!({})).unwrap().count, before);
+}
+
+#[test]
+fn a_row_the_code_gives_no_name_is_kept_with_one() {
+    let store = installed();
+    let added = write(
+        &store,
+        "k",
+        json!([
+            { "op": "add", "role": "loans", "values": { "number": { "is": { "number": "7" } } } },
+            { "op": "add", "role": "loans", "name": "Ana", "values": { "who": null } },
+            { "op": "add", "role": "loans", "name": "handle", "values": { "who": { "is": { "text": "Eva" } } } },
+            { "op": "add", "role": "loans", "name": "s", "values": {} },
+            { "op": "add", "role": "loans", "values": { "who": { "is": { "text": "Leo" } }, "after": { "added": "s" } } }]),
+    )
+    .unwrap();
+    let names = [0, 1, 2, 3].map(|at| {
+        let row = store.section_row(SCOPE, &added[&at]).unwrap();
+        let section = store.sections(SCOPE).unwrap();
+        let section = section.iter().find(|s| s.id == row.section).unwrap();
+        row.values[&section.fields[0].id].clone()
+    });
+    assert_eq!(
+        names,
+        ["Loans", "Ana", "Eva", "Loans"].map(|name| Value::Text(name.into()))
+    );
+}

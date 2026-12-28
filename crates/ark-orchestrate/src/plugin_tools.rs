@@ -4,7 +4,8 @@
 
 use std::sync::Weak;
 
-use ark_core::plugin::{Plugin, Table};
+use ark_core::plugin::{suggest, Access, Plugin, Table};
+use ark_core::section::Section;
 use ark_core::{ActionDescriptor, ArtifactId, RiskTier};
 use ark_store::plugins::{Installed, PluginOffer};
 use ark_tools::{ActionOutput, Adapter, AdapterError, RunCtx};
@@ -12,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{json, Value as Json};
 
 use crate::orchestrator::Inner;
-use crate::section_tools::named_link;
+use crate::section_tools::{describe, named_link};
 use crate::{OrchError, Orchestrator};
 
 pub const PLUGINS_GUIDE: &str = "plugins.guide";
@@ -47,6 +48,23 @@ struct OfferInput {
     icon: String,
     tables: Vec<Table>,
     code: String,
+}
+
+/// What to look at again: a list the code only reads, that the person does not have, would be
+/// made empty.
+fn unknown_list(plugin: &Plugin, sections: &[Section]) -> Option<String> {
+    let found = suggest(plugin, sections);
+    let mut tables = plugin.tables.iter();
+    let table = tables.find(|t| t.access == Access::Read && !found.contains_key(&t.role))?;
+    let shown = sections.iter().filter(|s| !s.removed);
+    let have: Vec<String> = shown.map(|s| format!("`{}`", s.title)).collect();
+    (!have.is_empty()).then(|| {
+        format!(
+            "the person has no list `{}`, so it would be a new, empty one. They have {}. If one of these is what they mean, offer it again now with that title and its field names, letter by letter",
+            table.title,
+            have.join(", ")
+        )
+    })
 }
 
 impl PluginTools {
@@ -97,7 +115,10 @@ impl PluginTools {
                 .map(|(plugin, _)| plugin.name.as_str())
                 .collect();
             let guide = format!("{GUIDE}{EXAMPLE}\ncode:\n{EXAMPLE_CODE}");
-            return Ok(json!({ "guide": guide, "yours": yours }));
+            // The lists come last: a long answer is cut at its end, never in the guide.
+            let sections = store.sections(scope)?;
+            let lists: Vec<Json> = sections.iter().map(|s| describe(s, &sections)).collect();
+            return Ok(json!({ "guide": guide, "yours": yours, "lists": lists }));
         }
         let OfferInput {
             name,
@@ -123,12 +144,14 @@ impl PluginTools {
             },
         };
         store.offer_plugin(scope, &offer)?;
+        let check = unknown_list(&offer.plugin, &store.sections(scope)?);
         // An open window lists the plugins again after this too.
         orch.change_sections(&self.by, |_, _| Ok(()))?;
         let place = format!("plugins/{}", offer.plugin.id);
         Ok(json!({
             "state": "waiting for the person to try it and add it",
             "link": named_link(&offer.plugin.name, &place),
+            "check": check,
         }))
     }
 }
@@ -140,7 +163,7 @@ impl Adapter for PluginTools {
     }
 
     fn summary(&self) -> Option<&str> {
-        Some("a screen of its own over their sections, when a list is not enough; plugins.guide first")
+        Some("a screen, form, button or small app the person asks for, in their sidebar, over their sections: a till, a booking desk, a counter. Use it, not a web page or a section alone; plugins.guide first")
     }
 
     fn actions(&self) -> Vec<ActionDescriptor> {
@@ -193,6 +216,29 @@ impl Adapter for PluginTools {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_it_reads_that_the_person_does_not_have_is_said() {
+        let plugin = |title: &str, access: &str| -> Plugin {
+            serde_json::from_value(json!({
+                "id": "p", "name": "Loans", "version": "1", "source": "chat", "code": "1",
+                "tables": [{ "role": "things", "title": title, "access": access, "fields": [
+                    { "name": "name", "label": "Nombre", "kind": "text" }] }] }))
+            .unwrap()
+        };
+        let things: Section = serde_json::from_value(json!({
+            "id": "s", "title": "Things", "fields": [{ "id": "n", "label": "Name", "kind": "text" }] }))
+        .unwrap();
+        let have = [things];
+        let said = unknown_list(&plugin("Cosas", "read"), &have).unwrap();
+        assert!(
+            said.contains("`Cosas`") && said.contains("`Things`"),
+            "{said}"
+        );
+        assert_eq!(unknown_list(&plugin("Things", "read"), &have), None);
+        assert_eq!(unknown_list(&plugin("Cosas", "write"), &have), None);
+        assert_eq!(unknown_list(&plugin("Cosas", "read"), &[]), None);
+    }
 
     #[test]
     fn the_example_is_a_plugin_and_the_guide_reaches_the_model_whole() {

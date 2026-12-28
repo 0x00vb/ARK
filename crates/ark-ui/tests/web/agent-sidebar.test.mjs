@@ -158,8 +158,9 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
       return resource({ ref: { kind: "project", location: { runtime: "fixture", project, session: "window-call" } }, operation: { kind: "agent_conversations", input: { agent, project } } });
     },
     // The Schedules view's window call: the same stand-in as a folder's schedule operations.
-    folder_sections: () => ({ sections: [], offers: [] }),
+    folder_sections: (params) => control.sections?.(params) ?? { sections: [], offers: [] },
     folder_plugins: () => ({ plugins: [] }),
+    folder_documents: () => ({ documents: [], more: 0 }),
     folder_schedule: ({ project, op, input, place }) => {
       // An agent on another computer: its schedules are that computer's.
       if (place) {
@@ -2452,6 +2453,10 @@ test("notes sit in folders: moved by hand or from the menu, folders close, get a
   assert.equal(await page.locator('.note-folder[data-folder="Sales"] .note-item').count(), 0);
   await page.locator('.note-folder[data-folder="Sales"]').hover();
   await page.getByRole("button", { name: "Sales: options" }).click();
+  // News that changes no note leaves the open menu where it is.
+  await page.evaluate(() => document.dispatchEvent(new Event("ark:scope")));
+  await page.waitForTimeout(50);
+  assert.equal(await page.getByRole("menuitem", { name: "Rename" }).count(), 1);
   await page.getByRole("menuitem", { name: "Rename" }).click();
   await page.locator(".menu-input").fill("Accounts");
   await page.locator(".menu-input").press("Enter");
@@ -2620,3 +2625,125 @@ for (const [theme, width] of [["dark", 1180], ["light", 420]]) test(`Now, Plan a
     await shot(page, `${view}-${theme}-${width}`);
   }
 }, { scheds: twoFolders(), theme, width, coarse: width < 700 }));
+
+// ---- defects a person met walking every screen ------------------------------------------------
+
+test("Enter in the name of a new note goes on to its text", () => fixture(async (page, { control }) => {
+  await page.evaluate(() => window.ark.openView("notes"));
+  await page.locator(".empty-action", { hasText: "New note" }).click();
+  await page.locator(".note-title").waitFor();
+  await page.keyboard.type("Suppliers");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Pay on Friday");
+  await page.locator(".note-title").click();
+  for (let i = 0; i < 60 && control.boards.a.boards[0]?.body?.trim() !== "Pay on Friday"; i++) await page.waitForTimeout(50);
+  assert.deepEqual([control.boards.a.boards[0].goal, control.boards.a.boards[0].body.trim()], ["Suppliers", "Pay on Friday"]);
+}));
+
+test("a menu wider than the least width stays inside a phone's window", () => fixture(async (page) => {
+  const box = await page.evaluate(() => {
+    const at = document.createElement("button");
+    at.style.cssText = "position: fixed; left: 200px; top: 100px";
+    const wide = document.createElement("div");
+    wide.style.width = "300px";
+    document.body.append(at);
+    window.ark.popover(at, wide);
+    const { left, right } = document.querySelector(".popover").getBoundingClientRect();
+    return { left, right };
+  });
+  assert.ok(box.left >= 0 && box.right <= 390, JSON.stringify(box));
+}, { width: 390 }));
+
+const clients = { id: "clients", title: "Clients", fields: [{ id: "f1", label: "Name", kind: "text" }, { id: "f2", label: "Email", kind: "text" }, { id: "f3", label: "City", kind: "text" }] };
+const clientRow = { id: "row-1", section: "clients", rev: 1, values: { f1: { text: "Óptica Lúmina" }, f2: { text: "hi@lumina.test" }, f3: { text: "Rosario" } } };
+const withClients = (control) => {
+  control.sections = ({ project, op, input }) => {
+    if (project !== "a") return { sections: [], offers: [] };
+    if (op === "rows") return { rows: input.search === "lumina" || input.search === "rosario" || !input.search ? [clientRow] : [], names: {}, count: 1, totals: {}, counts: {}, more: false };
+    if (op === "row") return { row: clientRow, names: {}, linking: [] };
+    if (op === "preview") return new Promise(() => {});
+    return { sections: [{ section: clients, rows: 1 }], offers: [], decimals: {} };
+  };
+};
+
+test("Search finds a row of a list by any of its fields and a note by its text, and opens them", () => fixture(async (page, { control }) => {
+  withClients(control);
+  control.boards = { a: { boards: [{ id: "n1", goal: "Suppliers", body: "Pay Lúmina on Friday", created_ms: now }], items: [], tasks: {} } };
+  await page.reload();
+  await page.locator('#sidebar-rows [data-view="section:clients"]').waitFor();
+  await page.evaluate(() => window.ark.openView("notes"));
+  await page.locator(".note-item", { hasText: "Suppliers" }).waitFor();
+  await page.locator("#search-chats").click();
+  const input = page.locator(".palette-input"), titles = () => page.locator(".palette-item .palette-item-main > span:first-child").allTextContents();
+  await input.fill("lumina");
+  await page.locator(".palette-item", { hasText: "Óptica Lúmina" }).waitFor();
+  assert.ok((await titles()).includes("Suppliers"), `the note: ${await titles()}`);
+  await input.fill("rosario");
+  const row = page.locator(".palette-item", { hasText: "Óptica Lúmina" });
+  await row.waitFor();
+  assert.match(await row.innerText(), /Clients/);
+  await row.click();
+  await page.locator('.sect input, .sect textarea').filter({ visible: true }).first().waitFor();
+  assert.ok(await page.evaluate(() => [...document.querySelectorAll(".sect input, .sect textarea")].some((e) => e.value === "Óptica Lúmina")), "the row is open");
+}));
+
+test("a list that does not answer holds up no other, and rows that arrive leave the choice where it is", () => fixture(async (page, { control }) => {
+  const other = { ...clients, id: "far", title: "Far" };
+  let answer;
+  const late = new Promise((done) => { answer = done; });
+  control.sections = async ({ project, op, input }) => {
+    if (project !== "a") return { sections: [], offers: [] };
+    const page = (row) => ({ rows: [row], names: {}, count: 1, totals: {}, counts: {}, more: false });
+    if (op === "rows" && input.section === "far") { await late; return page({ ...clientRow, id: "row-2", section: "far", values: { f1: { text: "Lumina far" } } }); }
+    return op === "rows" ? page(clientRow) : { sections: [clients, other].map((section) => ({ section, rows: 1 })), offers: [], decimals: {} };
+  };
+  await page.reload();
+  await page.locator('#sidebar-rows [data-view="section:far"]').waitFor();
+  await page.locator("#search-chats").click();
+  await page.locator(".palette-input").fill("lumina");
+  await page.locator(".palette-item", { hasText: "Óptica Lúmina" }).waitFor();
+  const on = () => page.locator('.palette-item[aria-selected="true"]').innerText();
+  assert.match(await on(), /Óptica/, "the first row found, not a new task");
+  answer();
+  await page.locator(".palette-item", { hasText: "Lumina far" }).waitFor();
+  assert.match(await on(), /Óptica/, "the row that came later goes before it and does not take the choice");
+}));
+
+test("an empty page has its picture at one height, and names nobody the person does not have", () => fixture(async (page) => {
+  const tops = {};
+  for (const view of ["now", "plan", "notes", "documents"]) {
+    await page.evaluate((view) => window.ark.openView(view), view);
+    const empty = page.locator(".empty").filter({ visible: true }).first();
+    await empty.waitFor();
+    await page.waitForTimeout(400);
+    tops[view] = Math.round((await empty.boundingBox()).y);
+    if (view === "documents") assert.doesNotMatch(await empty.innerText(), /ARK/);
+  }
+  const all = Object.values(tops);
+  assert.ok(Math.max(...all) - Math.min(...all) <= 2, JSON.stringify(tops));
+}));
+
+test("with Settings open, no agent reads as chosen", () => fixture(async (page) => {
+  const chosen = () => page.locator('.sidebar [aria-current="true"], .sidebar [aria-current="page"]').evaluateAll((all) => all.map((el) => el.id || el.dataset.key));
+  assert.equal((await chosen()).length, 1);
+  await page.locator("#open-settings").click();
+  await page.waitForFunction(() => document.querySelector("#open-settings").getAttribute("aria-current") === "true");
+  assert.deepEqual(await chosen(), ["open-settings"]);
+}));
+
+test("an import takes away the Undo of the change before it", () => fixture(async (page, { control }) => {
+  withClients(control);
+  await page.reload();
+  await page.locator('#sidebar-rows [data-view="section:clients"]').click();
+  await page.locator(".sect-row").first().waitFor();
+  await page.evaluate(() => window.ark.toast("Saved", { action: { label: "Undo", run() {} } }));
+  await page.locator("#toast button").waitFor();
+  await page.locator('.sect input[type="file"]').setInputFiles({ name: "more.csv", mimeType: "text/csv", buffer: Buffer.from("Name\nAda\n") });
+  await page.waitForFunction(() => !document.querySelector("#toast button"), null, { timeout: 2000 });
+}));
+
+test("the name of a task keeps clear of the edge that shows it is chosen", () => fixture(async (page, { control }) => {
+  await seed(page, control, "plan");
+  const gap = await page.locator(".task-open").first().evaluate((el) => el.querySelector(".task-title").getBoundingClientRect().left - el.getBoundingClientRect().left);
+  assert.ok(gap >= 8, `${gap}px`);
+}));

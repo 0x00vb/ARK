@@ -1,11 +1,60 @@
 //! A table someone brings from elsewhere, read as rows of a section. Every guess is in the
 //! answer, so the person sees it before anything is written.
 
+use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::section::{same_name, Day, Field, FieldKind, Row, Section, SectionError, Value, Values};
+
+/// Lines looked at for the names of the columns: a list can have a title over them.
+const HEADS_WITHIN: usize = 20;
+/// The decimals a number field keeps.
+const DECIMALS: u32 = 4;
+
+/// A cell as its file holds it. Only written text can be read in more than one way.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cell {
+    Written(String),
+    Number(f64),
+    Day(Day),
+}
+
+impl Cell {
+    /// As a person would type it.
+    fn words(&self) -> Cow<'_, str> {
+        match self {
+            Cell::Written(text) => text.trim().into(),
+            Cell::Number(n) => plain(*n, 10).into(),
+            Cell::Day(day) => String::from(day.clone()).into(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        matches!(self, Cell::Written(text) if text.trim().is_empty())
+    }
+}
+
+/// `n` with at most `most` decimals, a half away from zero. A computed 1.005 is a little less in
+/// binary, so the digits past the ones a person can mean go first.
+fn plain(n: f64, most: u32) -> String {
+    let one = 10_f64.powi(most as i32);
+    let scaled = n * one;
+    let meant = (scaled * 1e4).round() / 1e4;
+    let meant = if meant.is_finite() { meant } else { scaled };
+    let text = format!("{:.*}", most as usize, meant.round() / one);
+    let text = match text.contains('.') {
+        true => text.trim_end_matches('0').trim_end_matches('.'),
+        false => &text,
+    };
+    if text == "-0" {
+        "0".into()
+    } else {
+        text.into()
+    }
+}
 
 /// How a column writes what has more than one way to be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,22 +209,22 @@ const ALIKE: &[&[&str]] = &[
     ],
 ];
 
-/// Reads `table`, whose first line has the names. With no `picks`, columns go to the fields
-/// they are named after. `rows` are the section's: `by` says which lines change one of them.
+/// Reads `table`. With no `picks`, columns go to the fields they are named after. `rows` are the section's: `by` says which lines change one of them.
 pub fn read(
     section: &Section,
-    table: &[Vec<String>],
+    table: &[Vec<Cell>],
     picks: Option<&[Pick]>,
     names: &Names,
     rows: &[Row],
     by: &By,
 ) -> Result<Import, SectionError> {
-    let Some((heads, lines)) = table.split_first() else {
-        return Err(SectionError::NameField);
-    };
+    let top = heads_at(section, table).ok_or(SectionError::NoTable)?;
+    let (heads, lines) = (&table[top], &table[top + 1..]);
+    // As a spreadsheet numbers it.
+    let number = |at: usize| top + at + 2;
     // A cell past the last name is a column with no name, so it is seen to be left out.
-    let width = table.iter().map(Vec::len).max().unwrap_or(0);
-    let mut heads = heads.to_vec();
+    let width = table[top..].iter().map(Vec::len).max().unwrap_or(0);
+    let mut heads: Vec<String> = heads.iter().map(|cell| cell.words().into()).collect();
     heads.resize(width, String::new());
     let mut columns = Vec::new();
     let mut fields: Vec<Option<&Field>> = Vec::new();
@@ -201,8 +250,10 @@ pub fn read(
         });
         let values = lines.iter().filter_map(|line| line.get(at));
         let said = pick.and_then(|pick| pick.style);
-        let sample = values.clone().find(|cell| !cell.trim().is_empty());
-        let sample = sample.map_or(String::new(), |cell| cell.chars().take(80).collect());
+        let sample = values.clone().find(|cell| !cell.is_empty());
+        let sample = sample.map_or(String::new(), |cell| {
+            cell.words().chars().take(80).collect()
+        });
         let (guess, unsure) = field.map_or((None, false), |field| style(field, values));
         columns.push(Column {
             head: head.clone(),
@@ -216,20 +267,23 @@ pub fn read(
     let mut wrong = Vec::new();
     let mut read: Vec<(usize, Values)> = Vec::new();
     for (at, line) in lines.iter().enumerate() {
-        if line.iter().all(|cell| cell.trim().is_empty()) {
+        if line.iter().all(Cell::is_empty) {
             continue;
         }
         let cells = fields.iter().zip(&columns).zip(line);
         let values: Result<Values, SectionError> = cells
-            .filter_map(|((field, column), cell)| Some(((*field)?, column.style, cell.trim())))
+            .filter_map(|((field, column), cell)| Some(((*field)?, column.style, cell)))
             .filter(|(_, _, cell)| !cell.is_empty())
             .map(|(field, style, cell)| {
                 Ok((field.id.clone(), Some(value(field, style, cell, names)?)))
             })
             .collect();
         match values {
-            Ok(values) => read.push((at + 2, values)),
-            Err(why) => wrong.push(Wrong { line: at + 2, why }),
+            Ok(values) => read.push((number(at), values)),
+            Err(why) => wrong.push(Wrong {
+                line: number(at),
+                why,
+            }),
         }
     }
     let used = fields.iter().flatten().map(|field| field.id.as_str());
@@ -380,20 +434,45 @@ fn named_as<'a>(section: &'a Section, head: &str) -> Option<&'a Field> {
         .or_else(|| section.shown().find(alike))
 }
 
+/// The line with the names of the columns: the first that names most fields, from two up, since
+/// one cell of a row can hold the name of a field. Else the first with two cells, since a title
+/// has one.
+fn heads_at(section: &Section, table: &[Vec<Cell>]) -> Option<usize> {
+    let filled = |line: &Vec<Cell>| line.iter().filter(|cell| !cell.is_empty()).count();
+    let some = |line: &Vec<Cell>| filled(line) > 0;
+    let named = |line: &Vec<Cell>| {
+        let named = |cell: &&Cell| named_as(section, &cell.words()).is_some();
+        line.iter().filter(named).count()
+    };
+    let near = || {
+        table
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| some(line))
+            .take(HEADS_WITHIN)
+    };
+    let scored = near().map(|(at, line)| (named(line), at));
+    let best = scored.max_by_key(|(named, at)| (*named, Reverse(*at)));
+    if let Some((2.., at)) = best {
+        return Some(at);
+    }
+    let first = near()
+        .find(|(_, line)| filled(line) > 1)
+        .or_else(|| near().next());
+    first.map(|(at, _)| at)
+}
+
 /// The column of the names when none is called that: the first with words in every line.
-fn guess_name(section: &Section, heads: &[String], lines: &[Vec<String>]) -> Option<usize> {
+fn guess_name(section: &Section, heads: &[String], lines: &[Vec<Cell>]) -> Option<usize> {
     let name = &section.shown().next()?.id;
     let of = |head: &String| named_as(section, head).map(|field| &field.id);
     if heads.iter().any(|head| of(head) == Some(name)) {
         return None;
     }
-    let full = |line: &&Vec<String>| line.iter().any(|cell| !cell.trim().is_empty());
+    let full = |line: &&Vec<Cell>| !line.iter().all(Cell::is_empty);
     let words = |at: usize| {
         let mut lines = lines.iter().filter(full).peekable();
-        let reads = |line: &Vec<String>| {
-            let cell = line.get(at).map_or("", |cell| cell.trim());
-            cell.chars().any(char::is_alphabetic)
-        };
+        let reads = |line: &Vec<Cell>| matches!(line.get(at), Some(Cell::Written(text)) if text.chars().any(char::is_alphabetic));
         lines.peek().is_some() && lines.all(reads)
     };
     (0..heads.len()).find(|at| of(&heads[*at]).is_none() && words(*at))
@@ -423,31 +502,45 @@ fn fits(section: &Section, values: Values) -> Result<Values, SectionError> {
 fn value(
     field: &Field,
     style: Option<Style>,
-    cell: &str,
+    cell: &Cell,
     names: &Names,
 ) -> Result<Value, SectionError> {
     let wrong = |wants| SectionError::WrongKind {
         field: field.label.clone(),
         wants,
     };
+    let words = cell.words();
     match &field.kind {
         FieldKind::Number { .. } | FieldKind::Money { .. } => {
             let comma = style == Some(Style::DecimalComma);
-            let plain = number(cell, comma).ok_or_else(|| wrong("a number"))?;
-            field.read(&plain)
+            let read = match (cell, &field.kind) {
+                (Cell::Written(_), _) => number(&words, comma),
+                (Cell::Number(n), FieldKind::Money { currency, .. }) => {
+                    Some(plain(*n, currency.decimals()))
+                }
+                (Cell::Number(n), _) => Some(plain(*n, DECIMALS)),
+                (Cell::Day(_), _) => None,
+            };
+            field.read(&read.ok_or_else(|| wrong("a number"))?)
         }
-        FieldKind::Date => date(cell, style != Some(Style::MonthFirst))
-            .map(Value::Date)
-            .ok_or_else(|| wrong("a date")),
+        FieldKind::Date => match cell {
+            Cell::Written(_) => date(&words, style != Some(Style::MonthFirst)),
+            Cell::Day(day) => Some(day.clone()),
+            Cell::Number(_) => None,
+        }
+        .map(Value::Date)
+        .ok_or_else(|| wrong("a date")),
         FieldKind::Link { section } => {
-            let found = names.get(section).and_then(|n| n.get(&cell.to_lowercase()));
+            let found = names
+                .get(section)
+                .and_then(|n| n.get(&words.to_lowercase()));
             match found {
                 Some(Some(id)) => Ok(Value::Link(id.clone())),
                 Some(None) => Err(wrong("a name that only one row has")),
-                None => Err(SectionError::UnknownRow(cell.to_string())),
+                None => Err(SectionError::UnknownRow(words.into())),
             }
         }
-        FieldKind::Text | FieldKind::Choice { .. } | FieldKind::File => field.read(cell),
+        FieldKind::Text | FieldKind::Choice { .. } | FieldKind::File => field.read(&words),
     }
 }
 
@@ -520,7 +613,11 @@ fn date(cell: &str, day_first: bool) -> Option<Day> {
 }
 
 /// How the values of a column are written, and whether they left it open.
-fn style<'a>(field: &Field, values: impl Iterator<Item = &'a String>) -> (Option<Style>, bool) {
+fn style<'a>(field: &Field, cells: impl Iterator<Item = &'a Cell>) -> (Option<Style>, bool) {
+    let values = cells.filter_map(|cell| match cell {
+        Cell::Written(text) => Some(text),
+        Cell::Number(_) | Cell::Day(_) => None,
+    });
     // For and against the first of the two styles, and values that say nothing.
     let (mut first, mut second, mut open) = (0, 0, 0);
     // Values the style alone does not settle.
@@ -595,18 +692,23 @@ mod tests {
         .unwrap()
     }
 
-    fn table(lines: &[&[&str]]) -> Vec<Vec<String>> {
-        let line = |line: &&[&str]| line.iter().map(|cell| cell.to_string()).collect();
+    fn text(cell: &str) -> Cell {
+        Cell::Written(cell.to_string())
+    }
+
+    fn table(lines: &[&[&str]]) -> Vec<Vec<Cell>> {
+        let line = |line: &&[&str]| line.iter().map(|cell| text(cell)).collect();
         lines.iter().map(line).collect()
     }
 
     fn one(head: &str, cells: &[&str], picks: Option<&[Pick]>) -> Import {
-        let mut lines = vec![vec!["Name".to_string(), head.to_string()]];
-        lines.extend(
-            cells
-                .iter()
-                .map(|cell| vec!["x".to_string(), cell.to_string()]),
-        );
+        let cells: Vec<Cell> = cells.iter().map(|cell| text(cell)).collect();
+        held(head, &cells, picks)
+    }
+
+    fn held(head: &str, cells: &[Cell], picks: Option<&[Pick]>) -> Import {
+        let mut lines = vec![vec![text("Name"), text(head)]];
+        lines.extend(cells.iter().map(|cell| vec![text("x"), cell.clone()]));
         read(&section(), &lines, picks, &Names::new(), &[], &By::Guess).unwrap()
     }
 
@@ -685,6 +787,93 @@ mod tests {
         }
         assert!(!one("Fee", &["1.500", "2,50"], None).columns[1].unsure);
         assert!(!one("Fee", &["1500", "7"], None).columns[1].unsure);
+    }
+
+    #[test]
+    fn a_number_of_the_file_is_itself_beside_text_that_reads_as_written() {
+        let cells = [
+            Cell::Number(1.234),
+            text("1.234,50"),
+            Cell::Number(1493.745),
+            Cell::Number(1.005),
+            Cell::Number(-0.001),
+            Cell::Number(1e300),
+            Cell::Day(Day::try_from("2026-02-01".to_string()).unwrap()),
+        ];
+        let import = held("Fee", &cells, None);
+        let column = &import.columns[1];
+        assert_eq!(
+            (column.style, column.unsure),
+            (Some(Style::DecimalComma), false)
+        );
+        let cents = [123, 123450, 149375, 101, 0].map(|n| json!({ "money": n }));
+        assert_eq!(values(&import, "fee"), cents);
+        let wrong: Vec<_> = import.wrong.iter().map(|wrong| wrong.line).collect();
+        assert_eq!(wrong, [7, 8]);
+        let import = held("Fee", &cells[..1], None);
+        assert_eq!(
+            (import.columns[1].style, import.columns[1].unsure),
+            (None, false)
+        );
+        let sizes = held(
+            "Size",
+            &[Cell::Number(0.1 + 0.2), Cell::Number(1.234)],
+            None,
+        );
+        let read = ["0.3", "1.234"].map(|n| json!({ "number": n }));
+        assert_eq!(values(&sizes, "size"), read);
+        let bar = held("Name", &[Cell::Number(7791234567890.0)], None);
+        assert_eq!(bar.columns[1].sample, "7791234567890");
+    }
+
+    #[test]
+    fn a_day_of_the_file_is_itself_and_a_bare_number_is_not_one() {
+        let day = Day::try_from("2026-02-01".to_string()).unwrap();
+        let cells = [Cell::Day(day), text("31/12/2026"), Cell::Number(46054.0)];
+        let import = held("Day", &cells, None);
+        let days = ["2026-02-01", "2026-12-31"].map(|day| json!({ "date": day }));
+        assert_eq!(values(&import, "day"), days);
+        assert_eq!(import.wrong[0].line, 4);
+    }
+
+    #[test]
+    fn a_title_over_the_names_is_not_taken_for_them() {
+        let read = |lines: &[&[&str]]| {
+            read(
+                &section(),
+                &table(lines),
+                None,
+                &Names::new(),
+                &[],
+                &By::Guess,
+            )
+        };
+        let import = read(&[
+            &["Price list", "Day"],
+            &[],
+            &["", "Name", "Fee"],
+            &["", "Lamp", "10.00"],
+            &["", "Desk", "ten"],
+        ]);
+        let import = import.unwrap();
+        let fields: Vec<_> = import.columns.iter().map(|c| c.field.as_deref()).collect();
+        assert_eq!(fields, [None, Some("name"), Some("fee")]);
+        assert_eq!((import.rows.len(), import.wrong[0].line), (1, 5));
+        let import = read(&[&["Goods 2027"], &["Artículo", "Color"], &["Lamp", "Red"]]);
+        assert_eq!(import.unwrap().columns[0].head, "Artículo");
+        for none in [&[][..], &[&["", " "][..]]] {
+            assert_eq!(read(none).unwrap_err(), SectionError::NoTable);
+        }
+    }
+
+    #[test]
+    fn a_row_is_not_taken_for_the_names_over_it() {
+        let own_words = table(&[&["Name", "Ref", "Qty"], &["Lamp", "A1", "3", "Fee"]]);
+        assert_eq!(heads_at(&section(), &own_words), Some(0));
+        let none_known = table(&[&["Item", "Ref"], &["Lamp", "Fee"]]);
+        assert_eq!(heads_at(&section(), &none_known), Some(0));
+        let title_of_a_field = table(&[&["Name"], &["Item", "Fee"], &["Lamp", "3"]]);
+        assert_eq!(heads_at(&section(), &title_of_a_field), Some(1));
     }
 
     #[test]
@@ -784,7 +973,7 @@ mod tests {
             &["", "3.00"],
             &["0B2", "4.00"],
         ]);
-        let read = |lines: &[Vec<String>], by| {
+        let read = |lines: &[Vec<Cell>], by| {
             super::read(&section, lines, None, &Names::new(), &rows, &by).unwrap()
         };
         // A code twice in the file is not taken for sure, but the person can say so.

@@ -39,6 +39,7 @@ pub mod project;
 pub mod research;
 pub mod rules;
 pub mod section;
+pub mod section_groups;
 pub mod section_import;
 pub mod surface;
 

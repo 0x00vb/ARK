@@ -1,12 +1,12 @@
 //! The formats ARK reads and writes. One file each; `FORMATS` in the crate root lists them.
 
-mod csv;
+pub(crate) mod csv;
 mod docx;
 mod geojson;
 mod image;
 mod pdf;
 mod text;
-mod xlsx;
+pub(crate) mod xlsx;
 
 pub use csv::Csv;
 pub use docx::Docx;
@@ -24,11 +24,6 @@ pub(crate) fn keep_charset(old: &[u8], new: Vec<u8>) -> Vec<u8> {
         Ok(text) => charset.encode(&text),
         Err(e) => e.into_bytes(),
     }
-}
-
-/// The cells of CSV text as they are written, by row.
-pub fn csv_rows(text: &str) -> Vec<Vec<String>> {
-    csv::rows(text)
 }
 
 /// One sheet from CSV text.

@@ -330,7 +330,7 @@ async function walk(entry, dir, out) {
   }
 }
 
-function base64(blob) {
+export function base64(blob) {
   return new Promise((ok, no) => {
     const r = new FileReader();
     r.onload = () => ok(String(r.result).split(",", 2)[1] || "");

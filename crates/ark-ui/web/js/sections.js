@@ -3,16 +3,19 @@
 // changes nothing until the person saves it.
 
 import { h, clear, icon } from "./dom.js";
+import { NUMBERS } from "./numbers.js";
 import { boardCard, boardColumn } from "./board.js";
 import { bindContextMenu, contextMenu } from "./context-menu.js";
 import { draggable } from "./drag.js";
+import { base64 } from "./drop.js";
 import { echo, emptyState } from "./empty.js";
 import { registry } from "./ext.js";
+import { canChart, drawChart, grouping } from "./section-chart.js";
 import { rowForm } from "./section-form.js";
 import { Refused, partKey } from "./section-store.js";
 import { isAmount, isRound, mark, optionOf, options, refusal, show, showNamed, shownFields } from "./section-values.js";
 
-/// Whether this person looks at a section as a list or as a board, on this computer.
+/// Whether this person looks at a section as a list, a board or a chart, on this computer.
 const LOOK = "ark.sections.look";
 /// How the view of a section is called: this and its id.
 export const SECTION = "section:";
@@ -21,13 +24,16 @@ const WIDTH = { text: [120, "1fr"], link: [120, "1fr"], file: [120, "1fr"], choi
 const NAME = 180;
 const NARROW = 560;
 const MATCHED = "ark.sections.matched:";
+const TABLE = /\.(csv|tsv|txt|xls[xmb]?)$/i;
+/// The most bytes of a file a list is brought in from. The runtime has the same limit.
+const MAX_FILE = 12 << 20;
 
 const looks = () => { try { return JSON.parse(localStorage.getItem(LOOK)) || {}; } catch { return {}; } };
 
 /// One view of the window for each section, so the sidebar, Search and the title know it.
 export function registerSections(ark, store, kept) {
   const known = new Map();
-  const count = new Intl.NumberFormat();
+  const count = new Intl.NumberFormat(NUMBERS);
   const sync = () => {
     const now = new Map(store.list().map((s) => [`${SECTION}${s.section.id}`, s]));
     let moved = false;
@@ -55,21 +61,25 @@ export function registerSections(ark, store, kept) {
 function sectionView(el, ark, store, kept, id, params, count) {
   el.classList.add("sect");
   const find = h("input.note-find.sect-find", { type: "search", placeholder: "Search", "aria-label": "Search", spellcheck: "false" });
-  const views = h("div.segs", { role: "group", "aria-label": "View", hidden: true }, [["list", "List"], ["board", "Board"]].map(([v, words]) => h("button.seg", { type: "button", "data-shows": v, onclick: () => setLook(v) }, words)));
+  const views = h("div.segs", { role: "group", "aria-label": "View", hidden: true }, [["list", "List"], ["board", "Board"], ["chart", "Chart"]].map(([v, words]) => h("button.seg", { type: "button", "data-shows": v, onclick: () => setLook(v) }, words)));
   const more = h("button.icon-btn", { type: "button", "aria-label": "More", "aria-haspopup": "menu", onclick: (e) => contextMenu(e, more, moreItems()) }, icon("more"));
   const add = h("button.btn.primary.small", { type: "button", onclick: () => openRow(null) }, "New");
-  const head = h("div.sect-head", find, views, more, add);
+  const only = h("button.sect-only", { type: "button", hidden: true, onclick: () => leavePart() });
+  const head = h("div.sect-head", find, only, views, more, add);
   const table = h("div.sect-table", { role: "grid" });
   const lanes = h("div.bd-cols.sect-cols", { hidden: true });
+  const figure = h("div.sect-chart", { hidden: true });
   const stage = h("div.sect-stage", { hidden: true });
   const matches = h("div.sect-matches", { hidden: true });
   const bar = h("div.sect-bar", { hidden: true });
   const panel = h("div.sched-panel", { hidden: true });
   const said = h("div.sr-only", { role: "status" });
-  const chosen = h("input", { type: "file", accept: ".csv,.tsv,.txt,text/csv", hidden: true });
-  el.append(head, matches, h("div.sect-body", table, lanes, stage, panel), bar, said, chosen);
+  const chosen = h("input", { type: "file", accept: ".csv,.tsv,.txt,text/csv,.xlsx,.xlsm", hidden: true });
+  el.append(head, matches, h("div.sect-body", table, lanes, figure, stage, panel), bar, said, chosen);
 
   let at = store.find(id), found = null, sort = null, form = null, last = null, bring = null, landing = null;
+  // The part of a chart whose rows are shown, and what the chart was drawn from.
+  let part = null, charted = null;
   let alive = true, asked = 0, width = 0, opener = null, seen = new Map(), reading = false;
 
   const ask = (op, input) => store.ask(at, op, input);
@@ -80,14 +90,36 @@ function sectionView(el, ark, store, kept, id, params, count) {
   const isNew = (field) => !at.unsaved && !at.section.fields.some((f) => f.id === field.id && !f.removed);
   const groups = () => shownFields(at.section).filter((f) => f.kind === "choice");
   const group = () => groups().find((f) => f.id === at.section.view?.by) || groups()[0] || null;
-  const look = () => (group() && !bring && !at.unsaved ? looks()[id] || at.section.view?.view || "list" : "list");
+  const looksLike = () => ["list", ...(group() ? ["board"] : []), ...(canChart(at.section) ? ["chart"] : [])];
+  const look = () => {
+    if (bring || at.unsaved) return "list";
+    const wanted = part?.look || looks()[id] || at.section.view?.view;
+    return looksLike().includes(wanted) ? wanted : "list";
+  };
   const nameOf = (row) => show(shownFields(at.section)[0], row.values[shownFields(at.section)[0].id]);
 
   function setLook(v) {
+    // The rows of a mark can be seen as a list or a board; the chart is the way back.
+    if (part && v !== "chart") { part.look = v; draw(); return; }
     localStorage.setItem(LOOK, JSON.stringify({ ...looks(), [id]: v }));
-    draw();
+    if (part) return leavePart();
+    // A chart has no rows and the others have no groups.
+    if (v === "chart" || charted) void load(); else draw();
   }
 
+  function takePart(field, value, words) {
+    part = { field, part: value, words, look: "list", from: figure.querySelector('.chart-band[tabindex="0"]')?.dataset.at };
+    void load().then(() => only.focus());
+  }
+
+  function leavePart() {
+    const from = part.from;
+    part = null;
+    void load().then(() => requestAnimationFrame(() => figure.querySelector(`[data-at="${from}"]`)?.focus()));
+  }
+
+  /// Whether its first read has ended, well or not.
+  let read = false;
   /// Reads the rows from the start, or the next page. What was shown stays until they come.
   async function load(after = null) {
     if (!at || at.unsaved) {
@@ -99,9 +131,11 @@ function sectionView(el, ark, store, kept, id, params, count) {
     const mine = ++asked;
     reading = true;
     const wanted = after ? 0 : found?.rows.length || 0;
-    const input = (last) => ({ section: id, search: find.value.trim(), ...(sort ? { sort } : {}), ...(last ? { after: last } : {}) });
+    const input = (last) => ({ section: id, search: find.value.trim(), ...(sort ? { sort } : {}), ...(part ? { part: { field: part.field, part: part.part } } : {}), ...(last ? { after: last } : {}) });
     try {
-      let next = await ask("rows", input(after));
+      const how = look() === "chart" ? grouping(at.section) : null;
+      const got = how && await ask("groups", { section: id, search: find.value.trim(), group: how });
+      let next = got ? { rows: [], names: {}, counts: {}, count: got.count, totals: got.totals, more: false } : await ask("rows", input(after));
       if (after) next = { ...next, rows: [...found.rows, ...next.rows], names: { ...found.names, ...next.names } };
       // As many as were on screen, so a change elsewhere does not take the place of the person.
       while (next.more && next.rows.length < wanted && mine === asked) {
@@ -109,12 +143,16 @@ function sectionView(el, ark, store, kept, id, params, count) {
         next = { ...page, rows: [...next.rows, ...page.rows], names: { ...next.names, ...page.names } };
       }
       if (mine !== asked || !alive) return;
+      read = true;
       found = next;
+      charted = got && { how, got };
       el.dataset.old = String(!!at.away);
       draw();
     } catch {
       if (mine !== asked || !alive) return;
       el.dataset.old = String(!!found);
+      read = true;
+      draw();
       clearTimeout(load.again);
       load.again = setTimeout(() => { if (alive && !el.hidden) void load(); }, 3000);
     } finally { if (mine === asked) reading = false; }
@@ -200,17 +238,24 @@ function sectionView(el, ark, store, kept, id, params, count) {
 
   // ---- bringing in a table -------------------------------------------------------------------
 
-  chosen.onchange = async () => {
+  async function fromFile(file) {
+    if (file.size > MAX_FILE) return ark.toast(refusal({ code: "too_big" }).words);
+    let table;
+    try { table = /\.xls[xmb]?$/i.test(file.name) ? { book: { data: await base64(file) } } : { text: await file.text() }; }
+    catch { return ark.toast(refusal({ code: "no_table" }).words); }
+    await preview({ file: table, key: crypto.randomUUID() });
+  }
+  chosen.onchange = () => {
     const file = chosen.files[0];
     chosen.value = "";
-    if (file) await preview({ text: await file.text(), key: crypto.randomUUID() });
+    if (file) void fromFile(file);
   };
   el.addEventListener("dragover", (e) => { if (at && !at.unsaved && !at.away && [...e.dataTransfer.types].includes("Files")) { e.preventDefault(); e.stopPropagation(); } });
   el.addEventListener("drop", async (e) => {
-    const file = [...e.dataTransfer?.files || []].find((f) => /\.(csv|tsv|txt)$/i.test(f.name));
+    const file = [...e.dataTransfer?.files || []].find((f) => TABLE.test(f.name));
     if (!file || !at || at.unsaved || at.away) return;
     e.preventDefault(); e.stopPropagation();
-    await preview({ text: await file.text(), key: crypto.randomUUID() });
+    await fromFile(file);
   });
 
   /// Where the columns of a file like this one went the last time.
@@ -219,7 +264,9 @@ function sectionView(el, ark, store, kept, id, params, count) {
 
   async function preview(next) {
     close();
-    const read = (columns, by) => ask("preview", { section: id, text: next.text, ...(columns ? { columns } : {}), ...(by ? { by } : {}) });
+    // The Undo of the change before would read as the one of this import.
+    ark.toast("");
+    const read = (columns, by) => ask("preview", { section: id, ...next.file, ...(columns ? { columns } : {}), ...(by ? { by } : {}) });
     try {
       let got = await read(next.columns, next.by);
       const was = next.columns ? null : matched();
@@ -231,15 +278,15 @@ function sectionView(el, ark, store, kept, id, params, count) {
   }
 
   async function bringIn() {
-    const { key, digest, text, picks, by, count: added, change_count: changed } = bring;
+    const { key, digest, file, picks, by, count: added, change_count: changed } = bring;
     bar.querySelector(".primary").disabled = true;
     try {
-      await ask("import", { key, digest, section: id, text, columns: picks, by });
+      await ask("import", { key, digest, section: id, ...file, columns: picks, by });
       localStorage.setItem(MATCHED + id, JSON.stringify({ heads: heads(bring.columns), columns: picks.map(({ field }) => ({ field })) }));
       bring = null;
       done(key, [added || !changed ? `${count.format(added)} added` : "", changed ? `${count.format(changed)} changed` : ""].filter(Boolean).join(", "));
     } catch (error) {
-      if (error instanceof Refused && error.refused.code === "stale") return preview({ text, key, columns: picks, by });
+      if (error instanceof Refused && error.refused.code === "stale") return preview({ file, key, columns: picks, by });
       failed(error); drawBar();
     }
   }
@@ -249,10 +296,16 @@ function sectionView(el, ark, store, kept, id, params, count) {
     matches.hidden = !bring;
     clear(matches);
     if (!bring) return;
-    const again = (i, change) => { const picks = bring.picks.map((p, n) => (n === i ? { ...p, ...change } : p)); void preview({ text: bring.text, key: bring.key, columns: picks }); };
+    const again = (i, change) => { const picks = bring.picks.map((p, n) => (n === i ? { ...p, ...change } : p)); void preview({ file: bring.file, key: bring.key, columns: picks }); };
     const labelOf = (fid) => at.section.fields.find((f) => f.id === fid)?.label;
+    if (bring.sheets) {
+      const pick = h("select.sched-input", { "aria-label": "Sheet", onchange: () => void preview({ file: { book: { ...bring.file.book, sheet: pick.value } }, key: bring.key }) },
+        bring.sheets.map((name) => h("option", { value: name }, name)));
+      pick.value = bring.sheet;
+      matches.append(h("div.sect-match", h("span.sect-found-name", { "data-wide": "" }, "Sheet"), pick));
+    }
     if (bring.keys.length) {
-      const pick = h("select.sched-input", { "aria-label": "Rows already here", onchange: () => void preview({ text: bring.text, key: bring.key, columns: bring.picks, by: pick.value ? { field: pick.value } : "add" }) },
+      const pick = h("select.sched-input", { "aria-label": "Rows already here", onchange: () => void preview({ file: bring.file, key: bring.key, columns: bring.picks, by: pick.value ? { field: pick.value } : "add" }) },
         bring.keys.map((fid) => h("option", { value: fid }, `Change by ${labelOf(fid)}`)), h("option", { value: "" }, "Add again"));
       pick.value = bring.by.field || "";
       matches.append(h("div.sect-match", h("span.sect-found-name", { "data-wide": "" }, "Rows already here"), pick));
@@ -438,22 +491,29 @@ function sectionView(el, ark, store, kept, id, params, count) {
   function draw() {
     if (!at || !alive) return;
     const as = look();
-    views.hidden = !group() || !!bring;
-    for (const b of views.children) b.setAttribute("aria-pressed", String(b.dataset.shows === as));
+    views.hidden = looksLike().length < 2 || !!bring;
+    for (const b of views.children) { b.hidden = !looksLike().includes(b.dataset.shows); b.setAttribute("aria-pressed", String(b.dataset.shows === as)); }
+    only.hidden = !part;
+    if (part) { only.replaceChildren(h("span.sect-found-name", part.words), icon("x")); only.setAttribute("aria-label", `Only ${part.words}. Back to the chart`); }
     find.hidden = add.hidden = !!bring || !!at.unsaved;
     add.disabled = !!at.away;
     head.hidden = !!at.unsaved || !!bring;
     more.hidden = !!at.unsaved || !!bring;
+    // An empty one has its button in the middle: none shows here before that is known.
+    head.toggleAttribute("data-waits", !read && !bring && !at.away);
     drawMatches(); drawBar();
     if (!found && !bring) return;
-    const none = !bring && !found.rows.length && !at.offer, words = find.value.trim();
-    if (none && !words) { find.hidden = add.hidden = views.hidden = true; }
-    table.hidden = none || as !== "list"; lanes.hidden = none || as !== "board"; stage.hidden = !none;
+    // What was shown stays until what this look needs is read.
+    if (!bring && !at.unsaved && (as === "chart") !== !!charted) return;
+    const none = !bring && !found.count && !found.rows.length && !at.offer, words = find.value.trim();
+    if (none && !words && !part) { find.hidden = add.hidden = views.hidden = true; }
+    table.hidden = none || as !== "list"; lanes.hidden = none || as !== "board"; figure.hidden = none || as !== "chart"; stage.hidden = !none;
     if (none) {
-      const action = words ? { label: "Clear search", ghost: true, run: () => { find.value = ""; find.focus(); void load(); } } : at.away ? undefined : { label: "New", run: () => openRow(null) };
-      stage.replaceChildren(emptyState({ pose: words ? undefined : "organizes", line: words ? `Nothing for ${echo(words)}` : `Nothing in ${at.section.title} yet`, action, status: !!words }));
-      if (!words && !at.away) stage.querySelector(".empty-action").after(h("button.btn.ghost.empty-action", { type: "button", onclick: () => chosen.click() }, "Import"));
+      const action = words ? { label: "Clear search", ghost: true, run: () => { find.value = ""; find.focus(); void load(); } } : part ? { label: "Back to the chart", ghost: true, run: leavePart } : at.away ? undefined : { label: "New", run: () => openRow(null) };
+      stage.replaceChildren(emptyState({ pose: words ? undefined : "organizes", line: words ? `Nothing for ${echo(words)}` : part ? `Nothing in ${part.words}` : `Nothing in ${at.section.title} yet`, action, status: !!words }));
+      if (!words && !part && !at.away) stage.querySelector(".empty-action").after(h("button.btn.ghost.empty-action", { type: "button", onclick: () => chosen.click() }, "Import"));
     } else if (as === "board") drawBoard();
+    else if (as === "chart") drawChart(figure, { at, ...charted, change: () => void load(), press: (value, words) => takePart(charted.how.field, value, words) });
     else if (width) drawList(drawn());
     seen = new Map(found?.rows.map((r) => [r.id, r.rev]) || []);
     // The row a change leaves the person on, once it is there.
@@ -533,6 +593,8 @@ function sectionView(el, ark, store, kept, id, params, count) {
     if (!now || !alive) return;
     if (from && at && partKey(from) !== partKey(at)) return;
     at = now;
+    // A field that went takes with it what was shown by it.
+    if (part && !shownFields(at.section).some((f) => f.id === part.field)) part = null;
     if (el.hidden) { found && (el.dataset.stale = "true"); return; }
     // What an away computer does not take is off at once; its rows cannot be read again.
     if (!rows || at.away) draw();

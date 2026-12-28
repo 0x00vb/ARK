@@ -14,7 +14,7 @@
 - `ApprovalItem` has a new public field, `title`: the name the person gave the agent (`String::new()` to show its name). `agent` stays the name that seeds the face.
 - `PersonAgent` has a new field, `id` (the agent's own name when it is not its title; `None` otherwise). `PersonAgent::name` is now the agent's title, and `agents.list` gives chat modes as `Plan`, `Ask first` and `Auto` (before: `plan`, `manual`, `auto`). A caller that matched the old words reads the new ones.
 - `section::Row` has a new field, `wrote`: `None` for a row you build. `sections::Search` has
-  `equals`: add `..Search::default()`.
+  `equals` and `part`: add `..Search::default()`.
 - `section::Field` and `plugin::Need` have a new field, `also`: other names for its column in a
   list from elsewhere. `Vec::new()` keeps what it did.
 - `OrchError::Sections` and `EventKind::Sections`: a `match` over either needs the new case.
@@ -27,6 +27,17 @@
 - Slice D review fixes (ADR 0175): an operation id is 32 lowercase hex characters, anything else is refused as malformed. A lowering whose call fails or whose answer does not read is reported as "macbook did not answer, redagro-ceo may not have changed", never as not changed; only a refusal the computer gave (a seen id, the clock, a chat not in Auto) says not changed. The computer answers each chat by title (`lowered`, `unchanged`, `unreadable`), one chat that cannot be read no longer stops the rest, and the line says which chats changed and which did not. The merged "In its chats" row names up to three chats by title, else "In its chats (n chats)". Undo sits after what this computer changed and before the sentence about another computer. `agents.move` may name a new last folder whose parent exists: the card marks it "New folder", Allow makes it after the same folder rules (parent resolved through links, no hidden or Library part, not home, not ARK's store, inside the work root) are read again, Not now makes nothing, and Undo moves the agent back and leaves the folder.
 - Automatic updates (ADR 0054, amendment): with the person's switch "Update automatically" in Settings, General, the native app looks for a version every six hours and, once one is ready, restarts itself only when nothing works and the person is away: no turn, task or lent call, no open question, queued message, program an agent started, Terminal with a program in front (an idle prompt does not count), schedule due in 5 minutes, input in the last 2 minutes or a hold (an open sheet or dialog, a plugin's page, an upload, a dictation), for 2 minutes in a row. It never stops anything; it waits. `ark.updates` gained `auto()` (null where the app cannot restart itself), `setAuto(on)`, `input()` and `hold()`. `ark-orchestrate` gained `admission()` (`Admission`, `Ticket`) and `OrchError::Restarting`: while the app closes to restart, a start is refused. The native `Status::Ready` gained `auto` and `waiting_on`, `{"kind":"program","name":...}` or `{"kind":"open"}` after a day of waiting.
 - ARK fetches its own pinned Chrome for Testing when a computer has no Chrome, Edge or Brave (ADR 0177, `ark_browser::get`). It is fetched on first need, checked against a pinned sha256 before it is unpacked, resumed after an interruption and shared by the processes of one computer. The Browser pane shows a bar and keeps a typed address until it is ready; an agent's `browser.*` waits up to 10 minutes. After 10 minutes with no byte, or with no space, the pane says what the person can do. `ARK_BROWSER_GET=off` turns it off. `scripts/browser-pins.mjs` measures the pins. `.fv-opening` and `.fv-center` are now `.opening` and `.opening-center`.
+- Numbers and amounts are written and read as in the country the computer is set to: "4.500" in
+  Argentina is four thousand five hundred (`ark_os::region`).
+- A plugin keeps what the person did when its code forgets the name of a new row or wraps a value
+  twice or not at all, and the field that names a row is found under any label (ADR 0174).
+  `plugins.offer` answers `check` when a list the code only reads would be new and empty. On a phone
+  its lists and menu stay on one line.
+- The details pane draws `asks` of an identity: rows for where an agent asks before it acts.
+- A section as a chart, beside List and Board: its rows by a date, a choice or a link, how many or
+  what they add up to. A press on a mark shows its rows. `Store::group_rows`,
+  `ark_core::section_groups`, `Search::part`, and `chart` as a component of a plugin's screen
+  (ADR 0173 and 0174). The charts of a workbook use the same drawing and fit a phone.
 - `agents.move` and the widened `agents.create`, `agents.start` and `agents.message` (ADR 0175, slice C): on the person's own chat turn, an agent moves another agent's folder (one card, once a turn, with Undo), makes an agent in another project and folder (it starts in Ask first and never acts alone), and starts work or leaves a note for `name in project`. Work started in another project runs in Ask first, also for an agent that acts alone, and its answer comes back to the asking chat once. Agents a request made in other projects count against its creation limit with the ones made here. Work that cannot be followed ends its stand-in as "<agent> did not finish".
 - `agents.permissions` (ADR 0175, slice B): on the person's own chat turn, an agent asks to change the mode of another agent's chats on this computer (Plan, Ask first, Auto) or whether it acts alone. One approval card lists every agent, its chats, and before and after. There is no Always choice, a value changed since the card was shown is left as it is and named, and an agent never changes itself. Each call is kept 30 days as an `agent_change` record, and the page's Undo (window call `agent_change_undo`, Redo for 10 seconds) puts the values back by the same rule. An agent on another computer shows on the card as not sendable. `PersonsAgents` gained `resolve_permissions` and `apply_permissions`, and `AgentsError` the kinds this slice produces.
 - Approval card for a request that lists what it changes: `ApprovalRequest::items` (`ark_core::ApprovalItem`, at most 50 rows with 20 changes each, `more` counts the rest) and `Choice::safe_default`. The page shows one row per agent with its face, scrolls the list inside the card, focuses Not now, gives Allow no `↩`, and answers Escape only when focus is inside the card. A card the runtime could not take gives the buttons back with "Not sent. Try again."
@@ -37,11 +48,12 @@
 - The window shows a plugin as a row of the sidebar with a page of its own: its code describes the
   screen and ARK draws it. `ark.addPlugin(plugin, project)` shows the sheet that adds one; its menu
   has what it changed, each with Undo, its lists, the version before and Remove. A button of a
-  plugin can print a part of it or open one of its lists; a `live` field is heard while it is typed.
-- An agent makes a plugin when a person asks for a screen a list is not enough for:
+  plugin can print a part of it or open one of its lists; a field is heard while it is typed.
+- An agent makes a plugin when a person asks for a screen, a form or a button:
   `plugins.guide` and `plugins.offer`, on the person's own turn. The link in the answer opens it
   (`ark:plugins/<id>`): Try works on a copy of the rows, Add keeps it, and one that stops while it
-  is tried is sent back to its chat with Ask to fix it, unsent. `Store::offer_plugin`,
+  is tried, or sends a write only its code can mend, goes back to its chat with Ask to fix it,
+  unsent. `Store::offer_plugin`,
   `plugin_offers`, `try_plugin`; `folder_plugins` has `offer` and `try`. `OrchError::Plugins` is new.
 - `agents.list` (ADR 0175): on the person's own chat turn, an agent lists every agent the person has, in every project and on every computer, with its project, folder, model, chats and their mode, whether it acts alone, its groups and its computer. It is loaded on demand. `ark_orchestrate::persons_agents` has the seam `PersonsAgents`, with `PersonAgent`, `ChatMode` and the typed `AgentsError`; the app fills it with `Orchestrator::set_persons_agents` or `OrchestratorSet::set_persons_agents`, and `ark-ui` does for every project from what the host keeps (no call to another computer; a chat on another computer shows no mode, an agent on one that does not answer is marked `away`). At most 50 agents at once, with `more` for the rest. `SessionRecord::mode` is the mode the next turn runs in. Without a seam no agent is offered the action.
 - Sections (ADR 0173): lists a person keeps, with their own typed fields, described as data.
@@ -77,7 +89,17 @@
   other languages find their field, and the ones a person matched are remembered.
 - `ark_core::section_import` reads a table as rows: how a column writes amounts and dates is
   guessed from its values, told, and the person can change it.
-- `ark_files::csv_rows`: the cells of CSV text as they are written (`1.230` is not read as 1.23).
+- Import takes Excel workbooks (`.xlsx`, `.xlsm`) as it takes CSV, by the type of each cell: 1.234 in
+  a cell is 1.23 dollars, a day is that day, and nothing is asked about how a column is written. A
+  title over the names is passed over, in a CSV too. With several sheets the person picks one.
+- Bringing in a list with a column whose field was guessed works at the first press. It asked again
+  without a word.
+- `section_import::read` takes cells (`Cell::Written`, `Number`, `Day`). `ark_files::csv_table` and
+  `ark_files::book_tables` read a file as them. `preview` and `import` take `text` or
+  `book: { data, sheet }`. `SectionError::NoTable`.
+- A whole number shown with zeros before it (`0042`) reads as shown, in the file view too
+  (`Fmt::Padded`). `#,##0.00 USD` is an amount, no longer a date.
+- An Office file that takes more than 512 MB once unpacked is refused.
 - Notes sit in folders. Drag a note onto a folder, or use Move to folder in its menu. A folder exists while a note is in it. `Board::folder` and `BoardChange::folder` hold its name.
 - Search in Notes, over titles, folders and what the notes say.
 - Notes link each other with `[[Name]]`. Typing `[[` offers the notes, a click opens the note or makes it, the linked note lists where it is mentioned, and links follow a new name.
@@ -111,6 +133,16 @@
 
 - Three fixes from live runs of ADR 0175. A bare name of an agent in another project (`agents.start`, `agents.message`) answers with the form that reaches it, `"name in project"`, and each match when there are several; it is never resolved without `in`. Whether an agent acts alone is worded Ask first or Auto everywhere (`acts_word`, the card, `agents.list`, `agents.permissions`), and its card has its own line, "Scheduled work and work from other agents", besides one for its chats (the chat's title when one changes, "In its chats" when several change the same way); `acts_alone` keeps its name in JSON. The refusal of `agents.move` and `agents.create` for a folder lists every rule (it must exist; not the home folder, ARK's own data, Library or a path with a hidden part such as `.attic`).
 
+- A plugin runs in Chromium too, the engine of the window on Windows: a constant there that cannot be
+  deleted (`TEMPORARY`) stopped every one. A new list no longer shows a New button that goes away.
+- A chat opened while an agent works in it shows what the agent wrote when it ends. It stayed empty
+  (`Interaction::catch_up`).
+- An open menu in the list of notes no longer closes when news arrives that changes no note.
+- Search finds a row of a list by any of its fields, and a note by its text, with or without accents.
+- Enter in the name of a new note goes on to its text.
+- A menu is placed by its real width and height: on a phone the New agent sheet is all in view.
+- Every empty page has its picture at one height. With Settings open, no agent reads as chosen.
+- An import takes away the Undo of the change before it, which read as its own.
 - An agent's change of the person's other agents (`agents.permissions`, ADR 0175) now shows in an app's agent chat as it does in the chat: the Undo line is drawn, live and after a reload (a view gave a stored turn its key after its steps were drawn, so the call that feeds the line failed unseen). The question shows as one card, in the conversation, not also in the tray over the composer (`chatView` tells the page, which keeps in the tray only what no view on screen shows; a chat hidden or closed while it asks sends its question back to the tray). An agent named in a call is found by its name or its title, and `agents.list` gives its name as `id` when that is not its title; a word two agents go by is refused, never guessed. A view that cannot draw a result says "Could not show this." with Retry. The card and the model say the agent's title ("Redagro Sales", "Alfred"), and `agents.list` gives the chat modes as the app does (Plan, Ask first, Auto). The refusal for an agent changing itself says only what is true. The card's list shows four rows before it scrolls.
 - The line an agent's change leaves says "Put back ..." when it is drawn again after Undo (a reload, another window): it asks where the kept change stands now (window call `agent_change_state`), not only what the call did. Its Undo is underlined in the text colour, as the toast's, and so is "Choose model". `agents.list` leaves `acts_alone` out for an agent that asks outside its chats, so the model no longer says none acts alone right after naming chats in Auto. A question in an agent chat keeps the keys on Not now when its turn is drawn again while it waits (the card made again took the focus to the page or left it in the composer). Two page tests wait for what they read: a note list sorted again after a rename, a dictation check after a click.
 - A CSV an agent makes holds the result of a formula ("447000"), not its text ("=SUM(B2:B4)"), which most

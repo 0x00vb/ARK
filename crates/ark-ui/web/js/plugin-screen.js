@@ -1,9 +1,10 @@
 // Draws what a plugin's code describes, with ARK's own components (ADR 0174). The description is
 // not trusted: it is read into a closed set first, and what does not fit is refused whole.
 
+import { figure } from "./chart.js";
 import { h, icon } from "./dom.js";
 import { inputs } from "./section-inputs.js";
-import { parse, show, showWhole } from "./section-values.js";
+import { drawnAt, parse, show, showWhole } from "./section-values.js";
 
 /// How long after a key the code hears of it.
 const TYPING = 120;
@@ -16,6 +17,7 @@ const PAPER = ["column", "row", "text", "list", "total"];
 const LEAST = { text: 96, number: 56, money: 88, date: 80 };
 const ROOMS = [432, 560, 920];
 const TONES = ["neutral", "good", "waiting", "bad"];
+const CHARTS = { columns: ["column", 60], bars: ["bar", 60], line: ["line", 400] };
 const AS = { title: "h2", plain: "p", quiet: "p" };
 
 /// The code described something that is not a screen.
@@ -23,7 +25,7 @@ export class Unreadable extends Error {}
 
 const no = (why) => { throw new Unreadable(why); };
 const text = (value, most = SHORT) => (typeof value === "string" && value.length <= most ? value : no("a text"));
-const flag = (value) => value === true;
+const flag = (value) => !!value;
 const listOf = (value, most) => (Array.isArray(value) && value.length <= most ? value : no("a list"));
 
 const VALUES = {
@@ -40,16 +42,30 @@ function kindOf(from) {
   return { id: "value", kind, currency, label: text(from.label ?? "") };
 }
 
-const valueOf = ({ kind }, value) => (value == null ? null : { [kind]: VALUES[kind](value[kind]) });
+/// The kind is known here, so a value may come without it: `"Ana"` for `{ text: "Ana" }`.
+const valueOf = ({ kind }, value) => {
+  const bare = value && typeof value === "object" ? value[kind] : value;
+  if (value == null || bare === "") return null;
+  return { [kind]: VALUES[kind](kind === "number" && typeof bare === "number" ? String(+bare.toFixed(4)) : bare) };
+};
 
 const NODE = {
   column: (n, read) => ({ of: listOf(n.of, NODES).map(read) }),
   row: (n, read) => ({ of: listOf(n.of, 4).map(read) }),
   text: (n) => ({ text: text(n.text, LONG), as: Object.hasOwn(AS, n.as ?? "plain") ? n.as ?? "plain" : no("a look") }),
   button: (n, _, paper) => ({ text: text(n.text), main: flag(n.main), off: flag(n.off), open: n.open == null ? null : text(n.open), print: n.print == null ? null : { name: text(n.print.name), body: paper(n.print.body) } }),
-  field: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), live: flag(n.live), inside: flag(n.inside) }; },
+  field: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), inside: flag(n.inside) }; },
   choice: (n) => ({ field: { id: "value", kind: "choice", label: text(n.label), options: listOf(n.options, 50).map((o) => ({ id: text(o.id), label: text(o.label), tone: TONES.includes(o.tone) ? o.tone : null })) }, value: n.value == null ? "" : text(n.value) }),
   total: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), quiet: flag(n.quiet) }; },
+  chart: (n) => {
+    const field = kindOf({ ...n, kind: n.kind ?? "number" });
+    if (field.kind !== "number" && field.kind !== "money") no("an amount");
+    const as = Object.hasOwn(CHARTS, n.as ?? "columns") ? n.as ?? "columns" : no("a look"), most = CHARTS[as][1];
+    const points = listOf(n.points, most).map((p) => ({ id: text(p.id), label: text(p.label) }));
+    if (new Set(points.map((p) => p.id)).size < points.length) no("each point once");
+    const series = listOf(n.series, 4).map((s) => { const values = listOf(s.values, most).map((v) => valueOf(field, v)); return { label: text(s.label ?? ""), values: values.length === points.length ? values : no("a value for each point") }; });
+    return { field, as, points, series: series.length ? series : no("a series"), press: flag(n.press) };
+  },
   list: (n) => {
     const columns = listOf(n.columns, 8).map((c) => ({ ...kindOf(c), id: text(c.key), edit: flag(c.edit) }));
     const seen = new Set();
@@ -75,10 +91,16 @@ export function read(screen) {
     if (keys.has(key)) no("each key once");
     keys.add(key);
     if (Array.isArray(node.rows)) rows += node.rows.length;
-    return { is: node.is, key, side: flag(node.side), ...NODE[node.is](node, one(deep + 1, kinds, keys), paper) };
+    if (Array.isArray(node.points) && Array.isArray(node.series)) rows += Math.max(1, node.points.length * node.series.length);
+    if (rows > NODES) no("fewer rows");
+    try {
+      return { is: node.is, key, side: flag(node.side), ...NODE[node.is](node, one(deep + 1, kinds, keys), paper) };
+    } catch (error) {
+      if (error instanceof Unreadable && !error.part) { error.part = key; error.message += ` in the ${node.is} with the key "${key}"`; }
+      throw error;
+    }
   };
   const body = all(screen?.body, Object.keys(NODE));
-  if (rows > NODES) no("fewer rows");
   return body;
 }
 
@@ -153,11 +175,12 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
     button: (n) => {
       let busy = 0, off = false, paper = null, list = null;
       const element = h("button.btn", { type: "button", class: n.main ? "primary" : "", onclick: () => { if (paper) return void print(paper, by); if (list) return void open(list); element.disabled = true; clearTimeout(busy); busy = setTimeout(() => { element.disabled = off; }, BUSY); send({ on: "press", key: n.key }, true); } });
-      return { element, put: (now) => { clearTimeout(busy); element.textContent = now.text; element.disabled = off = now.off; paper = now.print; list = now.open; } };
+      // Words drawn again under a pressed pointer lose the click in WebKit.
+      return { element, put: (now) => { clearTimeout(busy); if (element.textContent !== now.text) element.textContent = now.text; element.disabled = off = now.off; paper = now.print; list = now.open; } };
     },
     field: (n) => {
       let now = n;
-      const held = control(n.field, by, (value, how) => { if (how === "enter" && now.empties) held.clear(); send({ on: how, key: n.key, value }, how === "enter"); }, n.live ? (value) => send({ on: "typing", key: n.key, value }) : null);
+      const held = control(n.field, by, (value, how) => { if (how === "enter" && now.empties) held.clear(); send({ on: how, key: n.key, value }, how === "enter"); }, (value) => send({ on: "typing", key: n.key, value }));
       // Its name is in it while it is empty: for the one field a screen turns around.
       if (n.inside) held.input().placeholder = n.field.label;
       const element = h("div.sect-field.pl-field", { "data-inside": n.inside ? "" : null }, h("span.sect-label", { "aria-hidden": "true" }, n.field.label), held.element, held.wrong);
@@ -173,6 +196,17 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
       return { element: h("div.sect-field.pl-field", h("span.sect-label", { "aria-hidden": "true" }, n.field.label), held.element), put: (now) => held.take(now.value) };
     },
     total: (n) => { const label = h("span.pl-label"), value = h("output.pl-value"); return { element: h("div.pl-total", { "data-quiet": n.quiet ? "" : null }, label, value), put: (now) => { label.textContent = now.field.label; value.textContent = showWhole(now.field, now.value, { ...by, short: false }); value.setAttribute("aria-label", `${now.field.label} ${value.textContent}`); } }; },
+    chart: (n) => {
+      const drawn = figure();
+      return { element: drawn.element, put: (now) => {
+        // Nothing yet is not a chart of nothing.
+        drawn.element.hidden = !now.points.length;
+        if (!now.points.length) return;
+        drawn.put({ title: now.field.label, type: CHARTS[now.as][0], series: now.series.map((s, i) => ({
+          name: s.label || String(i + 1), categories: now.points.map((p) => p.label), values: s.values.map((v) => (v ? drawnAt(now.field, v, by) : null)), texts: s.values.map((v) => showWhole(now.field, v, by)) })) },
+        now.press ? (i) => send({ on: "press", key: n.key, row: now.points[i].id }) : null);
+      } };
+    },
     list,
   };
 
@@ -180,18 +214,19 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
     const cols = [...n.columns.map((c) => `var(--w-${c.kind})`), ...(n.remove ? ["32px"] : [])].join(" ");
     const heads = h("div.sect-heads", { role: "row" }, n.columns.map((c) => h("span.sect-cell", { role: "columnheader", "data-kind": c.kind }, c.label)));
     const need = n.columns.reduce((sum, c) => sum + LEAST[c.kind] + 12, n.remove ? 56 : 12);
+    const under = n.columns.length === 5 ? 2 : Math.min(n.columns.length - 1, 3);
     const empty = h("p.pl-empty");
-    const table = h("div.pl-list", { role: "grid", "aria-label": n.label, "data-room": n.columns.length > 2 ? ROOMS.find((room) => room >= need) : null, "data-remove": n.remove ? "" : null, style: { "--cols": cols, "--under": Math.min(n.columns.length - 1, 3) } });
+    const table = h("div.pl-list", { role: "grid", "aria-label": n.label, "data-room": n.columns.length > 2 ? ROOMS.find((room) => room >= need) : null, "data-remove": n.remove ? "" : null, "data-pairs": under === 2 ? "" : null, style: { "--cols": cols, "--under": under } });
     let rows = new Map();
     const rowOf = (r) => {
       const cells = new Map();
       const wrong = h("p.sched-why.pl-why", { role: "alert" });
       const element = h("div.sect-row", { role: "row", "data-row": r.id, tabindex: n.press ? "0" : null, "data-still": n.press ? null : "" }, n.columns.map((c) => {
-        if (!c.edit) { const cell = h("span.sect-cell", { role: "gridcell", "data-kind": c.kind }); cells.set(c.id, (v) => { cell.textContent = show(c, v, by); }); return cell; }
+        if (!c.edit) { const cell = h("span.sect-cell", { role: "gridcell", "data-kind": c.kind, "data-name": c.label || null }); cells.set(c.id, (v) => { cell.textContent = show(c, v, by); }); return cell; }
         const held = control(c, by, (value, how) => send({ on: "change", key: n.key, row: r.id, column: c.id, value }, how === "enter"));
         held.element.dataset.column = c.id;
         cells.set(c.id, (v) => held.take(v));
-        return h("span.pl-edit", { role: "gridcell", "data-kind": c.kind }, held.element);
+        return h("span.pl-edit", { role: "gridcell", "data-kind": c.kind, "data-name": c.label || null }, held.element);
       }), n.remove ? h("button.icon-btn.pl-remove", { type: "button", onclick: () => send({ on: "remove", key: n.key, row: r.id }, true) }, icon("x")) : null, wrong);
       if (n.press) {
         const press = () => send({ on: "press", key: n.key, row: r.id }, true);
@@ -225,7 +260,7 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
   }
 
   /// What cannot change in a part: another of these is another part.
-  const shape = ({ is, field, as, main, live, inside, quiet, columns, press, remove }) => JSON.stringify([is, field && { ...field, label: is === "total" ? "" : field.label }, as, main, live, inside, quiet, columns, press, remove]);
+  const shape = ({ is, field, as, main, inside, quiet, columns, press, remove }) => JSON.stringify([is, field && { ...field, label: is === "total" ? "" : field.label }, as, main, inside, quiet, columns, press, remove]);
   let next = null;
   function draw(node) {
     const key = `${node.key}\n${shape(node)}`;

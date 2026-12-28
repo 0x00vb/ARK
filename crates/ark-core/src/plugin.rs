@@ -491,6 +491,14 @@ pub fn suggest(plugin: &Plugin, sections: &[Section]) -> Links {
             }
             bound.fields.insert(need.name.clone(), field.id.clone());
         }
+        // The first field of both names the row, whatever each calls it.
+        if let (Some(need), Some(field)) = (table.fields.first(), best.fields.first()) {
+            let taken = bound.fields.values().any(|id| *id == field.id);
+            if need.kind == NeedKind::Text && !taken {
+                let names = bound.fields.entry(need.name.clone());
+                names.or_insert_with(|| field.id.clone());
+            }
+        }
         links.insert(table.role.clone(), bound);
     }
     links

@@ -37,6 +37,8 @@ import { registerNow } from "./now.js";
 import "./agent-change.js";
 import { registerSections, SECTION } from "./sections.js";
 import { SectionStore } from "./section-store.js";
+import { show, shownFields } from "./section-values.js";
+import { plain } from "./text.js";
 import { glyph, keyOf, PLUGIN, registerPluginViews } from "./plugin-view.js";
 import { PlanStore, PERSON } from "./plan-store.js";
 import { quickAdd } from "./quick-add.js";
@@ -976,7 +978,7 @@ function retitle(key, title) {
 
 let toastTimer;
 /// A short message. With `action` (`{ label, run }`), a button that undoes or follows up; the
-/// message then stays long enough to reach it.
+/// message then stays long enough to reach it. No message takes the one shown away.
 function toast(msg, { action } = {}) {
   const t = $("#toast");
   delete t.dataset.persist;
@@ -990,8 +992,9 @@ function toast(msg, { action } = {}) {
     t.append(" ", h("button.link", { type: "button", onclick: () => { hide(); action.run(); } }, action.label));
     t.dataset.persist = "";
   }
-  t.dataset.show = "true";
   clearTimeout(toastTimer);
+  if (!msg) return hide();
+  t.dataset.show = "true";
   toastTimer = setTimeout(hide, action ? 6000 : 3200);
 }
 
@@ -1000,8 +1003,8 @@ function popover(anchor, children, { above = false, end = false, onClose } = {})
   const el = h("div.popover", { role: "menu" }, children);
   document.body.append(el);
   const r = anchor.getBoundingClientRect();
-  const w = Math.max(240, r.width);
-  el.style.minWidth = `${w}px`;
+  el.style.minWidth = `${Math.max(240, r.width)}px`;
+  const w = el.offsetWidth;
   if (end) {
     el.style.right = `${Math.max(12, window.innerWidth - r.right)}px`;
     el.style.transformOrigin = "top right";
@@ -1012,8 +1015,12 @@ function popover(anchor, children, { above = false, end = false, onClose } = {})
   // Above is the default for a composer control. Menus fill in after they open, so an anchor
   // in the top half has no room there for one that grows.
   if (above && r.top < Math.max(height + 18, 360) && window.innerHeight - r.bottom > r.top) above = false;
+  // One that fits only above goes there, and does not cover its anchor.
+  if (!above && r.bottom + height + 18 > window.innerHeight && r.top >= height + 18) above = true;
   if (above) {
     el.style.bottom = `${Math.max(12, Math.min(window.innerHeight - r.top + 6, window.innerHeight - height - 12))}px`;
+    // One that grows after it opened scrolls, and keeps its top in the window.
+    el.style.maxHeight = `${Math.max(0, window.innerHeight - parseFloat(el.style.bottom) - 12)}px`;
     el.classList.add("above");
     el.style.transformOrigin = end ? "bottom right" : "bottom left";
   } else el.style.top = `${Math.max(12, Math.min(r.bottom + 6, window.innerHeight - height - 12))}px`;
@@ -2218,7 +2225,7 @@ function known() {
     ...people.map((entry) => ({ title: entry.label, description: entry.place || entry.role || "", face: (size) => sidebar.face(entry, size),
       open: () => api.openAgentChat(entry.name, { project: entry.project, ...(entry.place ? { session: entry.session } : {}) }) })),
     ...work.items().filter((w) => w.state !== "done").map((w) => ({ title: w.title, description: dueWords(w.due), icon: "check", kind: "Task", open: () => showView("plan", { task: w.id }) })),
-    ...work.notes().map((n) => ({ title: n.goal, description: work.projectName(n.project), icon: "file", kind: "Note", open: () => showView("notes", { note: n.id }) })),
+    ...work.notes().map((n) => ({ title: n.goal, description: work.projectName(n.project), icon: "file", kind: "Note", words: n.body, open: () => showView("notes", { note: n.id }) })),
   ];
 }
 
@@ -2228,7 +2235,7 @@ function taskOf(words) {
   const people = work.mine(), found = quickAdd(words, people), at = found.agent || work.target();
   if (!found.title || !at) return null;
   return {
-    title: found.title, icon: "plus", kind: "Add task",
+    title: found.title, icon: "plus", kind: "Add task", task: true,
     description: [dueWords(found.due), found.agent && (found.agent.title || found.agent.name)].filter(Boolean).join(" · "),
     open: async () => {
       const made = await work.add(at, found.title, { owner: found.agent?.name || PERSON, ...(found.due ? { due: found.due } : {}) });
@@ -2263,7 +2270,25 @@ async function searchChats({ scope = null, words = "" } = {}) {
   let loadState = "loading";
   let loadError = "";
   let selected = 0;
+  // The rows of the person's lists that hold what is typed, asked for as it changes.
+  let rows = [], asking = 0, chosen = null, moved = false;
+  const askRows = (words) => {
+    clearTimeout(asking);
+    if (scope || !lists || words.length < 2) { rows = []; return; }
+    asking = setTimeout(() => lists.search(words, (at, found, names) => {
+      if (generation !== searchGeneration || input.value.trim() !== words) return;
+      rows = [...rows.filter((item) => item.asked === words), ...found.map((row) => {
+        const [first, ...rest] = shownFields(at.section).map((f) => show(f, row.values[f.id], { names, decimals: at.decimals }));
+        return { title: first, description: rest.filter(Boolean).slice(0, 2).join(" · "), words: rest.join("\n"), asked: words, icon: "sheet", kind: at.section.title, open: () => showView(`${SECTION}${at.section.id}`, { row: row.id }) };
+      })];
+      // What is chosen stays chosen while rows arrive; a new task only when the person went to it.
+      const on = moved || !chosen?.task ? chosen : null;
+      selected = Math.max(0, on ? paint().findIndex((item) => item === on || (item.task && on.task)) : 0);
+      paint();
+    }), 120);
+  };
   const close = () => {
+    clearTimeout(asking);
     searchGeneration++;
     overlay.hidden = true;
     if (restore?.isConnected) restore.focus();
@@ -2304,13 +2329,14 @@ async function searchChats({ scope = null, words = "" } = {}) {
     }
   };
   const paint = () => {
-    const query = input.value.trim().toLocaleLowerCase();
-    const has = (item) => [item.title, item.description, item.project?.name].some(text => text?.toLocaleLowerCase().includes(query));
-    const starts = (item) => item.title?.toLocaleLowerCase().startsWith(query) ? 0 : 1;
+    const query = plain(input.value.trim());
+    const has = (item) => [item.title, item.description, item.project?.name, item.words].some(text => text && plain(text).includes(query));
+    const starts = (item) => plain(item.title || "").startsWith(query) ? 0 : 1;
     const shown = scope ? items.filter((item) => !query || has(item)).slice(0, 100)
       : !query ? [...items.slice(0, 20), ...local.filter((item) => item.kind && !["Task", "Note"].includes(item.kind))]
-      : [...[...local, ...items].filter(has).sort((a, b) => starts(a) - starts(b)).slice(0, 60), taskOf(input.value)].filter(Boolean);
+      : [...[...[...local, ...items].filter(has).sort((a, b) => starts(a) - starts(b)).slice(0, 60), ...rows.filter((item) => item.asked === input.value.trim() || has(item))].sort((a, b) => starts(a) - starts(b)), taskOf(input.value)].filter(Boolean);
     selected = Math.min(selected, Math.max(0, shown.length - 1));
+    chosen = shown[selected] || null;
     clear(list);
     list.setAttribute("aria-busy", String(loadState === "loading"));
     if (loadState === "loading" && !shown.length) {
@@ -2353,9 +2379,10 @@ async function searchChats({ scope = null, words = "" } = {}) {
     } else input.removeAttribute("aria-activedescendant");
     return shown;
   };
-  input.addEventListener("input", () => { selected = 0; paint(); });
+  input.addEventListener("input", () => { selected = 0; moved = false; askRows(input.value.trim()); paint(); });
   input.addEventListener("keydown", (event) => {
     const shown = paint();
+    if (event.key.startsWith("Arrow")) moved = true;
     if (event.key === "ArrowDown" && shown.length) { selected = (selected + 1) % shown.length; paint(); event.preventDefault(); }
     if (event.key === "ArrowUp" && shown.length) { selected = (selected + shown.length - 1) % shown.length; paint(); event.preventDefault(); }
     if (event.key === "Enter" && shown[selected]) { event.preventDefault(); void open(shown[selected]); }
@@ -2705,6 +2732,7 @@ function listAgents(shared = false) {
 /// The person's work across projects, when the app runs agents: Now, Plan and Notes, over one
 /// store. Each is read ahead, so opening one shows it at once.
 let work = null;
+let lists = null;
 let openSection = () => {}, openPlugin = () => {};
 let keptRows = () => [];
 function registerWork() {
@@ -2731,7 +2759,7 @@ function registerWork() {
     api.at({ ...location, session: row.session }).openFile(row.path);
   };
   registerDocuments(window.ark, { ...shared, call: (method, params) => transport.call(method, params), loadAgents, hidden: () => window.ark.hiddenFolders(), open: openDocument });
-  const sections = new SectionStore({ call: (method, params) => transport.call(method, params), loadAgents, runtime: () => state.runtime, hidden: () => window.ark.hiddenFolders() });
+  const sections = lists = new SectionStore({ call: (method, params) => transport.call(method, params), loadAgents, runtime: () => state.runtime, hidden: () => window.ark.hiddenFolders() });
   registerSections(window.ark, sections, kept);
   const plugins = registerPluginViews(window.ark, { sections, kept, call: (method, params) => transport.call(method, params), agents: () => listAgents(true) });
   openPlugin = plugins.open;

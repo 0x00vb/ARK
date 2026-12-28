@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use ark_core::section::{
     self, Change, Decimal, FieldKind, Row, Section, SectionError, Value, Values, Wrote,
 };
+use ark_core::section_groups::{Grouping, Groups, Part, Within};
 use ark_core::section_import::{self, Names};
 use ark_core::ArtifactId;
 use ark_os::text::plain;
@@ -77,6 +78,9 @@ pub struct Search {
     /// Only rows with exactly these.
     #[serde(default)]
     pub equals: BTreeMap<String, Value>,
+    /// Only the rows of one group of [`Store::group_rows`].
+    #[serde(default)]
+    pub part: Option<Within>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -369,6 +373,34 @@ impl Store {
             let section = tx.section(id)?;
             let rows = tx.all_rows(id)?;
             tx.find(&section, rows, by, limit)
+        })
+    }
+
+    /// Every row that `by` finds, put together. Their sum is the total of the same search.
+    pub fn group_rows(
+        &self,
+        scope: &str,
+        section: &str,
+        by: &Search,
+        how: &Grouping,
+    ) -> Result<Groups> {
+        self.transact_records(scope, |tx| {
+            let section = tx.section(section)?;
+            let rows = tx.matching(
+                &section,
+                tx.all_rows(&section.id)?,
+                by,
+                &mut BTreeMap::new(),
+            )?;
+            let mut groups = section.groups(&rows, how)?;
+            if matches!(section.field(&how.field)?.kind, FieldKind::Link { .. }) {
+                let ids = groups.groups.iter().filter_map(|group| match &group.part {
+                    Part::Is(id) => Some(id.as_str()),
+                    _ => None,
+                });
+                groups.names = tx.names_of(ids)?;
+            }
+            Ok(groups)
         })
     }
 
@@ -802,31 +834,46 @@ impl RecordTransaction<'_> {
         Ok(names)
     }
 
-    /// The `rows` that `by` asks for, as `section` shows them.
-    pub(crate) fn find(
+    fn matching(
         &self,
         section: &Section,
         mut rows: Vec<Row>,
         by: &Search,
-        limit: usize,
-    ) -> Result<Found> {
-        let text = plain(by.text.trim());
+        names: &mut BTreeMap<String, String>,
+    ) -> Result<Vec<Row>> {
         for (field, value) in &by.equals {
             section.field(field)?;
             rows.retain(|row| row.values.get(field) == Some(value));
         }
-        let mut names = BTreeMap::new();
-        if !text.is_empty() {
-            let mut found = Vec::new();
-            for row in rows {
-                if section.has(&row, |shown| plain(shown).contains(&text))
-                    || self.link_names(&row, &mut names)?.contains(&text)
-                {
-                    found.push(row);
-                }
-            }
-            rows = found;
+        if let Some(Within { field, part }) = &by.part {
+            section.field(field)?;
+            rows.retain(|row| part.has(row.values.get(field)));
         }
+        let text = plain(by.text.trim());
+        if text.is_empty() {
+            return Ok(rows);
+        }
+        let mut found = Vec::new();
+        for row in rows {
+            if section.has(&row, |shown| plain(shown).contains(&text))
+                || self.link_names(&row, names)?.contains(&text)
+            {
+                found.push(row);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The `rows` that `by` asks for, as `section` shows them.
+    pub(crate) fn find(
+        &self,
+        section: &Section,
+        rows: Vec<Row>,
+        by: &Search,
+        limit: usize,
+    ) -> Result<Found> {
+        let mut names = BTreeMap::new();
+        let mut rows = self.matching(section, rows, by, &mut names)?;
         if let Some(sort) = &by.sort {
             let field = section.field(&sort.field)?;
             if matches!(field.kind, FieldKind::Link { .. }) {

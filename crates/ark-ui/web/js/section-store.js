@@ -118,6 +118,14 @@ export class SectionStore {
 
   find(id) { return this.list().find((s) => s.section.id === id) || null; }
 
+  /// The first rows of each list that hold `words`, given to `take(at, rows, names)` as that list
+  /// answers. One that does not answer holds up no other.
+  search(words, take) {
+    for (const at of this.list().filter((s) => !s.unsaved && !s.away && s.rows)) {
+      this.ask(at, "rows", { section: at.section.id, search: words }).then((got) => take(at, got.rows.slice(0, 5), got.names), () => {});
+    }
+  }
+
   /// Writes `ops` once. `key` undoes them.
   async write(at, ops, key = crypto.randomUUID()) {
     await this.ask(at, "write", { key, ops });

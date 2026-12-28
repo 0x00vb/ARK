@@ -318,6 +318,12 @@ async fn forward_attention(
             out["ref"] = json!(reference);
             host.emit(out);
         }
+        if let EventKind::TaskFinished { task, .. } = &ev.kind {
+            let wrote = host.orchs.list().iter().find_map(|o| o.task(task));
+            if let Some(chat) = wrote.and_then(|task| task.conversation) {
+                tokio::spawn(host.clone().catch_up(chat));
+            }
+        }
         let changed_agent = match &ev.kind {
             EventKind::AgentSpawned { agent, .. } | EventKind::AgentState { agent, .. } => {
                 Some(agent.clone())
@@ -2510,6 +2516,24 @@ impl Host {
     }
 
     /// Rebuild the cached views from the current interaction (call while it is free).
+    /// The window opened `chat` while an agent worked in it: what the agent wrote is shown now.
+    async fn catch_up(self: Arc<Self>, chat: String) {
+        let _one = self.switching.lock().await;
+        let conv = self.cur();
+        if conv.session() != chat || conv.is_running() {
+            return;
+        }
+        let read = conv.ix.lock().await.catch_up();
+        match read {
+            Ok(false) => {}
+            Ok(true) => {
+                self.refresh().await;
+                self.emit(json!({ "kind": "resync" }));
+            }
+            Err(error) => tracing::warn!(%error, chat, "a chat was not read again"),
+        }
+    }
+
     async fn refresh(&self) {
         let conv = self.cur();
         let ix = conv.ix.lock().await;

@@ -33,6 +33,35 @@
 | Not verified | Windows (fixtures ran on macOS), `--version` on Linux (the fixture only), the page in Desktop's own window, a second real computer through a link, the full `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` |
 | Next | Review by `qa`, then a release (`docs/RELEASING.md`, row 9b: the pins) and Desktop's pin |
 
+# What a person met walking every screen (2026-12-28)
+
+| Item | State |
+|---|---|
+| Where | Branch `polish`, on `charts`, with the Excel import under it. The list of 20: `../board/evidence/product-pass-20261228/README.md`, pictures after in `fixed/` |
+| Change | Defects 3, 4, 5, 9, 11, 15, 16, 19 here (page only); 13, 14, 17, 18 in ark-desktop, branch `polish` |
+| Tests | One each in `agent-sidebar.test.mjs`; every one fails on the page before. `sections` undoes by key after an import that was discarded. In Chromium on the other MacBook `section-excel`, `section-chart` and `sections` pass; `plugin-lists`, `plugin-offer` and `documents` fail there, the same without this branch |
+| Review | qa (haiku), by reading: fail, for pictures it was not given and edge cases. Fixed: a slow list held up the others, the choice moved while rows arrived (both with a test), 60 matches hid the rows, a menu that grows, an empty page in a short window. Not reviewed again |
+| Not verified | The full gate, the native window, a phone, right to left |
+
+# Import from Excel into a section (2026-12-28)
+
+| Item | State |
+|---|---|
+| Where | Branch `polish`, not merged. Plan `../board/evidence/sections-20261228/PLAN-XLSX.md`, ADR 0173 |
+| Change | `Cell` keeps the type a file gives; `ark_files::book_tables` reads every row of every sheet; the line with the names is looked for; a Sheet picker; `NoTable`; codes with zeros before them (`Fmt::Padded`); 512 MB at most once unpacked |
+| Tests | `section_import` 11, `table` 2, `a_small_file_that_unpacks_to_too_much_is_refused`, `number_formats`, `sections` `a_workbook_comes_in_by_the_type_of_its_cells_and_one_undo_takes_it_back`, page scenario `section-excel` on a workbook written by openpyxl. The page scenarios `section-excel` and `sections` ran in Chromium on the other MacBook (macOS 27, where WebKit hangs). Pictures `../board/evidence/sections-20261228/xlsx/` |
+| Not verified | WebKit, the full gate, a workbook saved by Excel itself, two real computers, a phone |
+
+# A section as a chart (ADR 0173, amendment) (2026-12-28)
+
+| Item | State |
+|---|---|
+| Where | Branch `charts`, on `plugin-offer`. Plan `../board/evidence/sections-20261228/PLAN-CHARTS.md` |
+| Change | `ark_core::section_groups`, `Store::group_rows`, `Search::part`, the op `groups`; `chart.js` (moved out of `sheet.js`, drawn at its real width), `section-chart.js`; `chart` in a plugin's screen |
+| Tests | `ark-store` `section_groups` (10,000 rows in 0.18 s, debug build), page scenario `a_section_is_seen_as_a_chart_and_each_mark_opens_its_rows`, `plugin-screen.test.mjs`, `palette.test.mjs` |
+| Not built | Candles, heat, 3D, export of the picture, the iPhone, weeks |
+| Not verified | A phone, right to left, a computer that answers slowly |
+
 # An agent moves, makes and reaches across projects, slice C (ADR 0175) (2026-12-28)
 
 | Item | State |

@@ -345,6 +345,108 @@ async fn a_table_is_shown_before_it_comes_in_and_goes_with_one_undo() {
 }
 
 #[tokio::test]
+async fn a_guessed_column_comes_in_at_the_first_press() {
+    let w = Window::open().await;
+    let id = w.scenes().await["id"].clone();
+    let table = json!({ "section": id, "text": "Scene;Fee\nOpening;10.00\n" });
+    let shown = w.person("preview", table.clone()).await.unwrap();
+    assert_eq!(shown["columns"][0]["unsure"], true, "{shown}");
+    let mut import = table;
+    import["key"] = json!("in");
+    import["digest"] = shown["digest"].clone();
+    import["by"] = shown["by"].clone();
+    let picks = shown["columns"].as_array().unwrap().iter();
+    import["columns"] = picks
+        .map(|c| json!({ "field": c["field"], "style": c["style"] }))
+        .collect();
+    let mut other = import.clone();
+    other["text"] = json!("Scene;Fee\nOpening;11.00\n");
+    let told = w.person("import", other).await.unwrap();
+    assert_eq!(
+        told["refused"],
+        json!({ "code": "stale" }),
+        "not what was shown"
+    );
+    let told = w.person("import", import).await.unwrap();
+    assert_eq!(told["refused"], Value::Null, "{told}");
+    let kept = w.person("rows", json!({ "section": id })).await.unwrap();
+    assert_eq!(kept["rows"][0]["values"], shown["rows"][0]);
+}
+
+#[tokio::test]
+async fn a_workbook_comes_in_by_the_type_of_its_cells_and_one_undo_takes_it_back() {
+    use ark_files::{Cell, Content, Fmt, Sheet, Workbook};
+    use base64::Engine as _;
+    let cell = |value, fmt| Cell {
+        value,
+        fmt,
+        ..Cell::default()
+    };
+    let text = |words: &str| cell(ark_files::Value::Text(words.into()), Fmt::General);
+    let number = |n| cell(ark_files::Value::Number(n), Fmt::Grouped(2));
+    let mut list = Sheet::new("List");
+    for (at, cell) in [
+        ((0, 0), text("Prices of January")),
+        ((2, 1), text("Name")),
+        ((2, 2), text("Fee")),
+        ((3, 1), text("Opening")),
+        ((3, 2), number(1.234)),
+        ((4, 1), text("Night")),
+        ((4, 2), number(1493.745)),
+        ((5, 1), text("Dawn")),
+        ((5, 2), text("ten")),
+    ] {
+        list.cells.insert(at, cell);
+    }
+    let mut other = Sheet::new("Other");
+    other.cells.insert((0, 0), text("Name"));
+    other.cells.insert((1, 0), text("Noon"));
+    let book = Workbook {
+        sheets: vec![Sheet::new("Empty"), list, other],
+        ..Workbook::default()
+    };
+    let format = ark_files::format_for("a.xlsx").unwrap();
+    let bytes = format.create(&Content::Sheet(book)).unwrap();
+    let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+
+    let w = Window::open().await;
+    let id = w.scenes().await["id"].clone();
+    let table = json!({ "section": id, "book": { "data": data } });
+    let shown = w.person("preview", table.clone()).await.unwrap();
+    assert_eq!(shown["sheets"], json!(["List", "Other"]));
+    assert_eq!(shown["sheet"], "List");
+    assert_eq!(shown["rows"][0]["fee"], json!({ "money": 123 }));
+    assert_eq!(shown["columns"][2]["unsure"], false);
+    assert_eq!(shown["wrong"][0]["line"], 6);
+    let mut import = table;
+    import["key"] = json!("in");
+    import["digest"] = shown["digest"].clone();
+    w.person("import", import).await.unwrap();
+    let all = json!({ "section": id });
+    let rows = w.person("rows", all.clone()).await.unwrap();
+    assert_eq!(rows["totals"]["fee"], json!({ "money": 123 + 149375 }));
+    w.person("undo_write", json!({ "key": "in" }))
+        .await
+        .unwrap();
+    assert_eq!(w.person("rows", all).await.unwrap()["count"], 0);
+
+    let other = json!({ "section": id, "book": { "data": data, "sheet": "Other" } });
+    let shown = w.person("preview", other).await.unwrap();
+    assert_eq!(shown["rows"][0]["name"], json!({ "text": "Noon" }));
+    let old = base64::engine::general_purpose::STANDARD.encode(b"\xd0\xcf\x11\xe0 an old .xls");
+    for file in [
+        json!({ "data": old }),
+        json!({ "data": "not base64!" }),
+        json!({ "data": data, "sheet": "Gone" }),
+    ] {
+        let told = w
+            .person("preview", json!({ "section": id, "book": file }))
+            .await;
+        assert_eq!(told.unwrap()["refused"], json!({ "code": "no_table" }));
+    }
+}
+
+#[tokio::test]
 async fn a_new_section_is_offered_whole_and_one_save_keeps_it() {
     let w = Window::open().await;
     let goods = |rows: Value| {

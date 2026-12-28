@@ -6,7 +6,8 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
 
-const { webkit } = createRequire(import.meta.url)("playwright-core");
+// `ARK_UI_BROWSER=chromium` uses the engine behind WebView2 on Windows.
+const engine = createRequire(import.meta.url)("playwright-core")[process.env.ARK_UI_BROWSER || "webkit"];
 const web = new URL("../../web/", import.meta.url);
 let browser, server, page, here;
 
@@ -19,7 +20,7 @@ before(async () => {
   });
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   here = `http://127.0.0.1:${server.address().port}/`;
-  browser = await webkit.launch({ headless: true });
+  browser = await engine.launch({ headless: true });
 });
 after(async () => { await browser?.close(); server.close(); });
 beforeEach(async () => {
@@ -174,6 +175,35 @@ test("a list keeps to its place at every width, with few columns or many", async
   }
 });
 
+test("the lists of a plugin and its menu stay on one line", async () => {
+  await page.evaluate(() => {
+    document.body.innerHTML = `<div class="pl-page"><div class="sect-head"><nav class="pl-lists">${["Products", "Sales", "Sale lines", "Clients", "Shop"].map((name) => `<button class="btn ghost small">${name}</button>`).join("")}</nav><button class="icon-btn" id="menu">x</button></div></div>`;
+  });
+  for (const width of [320, 390, 640, 1180]) {
+    await page.setViewportSize({ width, height: 700 });
+    const at = await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(); return { apart: Math.abs(box("#menu").top + box("#menu").height / 2 - box(".pl-lists").top - box(".pl-lists").height / 2), out: box("#menu").right > innerWidth, over: box(".pl-lists").right > box("#menu").left }; });
+    assert.deepEqual(at, { apart: 0, out: false, over: false }, String(width));
+  }
+});
+
+test("a list with no room for its columns names each value, and lines up with the rest where it has room", async () => {
+  const kinds = [["name", "Product"], ["code", "Code"], ["price", "Price", "money"], ["left", "Stock", "number"], ["many", "Quantity", "number"]];
+  const body = [
+    { is: "list", key: "all", columns: kinds.map(([key, label, kind = "text"]) => ({ key, label, kind, edit: key === "many", ...(kind === "money" ? { currency: "USD" } : {}) })),
+      rows: ["Wall light", "Floor lamp"].map((name, i) => ({ id: `r${i}`, values: { name: { text: name }, code: { text: `004${i}` }, price: { money: 2230050 }, left: { number: "4" }, many: { number: "0" } } })) },
+    { is: "total", key: "sum", label: "Total", kind: "money", currency: "USD", value: { money: 0 } }];
+  await page.setViewportSize({ width: 900, height: 600 });
+  await draw(body);
+  const named = () => page.locator(".sect-row").first().locator("[data-name]:not(:first-child)").evaluateAll((all) => all.filter((c) => getComputedStyle(c, "::before").display !== "none").map((c) => c.dataset.name));
+  assert.deepEqual(await named(), [], "the headings say it");
+  const ends = await page.evaluate(() => [".sect-heads .sect-cell:first-child", ".pl-total .pl-label"].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().left)).concat([".sect-heads .sect-cell:last-child", ".pl-value"].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().right))));
+  assert.equal(ends[0], ends[1]);
+  assert.equal(ends[2], ends[3]);
+  await page.setViewportSize({ width: 390, height: 600 });
+  assert.deepEqual(await named(), ["Code", "Price", "Stock", "Quantity"]);
+  if (process.env.ARK_UI_SHOTS) await page.screenshot({ path: `${process.env.ARK_UI_SHOTS}/plugin-list-390.png` });
+});
+
 test("only a press prints: the paper alone, black on white in the dark, on a roll and on a page", async () => {
   const lines = Array.from({ length: 3 }, (_, i) => ({ id: `l${i}`, values: { name: { text: `A lamp with a long name ${i}` }, many: { number: "2" }, fee: { money: 123450 } } }));
   const paper = { name: "Loan 128", body: [
@@ -203,14 +233,14 @@ test("only a press prints: the paper alone, black on white in the dark, on a rol
   for (const wrong of [{ name: "A", body: [{ is: "field", key: "a", label: "A" }] }, { name: "A", body: [{ is: "button", key: "a", text: "A" }] }, { name: 3, body: [] }, { name: "A" }]) assert.equal(await draw(screen(wrong)), "Unreadable");
 });
 
-test("a live field is heard while it is typed, once, and a button opens a list", async () => {
-  const paid = (live) => [{ is: "field", key: "paid", label: "Paid", kind: "money", currency: "USD", live, value: null }, { is: "button", key: "go", text: "Items", open: "items" }];
-  await draw(paid(true));
+test("a field is heard while it is typed, and once when it is left; a button opens a list", async () => {
+  const paid = () => [{ is: "field", key: "paid", label: "Paid", kind: "money", currency: "USD", value: null }, { is: "button", key: "go", text: "Items", open: "items" }];
+  await draw(paid());
   const field = page.getByRole("textbox", { name: "Paid" });
   await field.pressSequentially("200");
   await page.waitForFunction(() => events.length);
   assert.deepEqual(await events(), [{ on: "typing", key: "paid", value: { money: 20000 } }]);
-  await draw(paid(true));
+  await draw(paid());
   assert.equal(await field.inputValue(), "200", "what is typed stays");
   await field.pressSequentially("0");
   await field.press("Escape");
@@ -221,8 +251,67 @@ test("a live field is heard while it is typed, once, and a button opens a list",
   assert.deepEqual(await events(), [{ on: "change", key: "paid", value: { money: 500 } }], "leaving it says it once");
   await page.getByRole("button", { name: "Items" }).click();
   assert.deepEqual(await events(), [{ open: "items" }]);
-  await draw(paid(false));
-  await field.fill("7");
-  await page.waitForTimeout(200);
-  assert.deepEqual(await events(), []);
+});
+
+test("the main button is ready as soon as the last field has its words", async () => {
+  await page.evaluate(() => {
+    let who = null;
+    const show = () => draw([{ is: "field", key: "who", label: "Who", value: who }, { is: "button", key: "lend", text: "Lend", main: true, off: !who }]);
+    window.answer = (e) => { if (e.key === "who") { who = e.value; show(); } };
+    show();
+  });
+  await page.getByRole("textbox", { name: "Who" }).pressSequentially("Ada");
+  await page.locator("button.primary:enabled").waitFor({ timeout: 2000 });
+  await page.getByRole("button", { name: "Lend" }).click();
+  assert.deepEqual((await events()).at(-1), { on: "press", key: "lend" }, "one press is enough");
+});
+
+test("a value may come without its kind, and a refusal names the part", async () => {
+  const bare = [
+    { is: "field", key: "a", label: "Name", value: "Ana" }, { is: "field", key: "b", label: "Empty", value: "" },
+    { is: "field", key: "c", label: "Day", kind: "date", value: "2027-01-31" },
+    { is: "total", key: "d", label: "Today", kind: "number", value: 0.1 + 0.2 },
+    { is: "list", key: "e", columns: [{ key: "n", label: "N" }], rows: [{ id: "1", values: { n: "Saw" } }] }];
+  assert.equal(await draw(bare), "drawn");
+  assert.equal(await page.getByRole("textbox", { name: "Name" }).inputValue(), "Ana");
+  assert.equal(await page.locator(".pl-value").textContent(), "0.3");
+  assert.match(await page.locator(".pl-screen").innerText(), /Saw/);
+  const why = await page.evaluate(() => { try { screen_.draw({ body: [{ is: "row", key: "r", of: [{ is: "field", key: "pay", label: "Pay", kind: "money", currency: "USD", value: 12.5 }] }] }); } catch (e) { return e.message; } });
+  assert.equal(why, 'an amount in the field with the key "pay"');
+});
+
+test("a chart of what the code gives: named, pressed, drawn again in place, and refused when it does not fit", async () => {
+  const chart = (more = {}) => [{ is: "chart", key: "c", label: "Lent", kind: "money", currency: "USD", press: true,
+    points: [{ id: "mon", label: "Mon" }, { id: "tue", label: "<b>Tue</b>" }], series: [{ label: "Desk", values: [{ money: 123450 }, null] }, { label: "Van", values: [{ money: -500 }, { money: 0 }] }], ...more }];
+  const says = () => page.locator(".chart-band").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")));
+  assert.equal(await draw(chart()), "drawn");
+  await page.locator(".chart-band").nth(1).waitFor();
+  assert.deepEqual(await says(), ["Mon: Desk $ 1,234.50, Van -$ 5", "<b>Tue</b>: Van $ 0"]);
+  assert.deepEqual(await page.locator(".sh-chart-legend li").allInnerTexts(), ["Desk", "Van"]);
+  assert.equal(await page.locator(".pl-screen b").count(), 0);
+  await page.locator(".chart-band").nth(0).focus();
+  await page.keyboard.press("ArrowRight");
+  // The screen comes again with other amounts: the person stays on the same mark.
+  await draw(chart({ series: [{ label: "Desk", values: [{ money: 100 }, { money: 200 }] }] }));
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "<b>Tue</b>: $ 2");
+  assert.equal(await page.locator(".sh-chart-legend").isVisible(), false);
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await events(), [{ on: "press", key: "c", row: "tue" }]);
+  assert.equal(await draw(chart({ points: [], series: [{ values: [] }] })), "drawn");
+  assert.equal(await page.locator(".chart").isVisible(), false);
+  const many = (n) => ({ points: Array.from({ length: n }, (_, i) => ({ id: `p${i}`, label: `Point ${i}` })), series: [{ values: Array.from({ length: n }, (_, i) => ({ money: i })) }] });
+  assert.equal(await draw(chart({ as: "line", ...many(400) })), "drawn");
+  for (const wrong of [many(61), { as: "line", ...many(401) }, { as: "pie" }, { kind: "text" }, { series: [] }, { series: [{ values: [{ money: 1 }] }] }, { series: [{ values: [{ money: 1.5 }, null] }] },
+    { points: [{ id: "a", label: "A" }, { id: "a", label: "B" }] }, { series: Array(5).fill({ values: [null, null] }) }]) assert.equal(await draw(chart(wrong)), "Unreadable", JSON.stringify(wrong).slice(0, 80));
+  const line = (key) => ({ ...chart({ as: "line", ...many(400) })[0], key });
+  assert.equal(await draw(Array.from({ length: 5 }, (_, i) => line(`c${i}`))), "drawn");
+  assert.equal(await draw(Array.from({ length: 6 }, (_, i) => line(`c${i}`))), "Unreadable", "all the charts of a screen together");
+  assert.equal(await draw(chart({ press: false })), "drawn");
+  assert.match(await page.getByRole("table", { name: "Lent data" }).innerText(), /Mon\s+\$ 1,234.50\s+-\$ 5/, "with nothing to press, a table says it");
+  await page.setViewportSize({ width: 390, height: 700 });
+  for (const as of ["columns", "bars", "line"]) {
+    await draw(chart({ as }));
+    await page.waitForTimeout(80);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), as);
+  }
 });

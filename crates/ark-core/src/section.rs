@@ -29,6 +29,10 @@ pub enum SectionError {
     UnknownSection(String),
     #[error("no field `{0}`")]
     UnknownField(String),
+    #[error("rows go together by a date, a choice or a link")]
+    GroupField,
+    #[error("that field has no total")]
+    NoTotal,
     #[error("no option `{0}`")]
     UnknownOption(String),
     #[error("no row `{0}`")]
@@ -61,6 +65,8 @@ pub enum SectionError {
     Linked(String),
     #[error("too much at once: at most {0} bytes")]
     TooBig(usize),
+    #[error("there is no table to read in that file")]
+    NoTable,
 }
 
 type Result<T> = std::result::Result<T, SectionError>;
@@ -135,6 +141,9 @@ impl fmt::Display for Decimal {
     }
 }
 
+const DAY: &[time::format_description::BorrowedFormatItem<'_>] =
+    time::macros::format_description!("[year]-[month]-[day]");
+
 /// A calendar day, `YYYY-MM-DD`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -144,9 +153,21 @@ impl TryFrom<String> for Day {
     type Error = &'static str;
 
     fn try_from(text: String) -> std::result::Result<Self, Self::Error> {
-        let form = time::macros::format_description!("[year]-[month]-[day]");
-        time::Date::parse(&text, &form).map_err(|_| "a date is YYYY-MM-DD")?;
+        time::Date::parse(&text, DAY).map_err(|_| "a date is YYYY-MM-DD")?;
         Ok(Self(text))
+    }
+}
+
+impl Day {
+    pub fn date(&self) -> Option<time::Date> {
+        time::Date::parse(&self.0, DAY).ok()
+    }
+}
+
+impl From<time::Date> for Day {
+    fn from(date: time::Date) -> Self {
+        let (year, month) = (date.year(), u8::from(date.month()));
+        Self(format!("{year:04}-{month:02}-{:02}", date.day()))
     }
 }
 

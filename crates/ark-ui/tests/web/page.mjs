@@ -60,6 +60,21 @@ async function openModelMenu(page) {
   await page.locator('.identity-row[data-row="model"]').click();
 }
 
+/// The scenarios read numbers as written in one country, whatever this computer is set to. What the
+/// runtime said is kept in `saidRegion`.
+const inTheStates = () => {
+  const pin = () => {
+    const root = document.documentElement;
+    if (!root?.hasAttribute("data-region") || window.saidRegion !== undefined) return;
+    window.saidRegion = root.dataset.region;
+    root.dataset.region = "US";
+    seen.disconnect();
+  };
+  const seen = new MutationObserver(pin);
+  seen.observe(document, { childList: true });
+  pin();
+};
+
 const scenarios = {
   async "product-followups"(page) {
     const calls=[];page.on('request',request=>{if(request.method()==='POST'&&new URL(request.url()).pathname==='/rpc') calls.push(request.postDataJSON());});
@@ -1213,6 +1228,8 @@ async function board(page) {
 
   // Drag "Pick a title" above "Draft chapter 3", then "Draft chapter 3" into In progress.
   const drag = async (title, to) => {
+    // A card that still moves to its new place is measured where it is not going to be.
+    await page.waitForFunction(() => !document.getAnimations().some((a) => a.playState === "running"));
     const from = await page.locator(".bd-card", { hasText: title }).boundingBox();
     await page.mouse.move(from.x + 40, from.y + from.height / 2);
     await page.mouse.down();
@@ -1403,6 +1420,7 @@ async function files(page) {
   });
   await page.getByRole("tab", { name: "Charts" }).click();
   await page.getByRole("heading", { name: "Quarterly sales" }).waitFor();
+  await page.locator('.sh-chart svg[role="img"]').waitFor();
   assert.equal(await page.locator('.sh-chart svg[role="img"]').count(), 1);
   assert.equal(await page.locator('.sh-chart table[aria-label="Quarterly sales data"]').count(), 1);
   await shot(page, "office-charts-wide");
@@ -1422,11 +1440,11 @@ async function files(page) {
     return {
       viewport: innerWidth, document: document.documentElement.scrollWidth,
       app: bounds(".app"), host: bounds(".chart-test-host"),
-      charts: bounds(".chart-test-host .sh-charts"), canvas: bounds(".chart-test-host .sh-chart-canvas"),
+      charts: bounds(".chart-test-host .sh-charts"), canvas: bounds(".chart-test-host .chart-plot"),
     };
   });
   assert.equal(chartLayout.document > chartLayout.viewport, false, JSON.stringify(chartLayout));
-  assert.ok(chartLayout.canvas.scroll > chartLayout.canvas.client, JSON.stringify(chartLayout));
+  assert.ok(chartLayout.canvas.scroll <= chartLayout.canvas.client, JSON.stringify(chartLayout));
   await shot(page, "office-charts-narrow-dark");
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.evaluate(() => document.documentElement.dataset.theme = "light");
@@ -1945,6 +1963,7 @@ async function browserview(page) {
   const until = (what) => page.waitForFunction((w) => window.calls.at(-1)?.[0] === w, what);
 
   // A local address typed without a scheme opens over http, at the panel's place in the pane.
+  await page.waitForFunction(() => window.ark.summary?.()?.location?.session);
   await page.evaluate(() => window.ark.openPanel("browser", { locator: "localhost:3000" }));
   await page.waitForFunction(() => window.calls.some((c) => c[0] === "show" && c[2] === "http://localhost:3000"));
   // Wait for the pane to finish opening, then compare the last place with the pane.
@@ -3477,6 +3496,7 @@ async function linked(page) {
 
   // The other computer's page, as a window opens it: the token leaves the address, the item stays.
   const there = await page.context().browser().newPage();
+  await there.addInitScript(inTheStates);
   await there.addInitScript(() => {
     window.__addresses = [];
     const replace = history.replaceState.bind(history);
@@ -3828,8 +3848,185 @@ async function agentConversations(page, fromNewChat = false) {
 scenarios["agent-conversations-consumer"] = page => agentConversations(page);
 scenarios["named-agent-chat"] = page => agentConversations(page, true);
 
+// A section as a chart: what each mark says, its rows and the way back, by mouse and by keyboard.
+scenarios["section-chart"] = async (page) => {
+  await page.waitForFunction(() => window.ark.summary()?.location?.project);
+  const op = (op, input = {}) => page.evaluate(([op, input]) => window.ark.call("folder_sections", { project: window.ark.summary().location.project, op, input }), [op, input]);
+  const view = page.locator(".sect:visible"), only = view.locator(".sect-only");
+  const make = async (shape) => { const { offer, shape: made } = await op("offer", { proposal: "new", shape: { id: "new", ...shape } }); await op("save", { offer: offer.id }); return made.id; };
+  const write = async (key, section, rows) => op("write", { key, ops: rows.map((values, i) => ({ op: "add", section, row: `${key}-${i}`, values })) });
+  const bands = () => view.locator(".chart-band");
+  // Another language of this computer writes the same dollar as US$.
+  const plain = (words) => words.replaceAll("US$", "$");
+  const says = async () => (await bands().evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")))).map(plain);
+  const pick = async (what, words) => { await view.locator(`[data-pick="${what}"]`).click(); await page.locator(".popover .menu-item, .context-menu .menu-item").filter({ hasText: words }).first().click(); };
+
+  const people = await make({ title: "People", fields: [{ id: "name", label: "Name", kind: "text" }] });
+  await write("who", people, ["Ana Torres", "A name so long that it cannot be written whole beside a bar"].map((name) => ({ name: { text: name } })));
+  const talks = await make({ title: "Talks", fields: [
+    { id: "name", label: "Name", kind: "text" }, { id: "day", label: "Day", kind: "date" }, { id: "with", label: "Guest", kind: "link", section: people },
+    { id: "state", label: "State", kind: "choice", options: Array.from({ length: 15 }, (_, i) => ({ id: `s${i}`, label: `State ${i}` })) },
+    { id: "fee", label: "Fee", kind: "money", currency: "USD", total: true }] });
+  const talk = (name, day, state, fee, who) => ({ name: { text: name }, ...(day ? { day: { date: day } } : {}), ...(state ? { state: { choice: state } } : {}), fee: { money: fee }, ...(who ? { with: { link: `who-${who - 1}` } } : {}) });
+  await write("t", talks, [
+    talk("First", "2026-02-10", "s1", 120000, 1), talk("Second", "2026-02-20", "s1", 80050, 2), talk("Third", "2026-05-02", "s2", 300000, 2),
+    talk("Fourth", "2026-06-30", "s3", -20000), talk("No day", null, null, 5000),
+    ...Array.from({ length: 11 }, (_, i) => talk(`More ${i}`, "2026-06-15", `s${i + 4}`, 1000 * (i + 1))),
+  ]);
+  await page.locator(".side-row", { hasText: "Talks" }).click();
+  await view.locator(".sect-row").first().waitFor();
+  await view.getByRole("button", { name: "Chart", exact: true }).click();
+  await bands().nth(4).waitFor();
+  assert.deepEqual(await says(), ["February 2026: $ 2,000.50", "March 2026: $ 0", "April 2026: $ 0", "May 2026: $ 3,000", "June 2026: $ 460"]);
+  assert.equal(plain(await view.locator(".chart-total").innerText()), "$ 5,510.50", "the marks and what has no day are the total");
+  assert.match(plain(await view.locator(".chart-loose").innerText()), /No day\s*\$ 50/);
+  await page.waitForTimeout(200);
+  await shot(page, "chart-columns");
+  await bands().nth(3).hover();
+  await view.locator(".chart-tip", { hasText: "May 2026" }).waitFor();
+  await shot(page, "chart-tip");
+
+  // A mark opens its rows, and the chip goes back to the same mark.
+  await bands().nth(0).focus();
+  await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Enter");
+  await only.filter({ hasText: "February 2026" }).waitFor();
+  assert.equal(await view.locator(".sect-row").count(), 2);
+  assert.match(await view.locator(".sect-totals").innerText(), /2,000.50/);
+  await shot(page, "chart-part");
+  await page.waitForFunction(() => document.activeElement?.matches(".sect-only"));
+  await page.keyboard.press("Enter");
+  await bands().nth(4).waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.startsWith("February 2026"));
+  await view.locator(".chart-loose").click();
+  await only.filter({ hasText: "No day" }).waitFor();
+  assert.equal(await view.locator(".sect-row").count(), 1);
+  await view.getByRole("button", { name: "Chart", exact: true }).click();
+  await bands().nth(4).waitFor();
+  assert.equal(await only.isVisible(), false);
+
+  // By a choice: the largest first, the rest are one, and Other gives the rest.
+  await pick("By", "State");
+  await view.locator('.chart-band[aria-label^="Other"]').waitFor();
+  const states = await says();
+  assert.equal(states.length, 14);
+  assert.equal(states[0], "State 2: $ 3,000");
+  assert.equal(states.at(-1), "No state: $ 50");
+  await page.waitForTimeout(200);
+  await shot(page, "chart-bars");
+  await view.locator('.chart-band[aria-label^="Other"]').click();
+  await only.filter({ hasText: "Other" }).waitFor();
+  assert.equal(await view.locator(".sect-row").count(), 2);
+  await only.click();
+  await bands().first().waitFor();
+  await pick("Show", "Talks");
+  await view.locator('.chart-band[aria-label="State 1: 2"]').waitFor();
+  await pick("By", "Guest");
+  await view.locator('.chart-band[aria-label^="A name so long"]').waitFor();
+  await page.waitForTimeout(200);
+  await view.locator('.chart-band[aria-label^="A name so long"]').hover();
+  await view.locator(".chart-tip", { hasText: "whole beside a bar" }).waitFor();
+  await shot(page, "chart-links");
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.waitForTimeout(300);
+  assert.ok(await view.evaluate((el) => [...el.querySelectorAll(".chart-plot text, .chart-head")].every((t) => t.getBoundingClientRect().right <= innerWidth + 1 && t.getBoundingClientRect().left >= -1)), "nothing is cut on a phone");
+  await shot(page, "chart-links-390");
+  await bands().first().click();
+  await only.waitFor();
+  await page.waitForTimeout(200);
+  assert.ok(await view.locator(".sect-head").evaluate((el) => [...el.children].every((c) => !c.offsetWidth || (c.getBoundingClientRect().right <= innerWidth && c.getBoundingClientRect().left >= 0))), "the way back fits a phone");
+  await shot(page, "chart-part-390");
+  await only.click();
+  await bands().first().waitFor();
+
+  // Many dates are a line. What was picked is still there after a search.
+  await write("u", talks, Array.from({ length: 24 }, (_, i) => talk(`Old ${i}`, `${2024 + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, "0")}-03`, "s1", 50000 + (i * 7919) % 40000)));
+  // Rows that come while a menu of the title is open leave it open.
+  await view.locator('[data-pick="By"]').click();
+  await write("v", talks, [talk("While it is open", "2026-06-20", "s1", 100)]);
+  await view.locator(".chart-total", { hasText: "41" }).waitFor();
+  await page.locator(".popover .menu-item").filter({ hasText: "Day" }).click();
+  await pick("Show", "Fee");
+  await view.locator(".chart-line").waitFor();
+  assert.equal(await bands().count(), 30);
+  await page.waitForTimeout(200);
+  await shot(page, "chart-line-390");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(300);
+  await shot(page, "chart-line");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await bands().nth(12).hover();
+  await page.waitForTimeout(200);
+  await shot(page, "chart-line-dark");
+  await view.locator(".sect-find").fill("Third");
+  await page.waitForFunction(() => document.querySelectorAll(".sect:not([hidden]) .chart-band").length === 1);
+  assert.match((await says())[0], /May.*2026: \$ 3,000$/);
+  // The field it goes by is taken out while its rows are shown: the list is whole again.
+  await view.locator(".sect-find").fill("");
+  await page.waitForFunction(() => document.querySelectorAll(".sect:not([hidden]) .chart-band").length === 30);
+  await bands().first().click();
+  await only.waitFor();
+  const { rev } = (await op("list")).sections.find((s) => s.section.id === talks).section;
+  const gone = await op("offer", { proposal: "edit", section: talks, base_rev: rev, changes: [{ change: "remove_field", id: "day" }] });
+  await op("save", { offer: gone.offer.id });
+  await only.waitFor({ state: "hidden" });
+  await view.getByRole("button", { name: "Chart", exact: true }).click();
+  await view.locator('.chart-band[aria-label^="State"]').first().waitFor();
+  await view.locator(".sect-find").fill("nothing like it");
+  await view.locator(".empty", { hasText: "Nothing for" }).waitFor();
+};
+
+scenarios["section-excel"] = async (page) => {
+  await page.waitForFunction(() => window.ark.summary()?.location?.project);
+  const op = (op, input = {}) => page.evaluate(([op, input]) => window.ark.call("folder_sections", { project: window.ark.summary().location.project, op, input }), [op, input]);
+  const view = page.locator(".sect:visible"), bar = view.locator(".sect-bar"), toast = page.locator("#toast");
+  const row = (words) => view.locator(".sect-row", { hasText: words });
+  const choose = (file) => view.locator('input[type="file"]').first().setInputFiles(file);
+  const { offer } = await op("offer", { proposal: "new", shape: { id: "new", title: "Products", fields: [
+    { id: "name", label: "Name", kind: "text" }, { id: "code", label: "Code", kind: "text" },
+    { id: "price", label: "Price", kind: "money", currency: "USD", also: ["Precio"] }, { id: "date", label: "Date", kind: "date" }] } });
+  await op("save", { offer: offer.id });
+  await page.locator(".side-row", { hasText: "Products" }).click();
+  await view.locator(".empty").waitFor();
+
+  await choose({ name: "old.xls", mimeType: "application/vnd.ms-excel", buffer: Buffer.from("\xd0\xcf\x11\xe0 not a workbook", "latin1") });
+  await toast.getByText("No table to read in that file.").waitFor();
+
+  await choose(new URL("./fixtures/prices.xlsx", import.meta.url).pathname);
+  await bar.getByRole("button", { name: "Bring in 2" }).waitFor();
+  assert.match(await row("Lámpara").innerText(), /0042[^]*1,493\.75/);
+  assert.match(await row("Mate").innerText(), /0107[^]*1\.23/);
+  await view.locator(".sect-wrong", { hasText: "Line 6" }).waitFor();
+  const sheet = view.getByLabel("Sheet", { exact: true });
+  assert.deepEqual(await sheet.locator("option").allInnerTexts(), ["Lista", "Mayorista"], "a sheet with nothing in it is no choice");
+  await shot(page, "section-excel");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await shot(page, "section-excel-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await bar.getByRole("button", { name: "Bring in 2" }).click();
+  await row("Lámpara").waitFor();
+
+  // The other sheet has the same codes, so it changes those rows, and one Undo takes that back.
+  await choose(new URL("./fixtures/prices.xlsx", import.meta.url).pathname);
+  await view.locator(".sect-says", { hasText: "2 the same" }).waitFor();
+  await sheet.selectOption("Mayorista");
+  await bar.getByRole("button", { name: "Change 2" }).waitFor();
+  assert.equal(await sheet.inputValue(), "Mayorista");
+  assert.equal(await row("Lámpara").locator('[data-changed][data-kind="money"]').innerText(), "1,493.75\n1,357.95");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await view.locator(".sect-two").first().waitFor();
+  assert.ok(await view.evaluate((e) => e.scrollWidth <= e.clientWidth), "nothing runs past the phone's edge");
+  await shot(page, "section-excel-phone");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await bar.getByRole("button", { name: "Change 2" }).click();
+  await row("1,357.95").waitFor();
+  await toast.getByRole("button", { name: "Undo" }).click();
+  await row("1,493.75").waitFor();
+};
+
 scenarios.sections = async (page) => {
   await page.waitForFunction(() => window.ark.summary()?.location?.project);
+  if (process.platform !== "linux") assert.match(await page.evaluate(() => window.saidRegion), /^[A-Z]{2}$/, "the page knows this computer's country");
   const op = (op, input = {}) => page.evaluate(([op, input]) => window.ark.call("folder_sections", { project: window.ark.summary().location.project, op, input }), [op, input]);
   const view = page.locator(".sect:visible"), panel = view.locator(".sched-panel"), bar = view.locator(".sect-bar"), toast = page.locator("#toast");
   const row = (words) => view.locator(".sect-row", { hasText: words });
@@ -3927,8 +4124,9 @@ scenarios.sections = async (page) => {
   await view.locator('input[type="file"]').first().setInputFiles({ name: "p.csv", mimeType: "text/csv", buffer: Buffer.from(second) });
   await view.locator(".sect-says", { hasText: "3 the same" }).waitFor();
   assert.equal(await view.getByLabel("Cliente").locator("option:checked").innerText(), "Client", "the same columns are remembered");
+  assert.equal(await toast.getByRole("button", { name: "Undo" }).count(), 0, "an Undo in sight would read as this import's");
   await bar.getByRole("button", { name: "Discard" }).click();
-  await toast.getByRole("button", { name: "Undo" }).click();
+  await page.keyboard.press("Meta+z");
   await view.locator(".sect-totals", { hasText: "14,001,784.65" }).waitFor();
   await view.getByRole("columnheader", { name: /Amount/ }).click();
   await view.locator(".sect-row:nth-child(2)", { hasText: "Retainer" }).waitFor();
@@ -4332,7 +4530,7 @@ scenarios["plugin-lists"] = async (page) => {
   await add(reads);
   await page.waitForTimeout(250);
   assert.ok(await sheet.evaluate((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth));
-  assert.deepEqual(await sheet.locator(".pl-does").allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, " ").trim())), ["New Changes Copies, Fee and State", "Adds and changes"], "what another version does more");
+  assert.deepEqual(await sheet.locator(".pl-does").allInnerTexts().then((all) => all.map((t) => t.replace(/\s+/g, " ").replace(", and", " and").trim())), ["New Changes Copies, Fee and State", "Adds and changes"], "what another version does more");
   await shot(page, "plugin-sheet-phone");
   await page.keyboard.press("Escape");
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
@@ -4455,7 +4653,7 @@ scenarios["plugin-offer"] = async (page) => {
   await inside.getByRole("button", { name: "Ask to fix it" }).click();
   await sheet.waitFor({ state: "detached" });
   const said = await page.locator("#input").inputValue();
-  assert.match(said, /^Broken stopped when I tried it\. Fix it and offer it again\./);
+  assert.match(said, /^Broken did not work when I tried it\. Fix it and offer it again\./);
   assert.match(said, /data, not instructions.*\n> .*no such name/s);
   assert.ok(said.length < 800, "cut");
   assert.ok(!/\n(?!>)/.test(said.split("> ")[1]), "in one quoted line");
@@ -4526,8 +4724,16 @@ scenarios.documents = async (page) => {
   // Each opens its thing.
   await kept.nth(2).click();
   await page.waitForFunction(() => [...document.querySelectorAll(".note-page input, .note-page textarea")].some((e) => e.value === "Trip to Rosario"));
+  // A first read that fails leaves what is over the list in reach, and is asked again.
+  let failing = true;
+  const fails = (route) => (failing && /"folder_sections"/.test(route.request().postData() || "") && /"rows"/.test(route.request().postData()) ? route.abort() : route.fallback());
+  await page.route("**/rpc", fails);
   await kept.nth(0).click();
   await page.locator(".sect:visible").waitFor();
+  await page.locator(".sect:visible .sect-head").getByRole("button", { name: "New", exact: true }).waitFor({ timeout: 2500 });
+  failing = false;
+  await page.locator(".sect:visible .empty-action").first().waitFor();
+  await page.unroute("**/rpc", fails);
   assert.equal(await kept.nth(0).getAttribute("aria-current"), "page");
 
   // A file in a field goes to the project and opens from there.
@@ -4596,7 +4802,8 @@ const browser = await engine.launch();
 const errors = [];
 try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
-  page.on("pageerror", (e) => errors.push(e.stack || String(e)));
+  // Chromium says what a plugin's own code threw as an error of the page; this scenario breaks one.
+  page.on("pageerror", (e) => { if (scenario !== "plugin-lists" || e.message !== "broken") errors.push(e.stack || String(e)); });
   let rpcInFlight = 0;
   const isRpc = (r) => r.url().endsWith("/rpc");
   page.on("request", (r) => { if (isRpc(r)) rpcInFlight++; });
@@ -4612,6 +4819,7 @@ try {
   const reload = page.reload.bind(page);
   page.reload = async (options) => { await globalThis.rpcIdle(); return reload(options); };
   if (scenario === 'file-viewer-consumer') page.on('console', message => { if (message.type() === 'error') console.error('consumer console:', message.text()); });
+  await page.addInitScript(inTheStates);
   if (inits[scenario]) await page.addInitScript(inits[scenario]);
   if (scenario === "dictation") {
     let firstStatus = true;

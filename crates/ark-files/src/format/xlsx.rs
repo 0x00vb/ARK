@@ -26,6 +26,12 @@ const REL_SHEET: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
 const CT_SHEET: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
 
+/// Every sheet with all its rows, where a read to show the file stops early.
+pub(crate) fn whole_sheets(bytes: &[u8]) -> Result<Vec<Sheet>, Error> {
+    let book = Book::read(Package::read(bytes)?, Keep::Bytes)?;
+    Ok(book.sheets.into_iter().map(|sheet| sheet.model).collect())
+}
+
 impl Format for Xlsx {
     fn name(&self) -> &'static str {
         "xlsx"
@@ -1711,6 +1717,7 @@ impl Styles {
             Fmt::Date => "yyyy-mm-dd".to_string(),
             Fmt::Percent(d) => format!("0.{}%", "0".repeat(d as usize)),
             Fmt::Decimals(d) => format!("0.{}", "0".repeat(d as usize)),
+            Fmt::Padded(d) => "0".repeat(d as usize),
             Fmt::Grouped(d) => format!("#,##0.{}", "0".repeat(d as usize)),
         };
         if let Some((id, _)) = self.codes.iter().find(|(_, c)| **c == code) {
@@ -1809,7 +1816,8 @@ fn fmt_of(id: u32, code: Option<&str>) -> Fmt {
         .split_once('.')
         .map(|(_, d)| d.chars().take_while(|c| *c == '0' || *c == '#').count() as u8)
         .unwrap_or(0);
-    if clean.contains('y') || clean.contains('d') {
+    // `#,##0.00 USD` has a d and is no date.
+    if !clean.contains('#') && (clean.contains('y') || clean.contains('d')) {
         return if clean.contains('h') {
             Fmt::DateTime
         } else {
@@ -1818,6 +1826,9 @@ fn fmt_of(id: u32, code: Option<&str>) -> Fmt {
     }
     if clean.contains('%') {
         return Fmt::Percent(decimals);
+    }
+    if clean.len() > 1 && clean.bytes().all(|b| b == b'0') {
+        return Fmt::Padded(clean.len().min(30) as u8);
     }
     if clean.contains('0') || clean.contains('#') {
         return if clean.contains(',') {
@@ -2083,6 +2094,17 @@ mod tests {
         assert_eq!(fmt_of(166, Some("0.0%")), Fmt::Percent(1));
         assert_eq!(fmt_of(167, Some("[Red]0.000;-0")), Fmt::Decimals(3));
         assert_eq!(fmt_of(168, Some("@")), Fmt::General);
+        assert_eq!(fmt_of(169, Some("#,##0.00 USD")), Fmt::Grouped(2));
+        assert_eq!(fmt_of(170, Some("0000")), Fmt::Padded(4));
+        assert_eq!(fmt_of(171, Some("0")), Fmt::Decimals(0));
+        let shown = |n, digits| crate::model::Cell {
+            value: Value::Number(n),
+            fmt: Fmt::Padded(digits),
+            ..Default::default()
+        };
+        assert_eq!(shown(42.0, 4).display(), "0042");
+        assert_eq!(shown(-7.0, 3).display(), "-007");
+        assert_eq!(shown(12345.0, 4).display(), "12345");
     }
 
     #[test]

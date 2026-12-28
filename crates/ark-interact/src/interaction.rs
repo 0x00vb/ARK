@@ -1323,6 +1323,16 @@ impl Interaction {
         Ok(true)
     }
 
+    /// Reads this chat again when another run wrote turns to it since it was opened. Whether it did.
+    pub fn catch_up(&mut self) -> anyhow::Result<bool> {
+        let id = self.session.id().to_string();
+        let behind = match self.ark.open_session(&id)? {
+            Some(stored) => stored.turn_count() > self.session.turn_count(),
+            None => false,
+        };
+        Ok(behind && self.resume(&id)?)
+    }
+
     /// Sessions, most recent first: this project's, or every project's.
     pub fn sessions(&self, all_projects: bool) -> anyhow::Result<Vec<SessionSummary>> {
         let scope = (!all_projects).then_some(&self.project.id);

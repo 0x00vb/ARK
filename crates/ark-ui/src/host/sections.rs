@@ -6,9 +6,11 @@ use ark_interact::ark_orchestrate::OrchError;
 use ark_sdk::prelude::ark_core::section::{
     Currency, FieldKind, Row, Section, SectionError, Value as Cell,
 };
+use ark_sdk::prelude::ark_core::section_groups::Grouping;
 use ark_sdk::prelude::ark_core::{self, section_import as import};
 use ark_sdk::prelude::ark_files;
 use ark_store::sections::{Batch, Offer, Proposal, RowOp, Search, SectionsError, MAX_ROWS};
+use base64::Engine as _;
 use serde::Deserialize;
 
 use std::collections::BTreeMap;
@@ -28,6 +30,13 @@ enum Operation {
     List {},
     Rows {
         section: String,
+        #[serde(flatten)]
+        by: Search,
+    },
+    /// Those rows put together, for a chart.
+    Groups {
+        section: String,
+        group: Grouping,
         #[serde(flatten)]
         by: Search,
     },
@@ -59,7 +68,7 @@ enum Operation {
     Remove {
         section: String,
     },
-    /// What `text` (CSV) would add and change, before anything is written.
+    /// What a table would add and change, before anything is written.
     Preview(Table),
     /// Writes the lines that fit, all or none. `undo_write` with `key` takes them all back.
     Import {
@@ -74,7 +83,8 @@ enum Operation {
 #[derive(Deserialize)]
 struct Table {
     section: String,
-    text: String,
+    #[serde(flatten)]
+    file: File,
     /// What the person changed about each column.
     #[serde(default)]
     columns: Option<Vec<import::Pick>>,
@@ -83,31 +93,82 @@ struct Table {
     by: import::By,
 }
 
+/// The file a table is in.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum File {
+    /// CSV.
+    Text(String),
+    /// An Excel workbook, in base64. With no `sheet`, its first with something in it.
+    Book {
+        data: String,
+        #[serde(default)]
+        sheet: Option<String>,
+    },
+}
+
+/// A file as cells, and where it has several sheets their names and the one taken.
+struct Lines {
+    cells: ark_files::Table,
+    sheets: Vec<String>,
+    sheet: String,
+}
+
+impl File {
+    fn lines(&self) -> Result<Lines, SectionError> {
+        let (File::Text(sent) | File::Book { data: sent, .. }) = self;
+        if sent.len() > MAX_TABLE {
+            return Err(SectionError::TooBig(MAX_TABLE));
+        }
+        let mut tables = match self {
+            File::Text(text) => vec![(String::new(), ark_files::csv_table(text))],
+            File::Book { data, .. } => base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .ok()
+                .and_then(|bytes| ark_files::book_tables(&bytes).ok())
+                .ok_or(SectionError::NoTable)?,
+        };
+        let sheets: Vec<String> = tables.iter().map(|(name, _)| name.clone()).collect();
+        let at = match self {
+            File::Book {
+                sheet: Some(sheet), ..
+            } => sheets.iter().position(|name| name == sheet),
+            _ => (!sheets.is_empty()).then_some(0),
+        };
+        let (sheet, cells) = tables.swap_remove(at.ok_or(SectionError::NoTable)?);
+        Ok(Lines {
+            cells,
+            sheets,
+            sheet,
+        })
+    }
+}
+
 impl Table {
-    /// The table as it reads now, and a digest of that.
+    /// The table as it reads now, and a digest of what it writes. How a column was matched is not
+    /// in it: a guess the person accepts is sent as theirs, and is the same import.
     fn read(
         &self,
+        lines: &Lines,
         store: &ark_store::Store,
         scope: &str,
     ) -> Result<(import::Import, String), SectionsError> {
-        if self.text.len() > MAX_TABLE {
-            return Err(SectionError::TooBig(MAX_TABLE).into());
-        }
         let section = find(store, scope, &self.section)?;
         let names = store.names_to_link(scope, &section)?;
         let rows = store
             .find_rows(scope, &section.id, &Search::default(), MAX_ROWS)?
             .rows;
-        let table = ark_files::csv_rows(&self.text);
         let import = import::read(
             &section,
-            &table,
+            &lines.cells,
             self.columns.as_deref(),
             &names,
             &rows,
             &self.by,
         )?;
-        let digest = ark_core::ArtifactId::of_bytes(&serde_json::to_vec(&import)?).0;
+        let digest =
+            ark_core::ArtifactId::of_bytes(&serde_json::to_vec(&(&import.rows, &import.changes))?)
+                .0;
         Ok((import, digest))
     }
 }
@@ -175,6 +236,10 @@ pub(super) fn on(
             let found = store.find_rows(scope, &section, &by, ROWS)?;
             Ok(serde_json::to_value(found)?)
         }),
+        Operation::Groups { section, group, by } => o.read_sections(|store, scope| {
+            let groups = store.group_rows(scope, &section, &by, &group)?;
+            Ok(serde_json::to_value(groups)?)
+        }),
         Operation::Row { row } => o.read_sections(|store, scope| {
             let linking = store.linking_rows(scope, &row, LINKING)?;
             let row = store.section_row(scope, &row)?;
@@ -225,50 +290,68 @@ pub(super) fn on(
             store.remove_section(scope, &section)?;
             Ok(json!({}))
         }),
-        Operation::Preview(table) => o.read_sections(|store, scope| {
-            let (mut import, digest) = table.read(store, scope)?;
-            let (fits, wrong) = (import.rows.len(), import.wrong.len());
-            let changed = import.changes.len();
-            import.rows.truncate(PREVIEW);
-            import.changes.truncate(PREVIEW);
-            import.wrong.truncate(PREVIEW);
-            let mut told = serde_json::to_value(&import)?;
-            told["count"] = json!(fits);
-            told["change_count"] = json!(changed);
-            told["wrong_count"] = json!(wrong);
-            told["digest"] = json!(digest);
-            let over = import.changes.iter().map(|change| &change.values);
-            let cells = import
-                .rows
-                .iter()
-                .chain(over)
-                .flat_map(BTreeMap::values)
-                .flatten();
-            let held = import
-                .changes
-                .iter()
-                .flat_map(|change| change.row.values.values());
-            told["names"] = json!(store.row_names(scope, cells.chain(held).filter_map(linked))?);
-            Ok(told)
-        }),
-        Operation::Import { key, digest, table } => o.change_sections(PERSON, |store, scope| {
-            if store.has_batch(scope, &key)? {
-                return Ok(json!({}));
-            }
-            let (import, now) = table.read(store, scope)?;
-            if now != digest {
-                return Err(SectionError::Stale.into());
-            }
-            store.import_rows(
-                scope,
-                &table.section,
-                &key,
-                PERSON,
-                import.rows,
-                import.changes,
-            )?;
-            Ok(json!({}))
-        }),
+        Operation::Preview(table) => {
+            // Read before the store is held: a large workbook takes a second.
+            let lines = match table.file.lines() {
+                Ok(lines) => lines,
+                Err(why) => return Ok(json!({ "refused": why })),
+            };
+            o.read_sections(|store, scope| {
+                let (mut import, digest) = table.read(&lines, store, scope)?;
+                let (fits, wrong) = (import.rows.len(), import.wrong.len());
+                let changed = import.changes.len();
+                import.rows.truncate(PREVIEW);
+                import.changes.truncate(PREVIEW);
+                import.wrong.truncate(PREVIEW);
+                let mut told = serde_json::to_value(&import)?;
+                told["count"] = json!(fits);
+                told["change_count"] = json!(changed);
+                told["wrong_count"] = json!(wrong);
+                told["digest"] = json!(digest);
+                let over = import.changes.iter().map(|change| &change.values);
+                let cells = import
+                    .rows
+                    .iter()
+                    .chain(over)
+                    .flat_map(BTreeMap::values)
+                    .flatten();
+                let held = import
+                    .changes
+                    .iter()
+                    .flat_map(|change| change.row.values.values());
+                told["names"] =
+                    json!(store.row_names(scope, cells.chain(held).filter_map(linked))?);
+                if lines.sheets.len() > 1 {
+                    told["sheets"] = json!(lines.sheets);
+                    told["sheet"] = json!(lines.sheet);
+                }
+                Ok(told)
+            })
+        }
+        Operation::Import { key, digest, table } => {
+            let lines = match table.file.lines() {
+                Ok(lines) => lines,
+                Err(why) => return Ok(json!({ "refused": why })),
+            };
+            o.change_sections(PERSON, |store, scope| {
+                if store.has_batch(scope, &key)? {
+                    return Ok(json!({}));
+                }
+                let (import, now) = table.read(&lines, store, scope)?;
+                if now != digest {
+                    return Err(SectionError::Stale.into());
+                }
+                store.import_rows(
+                    scope,
+                    &table.section,
+                    &key,
+                    PERSON,
+                    import.rows,
+                    import.changes,
+                )?;
+                Ok(json!({}))
+            })
+        }
     };
     match done {
         // The page has its own words for each code. When someone changed a row first, it shows

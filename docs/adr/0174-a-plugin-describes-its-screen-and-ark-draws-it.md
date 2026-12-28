@@ -40,9 +40,13 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 
 | Point | Rule |
 |---|---|
-| Components | `column`, `row`, `text`, `button`, `field`, `choice`, `list`, `total`. Each has a key. An unknown one draws nothing. Text is text: no HTML, no address. No password field and no autofill |
+| Components | `column`, `row`, `text`, `button`, `field`, `choice`, `list`, `total`, and since the charts of sections `chart` (columns, bars or a line, at most 4 series; the drawing is the one of a section and a workbook). Each has a key. An unknown one draws nothing. Text is text: no HTML, no address. No password field and no autofill |
 | Open a list | A property of a `button`: the role of one of its tables. The person's press shows that list, never another, and the code does not hear it |
-| Typing | A `field` with `live` tells the code each value that can be read while it is typed (`on: "typing"`). Other fields tell it only when the person leaves them or presses Enter |
+| Typing | A `field` tells the code each value that can be read while it is typed (`on: "typing"`), and `change` when it is left. It was opt-in (`live`): in live runs a model left it out, and the main button stayed off until the person left the last field |
+| Values without a kind | `"Ana"` is read as `{ text: "Ana" }` where the part says its kind. What is not of that kind is still refused, and the refusal names the part |
+| A value put in a value | `{ text: { text: "Ana" } }` is written as `{ text: "Ana" }`, where the code runs (`plugin-live.js`), before it is sent. The store takes only whole values. In live runs a model wrapped what a field had said, and every write was refused. A plain word or date takes the kind of its field, so `"Ana"` is `{ text: "Ana" }`; an amount or a number does not, as 45 may be cents or not |
+| A list it reads that is not there | The offer stands, and its answer tells the agent the lists the person has. In a live run a model asked for `Cosas` beside `Things`, and the screen opened empty |
+| A row without its name | A new row whose code leaves out the first field is called as the `add` is named, else as its table, when the plugin may write that field. A name another op of the write links to is a word of the code, and is not used. So a missing name is no longer refused there, "Ask to fix it" does not show for it, and rows may share a name: keeping what the person did comes first. The guide does not say so: code should give the name. The first text field of a table and of the section it is linked to are the same one, whatever each calls it. What a person did was lost for the lack of a name |
 | Print | A property of a `button`: what goes on the paper, described with `column`, `row`, `text`, `list` and `total`. The person's press opens the system's print window, so code never opens it by itself, and it does not hear the press |
 | Events | `press`, `change`, `enter`, each with the component's key and its typed value. A scanner types and ends with Enter, so it is a `field` that keeps the focus |
 | Focus | Drawn again by key, so typing and focus stay. Focus does not leave the plugin by a redraw |
@@ -75,6 +79,7 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 | Made by an agent | On the person's own turn an agent may offer a plugin (`plugins.offer`, on demand, after `plugins.guide`), also in Plan mode, as a section: an offer changes nothing. ARK writes who made it as its `source`, so no agent offers a version of another's. The id comes from that and the name: the same name again is the next version |
 | An offer | One for each plugin, the newest five of each maker in a project. The chat has a link to it. The person tries it, adds it, or leaves it; there is nothing to clean |
 | It stops while tried | One line and Ask to fix it: the request is written in the chat it came from, unsent, with what the code said, at most 500 characters, quoted as data. ARK sends nothing by itself |
+| A write only its code can mend is refused while tried (a name left out, a value of another kind) | It goes on, with one line and the same Ask to fix it: what was refused, and the names of what was sent, never the values. Another refusal (a row that changed, an amount too low) is the plugin's to say |
 | A section or field that is gone | It does not start and says which, with one button to link again |
 
 ### Not in the first version

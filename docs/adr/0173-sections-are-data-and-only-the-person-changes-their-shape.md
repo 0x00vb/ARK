@@ -27,7 +27,11 @@ them. Generated code would give each list its own look, its own bugs and its own
 | Read whole | A list, a search, a sort and their totals read every row of the section: one path, right for the most rows a section has (about 80 ms in a debug build) |
 | A file is a path | A file field names a file of the project. It is added, opened and edited as any other, by the person or an agent; a section keeps no copy. The section checks the path's words; the project's file calls resolve it and refuse one that leaves the folder |
 | Brought in after a look | The window call `preview` tells how it read each column, which ones it is not sure of, and the lines that do not fit. `import` takes the preview's digest and is refused when the table reads otherwise now. It then runs as one batch, with one undo |
+| A cell keeps its type | `Cell` is written text, a number or a day. Only text is read by how its column writes it. A number from a workbook is rounded half up to what the field holds, because a computed price has more digits than there are cents, and the preview shows the result. A percentage and a code with zeros before it come in as they are seen. `ark-core` names no file format: `ark-files` turns a file into cells |
+| The names of the columns | The first line, of the first 20 with something in them, that names most fields, from two up. Else the first with two cells, since a title has one. Lines are told by the number they have in the file |
+| Several sheets | The first with something in it, and the person can pick another. Hidden sheets count. One sheet at a time |
 | The same list again | A line changes the row that holds the same in one text field, and the preview shows both values. ARK picks the field only where no two rows and no two lines share a value; for the name, at least half of the lines must be there already. The person can pick another, or add every line. An empty cell takes nothing out. A value that is there twice, in the rows or in the lines, changes no row, and a line without one is left out: both are told by line. Accents and leading zeros count, case and spaces do not |
+| How numbers are written and read | As in the country the computer that runs ARK is set to (`ark_os::region`, macOS and Windows), in Latin digits; elsewhere the browser's own. WebKit drops the country of the person's language, so "4.500" in Argentina was kept as four and a half. A server does not say its country. A phone or browser elsewhere reads numbers as the computer that serves the page |
 | Names of columns | ARK knows words any list has (name, code, date, amount), in six languages. Words of one trade come with the field (`Field::also`, at most 20), from the app that brings it |
 | Removed, not deleted | A removed section keeps its rows out of sight. Undo brings all of it back, without links to rows that went meanwhile. It is refused while a section it links to is out of sight |
 | From any computer | Sections cross between the person's computers as tasks and notes do (ADR 0170), for a chat that computer anchors. One operation, `Sections`, carries the same `op` and `input` |
@@ -50,8 +54,19 @@ them. Generated code would give each list its own look, its own bugs and its own
   tokens in the simulated benchmark). The schemas are loaded on demand: offered directly they
   cost about 800 tokens a request in the person's chat.
 
+## Amendment: a chart of a section (2026-12-28)
+
+| Part | Decision |
+|---|---|
+| Where it is worked out | In the store, over every row the search finds. The page has 200 rows, so it never adds up |
+| A group | `Part`: days from and to, one option or linked row, all but some, or nothing there. The same value finds its rows (`Search::part`), so a mark and its list cannot disagree. The total comes with the groups, from one reading |
+| Sums | Only of a field whose total is on. The groups add up to the total of the same search |
+| Limits | 60 dates, then the step grows; past 60 years the oldest are one. 12 options or rows, the rest are one |
+| Drawing | `chart.js`, for a workbook, a section and a plugin. A section draws one series, in the accent, so it reads in every theme |
+| Kept | Nothing in the store. What the person last picked stays in that window |
+
 ## Tests
 
-`ark-core` `section::tests`, `crates/ark-store/tests/sections.rs`, `crates/ark-ui/tests/sections.rs`,
+`ark-core` `section::tests`, `crates/ark-store/tests/sections.rs` and `section_groups.rs`, `crates/ark-ui/tests/sections.rs`,
 `crates/ark-ui/tests/hub.rs` `the_persons_work_on_the_team_is_done_from_any_window`, and the page
 scenario `a_section_is_kept_and_changed_by_the_person`.

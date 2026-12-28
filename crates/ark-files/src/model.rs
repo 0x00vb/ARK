@@ -198,6 +198,8 @@ pub enum Fmt {
     Decimals(u8),
     /// With thousands separators (`1,234.50`).
     Grouped(u8),
+    /// A whole number of at least this many digits, as codes are written (`0042`).
+    Padded(u8),
 }
 
 impl Sheet {
@@ -274,6 +276,10 @@ fn format_number(n: f64, fmt: Fmt) -> String {
     match fmt {
         Fmt::General => plain_number(n),
         Fmt::Decimals(d) => format!("{:.*}", d as usize, n),
+        Fmt::Padded(d) => {
+            let sign = if n.round() < 0.0 { "-" } else { "" };
+            format!("{sign}{:0>1$}", format!("{:.0}", n.abs()), d as usize)
+        }
         Fmt::Grouped(d) => {
             let s = format!("{:.*}", d as usize, n.abs());
             let (int, frac) = s

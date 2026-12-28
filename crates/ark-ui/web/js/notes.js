@@ -4,6 +4,7 @@
 
 import { h, clear, icon, agentFace, clip } from "./dom.js";
 import { bindContextMenu, contextMenu } from "./context-menu.js";
+import { plain } from "./text.js";
 import { draggable } from "./drag.js";
 import { drawLinks, linksTo, offerLinks, relink } from "./note-links.js";
 import { emptyState } from "./empty.js";
@@ -118,7 +119,7 @@ function notes(el, ark, store, kept, params) {
   };
 
   function noteRow(n, many, words) {
-    const at = words ? (n.body || "").toLocaleLowerCase().indexOf(words) : -1;
+    const at = words ? plain(n.body || "").indexOf(words) : -1;
     const row = h("button.note-item", { type: "button", "data-id": n.id, "aria-current": n.id === shown ? "true" : null, onclick: () => { pick(n.id); } },
       h("span.note-name", n.goal), many ? h("span.note-where", store.projectName(n.project)) : null,
       at >= 0 ? h("span.note-found", clip(`${at > 20 ? "…" : ""}${n.body.slice(Math.max(0, at - 20))}`, 80)) : null);
@@ -140,13 +141,18 @@ function notes(el, ark, store, kept, params) {
     return h("section.note-folder", { "data-folder": name, "aria-label": name }, h("div.note-folder-head", toggle, more), open ? inside.map((n) => noteRow(n, many)) : null);
   }
 
+  let drawn = "";
+  /// Rows that would be the same stay: a menu, a press or a drag on one goes on.
   function drawList(all) {
+    const same = JSON.stringify([all, all.map((n) => store.projectName(n.project)), shown, find.value, [...closed]]);
+    if (same === drawn && rows.childElementCount) return;
+    drawn = same;
     const focused = rows.contains(document.activeElement) ? document.activeElement.dataset.id : null;
     const many = new Set(all.map((n) => n.project)).size > 1;
-    const words = find.value.trim().toLocaleLowerCase();
+    const words = plain(find.value.trim());
     clear(rows);
     if (words) {
-      const found = all.filter((n) => `${n.goal}\n${n.folder || ""}\n${n.body || ""}`.toLocaleLowerCase().includes(words));
+      const found = all.filter((n) => plain(`${n.goal}\n${n.folder || ""}\n${n.body || ""}`).includes(words));
       rows.append(...found.map((n) => noteRow(n, many, words)));
       if (!found.length) rows.append(h("p.note-none", "No notes found"));
     } else {
@@ -202,7 +208,7 @@ function notes(el, ark, store, kept, params) {
       void store.changeNote(now, { goal }).then((ok) => { if (ok) void follow(notes, from, goal); else { title.value = current()?.goal || ""; fit(); } });
     };
     title.onblur = rename;
-    title.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); rename(); body.querySelector("[data-lines]")?.focus(); } };
+    title.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); rename(); shownEditor.start(); } };
     const more = far ? null : h("button.icon-btn", { type: "button", title: "More", "aria-label": "Note options", "aria-haspopup": "menu", onclick: (e) => contextMenu(e, more, noteItems(current(), () => more)) }, icon("more"));
     const where = h("button.note-crumb", { type: "button", "aria-haspopup": "menu", disabled: far, onclick: (e) => contextMenu(e, where, moveItems(current(), () => where)) });
     const back = h("button.icon-btn.note-back", { type: "button", "aria-label": "All notes", onclick: () => pick(null) }, icon("chevron-left"));

@@ -8,7 +8,8 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { after, before, test } from "node:test";
 
-const { webkit } = createRequire(import.meta.url)("playwright-core");
+// `ARK_UI_BROWSER=chromium` uses the engine behind WebView2 on Windows.
+const engine = createRequire(import.meta.url)("playwright-core")[process.env.ARK_UI_BROWSER || "webkit"];
 const web = new URL("../../web/", import.meta.url);
 const rust = await readFile(new URL("../../src/serve.rs", import.meta.url), "utf8");
 const [, headers] = rust.match(/const PAGE_HEADERS: &str = "([^]*?)";/);
@@ -41,7 +42,7 @@ before(async () => {
     answer.end(await readFile(new URL(request.url.slice(1), web)));
   });
   here = await listen(ark);
-  browser = await webkit.launch({ headless: true });
+  browser = await engine.launch({ headless: true });
 });
 after(async () => { await browser?.close(); evil.close(); ark.close(); names.close(); });
 
@@ -121,7 +122,7 @@ test("each layer holds alone, but for import when only the names are gone", asyn
   const source = await readFile(new URL("js/plugin-run.js", web), "utf8");
   for (const [layer, from, to, ways] of [
     ["policy", "`(${clean})(${JSON.stringify(KEEP)});\\n(() => {\\n${code}\\n})();`", "code", []],
-    ["names", /<meta [^>]*>/, "", ["/import", "a connection"]],
+    ["names", /<meta [^>]*>/, "", process.env.ARK_UI_BROWSER === "chromium" ? ["/import", "a connection", "a name"] : ["/import", "a connection"]],
   ]) {
     const page = await opened(false), one = source.replace(from, () => to);
     assert.notEqual(one, source, layer);

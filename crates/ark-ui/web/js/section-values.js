@@ -1,13 +1,15 @@
 // What a section's fields hold, as a person reads and types it. Amounts and numbers are exact:
 // they are read and written digit by digit, never through a floating number.
 
-const parts = new Intl.NumberFormat().formatToParts(-12345678.9);
+import { NUMBERS } from "./numbers.js";
+
+const parts = new Intl.NumberFormat(NUMBERS).formatToParts(-12345678.9);
 const said = (type, or) => parts.find((p) => p.type === type)?.value || or;
 const POINT = said("decimal", ".");
 const MINUS = said("minusSign", "-");
 /// The mark as `plainNumber` compares it: Arabic has its own.
 const LATIN_POINT = POINT === "٫" ? "." : POINT;
-const whole = new Intl.NumberFormat(undefined, { useGrouping: true });
+const whole = new Intl.NumberFormat(NUMBERS, { useGrouping: true });
 
 export const label = (field) => field.label;
 export const shownFields = (section) => section.fields.filter((f) => !f.removed);
@@ -33,7 +35,7 @@ function unitsToPlain(units, places) {
 /// or `ARS`.
 export function mark(currency) {
   try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency }).formatToParts(1).find((p) => p.type === "currency").value;
+    return new Intl.NumberFormat(NUMBERS, { style: "currency", currency }).formatToParts(1).find((p) => p.type === "currency").value;
   } catch { return currency; }
 }
 
@@ -58,6 +60,27 @@ export function show(field, value, { names = {}, decimals = {}, short = false } 
     default: return held;
   }
 }
+
+const month = new Intl.DateTimeFormat(undefined, { month: "short" }), monthOf = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+const NEXT = { day: 1, month: 31, year: 366 };
+
+/// What a group of a chart is called: short, for its foot, and in full. `first`: nothing is before
+/// it, so it says its year.
+export function partName(field, part, step, names = {}, first = false) {
+  if (part === "none") return both(`No ${field.label.toLocaleLowerCase()}`);
+  if (part.other) return both("Other");
+  if (part.is) return both((field.kind === "link" ? names[part.is] : optionOf(field, part.is)?.label) || "No name");
+  const from = day(part.dates.from), to = day(part.dates.to), year = String(to.getFullYear());
+  // The oldest are together when they are too many.
+  if ((to - from) / 86400000 > NEXT[step]) return both(`Up to ${year}`);
+  if (step === "year") return both(year);
+  if (step === "day") return { short: near.format(from), full: far.format(from) };
+  return { short: first || from.getMonth() === 0 ? `${month.format(from)} ${year}` : month.format(from), full: monthOf.format(from) };
+}
+const both = (text) => ({ short: text, full: text });
+
+/// An amount as a number to draw with. What is written comes from `show`.
+export const drawnAt = (field, value, { decimals = {} } = {}) => (value?.money === undefined ? Number(value?.number ?? 0) : value.money / 10 ** (decimals[field.currency] ?? 2));
 
 /// Whether an amount has no cents.
 export const isRound = (field, value, { decimals = {} } = {}) => value?.money === undefined || value.money % 10 ** (decimals[field.currency] ?? 2) === 0;
@@ -125,6 +148,7 @@ export function refusal({ code, about }, section) {
     case "linked": return { at: null, words: "Something else uses it." };
     case "taken": return { at: null, words: "There is one with that name." };
     case "too_many": return { at: null, words: `This list is full: ${whole.format(about.max)} is the most.` };
+    case "no_table": return { at: null, words: "No table to read in that file. Save it as .xlsx, without a password, or as .csv." };
     case "too_big": return { at: null, words: "That is too much at once." };
     case "stale": return { at: null, words: "It changed since you opened it." };
     default: return { at: null, words: "Not saved. Try again." };

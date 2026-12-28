@@ -11,7 +11,28 @@ import { pluginScreen } from "./plugin-screen.js";
 /// How long the code may take to hear something before it reads as not responding.
 const HEARS = 5000;
 const KEPT = 64 * 1024;
+/// Refusals only the code can mend: the person has nothing to change.
+const MISTAKES = new Set(["name_field", "wrong_kind", "unknown_field", "unknown_option", "unknown_table", "unknown_name", "read_only", "unreadable", "id", "row_id"]);
+/// Those that repeat what was sent, which may be what the person typed.
+const REPEATS = new Set(["unknown_option", "unknown_name"]);
 const WORDS = { failed: "This stopped working.", "too much": "This stopped working.", silent: "Not responding" };
+
+/// What a pick or a field said, put in a value again: `{ text: { text: "Ana" } }` is `{ text: "Ana" }`.
+const once = (value) => {
+  const [[kind, inner] = [], ...more] = Object.entries(value ?? {});
+  const said = inner && typeof inner === "object" ? Object.values(inner) : [];
+  return said.length === 1 && !more.length ? { [kind]: said[0] } : value;
+};
+/// `"Ana"` in a text field is `{ text: "Ana" }`. An amount is never guessed: 45 is not said to be cents.
+const BARE = new Set(["text", "date", "choice", "link"]);
+const kinds = (shapes, role) => new Map(shapes.filter((shape) => !role || shape.id === role).flatMap((shape) => shape.fields.map((field) => [field.id, field.kind])));
+const typed = (value, kind) => (typeof value === "string" && BARE.has(kind) ? { [kind]: value } : once(value));
+const each = (values, how) => Object.fromEntries(Object.entries(values).map(([name, value]) => [name, how(value, name)]));
+const plain = (input, shapes) => ({
+  ...input,
+  ...(input?.equals && { equals: each(input.equals, (value, name) => typed(value, kinds(shapes, input.role).get(name))) }),
+  ...(Array.isArray(input?.ops) && { ops: input.ops.map((op) => op?.values ? { ...op, values: each(op.values, (put, name) => put?.is ? { ...put, is: typed(put.is, kinds(shapes, op.role).get(name)) } : put) } : op) }),
+});
 
 /// `open()` answers the plugin with its code and a handle, `call(handle, op, input)` what the
 /// runtime says, both `{ refused }` for a no. `kept` reads and writes what the code keeps.
@@ -26,6 +47,15 @@ export function livePlugin({ open, call, kept, refused, list, fix = null }) {
   const words = h("span");
   const line = h("div.pl-over", { role: "status", hidden: true }, words, again, mend);
   const element = h("div.pl", screenEl, line);
+  /// In a trial it goes on, with the way to mend it in sight: the code alone knows it was refused.
+  const mistaken = (op, input, refused) => {
+    const about = refused.about === undefined || REPEATS.has(refused.code) ? "" : ` ${JSON.stringify(refused.about)}`;
+    const asked = op === "write" ? (Array.isArray(input?.ops) ? input.ops : []).slice(0, 5).map((o) => `${o?.op} ${o?.role || "row"} { ${Object.keys(o?.values || {}).join(", ")} }`).join("; ") : `role ${input?.role}`;
+    because = `ARK refused its ${op}: ${refused.code}${about}. It sent: ${asked}`.slice(0, 500);
+    words.textContent = op === "write" ? "It could not save this." : "It could not read a list.";
+    again.hidden = true;
+    line.hidden = false;
+  };
   let run = null, plugin = null, screen = null, waiting = 0, turn = 0;
 
   const over = (why, said = "") => {
@@ -35,6 +65,7 @@ export function livePlugin({ open, call, kept, refused, list, fix = null }) {
     screenEl.inert = true;
     because = said || (why === "silent" ? "It did not answer for 5 seconds." : why === "too much" ? "It sent too much at once." : "");
     words.textContent = WORDS[why];
+    again.hidden = false;
     line.hidden = false;
   };
   const stop = (why = "stopped", said) => { const was = run; run = null; was?.stop(); over(why, said); };
@@ -74,8 +105,8 @@ export function livePlugin({ open, call, kept, refused, list, fix = null }) {
     else stop("failed", "It sent something that is not a screen, a question or what it keeps.");
   }
 
-  async function answer({ ask, op, input }) {
-    const mine = run;
+  async function answer({ ask, op, input: said }) {
+    const mine = run, input = plain(said, plugin.shapes);
     let got = await call(plugin.handle, op, input).catch(() => ({ refused: { code: "away" } }));
     // An hour without a call ends a handle. The same version goes on as if nothing happened.
     if (got.refused?.code === "ended" && run === mine) {
@@ -86,7 +117,10 @@ export function livePlugin({ open, call, kept, refused, list, fix = null }) {
       if (!next) got = { refused: { code: "away" } };
       else { plugin = next; got = await call(plugin.handle, op, input).catch(() => ({ refused: { code: "away" } })); }
     }
-    if (run === mine) tell(got.refused ? { answer: ask, refused: got.refused } : { answer: ask, value: got });
+    if (run !== mine) return;
+    if (mend && MISTAKES.has(got.refused?.code)) mistaken(op, input, got.refused);
+    else if (op === "write" && !got.refused) line.hidden = true;
+    tell(got.refused ? { answer: ask, refused: got.refused } : { answer: ask, value: got });
   }
 
   void start();

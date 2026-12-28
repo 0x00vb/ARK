@@ -254,6 +254,10 @@ impl Assets {
         raw.replace("<!--ark:title-->", &escape(&self.title))
             .replace("<!--ark:theme-->", self.theme.as_str())
             .replace(
+                "<!--ark:region-->",
+                &ark_os::region::country().unwrap_or_default(),
+            )
+            .replace(
                 "<html lang=\"en\"",
                 &format!(
                     "<html lang=\"en\" data-ark-assets=\"{}\"",

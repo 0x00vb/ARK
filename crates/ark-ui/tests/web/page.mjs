@@ -3805,6 +3805,17 @@ scenarios["section-chart"] = async (page) => {
   await view.locator(".sect-find").fill("Third");
   await page.waitForFunction(() => document.querySelectorAll(".sect:not([hidden]) .chart-band").length === 1);
   assert.deepEqual(await says(), ["May 2, 2026: $ 3,000"]);
+  // The field it goes by is taken out while its rows are shown: the list is whole again.
+  await view.locator(".sect-find").fill("");
+  await page.waitForFunction(() => document.querySelectorAll(".sect:not([hidden]) .chart-band").length === 30);
+  await bands().first().click();
+  await only.waitFor();
+  const { rev } = (await op("list")).sections.find((s) => s.section.id === talks).section;
+  const gone = await op("offer", { proposal: "edit", section: talks, base_rev: rev, changes: [{ change: "remove_field", id: "day" }] });
+  await op("save", { offer: gone.offer.id });
+  await only.waitFor({ state: "hidden" });
+  await view.getByRole("button", { name: "Chart", exact: true }).click();
+  await view.locator('.chart-band[aria-label^="State"]').first().waitFor();
   await view.locator(".sect-find").fill("nothing like it");
   await view.locator(".empty", { hasText: "Nothing for" }).waitFor();
 };

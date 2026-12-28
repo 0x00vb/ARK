@@ -94,7 +94,8 @@ fn adds_up(store: &Store, search: &Search, how: &Json) -> Groups {
         }
         count += group.count;
     }
-    assert_eq!(count, all.count);
+    assert_eq!((count, got.count), (all.count, all.count));
+    assert_eq!(got.totals, all.totals);
     got
 }
 
@@ -190,6 +191,31 @@ fn the_largest_come_first_and_the_rest_are_one() {
     let parts: Vec<_> = got.groups.iter().map(|g| g.part.clone()).collect();
     assert_eq!(parts, [Part::Is("p-1".into()), Part::Is("p-0".into())]);
     assert_eq!((&*got.names["p-0"], &*got.names["p-1"]), ("Pier", "Pier"));
+}
+
+#[test]
+fn a_sum_too_big_leaves_the_order_to_how_many() {
+    let big = "900000000000000";
+    let rows: Vec<_> = [("s1", "5"), ("s2", big), ("s2", big), ("s3", "9")]
+        .into_iter()
+        .flat_map(|(state, pages)| {
+            let times = if state == "s3" { 3 } else { 1 };
+            std::iter::repeat_n([None, Some(state), None, Some(pages)], times)
+        })
+        .collect();
+    let (_dir, store) = chapters(&rows);
+    let how = json!({ "field": "state", "of": "pages" });
+    let got = adds_up(&store, &Search::default(), &how);
+    let parts: Vec<_> = got
+        .groups
+        .iter()
+        .map(|g| (g.part.clone(), g.total.is_some()))
+        .collect();
+    let is = |id: &str| Part::Is(id.into());
+    assert_eq!(
+        parts,
+        [(is("s3"), true), (is("s2"), false), (is("s1"), true)]
+    );
 }
 
 #[test]

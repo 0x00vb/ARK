@@ -70,7 +70,7 @@ export function partName(field, part, step, names = {}, first = false) {
   if (part.is) return both((field.kind === "link" ? names[part.is] : optionOf(field, part.is)?.label) || "No name");
   const from = day(part.dates.from), to = day(part.dates.to), year = String(to.getFullYear());
   // The oldest are together when they are too many.
-  if ((to - from) / 86400000 > NEXT[step]) return both(`To ${year}`);
+  if ((to - from) / 86400000 > NEXT[step]) return both(`Up to ${year}`);
   if (step === "year") return both(year);
   if (step === "day") return { short: near.format(from), full: far.format(from) };
   return { short: first || from.getMonth() === 0 ? `${month.format(from)} ${year}` : month.format(from), full: monthOf.format(from) };

@@ -81,6 +81,9 @@ pub struct Groups {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<Step>,
     pub groups: Vec<Group>,
+    /// Of all the rows, from the same reading as the groups.
+    pub count: usize,
+    pub totals: BTreeMap<String, Value>,
     /// The names of the linked rows, by id.
     pub names: BTreeMap<String, String>,
 }
@@ -156,10 +159,14 @@ impl Section {
                     .map(|(id, rows)| (id, group((Part::Is(String::new()), rows.clone())), rows))
                     .collect();
                 let none = BTreeMap::new();
-                found.sort_by(|(_, a, _), (_, b, _)| match (of, &a.total, &b.total) {
-                    (Some(of), Some(a), Some(b)) => of.order(b, a, &none),
-                    _ => b.count.cmp(&a.count),
-                });
+                // One order for all of them: by the sums when each has one.
+                match of.filter(|_| found.iter().all(|(_, group, _)| group.total.is_some())) {
+                    Some(of) => found.sort_by(|(_, a, _), (_, b, _)| match (&a.total, &b.total) {
+                        (Some(a), Some(b)) => of.order(b, a, &none),
+                        _ => std::cmp::Ordering::Equal,
+                    }),
+                    None => found.sort_by_key(|(_, group, _)| std::cmp::Reverse(group.count)),
+                }
                 let rest = found.split_off(found.len().min(MAX_PARTS));
                 let ids = found.iter().map(|(id, ..)| id.to_string()).collect();
                 let mut groups: Vec<_> = found
@@ -183,6 +190,8 @@ impl Section {
         Ok(Groups {
             step,
             groups,
+            count: rows.len(),
+            totals: self.totals(rows.iter()),
             names: BTreeMap::new(),
         })
     }

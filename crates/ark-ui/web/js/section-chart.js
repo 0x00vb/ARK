@@ -28,12 +28,12 @@ export function grouping(section) {
   return { field: field.id, ...(field.kind === "date" && picked.step ? { step: picked.step } : {}), ...(sum ? { of: sum.id } : {}) };
 }
 
-/// Draws in `place`, again and again. `found`: the rows of the same search. `press` takes the part of a mark and its name.
+/// Draws in `place`, again and again. `press` takes the part of a mark and its name.
 const drawn = new WeakMap();
-export function drawChart(place, { at, how, got, found, change, press }) {
+export function drawChart(place, { at, how, got, change, press }) {
   const { section, decimals } = at, field = section.fields.find((f) => f.id === how.field);
   // A sum too large to be exact is not there: how many is said instead.
-  const sum = got.groups.every((g) => g.total) ? section.fields.find((f) => f.id === how.of) : null;
+  const sum = got.totals[how.of] && got.groups.every((g) => g.total) ? section.fields.find((f) => f.id === how.of) : null;
   const written = (group) => (sum ? showWhole(sum, group.total, { decimals }) : count.format(group.count));
   const dated = field.kind === "date";
   const marks = got.groups.filter((g) => !dated || g.part !== "none"), loose = dated && got.groups.find((g) => g.part === "none");
@@ -52,7 +52,7 @@ export function drawChart(place, { at, how, got, found, change, press }) {
     h("span", "by"),
     pick(field.label, "By", byFields(section).map((f) => ({ label: f.label, current: f.id === field.id, run: () => set({ field: f.id }) }))),
     got.step ? pick(STEPS[got.step], "Step", Object.entries(STEPS).map(([step, words]) => ({ label: words, current: step === got.step, run: () => set({ step }) }))) : null);
-  const total = sum ? showWhole(sum, found.totals[sum.id], { decimals }) : count.format(found.count);
+  const total = sum ? showWhole(sum, got.totals[sum.id], { decimals }) : count.format(got.count);
   const focused = place.contains(document.activeElement) ? document.activeElement.dataset.pick : null;
   const chart = {
     title: `${what} by ${field.label}`,

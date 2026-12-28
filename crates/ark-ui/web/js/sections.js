@@ -98,7 +98,8 @@ function sectionView(el, ark, store, kept, id, params, count) {
     if (part && v !== "chart") { part.look = v; draw(); return; }
     localStorage.setItem(LOOK, JSON.stringify({ ...looks(), [id]: v }));
     if (part) return leavePart();
-    if (v === "chart") void load(); else draw();
+    // A chart has no rows and the others have no groups.
+    if (v === "chart" || charted) void load(); else draw();
   }
 
   function takePart(field, value, words) {
@@ -126,7 +127,8 @@ function sectionView(el, ark, store, kept, id, params, count) {
     const input = (last) => ({ section: id, search: find.value.trim(), ...(sort ? { sort } : {}), ...(part ? { part: { field: part.field, part: part.part } } : {}), ...(last ? { after: last } : {}) });
     try {
       const how = look() === "chart" ? grouping(at.section) : null;
-      let [next, groups] = await Promise.all([ask("rows", input(after)), how && ask("groups", { section: id, search: find.value.trim(), group: how })]);
+      const got = how && await ask("groups", { section: id, search: find.value.trim(), group: how });
+      let next = got ? { rows: [], names: {}, counts: {}, count: got.count, totals: got.totals, more: false } : await ask("rows", input(after));
       if (after) next = { ...next, rows: [...found.rows, ...next.rows], names: { ...found.names, ...next.names } };
       // As many as were on screen, so a change elsewhere does not take the place of the person.
       while (next.more && next.rows.length < wanted && mine === asked) {
@@ -135,7 +137,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
       }
       if (mine !== asked || !alive) return;
       found = next;
-      charted = how && { how, got: groups };
+      charted = got && { how, got };
       el.dataset.old = String(!!at.away);
       draw();
     } catch {
@@ -474,7 +476,9 @@ function sectionView(el, ark, store, kept, id, params, count) {
     more.hidden = !!at.unsaved || !!bring;
     drawMatches(); drawBar();
     if (!found && !bring) return;
-    const none = !bring && !found.rows.length && !at.offer, words = find.value.trim();
+    // What was shown stays until what this look needs is read.
+    if (!bring && !at.unsaved && (as === "chart") !== !!charted) return;
+    const none = !bring && !found.count && !found.rows.length && !at.offer, words = find.value.trim();
     if (none && !words && !part) { find.hidden = add.hidden = views.hidden = true; }
     table.hidden = none || as !== "list"; lanes.hidden = none || as !== "board"; figure.hidden = none || as !== "chart"; stage.hidden = !none;
     if (none) {
@@ -482,7 +486,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
       stage.replaceChildren(emptyState({ pose: words ? undefined : "organizes", line: words ? `Nothing for ${echo(words)}` : part ? `Nothing in ${part.words}` : `Nothing in ${at.section.title} yet`, action, status: !!words }));
       if (!words && !part && !at.away) stage.querySelector(".empty-action").after(h("button.btn.ghost.empty-action", { type: "button", onclick: () => chosen.click() }, "Import"));
     } else if (as === "board") drawBoard();
-    else if (as === "chart") { if (charted) drawChart(figure, { at, ...charted, found, change: () => void load(), press: (value, words) => takePart(charted.how.field, value, words) }); }
+    else if (as === "chart") drawChart(figure, { at, ...charted, change: () => void load(), press: (value, words) => takePart(charted.how.field, value, words) });
     else if (width) drawList(drawn());
     seen = new Map(found?.rows.map((r) => [r.id, r.rev]) || []);
     // The row a change leaves the person on, once it is there.
@@ -562,6 +566,8 @@ function sectionView(el, ark, store, kept, id, params, count) {
     if (!now || !alive) return;
     if (from && at && partKey(from) !== partKey(at)) return;
     at = now;
+    // A field that went takes with it what was shown by it.
+    if (part && !shownFields(at.section).some((f) => f.id === part.field)) part = null;
     if (el.hidden) { found && (el.dataset.stale = "true"); return; }
     // What an away computer does not take is off at once; its rows cannot be read again.
     if (!rows || at.away) draw();

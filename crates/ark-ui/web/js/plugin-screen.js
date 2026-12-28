@@ -86,10 +86,11 @@ export function read(screen) {
     if (keys.has(key)) no("each key once");
     keys.add(key);
     if (Array.isArray(node.rows)) rows += node.rows.length;
+    if (Array.isArray(node.points) && Array.isArray(node.series)) rows += Math.max(1, node.points.length * node.series.length);
+    if (rows > NODES) no("fewer rows");
     return { is: node.is, key, side: flag(node.side), ...NODE[node.is](node, one(deep + 1, kinds, keys), paper) };
   };
   const body = all(screen?.body, Object.keys(NODE));
-  if (rows > NODES) no("fewer rows");
   return body;
 }
 
@@ -190,8 +191,8 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
         // Nothing yet is not a chart of nothing.
         drawn.element.hidden = !now.points.length;
         if (!now.points.length) return;
-        drawn.put({ title: now.field.label, type: CHARTS[now.as][0], series: now.series.map((s) => ({
-          name: s.label, categories: now.points.map((p) => p.label), values: s.values.map((v) => (v ? drawnAt(now.field, v, by) : null)), texts: s.values.map((v) => showWhole(now.field, v, by)) })) },
+        drawn.put({ title: now.field.label, type: CHARTS[now.as][0], series: now.series.map((s, i) => ({
+          name: s.label || String(i + 1), categories: now.points.map((p) => p.label), values: s.values.map((v) => (v ? drawnAt(now.field, v, by) : null)), texts: s.values.map((v) => showWhole(now.field, v, by)) })) },
         now.press ? (i) => send({ on: "press", key: n.key, row: now.points[i].id }) : null);
       } };
     },

@@ -36,12 +36,13 @@ function fit(text, room, size) {
   return `${kept.join("").trimEnd()}…`;
 }
 
-/// Round values from below the smallest to above the largest, zero among them.
+/// Round values from below the smallest to above the largest, zero among them. Whole ones for
+/// whole values: half of something counted is not there.
 export function ticks(values, wanted = 4) {
   const known = values.filter(Number.isFinite);
   const low = Math.min(0, ...known), high = Math.max(0, ...known);
   const rough = (high - low || 1) / wanted, unit = 10 ** Math.floor(Math.log10(rough));
-  const step = [1, 2, 5, 10].map((n) => n * unit).find((n) => n >= rough);
+  const step = Math.max(known.every(Number.isInteger) ? 1 : 0, [1, 2, 5, 10].map((n) => n * unit).find((n) => n >= rough));
   const from = Math.floor(low / step + 1e-9), to = Math.max(from + 1, Math.ceil(high / step - 1e-9));
   return Array.from({ length: to - from + 1 }, (_, i) => Number(((from + i) * step).toPrecision(12)));
 }
@@ -77,7 +78,8 @@ export function plot() {
       svg("rect", { ...box, class: "chart-hit", rx: 6 }), marks);
     const on = () => { hide(); el.dataset.on = ""; show(i, ...at); };
     el.addEventListener("pointerenter", on);
-    el.addEventListener("pointerleave", hide);
+    // A finger that lifts leaves what it asked for.
+    el.addEventListener("pointerleave", (e) => { if (press || e.pointerType !== "touch") hide(); });
     if (press) {
       el.addEventListener("click", () => press(i));
       el.addEventListener("focus", () => { for (const other of place.querySelectorAll(".chart-band")) other.setAttribute("tabindex", other === el ? 0 : -1); focus = i; if (el.matches(":focus-visible")) on(); });
@@ -125,7 +127,10 @@ function legendOf(items) {
 /// A chart with its legend, drawn again in place.
 export function figure() {
   const { element, put } = plot(), whole = h("div.chart", element);
-  return { element: whole, put: (chart, press) => { put(chart, press); whole.querySelector("ul")?.remove(); whole.append(legendOf(chart.series.map((s) => s.name))); } };
+  return { element: whole, put: (chart, press) => { 
+    put(chart, press);
+    whole.replaceChildren(element, legendOf(chart.series.map((s) => s.name)), ...(press ? [] : [chartTable(chart, chart.title)]));
+  } };
 }
 
 /// The values at the side, with a line across at each. Gives the scale and where the marks start.
@@ -259,7 +264,7 @@ export function chartFigure(chart, remote = false) {
 function chartTable(chart, title) {
   const categories = chart.series.find((s) => s.categories?.length)?.categories || [];
   const rows = Array.from({ length: Math.max(categories.length, ...chart.series.map((s) => s.values?.length || 0)) }, (_, i) =>
-    h("tr", h("th", categories[i] || String(i + 1)), chart.series.map((s) => h("td", s.values?.[i] == null ? "" : number(s.values[i])))));
+    h("tr", h("th", categories[i] || String(i + 1)), chart.series.map((s) => h("td", s.texts?.[i] ?? (s.values?.[i] == null ? "" : number(s.values[i]))))));
   return h("table.sr-only", { "aria-label": `${title} data` },
     h("thead", h("tr", h("th", "Category"), chart.series.map((s, i) => h("th", s.name || `Series ${i + 1}`)))), h("tbody", rows));
 }

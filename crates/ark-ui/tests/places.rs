@@ -5670,6 +5670,10 @@ async fn an_agent_here_puts_an_agent_on_the_linked_computer_in_ask_first() {
         said.contains("scout") && said.contains("vps"),
         "the answer names the agent and its computer: {said}"
     );
+    assert!(
+        said.contains(&format!("\"chats\":[\"{title}\"]")),
+        "the answer names the chat that changed, by its title: {said}"
+    );
     assert_eq!(records_in(dir_a.path(), "agent_change"), 0, "no Undo here");
     assert_eq!(records_in(dir_b.path(), "agent_change"), 0, "nor there");
     assert_eq!(
@@ -5786,6 +5790,113 @@ async fn older_computer(port: u16, updated: Arc<std::sync::atomic::AtomicBool>) 
     mine
 }
 
+/// A chat that cannot be read is answered as such, and the rest of the operation still goes
+/// through: it is not an error of the whole call, which would burn the id and say nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_cannot_be_read_is_answered_and_the_rest_of_the_operation_goes_on() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (_, title, chat) = scout_on_the_server(&a).await;
+    let all = a.call("agents", json!({"all":true})).await.unwrap();
+    let location = row_of(&all, "scout").unwrap()["location"].clone();
+
+    let store = ark_store::Store::open(dir_b.path()).unwrap();
+    let mut record = store.get_session(&chat).unwrap().unwrap();
+    let project =
+        ark_sdk::prelude::ark_core::ProjectId(record["project"].as_str().unwrap().to_string());
+    record["turn_count"] = json!("many");
+    store.put_session(&chat, &project, &record).unwrap();
+
+    let done = b
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": location, "kind": "project", "id": "" },
+                "operation": { "kind": "lower_agents", "input": {
+                    "id": "00000000000000000000000000000004",
+                    "by": { "agent": "lead", "chat": "General" },
+                    "issued_ms": ark_os::time::now_ms(),
+                    "items": [
+                        { "agent": "scout", "chats": [title] },
+                        { "agent": "ghost", "chats": ["General"] },
+                    ],
+                } },
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        done["items"],
+        json!([
+            { "agent": "scout", "chats": [{ "title": title, "outcome": "unreadable" }] },
+            { "agent": "ghost", "chats": [], "ended": true },
+        ]),
+        "{done}"
+    );
+    record["turn_count"] = json!(1);
+    store.put_session(&chat, &project, &record).unwrap();
+    assert_eq!(mode_in(dir_b.path(), &chat), "auto");
+}
+
+/// A stand-in for the computer's address that drops the connection when a lowering comes
+/// through, so the call fails while the link was up and the far side never heard it.
+async fn drops_lowerings(port: u16) -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mine = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut from_a, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut to_b = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    .await
+                    .unwrap();
+                let (mut a_in, mut a_out) = from_a.split();
+                let (mut b_in, mut b_out) = to_b.split();
+                let up = async {
+                    let mut buf = vec![0u8; 16 * 1024];
+                    loop {
+                        let n = a_in.read(&mut buf).await?;
+                        let lowering = buf[..n].windows(12).any(|w| w == b"lower_agents");
+                        if n == 0 || lowering {
+                            return std::io::Result::Ok(());
+                        }
+                        b_out.write_all(&buf[..n]).await?;
+                    }
+                };
+                let down = tokio::io::copy(&mut b_in, &mut a_out);
+                tokio::select! { _ = up => {}, _ = down => {} }
+            });
+        }
+    });
+    mine
+}
+
+/// A call that fails while the link is up may still have reached the computer: the line says
+/// the agent may not have changed, never that it was not changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lowering_whose_call_fails_is_reported_as_not_known() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let through = drops_lowerings(port).await;
+    let a = linked(dir_a.path(), through, &token, Arc::new(AtomicUsize::new(0))).await;
+    let (project, title, chat) = scout_on_the_server(&a).await;
+    let name = project_name(dir_a.path(), &project);
+
+    let mut rx = a.subscribe();
+    let task = ask_lead(&a, lowering(&name, &title)).await;
+    let ask = card(&mut rx).await;
+    a.call("approve", decide(&ask, "allow_once")).await.unwrap();
+    let said = answered(&a, &task).await;
+    assert!(
+        said.contains("\"kind\":\"unknown\"") && said.contains("may not have changed"),
+        "{said}"
+    );
+    assert!(!said.contains("not_changed"), "{said}");
+    assert_eq!(mode_in(dir_b.path(), &chat), "auto");
+}
+
 /// A computer on an older ARK is a dimmed row, "vps needs an update", and nothing is sent. After
 /// it updates while still linked, the next card sends. A computer that joined this runtime is
 /// a dimmed row too.
@@ -5870,9 +5981,8 @@ async fn the_computer_that_holds_the_agents_applies_an_operation_once_and_only_l
     let (_, title, chat) = scout_on_the_server(&a).await;
     let all = a.call("agents", json!({"all":true})).await.unwrap();
     let location = row_of(&all, "scout").unwrap()["location"].clone();
-    let send = |id: &str, issued_ms: u64| {
+    let send_titles = |id: &str, issued_ms: u64, titles: Vec<String>| {
         let (b, location, id) = (b.clone(), location.clone(), id.to_string());
-        let title = title.clone();
         async move {
             b.call(
                 "resource",
@@ -5882,13 +5992,16 @@ async fn the_computer_that_holds_the_agents_applies_an_operation_once_and_only_l
                         "id": id,
                         "by": { "agent": "lead", "chat": "General" },
                         "issued_ms": issued_ms,
-                        "items": [{ "agent": "scout", "chats": [title] }],
+                        "items": [{ "agent": "scout", "chats": titles }],
                     } },
                 }),
             )
             .await
-            .unwrap()
         }
+    };
+    let send = |id: &str, issued_ms: u64| {
+        let sent = send_titles(id, issued_ms, vec![title.clone()]);
+        async move { sent.await.unwrap() }
     };
     let now = || {
         std::time::SystemTime::now()
@@ -5896,7 +6009,7 @@ async fn the_computer_that_holds_the_agents_applies_an_operation_once_and_only_l
             .unwrap()
             .as_millis() as u64
     };
-    let first = "00000000000000000000000000000001";
+    let first = "0000000000000000000000000000000a";
     let put_back = |mode: &'static str| {
         let (b, chat) = (b.clone(), chat.clone());
         let revision = ark_store::Store::open(dir_b.path())
@@ -5918,7 +6031,11 @@ async fn the_computer_that_holds_the_agents_applies_an_operation_once_and_only_l
 
     // A lowering of a chat in Auto.
     let done = send(first, now()).await;
-    assert_eq!(done["items"][0]["chats"], json!([title]), "{done}");
+    assert_eq!(
+        done["items"][0]["chats"],
+        json!([{ "title": title, "outcome": "lowered" }]),
+        "{done}"
+    );
     assert_eq!(mode_in(dir_b.path(), &chat), "manual");
 
     // The same operation again changes nothing, even after the chat is in Auto again.
@@ -5926,6 +6043,11 @@ async fn the_computer_that_holds_the_agents_applies_an_operation_once_and_only_l
     assert_eq!(mode_in(dir_b.path(), &chat), "auto");
     assert_eq!(send(first, now()).await, json!({ "refused": "seen" }));
     assert_eq!(mode_in(dir_b.path(), &chat), "auto", "a repeat changed it");
+
+    // The id is lowercase hex: the same id in capitals is malformed, not a new one.
+    let shouted = send_titles(&first.to_uppercase(), now(), vec![title.clone()]).await;
+    assert!(shouted.is_err(), "capitals passed as a new id");
+    assert_eq!(mode_in(dir_b.path(), &chat), "auto", "capitals lowered it");
 
     // An operation made more than a minute ago, or ahead, changes nothing.
     for issued in [now() - 61_000, now() + 61_000] {
@@ -5941,6 +6063,28 @@ async fn the_computer_that_holds_the_agents_applies_an_operation_once_and_only_l
     // A chat in Plan or Ask first is left as it is.
     put_back("plan").await;
     let done = send("00000000000000000000000000000002", now()).await;
-    assert_eq!(done["items"][0]["chats"], json!([]), "{done}");
+    assert_eq!(
+        done["items"][0]["chats"],
+        json!([{ "title": title, "outcome": "unchanged" }]),
+        "{done}"
+    );
     assert_eq!(mode_in(dir_b.path(), &chat), "plan");
+
+    // Every named chat is answered, one the agent has not got too.
+    put_back("auto").await;
+    let done = send_titles(
+        "00000000000000000000000000000003",
+        now(),
+        vec!["No such chat".into(), title.clone()],
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        done["items"][0]["chats"],
+        json!([
+            { "title": "No such chat", "outcome": "unchanged" },
+            { "title": title, "outcome": "lowered" },
+        ]),
+        "{done}"
+    );
 }

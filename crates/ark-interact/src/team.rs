@@ -4,7 +4,7 @@
 //! ([`TaskSpec::outside`]) and asks before it changes anything.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -183,15 +183,53 @@ pub fn folder(engine: &Engine, path: &str) -> Result<PathBuf> {
     let dir = ark_os::dirs::canonicalize(&given)
         .map_err(|_| anyhow::anyhow!("{path} is not a folder"))?;
     ensure!(dir.is_dir(), "{path} is not a folder");
+    allowed(engine, path, &dir)?;
+    Ok(dir)
+}
+
+/// A folder as [`folder_or_new`] reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    /// The folder, its parent resolved through links.
+    pub dir: PathBuf,
+    /// The last part does not exist yet: the person's yes makes it.
+    pub new: bool,
+}
+
+/// [`folder`], or a folder whose last part is new: its parent exists, and the parent resolved
+/// through links plus that last part passes the same rules. Nothing is made here.
+pub fn folder_or_new(engine: &Engine, path: &str) -> Result<Target> {
+    if let Ok(dir) = folder(engine, path) {
+        return Ok(Target { dir, new: false });
+    }
+    let given = PathBuf::from(path);
+    ensure!(given.is_absolute(), "give the folder's full path: {path}");
+    let (Some(last), Some(parent)) = (given.file_name(), given.parent()) else {
+        bail!("{path} is not a folder");
+    };
+    ensure!(
+        std::fs::symlink_metadata(&given).is_err(),
+        "{path} is not a folder"
+    );
+    let parent = ark_os::dirs::canonicalize(parent)
+        .map_err(|_| anyhow::anyhow!("the folder holding {path} does not exist"))?;
+    ensure!(parent.is_dir(), "the folder holding {path} does not exist");
+    let dir = parent.join(last);
+    allowed(engine, path, &dir)?;
+    Ok(Target { dir, new: true })
+}
+
+/// The rules for a folder an agent works in, on its path with links resolved.
+fn allowed(engine: &Engine, shown: &str, dir: &Path) -> Result<()> {
     let store = ark_os::dirs::canonicalize(engine.store.root())?;
     ensure!(
-        !dir.starts_with(&store) && !store.starts_with(&dir),
-        "{path} holds ARK's own data; pick a folder of the work"
+        !dir.starts_with(&store) && !store.starts_with(dir),
+        "{shown} holds ARK's own data; pick a folder of the work"
     );
     let home = home_dir();
     ensure!(
-        home.is_none_or(|h| !h.starts_with(&dir)),
-        "{path} is the whole home folder or above it; pick a folder of the work"
+        home.is_none_or(|h| !h.starts_with(dir)),
+        "{shown} is the whole home folder or above it; pick a folder of the work"
     );
     // Keys and app data live in the home folder's hidden folders and Library.
     if let Some(under) = home_dir().and_then(|h| dir.strip_prefix(h).ok().map(PathBuf::from)) {
@@ -201,7 +239,7 @@ pub fn folder(engine: &Engine, path: &str) -> Result<PathBuf> {
                 .any(|c| c.as_os_str().to_string_lossy().starts_with('.'));
         ensure!(
             !private,
-            "{path} is private to the person; pick a folder of the work"
+            "{shown} is private to the person; pick a folder of the work"
         );
     }
     if let Some(root) = engine.work_root() {
@@ -211,7 +249,7 @@ pub fn folder(engine: &Engine, path: &str) -> Result<PathBuf> {
             root.display()
         );
     }
-    Ok(dir)
+    Ok(())
 }
 
 fn home_dir() -> Option<PathBuf> {

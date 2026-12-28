@@ -54,8 +54,14 @@ pub fn acts_word(alone: bool) -> &'static str {
 /// The card's own line for whether an agent is Ask first or Auto outside the chats the person is in.
 pub const ACTS_ROW: &str = "Scheduled work and work from other agents";
 
-/// The card's line for several chats that change the same way.
+/// The card's line for more chats than [`CHATS_NAMED`] that change the same way.
 pub const CHATS_ROW: &str = "In its chats";
+
+/// Chats that change the same way are named on one line up to this many.
+pub const CHATS_NAMED: usize = 3;
+
+/// What an agent's row says when the folder it moves to is made when the person allows.
+pub const NEW_FOLDER: &str = "New folder";
 
 /// Custom wording for a consumer's tools. Every method is optional; `None` falls back to the
 /// default.

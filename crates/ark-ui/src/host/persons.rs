@@ -12,7 +12,7 @@ use ark_interact::ark_orchestrate::persons_agents::{
     PersonAgent, PersonsAgents, Resolved, Started, Want, AGENTS_LISTED,
 };
 use ark_interact::ark_orchestrate::{group, AgentRecord, AgentState};
-use ark_interact::labels::{acts_word, mode_word, ACTS_ROW, CHATS_ROW};
+use ark_interact::labels::{acts_word, mode_word, ACTS_ROW, CHATS_NAMED, CHATS_ROW, NEW_FOLDER};
 use ark_interact::links::State;
 use ark_sdk::prelude::ark_core::{ApprovalItem, ItemChange};
 use ark_sdk::prelude::ark_runtime::session::{Session, SessionRecord};
@@ -251,8 +251,9 @@ pub(super) fn chat_title(chat: &SessionRecord) -> String {
     }
 }
 
-/// Several chats that change the same way are one line, "In its chats"; one chat keeps its
-/// title, and chats that change differently keep theirs.
+/// Several chats that change the same way are one line: their titles up to [`CHATS_NAMED`],
+/// else "In its chats (n chats)". One chat keeps its title, and chats that change differently
+/// keep theirs.
 fn merge_chat_rows(item: &mut ApprovalItem) {
     let chats: Vec<&ItemChange> = item.chats.iter().filter(|c| c.title != ACTS_ROW).collect();
     let [first, rest @ ..] = chats.as_slice() else {
@@ -265,8 +266,18 @@ fn merge_chat_rows(item: &mut ApprovalItem) {
     {
         return;
     }
+    let count = chats.len();
+    let title = if count <= CHATS_NAMED {
+        chats
+            .iter()
+            .map(|c| c.title.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    } else {
+        format!("{CHATS_ROW} ({count} chats)")
+    };
     let merged = ItemChange {
-        title: CHATS_ROW.to_string(),
+        title,
         before: first.before.clone(),
         after: first.after.clone(),
     };
@@ -391,6 +402,7 @@ impl Host {
                             project: placed.project.clone(),
                             place: place.clone(),
                             chats: Vec::new(),
+                            not_changed: Vec::new(),
                         });
                         (items.len() - 1, lowerings.len() - 1)
                     });
@@ -433,6 +445,9 @@ impl Host {
             });
             let row = &mut items[at];
             row.chats.push(line);
+            if matches!(change.what, Fixed::Folder { new: true, .. }) {
+                row.note = Some(NEW_FOLDER.to_string());
+            }
             changes.push(change);
         }
         rows_of
@@ -512,11 +527,12 @@ impl Host {
                 )
             }
             Want::Folder { to } => {
-                let dir = ark_interact::team::folder(&self.engine, to).map_err(|error| {
+                let target = ark_interact::team::folder_or_new(&self.engine, to).map_err(|error| {
                     tracing::warn!(%error, "an agent was asked to move to a folder that cannot be used");
                     AgentsError::Folder
                 })?;
-                let to = dir.to_string_lossy().into_owned();
+                let new = target.new;
+                let to = target.dir.to_string_lossy().into_owned();
                 let scope = ProjectId(agent.scope.clone());
                 let own = self.own_folder(&scope)?;
                 let now = self
@@ -529,6 +545,7 @@ impl Host {
                     (own.as_deref() != Some(to.as_str())).then(|| Fixed::Folder {
                         from: own,
                         to: Some(to.clone()),
+                        new,
                     }),
                     ItemChange {
                         title: "Folder".to_string(),
@@ -580,9 +597,9 @@ impl Host {
             self.apply_here(by, changes).await?
         };
         let sent = self.lower_there(by, &far).await;
-        for (lowering, result) in far.into_iter().zip(sent) {
+        for result in sent {
             match result {
-                Ok(()) => applied.far.push(lowering),
+                Ok(done) => applied.far.push(done),
                 Err(error) => applied.left.push(error),
             }
         }
@@ -662,7 +679,7 @@ impl Host {
                 }
                 self.set_chat_mode(chat_id, &record, *to).await
             }
-            Fixed::Folder { from, to } => {
+            Fixed::Folder { from, to, new } => {
                 let orchestrator = self
                     .siblings
                     .project_orchestrator(&ProjectId(change.project.clone()))
@@ -677,6 +694,9 @@ impl Host {
                     return Err(AgentsError::ChangedSince {
                         agent: change.agent.clone(),
                     });
+                }
+                if let (true, Some(path)) = (*new, to) {
+                    self.make_new_folder(path)?;
                 }
                 self.agent_folder_of(&orchestrator, &change.agent, Some(to.as_deref()))
                     .map_err(unavailable)?;
@@ -706,6 +726,20 @@ impl Host {
                 Ok(())
             }
         }
+    }
+
+    /// The folder the person allowed an agent to move into, made now: its parent still exists
+    /// and the path still passes the rules, read again as it is now. A folder made since is
+    /// used as it is.
+    fn make_new_folder(&self, path: &str) -> Result<(), AgentsError> {
+        let target = ark_interact::team::folder_or_new(&self.engine, path).map_err(|error| {
+            tracing::warn!(%error, "a folder the person allowed can no longer be used");
+            AgentsError::Folder
+        })?;
+        if target.new {
+            std::fs::create_dir(&target.dir).map_err(unavailable)?;
+        }
+        Ok(())
     }
 
     /// The title the person gave an agent of a top project, else its name. An agent no longer
@@ -1366,7 +1400,7 @@ mod tests {
         let ask = |agent: &str| Ask {
             agent: agent.into(),
             project: project.clone(),
-            want: Want::ActsAlone { to: Acts::Alone },
+            want: Want::ActsAlone { to: Acts::Auto },
         };
         assert_eq!(
             host.resolve_permissions(&by, &[ask("Bot")]).await.err(),
@@ -1723,7 +1757,12 @@ mod tests {
         );
         for refused in [
             hidden.to_string_lossy().into_owned(),
-            under.path().join("new").to_string_lossy().into_owned(),
+            under
+                .path()
+                .join("missing")
+                .join("new")
+                .to_string_lossy()
+                .into_owned(),
             "projects/ark-trial".to_string(),
             dirs_home(),
         ] {
@@ -1765,9 +1804,20 @@ mod tests {
         assert_eq!(
             same.chats,
             vec![
-                line(CHATS_ROW, "Ask first", "Auto"),
+                line("General, Weekly", "Ask first", "Auto"),
                 line(ACTS_ROW, "Ask first", "Auto")
-            ]
+            ],
+            "up to three chats are named"
+        );
+        let mut many = item(
+            ["A", "B", "C", "D"]
+                .map(|t| line(t, "Ask first", "Auto"))
+                .to_vec(),
+        );
+        merge_chat_rows(&mut many);
+        assert_eq!(
+            many.chats,
+            vec![line(&format!("{CHATS_ROW} (4 chats)"), "Ask first", "Auto")]
         );
         let mut one = item(vec![line("General", "Ask first", "Auto")]);
         merge_chat_rows(&mut one);
@@ -1831,6 +1881,136 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(host.own_folder(&scope).unwrap(), None);
+    }
+
+    fn move_to(path: &str) -> Ask {
+        Ask {
+            agent: "redagro-cmo".into(),
+            project: "redagro".into(),
+            want: Want::Folder { to: path.into() },
+        }
+    }
+
+    /// A folder that does not exist yet is marked on the card and made only when the person
+    /// allows. Undo moves the agent back and leaves the folder.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_move_to_a_new_folder_makes_it_when_allowed_and_undo_leaves_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = two_projects(dir.path()).await;
+        let area = tempfile::tempdir().unwrap();
+        let fresh = std::fs::canonicalize(area.path()).unwrap().join("fresh");
+        let to = fresh.to_string_lossy().into_owned();
+        let scope = ProjectId(redagro(&host).await.agent("redagro-cmo").unwrap().scope);
+
+        let resolved = host
+            .resolve_permissions(&alfred(), &[move_to(&to)])
+            .await
+            .unwrap();
+        assert_eq!(resolved.items[0].note.as_deref(), Some(NEW_FOLDER));
+        assert_eq!(resolved.items[0].chats[0].after, to);
+        assert!(
+            !fresh.exists(),
+            "reading makes nothing, so Not now makes nothing"
+        );
+        assert_eq!(host.own_folder(&scope).unwrap(), None);
+
+        let applied = host
+            .apply_permissions(&alfred(), resolved.changes, Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(applied.changed.len(), 1, "{:?}", applied.left);
+        assert!(fresh.is_dir(), "Allow makes the folder");
+        assert_eq!(
+            host.own_folder(&scope).unwrap().as_deref(),
+            Some(to.as_str())
+        );
+
+        let back = applied.changed[0].reversed();
+        host.apply_permissions(&alfred(), vec![back], Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(host.own_folder(&scope).unwrap(), None);
+        assert!(fresh.is_dir(), "Undo never deletes a folder");
+
+        let again = host
+            .resolve_permissions(&alfred(), &[move_to(&to)])
+            .await
+            .unwrap();
+        assert_eq!(again.items[0].note, None, "it exists now: not a new folder");
+    }
+
+    /// Only the last part may be new, and the whole path passes the rules that an existing folder
+    /// does: through a link too, and again when the person allows.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_folder_needs_a_parent_and_the_same_rules_as_one_that_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = two_projects(dir.path()).await;
+        let home = std::path::PathBuf::from(dirs_home());
+        let under = tempfile::Builder::new()
+            .prefix("ark-new-folder-test-")
+            .tempdir_in(&home)
+            .unwrap();
+        let hidden = under.path().join(".attic");
+        std::fs::create_dir(&hidden).unwrap();
+        let link = under.path().join("link");
+        std::os::unix::fs::symlink(&hidden, &link).unwrap();
+        let dangling = under.path().join("dangling");
+        std::os::unix::fs::symlink(under.path().join("nowhere"), &dangling).unwrap();
+        let text = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
+
+        for refused in [
+            under.path().join("missing").join("new"),
+            link.join("new"),
+            hidden.join("new"),
+            under.path().join(".new"),
+            dangling.clone(),
+            under.path().join("a").join("..").join("new"),
+        ] {
+            let shown = text(refused.clone());
+            assert_eq!(
+                host.resolve_permissions(&alfred(), &[move_to(&shown)])
+                    .await
+                    .err(),
+                Some(AgentsError::Folder),
+                "{shown}"
+            );
+        }
+        assert!(!hidden.join("new").exists());
+        assert!(!under.path().join("missing").exists());
+
+        let fresh = under.path().join("fresh");
+        let resolved = host
+            .resolve_permissions(&alfred(), &[move_to(&text(fresh.clone()))])
+            .await
+            .unwrap();
+        // The parent becomes a link to a hidden folder before the person allows.
+        let parent = under.path().join("parent");
+        std::fs::create_dir(&parent).unwrap();
+        let later = text(parent.join("later"));
+        let resolved_later = host
+            .resolve_permissions(&alfred(), &[move_to(&later)])
+            .await
+            .unwrap();
+        std::fs::remove_dir(&parent).unwrap();
+        std::os::unix::fs::symlink(&hidden, &parent).unwrap();
+        let applied = host
+            .apply_permissions(&alfred(), resolved_later.changes, Vec::new())
+            .await
+            .unwrap();
+        assert!(applied.changed.is_empty());
+        assert_eq!(applied.left, vec![AgentsError::Folder]);
+        assert!(
+            !hidden.join("later").exists(),
+            "nothing was made in the hidden folder"
+        );
+
+        let applied = host
+            .apply_permissions(&alfred(), resolved.changes, Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(applied.changed.len(), 1, "{:?}", applied.left);
+        assert!(fresh.is_dir());
     }
 
     /// The person's agents `alfred` (project `test`) and `redagro-cmo` (project `redagro`), the

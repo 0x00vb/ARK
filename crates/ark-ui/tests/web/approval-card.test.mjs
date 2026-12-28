@@ -279,16 +279,20 @@ test("an agent on another computer lists its chats with only the new mode, and a
 
 test("the line for agents on another computer says what was set there, has no Undo, and names what failed in words to act on", async () => {
   const { context, page, errors } = await open();
-  const far = [{ agent: "redagro-ceo", place: "macbook" }];
+  const far = [{ agent: "redagro-ceo", place: "macbook", chats: ["General", "Weekly plan"], not_changed: [] }];
   const text = async (output) => {
     const n = await page.evaluate((o) => document.querySelectorAll(".agent-change").length + (window.line(o), 0), output);
     const line = page.locator(".agent-change").nth(n);
     return { words: await line.innerText(), undo: await line.locator("button:visible").count() };
   };
-  assert.deepEqual(await text({ change: null, agents: [], far, left: [] }), { words: "Set redagro-ceo to Ask first on macbook.", undo: 0 });
+  assert.deepEqual(await text({ change: null, agents: [], far, left: [] }), { words: "Set redagro-ceo to Ask first on macbook: redagro-ceo (General, Weekly plan).", undo: 0 });
+  assert.deepEqual(
+    await text({ change: null, agents: [], far: [{ ...far[0], chats: ["General"], not_changed: ["Billing"] }], left: [] }),
+    { words: "Set redagro-ceo to Ask first on macbook: redagro-ceo (General). Not changed on macbook: redagro-ceo (Billing).", undo: 0 },
+  );
   assert.deepEqual(
     await text({ change: "ac-1", agents: ["a", "b", "c", "d"], far: [], left: [{ agent: "redagro-ceo", kind: "no_answer", place: "macbook" }] }),
-    { words: "Changed 4 agents. macbook did not answer, redagro-ceo not changed. Undo", undo: 1 },
+    { words: "Changed 4 agents. Undo macbook did not answer, redagro-ceo not changed.", undo: 1 },
   );
   assert.deepEqual(
     await text({ change: null, agents: [], far: [], left: [{ agent: "redagro-ceo", kind: "clock", place: "macbook" }] }),
@@ -299,8 +303,14 @@ test("the line for agents on another computer says what was set there, has no Un
     { words: "Not changed. redagro-ceo not changed on macbook.", undo: 0 },
   );
   assert.deepEqual(
-    await text({ change: "ac-2", agents: ["pal"], far: [{ agent: "a", place: "macbook" }, { agent: "b", place: "macbook" }], left: [] }),
-    { words: "Changed pal. Set 2 agents to Ask first on macbook. Undo", undo: 1 },
+    await text({ change: null, agents: [], far: [], left: [{ agent: "redagro-ceo", kind: "unknown", place: "macbook" }] }),
+    { words: "Not changed. macbook did not answer, redagro-ceo may not have changed.", undo: 0 },
+  );
+  const two = [{ agent: "a", place: "macbook", chats: ["General"], not_changed: [] }, { agent: "b", place: "macbook", chats: ["Chat"], not_changed: [] }];
+  assert.deepEqual(
+    await text({ change: "ac-2", agents: ["pal"], far: two, left: [] }),
+    { words: "Changed pal. Undo Set 2 agents to Ask first on macbook: a (General), b (Chat).", undo: 1 },
+    "Undo comes after what this computer changed and before the far sentence",
   );
   assert.deepEqual(errors, []);
   await context.close();
@@ -405,7 +415,7 @@ test("the line the change leaves has Undo, then Redo for a few seconds, and name
   const output = { change: "ac-1", agents: ["redagro-cmo", "redagro-ceo"], left: [{ agent: "redagro-sales", kind: "changed", why: "x" }] };
   await page.evaluate((o) => window.line(o), output);
   const line = page.locator(".agent-change");
-  assert.equal(await line.innerText(), "Changed 2 agents. redagro-sales was changed since. Undo");
+  assert.equal(await line.innerText(), "Changed 2 agents. Undo redagro-sales was changed since.");
   await line.getByRole("button", { name: "Undo" }).click();
   await page.waitForFunction(() => document.querySelector(".agent-change button").textContent === "Redo");
   assert.equal(await line.innerText(), "Put back redagro-cmo. Redo");

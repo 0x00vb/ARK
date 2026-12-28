@@ -96,9 +96,13 @@ pub enum AgentsError {
     /// The two computers' clocks differ by more than the change allows.
     #[error("the clock of {place} is off, so {agent} was left as it is")]
     ClockOff { agent: String, place: String },
-    /// The computer that holds the agent refused the change, or could not keep it.
+    /// The computer that holds the agent answered that it did not change it.
     #[error("{place} did not change {agent}")]
     NotThere { agent: String, place: String },
+    /// The call to the computer that holds the agent failed or its answer did not read: it may
+    /// have applied the change.
+    #[error("{place} did not answer, so {agent} may not have changed")]
+    NotKnown { agent: String, place: String },
     /// Every agent is already as asked.
     #[error("every agent is already as asked; nothing to change")]
     Unchanged,
@@ -112,7 +116,7 @@ pub enum AgentsError {
     /// the home folder or above it, private to the person (Library, or a hidden part in its
     /// path), or outside the work root. The words give every rule, so the model can tell which
     /// applies to the person.
-    #[error("that folder cannot be used. It must already exist, given by its full path. Refused: the home folder or one above it, ARK's own data, Library, any folder with a hidden part in its path (a name starting with a dot, such as .attic), and, where the work is kept in one folder, any folder outside it")]
+    #[error("that folder cannot be used. It must already exist, given by its full path (a move may also name a new last folder whose parent exists). Refused: the home folder or one above it, ARK's own data, Library, any folder with a hidden part in its path (a name starting with a dot, such as .attic), and, where the work is kept in one folder, any folder outside it")]
     Folder,
     /// A second move in one turn.
     #[error("agents are moved once in a turn; the person asks again for another move")]
@@ -148,6 +152,9 @@ impl AgentsError {
             }
             AgentsError::NotThere { agent, place } => {
                 json!({ "agent": agent, "kind": "not_changed", "place": place, "why": self.to_string() })
+            }
+            AgentsError::NotKnown { agent, place } => {
+                json!({ "agent": agent, "kind": "unknown", "place": place, "why": self.to_string() })
             }
             other => json!({ "why": other.to_string() }),
         }
@@ -194,13 +201,15 @@ pub enum Want {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Acts {
-    Alone,
-    Ask,
+    #[serde(alias = "alone")]
+    Auto,
+    #[serde(alias = "ask")]
+    Manual,
 }
 
 impl Acts {
     pub fn alone(self) -> bool {
-        self == Acts::Alone
+        self == Acts::Auto
     }
 }
 
@@ -234,9 +243,10 @@ impl Change {
                 from: *to,
                 to: *from,
             },
-            Fixed::Folder { from, to } => Fixed::Folder {
+            Fixed::Folder { from, to, .. } => Fixed::Folder {
                 from: to.clone(),
                 to: from.clone(),
+                new: false,
             },
         };
         Change {
@@ -261,10 +271,13 @@ pub enum Fixed {
         from: bool,
         to: bool,
     },
-    /// The agent's own folder; `None` is the one of its project.
+    /// The agent's own folder; `None` is the one of its project. `new`: `to` does not exist yet
+    /// and the person's yes makes it. Undo moves the agent back and leaves the folder.
     Folder {
         from: Option<String>,
         to: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        new: bool,
     },
 }
 
@@ -280,8 +293,12 @@ pub struct Lowering {
     pub project: String,
     /// The computer that holds it.
     pub place: String,
-    /// The titles of its chats, as that computer last listed them.
+    /// The titles of its chats, as that computer last listed them. In an answer
+    /// ([`Applied::far`]): the chats that went to Ask first.
     pub chats: Vec<String>,
+    /// Only in an answer: the chats that the computer left as they were or could not change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_changed: Vec<String>,
 }
 
 /// A call read against the agents as they are now: the changes that can apply, and the rows the
@@ -300,7 +317,8 @@ pub struct Applied {
     /// The kept record that Undo reads. `None` when nothing changed here.
     pub record: Option<String>,
     pub changed: Vec<Change>,
-    /// The agents on other computers that went to Ask first.
+    /// The agents on other computers that went to Ask first, each with the chats that did and
+    /// did not.
     pub far: Vec<Lowering>,
     /// One error per agent left as it was.
     pub left: Vec<AgentsError>,

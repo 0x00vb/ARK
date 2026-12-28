@@ -65,6 +65,7 @@ this computer keeps only its title. An agent placed on a computer that does not 
 | Client | How |
 |---|---|
 | Desktop and ARK on the web | The same page (`crates/ark-ui/web`): the shared approval card, and a result line with Undo |
+| D, review (built) | The id of a `lower_agents` operation is 32 lowercase hex characters, anything else is malformed. A call that fails or an answer that does not read is `AgentsError::NotKnown` ("may not have changed"); `NotThere`, `ChangedSince` and `ClockOff` are for what the computer said. The computer answers every named chat by title (`lowered`, `unchanged`, `unreadable`) and a chat it cannot read does not stop the others. `agents.move` may name a new last folder: its parent exists and the parent resolved through links plus the new part passes the same rules as an existing folder. The card marks the row "New folder", the folder is made at Allow after the rules are read again, Not now makes nothing, and Undo moves the agent back and leaves the folder. The values for acting alone are `auto` and `manual`, as for a chat's mode (`alone` and `ask` still read) |
 | iPhone | The card arrives as an approval (`ARKApproval`): each agent and chat with before and after, Allow and Not now, no Always. The result line shows as the agent's message. Undo from the phone needs a protocol operation |
 
 ## Consequences

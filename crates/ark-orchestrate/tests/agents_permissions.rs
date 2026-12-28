@@ -366,6 +366,7 @@ fn lowering() -> Lowering {
         project: "p-redagro".into(),
         place: "macbook".into(),
         chats: vec!["General".into()],
+        not_changed: Vec::new(),
     }
 }
 
@@ -398,7 +399,7 @@ async fn an_agent_on_another_computer_goes_to_ask_first_on_the_same_card_and_has
     assert_eq!(output["agents"], json!([]));
     assert_eq!(
         output["far"],
-        json!([{ "agent": "Redagro CEO", "place": "macbook" }])
+        json!([{ "agent": "Redagro CEO", "place": "macbook", "chats": ["General"], "not_changed": [] }])
     );
 }
 
@@ -425,6 +426,13 @@ fn an_agent_left_on_another_computer_is_told_in_kinds_a_card_reads() {
                 place: "macbook".into(),
             },
             "not_changed",
+        ),
+        (
+            AgentsError::NotKnown {
+                agent: "Redagro CEO".into(),
+                place: "macbook".into(),
+            },
+            "unknown",
         ),
     ] {
         let left = error.left_json();

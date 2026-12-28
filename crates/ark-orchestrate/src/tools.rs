@@ -701,8 +701,8 @@ impl Adapter for AgentTools {
                                 "chat": { "type": "string", "description": "the chat's title; for chat_mode" },
                                 "to": {
                                     "type": "string",
-                                    "enum": ["plan", "manual", "auto", "alone", "ask"],
-                                    "description": "chat_mode: plan, manual (Ask first) or auto. acts_alone: alone for Auto, or ask for Ask first"
+                                    "enum": ["plan", "manual", "auto"],
+                                    "description": "chat_mode: plan, manual (Ask first) or auto. acts_alone: auto or manual (Ask first)"
                                 }
                             }
                         }
@@ -714,7 +714,7 @@ impl Adapter for AgentTools {
             v.push(
                 ActionDescriptor::new(
                     AGENTS_MOVE,
-                    "move one of the person's agents to another folder on this computer, after the person allows it on one card. Name the agent and its project as agents.list gave them and the folder's full path, a folder that already exists and has no hidden part (a name starting with a dot) in its path. Once in a turn. Never the agent you are, and not an agent on another computer",
+                    "move one of the person's agents to another folder on this computer, after the person allows it on one card. Name the agent and its project as agents.list gave them and the folder's full path: a folder that exists, or a new one whose parent exists (the person's yes makes it), with no hidden part (a name starting with a dot) in its path. Once in a turn. Never the agent you are, and not an agent on another computer",
                     RiskTier::Mutate,
                 )
                 .person_only()
@@ -935,7 +935,9 @@ impl Adapter for AgentTools {
                 let far: Vec<Value> = applied
                     .far
                     .iter()
-                    .map(|l| json!({ "agent": l.title, "place": l.place }))
+                    .map(|l| {
+                        json!({ "agent": l.title, "place": l.place, "chats": l.chats, "not_changed": l.not_changed })
+                    })
                     .collect();
                 let left: Vec<Value> = applied.left.iter().map(AgentsError::left_json).collect();
                 Ok(ActionOutput::json(json!({
@@ -2911,6 +2913,48 @@ mod tests {
                 other => panic!("{kind}: {:?}", other.map(|o| o.output)),
             }
         }
+    }
+
+    #[test]
+    fn acting_alone_is_asked_in_the_words_of_the_card() {
+        let roster = Arc::new(Roster(Default::default()));
+        let tools = AgentTools {
+            orch: std::sync::Weak::new(),
+            agent: "alfred".into(),
+            task: "t".into(),
+            delegates: Vec::new(),
+            contacts: Vec::new(),
+            can_create: false,
+            schedule: None,
+            comes_back: false,
+            opens_chat: false,
+            lists_agents: None,
+            manages_agents: Some(roster),
+            moves_agents: None,
+            reaches_agents: None,
+        };
+        let offered = tools.actions();
+        let permissions = offered
+            .iter()
+            .find(|a| a.name == AGENTS_PERMISSIONS)
+            .unwrap();
+        let to = &permissions.input_schema["properties"]["changes"]["items"]["properties"]["to"];
+        assert_eq!(to["enum"], json!(["plan", "manual", "auto"]), "{to}");
+        for words in ["auto", "manual"] {
+            let ask: Ask = serde_json::from_value(json!({
+                "agent": "a", "project": "p", "setting": "acts_alone", "to": words
+            }))
+            .unwrap();
+            assert!(matches!(ask.want, Want::ActsAlone { .. }), "{words}");
+        }
+        let old: Ask = serde_json::from_value(json!({
+            "agent": "a", "project": "p", "setting": "acts_alone", "to": "alone"
+        }))
+        .unwrap();
+        assert!(
+            matches!(old.want, Want::ActsAlone { to } if to.alone()),
+            "a call written with the old word still reads"
+        );
     }
 
     #[tokio::test]

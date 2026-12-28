@@ -106,6 +106,7 @@ fn moved() -> Change {
         what: Fixed::Folder {
             from: None,
             to: Some("/work/redagro".into()),
+            new: false,
         },
     }
 }

@@ -2934,6 +2934,15 @@ async fn an_agent_on_the_persons_turn_sees_their_agents_of_every_project() {
 /// A model that does nothing unless the person's message holds `zzchange`, and then asks to put
 /// `agent` of `project` in Auto in its chat `Weekly plan`, and says what the call gave.
 fn changes_permissions(agent: &'static str, project: &'static str) -> Arc<MockProvider> {
+    asks_permissions(json!([{
+        "agent": agent, "project": project, "setting": "chat_mode",
+        "chat": "Weekly plan", "to": "auto"
+    }]))
+}
+
+/// A model that does nothing unless the person's message holds `zzchange`, and then asks for
+/// `changes` from `agents.permissions` and says what the call gave.
+fn asks_permissions(changes: Value) -> Arc<MockProvider> {
     Arc::new(MockProvider::new("m", vec![]).with_fallback(move |req| {
         let asked = req.messages.iter().any(|m| {
             m.role == ark_sdk::prelude::ark_model::Role::User && m.content.contains("zzchange")
@@ -2963,13 +2972,7 @@ fn changes_permissions(agent: &'static str, project: &'static str) -> Arc<MockPr
         }
         match results.len() {
             0 => call("load_action", json!({ "name": "agents.permissions" })),
-            1 => call(
-                "agents.permissions",
-                json!({ "changes": [{
-                    "agent": agent, "project": project, "setting": "chat_mode",
-                    "chat": "Weekly plan", "to": "auto"
-                }] }),
-            ),
+            1 => call("agents.permissions", json!({ "changes": changes })),
             _ => say(results[1].clone()),
         }
     }))
@@ -3141,6 +3144,61 @@ async fn an_allowed_change_shows_one_card_and_can_be_put_back_until_it_is_change
         .await
         .unwrap_err();
     assert!(late.to_string().contains("no longer kept"), "{late}");
+}
+
+/// One card that changes a chat and an agent's scheduled work is one record: Undo puts back both.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_undo_puts_back_a_chat_and_acting_alone_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = asks_permissions(json!([
+        { "agent": "Redagro CMO", "project": "redagro", "setting": "chat_mode",
+          "chat": "Weekly plan", "to": "auto" },
+        { "agent": "Redagro CMO", "project": "redagro", "setting": "acts_alone", "to": "auto" },
+    ]));
+    let (host, chat) = the_persons_two_projects(dir.path(), model).await;
+    let mut rx = host.subscribe();
+    let acts_alone = || async {
+        host.call("switch_project", json!({"name":"redagro"}))
+            .await
+            .unwrap();
+        let agents = host.call("agents", json!({})).await.unwrap();
+        host.call("switch_project", json!({"name":"test"}))
+            .await
+            .unwrap();
+        agents[0]["spec"]["allow_mutate"].clone()
+    };
+    assert_eq!(acts_alone().await, false);
+
+    let task = alfred_is_asked(&host).await;
+    let ask = wait_for(&mut rx, "the card", |v| v["kind"] == "approval").await;
+    assert_eq!(
+        ask["request"]["items"][0]["chats"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    host.call(
+        "approve",
+        json!({ "id": ask["id"], "decision": "allow_once" }),
+    )
+    .await
+    .unwrap();
+    finished_task(&host, &task).await;
+    assert_eq!(mode_of(dir.path(), &chat).0, "auto");
+    assert_eq!(acts_alone().await, true);
+    let store = ark_store::Store::open(dir.path()).unwrap();
+    let kept = store.list_records("agent_change", None).unwrap();
+    assert_eq!(kept.len(), 1, "one record for both rows");
+
+    let undone = host
+        .call("agent_change_undo", json!({ "change": kept[0]["id"] }))
+        .await
+        .unwrap();
+    assert_eq!(undone["agents"], json!(["Redagro CMO"]));
+    assert_eq!(undone["left"], json!([]));
+    assert_eq!(mode_of(dir.path(), &chat).0, "manual", "the chat is back");
+    assert_eq!(acts_alone().await, false, "acting alone is back");
 }
 
 /// A chat changed by hand while the card is open is left as it is, and the answer names it.

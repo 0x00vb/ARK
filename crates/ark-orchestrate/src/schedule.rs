@@ -828,6 +828,12 @@ impl ScheduleRecord {
         self.next_ms.is_some()
     }
 
+    /// A schedule an Automation made, from before Automations were removed (ADR 0169). It is
+    /// never loaded or run; its record stays in the store.
+    pub(crate) fn retired(&self) -> bool {
+        self.target.is_some()
+    }
+
     /// Kept in the store: active or paused.
     pub fn kept(&self) -> bool {
         self.active() || self.paused || self.continue_next
@@ -993,7 +999,7 @@ pub fn try_scheduled_projects(store: &ark_store::Store) -> Result<Vec<String>, c
         .map(serde_json::from_value::<ScheduleRecord>)
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
-        .filter(ScheduleRecord::active)
+        .filter(|s| s.active() && !s.retired())
         .map(|s| s.project)
         .collect();
     out.sort();
@@ -1059,11 +1065,10 @@ pub fn projects_with_work(store: &ark_store::Store) -> Vec<String> {
 
 pub fn try_projects_with_work(store: &ark_store::Store) -> Result<Vec<String>, crate::OrchError> {
     let mut out = try_scheduled_projects(store)?;
-    out.extend(crate::automation_projects_with_work(store)?);
     out.extend(
         try_tasks_where(store, |_| true)?
             .into_iter()
-            .filter(|t| !t.state.is_final())
+            .filter(|t| !t.state.is_final() && t.run.is_none())
             .map(|t| t.project),
     );
     out.sort();

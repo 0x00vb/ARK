@@ -191,6 +191,10 @@ pub enum EventKind {
         #[serde(default)]
         says: String,
     },
+    /// An event kind that is no longer written. A stored one of a kind since removed reads as
+    /// this, so a trace from before the removal still opens (ADR 0169).
+    #[serde(other)]
+    Retired,
 }
 
 impl EventKind {

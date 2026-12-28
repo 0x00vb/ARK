@@ -695,35 +695,6 @@ impl Drop for RunLease {
 }
 
 impl Orchestrator {
-    pub(super) fn recover_automations(&self) -> Result<(), OrchError> {
-        let mut after = None;
-        loop {
-            let runs = self.inner.engine.store.transact_records::<_, OrchError>(
-                self.project().id.as_str(),
-                |tx| {
-                    tx.records_states_after(
-                        automation::RUN,
-                        "phase",
-                        &["pending", "running", "waiting_approval"],
-                        after.as_deref(),
-                        100,
-                    )?
-                    .into_iter()
-                    .map(serde_json::from_value::<Run>)
-                    .collect::<Result<Vec<_>, _>>()
-                    .map_err(Into::into)
-                },
-            )?;
-            let Some(last) = runs.last() else {
-                return Ok(());
-            };
-            after = Some(last.id.clone());
-            for run in runs {
-                self.execute_automation_run(&run.id)?;
-            }
-        }
-    }
-
     pub fn execute_automation_run(&self, id: &str) -> Result<Run, OrchError> {
         let (run, acquired) =
             self.inner

@@ -3426,93 +3426,6 @@ async fn automation_answer_after_dead_owner_resumes_durable_checkpoint() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn automation_schedule_admits_revision_and_advances_occurrence_atomically_across_instances() {
-    use crate::automation::*;
-    let (_dir, ark, project) = fixture();
-    let o = Orchestrator::builder(&ark, &project)
-        .models(test_models())
-        .build()
-        .unwrap();
-    let observer = Orchestrator::builder(&ark, &project)
-        .models(test_models())
-        .build()
-        .unwrap();
-    let mut draft = sequence_draft();
-    draft.trigger = Trigger::Schedule {
-        when: When::every_minutes(5),
-    };
-    draft.steps = vec![Step {
-        id: "result".into(),
-        name: "Result".into(),
-        action: StepAction::Result {
-            inputs: vec![Binding::Literal {
-                text: "SCHEDULED_RESULT".into(),
-            }],
-        },
-    }];
-    let saved = o
-        .save_automation("create", None, None, draft.clone())
-        .unwrap();
-    let prepared = o
-        .prepare_automation_activation(&saved.automation, 1)
-        .await
-        .unwrap();
-    let head = o
-        .activate_automation(&saved.automation, &prepared.id, &prepared.digest)
-        .unwrap();
-    let schedule_id = head.schedule.unwrap();
-    let record = o.schedule_record(&schedule_id).unwrap();
-    let slot = record.next_ms().unwrap();
-    assert_eq!(record.target.as_deref(), Some(saved.automation.as_str()));
-    let runs = observer.tick_schedules(slot).await;
-    assert_eq!(runs.len(), 1);
-    let completed = wait_automation(&observer, &runs[0], RunPhase::Completed).await;
-    assert_eq!(completed.output.text, "SCHEDULED_RESULT");
-    assert_eq!(completed.revision.number, 1);
-    assert!(o.tick_schedules(slot).await.is_empty());
-    let next = o.schedule_record(&schedule_id).unwrap();
-    assert_eq!(next.runs, 1);
-    assert!(next.next_ms().unwrap() > slot);
-    assert_eq!(next.last_task.as_deref(), Some(runs[0].as_str()));
-    draft.trigger = Trigger::Manual;
-    let changed = o
-        .save_automation("draft-two", Some(&saved.automation), Some(1), draft)
-        .unwrap();
-    assert_eq!(changed.revision, 2);
-    let second = o.tick_schedules(next.next_ms().unwrap()).await;
-    assert_eq!(second.len(), 1);
-    assert_eq!(
-        wait_automation(&o, &second[0], RunPhase::Completed)
-            .await
-            .revision
-            .number,
-        1
-    );
-    let prepared = o
-        .prepare_automation_activation(&saved.automation, 2)
-        .await
-        .unwrap();
-    o.activate_automation(&saved.automation, &prepared.id, &prepared.digest)
-        .unwrap();
-    assert!(observer
-        .tick_schedules(next.next_ms().unwrap() + 600_000)
-        .await
-        .is_empty());
-    let stopped = observer.schedule_record(&schedule_id).unwrap();
-    assert!(stopped.paused());
-    assert!(stopped.next_ms().is_none());
-    assert_eq!(stopped.runs, 2);
-    assert!(observer.run_schedule_now(&schedule_id).await.is_err());
-    assert_eq!(
-        o.work_page("person", false, None, 50)
-            .unwrap()
-            .entries
-            .len(),
-        2
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn stale_legacy_schedule_dispatch_cannot_cross_adopted_target() {
     let (_dir, ark, project) = fixture();
     let o = Orchestrator::builder(&ark, &project)
@@ -3551,232 +3464,6 @@ async fn stale_legacy_schedule_dispatch_cannot_cross_adopted_target() {
     assert_eq!(durable.next_ms(), Some(slot));
     assert_eq!(durable.runs, 0);
     assert_eq!(durable.target.as_deref(), Some("adopted-definition"));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn automation_schedule_rollback_keeps_occurrence_and_leaves_no_partial_work_or_sessions() {
-    use crate::automation::*;
-    let (dir, ark, project) = fixture();
-    let o = Orchestrator::builder(&ark, &project)
-        .models(test_models())
-        .build()
-        .unwrap();
-    let mut draft = sequence_draft();
-    draft.trigger = Trigger::Schedule {
-        when: When::every_minutes(5),
-    };
-    draft.steps = vec![Step {
-        id: "result".into(),
-        name: "Result".into(),
-        action: StepAction::Result {
-            inputs: vec![Binding::Literal {
-                text: "atomic".into(),
-            }],
-        },
-    }];
-    let saved = o.save_automation("create", None, None, draft).unwrap();
-    let grant = o
-        .prepare_automation_activation(&saved.automation, 1)
-        .await
-        .unwrap();
-    let head = o
-        .activate_automation(&saved.automation, &grant.id, &grant.digest)
-        .unwrap();
-    let schedule = o
-        .schedule_record(head.schedule.as_deref().unwrap())
-        .unwrap();
-    let slot = schedule.next_ms().unwrap();
-    let connection = rusqlite::Connection::open(dir.path().join("meta.db")).unwrap();
-    let count = |table: &str| {
-        connection
-            .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
-                row.get::<_, u64>(0)
-            })
-            .unwrap()
-    };
-    let before = (count("projects"), count("sessions"), count("records"));
-    connection.execute_batch("CREATE TRIGGER refuse_sequence_run BEFORE INSERT ON records WHEN NEW.kind='automation_run' BEGIN SELECT RAISE(ABORT,'injected run storage failure'); END;").unwrap();
-    assert!(o.tick_schedules(slot).await.is_empty());
-    assert_eq!(
-        (count("projects"), count("sessions"), count("records")),
-        before
-    );
-    let reopened = Orchestrator::builder(&ark, &project)
-        .models(test_models())
-        .build()
-        .unwrap();
-    let retained = reopened.schedule_record(&schedule.id).unwrap();
-    assert_eq!(retained.next_ms(), Some(slot));
-    assert_eq!(retained.runs, 0);
-    assert!(retained.last_task.is_none());
-    assert!(reopened
-        .work_page("person", false, None, 50)
-        .unwrap()
-        .entries
-        .is_empty());
-    connection
-        .execute_batch("DROP TRIGGER refuse_sequence_run")
-        .unwrap();
-    let runs = reopened.tick_schedules(slot).await;
-    assert_eq!(runs.len(), 1);
-    wait_automation(&reopened, &runs[0], RunPhase::Completed).await;
-    assert_eq!(reopened.schedule_record(&schedule.id).unwrap().runs, 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn automation_schedule_cutover_skips_unadmitted_old_slot_with_same_when() {
-    use crate::automation::*;
-    let (_dir, ark, project) = fixture();
-    let o = Orchestrator::builder(&ark, &project)
-        .models(test_models())
-        .build()
-        .unwrap();
-    let mut draft = sequence_draft();
-    draft.trigger = Trigger::Schedule {
-        when: When::every_minutes(5),
-    };
-    draft.steps = vec![Step {
-        id: "result".into(),
-        name: "Result".into(),
-        action: StepAction::Result {
-            inputs: vec![Binding::Literal {
-                text: "revision one".into(),
-            }],
-        },
-    }];
-    let saved = o
-        .save_automation("create", None, None, draft.clone())
-        .unwrap();
-    let first = o
-        .prepare_automation_activation(&saved.automation, 1)
-        .await
-        .unwrap();
-    let head = o
-        .activate_automation(&saved.automation, &first.id, &first.digest)
-        .unwrap();
-    let schedule_id = head.schedule.unwrap();
-    let old_slot = now_ms() - 1000;
-    ark.engine()
-        .store
-        .transact_records::<_, OrchError>(project.id.as_str(), |tx| {
-            let mut record: ScheduleRecord =
-                serde_json::from_value(tx.get_record(SCHEDULE, &schedule_id)?.unwrap())?;
-            record
-                .apply(ScheduleEvent::Retime {
-                    next: Some(old_slot),
-                })
-                .unwrap();
-            record.target_since_ms = old_slot - 300_000;
-            tx.put_record(SCHEDULE, &schedule_id, &serde_json::to_value(&record)?)?;
-            Ok(())
-        })
-        .unwrap();
-    draft.steps[0].action = StepAction::Result {
-        inputs: vec![Binding::Literal {
-            text: "revision two".into(),
-        }],
-    };
-    o.save_automation("edit", Some(&saved.automation), Some(1), draft)
-        .unwrap();
-    let second = o
-        .prepare_automation_activation(&saved.automation, 2)
-        .await
-        .unwrap();
-    o.activate_automation(&saved.automation, &second.id, &second.digest)
-        .unwrap();
-    assert!(o.tick_schedules(now_ms()).await.is_empty());
-    let after = o.schedule_record(&schedule_id).unwrap();
-    assert_eq!(after.runs, 0);
-    assert_eq!(after.skipped, 1);
-    assert!(after.next_ms().unwrap() > after.target_since_ms);
-    let runs = o.tick_schedules(after.next_ms().unwrap()).await;
-    assert_eq!(runs.len(), 1);
-    let completed = wait_automation(&o, &runs[0], RunPhase::Completed).await;
-    assert_eq!(completed.revision.number, 2);
-    assert_eq!(completed.output.text, "revision two");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn automation_schedule_run_now_is_idempotent_and_never_moves_next_occurrence() {
-    use crate::automation::*;
-    let (_dir, ark, project) = fixture();
-    let o = Orchestrator::builder(&ark, &project)
-        .models(test_models())
-        .build()
-        .unwrap();
-    let mut draft = sequence_draft();
-    draft.trigger = Trigger::Schedule {
-        when: When::every_minutes(5),
-    };
-    draft.steps = vec![Step {
-        id: "result".into(),
-        name: "Result".into(),
-        action: StepAction::Result {
-            inputs: vec![Binding::Literal {
-                text: "manual result".into(),
-            }],
-        },
-    }];
-    let saved = o
-        .save_automation("create", None, None, draft.clone())
-        .unwrap();
-    let grant = o
-        .prepare_automation_activation(&saved.automation, 1)
-        .await
-        .unwrap();
-    let head = o
-        .activate_automation(&saved.automation, &grant.id, &grant.digest)
-        .unwrap();
-    let schedule_id = head.schedule.unwrap();
-    let next = o.schedule_record(&schedule_id).unwrap().next_ms();
-    let id = o
-        .run_schedule_now_with_key(&schedule_id, "one click")
-        .await
-        .unwrap();
-    wait_automation(&o, &id, RunPhase::Completed).await;
-    assert_eq!(o.schedule_record(&schedule_id).unwrap().next_ms(), next);
-    assert_eq!(
-        o.run_schedule_now_with_key(&schedule_id, "one click")
-            .await
-            .unwrap(),
-        id
-    );
-    o.pause_automation(&saved.automation).unwrap();
-    let paused = o.schedule_record(&schedule_id).unwrap();
-    let other = o
-        .run_schedule_now_with_key(&schedule_id, "run while paused")
-        .await
-        .unwrap();
-    wait_automation(&o, &other, RunPhase::Completed).await;
-    let after = o.schedule_record(&schedule_id).unwrap();
-    assert!(after.paused());
-    assert_eq!(after.next_ms(), paused.next_ms());
-    draft.trigger = Trigger::Manual;
-    o.save_automation("edit", Some(&saved.automation), Some(1), draft)
-        .unwrap();
-    let new_grant = o
-        .prepare_automation_activation(&saved.automation, 2)
-        .await
-        .unwrap();
-    o.activate_automation(&saved.automation, &new_grant.id, &new_grant.digest)
-        .unwrap();
-    assert_eq!(
-        o.run_schedule_now_with_key(&schedule_id, "one click")
-            .await
-            .unwrap(),
-        id
-    );
-    assert!(o
-        .run_schedule_now_with_key(&schedule_id, "new click")
-        .await
-        .is_err());
-    assert_eq!(
-        o.work_page("person", false, None, 50)
-            .unwrap()
-            .entries
-            .len(),
-        2
-    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3857,54 +3544,6 @@ async fn legacy_schedule_run_now_key_is_shared_across_concurrent_instances_and_r
     );
     assert_eq!(reopened.schedule_record(&schedule.id).unwrap().runs, 1);
     assert_eq!(reopened.tasks().len(), 1);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn activation_cutover_rejects_an_occurrence_at_the_exact_watermark() {
-    use crate::automation::*;
-    let (_dir, ark, project) = fixture();
-    let o = Orchestrator::builder(&ark, &project)
-        .models(test_models())
-        .build()
-        .unwrap();
-    let mut draft = sequence_draft();
-    draft.trigger = Trigger::Schedule {
-        when: When::every_minutes(5),
-    };
-    draft.steps = vec![Step {
-        id: "result".into(),
-        name: "Result".into(),
-        action: StepAction::Result { inputs: vec![] },
-    }];
-    let saved = o.save_automation("create", None, None, draft).unwrap();
-    let grant = o
-        .prepare_automation_activation(&saved.automation, 1)
-        .await
-        .unwrap();
-    let head = o
-        .activate_automation(&saved.automation, &grant.id, &grant.digest)
-        .unwrap();
-    let schedule_id = head.schedule.unwrap();
-    let watermark = o.schedule_record(&schedule_id).unwrap().target_since_ms;
-    ark.engine()
-        .store
-        .transact_records::<_, OrchError>(project.id.as_str(), |tx| {
-            let mut record: ScheduleRecord =
-                serde_json::from_value(tx.get_record(SCHEDULE, &schedule_id)?.unwrap())?;
-            record
-                .apply(ScheduleEvent::Retime {
-                    next: Some(watermark),
-                })
-                .unwrap();
-            tx.put_record(SCHEDULE, &schedule_id, &serde_json::to_value(record)?)?;
-            Ok(())
-        })
-        .unwrap();
-    assert!(o.tick_schedules(watermark).await.is_empty());
-    let after = o.schedule_record(&schedule_id).unwrap();
-    assert_eq!(after.runs, 0);
-    assert_eq!(after.skipped, 1);
-    assert!(after.next_ms().unwrap() > watermark);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5526,265 +5165,6 @@ async fn automation_recovers_exact_pending_approval_before_any_new_model_decisio
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn pending_automation_approval_survives_process_exit_for_general_and_agent() {
-    use crate::automation::*;
-    use ark_tools::{ActionOutput, Adapter, RunCtx};
-    use serde_json::json;
-    struct Write(std::path::PathBuf);
-    #[async_trait::async_trait]
-    impl Adapter for Write {
-        fn name(&self) -> &str {
-            "restart"
-        }
-        fn actions(&self) -> Vec<ark_core::ActionDescriptor> {
-            vec![ark_core::ActionDescriptor::new(
-                "restart.write",
-                "Write exactly once after review",
-                ark_core::RiskTier::Mutate,
-            )]
-        }
-        async fn run(
-            &self,
-            _: &str,
-            input: serde_json::Value,
-            _: &RunCtx<'_>,
-        ) -> ark_tools::Result<ActionOutput> {
-            use std::io::Write;
-            let mut file = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.0)?;
-            writeln!(file, "{}", input)?;
-            Ok(ActionOutput::json(input))
-        }
-    }
-    async fn open(
-        root: &std::path::Path,
-        child: bool,
-        native: bool,
-    ) -> (Ark, Project, Orchestrator, Arc<ark_model::MockProvider>) {
-        let reply = if child {
-            ark_model::Completion {
-                content: String::new(),
-                tool_calls: vec![ark_model::ToolCall {
-                    id: "reviewed-call".into(),
-                    name: "restart.write".into(),
-                    arguments: json!({"value":"exact-before-process-exit"}),
-                }],
-                usage: Default::default(),
-            }
-        } else {
-            ark_model::Completion {
-                content: "CONFIRMED_AFTER_RESTART".into(),
-                tool_calls: vec![],
-                usage: Default::default(),
-            }
-        };
-        let provider = Arc::new(ark_model::MockProvider::new("test", vec![reply]));
-        let ark = Ark::builder()
-            .store_root(root)
-            .provider(provider.clone())
-            .tool(Arc::new(Write(root.join("effects.log"))))
-            .profile(AgentProfile {
-                core_actions: vec!["restart.write".into()],
-                approval_classifier: Some(Arc::new(|_, _| "custom-review-class".into())),
-                ..Default::default()
-            })
-            .planner(false)
-            .critic(false)
-            .build()
-            .unwrap();
-        let project = if child {
-            ark.create_project("approval process boundary", "").unwrap()
-        } else {
-            serde_json::from_slice(&std::fs::read(root.join("project.json")).unwrap()).unwrap()
-        };
-        let o = Orchestrator::builder(&ark, &project)
-            .models(Arc::new(
-                crate::Models::builder()
-                    .default_model("test")
-                    .provider("test", provider.clone())
-                    .build(),
-            ))
-            .build()
-            .unwrap();
-        if child && native {
-            o.spawn(
-                AgentSpec::new("reviewer")
-                    .model("test")
-                    .tools(["restart.write"]),
-            )
-            .await
-            .unwrap();
-        }
-        (ark, project, o, provider)
-    }
-    if let Some(root) = std::env::var_os("ARK_TEST_PENDING_APPROVAL_PROCESS") {
-        let root = std::path::PathBuf::from(root);
-        let native = std::env::var("ARK_TEST_PENDING_APPROVAL_NATIVE").unwrap() == "true";
-        let (_ark, project, o, _) = open(&root, true, native).await;
-        let mut draft = sequence_draft();
-        if native {
-            if let StepAction::Agent { target, .. } = &mut draft.steps[0].action {
-                *target = WorkTarget::Agent {
-                    name: "reviewer".into(),
-                };
-            }
-        }
-        draft.authority.actions = vec![AllowedAction {
-            action: "restart.write".into(),
-            inputs: std::collections::BTreeMap::from([("value".into(), Bound::Free)]),
-            unattended: false,
-            per_run: 2,
-            quota: Quota {
-                count: 2,
-                window_ms: 3_600_000,
-            },
-        }];
-        let saved = o.save_automation("new", None, None, draft).unwrap();
-        let run = o
-            .admit_confirmed_test_run(
-                &saved.automation,
-                1,
-                RunOrigin::Manual {
-                    request: "process-exit".into(),
-                },
-                Default::default(),
-            )
-            .await
-            .unwrap();
-        std::fs::write(
-            root.join("project.json"),
-            serde_json::to_vec(&project).unwrap(),
-        )
-        .unwrap();
-        std::fs::write(root.join("run-id"), &run.id).unwrap();
-        if std::env::var("ARK_TEST_PENDING_APPROVAL_AFTER_RESULT").as_deref() == Ok("true") {
-            struct ExitAfterResult;
-            impl ark_runtime::guard::CallGuard for ExitAfterResult {
-                fn check(
-                    &self,
-                    _: &str,
-                    _: &serde_json::Value,
-                    _: Option<&ark_core::ActionDescriptor>,
-                ) -> ark_runtime::guard::Verdict {
-                    ark_runtime::guard::Verdict::Allow
-                }
-                fn prepare(&self, _: &ProjectId, _: &ark_core::Invocation) -> Result<(), String> {
-                    Ok(())
-                }
-                fn started(&self, _: &ProjectId, _: &ark_core::Invocation) -> Result<(), String> {
-                    Ok(())
-                }
-                fn ended(&self, _: &ProjectId, _: &ark_core::Invocation) -> Result<(), String> {
-                    std::process::exit(0)
-                }
-                fn aborted(
-                    &self,
-                    _: &ProjectId,
-                    _: &ark_core::Invocation,
-                    _: bool,
-                ) -> Result<(), String> {
-                    Ok(())
-                }
-            }
-            let mut run = run;
-            run.phase = RunPhase::Running;
-            run.steps[0].phase = StepPhase::Running;
-            run.owner = Some(RunOwner {
-                token: o.inner.execution_token.clone(),
-                pid: std::process::id(),
-                pid_start: process::own_start(),
-            });
-            _ark.engine()
-                .store
-                .put_record(
-                    RUN,
-                    &run.id,
-                    project.id.as_str(),
-                    &serde_json::to_value(&run).unwrap(),
-                )
-                .unwrap();
-            let work = format!("{}/{}", run.id, run.steps[0].id);
-            let scope = ProjectId(run.steps[0].scope.clone());
-            let pending = _ark
-                .engine()
-                .for_work(&work)
-                .run_action(
-                    &scope,
-                    "restart.write",
-                    json!({"value":"exact-before-process-exit"}),
-                    false,
-                )
-                .await
-                .unwrap();
-            let engine = _ark
-                .engine()
-                .for_work(&work)
-                .guarded(Arc::new(ExitAfterResult))
-                .guarded(o.inner.run_guard(&run.id, true).unwrap());
-            let gate = ApprovalGate::new(Arc::new(ark_runtime::FixedApprover(
-                ApprovalDecision::AllowOnce,
-            )));
-            engine
-                .run_pending_with_approval(&scope, &pending.id, &gate)
-                .await
-                .unwrap();
-            panic!("the child must exit after retaining its action result");
-        }
-        o.execute_automation_run(&run.id).unwrap();
-        let waiting = wait_automation(&o, &run.id, RunPhase::WaitingApproval).await;
-        assert_eq!(waiting.questions.len(), 1);
-        assert!(!root.join("effects.log").exists());
-        std::process::exit(0);
-    }
-    for (native, after_result) in [(false, false), (true, false), (false, true)] {
-        let dir = tempfile::tempdir().unwrap();
-        let status = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", "orchestrator::conversation_tests::pending_automation_approval_survives_process_exit_for_general_and_agent", "--nocapture"]).env("ARK_TEST_PENDING_APPROVAL_PROCESS", dir.path()).env("ARK_TEST_PENDING_APPROVAL_NATIVE", native.to_string()).env("ARK_TEST_PENDING_APPROVAL_AFTER_RESULT", after_result.to_string()).status().unwrap();
-        assert!(status.success());
-        let (_ark, _project, o, provider) = open(dir.path(), false, native).await;
-        let run_id = std::fs::read_to_string(dir.path().join("run-id")).unwrap();
-        if after_result {
-            let completed = wait_automation(&o, &run_id, RunPhase::Completed).await;
-            assert_eq!(completed.output.text, "CONFIRMED_AFTER_RESTART");
-            assert_eq!(
-                std::fs::read_to_string(dir.path().join("effects.log"))
-                    .unwrap()
-                    .lines()
-                    .count(),
-                1
-            );
-            assert_eq!(provider.calls.lock().unwrap().len(), 1);
-            continue;
-        }
-        let waiting = wait_automation(&o, &run_id, RunPhase::WaitingApproval).await;
-        assert_eq!(waiting.questions.len(), 1);
-        let question = waiting.questions.values().next().unwrap();
-        assert!(question.action.as_ref().unwrap().invocation.is_some());
-        assert_eq!(
-            question.action.as_ref().unwrap().class,
-            "custom-review-class"
-        );
-        assert!(provider.calls.lock().unwrap().is_empty());
-        assert!(!dir.path().join("effects.log").exists());
-        o.answer_automation_question(
-            &run_id,
-            &question.id,
-            &question.digest,
-            ApprovalDecision::AllowOnce,
-        )
-        .unwrap();
-        let completed = wait_automation(&o, &run_id, RunPhase::Completed).await;
-        assert_eq!(completed.questions.len(), 1);
-        let effects = std::fs::read_to_string(dir.path().join("effects.log")).unwrap();
-        assert_eq!(effects.lines().count(), 1);
-        assert!(effects.contains("exact-before-process-exit"));
-        assert_eq!(provider.calls.lock().unwrap().len(), 1);
-        assert_eq!(completed.output.text, "CONFIRMED_AFTER_RESTART");
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn legacy_schedule_runs_keep_one_item_and_independent_conversations_with_exact_followups() {
     let dir = tempfile::tempdir().unwrap();
     let provider = Arc::new(ark_model::MockProvider::new(
@@ -6136,502 +5516,6 @@ async fn cancelling_an_uncertain_save_retains_any_committed_revision_and_fences_
     assert_eq!(
         reopened.automation_page(None, 100).unwrap().entries.len(),
         1 + usize::from(save.is_ok())
-    );
-}
-
-async fn wait_automation_delivery(o: &Orchestrator, run: &str, delivered: bool) {
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            let value = o
-                .inner
-                .engine
-                .store
-                .get_record("automation_result_post", run)
-                .unwrap()
-                .unwrap();
-            if if delivered {
-                value["state"] == "delivered"
-            } else {
-                !value["error"].is_null()
-            } {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn legacy_adoption_is_explicit_revisioned_and_preserves_policies_history_and_result_delivery()
-{
-    use crate::automation::*;
-    let dir = tempfile::tempdir().unwrap();
-    let provider = Arc::new(ark_model::MockProvider::new(
-        "test",
-        ["Dependency done", "R1 COMPLETE", "R2 COMPLETE"]
-            .into_iter()
-            .map(|text| ark_model::Completion {
-                content: text.into(),
-                tool_calls: vec![],
-                usage: Default::default(),
-            })
-            .collect(),
-    ));
-    let ark = Ark::builder()
-        .store_root(dir.path())
-        .provider(provider.clone())
-        .planner(false)
-        .critic(false)
-        .build()
-        .unwrap();
-    let project = ark.create_project("legacy adoption", "").unwrap();
-    let o = Orchestrator::builder(&ark, &project)
-        .models(Arc::new(
-            crate::Models::builder()
-                .default_model("test")
-                .provider("test", provider.clone())
-                .build(),
-        ))
-        .build()
-        .unwrap();
-    o.spawn(AgentSpec::new("reviewer").model("test"))
-        .await
-        .unwrap();
-    let dependency = o
-        .run("reviewer", TaskSpec::new("Prepare input"))
-        .await
-        .unwrap();
-    let destination = Session::start(ark.engine(), &project.id).unwrap();
-    let book = RuleBook::new(&ark.engine().store);
-    book.put(
-        &ark_core::RuleSet::new("legacy-rule").rule(ark_core::Rule::new(
-            "first",
-            "Preserve the first rule version",
-        )),
-    )
-    .unwrap();
-    let mut task = TaskSpec::new("Original objective")
-        .context("Original explicit context")
-        .after([dependency.id.clone()])
-        .budget(crate::Budget::default().steps(4).tokens(20_000))
-        .report_to(destination.id().as_str());
-    task.rules.push(RuleBinding::new(
-        "legacy-rule",
-        RuleScope::Task("original".into()),
-    ));
-    task.work = Some("original-client-work".into());
-    let schedule = o
-        .schedule("reviewer", task, When::every_minutes(5))
-        .unwrap();
-    o.own_agent(&schedule.id);
-    let original = o
-        .change_schedule(
-            &schedule.id,
-            ScheduleChange {
-                retries: Some(0),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    let before = ark
-        .engine()
-        .store
-        .list_records(DEFINITION, Some(project.id.as_str()))
-        .unwrap()
-        .len();
-    let projected = o.legacy_automation(&schedule.id).unwrap();
-    assert_eq!(
-        ark.engine()
-            .store
-            .list_records(DEFINITION, Some(project.id.as_str()))
-            .unwrap()
-            .len(),
-        before
-    );
-    let adoption = LegacyAdoption {
-        schedule: schedule.id.clone(),
-        expected: projected.version,
-        config: None,
-    };
-    let saved = o
-        .save_automation_source(
-            "adopt",
-            None,
-            None,
-            projected.draft.clone(),
-            Some(adoption.clone()),
-        )
-        .unwrap();
-    let unchanged = o.schedule_record(&schedule.id).unwrap();
-    assert_eq!(unchanged.target, None);
-    assert_eq!(unchanged.next_ms(), original.next_ms());
-    assert_eq!(unchanged.version, original.version);
-    assert!(unchanged.own_agent);
-    let r1 = o.automation(&saved.automation).unwrap();
-    assert!(r1.revision.digest.starts_with("v2:"));
-    assert_eq!(
-        r1.revision.legacy.as_ref().unwrap().rules[0].version,
-        Some(1)
-    );
-    let grant = o
-        .prepare_automation_activation(&saved.automation, 1)
-        .await
-        .unwrap();
-    o.activate_automation(&saved.automation, &grant.id, &grant.digest)
-        .unwrap();
-    assert_eq!(
-        o.save_automation_source("adopt", None, None, projected.draft.clone(), Some(adoption))
-            .unwrap()
-            .revision,
-        1
-    );
-    let mut draft = projected.draft;
-    if let StepAction::Agent { prompt, inputs, .. } = &mut draft.steps[0].action {
-        *prompt = "Changed R2 objective".into();
-        inputs.clear();
-    }
-    o.save_automation("draft-r2", Some(&saved.automation), Some(1), draft)
-        .unwrap();
-    book.put(
-        &ark_core::RuleSet::new("legacy-rule")
-            .rule(ark_core::Rule::new("second", "A later rule version")),
-    )
-    .unwrap();
-    let current = o.schedule_record(&schedule.id).unwrap();
-    assert!(current.own_agent);
-    assert_eq!(current.retries, 0);
-    assert_eq!(current.next_ms(), original.next_ms());
-    let first = o.tick_schedules(current.next_ms().unwrap()).await.remove(0);
-    let completed = wait_automation(&o, &first, RunPhase::Completed).await;
-    assert_eq!(completed.revision.number, 1);
-    assert_eq!(completed.output.text, "R1 COMPLETE");
-    let one = o
-        .task(completed.steps[0].receipt.as_ref().unwrap())
-        .unwrap();
-    assert_eq!(one.objective, "Original objective");
-    assert_eq!(one.context, "Original explicit context");
-    assert_eq!(one.after, vec![dependency.id]);
-    assert_eq!(one.budget.max_tokens, Some(20_000));
-    assert_eq!(one.max_attempts, 1);
-    assert_eq!(one.retry_delay_ms, Some(crate::schedule::RETRY_DELAY_MS));
-    assert_eq!(one.work.as_deref(), Some("original-client-work"));
-    assert_eq!(one.report_to, None);
-    let rules = book.bindings(&RuleScope::Task(one.id)).unwrap();
-    assert!(rules
-        .iter()
-        .any(|binding| binding.ruleset == "legacy-rule" && binding.version == Some(1)));
-    wait_automation_delivery(&o, &first, true).await;
-    let first_posts =
-        ark_runtime::session::posts(ark.engine(), destination.id().as_str(), 0, 100).unwrap();
-    assert_eq!(first_posts.len(), 1);
-    assert_eq!(first_posts[0].1.text, "R1 COMPLETE");
-    ark.engine()
-        .store
-        .transact_records::<_, OrchError>(project.id.as_str(), |tx| {
-            let mut delivery = tx.get_record("automation_result_post", &first)?.unwrap();
-            delivery["state"] = serde_json::json!("pending");
-            tx.put_record("automation_result_post", &first, &delivery)?;
-            Ok(())
-        })
-        .unwrap();
-    o.inner.deliver_automation_reports().unwrap();
-    assert_eq!(
-        ark_runtime::session::posts(ark.engine(), destination.id().as_str(), 0, 100)
-            .unwrap()
-            .len(),
-        1
-    );
-    let grant = o
-        .prepare_automation_activation(&saved.automation, 2)
-        .await
-        .unwrap();
-    o.activate_automation(&saved.automation, &grant.id, &grant.digest)
-        .unwrap();
-    let current = o.schedule_record(&schedule.id).unwrap();
-    let second = o.tick_schedules(current.next_ms().unwrap()).await.remove(0);
-    let completed = wait_automation(&o, &second, RunPhase::Completed).await;
-    assert_eq!(completed.revision.number, 2);
-    assert_eq!(completed.output.text, "R2 COMPLETE");
-    let two = o
-        .task(completed.steps[0].receipt.as_ref().unwrap())
-        .unwrap();
-    wait_automation_delivery(&o, &second, true).await;
-    assert_eq!(two.objective, "Changed R2 objective");
-    assert!(two.context.is_empty());
-    assert_eq!(
-        ark_runtime::session::posts(ark.engine(), destination.id().as_str(), 0, 100)
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(o.schedule_record(&schedule.id).unwrap().runs, 2);
-    assert_eq!(o.schedule_record(&schedule.id).unwrap().failures(), 0);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn adopted_schedule_counts_root_failures_once_pauses_and_resumes_with_success() {
-    use crate::automation::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    struct Credit(Arc<AtomicBool>);
-    #[async_trait::async_trait]
-    impl ark_model::Provider for Credit {
-        fn describe(&self) -> String {
-            "test credit".into()
-        }
-        fn host_controls_tools(&self) -> bool {
-            true
-        }
-        async fn complete(
-            &self,
-            _: &str,
-            _: &[ark_model::Message],
-            _: &[ark_model::ToolDef],
-        ) -> ark_model::Result<ark_model::Completion> {
-            if self.0.load(Ordering::SeqCst) {
-                Err(ark_model::ProviderError::OutOfCredit {
-                    provider: "test".into(),
-                    detail: "Test account has no credit".into(),
-                })
-            } else {
-                Ok(ark_model::Completion {
-                    content: "RECOVERED SUCCESS".into(),
-                    tool_calls: vec![],
-                    usage: Default::default(),
-                })
-            }
-        }
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let failing = Arc::new(AtomicBool::new(true));
-    let provider = Arc::new(Credit(failing.clone()));
-    let ark = Ark::builder()
-        .store_root(dir.path())
-        .provider(provider.clone())
-        .planner(false)
-        .critic(false)
-        .build()
-        .unwrap();
-    let project = ark.create_project("failure settlement", "").unwrap();
-    let models = Arc::new(
-        crate::Models::builder()
-            .default_model("test")
-            .provider("test", provider)
-            .build(),
-    );
-    let o = Orchestrator::builder(&ark, &project)
-        .models(models.clone())
-        .build()
-        .unwrap();
-    o.spawn(AgentSpec::new("reviewer").model("test"))
-        .await
-        .unwrap();
-    let original = o
-        .schedule("reviewer", TaskSpec::new("Report"), When::every_minutes(5))
-        .unwrap();
-    let original = o
-        .change_schedule(
-            &original.id,
-            ScheduleChange {
-                retries: Some(0),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    let projected = o.legacy_automation(&original.id).unwrap();
-    let saved = o
-        .save_automation_source(
-            "adopt",
-            None,
-            None,
-            projected.draft,
-            Some(LegacyAdoption {
-                schedule: original.id.clone(),
-                expected: projected.version,
-                config: None,
-            }),
-        )
-        .unwrap();
-    let grant = o
-        .prepare_automation_activation(&saved.automation, 1)
-        .await
-        .unwrap();
-    o.activate_automation(&saved.automation, &grant.id, &grant.digest)
-        .unwrap();
-    for expected in 1..=3 {
-        let schedule = o.schedule_record(&original.id).unwrap();
-        let id = o
-            .tick_schedules(schedule.next_ms().unwrap())
-            .await
-            .remove(0);
-        wait_automation(&o, &id, RunPhase::Failed).await;
-        let settled = o.schedule_record(&original.id).unwrap();
-        assert_eq!(settled.failures(), expected);
-        assert_eq!(settled.counted(), Some(id.as_str()));
-        o.execute_automation_run(&id).unwrap();
-        assert_eq!(
-            o.schedule_record(&original.id).unwrap().failures(),
-            expected
-        );
-    }
-    let paused = o.schedule_record(&original.id).unwrap();
-    assert!(paused.paused());
-    assert!(paused.next_ms().is_none());
-    assert!(!o.automation(&saved.automation).unwrap().definition.enabled);
-    let reopened = Orchestrator::builder(&ark, &project)
-        .models(models)
-        .build()
-        .unwrap();
-    assert_eq!(
-        reopened.schedule_record(&original.id).unwrap().failures(),
-        3
-    );
-    failing.store(false, Ordering::SeqCst);
-    let grant = reopened
-        .prepare_automation_activation(&saved.automation, 1)
-        .await
-        .unwrap();
-    reopened
-        .activate_automation(&saved.automation, &grant.id, &grant.digest)
-        .unwrap();
-    let resumed = reopened.schedule_record(&original.id).unwrap();
-    assert_eq!(resumed.failures(), 0);
-    let id = reopened
-        .tick_schedules(resumed.next_ms().unwrap())
-        .await
-        .remove(0);
-    wait_automation(&reopened, &id, RunPhase::Completed).await;
-    assert_eq!(
-        reopened.schedule_record(&original.id).unwrap().failures(),
-        0
-    );
-    assert_eq!(reopened.schedule_record(&original.id).unwrap().runs, 4);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn automation_result_outbox_keeps_the_answer_when_posting_fails_and_recovers_without_duplicates(
-) {
-    use crate::automation::*;
-    let dir = tempfile::tempdir().unwrap();
-    let provider = Arc::new(ark_model::MockProvider::new(
-        "test",
-        vec![ark_model::Completion {
-            content: "RETAINED BEFORE DELIVERY".into(),
-            tool_calls: vec![],
-            usage: Default::default(),
-        }],
-    ));
-    let ark = Ark::builder()
-        .store_root(dir.path())
-        .provider(provider.clone())
-        .planner(false)
-        .critic(false)
-        .build()
-        .unwrap();
-    let project = ark.create_project("outbox recovery", "").unwrap();
-    let models = Arc::new(
-        crate::Models::builder()
-            .default_model("test")
-            .provider("test", provider.clone())
-            .build(),
-    );
-    let o = Orchestrator::builder(&ark, &project)
-        .models(models.clone())
-        .build()
-        .unwrap();
-    o.spawn(AgentSpec::new("reviewer").model("test"))
-        .await
-        .unwrap();
-    let destination = Session::start(ark.engine(), &project.id).unwrap();
-    let source = o
-        .schedule(
-            "reviewer",
-            TaskSpec::new("Report").report_to(destination.id().as_str()),
-            When::every_minutes(5),
-        )
-        .unwrap();
-    let projected = o.legacy_automation(&source.id).unwrap();
-    let saved = o
-        .save_automation_source(
-            "adopt",
-            None,
-            None,
-            projected.draft,
-            Some(LegacyAdoption {
-                schedule: source.id,
-                expected: projected.version,
-                config: None,
-            }),
-        )
-        .unwrap();
-    let db = rusqlite::Connection::open(dir.path().join("meta.db")).unwrap();
-    db.execute_batch(&format!("CREATE TRIGGER reject_result_post BEFORE INSERT ON events WHEN NEW.stream='session-posts/{}' BEGIN SELECT RAISE(ABORT,'injected post failure'); END;",destination.id())).unwrap();
-    let run = o
-        .admit_confirmed_test_run(
-            &saved.automation,
-            1,
-            RunOrigin::Manual {
-                request: "manual".into(),
-            },
-            Default::default(),
-        )
-        .await
-        .unwrap();
-    o.execute_automation_run(&run.id).unwrap();
-    let completed = wait_automation(&o, &run.id, RunPhase::Completed).await;
-    assert_eq!(completed.output.text, "RETAINED BEFORE DELIVERY");
-    wait_automation_delivery(&o, &run.id, false).await;
-    assert!(
-        ark_runtime::session::posts(ark.engine(), destination.id().as_str(), 0, 100)
-            .unwrap()
-            .is_empty()
-    );
-    assert!(o.work_detail("person", &run.work).unwrap().entries[0]
-        .delivery_error
-        .is_some());
-    assert_eq!(provider.calls.lock().unwrap().len(), 1);
-    db.execute_batch("DROP TRIGGER reject_result_post").unwrap();
-    ark.engine()
-        .store
-        .transact_records::<_, OrchError>(project.id.as_str(), |tx| {
-            let mut report = tx.get_record("automation_result_post", &run.id)?.unwrap();
-            report["retry_ms"] = serde_json::json!(0);
-            tx.put_record("automation_result_post", &run.id, &report)?;
-            Ok(())
-        })
-        .unwrap();
-    let reopened = Orchestrator::builder(&ark, &project)
-        .models(models)
-        .build()
-        .unwrap();
-    assert_eq!(
-        ark_runtime::session::posts(ark.engine(), destination.id().as_str(), 0, 100)
-            .unwrap()
-            .len(),
-        1
-    );
-    ark.engine()
-        .store
-        .transact_records::<_, OrchError>(project.id.as_str(), |tx| {
-            let mut report = tx.get_record("automation_result_post", &run.id)?.unwrap();
-            report["state"] = serde_json::json!("pending");
-            tx.put_record("automation_result_post", &run.id, &report)?;
-            Ok(())
-        })
-        .unwrap();
-    reopened.inner.deliver_automation_reports().unwrap();
-    assert_eq!(
-        ark_runtime::session::posts(ark.engine(), destination.id().as_str(), 0, 100)
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(provider.calls.lock().unwrap().len(), 1);
-    assert!(
-        reopened.work_detail("person", &run.work).unwrap().entries[0]
-            .delivery_error
-            .is_none()
     );
 }
 
@@ -7401,6 +6285,101 @@ async fn a_refused_move_runs_nothing_and_saves_nothing() {
     ));
 }
 
+#[tokio::test]
+async fn a_store_with_automation_records_opens_and_runs_only_plain_schedules() {
+    let (_dir, ark, project) = fixture();
+    let pid = project.id.as_str().to_string();
+    let first = Orchestrator::builder(&ark, &project)
+        .models(test_models())
+        .build()
+        .unwrap();
+    first.spawn(AgentSpec::new("first")).await.unwrap();
+    let plain = first
+        .schedule("first", TaskSpec::new("plain"), When::every_minutes(5))
+        .unwrap();
+    let retired = first
+        .schedule(
+            "first",
+            TaskSpec::new("automation's"),
+            When::every_minutes(5),
+        )
+        .unwrap();
+    first
+        .inner
+        .change(&retired.id, |s| {
+            s.target = Some("a-1".into());
+            Ok(())
+        })
+        .unwrap();
+    let legacy = first
+        .inner
+        .create_task(
+            "first",
+            TaskSpec::new("a run's task"),
+            Origin::External,
+            None,
+        )
+        .unwrap();
+    first
+        .inner
+        .update_task(&legacy, |t| t.run = Some("r-1".into()));
+    first
+        .inner
+        .save_task(&first.inner.state.lock().unwrap().tasks[&legacy].record);
+    let store = &first.inner.engine.store;
+    store
+        .put_record(
+            "automation_definition",
+            "a-1",
+            &pid,
+            &serde_json::json!({"id": "a-1", "name": "old"}),
+        )
+        .unwrap();
+    store
+        .put_record(
+            "automation_run",
+            "r-1",
+            &pid,
+            &serde_json::json!({"id": "r-1", "automation": "a-1", "phase": "running"}),
+        )
+        .unwrap();
+    store
+        .append_event(
+            &first.inner.stream,
+            &serde_json::json!({
+                "seq": 0, "at_ms": 1, "project": pid,
+                "type": "automation", "automation": "a-1", "run": "r-1"
+            }),
+        )
+        .unwrap();
+    let due = plain.next_ms().unwrap().max(retired.next_ms().unwrap());
+    drop(first);
+
+    let o = Orchestrator::builder(&ark, &project)
+        .models(test_models())
+        .build()
+        .unwrap();
+    assert!(o.events(0, 1000).unwrap().len() >= 2);
+    assert!(!o.task_trace(&legacy).unwrap().is_empty());
+    assert!(
+        o.task(&legacy).is_none(),
+        "a task of an automation run is not loaded"
+    );
+    let ids: Vec<String> = o.schedules().into_iter().map(|s| s.id).collect();
+    assert_eq!(
+        ids,
+        std::slice::from_ref(&plain.id),
+        "an automation's schedule is not loaded"
+    );
+    let started = o.tick_schedules(due).await;
+    assert_eq!(started.len(), 1);
+    assert_eq!(
+        o.task(&started[0]).unwrap().schedule.as_deref(),
+        Some(plain.id.as_str())
+    );
+    assert!(o.run_schedule_now(&retired.id).await.is_err());
+}
+
 async fn schedule_fixture() -> (tempfile::TempDir, Orchestrator, String) {
     let (dir, ark, project) = fixture();
     let o = Orchestrator::builder(&ark, &project)
@@ -7679,33 +6658,6 @@ async fn q4_q5_pausing_or_revoking_an_automation_keeps_slot_and_failures_activat
     let s = o.schedule_record(&schedule).unwrap();
     assert!(s.paused() && s.next_ms().is_none());
     assert_eq!((s.admission_slot_ms, s.failures()), (Some(5), 2));
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn settle_counts_an_automation_run_once_and_a_completed_one_clears_failures() {
-    let (_dir, ark, project) = fixture();
-    let o = Orchestrator::builder(&ark, &project)
-        .models(test_models())
-        .build()
-        .unwrap();
-    let (_, schedule) = scheduled_automation(&o).await;
-    seed_automation_schedule(&o, &schedule);
-    let slot = o.schedule_record(&schedule).unwrap().next_ms().unwrap();
-    let run = o.tick_schedules(slot).await.remove(0);
-    wait_automation(&o, &run, crate::automation::RunPhase::Completed).await;
-    let counted = async {
-        loop {
-            let s = o.schedule_record(&schedule).unwrap();
-            if s.counted() == Some(run.as_str()) {
-                return s;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    let s = tokio::time::timeout(Duration::from_secs(5), counted)
-        .await
-        .unwrap();
-    assert_eq!((s.failures(), s.paused()), (0, false));
 }
 
 #[tokio::test]

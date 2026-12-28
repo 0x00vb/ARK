@@ -228,8 +228,6 @@ impl<'a> OrchestratorBuilder<'a> {
         if tokio::runtime::Handle::try_current().is_ok() {
             orch.spawn_schedule_timer(SCHEDULE_TICK);
             orch.inner.recover(&recover);
-            orch.recover_automations()?;
-            orch.inner.deliver_automation_reports()?;
         }
         Ok(orch)
     }
@@ -1134,34 +1132,6 @@ impl Orchestrator {
 
     /// Where a schedule is: scheduled, running, asking, retrying, succeeded, failed, paused.
     pub fn schedule_state(&self, s: &ScheduleRecord) -> crate::ScheduleState {
-        if s.target.is_some() {
-            use crate::{automation::RunPhase, ScheduleState};
-            let last = match s.last_task.as_deref() {
-                Some(id) => match self.automation_run(id) {
-                    Ok(run) => Some(run),
-                    Err(error) => {
-                        tracing::error!(schedule=%s.id, %error, "could not read the scheduled execution state");
-                        return ScheduleState::Failed;
-                    }
-                },
-                None => None,
-            };
-            if let Some(run) = &last {
-                match run.phase {
-                    RunPhase::Pending | RunPhase::Running => return ScheduleState::Running,
-                    RunPhase::WaitingApproval => return ScheduleState::Asking,
-                    _ => {}
-                }
-            }
-            if s.paused() {
-                return ScheduleState::Paused;
-            }
-            return match last.map(|run| run.phase) {
-                Some(RunPhase::Completed) => ScheduleState::Succeeded,
-                Some(RunPhase::Failed | RunPhase::Interrupted) => ScheduleState::Failed,
-                _ => ScheduleState::Scheduled,
-            };
-        }
         let st = self.inner.state.lock().unwrap();
         let last = s
             .last_task
@@ -1380,26 +1350,17 @@ impl Orchestrator {
                 return Ok(receipt.execution);
             }
         }
-        let durable = self.inner.engine.store.transact_records::<_, OrchError>(
-            self.project().id.as_str(),
-            |tx| {
+        let durable = self
+            .inner
+            .engine
+            .store
+            .transact_records::<_, OrchError>(self.project().id.as_str(), |tx| {
                 tx.get_record(SCHEDULE, id)?
                     .map(serde_json::from_value::<ScheduleRecord>)
                     .transpose()
                     .map_err(Into::into)
-            },
-        )?;
-        if durable
-            .as_ref()
-            .is_some_and(|record| record.target.is_some())
-        {
-            let generated = uuid::Uuid::new_v4().to_string();
-            let run = self
-                .inner
-                .admit_manual_schedule_run(id, request.unwrap_or(&generated))?;
-            self.execute_automation_run(&run.id)?;
-            return Ok(run.id);
-        }
+            })?
+            .filter(|record| !record.retired());
         if let Some(request) = request {
             if let Some(receipt) = self.schedule_run_receipt(id, request)? {
                 return Ok(receipt.execution);
@@ -2460,9 +2421,6 @@ impl Inner {
     /// waits for it, so a pause or a change made meanwhile is never undone. See
     /// [`crate::schedule`] for the rules.
     async fn tick_schedules(&self, now: u64) -> Vec<String> {
-        if let Err(error) = self.deliver_automation_reports() {
-            tracing::error!(%error,"could not recover pending automation result deliveries");
-        }
         let fresh = self
             .engine
             .store
@@ -2478,6 +2436,7 @@ impl Inner {
             Ok(records) => {
                 self.state.lock().unwrap().schedules = records
                     .into_iter()
+                    .filter(|record| !record.retired())
                     .map(|record| (record.id.clone(), record))
                     .collect();
             }
@@ -2496,24 +2455,6 @@ impl Inner {
         };
         let mut started = Vec::new();
         for mut s in due {
-            if s.target.is_some() {
-                match self.dispatch_due_automation(&s.id, now) {
-                    Ok(Some(run)) => {
-                        let id = run.id.clone();
-                        match (Orchestrator { inner: self.arc() }).execute_automation_run(&id) {
-                            Ok(_) => started.push(id),
-                            Err(error) => {
-                                tracing::error!(run=%id, %error, "could not dispatch admitted automation")
-                            }
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        tracing::error!(schedule=%s.id, %error, "could not admit scheduled automation")
-                    }
-                }
-                continue;
-            }
             let Some(slot) = s.next_ms() else { continue };
             let (last, open, made) = {
                 let st = self.state.lock().unwrap();
@@ -2773,12 +2714,14 @@ impl Inner {
                 let Ok(mut r) = serde_json::from_value::<TaskRecord>(v) else {
                     continue;
                 };
+                if r.run.is_some() {
+                    continue;
+                }
                 let pending_result = r.submission.is_some()
                     && r.state != TaskState::Done
                     && store.get_record(results::RESULT, &r.id)?.is_some();
                 let mut execution_lease = None;
-                if r.run.is_none()
-                    && r.submission.is_some()
+                if r.submission.is_some()
                     && (!r.state.is_final() || pending_result)
                     && tokio::runtime::Handle::try_current().is_ok()
                 {
@@ -2795,7 +2738,7 @@ impl Inner {
                     // Its result has not been anywhere yet.
                     r.reported = false;
                     // Work on another computer is still going there.
-                    let alive = if r.run.is_some() || r.elsewhere.is_some() {
+                    let alive = if r.elsewhere.is_some() {
                         true
                     } else if r.submission.is_some() {
                         execution_lease.is_none()
@@ -2882,7 +2825,10 @@ impl Inner {
                         .as_ref()
                         .and_then(|t| st.tasks.get(t))
                         .is_some_and(|t| !t.record.state.is_final());
-                    if s.target.is_some() || s.kept() || open {
+                    if s.retired() {
+                        continue;
+                    }
+                    if s.kept() || open {
                         st.schedules.insert(s.id.clone(), s);
                     } else {
                         let _ = store.delete_record(SCHEDULE, &s.id);

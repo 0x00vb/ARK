@@ -1093,6 +1093,7 @@ pub fn event_line(k: &EventKind) -> Option<(String, Tone)> {
             Tone::Muted,
         ),
         EventKind::Automation { .. }
+        | EventKind::Retired
         | EventKind::Group { .. }
         | EventKind::AgentSpawned { .. }
         | EventKind::AgentState { .. }

@@ -6,9 +6,24 @@ use ark_interact::ark_sdk::prelude::ark_runtime::learn::{self, Signal};
 
 use super::Host;
 
+tokio::task_local! {
+    /// Set while a call of another computer is served: a hub's call on a computer it joined, or
+    /// a joined computer's call on its hub. Such a call is never what the person did here.
+    static PEER: ();
+}
+
+/// Run `call` as a call of another computer: it records no signal.
+pub(super) async fn as_peer<F: std::future::Future>(call: F) -> F::Output {
+    PEER.scope((), call).await
+}
+
 impl Host {
-    /// Keep `signal` for the agent whose own project is `scope`.
+    /// Keep `signal` for the agent whose own project is `scope`, unless a peer computer asked
+    /// for what it records: only the person's own window and paired phone teach an agent.
     pub(super) fn learn_in(&self, scope: &str, signal: Signal) {
+        if PEER.try_with(|_| ()).is_ok() {
+            return;
+        }
         if let Err(error) = learn::record(&self.engine.store, &ProjectId(scope.to_string()), signal)
         {
             tracing::warn!(scope, %error, "could not record what the person did");
@@ -36,7 +51,8 @@ impl Host {
         })
     }
 
-    /// The person changed the model of `chat` to `to`: kept when the chat has a turn.
+    /// The person changed the model of `chat` to `to`: kept when the chat has a turn and
+    /// belongs to an agent (a plain chat has none to learn).
     pub(super) fn learn_model_change(&self, chat: &str, to: &str) {
         let Ok(Some(session)) = self.engine.store.get_session(chat) else {
             return;
@@ -44,7 +60,12 @@ impl Host {
         if session["turn_count"].as_u64().unwrap_or(0) == 0 {
             return;
         }
-        if let Some(project) = session["project"].as_str() {
+        if let Some(project) = session["project"].as_str().filter(|p| {
+            self.orchs
+                .list()
+                .iter()
+                .any(|o| o.agents().iter().any(|a| a.scope == *p))
+        }) {
             let signal = Signal::ModelChanged {
                 chat: chat.to_string(),
                 to: to.to_string(),

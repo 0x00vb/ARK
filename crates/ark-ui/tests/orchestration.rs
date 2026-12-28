@@ -2370,16 +2370,122 @@ async fn waiting_task(
     )
 }
 
+/// A model that saves the notes by default, and on a marker in the message does what an agent
+/// does by itself: `zzlater` hands work off with a brief that holds a lasting sentence,
+/// `zzmake` schedules work whose objective holds one, `zzstop <id>` ends a schedule, `zzbrief`
+/// only answers.
+fn learning_model() -> Arc<MockProvider> {
+    Arc::new(MockProvider::new("m", vec![]).with_fallback(|req| {
+        let text = req
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == ark_sdk::prelude::ark_model::Role::User)
+            .map_or("", |m| m.content.as_str());
+        let used = |name: &str| {
+            req.messages
+                .iter()
+                .any(|m| m.tool_name.as_deref() == Some(name))
+        };
+        let say = |text: &str| Completion {
+            content: text.into(),
+            tool_calls: vec![],
+            usage: Usage::default(),
+        };
+        let call = |name: &str, arguments: Value| Completion {
+            content: String::new(),
+            tool_calls: vec![ToolCall {
+                id: "c".into(),
+                name: name.into(),
+                arguments,
+            }],
+            usage: Usage::default(),
+        };
+        if text.contains("zzbrief") {
+            return say("Noted.");
+        }
+        if text.contains("zzlater") {
+            return if used("work.later") {
+                say("Handed.")
+            } else {
+                call(
+                    "work.later",
+                    json!({ "brief": "I prefer reports in Spanish. Check the stock zzbrief" }),
+                )
+            };
+        }
+        if text.contains("zzmake") {
+            return if used("agents.schedule") {
+                say("Scheduled.")
+            } else {
+                call(
+                    "agents.schedule",
+                    json!({
+                        "objective": "I prefer reports in Spanish. Check the stock zzbrief",
+                        "every_minutes": 60,
+                    }),
+                )
+            };
+        }
+        if let Some((_, rest)) = text.split_once("zzstop ") {
+            return if used("agents.unschedule") {
+                say("Stopped.")
+            } else {
+                let id = rest.split_whitespace().next().unwrap_or("");
+                call("agents.unschedule", json!({ "schedule": id }))
+            };
+        }
+        if text.contains("zzslow") {
+            return if used("notes.slow") {
+                say("Slow.")
+            } else {
+                call("notes.slow", json!({}))
+            };
+        }
+        if req.messages.iter().any(|m| m.tool_call_id.is_some()) {
+            say("Saved.")
+        } else {
+            call("notes.save", json!({}))
+        }
+    }))
+}
+
+/// A task of `scribe` in `chat` with `text`, and the end of it and of `tasks - 1` more.
+async fn turn(
+    host: &Client,
+    rx: &mut tokio::sync::broadcast::Receiver<Value>,
+    chat: &str,
+    text: &str,
+    tasks: usize,
+) {
+    host.call(
+        "submit_task",
+        json!({ "agent": "scribe", "task": { "objective": text, "thread": chat } }),
+    )
+    .await
+    .unwrap();
+    for _ in 0..tasks {
+        let end = task_end(rx).await;
+        assert_eq!(end["event"]["state"], "done", "{text}: {end}");
+    }
+}
+
 /// ADR 0166: what the person does is kept as a signal at the operations they use, once each, and
 /// nowhere else: not in the terminal's `control`, not in what an agent or a plain chat does.
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn every_person_op_records_and_no_agent_path_does() {
     let dir = tempfile::tempdir().unwrap();
-    let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
+    let host = open_with(dir.path(), Arc::new(AtomicUsize::new(0)), learning_model()).await;
     let mut rx = host.subscribe();
+    // The default model settles as the runtime opens: no signal.
+    assert_eq!(
+        learned(dir.path()),
+        Vec::<String>::new(),
+        "settle_default_model"
+    );
     host.call(
         "spawn_agent",
-        json!({ "spec": { "name": "scribe", "tools": ["notes.*"] } }),
+        json!({ "spec": { "name": "scribe", "tools": ["notes.*", "agents.*", "work.*"] } }),
     )
     .await
     .unwrap();
@@ -2446,8 +2552,146 @@ async fn every_person_op_records_and_no_agent_path_does() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "before");
     assert_eq!(learned(dir.path()), ["denied", "stopped", "said", "undone"]);
 
+    // What an agent does by itself keeps nothing, with the person's own turn above it asking
+    // nothing lasting: a brief handed off with `work.later`, a schedule it makes and ends, a
+    // scheduled run, a group member's turn, all whose words hold a lasting sentence.
+    let auto = host
+        .call("agent_conversation_start", json!({ "agent": "scribe" }))
+        .await
+        .unwrap()["conversation"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    turn(&host, &mut rx, &auto, "zzlater please", 2).await;
+    assert_eq!(
+        learned(dir.path()),
+        ["denied", "stopped", "said", "undone"],
+        "a brief handed off with work.later"
+    );
+    turn(&host, &mut rx, &auto, "zzmake please", 1).await;
+    let listed = host
+        .call(
+            "folder_schedule",
+            json!({
+                "project": location["project"],
+                "op": "list",
+                "input": {},
+            }),
+        )
+        .await
+        .unwrap();
+    let schedule = listed[0]["id"].as_str().unwrap().to_string();
+    turn(
+        &host,
+        &mut rx,
+        &auto,
+        &format!("zzstop {schedule} please"),
+        1,
+    )
+    .await;
+    assert_eq!(
+        learned(dir.path()),
+        ["denied", "stopped", "said", "undone"],
+        "agents.schedule and agents.unschedule"
+    );
+
+    let made = host
+        .call(
+            "folder_schedule",
+            json!({
+                "project": location["project"],
+                "op": "set",
+                "input": {
+                    "agent": "scribe",
+                    "objective": "I prefer reports in Spanish. Check the stock zzbrief",
+                    "when": { "every_minutes": 60, "tz": "UTC" },
+                },
+            }),
+        )
+        .await
+        .unwrap();
+    host.call(
+        "folder_schedule",
+        json!({
+            "project": location["project"],
+            "op": "run",
+            "input": { "schedule": made["id"] },
+        }),
+    )
+    .await
+    .unwrap();
+    task_end(&mut rx).await;
+    assert_eq!(
+        learned(dir.path()),
+        ["denied", "stopped", "said", "undone"],
+        "a scheduled run"
+    );
+
+    host.call(
+        "spawn_agent",
+        json!({ "spec": { "name": "helper", "tools": ["notes.*"] } }),
+    )
+    .await
+    .unwrap();
+    let group = host
+        .call(
+            "group_create",
+            json!({
+                "name": "Pair",
+                "members": [
+                    { "project": location["project"], "agent": "scribe" },
+                    { "project": location["project"], "agent": "helper" },
+                ],
+            }),
+        )
+        .await
+        .unwrap();
+    host.call(
+        "group_send",
+        json!({ "id": group["id"], "text": "@scribe I prefer reports in Spanish. zzbrief" }),
+    )
+    .await
+    .unwrap();
+    for _ in 0..200 {
+        let said = host
+            .call("group_messages", json!({ "id": group["id"] }))
+            .await
+            .unwrap();
+        if said["messages"].as_array().unwrap().len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        learned(dir.path()),
+        ["denied", "stopped", "said", "undone"],
+        "a group turn"
+    );
+
+    // An agent's task cut short because its agent is ended is not the person's stop.
+    let slow = host
+        .call(
+            "submit_task",
+            json!({ "agent": "helper", "task": { "objective": "zzslow please" } }),
+        )
+        .await
+        .unwrap();
+    wait_for(&mut rx, "slow task starts", |v| {
+        orch_type(v, "task_started") && v["event"]["task"] == slow["task"]
+    })
+    .await;
+    host.call("terminate_agent", json!({ "agent": "helper" }))
+        .await
+        .unwrap();
+    task_end(&mut rx).await;
+    assert_eq!(
+        learned(dir.path()),
+        ["denied", "stopped", "said", "undone"],
+        "an agent ended while it works"
+    );
+
     // A plain chat: no agent to learn from, so what the person types or stops there keeps
-    // nothing, and a model picked before the chat has a turn is only a choice.
+    // nothing, and a model picked in it, before or after its first turn, is only a choice.
     host.call("model", json!({ "spec": "ollama:first:1b" }))
         .await
         .unwrap();
@@ -2458,97 +2702,51 @@ async fn every_person_op_records_and_no_agent_path_does() {
     .await
     .unwrap();
     wait_for(&mut rx, "turn end", |v| v["kind"] == "turn_finished").await;
-    assert_eq!(
-        learned(dir.path()),
-        ["denied", "stopped", "said", "undone"],
-        "a plain chat"
-    );
-
-    // The chat now has a turn: the window changes its model, two ways.
     host.call("model", json!({ "spec": "ollama:picked:1b" }))
         .await
         .unwrap();
-    let session = host.call("summary", json!({})).await.unwrap()["location"]["session"]
+    let plain = host.call("summary", json!({})).await.unwrap()["location"]["session"]
         .as_str()
         .unwrap()
         .to_string();
     host.call(
         "chat_model",
-        json!({ "session": session, "model": "", "spec": "ollama:other:1b" }),
+        json!({ "session": plain, "model": "", "spec": "ollama:other:1b" }),
+    )
+    .await
+    .unwrap();
+    let kept = ["denied", "stopped", "said", "undone"];
+    assert_eq!(learned(dir.path()), kept, "a plain chat");
+
+    // The agent's chat has had turns: the window changes its model, two ways.
+    host.call(
+        "chat_model",
+        json!({ "session": chat, "model": "", "spec": "ollama:other:1b" }),
     )
     .await
     .unwrap();
     assert_eq!(
         learned(dir.path()),
-        [
-            "denied",
-            "stopped",
-            "said",
-            "undone",
-            "model_changed",
-            "model_changed"
-        ]
+        ["denied", "stopped", "said", "undone", "model_changed"]
     );
-}
-
-/// ADR 0166: "forget that" acts when the person's turn starts, before the agent reads anything,
-/// and the line it leaves is kept with the task for the agent to say.
-#[tokio::test]
-async fn forget_that_acts_at_the_turn_start_and_leaves_its_line() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
-    let mut rx = host.subscribe();
-    host.call(
-        "spawn_agent",
-        json!({ "spec": { "name": "scribe", "tools": ["notes.*"] } }),
-    )
-    .await
-    .unwrap();
-    let chat = asking_chat(&host, "scribe").await;
-    let kept = |dir: &std::path::Path| -> Vec<String> {
-        let store = ark_store::Store::open(dir).unwrap();
-        store
-            .list_records("project_memory", None)
-            .unwrap()
-            .into_iter()
-            .filter(|m| m["state"]["kind"] == "active")
-            .map(|m| m["body"].as_str().unwrap().to_string())
-            .collect()
-    };
-    let (_, ask) = waiting_task(
-        &host,
-        &mut rx,
-        &chat,
-        "Remember I prefer reports in Spanish. Save the notes.",
-    )
-    .await;
-    host.call("approve", json!({ "id": ask, "decision": "allow_once" }))
+    host.call("open_session", json!({ "id": chat }))
         .await
         .unwrap();
-    task_end(&mut rx).await;
-    assert_eq!(kept(dir.path()), ["Remember I prefer reports in Spanish."]);
-
-    let (task, ask) = waiting_task(&host, &mut rx, &chat, "Forget that. Save the notes.").await;
-    assert!(
-        kept(dir.path()).is_empty(),
-        "forgotten before the agent asked anything"
-    );
-    host.call("approve", json!({ "id": ask, "decision": "allow_once" }))
+    host.call("model", json!({ "spec": "ollama:picked:1b" }))
         .await
         .unwrap();
-    task_end(&mut rx).await;
-    let line = ark_store::Store::open(dir.path())
-        .unwrap()
-        .get_record("learn_forgot", &task)
-        .unwrap()
-        .expect("the line is kept with the task");
-    assert!(
-        line["line"]
-            .as_str()
-            .unwrap()
-            .starts_with("Forgot \"Remember I prefer"),
-        "{line}"
-    );
+    let kept = [
+        "denied",
+        "stopped",
+        "said",
+        "undone",
+        "model_changed",
+        "model_changed",
+    ];
+    assert_eq!(learned(dir.path()), kept);
+    host.call("open_session", json!({ "id": plain }))
+        .await
+        .unwrap();
 }
 
 struct Poisoned;

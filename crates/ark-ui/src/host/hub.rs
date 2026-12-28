@@ -133,7 +133,7 @@ impl Host {
         params: Value,
     ) -> anyhow::Result<Value> {
         let asked = (method == "chat_resource").then(|| params.clone());
-        let answer = Box::pin(self.call(method, params)).await?;
+        let answer = Box::pin(super::learn::as_peer(self.call(method, params))).await?;
         if let Some(asked) = asked {
             self.note_hub_open(&asked, &answer);
         }
@@ -1108,6 +1108,15 @@ impl Host {
     /// of `member_scope`: the call was judged on its own already). The computer is known by
     /// the dial its stream came in, never by anything it sent.
     pub(crate) async fn member_call(
+        self: &Arc<Self>,
+        computer: &str,
+        method: &str,
+        params: Value,
+    ) -> anyhow::Result<Value> {
+        super::learn::as_peer(self.member_call_scoped(computer, method, params)).await
+    }
+
+    async fn member_call_scoped(
         self: &Arc<Self>,
         computer: &str,
         method: &str,

@@ -2,8 +2,8 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use ark_core::{
-    ActionDescriptor, InvocationId, MemorySource, MemoryState, NoteId, ProjectId, ProjectMemory,
-    RiskTier, SessionId,
+    ActionDescriptor, InvocationId, LessonScope, MemorySource, MemoryState, NoteId, ProjectId,
+    ProjectMemory, RiskTier, SessionId,
 };
 use ark_model::estimate_tokens;
 use ark_store::Store;
@@ -344,6 +344,20 @@ fn forget_request(sentence: &str) -> Option<Vec<String>> {
     )
 }
 
+/// Whether `m` is an active lesson `agent` may read: one for the person or the project, or one
+/// that `agent` itself learned for itself (ADR 0166). An agent's own lesson is no other's.
+fn lesson_for(m: &ProjectMemory, agent: Option<&str>) -> bool {
+    let Some(lesson) = &m.lesson else {
+        return false;
+    };
+    m.state == MemoryState::Active
+        && (lesson.scope != LessonScope::Agent
+            || matches!(
+                (&m.source, agent),
+                (MemorySource::Learned { agent: owner }, Some(asking)) if owner == asking
+            ))
+}
+
 /// The newest first of the active sentences the person said in the chats of `project`.
 fn kept_said(store: &Store, project: &ProjectId) -> Result<Vec<ProjectMemory>, AgentError> {
     let mut v: Vec<_> = store
@@ -455,13 +469,15 @@ fn retire_lessons_on(store: &Store, project: &ProjectId, about: &str) -> Result<
 
 /// The person asks to forget what is kept (ADR 0136, 0166): "forget that" forgets the newest
 /// sentence they said, else the newest lesson; "forget the reports" forgets every sentence and
-/// lesson that shares a word with what they named. Lessons are those of `project` and `also`.
-/// `None`: the message asks nothing of the kind. Otherwise the line to tell them: what was
-/// forgotten, or that nothing kept matches.
+/// lesson that shares a word with what they named. Lessons are those of `project` and `also`
+/// that `agent` may read: another agent's own lessons are not its to forget. `None`: the
+/// message asks nothing of the kind. Otherwise the line to tell them: what was forgotten, or
+/// that nothing kept matches.
 pub fn forget_that(
     store: &Store,
     project: &ProjectId,
     also: Option<&ProjectId>,
+    agent: Option<&str>,
     session: &SessionId,
     input: &str,
 ) -> Result<Option<String>, AgentError> {
@@ -477,7 +493,7 @@ pub fn forget_that(
         let mut lessons = Vec::new();
         for p in std::iter::once(project).chain(also) {
             for m in store.project_memories(p)? {
-                if m.lesson.is_some() && m.state == MemoryState::Active {
+                if lesson_for(&m, agent) {
                     lessons.push((p, m));
                 }
             }
@@ -609,12 +625,14 @@ pub fn offered(store: &Store, project: &ProjectId, input: &str) -> Result<bool, 
 /// The lessons a run starts with, one line each (ADR 0166). No model call: a lesson is chosen by
 /// 0079's score (the words of its topic and when, three times, and of its body, once; three
 /// or more) or because it applies `always`. They come from `project` and `also`, the project
-/// of the orchestrated agent's group, up to [`LESSON_TOKENS`]. The harness picks them once and
+/// of the orchestrated agent's group, up to [`LESSON_TOKENS`], and only the lessons `agent` may
+/// read (`lesson_for`). The harness picks them once and
 /// keeps them for the whole run, so the first message holds the same lessons at every step.
 pub fn lessons(
     store: &Store,
     project: &ProjectId,
     also: Option<&ProjectId>,
+    agent: Option<&str>,
     task: &str,
 ) -> Result<Vec<String>, AgentError> {
     let query = words(task);
@@ -623,8 +641,10 @@ pub fn lessons(
     let mut ranked = Vec::new();
     for p in std::iter::once(project).chain(also.filter(|a| *a != project)) {
         for m in store.project_memories(p)? {
-            let Some(lesson) = &m.lesson else { continue };
-            if m.state != MemoryState::Active || m.updated_at < stale {
+            let Some(lesson) = m.lesson.as_ref().filter(|_| lesson_for(&m, agent)) else {
+                continue;
+            };
+            if m.updated_at < stale {
                 continue;
             }
             let always = lesson.when.trim().eq_ignore_ascii_case("always");
@@ -834,5 +854,72 @@ impl Snapshot<'_> {
             return Err(AgentError::MemoryChanged);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ark_core::{Lesson, LessonScope};
+
+    use super::*;
+
+    fn lesson(store: &Store, project: &ProjectId, topic: &str, body: &str) {
+        store
+            .record_lesson(
+                project,
+                "scribe",
+                &format!("{LESSON}{topic}"),
+                body,
+                Lesson {
+                    scope: LessonScope::Person,
+                    when: "always".into(),
+                    evidence: vec![],
+                    missed: 0,
+                },
+            )
+            .unwrap();
+    }
+
+    /// A lesson written after a run picked its lessons does not change what the run's check
+    /// compares against, while a correction the person writes does (ADR 0166).
+    #[test]
+    fn a_lesson_written_during_a_run_leaves_the_snapshot_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let project = ark_core::Project::new("one", "");
+        store.put_project(&project).unwrap();
+        let (p, task) = (project.id, "write the report");
+        lesson(&store, &p, "short", "Keep answers short.");
+        let lessons = lessons(&store, &p, None, Some("scribe"), task).unwrap();
+        assert_eq!(lessons.len(), 1);
+        let selected = recall(&store, &p, &lessons, task, 6000).unwrap();
+        assert!(selected.is_some());
+        let snapshot = Snapshot {
+            store: &store,
+            project: &p,
+            lessons: &lessons,
+            task,
+            budget: 6000,
+            selected: &selected,
+        };
+        snapshot.check().unwrap();
+
+        lesson(&store, &p, "dates", "Write dates as YYYY-MM-DD.");
+        snapshot.check().unwrap();
+
+        let session = SessionId::new();
+        store
+            .create_session(session.as_str(), &p, &json!({}))
+            .unwrap();
+        store
+            .record_memory(
+                &p,
+                "report",
+                "Use a table for the report.",
+                MemorySource::Person { session },
+                None,
+            )
+            .unwrap();
+        assert!(matches!(snapshot.check(), Err(AgentError::MemoryChanged)));
     }
 }

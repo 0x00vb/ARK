@@ -163,3 +163,21 @@ fn signals_are_pruned_by_age_by_read_and_to_two_hundred() {
         "the oldest go first"
     );
 }
+
+#[test]
+fn a_model_spec_that_holds_a_key_or_is_very_long_is_not_kept() {
+    let (_dir, engine, project) = open();
+    let changed = |to: &str| Signal::ModelChanged {
+        chat: "c1".into(),
+        to: to.into(),
+    };
+    for spec in [
+        "custom:sk-ant-api03-abcdefghijklmnop",
+        &format!("custom:{}", "m".repeat(300)),
+    ] {
+        learn::record(&engine.store, &project, changed(spec)).unwrap();
+    }
+    assert!(learn::signals(&engine.store, &project).unwrap().is_empty());
+    learn::record(&engine.store, &project, changed("ollama:a:1b")).unwrap();
+    assert_eq!(learn::signals(&engine.store, &project).unwrap().len(), 1);
+}

@@ -275,7 +275,7 @@ pub struct Harness {
     conversation: Option<String>,
     /// Where lessons for the person and the project are kept, when it is not the project the
     /// run works in (ADR 0166).
-    lessons_from: Option<ProjectId>,
+    lessons_from: Option<(String, ProjectId)>,
     /// What the person asked to forget as the turn began, for the agent to say.
     forgot: Option<String>,
     approvals: Option<Arc<ApprovalGate>>,
@@ -607,10 +607,10 @@ impl Harness {
         self.conversation = digest.filter(|d| !d.trim().is_empty());
         self
     }
-    /// Also load the lessons kept in `project`, where an orchestrated agent's group keeps those
-    /// for the person and the project (ADR 0166). Read only.
-    pub fn lessons_from(mut self, project: ProjectId) -> Self {
-        self.lessons_from = Some(project);
+    /// Run as `agent` of the group whose project is `project`: also load the lessons kept
+    /// there for the person and the project, and the agent's own (ADR 0166). Read only.
+    pub fn lessons_from(mut self, agent: impl Into<String>, project: ProjectId) -> Self {
+        self.lessons_from = Some((agent.into(), project));
         self
     }
     /// Tell the agent what it forgot when the person's turn began, for it to say plainly
@@ -3135,7 +3135,11 @@ impl Harness {
         project: &ProjectId,
         task: &str,
     ) -> Result<Vec<String>, AgentError> {
-        crate::memory::lessons(&engine.store, project, self.lessons_from.as_ref(), task)
+        let (agent, group) = match &self.lessons_from {
+            Some((agent, group)) => (Some(agent.as_str()), Some(group)),
+            None => (None, None),
+        };
+        crate::memory::lessons(&engine.store, project, group, agent, task)
     }
 
     fn project_block(&self, engine: &Engine, project: &ProjectId) -> Result<String, AgentError> {

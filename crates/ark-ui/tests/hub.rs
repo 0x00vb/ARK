@@ -1815,6 +1815,114 @@ async fn a_computer_answers_the_teams_questions_but_not_those_of_its_own_turns()
     );
 }
 
+/// The signals the store in `dir` kept of what its person did (ADR 0166).
+fn signals(dir: &Path) -> usize {
+    ark_store::Store::open(dir)
+        .unwrap()
+        .list_records("learn_signal", None)
+        .unwrap()
+        .len()
+}
+
+/// ADR 0166: only the person's own window teaches an agent. A denial or a model change that a
+/// joined computer makes on its hub, or the hub on a computer it holds, is served and records
+/// nothing there; the person's own window, in the same place, does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn what_another_computer_does_teaches_no_agent() {
+    use ark_sdk::prelude::ApprovalDecision;
+    let t = team().await;
+    let (hub_dir, b_dir) = (t._dirs[0].path(), t._dirs[1].path());
+    assert!(
+        until(40, async || {
+            let listed = rows(&t.a).await;
+            !named(&listed, "cloud").is_empty() && !named(&listed, "scout").is_empty()
+        })
+        .await
+    );
+    let asking = async |host: &Arc<Host>, agent: &str| -> String {
+        let started =
+            project_call(host, "agent_conversation_start", json!({ "agent": agent })).await;
+        let chat = started["conversation"].as_str().unwrap().to_string();
+        host.call(
+            "chat_execution_mode",
+            json!({ "session": chat, "mode": "manual", "revision": 0 }),
+        )
+        .await
+        .unwrap();
+        chat
+    };
+    // The next question of `agent` that no earlier one of this test had, as `links` shows it.
+    let known = std::sync::Mutex::new(Vec::<String>::new());
+    let question = async |links: &ark_interact::links::Links, agent: &str| {
+        let mut found = None;
+        let shown = until(30, async || {
+            found = links.items().into_iter().find(|i| {
+                i.is_question()
+                    && i.agent.as_deref() == Some(agent)
+                    && !known.lock().unwrap().contains(&i.id)
+            });
+            found.is_some()
+        })
+        .await;
+        assert!(shown, "{agent}'s question shows");
+        let item = found.unwrap();
+        known.lock().unwrap().push(item.id.clone());
+        item
+    };
+    let ask = async |host: &Arc<Host>, agent: &str, chat: &str| {
+        project_call(
+            host,
+            "submit_task",
+            json!({ "agent": agent, "task": { "objective": "file the notes", "thread": chat } }),
+        )
+        .await;
+    };
+    let deny = |id: &str| json!({ "id": id, "decision": "deny" });
+
+    // 1. A computer that joined this runtime denies a question of the hub's own agent.
+    let cloud_chat = asking(&t.hub.host, "cloud").await;
+    ask(&t.hub.host, "cloud", &cloud_chat).await;
+    let asked = question(&t.a.links(), "cloud").await;
+    t.a.links()
+        .answer(&t.place, &asked.id, ApprovalDecision::Deny)
+        .await
+        .unwrap();
+    assert_eq!(signals(hub_dir), 0, "a member's denial");
+    // The person's own window, there, denying the next one.
+    ask(&t.hub.host, "cloud", &cloud_chat).await;
+    let own = question(&t.a.links(), "cloud").await;
+    t.hub.host.call("approve", deny(&own.id)).await.unwrap();
+    assert_eq!(signals(hub_dir), 1, "the hub's own window");
+
+    // 2. The hub denies a question of an agent on a computer it holds, and changes the model of
+    // its chat.
+    let scout_chat = asking(&t.b, "scout").await;
+    ask(&t.b, "scout", &scout_chat).await;
+    let theirs = question(&t.hub.host.links(), "scout").await;
+    t.hub
+        .host
+        .links()
+        .answer("mac-b", &theirs.id, ApprovalDecision::Deny)
+        .await
+        .unwrap();
+    assert_eq!(signals(b_dir), 0, "a hub's denial");
+    ask(&t.b, "scout", &scout_chat).await;
+    let mine = question(&t.hub.host.links(), "scout").await;
+    t.b.call("approve", deny(&mine.id)).await.unwrap();
+    assert_eq!(signals(b_dir), 1, "the computer's own window");
+
+    let model = json!({ "session": scout_chat, "model": "", "spec": "ollama:other:1b" });
+    t.hub
+        .host
+        .links()
+        .chat("mac-b", "chat_model", model.clone())
+        .await
+        .unwrap();
+    assert_eq!(signals(b_dir), 1, "a hub's model change");
+    t.b.call("chat_model", model).await.unwrap();
+    assert_eq!(signals(b_dir), 2, "the computer's own window");
+}
+
 /// The names of the places a window lists.
 fn place_names(places: &Value) -> Vec<String> {
     places["places"]

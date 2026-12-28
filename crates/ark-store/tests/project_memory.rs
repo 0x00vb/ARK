@@ -615,3 +615,34 @@ fn a_lesson_is_retired_when_missed_twice_by_a_note_or_when_nobody_confirms_it() 
     );
     assert_eq!(store.project_memories(&p).unwrap().len(), 1);
 }
+
+#[test]
+fn a_memory_stored_before_lessons_loads_without_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let (p, s) = project(&store, "one");
+    let id = "0197a3d0-0000-7000-8000-000000000001";
+    let old = json!({
+        "id": id,
+        "project": p.as_str(),
+        "topic": "report format",
+        "body": "Use a table.",
+        "source": { "kind": "person", "session": s.as_str() },
+        "state": { "kind": "active" },
+        "replaces": null,
+        "reviewed_by": s.as_str(),
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-01-02T03:04:05Z",
+    });
+    store
+        .put_record("project_memory", id, p.as_str(), &old)
+        .unwrap();
+    let listed = store.project_memories(&p).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].lesson, None);
+    assert_eq!(store.project_memory(&p, id).unwrap().body, "Use a table.");
+    let saved = store
+        .review_memory(&p, id, MemoryReview::Forget, &s)
+        .unwrap();
+    assert_eq!(saved.state, MemoryState::Forgotten);
+}

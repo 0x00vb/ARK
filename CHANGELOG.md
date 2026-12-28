@@ -8,6 +8,9 @@
   sentences it kept as the person wrote them, not a `(usize, usize)`. It no longer forgets:
   `memory::forget_that` does, when the person's turn starts.
 - `ark_runtime::memory::recall` takes the lessons the run picked (`&[String]`) before the task.
+  `memory::lessons` and `memory::forget_that` take the asking agent's name (`Option<&str>`), and
+  `Harness::lessons_from` takes it with the group's project: a lesson of scope `Agent` is read and
+  forgotten only by the agent it was learned for.
 - `MemorySource::Learned { agent }` and `ProjectMemory.lesson: Option<Lesson>` (serde default,
   skipped when none): a `match` on `MemorySource` needs the new arm; a struct literal needs the
   field. `ark_store::Store::record_memory` refuses `Learned`; use `record_lesson`.
@@ -15,10 +18,11 @@
 ### Added
 
 - Signals from the person's actions (ADR 0166): `ark_runtime::learn::{Signal, record, signals}`
-  keep a stop, a refused approval, a model change on a chat with a turn, an undone file and a
-  sentence ADR 0136 kept, as `learn_signal` records of the agent's project (30 days, 200 an
-  agent, 14 days once read). Recorded only at the window's and the phone's operations; text only
-  for a sentence, never one with a secret. `ark_runtime::memory::secret_text`. Nothing reads
+  keep a stop, a refused approval, a model change on an agent's chat with a turn, an undone
+  file and a sentence ADR 0136 kept, as `learn_signal` records of the agent's project (30 days,
+  200 an agent, 14 days once read). Recorded only at the person's own window and paired phone:
+  never for a call of a joined computer or of a hub. Text only for a sentence, never one with a
+  secret; a model spec with a key in it is dropped. `ark_runtime::memory::secret_text`. Nothing reads
   them yet.
 - Lessons (ADR 0166): `Store::{record_lesson, note_lesson}`, `ark_core::{Lesson, LessonScope}`,
   `memory::{lessons, forget_lesson}`. A lesson is project memory (topic `lesson-...`), active on

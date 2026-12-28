@@ -2377,6 +2377,76 @@ fn app(dir: &std::path::Path) -> App {
     app_with_provider(dir, model())
 }
 
+/// Calls `saver.save` once, then answers.
+fn saving_model() -> Arc<MockProvider> {
+    Arc::new(MockProvider::new("m", vec![]).with_fallback(|req| {
+        if req.messages.iter().any(|m| m.tool_call_id.is_some()) {
+            Completion {
+                content: "Saved.".into(),
+                tool_calls: vec![],
+                usage: Usage::default(),
+            }
+        } else {
+            Completion {
+                content: String::new(),
+                tool_calls: vec![ToolCall {
+                    id: "c".into(),
+                    name: "saver.save".into(),
+                    arguments: json!({}),
+                }],
+                usage: Usage::default(),
+            }
+        }
+    }))
+}
+
+struct Saver;
+
+#[async_trait::async_trait]
+impl Adapter for Saver {
+    fn name(&self) -> &str {
+        "saver"
+    }
+    fn actions(&self) -> Vec<ActionDescriptor> {
+        vec![ActionDescriptor::new(
+            "saver.save",
+            "save the notes",
+            RiskTier::Mutate,
+        )]
+    }
+    async fn run(
+        &self,
+        _action: &str,
+        _i: Value,
+        _c: &RunCtx<'_>,
+    ) -> ark_tools::Result<ActionOutput> {
+        Ok(ActionOutput::json(json!({ "ok": true })))
+    }
+}
+
+/// `app_with_provider`, with an action that changes something and so asks first.
+fn app_asking(dir: &std::path::Path, provider: Arc<dyn ark_model::Provider>) -> App {
+    let ark = Ark::builder()
+        .store_root(dir)
+        .tool(Arc::new(Notes))
+        .tool(Arc::new(Saver))
+        .profile(
+            AgentProfile::builder()
+                .core_actions(["notes.read", "saver.save"])
+                .build(),
+        )
+        .provider(provider)
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    App::new("Test").ark(ark).orchestrate(|ark, project, gate| {
+        Ok(Orchestrator::builder(ark, project)
+            .approvals(gate)
+            .build()?)
+    })
+}
+
 fn app_with_provider(dir: &std::path::Path, provider: Arc<dyn ark_model::Provider>) -> App {
     let ark = Ark::builder()
         .store_root(dir)
@@ -4149,6 +4219,11 @@ struct PhoneRuntime {
 impl PhoneRuntime {
     /// A runtime with `agents` (name, on an agent program) and a paired phone.
     async fn open(agents: &[(&str, bool)]) -> PhoneRuntime {
+        PhoneRuntime::open_with(agents, false).await
+    }
+
+    /// `open`, with agents whose turns ask before they save (`asking`) or only read.
+    async fn open_with(agents: &[(&str, bool)], asking: bool) -> PhoneRuntime {
         let (release, gate) = tokio::sync::watch::channel(false);
         let dir = tempfile::tempdir().unwrap();
         let tokens = Tokens::in_store(dir.path());
@@ -4158,11 +4233,18 @@ impl PhoneRuntime {
             .unwrap();
         let provider = || -> Arc<dyn ark_model::Provider> {
             Arc::new(BusyTurnGate {
-                inner: model(),
+                inner: if asking { saving_model() } else { model() },
                 release: gate.clone(),
             })
         };
-        let first = ArkUi::new(app_with_provider(dir.path(), provider()))
+        let app = |dir: &std::path::Path| {
+            if asking {
+                app_asking(dir, provider())
+            } else {
+                app_with_provider(dir, provider())
+            }
+        };
+        let first = ArkUi::new(app(dir.path()))
             .access(Access::Tokens(tokens.clone()))
             .serve_background("127.0.0.1:0")
             .await
@@ -4174,7 +4256,7 @@ impl PhoneRuntime {
                 "project",
                 "spawn_agent",
                 "",
-                json!({"spec":{"name":name,"role":"Does work","tools":["notes.*"]}}),
+                json!({"spec":{"name":name,"role":"Does work","tools":["notes.*","saver.*"]}}),
             )
             .await
             .unwrap();
@@ -4198,7 +4280,7 @@ impl PhoneRuntime {
                 )
                 .unwrap();
         }
-        let (host, served) = ArkUi::new(app_with_provider(dir.path(), provider()))
+        let (host, served) = ArkUi::new(app(dir.path()))
             .access(Access::Tokens(tokens))
             .serve_background("127.0.0.1:0")
             .await
@@ -5164,4 +5246,109 @@ async fn files_a_phone_stages_go_with_its_message_and_stay_its_own() {
     );
     assert!(turn.to_string().contains("a.png"), "{turn}");
     assert_eq!(turns.len(), 2);
+}
+
+/// ADR 0166: a paired phone is the person's own window. Its answer that refuses a question and
+/// the model it picks for an agent's chat that has had a turn are each one signal; the model
+/// picked for a plain chat is none, for it has no agent to learn.
+#[tokio::test]
+async fn the_phones_refusal_and_model_change_are_each_one_signal() {
+    let _environment = PROVIDER_ENVIRONMENT.lock().await;
+    let _openai = EnvironmentVariable::set("OPENAI_API_KEY", "test-openai-key");
+    let runtime = PhoneRuntime::open_with(&[("researcher", false)], true).await;
+    let (project, _) = runtime.agent("researcher").await;
+    // This fixture keeps a second host on the store (the one that made the agents). It
+    // applies an accepted mutation again at its own tick, so one change can be read twice:
+    // count each signal once.
+    let signals = |kind: &str| {
+        let kept = runtime.store.list_records("learn_signal", None).unwrap();
+        let mut seen: Vec<&Value> = Vec::new();
+        for signal in kept
+            .iter()
+            .map(|r| &r["signal"])
+            .filter(|s| s["kind"] == kind)
+        {
+            if !seen.contains(&signal) {
+                seen.push(signal);
+            }
+        }
+        seen.len()
+    };
+
+    // A chat of the agent that asks before it saves; the phone says no.
+    let thread = runtime.start_thread(&project, "researcher").await;
+    runtime
+        ._host
+        .call(
+            "chat_execution_mode",
+            json!({ "session": thread, "mode": "manual", "revision": 0 }),
+        )
+        .await
+        .unwrap();
+    let sent = runtime.chat_send(&thread, "Hello.").await;
+    assert_eq!(sent["status"], "completed", "{sent}");
+    let mut question = None;
+    for _ in 0..300 {
+        let (_, home) = runtime.phone.get("/client/v1/home").await;
+        question = home["attention"][0]["id"].as_str().map(str::to_string);
+        if question.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let question = question.expect("the agent asked");
+    let denied = runtime
+        .run("attention.answer", &question, json!({"choiceId":"deny"}))
+        .await;
+    assert_eq!(denied["status"], "completed", "{denied}");
+    assert_eq!(signals("denied"), 1);
+    let again = runtime
+        .run("attention.answer", &question, json!({"choiceId":"deny"}))
+        .await;
+    assert_eq!(again["status"], "no_longer_applicable", "{again}");
+    assert_eq!(signals("denied"), 1, "a repeat is not another refusal");
+
+    // Its turn has ended; the phone changes the chat's model.
+    for _ in 0..300 {
+        let (_, listed) = runtime
+            .phone
+            .get(&format!(
+                "/client/v1/agents/{project}/researcher/conversations"
+            ))
+            .await;
+        if listed["conversations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == thread && row["turns"] == 1)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let spec = ark_model::catalog()
+        .await
+        .into_iter()
+        .find(|backend| backend.provider == "openai" && backend.ready)
+        .and_then(|backend| {
+            let chat = backend.model_options.iter().find(|m| m.chat);
+            chat.map(|m| m.id.clone()).or_else(|| {
+                backend
+                    .models
+                    .iter()
+                    .find(|id| ark_model::is_chat_model(id))
+                    .cloned()
+            })
+        })
+        .map(|id| format!("openai:{id}"))
+        .expect("a ready model");
+    let model = json!({"model":{"spec":spec}});
+    let changed = runtime.run("chat.model", &thread, model.clone()).await;
+    assert_eq!(changed["status"], "completed", "{changed}");
+    assert_eq!(signals("model_changed"), 1);
+
+    let plain = runtime.plain_chat().await;
+    let changed = runtime.run("chat.model", &plain, model).await;
+    assert_eq!(changed["status"], "completed", "{changed}");
+    assert_eq!(signals("model_changed"), 1, "a plain chat has no agent");
 }

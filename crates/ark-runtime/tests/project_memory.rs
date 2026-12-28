@@ -590,7 +590,9 @@ fn a_newer_sentence_on_the_same_subject_replaces_the_older_and_forget_removes_on
             .unwrap()
             .len()
     };
-    let forget = |text: &str| memory::forget_that(&engine.store, &p.id, None, &s, text).unwrap();
+    let forget = |text: &str| {
+        memory::forget_that(&engine.store, &p.id, None, Some("scribe"), &s, text).unwrap()
+    };
     assert_eq!(forget("Hello there."), None, "no request");
     assert_eq!(
         forget("Forget that.").as_deref(),
@@ -694,6 +696,7 @@ fn a_subject_is_the_whole_phrase_so_different_facts_both_stay() {
             &engine.store,
             &p.id,
             None,
+            Some("scribe"),
             &s,
             &format!("{}\nForget my dog.", "x\n".repeat(13))
         )

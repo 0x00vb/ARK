@@ -2156,8 +2156,15 @@ impl Host {
                     let done = self
                         .apply_client_agent_model(&entry, &input.model, &record_id)
                         .await?;
-                    if let (("completed", _), Some(chat)) = (done, &entry.agent.session) {
-                        self.learn_model_change(chat, &requested_model_spec(&input.model));
+                    // The chat the person changed it in: a thread names itself, the agent's own
+                    // address means its default chat.
+                    let chat = if request.target.starts_with("agent:") {
+                        entry.agent.session.clone()
+                    } else {
+                        Some(request.target.clone())
+                    };
+                    if let (("completed", _), Some(chat)) = (done, chat) {
+                        self.learn_model_change(&chat, &requested_model_spec(&input.model));
                     }
                     done
                 } else {

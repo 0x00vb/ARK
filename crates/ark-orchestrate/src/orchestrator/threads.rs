@@ -905,6 +905,7 @@ impl Inner {
             &self.engine.store,
             &ProjectId(agent.scope.clone()),
             Some(&group),
+            Some(&agent.name),
             &ark_core::SessionId(chat),
             &task.objective,
         ) {

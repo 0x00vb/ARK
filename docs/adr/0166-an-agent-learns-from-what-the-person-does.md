@@ -28,8 +28,8 @@ sentences. Never inside a shared function (`control`, `set_model`, `switch_model
 |---|---|---|
 | `Said { chat, turn, text }` | `Inner::keep_person_said` (threads.rs:830, called from `finish`, orchestrator.rs:5388), behind its gate: `own_chat_turn()`, no `execution_scope`, not `on_program()` | the sentence 0136 kept |
 | `Stopped { task }` | host.rs:4852, op `cancel_task`; client_ops.rs:215, phone op `chat.stop` (`client_stop`, line 160), once per task it cancels | id |
-| `ModelChanged { chat, to }` | host.rs:2142, phone op `chat.model`; host.rs:6547, op `model`; host.rs:7521, op `chat_model`. Only on a chat that has a turn | ids, model spec |
-| `Denied { task, class }` | host.rs:5924, op `attention_answer`; host.rs:2105, phone op `attention.answer`. Only `ApprovalDecision::Deny` | id, approval class |
+| `ModelChanged { chat, to }` | host.rs:2142, phone op `chat.model`; host.rs:6547, op `model`; host.rs:7521, op `chat_model`. Only on a chat of an agent (its session's project is an agent's own project) that has a turn | ids, model spec |
+| `Denied { task, class }` | host.rs `approve`, the window's answer to a question (the phone's `attention.answer` calls it, host.rs:2105). Only `ApprovalDecision::Deny`. A task's question of a run that is gone (a restart) and a live approval are both read there | id, approval class |
 | `Undone { path }` | host.rs:3986, op `file_restore` (`O::FileRestore`) | project-relative path |
 
 Later, each with its own person entry: CLI signals (`control`, orchestration.rs:1315, and
@@ -40,13 +40,14 @@ a follow-up correction in chat, a retry, a reopened item, an edited page, a paus
 |---|---|
 | Text | only `Said` carries text: the person's typed words that 0136 kept. Never a tool result, a brief, a colleague's text, attached context or pasted material (`memory::pasted`) |
 | Secrets | `Said` text passes `memory::secret_text` (a `pub fn` wrapper that lowercases, splits words as `lasting` does and calls the private `secret`) and `ark_store::scrub_text`; a hit drops it |
+| Caller | only the person's own window and paired phone teach an agent. A call that a joined computer makes on its hub (`member_call`) or the hub makes on a computer it holds (`hub_call`) runs as a peer and records nothing, whatever its operation (`learn::as_peer`, host/learn.rs) |
 | Threat | an agent with shell access can already act as the person; the approval model covers the shell, so v1 does not defend against that |
 | Tests | `every_person_op_records_and_no_agent_path_does`: each site above records once; `agents.unschedule`, `hand_off`, `send.rs`, `settle_default_model`, `control` and an agent's cancel record nothing |
 
 ### 2. Where signals live
 
 The `records` table, kind `learn_signal`, scope the agent's own project (`AgentRecord.scope`),
-json `{signal, at, reflected}`. Deleted 14 days after a reflect read it, 30 days at most, 200
+json `{id, signal, at, reflected}` (the id is the record's: `list_records` returns only the json). Deleted 14 days after a reflect read it, 30 days at most, 200
 per agent. No protocol op reads or sends them; they leave the computer only in the reflect
 request.
 
@@ -103,8 +104,8 @@ the host; a word ending in `.com .net .org .io .dev .ai .co .me .xyz .cloud`; or
 | Topic | Rule |
 |---|---|
 | Where | `memory::recall`, the `== PROJECT MEMORY ==` section of `FirstTurn` (first message), never the system prompt (0102) |
-| Read | the agent's own project and, for an orchestrated agent, `AgentRecord.project` (`recall` takes it as a second id). No write |
-| Select | no model call, every scope alike: 0079's score (`memory::words` of topic and `when` x3, body x1, 3 or more), or `when` "always" |
+| Read | the agent's own project and, for an orchestrated agent, `AgentRecord.project`: `Harness::lessons_from(agent, project)` gives `memory::lessons` both and the agent's name. A lesson of scope `Agent` is read, and forgotten, only by the agent in its `Learned.agent`. No write |
+| Select | no model call, every scope alike; `memory::lessons` returns the picked lines and `recall` takes those lines, not ids: 0079's score (`memory::words` of topic and `when` x3, body x1, 3 or more), or `when` "always" |
 | Order and cap | inside the shared cap (1,000 tokens or 1/8 of the budget): 0136's sentences (`SAID_LOADED` = 8), then lessons up to 400 tokens, then corrections (5). A sentence and a lesson that disagree: the sentence wins (the person's words) |
 | Frozen per run | a change to harness.rs: today `recall` runs on every step (the `first.memory` refresh at lines 923 and 1717). Lessons are picked once at line 783 and reused; sentences and corrections keep 0079's refresh. Test `lessons_stay_fixed_within_a_run`: a lesson written between two steps of a `MockProvider` run leaves step 2's first message as step 1's |
 

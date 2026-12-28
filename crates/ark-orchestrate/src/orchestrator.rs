@@ -4728,7 +4728,7 @@ impl Inner {
             .stopping(Some(self.engine.stopping()))
             .steering(Some(steer.clone()))
             .conversation(session.conversation_digest())
-            .lessons_from(ProjectId(agent.project.clone()))
+            .lessons_from(agent.name.clone(), ProjectId(agent.project.clone()))
             .forgot(self.forget_at_start(&task, &agent))
             .chat(if task.conversation.is_some() || thread.is_some() {
                 session.id().as_str()

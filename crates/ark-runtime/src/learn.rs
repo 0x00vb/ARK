@@ -32,7 +32,7 @@ pub enum Signal {
     },
     /// The person stopped a task.
     Stopped { task: String },
-    /// The person changed the model of a chat that has a turn; `to` is the model spec.
+    /// The person changed the model of an agent's chat that has a turn; `to` is the model spec.
     ModelChanged { chat: String, to: String },
     /// The person refused an approval; `class` is its approval class.
     Denied { task: String, class: String },
@@ -53,14 +53,22 @@ pub struct Stored {
     pub reflected: Option<u64>,
 }
 
+/// Longest model spec a signal keeps.
+const SPEC_MAX: usize = 200;
+
 /// Keep `signal` in the memory of the agent whose own project is `scope`. Said text that holds
-/// a secret word, or that `scrub_text` changes, is dropped. Signals past their age, and those
-/// past [`KEPT`], are deleted.
+/// a secret word, or that `scrub_text` changes, is dropped, and so is a model spec that
+/// `scrub_text` changes (a custom endpoint may name a key) or that is longer than [`SPEC_MAX`].
+/// Signals past their age, and those past [`KEPT`], are deleted.
 pub fn record(store: &Store, scope: &ProjectId, signal: Signal) -> Result<(), AgentError> {
-    if let Signal::Said { text, .. } = &signal {
-        if memory::secret_text(text) || scrub_text(text) != *text {
-            return Ok(());
+    match &signal {
+        Signal::Said { text, .. } if memory::secret_text(text) || scrub_text(text) != *text => {
+            return Ok(())
         }
+        Signal::ModelChanged { to, .. } if to.len() > SPEC_MAX || scrub_text(to) != *to => {
+            return Ok(())
+        }
+        _ => {}
     }
     let now = ark_os::time::now_ms();
     let stored = Stored {

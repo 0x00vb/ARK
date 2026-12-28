@@ -103,7 +103,7 @@ fn a_lesson_is_chosen_without_a_model_by_its_words_or_always_and_placed_in_the_m
         "Name the constellation.",
     );
     let task = "write the report and put the date on it";
-    let lessons = memory::lessons(&engine.store, &p, None, task).unwrap();
+    let lessons = memory::lessons(&engine.store, &p, None, Some("scribe"), task).unwrap();
     assert_eq!(lessons.len(), 2, "{lessons:?}");
     let section = memory::recall(&engine.store, &p, &lessons, task, 6000)
         .unwrap()
@@ -117,7 +117,14 @@ fn a_lesson_is_chosen_without_a_model_by_its_words_or_always_and_placed_in_the_m
         at("Rosa Vidal") < at("What you learned") && at("What you learned") < at("\"citation\""),
         "what the person said, then lessons, then corrections:\n{section}"
     );
-    let none = memory::lessons(&engine.store, &p, None, "unrelated astronomy").unwrap();
+    let none = memory::lessons(
+        &engine.store,
+        &p,
+        None,
+        Some("scribe"),
+        "unrelated astronomy",
+    )
+    .unwrap();
     assert_eq!(none.len(), 1, "only the one that applies always");
 }
 
@@ -134,7 +141,7 @@ fn lessons_stop_at_400_tokens_and_a_stale_one_is_not_loaded() {
             &"Keep the same careful style in every file you touch. ".repeat(4),
         );
     }
-    let lessons = memory::lessons(&engine.store, &p, None, "anything").unwrap();
+    let lessons = memory::lessons(&engine.store, &p, None, Some("scribe"), "anything").unwrap();
     assert!(
         !lessons.is_empty() && lessons.len() < 20,
         "{}",
@@ -159,9 +166,11 @@ fn lessons_stop_at_400_tokens_and_a_stale_one_is_not_loaded() {
         .store
         .put_record("project_memory", old.id.as_str(), p.as_str(), &record)
         .unwrap();
-    assert!(memory::lessons(&engine.store, &p, None, "anything")
-        .unwrap()
-        .is_empty());
+    assert!(
+        memory::lessons(&engine.store, &p, None, Some("scribe"), "anything")
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -186,12 +195,12 @@ fn an_agent_reads_the_lessons_of_its_group_and_a_lesson_never_makes_a_tool_offer
     );
     let task = "anything";
     assert_eq!(
-        memory::lessons(&engine.store, &own, None, task)
+        memory::lessons(&engine.store, &own, None, Some("scribe"), task)
             .unwrap()
             .len(),
         1
     );
-    let both = memory::lessons(&engine.store, &own, Some(&group), task).unwrap();
+    let both = memory::lessons(&engine.store, &own, Some(&group), Some("scribe"), task).unwrap();
     assert_eq!(both.len(), 2, "{both:?}");
     assert!(
         !memory::offered(&engine.store, &own, task).unwrap(),
@@ -288,7 +297,9 @@ fn forget_that_forgets_the_newest_sentence_else_the_newest_lesson_and_what_a_les
         true,
     )
     .unwrap();
-    let forget = |text: &str| memory::forget_that(&engine.store, &p, None, &s, text).unwrap();
+    let forget = |text: &str| {
+        memory::forget_that(&engine.store, &p, None, Some("scribe"), &s, text).unwrap()
+    };
     assert!(forget("Forget that.")
         .unwrap()
         .contains("reports in Spanish"));
@@ -377,7 +388,7 @@ async fn lessons_stay_fixed_within_a_run() {
     learn_it(
         &engine,
         &p,
-        LessonScope::Agent,
+        LessonScope::Person,
         "first",
         "always",
         "FIRST_LESSON.",
@@ -403,7 +414,7 @@ async fn lessons_stay_fixed_within_a_run() {
                 "lesson-second",
                 "SECOND_LESSON.",
                 Lesson {
-                    scope: LessonScope::Agent,
+                    scope: LessonScope::Person,
                     when: "always".into(),
                     evidence: vec![],
                     missed: 0,
@@ -462,7 +473,7 @@ async fn lessons_do_not_change_the_system_prompt() {
             learn_it(
                 &engine,
                 &p,
-                LessonScope::Agent,
+                LessonScope::Person,
                 "style",
                 "always",
                 "LEARNED_STYLE.",
@@ -525,4 +536,82 @@ async fn what_the_person_asked_to_forget_is_told_after_the_memory_section() {
     assert!(at("== PROJECT MEMORY ==") < at("== FORGOTTEN =="));
     assert!(first.contains("Tell them plainly: Forgot \"a thing\"."));
     assert!(at("== FORGOTTEN ==") < at("write the report"));
+}
+
+#[test]
+fn an_agents_own_lesson_is_read_and_forgotten_only_by_that_agent_and_another_project_is_not_read() {
+    let (_dir, engine, own, s) = open();
+    let group = engine.create_project("group", "").unwrap().id;
+    let elsewhere = engine.create_project("elsewhere", "").unwrap().id;
+    learn_it(
+        &engine,
+        &group,
+        LessonScope::Agent,
+        "mine",
+        "always",
+        "Use bullets.",
+    );
+    learn_it(
+        &engine,
+        &group,
+        LessonScope::Project,
+        "tone",
+        "always",
+        "Be formal.",
+    );
+    learn_it(
+        &engine,
+        &elsewhere,
+        LessonScope::Project,
+        "far",
+        "always",
+        "Say hello.",
+    );
+    let task = "anything";
+    let read = |agent: Option<&str>| {
+        memory::lessons(&engine.store, &own, Some(&group), agent, task)
+            .unwrap()
+            .concat()
+    };
+    let scribe = read(Some("scribe"));
+    assert!(
+        scribe.contains("Use bullets.") && scribe.contains("Be formal."),
+        "{scribe}"
+    );
+    let other = read(Some("other"));
+    assert!(
+        !other.contains("Use bullets.") && other.contains("Be formal."),
+        "{other}"
+    );
+    let plain = read(None);
+    assert!(!plain.contains("Use bullets."), "{plain}");
+    assert!(!scribe.contains("Say hello.") && !other.contains("Say hello."));
+
+    let said = memory::forget_that(
+        &engine.store,
+        &own,
+        Some(&group),
+        Some("other"),
+        &s,
+        "Forget the bullets.",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(said.starts_with("Nothing kept matches"), "{said}");
+    assert!(
+        read(Some("scribe")).contains("Use bullets."),
+        "another agent forgot it"
+    );
+    let said = memory::forget_that(
+        &engine.store,
+        &own,
+        Some(&group),
+        Some("scribe"),
+        &s,
+        "Forget the bullets.",
+    )
+    .unwrap()
+    .unwrap();
+    assert!(said.contains("Use bullets."), "{said}");
+    assert!(!read(Some("scribe")).contains("Use bullets."));
 }

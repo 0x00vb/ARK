@@ -1,3 +1,16 @@
+# Core 0.74.0: sections, plugins, agents that manage agents, updates and a browser of its own (2026-12-28)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.74.0 (2026-12-28), over v0.73.0. The owner's mandate of 2026-12-28: finish every piece, then one release |
+| Change | The sections below, down to "Core 0.73.0". `CHANGELOG.md` 0.74.0 has the breaking changes |
+| Gate before the version | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on 734e107d: all checks passed in 417 s. Rust 2642 of 2642 (15 skipped), node 75 of 75, WebKit 462 of 463 (1 skipped), page walks 81 of 81, simulated bench. Three rounds before it were red: browser tests that found this Mac's Chrome, and tests that reported a call the browser cuts at a reload. Logs `../board/evidence/auto-update-20261228/combined-ci*.log` |
+| Live, Haiku | Selling screens made on request 0 of 3 before the guide fix, 3 of 3 after; another request 3 of 3 (`../board/evidence/product-pass-20261228/live/`). An agent moves another to a new folder: Not now, Allow, Undo, three refused places |
+| Known | The Processes panel can report "ResizeObserver loop" on a busy machine (card 76850499). `example.js` can write twice when a write takes over 5 s and the person presses again (fix ready, waits for live runs). After an Undo of a move an agent may still name the old folder (card 67198d36) |
+| Not verified | Plugins and the window on a real Windows PC; an automatic restart into a newer version; two real computers on this version; a real printer |
+| Needs | Every linked computer and ARK Cloud on this version |
+| Next | Desktop 0.38.0 pins this tag |
+
 # What an agent is told to make a screen that works (2026-12-28)
 
 | Item | State |

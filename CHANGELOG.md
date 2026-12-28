@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.74.0] - 2026-12-28
+
 ### Breaking
 
 - `PersonsAgents::apply_permissions` takes a third argument, `far: Vec<Lowering>`, and `Resolved` and `Applied` have a new field, `far`: an implementation passes and returns an empty `Vec`. `AgentsError` has new variants `NoAnswer`, `ClockOff` and `NotThere` (each with `agent` and `place`): a `match` over it needs them. `ResourceOperationKind` has a new variant, `LowerAgents`: a `match` over it needs it (ADR 0175, slice D).

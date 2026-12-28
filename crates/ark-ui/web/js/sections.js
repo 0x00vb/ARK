@@ -8,11 +8,12 @@ import { bindContextMenu, contextMenu } from "./context-menu.js";
 import { draggable } from "./drag.js";
 import { echo, emptyState } from "./empty.js";
 import { registry } from "./ext.js";
+import { canChart, drawChart, grouping } from "./section-chart.js";
 import { rowForm } from "./section-form.js";
 import { Refused, partKey } from "./section-store.js";
 import { isAmount, isRound, mark, optionOf, options, refusal, show, showNamed, shownFields } from "./section-values.js";
 
-/// Whether this person looks at a section as a list or as a board, on this computer.
+/// Whether this person looks at a section as a list, a board or a chart, on this computer.
 const LOOK = "ark.sections.look";
 /// How the view of a section is called: this and its id.
 export const SECTION = "section:";
@@ -55,21 +56,25 @@ export function registerSections(ark, store, kept) {
 function sectionView(el, ark, store, kept, id, params, count) {
   el.classList.add("sect");
   const find = h("input.note-find.sect-find", { type: "search", placeholder: "Search", "aria-label": "Search", spellcheck: "false" });
-  const views = h("div.segs", { role: "group", "aria-label": "View", hidden: true }, [["list", "List"], ["board", "Board"]].map(([v, words]) => h("button.seg", { type: "button", "data-shows": v, onclick: () => setLook(v) }, words)));
+  const views = h("div.segs", { role: "group", "aria-label": "View", hidden: true }, [["list", "List"], ["board", "Board"], ["chart", "Chart"]].map(([v, words]) => h("button.seg", { type: "button", "data-shows": v, onclick: () => setLook(v) }, words)));
   const more = h("button.icon-btn", { type: "button", "aria-label": "More", "aria-haspopup": "menu", onclick: (e) => contextMenu(e, more, moreItems()) }, icon("more"));
   const add = h("button.btn.primary.small", { type: "button", onclick: () => openRow(null) }, "New");
-  const head = h("div.sect-head", find, views, more, add);
+  const only = h("button.sect-only", { type: "button", hidden: true, onclick: () => leavePart() });
+  const head = h("div.sect-head", find, only, views, more, add);
   const table = h("div.sect-table", { role: "grid" });
   const lanes = h("div.bd-cols.sect-cols", { hidden: true });
+  const figure = h("div.sect-chart", { hidden: true });
   const stage = h("div.sect-stage", { hidden: true });
   const matches = h("div.sect-matches", { hidden: true });
   const bar = h("div.sect-bar", { hidden: true });
   const panel = h("div.sched-panel", { hidden: true });
   const said = h("div.sr-only", { role: "status" });
   const chosen = h("input", { type: "file", accept: ".csv,.tsv,.txt,text/csv", hidden: true });
-  el.append(head, matches, h("div.sect-body", table, lanes, stage, panel), bar, said, chosen);
+  el.append(head, matches, h("div.sect-body", table, lanes, figure, stage, panel), bar, said, chosen);
 
   let at = store.find(id), found = null, sort = null, form = null, last = null, bring = null, landing = null;
+  // The part of a chart whose rows are shown, and what the chart was drawn from.
+  let part = null, charted = null;
   let alive = true, asked = 0, width = 0, opener = null, seen = new Map(), reading = false;
 
   const ask = (op, input) => store.ask(at, op, input);
@@ -80,12 +85,31 @@ function sectionView(el, ark, store, kept, id, params, count) {
   const isNew = (field) => !at.unsaved && !at.section.fields.some((f) => f.id === field.id && !f.removed);
   const groups = () => shownFields(at.section).filter((f) => f.kind === "choice");
   const group = () => groups().find((f) => f.id === at.section.view?.by) || groups()[0] || null;
-  const look = () => (group() && !bring && !at.unsaved ? looks()[id] || at.section.view?.view || "list" : "list");
+  const looksLike = () => ["list", ...(group() ? ["board"] : []), ...(canChart(at.section) ? ["chart"] : [])];
+  const look = () => {
+    if (bring || at.unsaved) return "list";
+    const wanted = part?.look || looks()[id] || at.section.view?.view;
+    return looksLike().includes(wanted) ? wanted : "list";
+  };
   const nameOf = (row) => show(shownFields(at.section)[0], row.values[shownFields(at.section)[0].id]);
 
   function setLook(v) {
+    // The rows of a mark can be seen as a list or a board; the chart is the way back.
+    if (part && v !== "chart") { part.look = v; draw(); return; }
     localStorage.setItem(LOOK, JSON.stringify({ ...looks(), [id]: v }));
-    draw();
+    if (part) return leavePart();
+    if (v === "chart") void load(); else draw();
+  }
+
+  function takePart(field, value, words) {
+    part = { field, part: value, words, look: "list", from: figure.querySelector('.chart-band[tabindex="0"]')?.dataset.at };
+    void load().then(() => only.focus());
+  }
+
+  function leavePart() {
+    const from = part.from;
+    part = null;
+    void load().then(() => requestAnimationFrame(() => figure.querySelector(`[data-at="${from}"]`)?.focus()));
   }
 
   /// Reads the rows from the start, or the next page. What was shown stays until they come.
@@ -99,9 +123,10 @@ function sectionView(el, ark, store, kept, id, params, count) {
     const mine = ++asked;
     reading = true;
     const wanted = after ? 0 : found?.rows.length || 0;
-    const input = (last) => ({ section: id, search: find.value.trim(), ...(sort ? { sort } : {}), ...(last ? { after: last } : {}) });
+    const input = (last) => ({ section: id, search: find.value.trim(), ...(sort ? { sort } : {}), ...(part ? { part: { field: part.field, part: part.part } } : {}), ...(last ? { after: last } : {}) });
     try {
-      let next = await ask("rows", input(after));
+      const how = look() === "chart" ? grouping(at.section) : null;
+      let [next, groups] = await Promise.all([ask("rows", input(after)), how && ask("groups", { section: id, search: find.value.trim(), group: how })]);
       if (after) next = { ...next, rows: [...found.rows, ...next.rows], names: { ...found.names, ...next.names } };
       // As many as were on screen, so a change elsewhere does not take the place of the person.
       while (next.more && next.rows.length < wanted && mine === asked) {
@@ -110,6 +135,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
       }
       if (mine !== asked || !alive) return;
       found = next;
+      charted = how && { how, got: groups };
       el.dataset.old = String(!!at.away);
       draw();
     } catch {
@@ -438,8 +464,10 @@ function sectionView(el, ark, store, kept, id, params, count) {
   function draw() {
     if (!at || !alive) return;
     const as = look();
-    views.hidden = !group() || !!bring;
-    for (const b of views.children) b.setAttribute("aria-pressed", String(b.dataset.shows === as));
+    views.hidden = looksLike().length < 2 || !!bring;
+    for (const b of views.children) { b.hidden = !looksLike().includes(b.dataset.shows); b.setAttribute("aria-pressed", String(b.dataset.shows === as)); }
+    only.hidden = !part;
+    if (part) { only.replaceChildren(h("span.sect-found-name", part.words), icon("x")); only.setAttribute("aria-label", `Only ${part.words}. Back to the chart`); }
     find.hidden = add.hidden = !!bring || !!at.unsaved;
     add.disabled = !!at.away;
     head.hidden = !!at.unsaved || !!bring;
@@ -447,13 +475,14 @@ function sectionView(el, ark, store, kept, id, params, count) {
     drawMatches(); drawBar();
     if (!found && !bring) return;
     const none = !bring && !found.rows.length && !at.offer, words = find.value.trim();
-    if (none && !words) { find.hidden = add.hidden = views.hidden = true; }
-    table.hidden = none || as !== "list"; lanes.hidden = none || as !== "board"; stage.hidden = !none;
+    if (none && !words && !part) { find.hidden = add.hidden = views.hidden = true; }
+    table.hidden = none || as !== "list"; lanes.hidden = none || as !== "board"; figure.hidden = none || as !== "chart"; stage.hidden = !none;
     if (none) {
-      const action = words ? { label: "Clear search", ghost: true, run: () => { find.value = ""; find.focus(); void load(); } } : at.away ? undefined : { label: "New", run: () => openRow(null) };
-      stage.replaceChildren(emptyState({ pose: words ? undefined : "organizes", line: words ? `Nothing for ${echo(words)}` : `Nothing in ${at.section.title} yet`, action, status: !!words }));
-      if (!words && !at.away) stage.querySelector(".empty-action").after(h("button.btn.ghost.empty-action", { type: "button", onclick: () => chosen.click() }, "Import"));
+      const action = words ? { label: "Clear search", ghost: true, run: () => { find.value = ""; find.focus(); void load(); } } : part ? { label: "Back to the chart", ghost: true, run: leavePart } : at.away ? undefined : { label: "New", run: () => openRow(null) };
+      stage.replaceChildren(emptyState({ pose: words ? undefined : "organizes", line: words ? `Nothing for ${echo(words)}` : part ? `Nothing in ${part.words}` : `Nothing in ${at.section.title} yet`, action, status: !!words }));
+      if (!words && !part && !at.away) stage.querySelector(".empty-action").after(h("button.btn.ghost.empty-action", { type: "button", onclick: () => chosen.click() }, "Import"));
     } else if (as === "board") drawBoard();
+    else if (as === "chart") { if (charted) drawChart(figure, { at, ...charted, found, change: () => void load(), press: (value, words) => takePart(charted.how.field, value, words) }); }
     else if (width) drawList(drawn());
     seen = new Map(found?.rows.map((r) => [r.id, r.rev]) || []);
     // The row a change leaves the person on, once it is there.

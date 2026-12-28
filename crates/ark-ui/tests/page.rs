@@ -1547,6 +1547,11 @@ async fn a_section_is_kept_and_changed_by_the_person() {
     drive_app("sections", vec![], Duration::ZERO, true).await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_section_is_seen_as_a_chart_and_each_mark_opens_its_rows() {
+    drive_app("section-chart", vec![], Duration::ZERO, true).await;
+}
+
 /// A plugin over the person's lists: added with what it lacks, used, undone, linked again, taken
 /// away.
 #[tokio::test(flavor = "multi_thread")]

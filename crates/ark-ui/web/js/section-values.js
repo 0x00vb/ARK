@@ -59,6 +59,27 @@ export function show(field, value, { names = {}, decimals = {}, short = false } 
   }
 }
 
+const month = new Intl.DateTimeFormat(undefined, { month: "short" }), monthOf = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+const NEXT = { day: 1, month: 31, year: 366 };
+
+/// What a group of a chart is called: short, for its foot, and in full. `first`: nothing is before
+/// it, so it says its year.
+export function partName(field, part, step, names = {}, first = false) {
+  if (part === "none") return both(`No ${field.label.toLocaleLowerCase()}`);
+  if (part.other) return both("Other");
+  if (part.is) return both((field.kind === "link" ? names[part.is] : optionOf(field, part.is)?.label) || "No name");
+  const from = day(part.dates.from), to = day(part.dates.to), year = String(to.getFullYear());
+  // The oldest are together when they are too many.
+  if ((to - from) / 86400000 > NEXT[step]) return both(`To ${year}`);
+  if (step === "year") return both(year);
+  if (step === "day") return { short: near.format(from), full: far.format(from) };
+  return { short: first || from.getMonth() === 0 ? `${month.format(from)} ${year}` : month.format(from), full: monthOf.format(from) };
+}
+const both = (text) => ({ short: text, full: text });
+
+/// An amount as a number to draw with. What is written comes from `show`.
+export const drawnAt = (field, value, { decimals = {} } = {}) => (value?.money === undefined ? Number(value?.number ?? 0) : value.money / 10 ** (decimals[field.currency] ?? 2));
+
 /// Whether an amount has no cents.
 export const isRound = (field, value, { decimals = {} } = {}) => value?.money === undefined || value.money % 10 ** (decimals[field.currency] ?? 2) === 0;
 

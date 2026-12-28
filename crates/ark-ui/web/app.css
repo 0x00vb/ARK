@@ -2291,11 +2291,30 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .sh-chart figcaption { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
 .sh-chart h2 { margin: 0; font-size: 15px; line-height: 1.3; font-weight: 600; letter-spacing: -.01em; }
 .sh-chart figcaption p, .sh-chart-note { margin: 0; color: var(--text-3); font-size: 12px; }
-.sh-chart-canvas { width: 100%; overflow-x: auto; }
-.sh-chart svg { display: block; width: 100%; min-width: 520px; max-height: 380px; overflow: visible; }
-.sh-chart svg .axis { stroke: var(--text-3); stroke-width: 1; }
-.sh-chart svg .grid { stroke: var(--grid-line); stroke-width: 1; }
-.sh-chart svg .tick { fill: var(--text-3); font: 10px var(--mono); }
+.chart-plot { position: relative; direction: ltr; }
+.chart-plot svg { display: block; width: 100%; overflow: visible; }
+.chart-plot .axis { stroke: var(--text-3); stroke-width: 1; opacity: 0.6; }
+.chart-plot .grid { stroke: var(--grid-line); stroke-width: 1; }
+.chart-plot .tick { fill: var(--text-3); font: 11px var(--font); font-variant-numeric: tabular-nums; }
+.chart-name { fill: var(--text-2); font: 13px var(--font); }
+.chart-value { fill: var(--text); font: 13px var(--font); font-variant-numeric: tabular-nums; }
+.chart-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart-dot { stroke: var(--bg); stroke-width: 2; }
+.chart-dot.quiet { opacity: 0; }
+.chart-band[data-on] .chart-dot { opacity: 1; }
+.chart-hit { fill: transparent; }
+.chart-band[data-on] .chart-hit { fill: var(--hover); }
+.chart-band[role="button"] { cursor: pointer; outline: none; }
+.chart-band:focus-visible .chart-hit { stroke: color-mix(in srgb, var(--accent) 60%, transparent); stroke-width: 2; }
+.chart-tip { position: absolute; z-index: 2; display: grid; gap: 2px; max-width: 240px; padding: 8px 12px; border-radius: 10px; background: var(--card); box-shadow: var(--shadow-menu); font-size: 13px; pointer-events: none; transform: translate(-50%, calc(-100% - 8px)); }
+.chart-tip[hidden] { display: none; }
+.chart-tip[data-under="true"] { transform: translate(-50%, 12px); }
+.chart-tip-name { color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
+.chart-tip-line { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.chart-tip-line strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.chart-tip-key { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--series); }
+.chart-tip-series { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); }
+.sh-chart-legend[hidden] { display: none; }
 .sh-chart-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 12px 0 0; padding: 0; color: var(--text-2); font-size: 12px; }
 .sh-chart-legend li { display: inline-flex; align-items: center; gap: 7px; }
 .sh-chart-key { width: 18px; height: 8px; border-top: 2px solid var(--series); position: relative; }
@@ -3396,7 +3415,7 @@ button.ticket-property:disabled { cursor: default; }
 .sect-head > [hidden], .sect-matches[hidden], .sect-bar[hidden], .sect-body > [hidden] { display: none; }
 .sect-head[hidden] ~ .sect-body { padding-top: 12px; }
 .sect-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.sect[data-old="true"] :is(.sect-table, .sect-cols) { opacity: 0.55; }
+.sect[data-old="true"] :is(.sect-table, .sect-cols, .sect-chart) { opacity: 0.55; }
 .sect-table { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 24px; }
 .sect-heads, .sect-row, .sect-totals { display: grid; grid-template-columns: var(--cols); align-items: center; column-gap: 16px; padding: 0 12px; }
 .sect-heads { position: sticky; top: 0; z-index: 1; height: 32px; background: var(--bg); }
@@ -3436,6 +3455,20 @@ button.ticket-property:disabled { cursor: default; }
 :where(.sect-cols) .bd-card { box-shadow: 0 0 0 1px var(--hair); }
 .sect-foot { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--text-2); }
 .sect-total { flex: none; font-variant-numeric: tabular-nums; }
+.sect-chart { flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; width: 100%; max-width: 960px; margin: 0 auto; padding: 8px 24px 32px; }
+.chart-head { margin-bottom: 24px; }
+.chart-total { font-size: 24px; line-height: 1.25; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.chart-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin-top: 2px; color: var(--text-3); font-size: 14px; }
+.chart-pick { display: inline-flex; align-items: center; gap: 2px; min-height: 28px; color: var(--text-2); }
+button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8px; background: transparent; font: inherit; color: var(--text-2); cursor: pointer; transition: background-color 150ms var(--ease); }
+.chart-pick .ico { width: 14px; height: 14px; color: var(--text-3); }
+.chart-loose { display: inline-flex; gap: 8px; margin: 12px -8px 0; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font: 13px var(--font); cursor: pointer; }
+.chart-loose strong { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+:is(.chart-pick, .chart-loose, .sect-only):focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+.sect-only { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 240px; height: 28px; padding: 0 8px 0 12px; border: 0; border-radius: 999px; background: var(--active); color: var(--text); font: 13px var(--font); cursor: pointer; }
+.sect-only .ico { flex: none; width: 12px; height: 12px; color: var(--text-2); }
+@media (hover: hover) { button.chart-pick:hover, .chart-loose:hover { background: var(--hover); } }
+@media (pointer: coarse) { .chart-pick, .chart-loose, .sect-only { min-height: 40px; } }
 .sect-stage { flex: 1; display: grid; place-items: center; }
 .sect-bar { display: flex; align-items: center; gap: 8px; margin: 0 24px 20px; padding: 8px 8px 8px 16px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow-menu); }
 .sect-says { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }

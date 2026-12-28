@@ -1422,11 +1422,11 @@ async function files(page) {
     return {
       viewport: innerWidth, document: document.documentElement.scrollWidth,
       app: bounds(".app"), host: bounds(".chart-test-host"),
-      charts: bounds(".chart-test-host .sh-charts"), canvas: bounds(".chart-test-host .sh-chart-canvas"),
+      charts: bounds(".chart-test-host .sh-charts"), canvas: bounds(".chart-test-host .chart-plot"),
     };
   });
   assert.equal(chartLayout.document > chartLayout.viewport, false, JSON.stringify(chartLayout));
-  assert.ok(chartLayout.canvas.scroll > chartLayout.canvas.client, JSON.stringify(chartLayout));
+  assert.ok(chartLayout.canvas.scroll <= chartLayout.canvas.client, JSON.stringify(chartLayout));
   await shot(page, "office-charts-narrow-dark");
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.evaluate(() => document.documentElement.dataset.theme = "light");
@@ -3707,6 +3707,107 @@ async function agentConversations(page, fromNewChat = false) {
 }
 scenarios["agent-conversations-consumer"] = page => agentConversations(page);
 scenarios["named-agent-chat"] = page => agentConversations(page, true);
+
+// A section as a chart: what each mark says, its rows and the way back, by mouse and by keyboard.
+scenarios["section-chart"] = async (page) => {
+  await page.waitForFunction(() => window.ark.summary()?.location?.project);
+  const op = (op, input = {}) => page.evaluate(([op, input]) => window.ark.call("folder_sections", { project: window.ark.summary().location.project, op, input }), [op, input]);
+  const view = page.locator(".sect:visible"), only = view.locator(".sect-only");
+  const make = async (shape) => { const { offer, shape: made } = await op("offer", { proposal: "new", shape: { id: "new", ...shape } }); await op("save", { offer: offer.id }); return made.id; };
+  const write = async (key, section, rows) => op("write", { key, ops: rows.map((values, i) => ({ op: "add", section, row: `${key}-${i}`, values })) });
+  const bands = () => view.locator(".chart-band");
+  const says = () => bands().evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")));
+  const pick = async (what, words) => { await view.locator(`[data-pick="${what}"]`).click(); await page.locator(".popover .menu-item, .context-menu .menu-item").filter({ hasText: words }).first().click(); };
+
+  const people = await make({ title: "People", fields: [{ id: "name", label: "Name", kind: "text" }] });
+  await write("who", people, ["Ana Torres", "A name so long that it cannot be written whole beside a bar"].map((name) => ({ name: { text: name } })));
+  const talks = await make({ title: "Talks", fields: [
+    { id: "name", label: "Name", kind: "text" }, { id: "day", label: "Day", kind: "date" }, { id: "with", label: "With", kind: "link", section: people },
+    { id: "state", label: "State", kind: "choice", options: Array.from({ length: 15 }, (_, i) => ({ id: `s${i}`, label: `State ${i}` })) },
+    { id: "fee", label: "Fee", kind: "money", currency: "USD", total: true }] });
+  const talk = (name, day, state, fee, who) => ({ name: { text: name }, ...(day ? { day: { date: day } } : {}), ...(state ? { state: { choice: state } } : {}), fee: { money: fee }, ...(who ? { with: { link: `who-${who - 1}` } } : {}) });
+  await write("t", talks, [
+    talk("First", "2026-02-10", "s1", 120000, 1), talk("Second", "2026-02-20", "s1", 80050, 2), talk("Third", "2026-05-02", "s2", 300000, 2),
+    talk("Fourth", "2026-06-30", "s3", -20000), talk("No day", null, null, 5000),
+    ...Array.from({ length: 11 }, (_, i) => talk(`More ${i}`, "2026-06-15", `s${i + 4}`, 1000 * (i + 1))),
+  ]);
+  await page.locator(".side-row", { hasText: "Talks" }).click();
+  await view.locator(".sect-row").first().waitFor();
+  await view.getByRole("button", { name: "Chart", exact: true }).click();
+  await bands().nth(4).waitFor();
+  assert.deepEqual(await says(), ["February 2026: $ 2,000.50", "March 2026: $ 0", "April 2026: $ 0", "May 2026: $ 3,000", "June 2026: $ 460"]);
+  assert.equal(await view.locator(".chart-total").innerText(), "$ 5,510.50", "the marks and what has no day are the total");
+  assert.match(await view.locator(".chart-loose").innerText(), /No day\s*\$ 50/);
+  await page.waitForTimeout(200);
+  await shot(page, "chart-columns");
+  await bands().nth(3).hover();
+  await view.locator(".chart-tip", { hasText: "May 2026" }).waitFor();
+  await shot(page, "chart-tip");
+
+  // A mark opens its rows, and the chip goes back to the same mark.
+  await bands().nth(0).focus();
+  await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Enter");
+  await only.filter({ hasText: "February 2026" }).waitFor();
+  assert.equal(await view.locator(".sect-row").count(), 2);
+  assert.match(await view.locator(".sect-totals").innerText(), /2,000.50/);
+  await shot(page, "chart-part");
+  await page.waitForFunction(() => document.activeElement?.matches(".sect-only"));
+  await page.keyboard.press("Enter");
+  await bands().nth(4).waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label")?.startsWith("February 2026"));
+  await view.locator(".chart-loose").click();
+  await only.filter({ hasText: "No day" }).waitFor();
+  assert.equal(await view.locator(".sect-row").count(), 1);
+  await view.getByRole("button", { name: "Chart", exact: true }).click();
+  await bands().nth(4).waitFor();
+  assert.equal(await only.isVisible(), false);
+
+  // By a choice: the largest first, the rest are one, and Other gives the rest.
+  await pick("By", "State");
+  await view.locator('.chart-band[aria-label^="Other"]').waitFor();
+  const states = await says();
+  assert.equal(states.length, 14);
+  assert.equal(states[0], "State 2: $ 3,000");
+  assert.equal(states.at(-1), "No state: $ 50");
+  await page.waitForTimeout(200);
+  await shot(page, "chart-bars");
+  await view.locator('.chart-band[aria-label^="Other"]').click();
+  await only.filter({ hasText: "Other" }).waitFor();
+  assert.equal(await view.locator(".sect-row").count(), 2);
+  await only.click();
+  await bands().first().waitFor();
+  await pick("Show", "Talks");
+  await view.locator('.chart-band[aria-label="State 1: 2"]').waitFor();
+  await pick("By", "With");
+  await view.locator('.chart-band[aria-label^="A name so long"]').waitFor();
+  await page.waitForTimeout(200);
+  await shot(page, "chart-links");
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.waitForTimeout(300);
+  assert.ok(await view.evaluate((el) => [...el.querySelectorAll(".chart-plot text, .chart-head")].every((t) => t.getBoundingClientRect().right <= innerWidth + 1 && t.getBoundingClientRect().left >= -1)), "nothing is cut on a phone");
+  await shot(page, "chart-links-390");
+
+  // Many dates are a line. What was picked is still there after a search.
+  await write("u", talks, Array.from({ length: 24 }, (_, i) => talk(`Old ${i}`, `${2024 + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, "0")}-03`, "s1", 50000 + (i * 7919) % 40000)));
+  await pick("By", "Day"); await pick("Show", "Fee");
+  await view.locator(".chart-line").waitFor();
+  assert.equal(await bands().count(), 30);
+  await page.waitForTimeout(200);
+  await shot(page, "chart-line-390");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.waitForTimeout(300);
+  await shot(page, "chart-line");
+  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await bands().nth(12).hover();
+  await page.waitForTimeout(200);
+  await shot(page, "chart-line-dark");
+  await view.locator(".sect-find").fill("Third");
+  await page.waitForFunction(() => document.querySelectorAll(".sect:not([hidden]) .chart-band").length === 1);
+  assert.deepEqual(await says(), ["May 2, 2026: $ 3,000"]);
+  await view.locator(".sect-find").fill("nothing like it");
+  await view.locator(".empty", { hasText: "Nothing for" }).waitFor();
+};
 
 scenarios.sections = async (page) => {
   await page.waitForFunction(() => window.ark.summary()?.location?.project);

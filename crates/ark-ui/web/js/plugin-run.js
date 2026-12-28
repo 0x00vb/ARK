@@ -15,7 +15,8 @@ clearTimeout setInterval clearInterval queueMicrotask`.split(/\s+/);
 /// code that hangs shows.
 ///
 /// The code's own functions are there before its first line: one called `Set` would be used here in
-/// place of the real one. So this takes nothing by its name but what it hands on.
+/// place of the real one. So this takes by name only what it
+/// hands on, where code that puts its own there cuts only itself off.
 function clean(keep) {
   const { constructor: Real } = {}, all = this;
   const { JSON: { stringify: text, parse: read } } = all;

@@ -48,14 +48,18 @@ export class Kept {
     return at ? !at.out : STANDS.has(row.kind);
   }
 
-  show(row, on) {
+  /// `by`: the plugin whose page a row went to. The person's own choice takes its place.
+  show(row, on, by) {
     // Each keeps the place it is seen in; what is shown now goes last.
     const rows = this.order();
     if (!STANDS.has(row.kind)) return this.save(on ? [...rows, row] : rows.filter((r) => !sameRow(r, row)));
-    const next = { kind: row.kind, id: row.id, ...(on ? {} : { out: true }) };
+    const next = { kind: row.kind, id: row.id, ...(on ? {} : { out: true, ...(by ? { by } : {}) }) };
     // One that was just made may not be read yet.
     return this.save(rows.some((r) => sameRow(r, row)) ? rows.map((r) => (sameRow(r, row) ? next : r)) : [...rows, next]);
   }
+
+  /// The rows a plugin took to its page.
+  takenBy(by) { return this.rows().filter((r) => r.out && r.by === by); }
 
   /// Every row in its order, hidden ones and those of a computer not read yet too; what
   /// stands and has no place yet after the others.

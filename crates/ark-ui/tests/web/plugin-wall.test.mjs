@@ -147,14 +147,21 @@ test("functions of the code are its own, and none takes the place of what cleans
     function Object() { return {}; } Object.getOwnPropertyNames = () => [];
     function JSON() {} function Error() {} function Function() {} function fetch() {}
     (() => {
-    ark.send([typeof fetch, typeof XMLHttpRequest, typeof WebSocket, typeof importScripts, typeof indexedDB, typeof postMessage]);`;
+    const all = (function () { return this; })();
+    ark.send(["fetch", "XMLHttpRequest", "WebSocket", "importScripts", "indexedDB", "postMessage"].map((name) => typeof all[name]));`;
   const only = over.replace(/    function (?!Set)[^\n]*\n/g, "");
-  for (const code of [only, over, over.replace("function JSON() {}", ""), over.replace("function JSON() {}", "function self() {} function globalThis() {} function setTimeout() {} function addEventListener() {}")]) {
+  const top = (words) => only.replace("    function Set", `    ${words}\n    function Set`);
+  const kinds = [top("let fetch = 1;"), top("class Reflect {}"), top("const indexedDB = 1, Object = 1;"), top("function addEventListener() {}"), top("function setTimeout() {}")];
+  for (const code of [only, ...kinds, over, over.replace("function JSON() {}", ""), over.replace("function JSON() {}", "function self() {} function globalThis() {} function setTimeout() {} function addEventListener() {}")]) {
     await page.evaluate((code) => window.run(code), code);
     await until(page, () => said.length || ended.length);
     const [said_, ended_] = await page.evaluate(() => [said, ended]);
     if (said_.length || code === only) assert.deepEqual(said_[0], Array(6).fill("undefined")); else assert.deepEqual(ended_, ["failed"]);
   }
+  // Its own postMessage cuts it off. It would fail here if anything were left.
+  await page.evaluate((code) => window.run(code), top("function postMessage() {}").replace(/ark\.send\((.*)\);$/, 'if ($1.some((kind) => kind !== "undefined")) throw new Error("left");'));
+  await page.waitForTimeout(700);
+  assert.deepEqual(await page.evaluate(() => [said, ended]), [[], []]);
   await page.close();
 });
 

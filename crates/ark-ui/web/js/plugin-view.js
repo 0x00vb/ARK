@@ -143,18 +143,21 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
     { label: `Remove ${at.name}`, danger: true, run: () => void remove() },
   ];
 
+  /// What was done is done, also where the list of plugins could not be read again.
+  const reread = () => store.refresh().catch(() => {});
+
   /// Its lists and what it wrote stay, and Undo puts it back as it was.
   async function remove() {
     const { project, id, name } = at, slot = key;
     try {
       const was = await store.ask(project, "open", { plugin: id }).catch(() => null);
-      const aside = listsOf(at).filter((row) => !kept.shown(row));
+      const aside = kept.takenBy(slot);
       await store.ask(project, "remove", { plugin: id });
       for (const row of aside) kept.show(row, true);
-      await store.refresh();
+      reread();
       const back = async () => {
         const { icon, version, source, tables, code, links } = was;
-        try { await store.ask(project, "install", { plugin: { id, name, icon, version, source, tables, code }, links }); for (const row of aside) kept.show(row, false); await store.refresh(); void ark.openView(PLUGIN + slot); } catch (error) { failed(error); }
+        try { await store.ask(project, "install", { plugin: { id, name, icon, version, source, tables, code }, links }); for (const row of aside) kept.show(row, false, slot); await reread(); void ark.openView(PLUGIN + slot); } catch (error) { failed(error); }
       };
       ark.toast(`${name} is gone. Its lists stay.`, was ? { action: { label: "Undo", run: () => void back() } } : undefined);
     } catch (error) { failed(error); }
@@ -336,10 +339,11 @@ async function installSheet(ark, { store, sections, kept, project, plugin, insta
       return ready();
     }
     // The lists made for it are on its page. The person's own stay where they were.
-    for (const row of listsOf(done)) if (!theirs.some((s) => s.id === row.id)) kept.show(row, false);
-    await Promise.all([store.refresh(), sections.refresh()]);
+    const slot = keyOf({ project, id: done.id });
+    for (const row of listsOf(done)) if (!theirs.some((s) => s.id === row.id)) kept.show(row, false, slot);
+    await Promise.allSettled([store.refresh(), sections.refresh()]);
     sheet.close();
-    if (plugin) void ark.openView(PLUGIN + keyOf({ project, id: plugin.id }));
+    if (plugin) void ark.openView(PLUGIN + slot);
   }
 
   draw();

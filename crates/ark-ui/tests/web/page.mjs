@@ -4080,6 +4080,7 @@ scenarios["plugin-lists"] = async (page) => {
   await row("Drill").waitFor();
   await more("Remove Lending desk");
   await toast.getByText("Its lists stay.").waitFor();
+  assert.equal(await toast.getByText("Not saved").count(), 0);
   await side.waitFor({ state: "detached" });
   assert.equal(await page.locator("iframe").count(), 0, "one that was removed does not run");
   await rowOf("Loans").waitFor();

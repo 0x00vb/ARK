@@ -31,9 +31,3 @@ test("the greeting never uses an email as a name and every chat gets the same li
   assert.equal(greetingFor("c"), "Hi. What are we working on today?");
 });
 
-test("Settings › Permissions says it has none, in one line with no explainer or runtime words (L1)", async () => {
-  const { NO_GRANTS } = await import("../../web/js/grants.js");
-  assert.doesNotMatch(NO_GRANTS, /ask before they change anything/i);
-  assert.equal(NO_GRANTS, "No saved permissions.");
-  assert.doesNotMatch(NO_GRANTS, /\b(tool|session|mode|auto|process|runtime|harness)\b/i);
-});

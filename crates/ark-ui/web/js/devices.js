@@ -4,7 +4,7 @@
 // view, and opens the item a notification is about (`#item=`).
 
 import { h, clear } from "./dom.js";
-import { settingRow } from "./settings.js";
+import { settingRow, switchControl } from "./settings.js";
 
 const reg = () => navigator.serviceWorker?.register("sw.js", { scope: "/" });
 
@@ -107,26 +107,20 @@ function section(el, ark, pairing, fronted) {
     // A runtime behind a proxy (it has an entry) cannot register the worker that notifications need.
     if (no === "hidden" || fronted) return;
     const on = !no && Notification.permission === "granted" && !!(await subscription().catch(() => null));
-    const seg = (label, want) =>
-      h("button.seg", {
-        type: "button", role: "radio", "aria-checked": String(on === want), "aria-pressed": String(on === want),
-        disabled: !!no || busy,
-        onclick: async () => {
-          if (on === want || busy) return;
-          busy = true;
-          why.textContent = "";
-          drawMine();
-          try {
-            await (want ? turnOn(ark) : turnOff(ark));
-          } catch (e) {
-            why.textContent = e.message || String(e);
-          }
-          busy = false;
-          drawMine();
-          drawOthers();
-        },
-      }, label);
-    mine.append(settingRow("Notifications on this device", no, h("div.segs", { role: "radiogroup", "aria-label": "Notifications on this device" }, seg("Off", false), seg("On", true))));
+    const name = "Notifications on this device";
+    mine.append(settingRow(name, no, switchControl(name, on, async (want) => {
+      busy = true;
+      why.textContent = "";
+      drawMine();
+      try {
+        await (want ? turnOn(ark) : turnOff(ark));
+      } catch (e) {
+        why.textContent = e.message || String(e);
+      }
+      busy = false;
+      drawMine();
+      drawOthers();
+    }, { disabled: !!no || busy })));
   };
 
   // Devices signed in with a code (Sign out ends their session and notifications), then the

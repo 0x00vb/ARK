@@ -826,12 +826,14 @@ impl Host {
         let chat = self
             .held_chat(&placed.session)
             .ok_or_else(|| anyhow::anyhow!("{} no longer holds `{agent}`", placed.place))?;
-        self.place_op(
+        let ended = self.place_op(
             &chat,
             ResourceOperationKind::TerminateAgent,
             json!({ "agent": agent }),
-        )
-        .await?;
+        );
+        tokio::time::timeout(CHANGE, ended)
+            .await
+            .map_err(|_| anyhow::anyhow!("{} did not answer in time", placed.place))??;
         ended_keep(&self.engine.store, &placed)?;
         self.placed_forget(project, agent)?;
         Ok(true)
@@ -1225,7 +1227,7 @@ fn refreshed(
 /// computer: say the one thing that helps.
 fn older(place: &str, error: anyhow::Error) -> anyhow::Error {
     let words = error.to_string();
-    if words.contains("unknown variant") || words.contains("is not open to") {
+    if words.contains("unknown variant") || words.starts_with("That operation is not open to") {
         anyhow::anyhow!("Update ARK on {place} to do this from here")
     } else {
         error
@@ -1320,6 +1322,15 @@ mod tests {
         );
         let other = anyhow::anyhow!("vps is not answering");
         assert_eq!(older("vps", other).to_string(), "vps is not answering");
+        // A version that kept the operation closed, and a chat a current one does not open.
+        let closed =
+            anyhow::anyhow!("That operation is not open to the runtime this computer joined");
+        assert_eq!(
+            older("vps", closed).to_string(),
+            "Update ARK on vps to do this from here"
+        );
+        let chat = "That resource is not open to the runtime this computer joined";
+        assert_eq!(older("vps", anyhow::anyhow!(chat)).to_string(), chat);
     }
 
     #[test]

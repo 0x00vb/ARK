@@ -265,7 +265,10 @@ impl Agent {
 
         let mut s = String::new();
         // The consumer's persona + method — the whole identity of the agent.
-        s.push_str(&profile.prompts.instructions);
+        s.push_str(&crate::instructions::with_everyones(
+            &engine.store,
+            &profile.prompts.instructions,
+        )?);
         s.push_str("\n\n");
         // The runtime's mechanical footer: project, artifacts, and the approval note.
         let _ = writeln!(s, "Project: {} — {}", p.name, p.target);

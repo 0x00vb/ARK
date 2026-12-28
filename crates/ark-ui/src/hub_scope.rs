@@ -34,6 +34,7 @@ pub(crate) const CALLS: &[&str] = &[
     // The joining itself (`links::HUB_CALLS`).
     "hub_leave",
     "hub_agents",
+    "instructions_share",
     "hub_reached_done",
     // What this computer lends of its sign-ins, and nothing else of them (ADR 0149).
     "lend_offers",
@@ -280,6 +281,15 @@ pub(crate) fn resource_allowed(params: &Value) -> Result<(), String> {
         {
             refused("A task that sets more than its words")
         }
+        // Who, what and when; a schedule's limits and the files it must leave are set where it
+        // runs (ADR 0154, 0159).
+        ResourceOperationKind::ScheduleSet
+            if ["budget", "expect"]
+                .iter()
+                .any(|key| operation.input.get(key).is_some()) =>
+        {
+            refused("A schedule that sets more than its words and time")
+        }
         _ => Ok(()),
     }
 }
@@ -302,6 +312,21 @@ mod tests {
     }
 
     /// The person's work on an agent, whichever of their computers it runs on (ADR 0170).
+    #[test]
+    fn a_schedule_from_another_computer_sets_no_limits_and_no_files() {
+        let set = |extra: Value| {
+            let mut input = json!({ "agent": "a", "objective": "report" });
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            resource_allowed(&resource("project", "schedule_set", input))
+        };
+        assert!(set(json!({})).is_ok());
+        assert!(set(json!({ "budget": { "max_minutes": 999 } })).is_err());
+        assert!(set(json!({ "expect": ["a.md"] })).is_err());
+    }
+
     #[test]
     fn work_crosses_and_what_a_computer_trusts_does_not() {
         for op in [

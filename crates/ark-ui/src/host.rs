@@ -63,8 +63,7 @@ use ark_interact::orchestration::{event_line, Control, ControlOutcome};
 use ark_interact::trace::interpret;
 use ark_interact::{Effect, Interaction, Labels, PendingApproval, TurnControl};
 use ark_sdk::prelude::ark_core::{Focus, SessionId};
-use ark_sdk::prelude::ark_runtime::learn::Signal;
-use ark_sdk::prelude::ark_runtime::STATE_DIGEST_ITEMS;
+use ark_sdk::prelude::ark_runtime::{instructions, learn::Signal, STATE_DIGEST_ITEMS};
 use ark_sdk::prelude::*;
 use base64::Engine as _;
 use serde::Serialize;
@@ -5484,6 +5483,20 @@ impl Host {
                 self.hub_agents(&s("origin"), params["copies"].as_bool() == Some(true))
                     .await
             }
+            // What the person tells every agent, on every computer of theirs (ADR 0171).
+            "instructions" => Ok(json!({
+                "text": instructions::read(&self.engine.store)?.text,
+                "max": instructions::MAX_CHARS,
+            })),
+            "instructions_set" => {
+                let text = params["text"]
+                    .as_str()
+                    .ok_or_else(|| anyhow::anyhow!("which words?"))?;
+                instructions::set(&self.engine.store, text, ark_os::time::now_ms() as i64)?;
+                self.share_instructions();
+                Ok(json!({}))
+            }
+            "instructions_share" => self.instructions_shared(params.clone()),
             // Work this computer's agent handed to another computer ended there (ADR 0140).
             "hub_reached_done" => self.hub_reached_done(params).await,
             // A server on another computer, opened here as localhost (ADR 0164).

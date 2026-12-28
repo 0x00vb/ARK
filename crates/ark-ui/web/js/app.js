@@ -22,6 +22,7 @@ import { registry, installApi, dispatchExt, presenterFor, onExt, waitForExtensio
 import { registerBuiltins, BUILTINS } from "./workbench.js";
 import { fileView, fileRecovery, kindOf, KIND_ICON, setFileKinds } from "./file.js";
 import { registerGrants } from "./grants.js";
+import { registerInstructions } from "./instructions.js";
 import { registerPlugins } from "./plugins.js";
 import { registerMarketplace } from "./marketplace.js";
 import { registerSkills } from "./skills.js";
@@ -2591,6 +2592,7 @@ async function bootOnce(again) {
     topbar.render();
     // ARK's own Settings sections.
     registerAppearance(window.ark);
+    registerInstructions(window.ark);
     registerGrants(window.ark);
     registerMarketplace(window.ark);
     window.ark.panel({ id: DETAILS, title: "Details", icon: "chat", render: (el) => identity.panel(el) });

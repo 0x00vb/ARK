@@ -5004,3 +5004,42 @@ async fn keys_to_a_far_terminal_arrive_in_about_one_round_trip() {
     let again = write("x".into(), 3).await.unwrap_err().to_string();
     assert!(again.contains("duplicate or out of order"), "{again}");
 }
+
+#[tokio::test]
+async fn what_the_person_tells_every_agent_is_the_same_on_each_of_their_computers() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    b.call("instructions_set", json!({ "text": "Be brief." }))
+        .await
+        .unwrap();
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let text = async |host: &Arc<Host>| {
+        host.call("instructions", json!({})).await.unwrap()["text"].clone()
+    };
+    until("vps to answer", async || {
+        a.links().state("vps") == Some(ark_interact::links::State::Ok)
+    })
+    .await;
+    // Listing the agents reads the computers.
+    a.call("agents", json!({ "all": true })).await.unwrap();
+    assert_eq!(text(&a).await, "Be brief.");
+
+    a.call(
+        "instructions_set",
+        json!({ "text": "Think of the user first." }),
+    )
+    .await
+    .unwrap();
+    until("the other computer to hear it", async || {
+        text(&b).await == "Think of the user first."
+    })
+    .await;
+    // Taking it away crosses too.
+    a.call("instructions_set", json!({ "text": "" }))
+        .await
+        .unwrap();
+    until("the other computer to drop it", async || {
+        text(&b).await == ""
+    })
+    .await;
+}

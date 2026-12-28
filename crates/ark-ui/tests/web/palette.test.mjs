@@ -164,8 +164,6 @@ test('Settings lists every palette, applies it, keeps it and sorts it into light
     const page = await browser.newPage({ colorScheme: 'light' });
     await page.goto(url);
     const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
-    const open = () => page.evaluate(() => { document.querySelector('.settings-options').open = true; });
-    await open();
     const labels = () => page.locator('.appearance-palette-grid .appearance-choice-name').evaluateAll(els => els.map(e => e.textContent));
     assert.deepEqual(await labels(), LIGHT.map(id => NAMES[id]));
     assert.deepEqual(await page.evaluate(() => arkTheme.palettes()), LIGHT);
@@ -177,7 +175,6 @@ test('Settings lists every palette, applies it, keeps it and sorts it into light
       assert.equal(await page.evaluate(() => document.documentElement.dataset.colorScheme), 'light');
       assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'light');
       await page.reload();
-      await open();
       assert.equal(await theme(), id, `${id} persists`);
     }
 
@@ -190,7 +187,6 @@ test('Settings lists every palette, applies it, keeps it and sorts it into light
       assert.equal(await page.evaluate(() => document.documentElement.dataset.colorScheme), 'dark');
       assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), 'dark');
       await page.reload();
-      await open();
       assert.equal(await theme(), id, `${id} persists`);
     }
 
@@ -226,7 +222,6 @@ test('Settings still lists every light palette when the theme script is missing'
   try {
     const page = await browser.newPage({ colorScheme: 'light' });
     await page.goto(`${url}?notheme`);
-    await page.evaluate(() => { document.querySelector('.settings-options').open = true; });
     const labels = await page.locator('.appearance-palette-grid .appearance-choice-name').evaluateAll(els => els.map(e => e.textContent));
     assert.deepEqual(labels, LIGHT.map(id => NAMES[id]));
   } finally { await browser.close(); server.close(); }
@@ -243,7 +238,7 @@ test('no palette name is clipped in the grid at the widths Settings gives it', a
     for (const width of [400, 428, 448, 488, 560, 708, 900]) {
       for (const mode of ['light', 'dark']) {
         await page.goto(`${url}?width=${width}`);
-        await page.evaluate((m) => { arkTheme.setMode(m); document.querySelector('.settings-options').open = true; }, mode);
+        await page.evaluate((m) => { arkTheme.setMode(m); }, mode);
         const names = await page.locator('.appearance-palette-grid .appearance-choice-name').evaluateAll(els => els.filter(e => e.scrollWidth > e.clientWidth).map(e => e.textContent));
         clipped.push(...names.map(n => `${width} ${mode} ${n}`));
       }

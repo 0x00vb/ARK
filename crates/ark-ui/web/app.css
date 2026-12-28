@@ -1156,12 +1156,35 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .nav-row[aria-current="true"] { background: var(--active); }
 
 /* Settings: the sections apps register, one at a time. */
-.settings { display: flex; gap: 28px; max-width: 980px; margin: 0 auto; padding: 24px 32px 48px; }
-.settings-list { width: 180px; flex: none; display: flex; flex-direction: column; gap: 1px; }
-.settings-group { margin: 18px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 500; color: var(--text-3); }
+.settings { display: flex; gap: 32px; max-width: 920px; margin: 0 auto; padding: 24px 32px 64px; }
+.settings-list { position: sticky; top: 24px; align-self: flex-start; width: 184px; flex: none; display: flex; flex-direction: column; gap: 2px; }
+.settings-list .nav-row { min-height: 34px; }
 .settings-body { flex: 1; min-width: 0; }
+/* One page: its title, then each section under its own name. */
+.settings-title { margin: 0 0 20px; font-size: 20px; font-weight: 600; letter-spacing: -0.015em; }
+.settings-part { scroll-margin-top: 24px; }
+.settings-part + .settings-part { margin-top: 32px; }
+.settings-part:has(> .settings-section[hidden]) { display: none; }
+.settings-part-title { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
 .settings-section { container: section / inline-size; }
-.settings-title { margin: 0 0 18px; font-size: 20px; font-weight: 600; letter-spacing: -0.015em; }
+.setting-text {
+  display: block; width: 100%; box-sizing: border-box; min-height: 120px; max-height: 50vh; padding: 12px 14px; resize: none; field-sizing: content;
+  border: 0; border-radius: 12px; outline: none; background: var(--card); color: var(--text); font: 14px/1.5 var(--font);
+  box-shadow: 0 0 0 1px var(--hair); transition: box-shadow 140ms var(--ease);
+}
+.setting-text::placeholder { color: var(--text-3); }
+.setting-text:focus { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); }
+.setting-said { min-height: 18px; margin: 6px 2px 0; font-size: 13px; line-height: 18px; color: var(--text-3); }
+.setting-said.bad { color: var(--err); }
+.switch { position: relative; display: flex; align-items: center; min-height: 28px; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; pointer-events: none; }
+.switch-track { position: relative; width: 30px; height: 18px; flex: none; border-radius: 999px; background: color-mix(in srgb, var(--text) 18%, transparent); transition: background-color 160ms var(--ease); }
+.switch-track::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2); transition: translate 160ms var(--ease); }
+.switch input:checked + .switch-track { background: var(--accent); }
+.switch input:checked + .switch-track::after { translate: 12px 0; }
+.switch input:focus-visible + .switch-track { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+.switch:has(input:disabled) { opacity: 0.45; cursor: default; }
+@media (pointer: coarse) { .switch { min-height: 44px; } .setting-text { font-size: 16px; } }
 .settings-none { color: var(--text-2); }
 
 /* Schedules: one list of every schedule, a row opens in place. */
@@ -1238,8 +1261,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   transition: box-shadow 140ms var(--ease);
 }
 .plugin-input:focus { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); }
-.plugin-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.plugin-hint { font-size: 12px; color: var(--text-3); }
+.plugin-bar { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
 .plugin-why { margin: 0; font-size: 13px; color: var(--err); overflow-wrap: anywhere; }
 .plugin-why:empty { display: none; }
 
@@ -1762,10 +1784,9 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .segs { display: inline-flex; background: var(--hover); border-radius: 999px; padding: 2px; }
 .seg { white-space: nowrap; border: 0; background: transparent; padding: 5px 12px; border-radius: 999px; font-size: 12px; color: var(--text-2); cursor: pointer; transition: background-color 150ms, color 150ms; }
 .seg[aria-pressed="true"] { background: var(--seg-on); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
-.appearance-settings { display: flex; flex-direction: column; gap: 26px; }
-.appearance-theme-group { display: flex; flex-direction: column; gap: 26px; }
+.appearance-settings { display: flex; flex-direction: column; gap: 20px; }
 .appearance-section { display: flex; flex-direction: column; gap: 10px; }
-.appearance-section h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.appearance-section h3 { margin: 0; font-size: 13px; font-weight: 500; color: var(--text-2); }
 .appearance-mode-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 /* At most four columns, and never narrower than the longest palette name: Settings sits beside a list, so the grid is narrower than the window. */
 .appearance-palette-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(136px, calc((100% - 24px) / 4)), 1fr)); gap: 8px; }
@@ -1786,6 +1807,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   height: 72px; overflow: hidden; display: grid; grid-template-columns: 29% 1fr;
   border: 1px solid rgba(127,127,127,.22); border-radius: 10px; background: var(--preview-bg);
 }
+.appearance-palette-grid .appearance-preview, .appearance-material-grid .appearance-preview { height: 40px; border-radius: 6px; }
 .appearance-preview-rail { background: var(--preview-rail); border-right: 1px solid rgba(127,127,127,.16); }
 .appearance-preview-page { display: flex; flex-direction: column; justify-content: center; gap: 5px; padding: 10px; }
 .appearance-preview-page i { display: block; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--preview-line) 55%, transparent); }
@@ -2620,11 +2642,10 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
    under its words. */
 @container view (max-width: 600px) {
   .settings { flex-direction: column; gap: 14px; padding: 12px 16px 40px; }
-  .settings-list { width: auto; flex-direction: row; overflow-x: auto; gap: 4px; margin: 0 -16px; padding: 0 16px; scrollbar-width: none; }
+  .settings-list { position: static; align-self: stretch; width: auto; flex-direction: row; overflow-x: auto; gap: 4px; margin: 0 -16px; padding: 0 16px; scrollbar-width: none; }
   .settings-list::-webkit-scrollbar { display: none; }
   .settings-list > * { flex: none; }
   .settings-list > .nav-row { width: auto; margin: 0; padding-inline: 10px 12px; }
-  .settings-group { display: none; }
   .setting-row { flex-wrap: wrap; }
   .setting-row .plugin-detail { white-space: normal; }
 }
@@ -2771,17 +2792,6 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   .composer textarea { min-height: 32px; padding: 5px 4px; }
 }
 
-.settings-list .nav-row[hidden] { display: none; }
-.settings-advanced { margin-top: 14px; color: var(--text-2); }
-/* A chevron, as every row that opens something: a + reads as "create". */
-.settings-advanced::after { content: ""; margin-left: auto; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; rotate: -45deg; opacity: 0.6; transition: rotate 160ms var(--ease); }
-.settings-advanced[aria-expanded="true"]::after { rotate: 45deg; }
-.settings-options { margin-top: 28px; }
-.settings-options > summary { display: flex; align-items: center; gap: 8px; width: fit-content; min-height: 32px; color: var(--text-2); font-size: 13px; cursor: pointer; list-style: none; }
-.settings-options > summary::-webkit-details-marker { display: none; }
-.settings-options > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; rotate: -45deg; transition: rotate 180ms var(--ease); }
-.settings-options[open] > summary::before { rotate: 45deg; }
-.settings-options[open] > summary { margin-bottom: 20px; }
 .settings-add { padding-top: 16px; }
 .market-top { justify-content: flex-end; }
 .market-icon { background: transparent; box-shadow: none; }
@@ -2792,7 +2802,6 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .game-plugin-connect { display: flex; align-items: flex-end; gap: 10px; width: 100%; }
 .game-plugin-connect label { display: flex; flex: 1; flex-direction: column; gap: 8px; font-size: 13px; }
 .game-plugin-connect input { width: 100%; box-sizing: border-box; }
-@container view (max-width: 640px) { .settings-advanced { margin-top: 0; } }
 
 .pane:has(.chat-view) { background: var(--bg); }
 

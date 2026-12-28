@@ -103,7 +103,7 @@ export class PlanStore {
       const got = await this.deps.call("folder_board", { project, op: "list", ...(place ? { place } : {}) });
       // A change made while it was read is newer than the answer.
       if (before !== this.changes && this.parts.has(key)) return;
-      const next = { project, place, boards: got.boards || [], items: got.items || [], tasks: got.tasks || {} };
+      const next = { project, place, boards: got.boards || [], items: got.items || [], tasks: got.tasks || {}, away: false };
       if (JSON.stringify(next) === JSON.stringify(this.parts.get(key))) return;
       this.parts.set(key, next);
       this.changed();
@@ -236,16 +236,25 @@ export class PlanStore {
   /// A task goes to where its new owner works: made there first, so a failure loses nothing.
   async move(item, change, place) {
     const at = { project: item.project, place };
+    let made = null;
     this.removing.add(item.id);
     this.changed();
     try {
       const { title, due, state } = { ...item, ...change };
-      const made = await this.add(at, title, { owner: change.owner, ...(due ? { due } : {}) });
+      made = await this.add(at, title, { owner: change.owner, ...(due ? { due } : {}) });
       if (state && state !== made.state) this.put(at, "items", await this.op(at, "change", { item: made.id, change: { state } }));
       await this.op(item, "remove", { item: item.id });
       await this.readOne(item.project, item.place);
       return made;
     } catch (error) {
+      // The answer may be lost after it was done: where the task was says. Still there, the new
+      // one goes; not known, both stay.
+      const left = made && await this.op(item, "list", {}).then((v) => v.items.some((i) => i.id === item.id), () => null);
+      if (left === false) {
+        await this.readOne(item.project, item.place);
+        return made;
+      }
+      if (left) await this.op(at, "remove", { item: made.id }).then(() => this.readOne(at.project, at.place), () => {});
       this.deps.toast(words(error));
       return null;
     } finally {

@@ -761,7 +761,7 @@ impl Harness {
             }
         }
 
-        let sys = self.system_prompt(engine, profile).await;
+        let sys = self.system_prompt(engine, profile).await?;
         let system = sys.render();
         let meta_cfg = MetaToolConfig {
             knowledge: profile.knowledge.is_some(),
@@ -1905,7 +1905,7 @@ impl Harness {
             .store
             .get_research_state(project, &self.chat)?
             .unwrap_or_default();
-        let sys = self.system_prompt(engine, profile).await;
+        let sys = self.system_prompt(engine, profile).await?;
         let system = sys.render();
         let wsctx = self.build_workspace_context(engine, project)?;
         let mut loaded = core_loaded(engine, profile);
@@ -3113,10 +3113,14 @@ impl Harness {
     /// The system prompt for a turn: the profile's instructions and rules, then the capability
     /// index. It names no project and no task, so it stays byte-identical across turns, chats
     /// and projects of one profile, and a provider's prefix cache can serve it.
-    async fn system_prompt(&self, engine: &Engine, profile: &AgentProfile) -> SystemPrompt {
+    async fn system_prompt(
+        &self,
+        engine: &Engine,
+        profile: &AgentProfile,
+    ) -> Result<SystemPrompt, AgentError> {
         let rules = format!(
             "{}\n\nReason from what tools return. Call the actions the task needs, including ones that change things: when one needs the person's approval, the host asks them before it runs. Never ask for permission in text, and never say you are read-only; call the action instead.{}",
-            profile.prompts.instructions,
+            crate::instructions::with_everyones(&engine.store, &profile.prompts.instructions)?,
             if self.execution_mode == ExecutionMode::Auto { AUTO } else { "" }
         );
         let index = crate::capmap::capability_index(
@@ -3125,7 +3129,7 @@ impl Harness {
             &profile.inferrer,
         )
         .await;
-        SystemPrompt { rules, index }
+        Ok(SystemPrompt { rules, index })
     }
 
     /// The project's name, target and newest artifacts, for the first message.

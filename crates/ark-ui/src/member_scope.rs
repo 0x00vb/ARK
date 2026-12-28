@@ -22,6 +22,7 @@ pub(crate) const CALLS: &[&str] = &[
     "hello",
     "attention",
     "hub_agents",
+    "instructions_share",
     "chat_resource",
     "approve",
 ];
@@ -81,7 +82,7 @@ mod tests {
 
     #[test]
     fn the_calls_a_teams_mirror_makes_are_open() {
-        for call in ["hello", "attention", "hub_agents"] {
+        for call in ["hello", "attention", "hub_agents", "instructions_share"] {
             assert!(allowed(call, &json!({})).is_ok(), "{call}");
         }
         for (op, input) in [

@@ -1,25 +1,38 @@
-// Settings: the app's and the account's configuration, as one page in the main column. ARK
-// draws the page, lists the sections apps register with `ark.setting`, and adds its own
-// (Appearance, and the runtime's when the host has them). A section marked `advanced` is
-// listed under Advanced, after the others. A project's own settings (name, folder) are in its
-// menu in the sidebar.
+// Settings: the app's and the account's configuration, as pages in the main column. Each page
+// holds one or more sections: those apps register with `ark.setting`, and ARK's own. A section
+// names its page (`page`), is `advanced`, or is a page of its own. A project's own settings
+// (name, folder) are in its menu in the sidebar.
 
 import { h, icon, clear } from "./dom.js";
 import { registry } from "./ext.js";
 
 export const SETTINGS = "ark:settings";
 
-/// The app's sections first, as registered, then ARK's by title; advanced ones after both.
-function ordered() {
+/// The pages that hold several sections.
+const SHARED = {
+  general: { title: "General", icon: "settings" },
+  agents: { title: "Agents", icon: "group" },
+  advanced: { title: "Advanced", icon: "code" },
+};
+/// The order of the pages; an app's own come before them, Advanced closes the list.
+const ORDER = ["account", "general", "agents", "models", "computers", "devices", "advanced"];
+const PARTS = ["appearance", "startup", "instructions", "permissions"];
+
+const byOrder = (order) => (a, b) => order.indexOf(a.id) - order.indexOf(b.id);
+
+/// The pages, each `{ id, title, icon, parts }`. An app's sections come first, then ARK's.
+function pages() {
   const all = [...registry.settings.values()];
-  const group = (advanced) => {
-    const in_ = all.filter((s) => !!s.advanced === advanced);
-    const own = in_.filter((s) => s.builtin).sort((a, b) => a.title.localeCompare(b.title));
-    return [...in_.filter((s) => !s.builtin), ...own];
-  };
-  const primary = ["account", "models", "appearance", "startup", "computers", "devices", "permissions"];
-  const rank = section => { const index = primary.indexOf(section.id); return index < 0 ? -1 : index; };
-  return [...group(false).sort((a, b) => rank(a) - rank(b)), ...group(true)];
+  const own = all.filter((s) => s.builtin).sort((a, b) => a.title.localeCompare(b.title));
+  const out = new Map();
+  for (const s of [...all.filter((s) => !s.builtin), ...own]) {
+    const id = s.advanced ? "advanced" : Object.hasOwn(SHARED, s.page) ? s.page : s.id;
+    if (!out.has(id)) out.set(id, { id, title: s.title, icon: s.icon || "settings", ...SHARED[id], parts: [] });
+    out.get(id).parts.push(s);
+  }
+  const list = [...out.values()].sort(byOrder(ORDER));
+  for (const page of list) page.parts.sort(byOrder(PARTS));
+  return list;
 }
 
 export const settingsView = {
@@ -31,62 +44,87 @@ export const settingsView = {
     const body = h("div.settings-body");
     el.append(list, body);
     let current = null;
-    let ctl = {};
-    let advancedOpen = false;
+    /// The sections drawn, by id: `{ section, el, ctl }`.
+    let drawn = new Map();
 
-    const pick = (id) => {
-      const s = registry.settings.get(id) || ordered()[0];
-      if (!s) {
-        clear(body).append(h("p.settings-none", "Nothing to set here."));
-        return;
-      }
-      if (s.advanced) advancedOpen = true;
-      // The same section again: a section added since still joins the list.
-      if (current === s.id) {
-        mark();
-        return ctl.refresh?.();
-      }
-      try { ctl.dispose?.(); } catch (e) { console.error(e); }
-      current = s.id;
-      const host = h("div.settings-section", { "data-id": s.id });
-      clear(body).append(h("h1.settings-title", s.title), host);
+    const end = (part) => { try { part.ctl.dispose?.(); } catch (e) { console.error(e); } };
+    const draw = (page, section) => {
+      const host = h("div.settings-section", { "data-id": section.id });
+      const part = { section, ctl: {}, el: h("section.settings-part", page.title === section.title ? null : h("h2.settings-part-title", section.title), host) };
       try {
-        ctl = s.render(host, window.ark) || {};
+        part.ctl = section.render(host, window.ark) || {};
       } catch (e) {
         console.error(e);
         host.append(h("p.settings-none", String(e)));
-        ctl = {};
       }
-      mark();
+      return part;
     };
 
-    // A list only when there is more than one section.
-    const mark = () => {
-      clear(list);
-      list.hidden = registry.settings.size < 2;
-      let advanced = false;
-      for (const s of ordered()) {
-        if (s.advanced && !advanced) {
-          advanced = true;
-          list.append(h("button.nav-row.settings-advanced", { type: "button", "aria-expanded": String(advancedOpen), onclick: () => { advancedOpen = !advancedOpen; mark(); list.querySelector(".settings-advanced")?.focus(); } },
-            h("span.nav-icon", icon("settings")), h("span.nav-label", "Advanced")));
-        }
-        list.append(h("button.nav-row", { type: "button", hidden: s.advanced && !advancedOpen, "aria-current": String(s.id === current), onclick: () => pick(s.id) },
-          h("span.nav-icon", icon(s.icon || "settings")), h("span.nav-label", s.title)));
+    /// Draw what the page holds now: a section registered since joins it, the others stay.
+    const fill = (page) => {
+      for (const [id, part] of drawn) {
+        if (page.parts.includes(part.section)) continue;
+        end(part);
+        part.el.remove();
+        drawn.delete(id);
       }
+      page.parts.forEach((section, i) => {
+        if (!drawn.has(section.id)) drawn.set(section.id, draw(page, section));
+        const { el } = drawn.get(section.id);
+        if (body.children[i + 1] !== el) body.insertBefore(el, body.children[i + 1] || null);
+      });
+    };
+
+    /// Show the page `id` names, or the one that holds the section `id`.
+    const pick = (id) => {
+      const all = pages();
+      const page = all.find((p) => p.id === id || p.parts.some((s) => s.id === id)) || all[0];
+      if (!page) {
+        clear(body).append(h("p.settings-none", "Nothing to set here."));
+        return;
+      }
+      if (current === page.id) for (const part of drawn.values()) part.ctl.refresh?.();
+      else {
+        for (const part of drawn.values()) end(part);
+        drawn = new Map();
+        current = page.id;
+        clear(body).append(h("h1.settings-title", page.title));
+      }
+      fill(page);
+      mark(all);
+      const part = id !== page.id && page.parts[0].id !== id && drawn.get(id);
+      if (part) part.el.scrollIntoView({ block: "start" });
+      else if (id) body.scrollIntoView({ block: "nearest" });
+    };
+
+    // A list only when there is more than one page.
+    const mark = (all) => {
+      const held = list.contains(document.activeElement) ? document.activeElement.dataset.page : null;
+      clear(list).append(...all.map((p) =>
+        h("button.nav-row", { type: "button", "data-page": p.id, "aria-current": String(p.id === current), onclick: () => pick(p.id) },
+          h("span.nav-icon", icon(p.icon)), h("span.nav-label", p.title))));
+      list.hidden = all.length < 2;
+      if (held) list.querySelector(`[data-page="${CSS.escape(held)}"]`)?.focus();
     };
 
     pick(params?.section);
-    // On a phone the sections are a row: the one shown is in view.
+    // On a phone the pages are a row: the one shown is in view.
     list.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
     return {
-      update: (p) => pick(p?.section),
-      refresh: () => { mark(); ctl.refresh?.(); },
-      focus: () => ctl.focus?.() || null,
-      dispose: () => ctl.dispose?.(),
+      update: (p) => pick(p?.section || current),
+      refresh: () => pick(current),
+      focus: () => [...drawn.values()].map((p) => p.ctl.focus?.()).find(Boolean) || null,
+      dispose: () => { for (const part of drawn.values()) end(part); },
     };
   },
 };
+
+/// On or off, at once.
+export function switchControl(name, on, change, { disabled = false } = {}) {
+  const input = h("input", { type: "checkbox", role: "switch", checked: on || null, disabled: disabled || null, "aria-label": name });
+  input.addEventListener("change", () => change(input.checked));
+  return h("label.switch", input, h("span.switch-track"));
+}
 
 /// A row of a settings list: what it is on the left, its control on the right.
 export function settingRow(title, detail, ...controls) {
@@ -100,7 +138,7 @@ export function registerAppearance(ark) {
   ark.setting({
     id: "appearance",
     title: "Appearance",
-    icon: "sun",
+    page: "general",
     builtin: true,
     render(el) {
       const modes = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
@@ -111,7 +149,6 @@ export function registerAppearance(ark) {
         "gruvbox-light": "Gruvbox Light", "gruvbox-dark": "Gruvbox Dark", "one-dark": "One Dark",
       };
       const group = (name, className) => h(`div.${className}`, { role: "radiogroup", "aria-label": name });
-      const themeGroup = h("div.appearance-theme-group");
       const modeGroup = group("Mode", "appearance-mode-grid");
       const paletteGroup = group("Palette", "appearance-palette-grid");
       const materialGroup = group("Window style", "appearance-material-grid");
@@ -153,15 +190,9 @@ export function registerAppearance(ark) {
       window.addEventListener("ark:theme", themeChanged);
       draw();
       el.classList.add("appearance-settings");
-      el.append(
-        themeGroup);
-      themeGroup.append(
-        h("section.appearance-section", modeGroup));
-      const more = h("details.settings-options", h("summary", "More appearance options"),
-        h("section.appearance-section", h("h2", "Palette"), paletteGroup));
+      el.append(modeGroup, h("div.appearance-section", h("h3", "Palette"), paletteGroup));
       if (document.querySelector('.app[data-shell="desktop"][data-os="macos"]'))
-        more.append(h("section.appearance-section", h("h2", "Window"), materialGroup));
-      el.append(more);
+        el.append(h("div.appearance-section", h("h3", "Window"), materialGroup));
       return { dispose: () => window.removeEventListener("ark:theme", themeChanged) };
     },
   });

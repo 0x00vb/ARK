@@ -138,3 +138,43 @@ async fn other_providers_get_preloaded_actions_at_once() {
     let first = tool_names(&model, 0);
     assert!(first.contains(&"kv.list".to_string()) && first.contains(&"kv.get".to_string()));
 }
+
+#[tokio::test]
+async fn what_the_person_tells_every_agent_reaches_each_turn_and_nothing_changes_without_it() {
+    use ark_runtime::instructions;
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Engine::open_with(dir.path(), Registry::new().with(Arc::new(Kv))).unwrap();
+    let system = async |project: &str| {
+        let model = Arc::new(MockProvider::new("m", vec![answer()]));
+        ask(&engine, project, model.clone()).await;
+        model.recorded()[0].system.clone()
+    };
+    let before = system("a").await;
+    instructions::set(
+        &engine.store,
+        "  Always say what it is worth to a user.  ",
+        10,
+    )
+    .unwrap();
+    let told = system("b").await;
+    assert!(told.contains("Always say what it is worth to a user."));
+    assert_eq!(told, system("c").await, "the same words, the same prompt");
+
+    // A clock behind the one that wrote last still wins here; an older text never does.
+    let kept = instructions::set(&engine.store, "", 3).unwrap();
+    assert_eq!(kept.at_ms, 11);
+    assert_eq!(before, system("d").await);
+    let old = instructions::Instructions {
+        text: "old".into(),
+        at_ms: 11,
+    };
+    assert_eq!(instructions::take_newer(&engine.store, old).unwrap(), kept);
+    let long = "x".repeat(instructions::MAX_CHARS + 1);
+    assert!(instructions::set(&engine.store, &long, 20).is_err());
+    let long = instructions::Instructions {
+        text: long,
+        at_ms: 99,
+    };
+    assert!(instructions::take_newer(&engine.store, long).is_err());
+    assert_eq!(instructions::read(&engine.store).unwrap(), kept);
+}

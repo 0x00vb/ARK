@@ -29,6 +29,7 @@ pub mod error;
 pub mod evidence;
 pub mod folder;
 pub mod harness;
+pub mod instructions;
 pub mod knowledge;
 pub mod learn;
 pub mod ledger;

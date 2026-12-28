@@ -233,6 +233,8 @@ impl Drop for Links {
 pub const HUB_CALLS: &[&str] = &[
     "hub_leave",
     "hub_agents",
+    // What the person tells every agent (ADR 0171).
+    "instructions_share",
     "hub_reached_done",
     // What the computer lends (ADR 0149).
     "lend_offers",

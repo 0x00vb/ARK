@@ -342,11 +342,49 @@ impl Host {
         let asked = self
             .links
             .hub(place, "hub_agents", json!({ "origin": me, "copies": true }));
-        let Ok(Ok(v)) = tokio::time::timeout_at(deadline, asked).await else {
+        let (asked, _) = tokio::join!(
+            tokio::time::timeout_at(deadline, asked),
+            tokio::time::timeout_at(deadline, self.agree_on_instructions(place)),
+        );
+        let Ok(Ok(v)) = asked else {
             return;
         };
         if let Err(error) = self.adopt(place, runtime, &v) {
             tracing::warn!(%error, %place, "could not keep a computer's agents");
+        }
+    }
+
+    /// Leave this computer and `place` with the newest words for every agent. An older ARK
+    /// does not know the call: it keeps its own.
+    async fn agree_on_instructions(&self, place: &str) {
+        let kept = instructions::read(&self.engine.store).map(|mine| json!(mine));
+        let agreed = async {
+            let theirs = self.links.hub(place, "instructions_share", kept?).await?;
+            self.instructions_shared(theirs)
+        };
+        if let Err(error) = agreed.await {
+            tracing::debug!(%error, %place, "a computer keeps its own words for every agent");
+        }
+    }
+
+    /// Another computer of the person says what it keeps; the answer is what is newest.
+    pub(super) fn instructions_shared(&self, theirs: Value) -> anyhow::Result<Value> {
+        let theirs = serde_json::from_value(theirs)?;
+        Ok(json!(instructions::take_newer(&self.engine.store, theirs)?))
+    }
+
+    /// Tell every computer that answers now. One that is away hears it when it is back.
+    pub(super) fn share_instructions(self: &Arc<Self>) {
+        let mut places = self.joined_places();
+        places.extend(self.links.shown().into_iter().map(|l| l.name));
+        places.sort();
+        places.dedup();
+        for place in places {
+            if self.links.state(&place) != Some(State::Ok) {
+                continue;
+            }
+            let host = self.clone();
+            tokio::spawn(async move { host.agree_on_instructions(&place).await });
         }
     }
 
@@ -1140,6 +1178,7 @@ impl Host {
                 let copies = params["copies"].as_bool() == Some(true);
                 self.team_agents(&place, origin, copies).await
             }
+            "instructions_share" => self.instructions_shared(params),
             "chat_resource" => self.member_resource(computer, &place, params).await,
             "approve" => self.member_approve(computer, &place, &params).await,
             _ => anyhow::bail!("`{method}` is not open to a computer that joined this runtime"),

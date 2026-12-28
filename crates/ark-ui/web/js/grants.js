@@ -4,9 +4,6 @@
 
 import { h, clear } from "./dom.js";
 
-/// Shown when no "Always" answer is saved.
-export const NO_GRANTS = "No saved permissions.";
-
 function section(el, ark) {
   el.classList.add("plugins");
   const list = h("div.plugin-list");
@@ -14,10 +11,8 @@ function section(el, ark) {
 
   const draw = (all) => {
     clear(list);
-    if (!all.length) {
-      list.append(h("p.settings-none", NO_GRANTS));
-      return;
-    }
+    // Nothing saved is nothing to set: the section shows with the first "Always".
+    el.hidden = !all.length && !why.textContent;
     for (const g of all) {
       const remove = h("button.btn.ghost.small.plugin-remove", { type: "button" }, "Remove");
       remove.onclick = async () => {
@@ -39,9 +34,8 @@ function section(el, ark) {
   };
 
   const load = async () => draw((await ark.call("grants").catch(() => [])) || []);
-  el.append(
-    list,
-    why);
+  el.hidden = true;
+  el.append(list, why);
   load();
   return { refresh: load };
 }
@@ -49,5 +43,5 @@ function section(el, ark) {
 /// Offer the section when the host keeps grants.
 export async function registerGrants(ark) {
   const has = await ark.call("grants").then(Array.isArray, () => false);
-  if (has) ark.setting({ id: "permissions", title: "Permissions", icon: "shield", builtin: true, render: (el) => section(el, ark) });
+  if (has) ark.setting({ id: "permissions", title: "Always allowed", page: "agents", builtin: true, render: (el) => section(el, ark) });
 }

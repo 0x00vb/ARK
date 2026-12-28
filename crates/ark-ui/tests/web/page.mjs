@@ -2083,9 +2083,9 @@ async function framerefused(page) {
 }
 scenarios.framerefused = framerefused;
 
-// An app's Settings sections come first, ARK's own after; advanced ones (the app's, then
-// ARK's Skills and Tool servers) under Advanced. A section added while Settings is open joins
-// the list. Appearance › Dark darkens the page and is remembered. `ark.compose` fills the
+// An app's Settings pages come first, ARK's own after; Advanced holds the advanced sections
+// (the app's, then ARK's Skills and Tool servers). A section added while Settings is open joins
+// its page. Appearance › Dark darkens the page and is remembered. `ark.compose` fills the
 // composer from any view and sends nothing.
 async function settings(page) {
   // ARK's own sections register once the page is connected: wait for the Settings entry.
@@ -2096,14 +2096,35 @@ async function settings(page) {
   assert.equal(await page.locator(".settings-section").innerText(), "the keys");
   const rows = page.locator(".settings-list .nav-row:not([hidden])");
   await rows.nth(2).waitFor();
-  assert.deepEqual(await rows.allInnerTexts(), ["Keys", "Appearance", "Devices", "Permissions", "Advanced"]);
+  assert.deepEqual(await rows.allInnerTexts(), ["Keys", "General", "Agents", "Devices", "Advanced"]);
 
   await page.evaluate(() => window.ark.setting({ id: "look", title: "Look", render: (el) => el.append("the look") }));
   await page.evaluate(() => window.ark.setting({ id: "debug", title: "Debug", advanced: true, render: (el) => el.append("the debug") }));
   await page.evaluate(() => window.ark.openSettings("keys"));
-  await page.locator(".settings-advanced").click();
-  assert.deepEqual(await rows.allInnerTexts(), ["Keys", "Look", "Appearance", "Devices", "Permissions", "Advanced", "Debug", "Skills", "Tool servers"]);
-  assert.deepEqual(await page.locator(".settings-list > *").evaluateAll((els) => els.map((e) => e.textContent).slice(5, 7)), ["Advanced", "Debug"]);
+  assert.deepEqual(await rows.allInnerTexts(), ["Keys", "Look", "General", "Agents", "Devices", "Advanced"]);
+  const parts = () => page.locator(".settings-part-title:visible").allInnerTexts();
+  await rows.filter({ hasText: "Advanced" }).click();
+  assert.deepEqual(await parts(), ["Debug", "Skills", "Tool servers"]);
+  await page.evaluate(() => window.ark.openSettings("skills"));
+  assert.equal(await page.locator(".settings-title").innerText(), "Advanced", "a section opens on its page");
+  await page.evaluate(() => {
+    window.ended = 0;
+    window.ark.setting({ id: "startup", title: "Startup", page: "general", render: (el) => { el.append("the start"); return { dispose: () => window.ended++ }; } });
+    window.ark.openSettings("startup");
+  });
+  assert.deepEqual(await parts(), ["Appearance", "Startup"]);
+
+  // What every agent is told is kept as the person stops typing. Nothing always allowed: no list.
+  await page.evaluate(() => window.ark.openSettings("instructions"));
+  assert.equal(await page.evaluate(() => window.ended), 1, "the page left ends its sections");
+  assert.deepEqual(await parts(), ["For every agent"]);
+  const told = page.locator(".setting-text:enabled");
+  await told.fill("Think of the user first.");
+  await page.locator(".setting-said", { hasText: "Saved" }).waitFor();
+  assert.equal(await page.evaluate(async () => (await window.ark.call("instructions")).text), "Think of the user first.");
+  await told.fill("");
+  await page.evaluate(() => window.ark.openSettings("keys"));
+  await page.waitForFunction(async () => (await window.ark.call("instructions")).text === "");
 
   // The test page opens light (no app default, a light system); Dark is kept across a reload.
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light");
@@ -2114,9 +2135,7 @@ async function settings(page) {
     root.setProperty("--appearance-light-bg", "#fafaf7");
     root.setProperty("--appearance-light-accent", "#335eb7");
   });
-  await page.locator(".settings-list .nav-row", { hasText: "Appearance" }).click();
-  assert.equal(await page.locator(".appearance-palette-grid").isVisible(), false);
-  await page.locator(".settings-options > summary").click();
+  await page.locator(".settings-list .nav-row", { hasText: "General" }).click();
   assert.equal(await page.locator(".settings-section .appearance-choice").count(), 12);
   assert.equal(await page.locator('.appearance-settings [role="radiogroup"]').count(), 3);
   assert.equal(await page.locator(".appearance-settings :is(.appearance-mode-grid, .appearance-palette-grid) input:checked").count(), 2);
@@ -2303,12 +2322,12 @@ scenarios.ready = async (page) => {
 async function plugins(page) {
   await page.locator("#open-settings:not([hidden])").waitFor();
   await page.evaluate(() => window.ark.openSettings("plugins"));
-  await page.locator(".settings-title", { hasText: "Tool servers" }).waitFor();
-  assert.equal(await page.locator(".plugin-list").innerText(), "No tool servers.");
+  const servers = page.locator('.settings-section[data-id="plugins"]');
+  await servers.locator(".plugin-list", { hasText: "No tool servers." }).waitFor();
 
-  const input = page.locator(".plugin-input");
+  const input = servers.locator(".plugin-input");
   await input.fill(`echo python3 "${process.env.ARK_TEST_MCP}"`);
-  await page.locator(".plugin-add .btn.primary").click();
+  await servers.locator(".plugin-add .btn.primary").click();
   const row = page.locator('.plugin-row[data-name="echo"]');
   await row.waitFor();
   assert.equal(await row.locator(".plugin-detail").innerText(), "2 tools: echo, stamp");
@@ -2317,16 +2336,16 @@ async function plugins(page) {
   assert.ok(tools.includes("echo.echo"), tools.join(","));
 
   await input.fill("bad /no/such/server");
-  await page.locator(".plugin-add .btn.primary").click();
-  await page.locator(".plugin-why", { hasText: "did not start" }).waitFor();
-  assert.equal(await page.locator(".plugin-row").count(), 1, "a server that failed is not listed");
+  await servers.locator(".plugin-add .btn.primary").click();
+  await servers.locator(".plugin-why", { hasText: "did not start" }).waitFor();
+  assert.equal(await servers.locator(".plugin-row").count(), 1, "a server that failed is not listed");
 
   const remove = row.locator(".plugin-remove");
   await remove.click();
   assert.equal(await remove.innerText(), "Remove?");
   await remove.click();
   await row.waitFor({ state: "detached" });
-  assert.equal(await page.locator(".plugin-list").innerText(), "No tool servers.");
+  assert.equal(await servers.locator(".plugin-list").innerText(), "No tool servers.");
 }
 scenarios.plugins = plugins;
 

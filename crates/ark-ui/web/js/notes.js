@@ -154,14 +154,14 @@ function notes(el, ark, store, params) {
     if (focused) rows.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus();
   }
 
-  /// The note a link names: one of the same project first.
-  const named = (name, project) => {
+  /// The note a link of `from` names: one of the same project on the same computer first.
+  const named = (name, from) => {
     const found = store.notes().filter((n) => n.goal.toLocaleLowerCase() === name.toLocaleLowerCase());
-    return found.find((n) => n.project === project) || found[0];
+    return found.find((n) => n.project === from?.project && (n.place || "") === (from.place || "")) || found.find((n) => n.project === from?.project) || found[0];
   };
 
   /// The notes whose link leads to this one, and not to another note of the same name.
-  const linkers = (note) => store.notes().filter((n) => !n.away && n.id !== note.id && linksTo(n.body, note.goal) && named(note.goal, n.project)?.id === note.id);
+  const linkers = (note) => store.notes().filter((n) => !n.away && n.id !== note.id && linksTo(n.body, note.goal) && named(note.goal, n)?.id === note.id);
 
   /// Those notes keep pointing at a note that got another name, also when an agent writes in
   /// one meanwhile.
@@ -246,8 +246,8 @@ function notes(el, ark, store, params) {
       }
     };
     const shownEditor = inlineEditor(body, { text: draft?.text ?? base, readOnly: far, drawn: (root) => drawLinks(root, {
-      known: (name) => !!named(name, note.project),
-      open: (name) => { const to = named(name, note.project); if (to) pick(to.id); else if (!far) void create({ name, beside: note }); },
+      known: (name) => !!named(name, note),
+      open: (name) => { const to = named(name, note); if (to) pick(to.id); else if (!far) void create({ name, beside: note }); },
     }), save });
     editor = shownEditor;
     const retry = () => {

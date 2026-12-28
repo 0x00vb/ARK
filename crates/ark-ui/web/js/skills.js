@@ -42,7 +42,6 @@ function section(el, ark) {
       h("label.plugin-label", "Add skills"),
       h("div.skill-add", pkg, open),
       h("div.plugin-bar",
-        h("span.plugin-hint", "Installs into this project's .agents/skills after you press Enter there. A folder with a SKILL.md in ARK's store skills folder serves every project."),
         again)));
   load();
   return { refresh: load };

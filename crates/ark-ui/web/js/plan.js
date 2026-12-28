@@ -451,13 +451,13 @@ function plan(el, ark, deps, params) {
   async function repeat(agent, words, time) {
     const before = new Set(rows.map((r) => r.id));
     try {
-      const got = await call(agent.project, "schedule_set", { agent: agent.name, objective: words, when: writeWhen(time, tz) });
+      const got = await call(agent.project, "schedule_set", { agent: agent.name, objective: words, when: writeWhen(time, tz) }, agent.place);
       await refresh();
       return got;
     } catch (error) {
       // The answer may be lost after it was made: the list says, never a second one.
       await load().catch(() => {});
-      const found = rows.find((r) => !before.has(r.id) && r.project === agent.project && r.agent === agent.name && r.objective === words);
+      const found = rows.find((r) => !before.has(r.id) && r.project === agent.project && (r.place || "") === (agent.place || "") && r.agent === agent.name && r.objective === words);
       if (found) return found;
       throw new Error(`${refusal(error).replace(/\.$/, "")}.`);
     }

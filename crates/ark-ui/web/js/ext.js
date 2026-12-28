@@ -26,9 +26,11 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      Up to three are shown side by side (ADR 0162): the view is rendered once
 //                      per column, each with its own api, so it keeps no state for "the" chat.
 //                      It takes the focus only when the person is already in its element.
-//   ark.setting({ id, title, icon, advanced, render(el, api) })
+//   ark.setting({ id, title, icon, page, advanced, render(el, api) })
 //                      a section of the Settings page: the app's or the account's
-//                      configuration, not one project's. `advanced` lists it under Advanced.
+//                      configuration, not one project's. It is a page of its own, or a part
+//                      of the page it names (`page`: "general" or "agents") or of Advanced
+//                      (`advanced`). A part with nothing to set hides its element.
 //   ark.plugin({ id, name, summary, category, icon, render(el, api) })
 //                      a trusted app integration in Plugins; render returns optional dispose().
 //                      icon is a bundled same-origin image URL. Listing does not enable it.

@@ -52,3 +52,32 @@ test("a task that ended on an older runtime, with no view, does not make its ite
   const open2 = await open(() => ({ boards: [], items: [{ ...task("A"), tasks: ["t"] }], tasks: { t: { ...ended, state: "running" } } }));
   assert.equal(open2.store.items()[0].status, "ask");
 });
+
+/// A task moved to another computer whose removal here fails: `kept`, what this computer then
+/// says of its tasks (null: nothing).
+async function moved(kept) {
+  const calls = [], said = [];
+  const task = { id: "i1", board: "b1", title: "Ship", owner: "a", state: "todo" };
+  const store = new PlanStore({
+    toast: (words) => said.push(words), runtime: () => "r",
+    call: async (_method, { op, input, place }) => {
+      calls.push(`${place || "here"} ${op}${input?.item ? ` ${input.item}` : ""}`);
+      if (op === "list") {
+        if (!place && !kept) throw Error("not answering");
+        return { boards: [{ id: "b1", goal: "Tasks" }], items: place ? [] : kept, tasks: {} };
+      }
+      if (op === "add") return { ...task, id: "i2" };
+      if (op === "remove" && !place) throw Error("did not answer in time");
+      return {};
+    },
+  });
+  for (const place of ["", "vps"]) store.parts.set(`p\n${place}`, { project: "p", place, boards: [{ id: "b1", goal: "Tasks" }], items: place ? [] : [task], tasks: {} });
+  const made = await store.move({ ...task, project: "p" }, { owner: "b" }, "vps");
+  return { made: made?.id ?? null, undone: calls.includes("vps remove i2"), said: said.length };
+}
+
+test("a move that fails half way leaves one task", async () => {
+  assert.deepEqual(await moved([{ id: "i1", board: "b1" }]), { made: null, undone: true, said: 1 }, "still here: the new one goes");
+  assert.deepEqual(await moved([]), { made: "i2", undone: false, said: 0 }, "gone from here: the answer was lost, the move is done");
+  assert.deepEqual(await moved(null), { made: null, undone: false, said: 1 }, "not known: nothing is thrown away");
+});

@@ -99,6 +99,19 @@ async fn the_first_message_says_what_the_session_has() {
 }
 
 #[tokio::test]
+async fn the_first_message_says_the_day_and_its_weekday() {
+    let (_, text) = first_request(registry(&[]), MockProvider::new("m", vec![answer()])).await;
+    let l = line(&text);
+    let today = l.strip_prefix("today: ").and_then(|r| r.split_once('.'));
+    let (name, date) = today.and_then(|(d, _)| d.split_once(' ')).expect(&l);
+    let form = time::macros::format_description!("[year]-[month]-[day]");
+    let date = time::Date::parse(date, form).expect(&l);
+    assert_eq!(name, &date.weekday().to_string()[..3], "{l}");
+    let apart = date - time::OffsetDateTime::now_utc().date();
+    assert!(apart.whole_days().abs() <= 1, "{l}");
+}
+
+#[tokio::test]
 async fn no_process_start_says_no_terminal() {
     let (_, text) = first_request(registry(&[]), MockProvider::new("m", vec![answer()])).await;
     let l = line(&text);

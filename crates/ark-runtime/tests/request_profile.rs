@@ -191,7 +191,12 @@ async fn the_skills_catalog_is_counted_as_its_own_part() {
     assert_eq!(r.skills, estimate_tokens(&catalog));
     let parts: u32 = r.rows().iter().map(|(_, n)| n).sum();
     assert!(parts.abs_diff(r.total) <= 4, "{parts} vs {}", r.total);
-    assert!(r.task < r.skills, "the catalog is not counted as the task");
+    let rest = estimate_tokens(&first.replace(&catalog, ""));
+    assert!(
+        r.task <= rest,
+        "the catalog is counted as the task: {} of {rest}",
+        r.task
+    );
 }
 
 /// Agents call the actions a task needs and let the host ask, rather than asking in text or

@@ -60,6 +60,8 @@
 
 ### Fixed
 
+- An agent knows what day it is: each turn says the local date and its weekday. It guessed both
+  before ("tomorrow, Sunday" on a Monday).
 - A chat no longer lets go of its end while an answer is drawn, and a message sent in an app's chat
   view comes into view wherever the person was reading.
 - Deleting an agent that runs on ARK Cloud no longer says "not open to a computer that joined".

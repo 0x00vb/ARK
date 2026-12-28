@@ -188,11 +188,22 @@ struct Settings {
     tokens: u64,
 }
 
+/// Local wall-clock time at `ms`.
+fn local(ms: u64) -> time::OffsetDateTime {
+    let secs = (ms / 1000) as i64;
+    time::OffsetDateTime::from_unix_timestamp(secs + ark_os::time::local_offset(secs))
+        .unwrap_or(time::OffsetDateTime::UNIX_EPOCH)
+}
+
+/// The local day of `ms` with its weekday, `Mon 2026-12-28`: a model that is told only the date
+/// gets the weekday wrong.
+pub(crate) fn local_today(ms: u64) -> String {
+    format!("{:.3} {}", local(ms).weekday().to_string(), local_day(ms))
+}
+
 /// The local date of `ms`, `YYYY-MM-DD`.
 pub fn local_day(ms: u64) -> String {
-    let secs = (ms / 1000) as i64;
-    let at = time::OffsetDateTime::from_unix_timestamp(secs + ark_os::time::local_offset(secs))
-        .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+    let at = local(ms);
     format!(
         "{:04}-{:02}-{:02}",
         at.year(),

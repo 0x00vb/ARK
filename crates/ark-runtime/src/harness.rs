@@ -3338,9 +3338,9 @@ fn checkable(registry: &ark_tools::Registry, action: &str) -> bool {
     })
 }
 
-/// One stable line of what the session has. Built from the registered actions the execution
-/// mode allows, not from the actions offered in a request, so it does not change when a
-/// vendor withholds schemas.
+/// The day and what the session has, in one line that is the same for every step of a turn.
+/// Built from the registered actions the execution mode allows, not from the actions offered in
+/// a request, so it does not change when a vendor withholds schemas.
 fn session_line(
     registry: &ark_tools::Registry,
     pictures: bool,
@@ -3350,7 +3350,8 @@ fn session_line(
     let has = |name: &str| actions.iter().any(|a| a.name == name);
     let yn = |on: bool| if on { "yes" } else { "no" };
     format!(
-        "terminal: {}. local pages: {}. pictures: {}. Computer: {}.",
+        "today: {}. terminal: {}. local pages: {}. pictures: {}. Computer: {}.",
+        crate::learn::local_today(ark_os::time::now_ms()),
         yn(has("process.start")),
         yn(has("browser.open")),
         yn(pictures),

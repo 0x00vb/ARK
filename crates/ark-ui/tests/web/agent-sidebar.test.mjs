@@ -1685,6 +1685,8 @@ test("a note of another computer is written, foldered and deleted like any other
   await page.locator(".note-title").fill("Far plan two");
   await page.locator(".note-title").press("Enter");
   await page.waitForFunction(() => document.querySelector(".note-item")?.textContent.includes("Far plan two"));
+  // The page shows the name before the computer has it.
+  for (let i = 0; i < 40 && control.boards["laptop/a"].boards[0].goal !== "Far plan two"; i++) await page.waitForTimeout(50);
   assert.equal(control.boards["laptop/a"].boards[0].goal, "Far plan two");
   assert.equal(control.boardCalls.every((c) => c.project === "laptop/a"), true, JSON.stringify(control.boardCalls));
   assert.equal(await page.locator(".note-crumb").isEnabled(), true);

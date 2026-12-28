@@ -2,10 +2,12 @@
 
 | Item | State |
 |---|---|
-| Where | Branch `callers`, on main after sections; not in a tag |
+| Where | On main, not tagged |
 | Found | Harness comparison, `must-verify`: an agent changed a function, tried the example it was given and closed; another file broke. ARK Desktop 0.37.0 passed 1 of 6, Claude Code 4 of 6 (Haiku) |
 | Change | `files.edit` says which text files name the changed one (`named_in`, `crates/ark-files/src/tool.rs`), within limits; at most 83 ms on this workspace, first read |
 | Measured | Same source with and without it, Haiku: 6 of 6 against 0 of 6 on that task; three other tasks 6 of 6 both ways. Measured before the limits were tightened; the text is the same. `../board/evidence/harness-compare-20261228/named-in/README.md` |
+| Also | On a phone, a note's way back sits with its folder, so the title starts where the page does (`.note-where`) |
+| Gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh`, 658 s: every step passed but one WebKit test (Rust 2414 of 2414, node 56, page scenarios 73 of 73, WebKit 394 of 395). That test read the far computer before the save had arrived; it waits for it now, and its file passes whole. Log `../board/evidence/harness-compare-20261228/named-in/ark-ci.log` |
 | Not verified | Other models, a network folder, a second hard task |
 
 # On main, not tagged: sections, the runtime half (2026-12-28)

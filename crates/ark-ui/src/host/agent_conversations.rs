@@ -688,10 +688,13 @@ pub(crate) fn task_sender(task: &TaskRecord) -> &str {
 }
 
 pub(crate) fn task_display(task: &TaskRecord) -> &str {
-    let word = state_view::task(task.state).word;
+    let word = state_view::task_run(task).word;
     match task.state {
         TaskState::Done => task.result.as_deref().unwrap_or(word),
-        TaskState::Failed => task.error.as_deref().unwrap_or(word),
+        TaskState::Failed => task
+            .stopped_early()
+            .or(task.error.as_deref())
+            .unwrap_or(word),
         _ => word,
     }
 }

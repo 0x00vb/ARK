@@ -42,8 +42,8 @@ use crate::group;
 use crate::models::{AgentModels, ModelResolver, Models, ModelsBuilder};
 use crate::record::{
     now_ms, transition, AgentKind, AgentRecord, AgentState, ArtifactRef, Mail, Origin, Outcome,
-    Question, Refused, Step, TaskEvent, TaskRecord, TaskState, ToolCallRecord, Usage, DAILY_LIMIT,
-    TOOL_CALLS_KEPT,
+    Question, Refused, Step, TaskEvent, TaskRecord, TaskState, ToolCallRecord, Usage,
+    BUDGET_EXCEEDED, DAILY_LIMIT, TOOL_CALLS_KEPT, WAITED_FOR_STOPPED,
 };
 use crate::schedule::{
     Count, IfMissed, Partial, ScheduleChange, ScheduleEvent, ScheduleRecord, ScheduleRefused, When,
@@ -256,7 +256,7 @@ fn limit_error(limit: &str) -> String {
     if limit.starts_with(DAILY_LIMIT) {
         limit.to_string()
     } else {
-        format!("budget exceeded: {limit}")
+        format!("{BUDGET_EXCEEDED}{limit}")
     }
 }
 
@@ -275,8 +275,11 @@ fn partial_stop(run: &TaskRecord) -> Option<String> {
         TaskState::Failed => run
             .error
             .as_deref()
-            .and_then(|e| e.strip_prefix("budget exceeded: "))
-            .map(str::to_string)
+            .and_then(|e| e.strip_prefix(BUDGET_EXCEEDED))
+            .map(|limit| match limit.starts_with("silence") {
+                true => "nothing new was happening".into(),
+                false => "it reached the limit of one run".into(),
+            })
             .or_else(|| {
                 (!run.missing.is_empty())
                     .then(|| format!("it did not write {}", run.missing.join(", ")))
@@ -287,6 +290,24 @@ fn partial_stop(run: &TaskRecord) -> Option<String> {
         _ => None,
     }
 }
+
+/// The most one run may last, however much it does.
+const LONGEST_RUN: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Whether task `id`, or one it delegated, waits for the person's answer.
+fn asks_the_person(tasks: &HashMap<String, TaskRt>, id: &str) -> bool {
+    tasks
+        .values()
+        .filter(|t| t.record.question.as_ref().is_some_and(Question::open))
+        .filter(|t| !t.record.state.is_final())
+        .any(|t| {
+            let above = |t: &&TaskRt| t.record.parent.as_deref().and_then(|p| tasks.get(p));
+            std::iter::successors(Some(t), above).any(|t| t.record.id == id)
+        })
+}
+
+/// How often a run that waits for the person is looked at.
+const ASKING_CHECK: Duration = Duration::from_secs(5);
 
 /// How often the timer looks for schedules that are due.
 const SCHEDULE_TICK: Duration = Duration::from_secs(20);
@@ -1598,6 +1619,8 @@ pub(crate) struct TaskRt {
     recovering: bool,
     /// Messages into its run, while it runs.
     steering: Option<Steering>,
+    /// When its run, or one of a task it delegated, last did something.
+    active: tokio::time::Instant,
 }
 
 #[derive(Default)]
@@ -2957,6 +2980,7 @@ impl Inner {
                         answered: Default::default(),
                         recovering,
                         steering: None,
+                        active: tokio::time::Instant::now(),
                     },
                 );
             }
@@ -3574,6 +3598,7 @@ impl Inner {
                     answered: Default::default(),
                     recovering: false,
                     steering: None,
+                    active: tokio::time::Instant::now(),
                 },
             );
             if let Some(parent) = parent.and_then(|p| st.tasks.get_mut(p)) {
@@ -3767,6 +3792,9 @@ impl Inner {
                     r = self.wait_record(d) => match r { Ok(record) => record, Err(error) => return Final::failed(error.to_string()) },
                     _ = cancel.cancelled() => return self.stopped_before_start(id),
                 };
+                if rec.state == TaskState::Failed && rec.stopped_early().is_some() {
+                    return Final::failed(format!("{WAITED_FOR_STOPPED}{d}"));
+                }
                 if rec.state != TaskState::Done {
                     return Final::failed(format!(
                         "task {d}, which this task runs after, is {}",
@@ -4116,6 +4144,27 @@ impl Inner {
         };
         self.update_task(task, |t| t.question = None);
         Some(decision)
+    }
+
+    /// The turns of `task`'s chat just before it that stopped early (ADR 0172).
+    fn stopped_before(&self, task: &TaskRecord) -> Vec<String> {
+        if task.thread.is_none() || task.schedule.is_some() {
+            return Vec::new();
+        }
+        let st = self.state.lock().unwrap();
+        let mut before: Vec<&TaskRecord> = st
+            .tasks
+            .values()
+            .map(|t| &t.record)
+            .filter(|t| t.owner == task.owner && t.thread == task.thread && t.id != task.id)
+            .filter(|t| t.schedule.is_none() && t.created_ms <= task.created_ms)
+            .collect();
+        before.sort_by_key(|t| std::cmp::Reverse(t.created_ms));
+        before
+            .into_iter()
+            .take_while(|t| t.stopped_early().is_some())
+            .map(|t| t.id.clone())
+            .collect()
     }
 
     /// The calls an earlier run of this task made, for the next run not to repeat a change
@@ -4739,16 +4788,29 @@ impl Inner {
             let known: std::collections::HashSet<_> = done.iter().map(|i| i.id.clone()).collect();
             done.extend(earlier.into_iter().filter(|i| !known.contains(&i.id)));
         }
-        let done_lines: Vec<String> = done
+        // A chat's turn is told what the ones before it did and may do it again: running the
+        // same tests after a fix is the same call.
+        let earlier: Vec<_> = self
+            .stopped_before(&task)
             .iter()
-            .filter(|i| {
-                i.risk == ark_core::RiskTier::Mutate && i.status == ark_core::InvocationStatus::Ok
-            })
-            .map(|i| format!("{} ({})", i.action, clip(&i.output.to_string(), 160)))
+            .flat_map(|id| self.done_before(id, &scope))
             .collect();
+        let changes = |calls: &[ark_core::Invocation]| -> Vec<String> {
+            calls
+                .iter()
+                .filter(|i| {
+                    i.risk == ark_core::RiskTier::Mutate
+                        && i.status == ark_core::InvocationStatus::Ok
+                })
+                .map(|i| format!("{} ({})", i.action, clip(&i.output.to_string(), 160)))
+                .collect()
+        };
+        let done_lines = changes(&done);
+        let earlier_lines = changes(&earlier);
         let dep_refs: Vec<&TaskRecord> = deps.iter().collect();
         let brief = Brief {
             done: &done_lines,
+            earlier: &earlier_lines,
             task: &task,
             deps: dep_refs,
             children: children.iter().collect(),
@@ -4936,14 +4998,13 @@ impl Inner {
             });
         }
 
-        // A time limit trips the token, so the harness stops cleanly and saves its state.
+        // A run that does nothing for too long trips the token, so the harness stops cleanly and
+        // saves its state (ADR 0172).
         let timer = budget.timeout_secs.map(|secs| {
             let me = self.clone();
             let id = id.to_string();
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(secs)).await;
-                me.limit(&id, format!("time: {secs}s"));
-            })
+            self.touch(&id);
+            tokio::spawn(async move { me.watch_silence(&id, Duration::from_secs(secs)).await })
         });
         // An agent program does the task with its own tools; ARK keeps the task (ADR 0043).
         if let Some(w) = worker {
@@ -5146,8 +5207,48 @@ impl Inner {
         }
     }
 
+    /// Task `id` did something, and so did the tasks that wait for it.
+    fn touch(&self, id: &str) {
+        let now = tokio::time::Instant::now();
+        let mut st = self.state.lock().unwrap();
+        let mut next = Some(id.to_string());
+        while let Some(t) = next.and_then(|id| st.tasks.get_mut(&id)) {
+            t.active = now;
+            next = t.record.parent.clone();
+        }
+    }
+
+    /// End task `id` once it does nothing for `most`, or has run for [`LONGEST_RUN`]. Time
+    /// spent waiting for the person, here or in a task it delegated, does not count.
+    async fn watch_silence(&self, id: &str, most: Duration) {
+        let end = tokio::time::Instant::now() + LONGEST_RUN;
+        loop {
+            let (active, asking) = {
+                let st = self.state.lock().unwrap();
+                let Some(t) = st.tasks.get(id).filter(|t| !t.record.state.is_final()) else {
+                    return;
+                };
+                (t.active, asks_the_person(&st.tasks, id))
+            };
+            if asking {
+                self.touch(id);
+                tokio::time::sleep(most.min(ASKING_CHECK)).await;
+                continue;
+            }
+            let now = tokio::time::Instant::now();
+            if now >= end {
+                return self.limit(id, format!("time: {} hours", LONGEST_RUN.as_secs() / 3600));
+            }
+            if now >= active + most {
+                return self.limit(id, format!("silence: nothing for {}s", most.as_secs()));
+            }
+            tokio::time::sleep_until((active + most).min(end)).await;
+        }
+    }
+
     /// Record what the agent did, check the budget, and pass the event on.
     fn on_agent_event(&self, task: &str, agent: &str, ev: HarnessEvent) {
+        self.touch(task);
         let mut over = None;
         let mut save = None;
         let mut over_today = None;
@@ -6341,6 +6442,7 @@ impl Inner {
                     answered: Default::default(),
                     recovering: false,
                     steering: None,
+                    active: tokio::time::Instant::now(),
                 },
             );
             if let Some(w) = linked {

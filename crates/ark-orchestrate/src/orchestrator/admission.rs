@@ -217,6 +217,7 @@ impl Orchestrator {
                 answered: Default::default(),
                 recovering: false,
                 steering: None,
+                active: tokio::time::Instant::now(),
             }
         });
         drop(state);
@@ -823,6 +824,7 @@ impl Inner {
                         answered: Default::default(),
                         recovering: false,
                         steering: None,
+                        active: tokio::time::Instant::now(),
                     },
                 );
                 self.emit(EventKind::TaskCreated {

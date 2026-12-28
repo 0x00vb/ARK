@@ -129,7 +129,7 @@ impl Command for Schedules {
 fn set_schedule_cmd(o: &ark_orchestrate::Orchestrator, json: &str) -> anyhow::Result<Reply> {
     let set: crate::orchestration::ScheduleSet = serde_json::from_str(json).map_err(|e| {
         anyhow::anyhow!(
-            "usage: /schedules set {{\"agent\": \"name\", \"objective\": \"…\", \"when\": {{\"at\": \"09:00\"}}, \"budget\": {{\"max_minutes\": 30}}, \"expect\": [\"out.md\"]}} ({e})"
+            "usage: /schedules set {{\"agent\": \"name\", \"objective\": \"…\", \"when\": {{\"at\": \"09:00\"}}, \"expect\": [\"out.md\"]}} ({e})"
         )
     })?;
     let view = crate::orchestration::set_schedule(o, set)?;

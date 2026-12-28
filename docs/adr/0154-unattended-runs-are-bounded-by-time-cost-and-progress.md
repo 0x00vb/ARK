@@ -49,3 +49,7 @@ The worst case of one unattended run moves from 768,000 tokens (16 steps x 48,00
 ## Note 2026-12-27
 
 Automation steps no longer exist (ADR 0169), so the bounds, the daily cap and the continuations apply to scheduled runs only. Where this decision says "automation step" or `runs.rs`, read nothing: that code is gone.
+
+## Amendment 2026-12-28
+
+The time limit counts only silence: a run that works is not ended by the clock (ADR 0172).

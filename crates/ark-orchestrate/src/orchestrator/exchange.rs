@@ -133,7 +133,9 @@ pub fn said(store: &Store, project: &str) -> Result<Vec<Said>, OrchError> {
                 }
             }
             TaskState::Failed => {
-                out.push(said(&t.owner, String::new(), at, true, false));
+                let early = t.stopped_early();
+                let words = early.unwrap_or_default().to_string();
+                out.push(said(&t.owner, words, at, early.is_none(), false));
             }
             _ => {}
         }

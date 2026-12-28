@@ -18,7 +18,7 @@ ChatGPT subscriptions) and `/review` in [`examples/writing-agent`](../examples/w
 | The person's chat | `Orchestrator::chat_tools`: `agents.create`, `agents.delegate`, `agents.wait` | the conversation creates agents and hands any of them a task ([ADR 0007](adr/0007-the-chat-creates-agents-and-tasks.md)) |
 | Message | `agents.message`, `Orchestrator::message` | a short note into another agent's running task, or its inbox for the next task |
 | Artifact | ARK artifacts | passed explicitly with a task; a task's outputs go back to the delegator |
-| Budget | `Budget` | steps, tokens, model calls, wall time, delegations |
+| Budget | `Budget` | steps, tokens, model calls, silence, delegations |
 | Graph | `Graph`, `OrchEvent` | the live state and the full trace |
 
 An agent starts from the `Ark`'s profile. An app can offer other profiles by name
@@ -167,7 +167,7 @@ orch.unschedule(&s.id)?;
 | A run is made once per time: a task for (schedule, slot) found after a crash is not made again; a stop, pause or change waits for the tick | nothing runs twice, nothing stopped runs |
 | A run that fails for a reason that may pass tries again after 5, then 10 minutes (`retries`, default 2), continuing what it did; out of credit does not. Stop and Pause cancel a run that only waits to try again | a network gone at 02:00 does not lose the night's work |
 | 3 runs in a row that did not finish pause the schedule when the third ends, and say why in its chat | money is not spent on a run that keeps failing |
-| A scheduled run is bounded by time (90 minutes), tokens (4,000,000), model calls (250) and a 200 step ceiling, filled where its task and then its agent set nothing; `agents.schedule` takes `budget {max_minutes, max_tokens}`, cut to those. The same call or error three times within ten steps ends it. An agent's scheduled work stops starting after 20,000,000 tokens in a local day (ADR 0154) | a step count is a poor limit; time, cost and loops are not |
+| A scheduled run is bounded by silence (90 minutes in which neither it nor a task it delegated does anything; ADR 0172), tokens (4,000,000), model calls (250) and a 200 step ceiling, filled where its task and then its agent set nothing; `agents.schedule` takes `budget {max_tokens}`, cut to those. The same call or error three times within ten steps ends it. An agent's scheduled work stops starting after 20,000,000 tokens in a local day (ADR 0154) | a step count and the clock are poor limits; silence, cost and loops are not |
 | A run that ends on a limit or on `ran_out` after making progress queues one continuation with its answer and the changes it made (`done_before`), up to 3 per slot; then `ScheduleRecord.partial` says why. A partial run is not a failure unless its continuation does not start (the limit of 3, or a refused admission); a schedule the person paused or stopped is not counted, nor is a run the daily token cap stopped | a long job finishes across runs without repeating anything |
 | A schedule keeps its newest 50 finished task records (their events stay, as for any task) | a schedule every few minutes does not fill the store with tasks |
 | Ending an agent (`terminate`) ends its schedules | an ended agent runs nothing |

@@ -100,6 +100,10 @@ pub(super) fn result_mail(st: &State, task: &TaskRecord) -> Option<(String, Mail
     let objective = clip(&task.objective, 160);
     let (text, context) = match task.state {
         TaskState::Done => (format!("finished: {objective}"), task.result.as_deref()),
+        TaskState::Failed if task.stopped_early().is_some() => (
+            format!("stopped before it finished: {objective}"),
+            task.stopped_early(),
+        ),
         TaskState::Failed => (
             format!("could not finish: {objective}"),
             task.error.as_deref(),
@@ -1412,6 +1416,7 @@ mod tests {
                     answered: Default::default(),
                     recovering: false,
                     steering: None,
+                    active: tokio::time::Instant::now(),
                 },
             );
         }

@@ -356,6 +356,13 @@ impl Inner {
                 .filter_map(|id| data.tasks.get(id))
                 .any(|task| !task.state.is_final());
             match task.state {
+                TaskState::Done if task.stopped_early().is_some() => {
+                    let why = task.stopped_early().unwrap_or_default().to_string();
+                    item.step(&task.owner, why.clone());
+                    if item.state() != WorkState::Done {
+                        item.blocked = Some(why);
+                    }
+                }
                 TaskState::Done => {
                     let said = clip(task.result.as_deref().unwrap_or(""), 200);
                     item.step(&task.owner, format!("finished {}: {said}", task.id));
@@ -365,11 +372,14 @@ impl Inner {
                     }
                 }
                 TaskState::Failed => {
-                    let why = format!(
-                        "{} failed: {}",
-                        task.id,
-                        clip(task.error.as_deref().unwrap_or("no reason given"), 200)
-                    );
+                    let why = match task.stopped_early() {
+                        Some(why) => why.to_string(),
+                        None => format!(
+                            "{} failed: {}",
+                            task.id,
+                            clip(task.error.as_deref().unwrap_or("no reason given"), 200)
+                        ),
+                    };
                     item.step(&task.owner, why.clone());
                     if item.state() != WorkState::Done {
                         item.blocked = Some(why);

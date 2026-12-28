@@ -26,6 +26,8 @@ pub struct Brief<'a> {
     pub resumed: bool,
     /// Changes the stopped run already made, one line each (shown when it resumes).
     pub done: &'a [String],
+    /// Changes the chat's turns just before this one made before they stopped early.
+    pub earlier: &'a [String],
     /// The board item it works on.
     pub item: Option<&'a WorkItem>,
 }
@@ -44,6 +46,12 @@ impl Brief<'_> {
             }
             Origin::External => {
                 let _ = writeln!(s, "Task {}.", t.id);
+            }
+        }
+        if !self.earlier.is_empty() {
+            s.push_str("The work before this one in the chat stopped before it was finished. What it did is kept:\n");
+            for d in self.earlier {
+                let _ = writeln!(s, "- already done: {d}");
             }
         }
         if self.resumed {
@@ -270,6 +278,7 @@ mod tests {
             inbox: &[],
             resumed: false,
             done: &[],
+            earlier: &[],
             item: None,
         }
         .render();
@@ -298,6 +307,7 @@ mod tests {
             inbox: &[],
             resumed: false,
             done: &[],
+            earlier: &[],
             item: None,
         }
         .render();
@@ -313,6 +323,7 @@ mod tests {
             inbox: &[],
             resumed: false,
             done: &[],
+            earlier: &[],
             item: None,
         }
         .render();
@@ -335,6 +346,7 @@ mod tests {
             inbox: &[],
             resumed: false,
             done: &[],
+            earlier: &[],
             item: Some(&w),
         }
         .render();

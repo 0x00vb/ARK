@@ -155,3 +155,11 @@ test("a runtime behind a proxy offers no notifications row and keeps the pairing
   assert.match(fronted.text, /Sign in another device/);
   assert.match(fronted.text, /Add a device/);
 });
+
+test("a run ended by one of its limits stops calmly, without the limit's name", () => {
+  assert.deepEqual(plainFailure("budget exceeded: silence: nothing for 5400s"), { text: "Nothing new was happening, so it stopped here.", calm: true });
+  assert.deepEqual(plainFailure("Daily token limit reached: ceo used 20000001 of 20000000 tokens on scheduled work today."), { text: "It has done its work for today. It goes on tomorrow.", calm: true });
+  for (const limit of ["time: 3600s", "time: 24 hours", "tokens: 4000120 of 4000000", "model calls: 251 of 250"]) {
+    assert.deepEqual(plainFailure(`budget exceeded: ${limit}`), { text: "It stopped here before it was done.", calm: true });
+  }
+});

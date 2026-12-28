@@ -34,10 +34,12 @@ fn reply(text: &str, name: &str, args: Value) -> Completion {
 /// "zzkeep": note, nudge, call, answer. "zzclose <tool>": a call with text, then a short line.
 /// "zzloop": varied reads without end. "zzwork": 30 varied reads, then the answer. "zzshort": 2
 /// reads, then the answer. "zzsame": the same read without end. "zzwait": 8 identical waits, then
-/// the answer. Any other request is background work.
+/// the answer. "zzchange" and "zzgo on": a change, then reads without end. Any other request is background work.
 struct Model {
     seen: Mutex<Vec<usize>>,
     loops: Mutex<usize>,
+    /// What each call of "zzchange" and "zzgo on" was given.
+    briefs: Mutex<Vec<String>>,
     /// Called at the start of each model call.
     probe: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
@@ -83,6 +85,13 @@ impl Provider for Model {
                     reply("", tool, json!({ "path": format!("p{}", *n) }))
                 });
             }
+        }
+        if said.contains("zzchange") || said.contains("zzgo on") {
+            self.briefs.lock().unwrap().push(said);
+            return Ok(match results {
+                0 => reply("", "look.change", json!({ "path": "report" })),
+                _ => reply("", "look.read", json!({ "path": format!("p{results}") })),
+            });
         }
         if said.contains("zzloop") {
             if tools.is_empty() {
@@ -130,6 +139,8 @@ impl Provider for Model {
 
 struct Look;
 
+static CHANGES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 #[async_trait::async_trait]
 impl Adapter for Look {
     fn name(&self) -> &str {
@@ -138,10 +149,14 @@ impl Adapter for Look {
     fn actions(&self) -> Vec<ActionDescriptor> {
         vec![
             ActionDescriptor::new("look.read", "read", RiskTier::Read),
+            ActionDescriptor::new("look.change", "change", RiskTier::Mutate),
             ActionDescriptor::new("look.pause", "wait a moment", RiskTier::Read).waits(),
         ]
     }
-    async fn run(&self, _: &str, _: Value, _: &RunCtx<'_>) -> ark_tools::Result<ActionOutput> {
+    async fn run(&self, action: &str, _: Value, _: &RunCtx<'_>) -> ark_tools::Result<ActionOutput> {
+        if action == "look.change" {
+            CHANGES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
         Ok(ActionOutput::json(json!({ "text": "x" })))
     }
 }
@@ -161,6 +176,7 @@ async fn world_with(daily_tokens: Option<u64>) -> World {
     let m = Arc::new(Model {
         seen: Mutex::new(vec![]),
         loops: Mutex::new(0),
+        briefs: Mutex::new(vec![]),
         probe: Mutex::new(None),
     });
     let dir = tempfile::tempdir().unwrap();
@@ -525,4 +541,35 @@ async fn a_schedule_saved_before_continuations_loads() {
     assert!(!loaded.continue_next());
     assert_eq!(loaded.partial(), None);
     assert_eq!(loaded.id, s.id);
+}
+
+#[tokio::test]
+async fn a_chat_turn_that_stopped_early_goes_on_from_what_it_did() {
+    let w = world().await;
+    w.o.spawn(AgentSpec::new("maker").model("m").allow_mutate(true))
+        .await
+        .unwrap();
+    let chat = w.o.start_thread("maker").unwrap();
+    let turn = |text: &str| {
+        said(text)
+            .thread(&chat)
+            .budget(Budget::default().model_calls(2))
+    };
+    let first = w.o.run("maker", turn("zzchange the report")).await.unwrap();
+    assert!(first.stopped_early().is_some(), "{:?}", first.error);
+    assert_eq!(CHANGES.load(std::sync::atomic::Ordering::SeqCst), 1);
+    w.m.briefs.lock().unwrap().clear();
+
+    w.o.run("maker", turn("zzgo on")).await.unwrap();
+    let given = w.m.briefs.lock().unwrap()[0].clone();
+    assert!(given.contains("zzchange the report"), "{given}");
+    assert!(
+        given.contains("already done: look.change"),
+        "it knows what it did: {given}"
+    );
+    assert_eq!(
+        CHANGES.load(std::sync::atomic::Ordering::SeqCst),
+        2,
+        "the same call is still allowed: it may be the tests again"
+    );
 }

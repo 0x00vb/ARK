@@ -510,12 +510,67 @@ async fn a_token_budget_stops_the_task_and_its_children() {
         "{:?}",
         done.error
     );
+    assert_eq!(
+        done.stopped_early(),
+        Some("It stopped here before it was done.")
+    );
+    let graph = o.graph();
+    let node = graph.tasks.iter().find(|t| t.task == done.id).unwrap();
+    assert_eq!(node.stopped.as_deref(), done.stopped_early());
     assert!(done.children.is_empty(), "nothing ran after the limit");
     let trace = o.task_trace(&done.id).unwrap();
     assert!(trace
         .iter()
         .any(|e| matches!(e.kind, EventKind::BudgetExceeded { .. })));
     gate.notify_waiters();
+}
+
+/// A run of `replies`, each `delay` after it was asked for, that may be silent for one second.
+async fn silent_for_a_second(replies: Vec<Completion>, delay: Duration) -> TaskRecord {
+    let f = fixture();
+    let m = Script::with("m", replies, delay, None);
+    let o = orch(&f, vec![("m", m)], vec![]);
+    o.spawn(AgentSpec::new("w").model("m").delegates_to(["w2"]))
+        .await
+        .unwrap();
+    o.spawn(AgentSpec::new("w2").model("m")).await.unwrap();
+    let limit = Budget::default().timeout_secs(1);
+    o.run("w", TaskSpec::new("long job").budget(limit))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_run_that_works_goes_on_past_its_time_and_a_silent_one_ends() {
+    let step = Duration::from_millis(600);
+    // The run, two tasks it hands on and their answers: over two seconds, never one of silence.
+    let working = vec![
+        calls(vec![delegate("w2", "first")]),
+        answer("first done"),
+        calls(vec![delegate("w2", "second")]),
+        answer("second done"),
+        answer("all done"),
+    ];
+    let started = std::time::Instant::now();
+    let done = silent_for_a_second(working, step).await;
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    assert_eq!(done.result.as_deref(), Some("all done"));
+    assert!(
+        started.elapsed() > Duration::from_secs(2),
+        "it ran past one second"
+    );
+
+    let silent = silent_for_a_second(vec![answer("late")], Duration::from_secs(30)).await;
+    assert_eq!(silent.state, TaskState::Failed);
+    assert_eq!(
+        silent.error.as_deref(),
+        Some("budget exceeded: silence: nothing for 1s"),
+        "the stored record keeps its words"
+    );
+    assert_eq!(
+        silent.stopped_early(),
+        Some("Nothing new was happening, so it stopped here.")
+    );
 }
 
 #[tokio::test]
@@ -946,6 +1001,41 @@ async fn a_change_made_before_a_restart_is_not_made_twice() {
     let texts = m.texts();
     assert!(texts[0].contains("you already did, do not do again: doc.save"));
     assert!(texts[1].contains("not run again"));
+}
+
+#[tokio::test]
+async fn a_run_whose_delegated_task_asks_the_person_does_not_end_for_silence() {
+    let r = Restarts::new();
+    let m = Script::new(
+        "m",
+        vec![
+            calls(vec![delegate("w2", "save a")]),
+            calls(vec![("doc.save", json!({"text": "a"}))]),
+        ],
+    );
+    let gate = Arc::new(ApprovalGate::new(Arc::new(Nobody(Arc::default()))));
+    let o = r.orch(&m, Some(gate));
+    o.spawn(AgentSpec::new("w").model("m").delegates_to(["w2"]))
+        .await
+        .unwrap();
+    o.spawn(AgentSpec::new("w2").model("m").tools(["doc.*"]))
+        .await
+        .unwrap();
+    let limit = Budget::default().timeout_secs(1);
+    let id = o
+        .submit("w", TaskSpec::new("have a saved").budget(limit))
+        .unwrap();
+    for _ in 0..500 {
+        if !o.questions().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(o.questions().len(), 1, "the delegated task asks");
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    let run = o.task(&id).unwrap();
+    assert!(!run.state.is_final(), "{:?}: {:?}", run.state, run.error);
+    o.cancel_and_wait(&id).await.unwrap();
 }
 
 #[tokio::test]

@@ -7,8 +7,8 @@
 use anyhow::Context as _;
 use ark_orchestrate::board::{Board, PERSON};
 use ark_orchestrate::{
-    AgentState, BoardChange, Due, EventKind, Graph, OrchEvent, Origin, TaskNode, TaskRecord,
-    TaskState, WorkChange, WorkItem, WorkState,
+    stopped_words, AgentState, BoardChange, Due, EventKind, Graph, OrchEvent, Origin, TaskNode,
+    TaskRecord, TaskState, WorkChange, WorkItem, WorkState,
 };
 use ark_sdk::prelude::ark_model::SessionState;
 use ark_sdk::prelude::ApprovalDecision;
@@ -163,9 +163,9 @@ pub fn end_says(end: ark_orchestrate::End, missing: &[String]) -> Option<String>
     use ark_orchestrate::End as E;
     Some(match end {
         E::Completed => return None,
-        E::RanOut => "Ran out of steps".into(),
-        E::Looped => "Went in circles".into(),
-        E::Budget => "Stopped at its limit".into(),
+        E::RanOut => "Stopped early".into(),
+        E::Looped => "Kept repeating a step".into(),
+        E::Budget => "Stopped early".into(),
         E::Cancelled => "Stopped".into(),
         E::Failed => "Failed".into(),
         E::Incomplete => {
@@ -476,7 +476,7 @@ pub fn schedule_calendar(
             events.len() < 1000,
             "Calendar has more than 1000 occurrences; choose a shorter period"
         );
-        let state = state_view::task_calendar(task.state);
+        let state = state_view::task_calendar(task.state, task.stopped_early().is_some());
         let revision =
             ark_sdk::prelude::ArtifactId::of_bytes(&serde_json::to_vec(&task)?).to_string();
         events.push(json!({"id": format!("run-{}", task.id), "title": title(&task.objective),
@@ -547,6 +547,7 @@ pub fn schedule_view(
         let at = when(t.finished_ms.unwrap_or(t.created_ms));
         match t.state {
             TaskState::Done => Some(format!("ran {at}")),
+            TaskState::Failed if t.stopped_early().is_some() => Some(format!("ran {at}")),
             TaskState::Failed => Some(format!("did not finish {at}")),
             _ => None,
         }
@@ -581,7 +582,10 @@ pub fn schedule_view(
         next: s.next_label(),
         paused: s.paused(),
         state,
-        view: state_view::schedule(state),
+        view: state_view::schedule_run(
+            state,
+            last.as_ref().is_some_and(|t| t.stopped_early().is_some()),
+        ),
         status,
         last: ended,
         chat: s.task.report_to.clone(),
@@ -813,7 +817,10 @@ fn push_tree(g: &Graph, t: &TaskNode, depth: usize, table: &mut Table) {
         cells: vec![
             Cell::new(format!("{indent}{}", t.task), Tone::Normal),
             Cell::new(t.owner.clone(), Tone::Accent),
-            Cell::new(state, state_view::task(t.state).tone),
+            Cell::new(
+                state,
+                state_view::task_ended(t.state, t.stopped.is_some()).tone,
+            ),
             Cell::new(tokens(t.usage.tokens()), Tone::Normal),
             Cell::new(millis(t.run_ms), Tone::Muted),
             Cell::new(clip(&t.objective, 60), Tone::Muted),
@@ -841,7 +848,11 @@ pub fn task_report_with_workers(
         Origin::Agent { agent, task } => format!("{agent} (task {task})"),
     };
     let mut r = Report::titled(format!("Task {} · {}", t.task, t.owner))
-        .field_toned("state", t.state.as_str(), state_view::task(t.state).tone)
+        .field_toned(
+            "state",
+            t.state.as_str(),
+            state_view::task_ended(t.state, t.stopped.is_some()).tone,
+        )
         .field("asked by", by)
         .field("objective", clip(&t.objective, 300))
         .field("model", worker_name(&t.model, workers))
@@ -994,8 +1005,11 @@ pub fn event_line(k: &EventKind) -> Option<(String, Tone)> {
             format!("retry {attempt}: {}", clip(error, 100)),
             Tone::Warning,
         ),
-        EventKind::BudgetExceeded { limit, .. } => {
-            (format!("budget exceeded: {limit}"), Tone::Error)
+        EventKind::BudgetExceeded { .. } => ("stopped early".into(), Tone::Muted),
+        EventKind::TaskFinished {
+            error: Some(error), ..
+        } if stopped_words(error).is_some() => {
+            (stopped_words(error).unwrap_or_default().into(), Tone::Muted)
         }
         EventKind::TaskFinished { state, error, .. } => (
             match error {
@@ -1558,7 +1572,7 @@ mod end_tests {
         assert_eq!(end_says(End::Completed, &none), None);
         assert_eq!(
             end_says(End::Budget, &none).as_deref(),
-            Some("Stopped at its limit")
+            Some("Stopped early")
         );
         assert_eq!(
             end_says(End::Incomplete, &some(1)).as_deref(),

@@ -18,7 +18,7 @@ import { markdown } from "./md.js";
 import { registry } from "./ext.js";
 import { ticketShell, ticketProperty, ticketMenu } from "./ticket.js";
 import { emptyState } from "./empty.js";
-import { asking as askingOn, running as runningOn, openTask as openTaskOn, needsYou as needsYouOn } from "./state.js";
+import { asking as askingOn, running as runningOn, openTask as openTaskOn, needsYou as needsYouOn, viewOf } from "./state.js";
 import { dayFrom, dueWords, isLate, readDue } from "./due.js";
 
 const COLUMNS = [
@@ -895,8 +895,8 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
         body.classList.add("more");
         body.onclick = () => { body.classList.remove("more"); opened.add(tid); };
       }
-      work.append(h("div.bd-p-run", { "data-state": t.state },
-        h("div.bd-p-run-head", avatar(t.owner, 18), h("span", ownerName(t.owner)), h("span.bd-p-state", t.state), t.finished_ms ? h("span.bd-p-ago", ago(t.finished_ms)) : null),
+      work.append(h("div.bd-p-run", { "data-tone": viewOf(t).tone },
+        h("div.bd-p-run-head", avatar(t.owner, 18), h("span", ownerName(t.owner)), h("span.bd-p-state", viewOf(t).word || t.state), t.finished_ms ? h("span.bd-p-ago", ago(t.finished_ms)) : null),
         said ? body : null,
         (t.outputs || []).length ? h("div.bd-p-files", t.outputs.map((a) =>
           h("button.bd-p-file", { type: "button", title: a.name, onclick: () => ark.openArtifact(a.id) }, icon("file"), clip(a.name, 32)))) : null));

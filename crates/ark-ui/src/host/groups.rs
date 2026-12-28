@@ -486,6 +486,12 @@ impl Host {
             )
             .map_err(|e| e.to_string())?;
         let record = o.wait(&task).await.map_err(|e| e.to_string())?;
+        if let (TaskState::Failed, Some(why)) = (record.state, record.stopped_early()) {
+            self.group_store_msg(gid, Some(member.clone()), why, false)
+                .map_err(|e| e.to_string())?;
+            self.emitter().emit("ark:group", json!({ "id": gid }));
+            return Ok(None);
+        }
         if record.state != TaskState::Done {
             return Err(record
                 .error

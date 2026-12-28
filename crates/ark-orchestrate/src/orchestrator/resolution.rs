@@ -56,6 +56,7 @@ fn failure(
             if task.state != TaskState::Failed {
                 return Ok(None);
             }
+            let early = task.stopped_early();
             (
                 serde_json::to_value((
                     &task.state,
@@ -64,8 +65,11 @@ fn failure(
                     &task.result,
                     &task.outputs,
                 ))?,
-                task.error.unwrap_or_else(|| "Could not finish".into()),
-                false,
+                early
+                    .map(str::to_string)
+                    .or(task.error)
+                    .unwrap_or_else(|| "Could not finish".into()),
+                early.is_some(),
             )
         }
         WorkRunRef::General { receipt } => {

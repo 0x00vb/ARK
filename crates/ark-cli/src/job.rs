@@ -24,7 +24,8 @@ pub enum JobCommand {
         /// `**`); repeat for more. The job fails if one is missing when it ends
         #[arg(long = "expect", value_name = "PATH")]
         expect: Vec<String>,
-        /// Stop the job after this many minutes (at most what an unattended run may have)
+        /// Stop the job once it does nothing for this many minutes (at most what an unattended run
+        /// may have)
         #[arg(long, value_name = "N")]
         minutes: Option<u64>,
         /// Stop the job after this many tokens (at most what an unattended run may have)

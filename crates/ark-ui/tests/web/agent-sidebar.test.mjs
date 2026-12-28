@@ -1463,40 +1463,15 @@ test("a row opens in place: change the words, pause, run now; Esc closes and kee
   assert.equal(await page.evaluate(() => document.activeElement?.textContent?.includes("Draft the newsletter")), true);
 }, { scheds: twoFolders() }));
 
-test("Schedules: one time-limit row, at the ceiling by default, sent only when changed, kept when the schedule is opened again", () => fixture(async (page, { control }) => {
+test("Schedules: a change of words sends only the words, and the form has no time limit", () => fixture(async (page, { control }) => {
   await openSchedules(page);
   await page.locator(".sched-row", { hasText: "Sum up the week" }).click();
-  const limit = page.locator(".sched-form select[aria-label='Time limit']");
-  assert.equal(await limit.count(), 1, "one row");
-  assert.equal(await limit.inputValue(), "90", "the ceiling by default");
-  assert.deepEqual(await limit.locator("option").allTextContents(), ["Up to 15 minutes", "Up to 30 minutes", "Up to 1 hour", "Up to 90 minutes"]);
-  await page.waitForFunction(() => document.activeElement?.matches(".sched-form textarea"), null, { timeout: 1000 });
-  await page.keyboard.press("Escape");
-  // Words alone leave the limit out of the call.
-  await page.locator(".sched-row", { hasText: "Sum up the week" }).click();
+  assert.equal(await page.getByLabel("Time limit").count(), 0);
   await page.locator(".sched-form textarea").fill("Sum up the month");
   await page.keyboard.press("Meta+Enter");
   await page.locator(".sched-form").waitFor({ state: "detached" });
   assert.deepEqual(control.scheduleCalls.find((c) => c.kind === "schedule_set").input, { schedule: "s-1", objective: "Sum up the month" });
-  await page.locator(".sched-row", { hasText: "Sum up the month" }).click();
-  await page.waitForFunction(() => document.activeElement?.matches(".sched-form textarea"), null, { timeout: 1000 });
-  await page.locator(".sched-form select[aria-label='Time limit']").selectOption("30");
-  await shot(page, "schedules-limit-light");
-  await page.locator(".sched-form").getByRole("button", { name: "Save" }).click();
-  await page.locator(".sched-form").waitFor({ state: "detached" });
-  assert.deepEqual(control.scheduleCalls.filter((c) => c.kind === "schedule_set").at(-1).input, { schedule: "s-1", objective: "Sum up the month", budget: { max_minutes: 30 } });
-  await page.locator(".sched-row", { hasText: "Sum up the month" }).click();
-  assert.equal(await page.locator(".sched-form select[aria-label='Time limit']").inputValue(), "30", "the kept limit");
 }, { scheds: twoFolders() }));
-
-test("Schedules: a limit the list does not offer is still shown", () => fixture(async (page) => {
-  await openSchedules(page);
-  await page.locator(".sched-row", { hasText: "Check the site" }).click();
-  const limit = page.locator(".sched-form select[aria-label='Time limit']");
-  assert.equal(await limit.inputValue(), "45");
-  assert.ok((await limit.locator("option").allTextContents()).includes("Up to 45 minutes"));
-  await page.keyboard.press("Escape");
-}, { scheds: (() => { const rows = twoFolders(); rows.b[0].max_minutes = 45; return rows; })() }));
 
 test("Schedules: the run line says in words how the last run ended, only when it did not complete", () => fixture(async (page) => {
   await openSchedules(page);

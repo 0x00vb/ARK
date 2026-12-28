@@ -2538,7 +2538,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .bd-p-run-head { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text-2); }
 .bd-p-run-head .bd-avatar { width: 18px; height: 18px; font-size: 11px; }
 .bd-p-state { color: var(--text-3); }
-.bd-p-run[data-state="failed"] .bd-p-state { color: var(--err); }
+.bd-p-run[data-tone="error"] .bd-p-state { color: var(--err); }
 .bd-p-ago { margin-left: auto; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bd-p-said.prose { font-size: 13px; line-height: 1.55; color: var(--text-2); animation: none; }
 .bd-p-said.prose h1, .bd-p-said.prose h2, .bd-p-said.prose h3 { font-size: 14px; margin: 0.8em 0 0.3em; }

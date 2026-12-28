@@ -647,7 +647,9 @@ async fn an_unanswered_question_keeps_the_run_waiting_until_it_is_stopped() {
     let s =
         w.o.schedule(
             "ceo",
-            TaskSpec::new("zzask").report_to(&chat),
+            TaskSpec::new("zzask")
+                .report_to(&chat)
+                .budget(ark_orchestrate::Budget::default().timeout_secs(1)),
             When::daily_at("02:00").in_zone("UTC"),
         )
         .unwrap();
@@ -658,7 +660,7 @@ async fn an_unanswered_question_keeps_the_run_waiting_until_it_is_stopped() {
         })
     })
     .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::time::sleep(Duration::from_millis(2200)).await;
     let waiting = w.o.task(&id).unwrap();
     assert_eq!(waiting.state, TaskState::Waiting, "no timeout ends it");
     let question = waiting.question.expect("its question stays");

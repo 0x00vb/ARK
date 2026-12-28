@@ -3,7 +3,9 @@
 //! front-end and every report reads the word, the tone and the two flags from here and keeps no
 //! table of its own.
 
-use ark_orchestrate::{AgentState, GeneralWorkState, ScheduleState, TaskState, WorkState};
+use ark_orchestrate::{
+    AgentState, GeneralWorkState, ScheduleState, TaskRecord, TaskState, WorkState,
+};
 use serde::Serialize;
 
 use crate::report::Tone;
@@ -69,6 +71,18 @@ pub fn task(state: TaskState) -> StateWords {
     }
 }
 
+/// A task's record: one that stopped before its work was done is not a failure (ADR 0172).
+pub fn task_run(task: &TaskRecord) -> StateWords {
+    task_ended(task.state, task.stopped_early().is_some())
+}
+
+pub fn task_ended(state: TaskState, early: bool) -> StateWords {
+    match early {
+        true => view("Stopped early", Tone::Muted).ends(),
+        false => task(state),
+    }
+}
+
 pub fn agent(state: AgentState) -> StateWords {
     match state {
         AgentState::Idle => view("idle", Tone::Normal),
@@ -88,6 +102,14 @@ pub fn schedule(state: ScheduleState) -> StateWords {
         ScheduleState::Succeeded => view("ran", Tone::Success),
         ScheduleState::Failed => view("did not finish", Tone::Error),
         ScheduleState::Paused => view("paused", Tone::Muted).held(),
+    }
+}
+
+/// A schedule; `early`: its last run stopped early.
+pub fn schedule_run(state: ScheduleState, early: bool) -> StateWords {
+    match (state, early) {
+        (ScheduleState::Failed, true) => view("stopped early", Tone::Muted),
+        _ => schedule(state),
     }
 }
 
@@ -146,10 +168,10 @@ pub fn calendar(view: StateWords) -> &'static str {
 }
 
 /// The calendar shows a task held by others (waiting on helpers, paused) as needing the person.
-pub fn task_calendar(state: TaskState) -> &'static str {
+pub fn task_calendar(state: TaskState, early: bool) -> &'static str {
     match state {
         TaskState::Waiting | TaskState::Suspended => "needs_you",
-        _ => calendar(task(state)),
+        _ => calendar(task_ended(state, early)),
     }
 }
 
@@ -164,6 +186,25 @@ pub fn board_item_calendar(state: WorkState, needs_person: bool) -> &'static str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_that_stopped_early_never_reads_as_an_error() {
+        for state in [TaskState::Failed, TaskState::Done] {
+            let view = task_ended(state, true);
+            assert_eq!((view.word, view.tone), ("Stopped early", Tone::Muted));
+            assert!(view.ended && !view.needs_you);
+            assert_ne!(calendar(view), "failed");
+        }
+        assert_eq!(schedule_run(ScheduleState::Failed, true).tone, Tone::Muted);
+        assert_eq!(
+            task_ended(TaskState::Failed, false),
+            task(TaskState::Failed)
+        );
+        assert_eq!(
+            schedule_run(ScheduleState::Failed, false),
+            schedule(ScheduleState::Failed)
+        );
+    }
 
     const TASKS: [(TaskState, &str, Tone, bool, bool, &str); 8] = [
         (
@@ -243,7 +284,7 @@ mod tests {
             );
             assert_eq!(v.working, state == TaskState::Running, "{state:?}");
             assert_eq!(v.ended, state.is_final(), "{state:?}");
-            assert_eq!(task_calendar(state), calendar, "{state:?}");
+            assert_eq!(task_calendar(state, false), calendar, "{state:?}");
         }
     }
 

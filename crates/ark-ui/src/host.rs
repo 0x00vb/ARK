@@ -507,9 +507,9 @@ fn board_json(
         .map(|(id, task)| {
             let shown = json!({
                 "owner": task.owner, "state": task.state,
-                "view": ark_interact::state_view::task(task.state),
+                "view": ark_interact::state_view::task_run(&task),
                 "objective": task.objective, "result": task.result,
-                "error": task.error, "outputs": task.outputs,
+                "error": task.stopped_early().map(str::to_string).or(task.error), "outputs": task.outputs,
                 "finished_ms": task.finished_ms, "question": task.question,
             });
             (id, shown)

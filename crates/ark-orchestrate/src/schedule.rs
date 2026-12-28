@@ -726,7 +726,7 @@ pub struct CalendarSnapshot {
     pub tasks: Vec<crate::TaskRecord>,
 }
 
-/// The limits a person sets on each run of a schedule: minutes of work and tokens. A field left
+/// The limits on each run of a schedule: minutes it may do nothing (ADR 0172) and tokens. A field left
 /// out keeps what the schedule has; `0` clears it, so the run has the unattended default. Both
 /// are cut to the ceilings of an unattended run (ADR 0154).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

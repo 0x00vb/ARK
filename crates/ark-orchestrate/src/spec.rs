@@ -260,7 +260,7 @@ impl AgentSpec {
     }
 }
 
-/// Tokens, model calls and minutes an unattended run has by default.
+/// Tokens, model calls and minutes of silence an unattended run has by default.
 pub const UNATTENDED_TOKENS: u64 = 4_000_000;
 pub const UNATTENDED_MODEL_CALLS: u32 = 250;
 pub const UNATTENDED_MINUTES: u64 = 90;
@@ -277,7 +277,8 @@ pub struct Budget {
     pub max_tokens: Option<u64>,
     #[serde(default)]
     pub max_model_calls: Option<u32>,
-    /// Wall time, in seconds, while running (not while queued).
+    /// The longest the run may do nothing, in seconds: no text, no model call, no action, and
+    /// none in a task it delegated. A run that works is not ended by the clock (ADR 0172).
     #[serde(default)]
     pub timeout_secs: Option<u64>,
     /// Tasks it may delegate.

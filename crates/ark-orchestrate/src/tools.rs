@@ -1009,9 +1009,8 @@ impl Scheduling<'_> {
                     "overlap": { "type": "boolean", "description": "run even while the last one is going" },
                     "budget": {
                         "type": "object",
-                        "description": "limits of each run; leave out for the default (90 minutes, 4,000,000 tokens), which is also the most",
+                        "description": "limits of each run; leave out for the default (4,000,000 tokens), which is also the most",
                         "properties": {
-                            "max_minutes": { "type": "integer" },
                             "max_tokens": { "type": "integer" }
                         }
                     },
@@ -1202,9 +1201,8 @@ impl Scheduling<'_> {
                 }
                 let mut v = schedule_json(&rec);
                 if clamped {
-                    v["budget_note"] = json!(
-                        "the budget was cut to the most a run may have: 90 minutes and 4,000,000 tokens"
-                    );
+                    v["budget_note"] =
+                        json!("the budget was cut to the most a run may have: 4,000,000 tokens");
                 }
                 Ok(ActionOutput::json(v))
             }

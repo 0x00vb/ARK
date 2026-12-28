@@ -15,6 +15,8 @@
 
 ### Changed
 
+- A run that a limit or a repeated step ends early is no longer shown as an error: it reads "Stopped early", with one line why, and its chat offers Continue, which goes on from what it did (ADR 0172). `TaskRecord::stopped_early`, `stopped_words`, `TaskNode.stopped`, `state_view::task_run`. Breaking: `state_view::task_calendar` takes whether the run stopped early, and `TaskNode` has a new public field.
+- A run that works is no longer ended by the clock ("budget exceeded: time: 3600s"). `Budget::timeout_secs` is now the longest a run may do nothing (ADR 0172). The time limit is gone from a schedule's form and from `agents.schedule`.
 - Settings has six pages in place of ten: Account, General, Agents, Models, Devices, Advanced. A section with nothing to set is not shown.
 - A turn with up to three files shows them as links, not cards. A file the answer links to is not repeated, and a file's name in the answer opens it. Links are underlined.
 

@@ -18,17 +18,22 @@ const MALFORMED = /malformed reply|^serde:|expected value at line|EOF while pars
 const RAW = /^(provider|serde|io|store|adapter|http|claude code)\b.*?:|^missing credential\b|^[\w .-]+ (returned \d{3}|is overloaded|sent a malformed reply|refused the request)\b|[{}]/i;
 // The runtime words these for the person already (ark-model `NoModel`, `Retired`); the next step is a model.
 const PICK_MODEL = /^Choose a model\.?$|\bwas retired by .*\bPick another model\.?$|\bmodel\b.*\b(does not exist|not found|is not available)\b/i;
+// The run was ended by one of its limits (`BudgetExceeded`).
+const OVER = /^budget exceeded: (.+)/i;
 // `ProviderError::Api` words a refusal "<provider> error: <detail>"; the detail may be plain words.
 const API_PREFIX = /^[\w .-]+ error: /i;
 
 /// `{ text, action }` for a failure to show, else null (words already for the person, shown as
 /// they are). The runtime prefixes its text with `provider: `: that is dropped first, and what
 /// remains passes through when it is already plain words. `action` is "model": the person's next
-/// step is to pick another model.
+/// step is to pick another model. `calm`: the run stopped early, which is not a failure.
 export function plainFailure(raw) {
   const given = String(raw || "").trim();
   const wrapped = /^provider: /i.test(given);
   const text = wrapped ? given.replace(/^provider: /i, "").replace(API_PREFIX, "") : given;
+  const over = OVER.exec(text)?.[1];
+  if (over) return { text: /^silence\b/i.test(over) ? "Nothing new was happening, so it stopped here." : "It stopped here before it was done.", calm: true };
+  if (/^Daily token limit reached/i.test(text)) return { text: "It has done its work for today. It goes on tomorrow.", calm: true };
   if (/\bsay which provider\b/i.test(text)) return { text: "Choose a model.", action: "model" };
   if (PICK_MODEL.test(text)) return { text, action: "model" };
   if (UNREACHABLE.test(text)) {

@@ -364,6 +364,7 @@ async fn a_budget_stop_keeps_its_error_and_gains_what_is_missing() {
         done.error
     );
     assert_eq!(done.missing, vec!["c.md"]);
+    assert_eq!(done.stopped_early(), None, "a missing file is a failure");
     assert_eq!(done.end(), Some(End::Incomplete));
 }
 

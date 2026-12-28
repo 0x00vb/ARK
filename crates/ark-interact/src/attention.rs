@@ -81,7 +81,7 @@ impl Item {
         match self.kind {
             Kind::Question => Tone::Warning,
             Kind::Failed => Tone::Error,
-            Kind::Finished => Tone::Success,
+            Kind::Finished => Tone::Normal,
         }
     }
 }
@@ -305,6 +305,7 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
         // The end of a request the person typed that went to colleagues (ADR 0135).
         let ended = t.report_to.is_none() && t.ends_request(&tasks);
         let kind = match t.state {
+            TaskState::Failed if person_started(t) && t.stopped_early().is_some() => Kind::Finished,
             TaskState::Failed if person_started(t) => Kind::Failed,
             TaskState::Done if t.report_to.is_some() || ended => Kind::Finished,
             _ => continue,
@@ -314,7 +315,7 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
                 continue;
             }
         }
-        if let (Kind::Failed, Some(thread)) = (kind, t.thread.as_deref()) {
+        if let (TaskState::Failed, Some(thread)) = (t.state, t.thread.as_deref()) {
             let later = settled.get(&(t.project.as_str(), t.owner.as_str(), thread));
             if later.is_some_and(|done| *done > finished) {
                 continue;
@@ -360,6 +361,7 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
                 clip(&scrub(t.error.as_deref().unwrap_or("did not finish")), 500)
             }
             Kind::Failed => format!("Did not finish: {title}"),
+            _ if t.state == TaskState::Failed => t.stopped_early().unwrap_or_default().to_string(),
             // The agent's own message: the notice says what it said, as the chat shows it.
             _ if t.reply || ended => match t.result.as_deref().map(str::trim) {
                 Some(r) if !r.is_empty() => clip(&scrub(r), 500),

@@ -127,6 +127,9 @@ pub struct TaskNode {
     pub model: String,
     pub result: Option<String>,
     pub error: Option<String>,
+    /// Why it stopped before its work was done, for the person ([`TaskRecord::stopped_early`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<String>,
     pub created_ms: u64,
     pub started_ms: Option<u64>,
     pub finished_ms: Option<u64>,
@@ -279,6 +282,7 @@ pub(crate) fn build(inner: &Inner) -> Graph {
                 model: r.model.clone(),
                 result: r.result.as_deref().map(|x| clip(x, RESULT_CHARS)),
                 error: r.error.clone(),
+                stopped: r.stopped_early().map(str::to_string),
                 created_ms: r.created_ms,
                 started_ms: r.started_ms,
                 finished_ms: r.finished_ms,

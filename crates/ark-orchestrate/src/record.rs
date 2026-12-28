@@ -10,6 +10,8 @@ use crate::spec::{AgentSpec, Budget, TaskSpec};
 
 /// How a run that hit the agent's daily token cap begins its error. It is not a failure of
 /// the schedule, and it is not continued.
+pub(crate) const WAITED_FOR_STOPPED: &str = "the task it runs after stopped early: ";
+pub(crate) const BUDGET_EXCEEDED: &str = "budget exceeded: ";
 pub(crate) const DAILY_LIMIT: &str = "Daily token limit reached";
 
 pub use ark_os::time::now_ms;
@@ -207,6 +209,23 @@ impl End {
             End::Incomplete => "incomplete",
         }
     }
+}
+
+/// What a person reads for the error of a run that one of its limits ended (ADR 0172): why it
+/// stopped, without the limit's name. `None` for any other error.
+pub fn stopped_words(error: &str) -> Option<&'static str> {
+    if error.starts_with(DAILY_LIMIT) {
+        return Some("It has done its work for today. It goes on tomorrow.");
+    }
+    if error.starts_with(WAITED_FOR_STOPPED) {
+        return Some("The work it was waiting for stopped early, so it did not start.");
+    }
+    let limit = error.strip_prefix(BUDGET_EXCEEDED)?;
+    Some(if limit.starts_with("silence") {
+        "Nothing new was happening, so it stopped here."
+    } else {
+        "It stopped here before it was done."
+    })
 }
 
 /// Who created a task.
@@ -861,7 +880,7 @@ impl TaskRecord {
             && self
                 .error
                 .as_deref()
-                .is_some_and(|e| e.starts_with("budget exceeded: "))
+                .is_some_and(|e| e.starts_with(BUDGET_EXCEEDED))
         {
             End::Budget
         } else if failed {
@@ -873,6 +892,24 @@ impl TaskRecord {
         } else {
             End::Completed
         })
+    }
+
+    /// Why a run stopped before its work was done, for the person: a limit ended it, or it went
+    /// in circles. Not a failure: what it did is kept, and the next message in its chat goes on
+    /// from there (ADR 0172). `None` for every other run.
+    pub fn stopped_early(&self) -> Option<&'static str> {
+        if self.state == TaskState::Failed {
+            return self
+                .error
+                .as_deref()
+                .filter(|_| self.missing.is_empty())
+                .and_then(stopped_words);
+        }
+        match self.end()? {
+            End::Looped => Some("It kept repeating the same step, so it stopped here."),
+            End::RanOut => Some("It stopped here before it was done."),
+            _ => None,
+        }
     }
 
     /// Milliseconds from start to finish (or to now, while it runs).
@@ -888,6 +925,24 @@ impl TaskRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_that_stopped_early_says_why_without_the_name_of_its_limit() {
+        for error in [
+            "budget exceeded: time: 3600s",
+            "budget exceeded: silence: nothing for 5400s",
+            "budget exceeded: tokens: 4000120 of 4000000",
+            "budget exceeded: model calls: 251 of 250",
+            "Daily token limit reached: ceo used 20000001 of 20000000 tokens",
+            "the task it runs after stopped early: t-00",
+        ] {
+            let words = stopped_words(error).unwrap().to_lowercase();
+            for bad in ["budget", "exceeded", "error", "fail", "token", "00"] {
+                assert!(!words.contains(bad), "{words}");
+            }
+        }
+        assert_eq!(stopped_words("Provider unavailable"), None);
+    }
 
     const EVENTS: [TaskEvent; 13] = [
         TaskEvent::Block,

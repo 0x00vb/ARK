@@ -3716,13 +3716,15 @@ scenarios["section-chart"] = async (page) => {
   const make = async (shape) => { const { offer, shape: made } = await op("offer", { proposal: "new", shape: { id: "new", ...shape } }); await op("save", { offer: offer.id }); return made.id; };
   const write = async (key, section, rows) => op("write", { key, ops: rows.map((values, i) => ({ op: "add", section, row: `${key}-${i}`, values })) });
   const bands = () => view.locator(".chart-band");
-  const says = () => bands().evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")));
+  // Another language of this computer writes the same dollar as US$.
+  const plain = (words) => words.replaceAll("US$", "$");
+  const says = async () => (await bands().evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")))).map(plain);
   const pick = async (what, words) => { await view.locator(`[data-pick="${what}"]`).click(); await page.locator(".popover .menu-item, .context-menu .menu-item").filter({ hasText: words }).first().click(); };
 
   const people = await make({ title: "People", fields: [{ id: "name", label: "Name", kind: "text" }] });
   await write("who", people, ["Ana Torres", "A name so long that it cannot be written whole beside a bar"].map((name) => ({ name: { text: name } })));
   const talks = await make({ title: "Talks", fields: [
-    { id: "name", label: "Name", kind: "text" }, { id: "day", label: "Day", kind: "date" }, { id: "with", label: "With", kind: "link", section: people },
+    { id: "name", label: "Name", kind: "text" }, { id: "day", label: "Day", kind: "date" }, { id: "with", label: "Guest", kind: "link", section: people },
     { id: "state", label: "State", kind: "choice", options: Array.from({ length: 15 }, (_, i) => ({ id: `s${i}`, label: `State ${i}` })) },
     { id: "fee", label: "Fee", kind: "money", currency: "USD", total: true }] });
   const talk = (name, day, state, fee, who) => ({ name: { text: name }, ...(day ? { day: { date: day } } : {}), ...(state ? { state: { choice: state } } : {}), fee: { money: fee }, ...(who ? { with: { link: `who-${who - 1}` } } : {}) });
@@ -3736,8 +3738,8 @@ scenarios["section-chart"] = async (page) => {
   await view.getByRole("button", { name: "Chart", exact: true }).click();
   await bands().nth(4).waitFor();
   assert.deepEqual(await says(), ["February 2026: $ 2,000.50", "March 2026: $ 0", "April 2026: $ 0", "May 2026: $ 3,000", "June 2026: $ 460"]);
-  assert.equal(await view.locator(".chart-total").innerText(), "$ 5,510.50", "the marks and what has no day are the total");
-  assert.match(await view.locator(".chart-loose").innerText(), /No day\s*\$ 50/);
+  assert.equal(plain(await view.locator(".chart-total").innerText()), "$ 5,510.50", "the marks and what has no day are the total");
+  assert.match(plain(await view.locator(".chart-loose").innerText()), /No day\s*\$ 50/);
   await page.waitForTimeout(200);
   await shot(page, "chart-columns");
   await bands().nth(3).hover();
@@ -3779,14 +3781,23 @@ scenarios["section-chart"] = async (page) => {
   await bands().first().waitFor();
   await pick("Show", "Talks");
   await view.locator('.chart-band[aria-label="State 1: 2"]').waitFor();
-  await pick("By", "With");
+  await pick("By", "Guest");
   await view.locator('.chart-band[aria-label^="A name so long"]').waitFor();
   await page.waitForTimeout(200);
+  await view.locator('.chart-band[aria-label^="A name so long"]').hover();
+  await view.locator(".chart-tip", { hasText: "whole beside a bar" }).waitFor();
   await shot(page, "chart-links");
   await page.setViewportSize({ width: 390, height: 780 });
   await page.waitForTimeout(300);
   assert.ok(await view.evaluate((el) => [...el.querySelectorAll(".chart-plot text, .chart-head")].every((t) => t.getBoundingClientRect().right <= innerWidth + 1 && t.getBoundingClientRect().left >= -1)), "nothing is cut on a phone");
   await shot(page, "chart-links-390");
+  await bands().first().click();
+  await only.waitFor();
+  await page.waitForTimeout(200);
+  assert.ok(await view.locator(".sect-head").evaluate((el) => [...el.children].every((c) => !c.offsetWidth || (c.getBoundingClientRect().right <= innerWidth && c.getBoundingClientRect().left >= 0))), "the way back fits a phone");
+  await shot(page, "chart-part-390");
+  await only.click();
+  await bands().first().waitFor();
 
   // Many dates are a line. What was picked is still there after a search.
   await write("u", talks, Array.from({ length: 24 }, (_, i) => talk(`Old ${i}`, `${2024 + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, "0")}-03`, "s1", 50000 + (i * 7919) % 40000)));
@@ -3804,7 +3815,7 @@ scenarios["section-chart"] = async (page) => {
   await shot(page, "chart-line-dark");
   await view.locator(".sect-find").fill("Third");
   await page.waitForFunction(() => document.querySelectorAll(".sect:not([hidden]) .chart-band").length === 1);
-  assert.deepEqual(await says(), ["May 2, 2026: $ 3,000"]);
+  assert.match((await says())[0], /May.*2026: \$ 3,000$/);
   // The field it goes by is taken out while its rows are shown: the list is whole again.
   await view.locator(".sect-find").fill("");
   await page.waitForFunction(() => document.querySelectorAll(".sect:not([hidden]) .chart-band").length === 30);

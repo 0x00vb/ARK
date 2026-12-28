@@ -256,7 +256,7 @@ test("a chart of what the code gives: named, pressed, drawn again in place, and 
   const says = () => page.locator(".chart-band").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label")));
   assert.equal(await draw(chart()), "drawn");
   await page.locator(".chart-band").nth(1).waitFor();
-  assert.deepEqual(await says(), ["Mon: Desk $ 1,234.50, Van \u2212$ 5", "<b>Tue</b>: Van $ 0"]);
+  assert.deepEqual(await says(), ["Mon: Desk $ 1,234.50, Van -$ 5", "<b>Tue</b>: Van $ 0"]);
   assert.deepEqual(await page.locator(".sh-chart-legend li").allInnerTexts(), ["Desk", "Van"]);
   assert.equal(await page.locator(".pl-screen b").count(), 0);
   await page.locator(".chart-band").nth(0).focus();
@@ -277,7 +277,7 @@ test("a chart of what the code gives: named, pressed, drawn again in place, and 
   assert.equal(await draw(Array.from({ length: 5 }, (_, i) => line(`c${i}`))), "drawn");
   assert.equal(await draw(Array.from({ length: 6 }, (_, i) => line(`c${i}`))), "Unreadable", "all the charts of a screen together");
   assert.equal(await draw(chart({ press: false })), "drawn");
-  assert.match(await page.getByRole("table", { name: "Lent data" }).innerText(), /Mon\s+\$ 1,234.50\s+\u2212\$ 5/, "with nothing to press, a table says it");
+  assert.match(await page.getByRole("table", { name: "Lent data" }).innerText(), /Mon\s+\$ 1,234.50\s+-\$ 5/, "with nothing to press, a table says it");
   await page.setViewportSize({ width: 390, height: 700 });
   for (const as of ["columns", "bars", "line"]) {
     await draw(chart({ as }));

@@ -64,10 +64,11 @@ export function plot() {
     tip.replaceChildren(h("span.chart-tip-name", names[i] ?? ""), ...chart.series.filter((s) => s.values[i] != null).map((s) =>
       h("span.chart-tip-line", chart.series.length > 1 ? [h("span.chart-tip-key", { style: { "--series": color(chart.series.indexOf(s)) } }), h("span.chart-tip-series", s.name)] : null, h("strong", said(s, i)))));
     tip.hidden = false;
-    const half = tip.offsetWidth / 2;
-    tip.style.left = `${Math.min(Math.max(x, half), Math.max(half, width - half))}px`;
-    tip.style.top = `${y}px`;
-    tip.dataset.under = String(y < tip.offsetHeight + GAP);
+    // Over the mark, or beside it when there is no room over it.
+    const wide = tip.offsetWidth, over = y >= tip.offsetHeight + GAP, aside = COLUMN / 2 + GAP;
+    const left = over ? x - wide / 2 : x + aside + wide > width ? x - aside - wide : x + aside;
+    tip.style.left = `${Math.min(Math.max(left, 0), Math.max(0, width - wide))}px`;
+    tip.style.top = `${over ? y - tip.offsetHeight - GAP : y}px`;
   };
   const hide = () => { tip.hidden = true; for (const on of place.querySelectorAll("[data-on]")) delete on.dataset.on; };
 
@@ -76,7 +77,8 @@ export function plot() {
     const label = `${names[i]}: ${chart.series.filter((s) => s.values[i] != null).map((s) => (chart.series.length > 1 ? `${s.name} ${said(s, i)}` : said(s, i))).join(", ")}`;
     const el = svg("g", { class: "chart-band", "data-at": i, ...(press ? { role: "button", tabindex: i === focus ? 0 : -1, "aria-label": label } : {}) },
       svg("rect", { ...box, class: "chart-hit", rx: 6 }), marks);
-    const on = () => { hide(); el.dataset.on = ""; show(i, ...at); };
+    // Nothing to add where the name and the value are written whole.
+    const on = () => { hide(); el.dataset.on = ""; if (at) show(i, ...at); };
     el.addEventListener("pointerenter", on);
     // A finger that lifts leaves what it asked for.
     el.addEventListener("pointerleave", (e) => { if (press || e.pointerType !== "touch") hide(); });
@@ -129,7 +131,9 @@ export function figure() {
   const { element, put } = plot(), whole = h("div.chart", element);
   return { element: whole, put: (chart, press) => { 
     put(chart, press);
-    whole.replaceChildren(element, legendOf(chart.series.map((s) => s.name)), ...(press ? [] : [chartTable(chart, chart.title)]));
+    // The drawing stays where it is: moved, it would lose the focus.
+    while (element.nextSibling) element.nextSibling.remove();
+    whole.append(legendOf(chart.series.map((s) => s.name)), ...(press ? [] : [chartTable(chart, chart.title)]));
   } };
 }
 
@@ -184,7 +188,7 @@ function drawUpright(canvas, chart, width, band) {
     const marks = chart.series.map((series, si) => {
       const v = series.values[i];
       if (v == null) return null;
-      if (!columns) return marker(x(i), y(v), si, slot < 24);
+      if (!columns) return marker(x(i), y(v), si, slot < 40);
       if (v === 0) return null;
       const from = x(i) - (many * wide + (many - 1) * 2) / 2 + si * (wide + 2);
       return bar(from, Math.min(y(v), y(0)), wide, Math.max(1, Math.abs(y(0) - y(v))), v < 0 ? "bottom" : "top", color(si));
@@ -200,7 +204,7 @@ function drawBars(canvas, chart, width, band, said) {
   const names = categoriesOf(chart), many = chart.series.length, thick = many > 1 ? 10 : 16;
   const line = Math.max(LINE, many * (thick + 2) + 12);
   const texts = chart.series.flatMap((s) => s.values.map((_, i) => said(s, i)));
-  const left = Math.min(width * 0.36, Math.max(...names.map((n) => widthOf(n, 13)))) + 12;
+  const left = Math.min(width * 0.36, Math.max(...names.map((n) => widthOf(n, 13))) + 20);
   const right = Math.max(...texts.map((t) => widthOf(t, 13))) + GAP;
   const values = valuesOf(chart).filter(Number.isFinite), low = Math.min(0, ...values), high = Math.max(0, ...values);
   const before = low < 0 ? right : 0;
@@ -208,7 +212,8 @@ function drawBars(canvas, chart, width, band, said) {
   if (low < 0) canvas.append(svg("line", { x1: x(0), x2: x(0), y1: 0, y2: names.length * line, class: "axis" }));
   names.forEach((name, i) => {
     const top = i * line, first = top + (line - many * (thick + 2) + 2) / 2;
-    const marks = [svg("text", { x: 4, y: top + line / 2 + 4.5, class: "chart-name" }, fit(name, left - 16, 13))];
+    const shown = fit(name, left - 18, 13);
+    const marks = [svg("text", { x: 4, y: top + line / 2 + 4.5, class: "chart-name" }, shown)];
     chart.series.forEach((series, si) => {
       const v = series.values[i];
       if (v == null) return;
@@ -216,7 +221,7 @@ function drawBars(canvas, chart, width, band, said) {
       if (w) marks.push(bar(from, y, Math.max(1, w), thick, v < 0 ? "left" : "right", color(si)));
       marks.push(svg("text", { x: v < 0 ? from - 6 : from + w + 6, y: y + thick / 2 + 4.5, "text-anchor": v < 0 ? "end" : "start", class: "chart-value" }, said(series, i)));
     });
-    canvas.append(band(i, { x: 0, y: top, width, height: line }, [Math.min(width, x(Math.max(0, ...chart.series.map((s) => s.values[i] ?? 0)))), top + 4], marks));
+    canvas.append(band(i, { x: 0, y: top, width, height: line }, shown === name && many === 1 ? null : [left, top], marks));
   });
   return Math.max(1, names.length) * line;
 }

@@ -2307,9 +2307,8 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .chart-band[data-on] .chart-hit { fill: var(--hover); }
 .chart-band[role="button"] { cursor: pointer; outline: none; }
 .chart-band:focus-visible .chart-hit { stroke: color-mix(in srgb, var(--accent) 60%, transparent); stroke-width: 2; }
-.chart-tip { position: absolute; z-index: 2; display: grid; gap: 2px; max-width: 240px; padding: 8px 12px; border-radius: 10px; background: var(--card); box-shadow: var(--shadow-menu); font-size: 13px; pointer-events: none; transform: translate(-50%, calc(-100% - 8px)); }
+.chart-tip { position: absolute; z-index: 2; display: grid; gap: 2px; max-width: 240px; padding: 8px 12px; border-radius: 10px; background: var(--card); box-shadow: var(--shadow-menu); font-size: 13px; pointer-events: none; }
 .chart-tip[hidden] { display: none; }
-.chart-tip[data-under="true"] { transform: translate(-50%, 12px); }
 .chart-tip-name { color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
 .chart-tip-line { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .chart-tip-line strong { font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -3456,7 +3455,7 @@ button.ticket-property:disabled { cursor: default; }
 :where(.sect-cols) .bd-card { box-shadow: 0 0 0 1px var(--hair); }
 .sect-foot { display: flex; align-items: baseline; gap: 8px; font-size: 13px; color: var(--text-2); }
 .sect-total { flex: none; font-variant-numeric: tabular-nums; }
-.sect-chart { flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; width: 100%; max-width: 960px; margin: 0 auto; padding: 8px 24px 32px; }
+.sect-chart { flex: 1; min-height: 0; overflow-y: auto; box-sizing: border-box; width: 100%; padding: 8px 24px 32px; }
 .chart-head { margin-bottom: 24px; }
 .chart-total { font-size: 24px; line-height: 1.25; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .chart-title { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin-top: 2px; color: var(--text-3); font-size: 14px; }
@@ -3469,6 +3468,7 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 .sect-only { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 240px; height: 28px; padding: 0 8px 0 12px; border: 0; border-radius: 999px; background: var(--active); color: var(--text); font: 13px var(--font); cursor: pointer; }
 .sect-only .ico { flex: none; width: 12px; height: 12px; color: var(--text-2); }
 @media (hover: hover) { button.chart-pick:hover, .chart-loose:hover { background: var(--hover); } }
+@media (max-width: 640px) { .sect-chart { padding-inline: 16px; } .sect-head { flex-wrap: wrap; } .sect-head::before { content: none; } .sect-head > .sect-find { flex: 1 1 60px; } .sect-head > .sect-only { order: 3; max-width: 100%; } }
 @media (pointer: coarse) { .chart-pick, .chart-loose, .sect-only { min-height: 40px; } }
 .sect-stage { flex: 1; display: grid; place-items: center; }
 .sect-bar { display: flex; align-items: center; gap: 8px; margin: 0 24px 20px; padding: 8px 8px 8px 16px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow-menu); }

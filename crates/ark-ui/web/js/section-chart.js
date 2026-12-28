@@ -23,7 +23,7 @@ export const canChart = (section) => byFields(section).length > 0;
 /// What the chart of `section` puts together. A field that went is not asked for.
 export function grouping(section) {
   const picked = picks()[section.id] || {}, by = byFields(section), of = sums(section);
-  const field = by.find((f) => f.id === picked.field) || by.find((f) => f.kind === "date") || by.find((f) => f.id === section.view?.by) || by[0];
+  const field = by.find((f) => f.id === picked.field) || by.find((f) => f.kind === "date") || by.find((f) => f.id === section.view?.by) || by.find((f) => f.kind === "choice") || by[0];
   const sum = picked.of === null ? null : of.find((f) => f.id === picked.of) || of[0];
   return { field: field.id, ...(field.kind === "date" && picked.step ? { step: picked.step } : {}), ...(sum ? { of: sum.id } : {}) };
 }

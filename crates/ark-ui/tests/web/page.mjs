@@ -4601,8 +4601,16 @@ scenarios.documents = async (page) => {
   // Each opens its thing.
   await kept.nth(2).click();
   await page.waitForFunction(() => [...document.querySelectorAll(".note-page input, .note-page textarea")].some((e) => e.value === "Trip to Rosario"));
+  // A first read that fails leaves what is over the list in reach, and is asked again.
+  let failing = true;
+  const fails = (route) => (failing && /"folder_sections"/.test(route.request().postData() || "") && /"rows"/.test(route.request().postData()) ? route.abort() : route.fallback());
+  await page.route("**/rpc", fails);
   await kept.nth(0).click();
   await page.locator(".sect:visible").waitFor();
+  await page.locator(".sect:visible .sect-head").getByRole("button", { name: "New", exact: true }).waitFor({ timeout: 2500 });
+  failing = false;
+  await page.locator(".sect:visible .empty-action").first().waitFor();
+  await page.unroute("**/rpc", fails);
   assert.equal(await kept.nth(0).getAttribute("aria-current"), "page");
 
   // A file in a field goes to the project and opens from there.

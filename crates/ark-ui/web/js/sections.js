@@ -118,6 +118,8 @@ function sectionView(el, ark, store, kept, id, params, count) {
     void load().then(() => requestAnimationFrame(() => figure.querySelector(`[data-at="${from}"]`)?.focus()));
   }
 
+  /// Whether its first read has ended, well or not.
+  let read = false;
   /// Reads the rows from the start, or the next page. What was shown stays until they come.
   async function load(after = null) {
     if (!at || at.unsaved) {
@@ -141,6 +143,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
         next = { ...page, rows: [...next.rows, ...page.rows], names: { ...next.names, ...page.names } };
       }
       if (mine !== asked || !alive) return;
+      read = true;
       found = next;
       charted = got && { how, got };
       el.dataset.old = String(!!at.away);
@@ -148,6 +151,8 @@ function sectionView(el, ark, store, kept, id, params, count) {
     } catch {
       if (mine !== asked || !alive) return;
       el.dataset.old = String(!!found);
+      read = true;
+      draw();
       clearTimeout(load.again);
       load.again = setTimeout(() => { if (alive && !el.hidden) void load(); }, 3000);
     } finally { if (mine === asked) reading = false; }
@@ -495,7 +500,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
     head.hidden = !!at.unsaved || !!bring;
     more.hidden = !!at.unsaved || !!bring;
     // An empty one has its button in the middle: none shows here before that is known.
-    head.toggleAttribute("data-waits", !found && !bring && !at.away);
+    head.toggleAttribute("data-waits", !read && !bring && !at.away);
     drawMatches(); drawBar();
     if (!found && !bring) return;
     // What was shown stays until what this look needs is read.

@@ -1,6 +1,6 @@
 # ADR 0174: A plugin describes its screen, and ARK draws it
 
-- Status: proposed (2026-12-28), second version. Amends ADR 0069 and 0084, which allow no
+- Status: proposed (2026-12-28), third version. Amends ADR 0069 and 0084, which allow no
   executable package. Builds on ADR 0173.
 - Measurements: `board/evidence/sections-20261228/wall/` in the workspace repo
 
@@ -18,47 +18,78 @@ it can hand data to any other frame of the window, and in WebKit a loop without 
 A plugin has no page. Its code runs in a worker, receives rows and events, and answers with a
 description of its screen. ARK draws that with its own components.
 
-```rust
-struct Plugin { id, name, icon, version, tables: Vec<Table>, code: String }
-struct Table { role, title, fields: Vec<Field>, access: Access }   // Field as in ADR 0173
+````rust
+struct Plugin { id, name, icon, version, source, tables: Vec<Table>, code: String }
+struct Table { role, title, access: Access, fields: Vec<Need> }
+struct Need { name, label, kind: NeedKind }   // the kinds of ADR 0173, a link names a role
 enum Access { Read, Write }
-struct Installed { plugin, bound: BTreeMap<Role, SectionId>, before: Option<Version> }
+struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTreeMap<Name, OptionId> }
 ```
+
+### The wall
 
 | Point | Rule |
 |---|---|
-| Where it runs | A frame of the host (`sandbox allow-scripts`, `connect-src 'none'`, only its own start script and `blob:`) starts the worker from the code as text. No route serves plugin code |
-| What it has | The language, timers, `OffscreenCanvas` and one port. The host's first lines delete every other name the browser gives a worker, by a list of what stays. No `eval`, no `import`, no worker of its own |
-| Screen | A tree of a closed set of components: column, row, text, button, field, choice, list, total, canvas. Text is text: no HTML, no address, no image from outside. An unknown component draws nothing |
-| Look | ARK's components and theme, so a change of theme or component reaches every plugin, and the keyboard and screen reader work as in ARK |
-| Canvas | One component whose surface goes to the worker, with the theme's colours and pointer events. For what components cannot draw |
-| Tables, not ids | The plugin names a role and the fields it needs. Installing links each role to a section of the person, or offers a new one with those fields. The code sees roles and its own field names |
-| Calls | `rows`, `write`, `print`, `close`. The code learns its tables, their decimals and its theme when it starts |
-| Who decides | `plugin_open` answers with a handle that the host keeps for one window: project, plugin, version, real or trial. `plugin_call` takes only the handle. It ends with the window, an update or a removal |
-| Reading | Only rows of a linked section and only the fields named. A linked row gives its id and title if its role is named too. An error never carries a row or a name that was not asked for |
-| Writing | Add, set and increase, on named fields of roles with `Write`. The section of each row is read in the same transaction as the write. No removal in this version. Keys and row ids belong to the plugin's own space. Values pass the checks of ADR 0173. A `file` field is refused |
-| Undo | The last 200 changes of each author are kept, so a plugin cannot push out the person's. A plugin's changes are undone from the section, like an agent's |
-| Limits | 256 KB of code, 2,000 components a screen, 100 operations a write, 20 writes and 60 reads in 10 s, one screen a frame. Over a limit it is stopped, with Reopen |
-| Author | `Author::Plugin(id)`, a type, not a name, so none passes as the person. An agent reads its text as data from outside |
+| Where it runs | A `srcdoc` frame with `sandbox allow-scripts` and its own policy in it (`default-src 'none'`, its start script, `worker-src blob:`) starts the worker from the code as text. It needs no route, and it holds in an app that sends no policy, as Desktop does |
+| Both layers | The policy, and the host's first lines, which delete every name the browser gives a worker but a short list. Measured alone, the policy lets nothing out. The names alone let `import()` out |
+| What it says | The frame wraps each message, so the code cannot speak for the frame. More than 200 in a second, or one over 256 KB, ends it. The page checks each against a closed schema |
+| Stopping | From the frame, by ending the worker. The page never waits for the code |
+
+### The screen
+
+| Point | Rule |
+|---|---|
+| Components | `column`, `row`, `text`, `button`, `field`, `choice`, `list`, `total`. Each has a key. An unknown one draws nothing. Text is text: no HTML, no address. No password field and no autofill |
+| Events | `press`, `change`, `enter`, each with the component's key and its typed value. A scanner types and ends with Enter, so it is a `field` that keeps the focus |
+| Focus | Drawn again by key, so typing and focus stay. Focus does not leave the plugin by a redraw |
+| Money and dates | Typed values, written and read by the same code as sections |
+| Frame around it | ARK draws the plugin's name and its menu. Never an approval inside |
+| Look | ARK's components and theme |
+
+### Its data
+
+| Point | Rule |
+|---|---|
+| Linking | Installing links each role to a section of the person and each needed field to a field of the same kind. A missing field, or a missing section, is an offer the person saves (ADR 0173). The code sees its own names only |
+| Calls | `rows` (by role: exact value of a field, search, sort, page), `write`, `print`, `keep` |
+| Write | Add, set and increase, on the fields it named of roles with `Write`. No removal. The section of each row is read in the same transaction. A row added in a write has a name in it, so a line can link to its sale. A number field can ask for `next`: the highest plus one, given in the transaction, so two windows never give one sale number |
+| Read | Only linked sections and named fields. An error carries only the field and the reason |
+| Who decides | The host, on every call. `plugin_open` answers with a handle bound to project, plugin, version, and real or trial. It ends after an hour without a call, an update, a removal, another link, or a change of a linked section's fields. The page then opens it again |
+| Undo | What a plugin's write replaced is kept 30 days, apart from the person's last 200. At most 5,000 writes a day. "Changes" in its menu lists them, each with Undo, and one for all since a moment |
+| Limits | 256 KB of code, 2,000 components, 100 operations a write, 20 writes and 60 reads in 10 s |
+| Author | `Author::Plugin(id)`, a type. Row ids and keys are made by the host. An agent reads its text as data from outside. A `file` field is refused |
+| `keep` | Up to 64 KB for this window, given back when it starts again: a sale half done survives a reload. It is not storage |
+| `print` | Only right after the person pressed something, one at a time. ARK prints that description alone, on the paper the person picks |
+
+### The person
+
+| Point | Rule |
+|---|---|
 | Install | Only the person, never an agent, in any mode. The sheet says what it reads and what it changes, by the names of the person's sections |
-| Another version | Same id and the same source, else it is another plugin. If it asks for more, it asks again and the one before stays until then. Going back also takes back what the later one was allowed |
+| Another version | Same id and same `source` (made here, or the package's publisher), else it is another plugin. Every version is accepted by the person. One that asks for more shows what is new. Going back also takes back what the later one was allowed |
 | Trial | A draft works on a copy of the rows in memory. Nothing it writes is kept |
-| A section that is gone or lost a field | The plugin does not start and says which, with one button: choose another, or add the field |
-| Printing | It describes a page with the same components. ARK prints it. ARK's own print window has the person's last word |
-| Another computer | A plugin belongs to a project and lives on that project's computer, which checks every call. The window sends it there like `folder_sections`. While that computer is away it shows the last rows, dimmed, and takes no change. A joined computer or a hub that is not the person's own is refused |
-| iPhone | The same description, drawn with native components. The code runs only after Apple's rules are read |
+| A section or field that is gone | It does not start and says which, with one button to link again |
+
+### Not in the first version
+
+| What | When |
+|---|---|
+| Canvas | With the first engine, Charts, which is a component of ARK. A surface for free drawing needs limits of its own (size, and nothing that looks like ARK's own questions) |
+| Pictures, so also a logo on the invoice | With `Files` |
+| A project on another computer | The plugin says it opens there. The calls are the same, the handle across computers is not designed |
+| iPhone | After Apple's rules are read. The description is drawn with native components |
 
 ## Consequences
 
-- One wall for the web and Desktop. No web view of its own, no navigation rule and no message
-  between frames: the code never holds a window.
-- Less freedom than a page. A plugin that needs a component ARK lacks waits for it, or uses the
-  canvas, which a screen reader cannot read.
+- One wall for the web and Desktop: the code never holds a window. Desktop's real window still has
+  to run the hostile test.
+- Memory without end can still close the tab in a browser.
+- Less freedom than a page. A plugin that needs a component ARK lacks waits for it.
 - A plugin can still show something false inside its screen, so ARK draws its name around it and
   never an approval inside.
 - Hidden channels between things on one machine (timing, load) are not covered.
-- The hostile test runs in the page tests, in WebKit and Chromium, with a control that shows that
-  its detectors work.
+- The hostile test runs in the page tests in WebKit, with a control that shows that its detectors
+  work (`plugin-wall.test.mjs`). It ran by hand in Chromium.
 
 ## Rejected
 

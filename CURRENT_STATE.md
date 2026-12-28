@@ -1,3 +1,14 @@
+# Plugins with their own code: the wall (2026-12-28)
+
+| Item | State |
+|---|---|
+| Where | Branch `plugins`, worktree `ark-sections`. Not on main |
+| Decided | ADR 0174, third version, proposed: a plugin has no page. Its code runs in a worker and describes its screen, ARK draws it. Two independent reviews failed the first two versions; the third answers them and was not reviewed again |
+| Built | `plugin-run.js` and `plugin-frame.js`: start, talk, stop. Nothing uses them yet |
+| Tests | `plugin-wall.test.mjs`: a hostile plugin with every way out we know, in WebKit, with a control that leaks. Each layer alone too. In Chromium by hand (`../board/evidence/sections-20261228/wall/final.log`) |
+| Not verified | Desktop's real window, Windows, the iPhone, memory without end |
+| Next | The record, install and linking to sections, `plugin_open` and `plugin_call`; then the components; then the till |
+
 # Small fixes from live runs with a cheap model (2026-12-28)
 
 | Item | State |

@@ -2930,7 +2930,11 @@ button.ticket-property:disabled { cursor: default; }
 
 
 .context-menu { position: fixed; min-width: 200px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; transform: none; }
-.context-menu .menu-item { width: 100%; text-align: left; }
+.context-menu .menu-item { width: 100%; text-align: left; align-items: center; }
+/* What a row starts with sits by its words; what it ends with goes to the end. */
+.context-menu .menu-item:has(> .ico:first-child) { justify-content: flex-start; gap: 8px; }
+.context-menu .menu-item > .ico:first-child { color: var(--text-3); }
+.context-menu .menu-item > .ico:first-child ~ :is(.ico, .menu-sub), .context-menu .menu-item:has(> .ico:first-child)[aria-current="true"]::after { margin-inline-start: auto; }
 .menu-item.danger { color: var(--err); }
 .context-menu .menu-item:focus-visible { outline: none; background: var(--hover); }
 .context-menu .menu-item:disabled { opacity: .45; cursor: default; }
@@ -3362,6 +3366,7 @@ button.ticket-property:disabled { cursor: default; }
 .sect-head > * { order: 2; }
 .sect-head > .sect-find { flex: 0 1 240px; order: 0; }
 .sect-head > [hidden], .sect-matches[hidden], .sect-bar[hidden], .sect-body > [hidden] { display: none; }
+.sect-head[hidden] ~ .sect-body { padding-top: 12px; }
 .sect-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .sect[data-old="true"] :is(.sect-table, .sect-cols) { opacity: 0.55; }
 .sect-table { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 24px; }

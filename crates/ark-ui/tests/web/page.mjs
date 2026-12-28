@@ -3631,7 +3631,7 @@ scenarios.sections = async (page) => {
   const made = await offer({
     title: "Payments", view: { view: "board", by: "state" }, fields: [
       { id: "name", label: "Concept", kind: "text" }, { id: "client", label: "Client", kind: "link", section: clients },
-      { id: "amount", label: "Amount", kind: "money", currency: "USD" }, { id: "due", label: "Due", kind: "date" },
+      { id: "amount", label: "Amount", kind: "money", currency: "USD", total: true }, { id: "due", label: "Due", kind: "date" },
       { id: "state", label: "State", kind: "choice", options: [{ id: "open", label: "Waiting", tone: "waiting" }, { id: "paid", label: "Paid", tone: "good" }, { id: "late", label: "Late", tone: "bad" }] }],
   });
   await op("save", { offer: (await op("list")).offers[0].offer.id });
@@ -3770,6 +3770,39 @@ scenarios.sections = async (page) => {
     await page.waitForTimeout(200);
     await shot(page, `sections-list-1280-${mode}`);
   }
+
+  // A new list comes with what the person gave, from a link in the chat, and one Save keeps both.
+  const goods = (await op("offer", { proposal: "new", rows: [["Pear", 150000, "12"], ["Bread", 90000, "0"]].map(([name, price, stock]) => ({ name: { text: name }, price: { money: price }, stock: { number: stock } })), shape: { id: "new", title: "Goods", fields: [
+    { id: "name", label: "Name", kind: "text" }, { id: "price", label: "Price", kind: "money", currency: "USD" }, { id: "stock", label: "Stock", kind: "number" }] } })).shape.id;
+  await page.evaluate((id) => document.body.insertAdjacentHTML("beforeend", `<a id="told" class="app-link" href="#" data-place="section/${id}">Goods</a>`), goods);
+  await page.evaluate(() => document.getElementById("told").click());
+  await row("Pear").waitFor();
+  assert.match(await row("Pear").innerText(), /1,500\s+12$/, "a column with no cents writes none");
+  await shot(page, "sections-offer-rows");
+  await page.setViewportSize({ width: 390, height: 780 });
+  await view.locator(".sect-two").first().waitFor();
+  assert.match(await row("Bread").innerText(), /Stock 0/, "a number alone says what it is");
+  await shot(page, "sections-offer-rows-390");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await bar.getByRole("button", { name: "Save" }).click();
+  await bar.waitFor({ state: "hidden" });
+  assert.deepEqual((await rows()).sort(), ["Bread", "Pear"]);
+  assert.equal(await view.locator(".sect-totals").count(), 0, "prices are not added up");
+  await view.getByRole("button", { name: "More" }).click();
+  await page.getByRole("menuitem", { name: "Totals" }).click();
+  const [back, first] = await page.locator(".context-menu .menu-item span:not(.ico)").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().left));
+  assert.ok(back - first < 30, "Back starts where the rows do");
+  await shot(page, "sections-totals-menu");
+  await page.getByRole("menuitem", { name: "Stock" }).click();
+  await view.locator(".sect-totals", { hasText: "12" }).waitFor();
+  await shot(page, "sections-totals");
+  await op("undo", { section: goods });
+  await view.locator(".sect-totals").waitFor({ state: "detached" });
+  await op("undo", { section: goods });
+  await page.locator(".side-row", { hasText: "Goods" }).waitFor({ state: "detached" });
+  await page.evaluate(() => { document.getElementById("told").click(); });
+  await toast.getByText("not here any more").waitFor();
+  await page.evaluate(() => document.getElementById("told").remove());
 
   const project = await page.evaluate(() => window.ark.summary().location.project);
   // A section of another of the person's computers, which then stops answering.

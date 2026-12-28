@@ -259,7 +259,7 @@ fn style<'a>(field: &Field, values: impl Iterator<Item = &'a String>) -> (Option
     let styles = match &field.kind {
         FieldKind::Number { .. } | FieldKind::Money { .. } => {
             let cents =
-                matches!(&field.kind, FieldKind::Money { currency } if currency.decimals() < 3);
+                matches!(&field.kind, FieldKind::Money { currency, .. } if currency.decimals() < 3);
             for value in values {
                 let bare = amount(value.trim());
                 if let Some(at) = bare.rfind([',', '.']) {

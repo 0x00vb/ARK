@@ -55,13 +55,15 @@ export function linkWords(url) {
   return (words.length > 60 ? `${words.slice(0, 59)}…` : words).replaceAll("&", "&amp;");
 }
 
-/// The places of this app a reply can link to, `[words](ark:settings/models)`.
-const PLACES = new Set(["settings", "now", "plan", "notes", "plugins"]);
+/// The places of this app a reply can link to, `[words](ark:settings/models)`; a section by its
+/// id, `ark:section/<id>`.
+const PLACES = new Set(["settings", "now", "plan", "notes", "plugins", "section"]);
+const NAMES_ONE = { settings: false, section: true };
 const placeOf = (place) => place.split("/");
 
 export function isPlace(place) {
   const [view, section, more] = placeOf(place);
-  return PLACES.has(view) && !more && (view === "settings" || section === undefined);
+  return PLACES.has(view) && more === undefined && (section === undefined ? !NAMES_ONE[view] : view in NAMES_ONE && section !== "");
 }
 
 /// Sends clicks on those links to `open(view, section)`.

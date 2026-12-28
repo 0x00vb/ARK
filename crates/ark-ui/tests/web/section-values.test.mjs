@@ -68,3 +68,12 @@ test("an empty field clears its value, and a day is that day everywhere", () => 
   assert.deepEqual(en.parse(money(), "  "), { value: null });
   assert.match(en.show({ kind: "date" }, { date: "2020-03-01" }), /1/);
 });
+
+test("an amount with no cents is short where it is asked to be, and a number alone is named", () => {
+  const price = { id: "p", label: "Price", kind: "money", currency: "USD" }, stock = { id: "s", label: "Stock", kind: "number" };
+  assert.equal(en.show(price, { money: 150000 }, { short: true }), "1,500");
+  assert.equal(en.show(price, { money: 150050 }, { short: true }), "1,500.50");
+  assert.equal(en.show(price, { money: 150000 }), "1,500.00");
+  assert.equal(en.showNamed(stock, { number: "0" }), "Stock 0");
+  assert.match(en.showNamed(price, { money: -90000 }), /^[-−]\$ 900$/);
+});

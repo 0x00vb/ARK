@@ -1,6 +1,6 @@
 //! The project's sections for the person's conversation and its agents: read them, write their
-//! rows, and offer a new section or a change of fields. An offer changes nothing: saving it is
-//! the person's, and no action does it.
+//! rows, and offer a new section (with its first rows) or a change of fields. An offer changes
+//! nothing: saving it is the person's, and no action does it.
 //!
 //! A model reads and writes names and plain text (`"Amount": "12.50"`); [`Field::read`] turns
 //! them into typed values, so a wrong one is refused with what the field takes.
@@ -13,7 +13,7 @@ use ark_core::section::{
     ViewKind,
 };
 use ark_core::{ActionDescriptor, RiskTier};
-use ark_store::sections::{Batch, Offer, Proposal, RowOp, Search};
+use ark_store::sections::{Batch, Offer, Offered, Proposal, RowOp, Search};
 use ark_tools::{ActionOutput, Adapter, AdapterError, RunCtx};
 use serde::Deserialize;
 use serde_json::{json, Map, Value as Json};
@@ -74,6 +74,11 @@ struct OfferInput {
     rename: Vec<RenameInput>,
     #[serde(default)]
     add_options: Vec<OptionsInput>,
+    /// The first rows of a new section: text by field name.
+    #[serde(default)]
+    rows: Vec<Map<String, Json>>,
+    #[serde(default)]
+    totals: Vec<TotalInput>,
     /// A choice field to group a board by, or `list`.
     #[serde(default)]
     view: Option<String>,
@@ -90,6 +95,8 @@ struct FieldInput {
     currency: Option<ark_core::section::Currency>,
     #[serde(default)]
     min: Option<ark_core::section::Decimal>,
+    #[serde(default)]
+    total: bool,
     #[serde(default)]
     section: Option<String>,
 }
@@ -119,6 +126,13 @@ struct OptionInput {
 struct RenameInput {
     field: String,
     label: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TotalInput {
+    field: String,
+    total: bool,
 }
 
 #[derive(Deserialize)]
@@ -158,11 +172,15 @@ fn field(input: FieldInput, sections: &[Section]) -> Result<Field, SectionError>
     };
     let kind = match input.kind {
         KindInput::Text => FieldKind::Text,
-        KindInput::Number => FieldKind::Number { min: input.min },
+        KindInput::Number => FieldKind::Number {
+            min: input.min,
+            total: input.total,
+        },
         KindInput::Date => FieldKind::Date,
         KindInput::File => FieldKind::File,
         KindInput::Money => FieldKind::Money {
             currency: input.currency.clone().ok_or_else(|| wrong("a currency"))?,
+            total: input.total,
         },
         KindInput::Choice => FieldKind::Choice {
             options: input.options.into_iter().map(option).collect(),
@@ -185,12 +203,16 @@ fn field(input: FieldInput, sections: &[Section]) -> Result<Field, SectionError>
 }
 
 impl OfferInput {
-    fn proposal(self, sections: &[Section]) -> Result<Proposal, SectionError> {
+    /// `offered`: the new sections that wait for the person. One of the same name is offered
+    /// again in its place, so its link stays good.
+    fn proposal(self, sections: &[Section], offered: &[Section]) -> Result<Proposal, SectionError> {
         let Some(name) = self.section else {
             let fields = self.add.into_iter().map(|f| field(f, sections));
+            let title = self.title.unwrap_or_default();
+            let again = named(offered, &title).ok().map(|s| s.id.clone());
             let mut shape = Section {
-                id: new_id(),
-                title: self.title.unwrap_or_default(),
+                id: again.unwrap_or_else(new_id),
+                title,
                 icon: String::new(),
                 view: ViewKind::List,
                 fields: fields.collect::<Result<_, _>>()?,
@@ -200,7 +222,9 @@ impl OfferInput {
             if let Some(view) = self.view {
                 shape.view = view_of(&view, &shape)?;
             }
-            return Ok(Proposal::New { shape });
+            let rows = self.rows.into_iter().map(|row| values(&shape, row));
+            let rows = rows.collect::<Result<_, _>>()?;
+            return Ok(Proposal::New { shape, rows });
         };
         let now = named(sections, &name)?;
         let mut changes = Vec::new();
@@ -215,6 +239,11 @@ impl OfferInput {
             let id = now.named(&rename.field)?.id.clone();
             let label = rename.label;
             changes.push(Change::RenameField { id, label });
+        }
+        for set in self.totals {
+            let id = now.named(&set.field)?.id.clone();
+            let total = set.total;
+            changes.push(Change::SetTotal { id, total });
         }
         for input in self.add_options {
             let field = now.named(&input.field)?.id.clone();
@@ -278,7 +307,7 @@ fn describe(section: &Section, sections: &[Section]) -> Json {
             told["takes"] = match &f.kind {
                 FieldKind::Text => json!("text"),
                 FieldKind::Number { .. } => json!("number"),
-                FieldKind::Money { currency } => {
+                FieldKind::Money { currency, .. } => {
                     json!(format!("amount in {}", String::from(currency.clone())))
                 }
                 FieldKind::Date => json!("date, YYYY-MM-DD"),
@@ -293,10 +322,21 @@ fn describe(section: &Section, sections: &[Section]) -> Json {
                     json!(format!("a row id of {}", title.unwrap_or(section)))
                 }
             };
+            if let FieldKind::Number { total: true, .. } | FieldKind::Money { total: true, .. } =
+                &f.kind
+            {
+                told["total"] = json!(true);
+            }
             told
         })
         .collect();
     json!({ "title": section.title, "fields": fields })
+}
+
+/// What an answer says to open the section.
+fn link(section: &Section) -> String {
+    let title = section.title.replace(['[', ']'], "");
+    format!("[{title}](ark:section/{})", section.id)
 }
 
 fn plain(section: &Section, row: &Row, names: &BTreeMap<String, String>) -> Json {
@@ -326,6 +366,17 @@ impl SectionTools {
                 .ok_or_else(|| OrchError::NotAllowed("the project is closing".into()))?,
         };
         let sections = orch.read_sections(|store, scope| store.sections(scope))?;
+        let waiting = || {
+            orch.read_sections(|store, scope| store.section_offers(scope))
+                .map(|offers| -> Vec<Section> {
+                    let new = |o: &Offered| matches!(o.offer.what, Proposal::New { .. });
+                    offers
+                        .into_iter()
+                        .filter(new)
+                        .filter_map(|o| o.shape)
+                        .collect()
+                })
+        };
         match action {
             SECTIONS_LIST => {
                 let mut listed = Vec::new();
@@ -364,6 +415,12 @@ impl SectionTools {
             }
             SECTIONS_WRITE => {
                 let input: WriteInput = serde_json::from_value(input)?;
+                if named(&sections, &input.section).is_err()
+                    && named(&waiting()?, &input.section).is_ok()
+                {
+                    let why = "the person has not saved that section yet: to add rows before they do, offer it again whole, with `rows`";
+                    return Err(OrchError::NotAllowed(why.into()));
+                }
                 let section = named(&sections, &input.section).map_err(refused)?;
                 let mut written = Vec::new();
                 let mut ops = Vec::new();
@@ -407,21 +464,30 @@ impl SectionTools {
                     ops,
                 };
                 orch.change_sections(&self.by, |store, scope| store.write_rows(scope, &batch))?;
-                Ok(json!({ "section": section.title, "written": written, "undo": batch.key }))
+                Ok(
+                    json!({ "section": section.title, "written": written, "undo": batch.key, "link": link(section) }),
+                )
             }
             _ => {
                 let input: OfferInput = serde_json::from_value(input)?;
+                if input.section.is_some() && !input.rows.is_empty() {
+                    let why = "`rows` come with a new section; add rows to one that is saved with sections.write";
+                    return Err(OrchError::NotAllowed(why.into()));
+                }
+                let rows = input.rows.len();
                 let offer = Offer {
                     id: new_id(),
                     by: self.by.clone(),
-                    what: input.proposal(&sections).map_err(refused)?,
+                    what: input.proposal(&sections, &waiting()?).map_err(refused)?,
                 };
                 let shape =
                     orch.change_sections(&self.by, |store, scope| store.put_offer(scope, &offer))?;
                 Ok(json!({
                     "offer": offer.id,
                     "would_be": describe(&shape, &sections),
+                    "rows": rows,
                     "state": "waiting for the person to save it",
+                    "link": link(&shape),
                 }))
             }
         }
@@ -436,6 +502,10 @@ fn refused(why: SectionError) -> OrchError {
 impl Adapter for SectionTools {
     fn name(&self) -> &str {
         "sections"
+    }
+
+    fn summary(&self) -> Option<&str> {
+        Some("lists the person keeps in ARK and comes back to: products, clients, orders, expenses. They open and edit them from the sidebar. When they want to keep track of things like these, offer one with their rows; a spreadsheet file is for something to send or to open elsewhere")
     }
 
     fn actions(&self) -> Vec<ActionDescriptor> {
@@ -467,7 +537,7 @@ impl Adapter for SectionTools {
             })),
             ActionDescriptor::new(
                 SECTIONS_WRITE,
-                "add or change rows of a section, all or none. Records only: it moves no money and tells nobody",
+                "add or change rows of a saved section, all or none. Records only: it moves no money and tells nobody. Put `link` in your answer",
                 RiskTier::Mutate,
             )
             .with_input_schema(json!({
@@ -484,7 +554,7 @@ impl Adapter for SectionTools {
             })),
             ActionDescriptor::new(
                 SECTIONS_OFFER,
-                "propose a new section, or a change to the fields of one, when the person asks for it. They see it in place and save it; until then nothing changes",
+                "propose a new section with the rows the person already gave, or a change to the fields of one. They see it in place and save it whole; until then nothing changes. Put `link` in your answer: it opens the offer, where they press Save",
                 RiskTier::Observe,
             )
             .with_input_schema(json!({
@@ -499,8 +569,12 @@ impl Adapter for SectionTools {
                             "options": options.clone(),
                             "min": { "type": "string", "description": "number: the lowest it may be, like \"0\"" },
                             "currency": { "type": "string", "description": "money: USD, ARS" },
+                            "total": { "type": "boolean", "description": "number, money: show the sum of all rows. Only where it means something: amounts of sales or hours, never unit prices or ages" },
                             "section": { "type": "string", "description": "link: the section it points to" }
                         } } },
+                    "rows": { "type": "array", "description": "a new section's first rows, each text by field name, like {\"Name\": \"Ana\", \"Amount\": \"12.50\"}: all that the person gave", "items": { "type": "object" } },
+                    "totals": { "type": "array", "description": "a saved section: show or hide the sum of a field", "items": { "type": "object", "required": ["field", "total"], "properties": {
+                        "field": { "type": "string" }, "total": { "type": "boolean" } } } },
                     "remove": { "type": "array", "items": { "type": "string" } },
                     "rename": { "type": "array", "items": { "type": "object", "required": ["field", "label"], "properties": {
                         "field": { "type": "string" }, "label": { "type": "string" } } } },

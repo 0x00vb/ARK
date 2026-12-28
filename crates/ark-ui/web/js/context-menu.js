@@ -50,7 +50,7 @@ export function contextMenu(event, anchor, actions, { handled = false } = {}) {
   const resize = () => close();
   function render(actions) {
     menu.replaceChildren();
-    if (stack.length) menu.append(h("button.menu-item", {type: "button", role: "menuitem", onclick: () => render(stack.pop())}, icon("back"), "Back"));
+    if (stack.length) menu.append(h("button.menu-item", {type: "button", role: "menuitem", onclick: () => render(stack.pop())}, icon("chevron-left"), h("span", "Back")));
     // A destructive action goes last, under a line, in the error colour (BRAND.md section 13).
     // `{ heading, detail }` names the rows under it.
     const ordered = [...actions.filter(a => !a.danger), ...actions.filter(a => a.danger)];

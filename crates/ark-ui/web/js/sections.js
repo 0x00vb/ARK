@@ -10,11 +10,12 @@ import { echo, emptyState } from "./empty.js";
 import { registry } from "./ext.js";
 import { rowForm } from "./section-form.js";
 import { Refused, partKey } from "./section-store.js";
-import { isAmount, mark, optionOf, options, refusal, show, showWhole, shownFields } from "./section-values.js";
+import { isAmount, isRound, mark, optionOf, options, refusal, show, showNamed, shownFields } from "./section-values.js";
 
 /// Whether this person looks at a section as a list or as a board, on this computer.
 const LOOK = "ark.sections.look";
-const ID = "section:";
+/// How the view of a section is called: this and its id.
+export const SECTION = "section:";
 /// The least a column takes, and what it grows by.
 const WIDTH = { text: [120, "1fr"], link: [120, "1fr"], file: [120, "1fr"], choice: [112, "0.7fr"], date: [96, "96px"], number: [96, "110px"], money: [120, "130px"] };
 const NAME = 180;
@@ -27,7 +28,7 @@ export function registerSections(ark, store) {
   const known = new Map();
   const count = new Intl.NumberFormat();
   const sync = () => {
-    const now = new Map(store.list().map((s) => [`${ID}${s.section.id}`, s]));
+    const now = new Map(store.list().map((s) => [`${SECTION}${s.section.id}`, s]));
     let moved = false;
     for (const id of known.keys()) {
       if (now.has(id)) continue;
@@ -78,7 +79,7 @@ function sectionView(el, ark, store, id, params, count) {
   const isNew = (field) => !at.unsaved && !at.section.fields.some((f) => f.id === field.id && !f.removed);
   const groups = () => shownFields(at.section).filter((f) => f.kind === "choice");
   const group = () => groups().find((f) => f.id === at.section.view?.by) || groups()[0] || null;
-  const look = () => (group() && !bring ? looks()[id] || at.section.view?.view || "list" : "list");
+  const look = () => (group() && !bring && !at.unsaved ? looks()[id] || at.section.view?.view || "list" : "list");
   const nameOf = (row) => show(shownFields(at.section)[0], row.values[shownFields(at.section)[0].id]);
 
   function setLook(v) {
@@ -88,7 +89,12 @@ function sectionView(el, ark, store, id, params, count) {
 
   /// Reads the rows from the start, or the next page. What was shown stays until they come.
   async function load(after = null) {
-    if (!at || at.unsaved) { found = { rows: [], names: {}, totals: {}, counts: {}, count: 0, more: false }; draw(); return; }
+    if (!at || at.unsaved) {
+      const rows = (at?.offer.offer.rows || []).map((values) => ({ values }));
+      found = { rows, names: at?.offer.names || {}, totals: {}, counts: {}, count: rows.length, more: false };
+      draw();
+      return;
+    }
     const mine = ++asked;
     reading = true;
     const wanted = after ? 0 : found?.rows.length || 0;
@@ -153,16 +159,22 @@ function sectionView(el, ark, store, id, params, count) {
     } catch (error) { failed(error); }
   }
 
+  const amounts = () => shownFields(at.section).filter(isAmount);
+  const total = (field) => shape(async () => {
+    const { offer } = await ask("offer", { proposal: "edit", section: id, base_rev: at.section.rev, changes: [{ change: "set_total", id: field.id, total: !field.total }] });
+    await ask("save", { offer: offer.id });
+  }, () => ask("undo", { section: id }), field.total ? `No total of ${field.label}` : `${field.label} adds up`);
+
   const removeSection = () => shape(() => ask("remove", { section: id }), () => ask("undo", { section: id }), `${at.section.title} removed`);
 
   async function takeOffer(offer, save) {
     try {
       const got = await ask(save ? "save" : "discard", { offer: offer.offer.id });
-      if (save && got.section && !at.unsaved) ark.toast("Saved", { action: { label: "Undo", run: () => void ask("undo", { section: id }).catch(failed) } });
+      if (save && got.section) ark.toast("Saved", { action: { label: "Undo", run: () => void ask("undo", { section: id }).catch(failed) } });
       await store.readOne(at);
       store.changed(at);
       // A new section gets its own id when it is saved.
-      if (save && got.section && got.section.id !== id) ark.openView(`${ID}${got.section.id}`);
+      if (save && got.section && got.section.id !== id) ark.openView(`${SECTION}${got.section.id}`);
     } catch (error) { failed(error); }
   }
 
@@ -179,6 +191,7 @@ function sectionView(el, ark, store, id, params, count) {
     last && !at.away ? { label: "Undo last change", run: () => void undo() } : null,
     at.away ? null : { label: "Import", run: () => chosen.click() },
     found?.count ? { label: "Export", run: () => void exportRows() } : null,
+    amounts().length && !at.away && !at.offer ? { label: "Totals", items: () => amounts().map((f) => ({ label: f.label, current: !!f.total, run: () => void total(f) })) } : null,
     { label: "Change with ARK", run: () => void ark.compose(`In “${at.section.title}”: `) },
     at.away ? null : { label: "Remove section", danger: true, run: () => void removeSection() },
   ];
@@ -253,6 +266,7 @@ function sectionView(el, ark, store, id, params, count) {
         case "remove_field": return `Takes out ${label(c.id)}`;
         case "rename_field": return `${at.section.fields.find((f) => f.id === c.id)?.label} becomes ${c.label}`;
         case "add_option": return `Adds “${c.option.label}” to ${label(c.field)}`;
+        case "set_total": return c.total ? `Adds up ${label(c.id)}` : `No total of ${label(c.id)}`;
         case "set_view": return c.view.view === "board" ? "Opens as a board" : "Opens as a list";
         case "set_title": return `Becomes “${c.title}”`;
         default: return "";
@@ -298,20 +312,24 @@ function sectionView(el, ark, store, id, params, count) {
   /// The least a column takes. An amount is never cut: a part of a number reads as another one.
   function least(field) {
     if (!isAmount(field)) return WIDTH[field.kind][0];
-    const held = bring ? bring.rows.map((values) => values[field.id]) : [...found.rows.map((r) => r.values[field.id]), found.totals[field.id]];
-    return Math.max(WIDTH[field.kind][0], ...held.map((value) => show(field, value, by()).length * 9));
+    return Math.max(WIDTH[field.kind][0], ...held(field).map((value) => show(field, value, inColumn(field)).length * 9));
   }
 
+  const held = (field) => (bring ? bring.rows.map((values) => values[field.id]) : [...found.rows.map((r) => r.values[field.id]), found.totals[field.id]]);
+  /// A column writes its cents when one of its amounts has some, so the digits line up.
+  const inColumn = (field) => ({ ...by(), short: held(field).every((value) => isRound(field, value, by())) });
+
   const choiceMark = (field, value) => { const o = value && optionOf(field, value.choice); return o ? [h("span.sect-dot", { "data-tone": o.tone }), o.label] : ""; };
-  const cell = (field, row) => h("span.sect-cell", { role: "gridcell", "data-kind": field.kind, "data-new": isNew(field) ? "" : null }, field.kind === "choice" ? choiceMark(field, row.values[field.id]) : show(field, row.values[field.id], by()));
+  const cell = (field, row, words = (f, value) => show(f, value, inColumn(f))) => h("span.sect-cell", { role: "gridcell", "data-kind": field.kind, "data-new": isNew(field) ? "" : null }, field.kind === "choice" ? choiceMark(field, row.values[field.id]) : words(field, row.values[field.id]));
+  const alone = (field, value) => showNamed(field, value, by());
 
   function listRow(row, fields, shown, i) {
     const wide = width >= NARROW;
-    const others = fields.slice(1), amount = others.find((f) => isAmount(f) && row.values[f.id]) || others.find((f) => f.kind === "date" && row.values[f.id]);
+    const others = fields.slice(1), amount = others.find((f) => f.kind === "money" && row.values[f.id]) || others.find((f) => isAmount(f) && row.values[f.id]) || others.find((f) => f.kind === "date" && row.values[f.id]);
     const under = others.find((f) => f !== amount && row.values[f.id]);
     const line = h("div.sect-row", { role: "row", tabindex: "-1", "data-id": row.id || null, "aria-rowindex": String(i + 2), "data-in": bring ? "" : null },
-      wide ? shown.map((f) => cell(f, row)) : [h("span.sect-two", cell(fields[0], row), under ? cell(under, row) : null), amount ? h("span.sect-cell", { role: "gridcell", "data-kind": amount.kind }, showWhole(amount, row.values[amount.id], by())) : null]);
-    if (bring) return line;
+      wide ? shown.map((f) => cell(f, row)) : [h("span.sect-two", cell(fields[0], row), under ? cell(under, row, alone) : null), amount ? h("span.sect-cell", { role: "gridcell", "data-kind": amount.kind }, alone(amount, row.values[amount.id])) : null]);
+    if (bring || at.unsaved) return line;
     line.onclick = () => openRow(row);
     bindContextMenu(line, () => [{ label: "Open", run: () => openRow(row) }, at.away ? null : { label: "Delete", danger: true, run: () => void removeRow(row) }]);
     if (seen.size && seen.get(row.id) !== row.rev && row.by !== "user") line.dataset.fresh = "";
@@ -334,7 +352,7 @@ function sectionView(el, ark, store, id, params, count) {
         void load().then(() => table.querySelector(`.sect-headcell:nth-child(${shown.indexOf(f) + 1})`)?.focus());
       } }, h("span.sect-found-name", f.kind === "money" ? `${f.label} ${mark(f.currency)}` : f.label), on ? icon(sort.down ? "arrow-down" : "arrow-up") : null);
     }));
-    const totals = !bring && shown.some((f) => found.totals[f.id]) && rows.length > 1 ? h("div.sect-totals", { role: "row" }, shown.map((f, i) => h("span.sect-cell", { role: "gridcell", "data-kind": f.kind }, i ? (found.totals[f.id] ? show(f, found.totals[f.id], by()) : "") : count.format(found.count)))) : null;
+    const totals = !bring && shown.some((f) => found.totals[f.id]) && rows.length > 1 ? h("div.sect-totals", { role: "row" }, shown.map((f, i) => h("span.sect-cell", { role: "gridcell", "data-kind": f.kind }, i ? (found.totals[f.id] ? show(f, found.totals[f.id], inColumn(f)) : "") : count.format(found.count)))) : null;
     const wrong = bring ? bring.wrong.map((w) => h("div.sect-row.sect-wrong", { role: "row" }, h("span.sect-cell", { role: "gridcell" }, `Line ${w.line}: ${w.why.code === "unknown_row" ? `there is no “${w.why.about}” to link to` : refusal(w.why, section).words}`))) : [];
     const top = table.scrollTop;
     table.replaceChildren(heads, ...rows.map((r, i) => listRow(r, fields, shown, i)), ...wrong, ...(from.more ? [h("button.sect-more", { type: "button", onclick: () => void load(found.rows.at(-1).id) }, "Show more")] : []), ...(totals ? [totals] : []));
@@ -360,7 +378,7 @@ function sectionView(el, ark, store, id, params, count) {
         const lines = extra.filter((f) => row.values[f.id]);
         const amount = lines.find(isAmount), other = lines.find((f) => f !== amount);
         const card = boardCard({ "data-id": row.id, onclick: () => openRow(row) }, h("div.bd-body", h("span.bd-title", show(naming, row.values[naming.id])),
-          lines.length ? h("div.sect-foot", h("span.sect-found-name", other ? (other.kind === "choice" ? choiceMark(other, row.values[other.id]) : show(other, row.values[other.id], by())) : ""), amount ? h("span.sect-total", showWhole(amount, row.values[amount.id], by())) : null) : null));
+          lines.length ? h("div.sect-foot", h("span.sect-found-name", other ? (other.kind === "choice" ? choiceMark(other, row.values[other.id]) : show(other, row.values[other.id], by())) : ""), amount ? h("span.sect-total", alone(amount, row.values[amount.id])) : null) : null));
         bindContextMenu(card, () => [{ label: "Open", run: () => openRow(row) }, ...listed.filter((c) => !at.away && c.id !== o.id && !c.removed).map((c) => ({ label: `Move to ${c.label}`, run: () => void move(row, field, c) })), at.away ? null : { label: "Delete", danger: true, run: () => void removeRow(row) }]);
         draggable(card, { target: (under) => { const lane = under.closest?.(".sect-cols .bd-col"); return lane ? { element: lane, value: lane.dataset.state } : null; }, drop: (to) => { const lane = listed.find((c) => c.id === to); if (to !== o.id && !lane.removed) void move(row, field, lane); } });
         return card;
@@ -433,7 +451,7 @@ function sectionView(el, ark, store, id, params, count) {
   }
 
   /// A row of this section or of another one.
-  const goTo = (to, p) => { if (to.section.id === id) take(p); else ark.openView(`${ID}${to.section.id}`, p); };
+  const goTo = (to, p) => { if (to.section.id === id) take(p); else ark.openView(`${SECTION}${to.section.id}`, p); };
 
   async function take(p) {
     if (!p) return;

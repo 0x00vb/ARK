@@ -31,7 +31,7 @@ import { registerCalendar } from "./calendar.js";
 import { registerPlan } from "./plan.js";
 import { registerNotes } from "./notes.js";
 import { registerNow } from "./now.js";
-import { registerSections } from "./sections.js";
+import { registerSections, SECTION } from "./sections.js";
 import { SectionStore } from "./section-store.js";
 import { PlanStore, PERSON } from "./plan-store.js";
 import { quickAdd } from "./quick-add.js";
@@ -69,7 +69,7 @@ function openAddress(url, { summary = activeSummary(), offered = false } = {}) {
 }
 setOpener((url) => openAddress(url));
 openLinksOutside(document);
-openPlaces(document, (view, section) => (view === "settings" ? api.openSettings(section) : showView(view === "plugins" ? "marketplace" : view)));
+openPlaces(document, (view, section) => (view === "settings" ? api.openSettings(section) : view === "section" ? openSection(section) : showView(view === "plugins" ? "marketplace" : view)));
 const pageParams = new URL(location.href).searchParams;
 const detachedSession = pageParams.get("detached") || "";
 const detachedWindow = !!detachedSession;
@@ -2665,6 +2665,7 @@ function listAgents(shared = false) {
 /// The person's work across projects, when the app runs agents: Now, Plan and Notes, over one
 /// store. Each is read ahead, so opening one shows it at once.
 let work = null;
+let openSection = () => {};
 function registerWork() {
   const loadAgents = () => listAgents(true);
   const scopeFilter = () => sidebar.scopeFilter();
@@ -2679,6 +2680,10 @@ function registerWork() {
   registerNotes(window.ark, shared);
   const sections = new SectionStore({ call: (method, params) => transport.call(method, params), loadAgents, runtime: () => state.runtime, hidden: () => window.ark.hiddenFolders() });
   registerSections(window.ark, sections);
+  openSection = async (id) => {
+    if (!sections.find(id)) await sections.refresh();
+    if (sections.find(id)) void showView(`${SECTION}${id}`); else toast("That list is not here any more.");
+  };
   waiting.inNow = hasAgentView;
   const count = () => {
     const asked = state.approvals.size + waiting.questions.length + store.items().filter((w) => w.status === "ask" && !w.question).length;

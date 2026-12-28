@@ -84,7 +84,7 @@ impl Window {
     async fn scenes(&self) -> Value {
         let shape = json!({ "id": "x", "title": "Scenes", "fields": [
             { "id": "name", "label": "Name", "kind": "text" },
-            { "id": "fee", "label": "Fee", "kind": "money", "currency": "USD" }] });
+            { "id": "fee", "label": "Fee", "kind": "money", "currency": "USD", "total": true }] });
         let offered = self
             .person("offer", json!({ "proposal": "new", "shape": shape }))
             .await
@@ -318,4 +318,61 @@ async fn a_table_is_shown_before_it_comes_in_and_goes_with_one_undo() {
         .is_err());
     w.person("undo", all.clone()).await.unwrap();
     assert_eq!(w.person("rows", all).await.unwrap()["count"], 0);
+}
+
+#[tokio::test]
+async fn a_new_section_is_offered_whole_and_one_save_keeps_it() {
+    let w = Window::open().await;
+    let goods = |rows: Value| {
+        json!({ "title": "Goods", "rows": rows, "add": [
+            { "label": "Name", "kind": "text" },
+            { "label": "Price", "kind": "money", "currency": "ARS" },
+            { "label": "Stock", "kind": "number", "total": true }] })
+    };
+    let pear = json!({ "Name": "Pear", "Price": "1500", "Stock": 12 });
+    let first = w.agent("sections.offer", goods(json!([pear]))).await;
+    let first = first.unwrap();
+    let row = json!([{ "values": { "Name": "Bread" } }]);
+    let early = json!({ "section": "goods", "rows": row });
+    let why = w.agent("sections.write", early).await.unwrap_err();
+    assert!(why.contains("offer it again whole"), "{why}");
+
+    let both = goods(json!([pear, { "Name": "Bread", "Price": "900", "Stock": 0 }]));
+    let offered = w.agent("sections.offer", both).await.unwrap();
+    assert_eq!(
+        offered["link"], first["link"],
+        "the link already given still opens it"
+    );
+    assert_eq!(offered["rows"], 2);
+    let listed = w.person("list", json!({})).await.unwrap();
+    assert_eq!(listed["sections"], json!([]));
+    assert_eq!(listed["offers"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        listed["offers"][0]["offer"]["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    let saved = w.person("save", json!({ "offer": offered["offer"] })).await;
+    let id = saved.unwrap()["section"]["id"].clone();
+    let link = format!("[Goods](ark:section/{})", id.as_str().unwrap());
+    assert_eq!(offered["link"], link);
+    let read = w
+        .agent("sections.read", json!({ "section": "goods" }))
+        .await;
+    let read = read.unwrap();
+    assert_eq!(
+        (&read["count"], &read["totals"]),
+        (&json!(2), &json!({ "Stock": "12" }))
+    );
+    let more = json!({ "section": "goods", "rows": [pear], "title": "Goods" });
+    let why = w.agent("sections.offer", more).await.unwrap_err();
+    assert!(why.contains("sections.write"), "{why}");
+    w.person("undo", json!({ "section": id })).await.unwrap();
+    assert_eq!(
+        w.person("list", json!({})).await.unwrap()["sections"],
+        json!([])
+    );
 }

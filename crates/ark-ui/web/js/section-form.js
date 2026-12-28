@@ -3,7 +3,7 @@
 import { h, clear, icon } from "./dom.js";
 import { dropIntoProject } from "./drop.js";
 import { dayFrom } from "./due.js";
-import { isAmount, mark, optionOf, options, parse, refusal, show, showWhole, shownFields } from "./section-values.js";
+import { isAmount, mark, optionOf, options, parse, refusal, show, showNamed, showWhole, shownFields } from "./section-values.js";
 import { Refused } from "./section-store.js";
 
 const CHIPS = 5;
@@ -240,11 +240,11 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
       const from = store.find(l.section);
       if (!from) continue;
       const [naming, ...rest] = shownFields(from.section), extra = rest.find(isAmount) || rest.find((f) => f.kind === "date");
-      const total = extra && l.totals[extra.id] ? showWhole(extra, l.totals[extra.id], from) : "";
+      const total = extra && l.totals[extra.id] ? showNamed(extra, l.totals[extra.id], from) : "";
       links.append(h("section.sect-link", { "aria-label": from.section.title },
         h("header", h("span", from.section.title), h("span.sect-count", l.count), h("span.sect-total", total),
           h("button.icon-btn", { type: "button", "aria-label": `New in ${from.section.title}`, disabled: !!from.away, onclick: () => open(from, null, { [l.field]: { link: base.id } }, { [base.id]: show(fields[0], base.values[fields[0].id]) }) }, icon("plus"))),
-        l.rows.map((r) => h("button.sect-link-row", { type: "button", onclick: () => open(from, r.id) }, h("span.sect-found-name", show(naming, r.values[naming.id])), extra ? h("span.sect-total", showWhole(extra, r.values[extra.id], from)) : null))));
+        l.rows.map((r) => h("button.sect-link-row", { type: "button", onclick: () => open(from, r.id) }, h("span.sect-found-name", show(naming, r.values[naming.id])), extra ? h("span.sect-total", showNamed(extra, r.values[extra.id], from)) : null))));
     }
     const used = got.linking.filter((l) => l.count && l.section);
     if (!drop) return;

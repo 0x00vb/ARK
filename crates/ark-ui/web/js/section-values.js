@@ -42,13 +42,14 @@ const near = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short"
 const far = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 /// `value` as text; "" when there is none. `decimals`: how many each currency has, from the
-/// runtime (a browser's own table differs for some). `names`: of the rows linked to.
-export function show(field, value, { names = {}, decimals = {} } = {}) {
+/// runtime (a browser's own table differs for some). `names`: of the rows linked to. `short`: an
+/// amount with no cents is written without them.
+export function show(field, value, { names = {}, decimals = {}, short = false } = {}) {
   if (value == null) return "";
   const held = value[field.kind];
   if (held == null) return "";
   switch (field.kind) {
-    case "money": return written(unitsToPlain(held, decimals[field.currency] ?? 2), decimals[field.currency] ?? 2);
+    case "money": { const places = decimals[field.currency] ?? 2, text = unitsToPlain(held, places); return short && isRound(field, value, { decimals }) ? written(text.split(".")[0]) : written(text, places); }
     case "number": return written(held);
     case "date": { const at = day(held); return (at.getFullYear() === new Date().getFullYear() ? near : far).format(at); }
     case "choice": return optionOf(field, held)?.label || "";
@@ -58,12 +59,18 @@ export function show(field, value, { names = {}, decimals = {} } = {}) {
   }
 }
 
+/// Whether an amount has no cents.
+export const isRound = (field, value, { decimals = {} } = {}) => value?.money === undefined || value.money % 10 ** (decimals[field.currency] ?? 2) === 0;
+
 /// With its currency beside it, where no column or mark says it.
 export const showWhole = (field, value, by) => {
-  const text = show(field, value, by);
+  const text = show(field, value, { ...by, short: true });
   if (!text || field.kind !== "money") return text;
   return text.startsWith(MINUS) ? `${MINUS}${mark(field.currency)} ${text.slice(MINUS.length)}` : `${mark(field.currency)} ${text}`;
 };
+
+/// Where nothing around it says what it is: a number alone means nothing.
+export const showNamed = (field, value, by) => (field.kind === "number" && value ? `${field.label} ${show(field, value, by)}` : showWhole(field, value, by));
 
 /// The digits a person typed, as digits and a point; null when they are not a number. The last
 /// mark is the decimal one when it is this language's, or when what follows it cannot be a group.

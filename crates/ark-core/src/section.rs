@@ -218,9 +218,14 @@ pub enum FieldKind {
     Number {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         min: Option<Decimal>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        total: bool,
     },
     Money {
         currency: Currency,
+        /// Whether the sum of all rows means something: of sales it does, of prices it does not.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        total: bool,
     },
     Date,
     Choice {
@@ -308,6 +313,7 @@ pub enum Change {
     RestoreField { id: String },
     RenameField { id: String, label: String },
     AddOption { field: String, option: ChoiceOption },
+    SetTotal { id: String, total: bool },
     SetView { view: ViewKind },
     SetTitle { title: String },
 }
@@ -330,6 +336,18 @@ pub fn apply(section: &Section, changes: &[Change]) -> Result<Section> {
                 FieldKind::Choice { options } => options.push(option),
                 _ => return Err(SectionError::UnknownOption(option.id)),
             },
+            Change::SetTotal { id, total: on } => {
+                let field = next.field_mut(&id)?;
+                match &mut field.kind {
+                    FieldKind::Number { total, .. } | FieldKind::Money { total, .. } => *total = on,
+                    _ => {
+                        return Err(SectionError::WrongKind {
+                            field: field.label.clone(),
+                            wants: "no total: only a number or an amount has one",
+                        })
+                    }
+                }
+            }
             Change::SetView { view } => next.view = view,
             Change::SetTitle { title } => next.title = title,
         }
@@ -500,13 +518,16 @@ impl Section {
         }
     }
 
-    /// The sum of each amount and number shown, over `rows`. One too big to be exact is left out.
+    /// The sum over `rows` of each field shown that has a total. One too big to be exact is left
+    /// out.
     pub fn totals<'a>(&self, rows: impl Iterator<Item = &'a Row>) -> BTreeMap<String, Value> {
         let mut sums: BTreeMap<&str, Option<Value>> = BTreeMap::new();
         for field in self.shown() {
             match field.kind {
-                FieldKind::Money { .. } => sums.insert(&field.id, Some(Value::Money(0))),
-                FieldKind::Number { .. } => {
+                FieldKind::Money { total: true, .. } => {
+                    sums.insert(&field.id, Some(Value::Money(0)))
+                }
+                FieldKind::Number { total: true, .. } => {
                     sums.insert(&field.id, Some(Value::Number(Decimal::default())))
                 }
                 _ => None,
@@ -619,7 +640,7 @@ impl Field {
             FieldKind::Number { .. } => {
                 Value::Number(text.parse().map_err(|_| wrong("a number, like 12.5"))?)
             }
-            FieldKind::Money { currency } => {
+            FieldKind::Money { currency, .. } => {
                 let bad = || wrong("an amount, like 12.50");
                 let amount: Decimal = text.parse().map_err(|_| bad())?;
                 let unit = DECIMAL_ONE / 10_i64.pow(currency.decimals());
@@ -666,7 +687,7 @@ impl Field {
     /// `value` as [`read`](Self::read) takes it.
     pub fn show(&self, value: &Value) -> String {
         match (&self.kind, value) {
-            (FieldKind::Money { currency }, Value::Money(minor)) => {
+            (FieldKind::Money { currency, .. }, Value::Money(minor)) => {
                 let digits = currency.decimals() as usize;
                 let one = 10_u64.pow(currency.decimals());
                 let sign = if *minor < 0 { "-" } else { "" };
@@ -700,7 +721,7 @@ impl Field {
         match (&self.kind, value) {
             (FieldKind::Text, Value::Text(text)) if text.chars().count() <= MAX_TEXT => Ok(()),
             (FieldKind::Text, _) => wrong("text of up to 4000 characters"),
-            (FieldKind::Number { min }, Value::Number(number)) => match min {
+            (FieldKind::Number { min, .. }, Value::Number(number)) => match min {
                 Some(min) if number < min => Err(SectionError::BelowMinimum {
                     field: self.label.clone(),
                     min: *min,
@@ -945,6 +966,7 @@ mod tests {
         let yen = Field {
             kind: FieldKind::Money {
                 currency: Currency("JPY".into()),
+                total: false,
             },
             ..fee.clone()
         };

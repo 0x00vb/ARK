@@ -61,7 +61,7 @@ function inline(s) {
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, text, url) => keep(`<a href="${url}" target="_blank" rel="noreferrer">`, text))
     .replace(/\[([^\]]+)\]\(www\.([^)\s]+)\)/g, (_, text, rest) => keep(`<a href="https://www.${rest}" target="_blank" rel="noreferrer">`, text))
     // A place in this app: it opens, and does nothing else. One it does not have is only words.
-    .replace(/\[([^\]]+)\]\(ark:([a-z][a-z/-]*)\)/g, (_, text, place) => (isPlace(place) ? keep(`<a class="app-link" href="#" data-place="${place}">`, text) : text))
+    .replace(/\[([^\]]+)\]\(ark:([a-z][a-z0-9/-]*)\)/g, (_, text, place) => (isPlace(place) ? keep(`<a class="app-link" href="#" data-place="${place}">`, text) : text))
     // A relative path is a file of the project: it opens in the file view.
     .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (all, text, path) => (projectPath(path) ? keep(`<a class="file-link" href="#" data-path="${path}">${fileLinkMark(path)}`, text) : all))
     .replace(/&lt;(https?:\/\/[^\s<&]+)&gt;/g, "$1")

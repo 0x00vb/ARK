@@ -140,10 +140,11 @@ test("an address in code, in a link's words or cut short makes no link of its ow
 
 test("a link to a place of the app opens it; an unknown place is only words", async () => {
   const p = await page();
-  assert.deepEqual(await drawn(p, "Pick one in [Models](ark:settings/models), see [Plan](ark:plan) or [that](ark:delete/all) and [this](ark:plan/x)."), [["Models", "#"], ["Plan", "#"]]);
+  assert.deepEqual(await drawn(p, "Pick one in [Models](ark:settings/models), see [Plan](ark:plan) or [that](ark:delete/all), [this](ark:plan/x), [none](ark:section) and [Goods](ark:section/3f2a-91)."), [["Models", "#"], ["Plan", "#"], ["Goods", "#"]]);
   await p.click("#reply a >> nth=0");
   await p.click("#reply a >> nth=1");
-  assert.deepEqual(await p.evaluate(() => window.places), [["settings", "models"], ["plan", undefined]]);
+  await p.click("#reply a >> nth=2");
+  assert.deepEqual(await p.evaluate(() => window.places), [["settings", "models"], ["plan", undefined], ["section", "3f2a-91"]]);
   assert.deepEqual(await p.evaluate(() => window.opened), []);
   await p.close();
 });

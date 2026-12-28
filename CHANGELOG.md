@@ -20,6 +20,10 @@
   a file out, and Undo for each change. Sections on another computer or ARK Cloud work the same
   (`folder_sections` takes `place`; `ResourceOperationKind::Sections`). Both computers need this
   version.
+- A section offered by an agent carries the rows the person already gave; one Save keeps both. The
+  agent's answer has a link that opens it (`ark:section/<id>`). A number or an amount shows a total
+  only when it is told to (`total`, `Change::SetTotal`, Totals in the section's menu).
+- A submenu's Back has its arrow and starts where the rows do, in every menu.
 - `ark.view` takes `row` (a row of the sidebar) and `waits` (it needs the person).
 - `folder_sections` gives what a screen of rows needs: totals and counts of all rows found, a sort
   by any field, what links to a row, refusals as `{refused: {code, about}}` with the rows as they

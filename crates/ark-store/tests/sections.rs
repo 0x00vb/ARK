@@ -43,7 +43,7 @@ fn book(store: &Store) {
         json!({ "id": "scenes", "title": "Scenes", "fields": [
             { "id": "name", "label": "Name", "kind": "text" },
             { "id": "place", "label": "Place", "kind": "link", "section": "places" },
-            { "id": "fee", "label": "Fee", "kind": "money", "currency": "USD" }] }),
+            { "id": "fee", "label": "Fee", "kind": "money", "currency": "USD", "total": true }] }),
     ] {
         offer(
             store,
@@ -642,4 +642,69 @@ fn a_section_comes_back_only_when_there_is_room_and_what_it_links_to_is_there() 
     assert!(store
         .find_rows(SCOPE, "scenes", &search("", None), 9)
         .is_ok());
+}
+
+#[test]
+fn a_new_section_is_saved_with_its_first_rows_and_undone_with_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    book(&store);
+    let props = |id: &str, rows: Json| {
+        json!({ "id": id, "by": "chat", "proposal": "new", "rows": rows, "shape": { "id": "props", "title": "Props", "fields": [
+            { "id": "name", "label": "Name", "kind": "text" },
+            { "id": "scene", "label": "Scene", "kind": "link", "section": "scenes" },
+            { "id": "price", "label": "Price", "kind": "money", "currency": "USD" }] } })
+    };
+    let lamp = json!({ "name": { "text": "Lamp" }, "scene": { "link": "start-1" }, "price": { "money": 900 } });
+    let nameless = props("a", json!([lamp, { "price": { "money": 1 } }]));
+    let nameless: Offer = serde_json::from_value(nameless).unwrap();
+    let why = refused(store.put_offer(SCOPE, &nameless));
+    assert_eq!(why, SectionError::NameField);
+
+    let first: Offer = serde_json::from_value(props("a", json!([lamp]))).unwrap();
+    store.put_offer(SCOPE, &first).unwrap();
+    let rows = json!([lamp, { "name": { "text": "Rope" } }]);
+    let again: Offer = serde_json::from_value(props("b", rows)).unwrap();
+    store.put_offer(SCOPE, &again).unwrap();
+    let waiting = store.section_offers(SCOPE).unwrap();
+    assert_eq!(waiting.len(), 1, "the same section offered again");
+    assert_eq!(waiting[0].names["start-1"], "Opening");
+    assert_eq!(store.sections(SCOPE).unwrap().len(), 2);
+
+    store.save_offer(SCOPE, "b").unwrap();
+    let found = store
+        .find_rows(SCOPE, "props", &search("", None), 10)
+        .unwrap();
+    assert_eq!(found.count, 2);
+    assert_eq!(found.rows[0].by, "chat");
+    assert!(found.totals.is_empty(), "nobody asked to add prices up");
+    assert!(store.undo_section(SCOPE, "props").unwrap().is_none());
+    assert_eq!(store.sections(SCOPE).unwrap().len(), 2);
+
+    // What the person wrote after keeps it.
+    let mut third = props("c", json!([lamp]));
+    third["shape"]["id"] = json!("tools");
+    offer(&store, third).unwrap();
+    let add = json!([{ "op": "add", "section": "tools", "row": "mine-0", "values": { "name": { "text": "Saw" } } }]);
+    store.write_rows(SCOPE, &batch("mine", add)).unwrap();
+    let why = refused(store.undo_section(SCOPE, "tools"));
+    assert_eq!(why, SectionError::NotEmpty);
+    let kept = store.find_rows(SCOPE, "tools", &search("", None), 10);
+    assert_eq!(kept.unwrap().count, 2);
+}
+
+#[test]
+fn a_field_adds_up_only_when_it_is_told_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    book(&store);
+    let set =
+        |field: &str, total: bool| json!([{ "change": "set_total", "id": field, "total": total }]);
+    offer(&store, edit(0, set("fee", false))).unwrap();
+    let found = |store: &Store| store.find_rows(SCOPE, "scenes", &search("", None), 10);
+    assert!(found(&store).unwrap().totals.is_empty());
+    let why = refused(offer(&store, edit(1, set("place", true))));
+    assert!(matches!(why, SectionError::WrongKind { .. }));
+    store.undo_section(SCOPE, "scenes").unwrap();
+    assert_eq!(found(&store).unwrap().totals["fee"], Value::Money(1050));
 }

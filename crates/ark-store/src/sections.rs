@@ -57,6 +57,8 @@ type Result<T> = std::result::Result<T, SectionsError>;
 pub struct Offered {
     pub offer: Offer,
     pub shape: Option<Section>,
+    /// The names of the rows its rows link to, by id.
+    pub names: BTreeMap<String, String>,
 }
 
 /// Which rows, and in what order: newest first when nothing says.
@@ -115,6 +117,9 @@ pub struct Offer {
 pub enum Proposal {
     New {
         shape: Section,
+        /// Its first rows, saved with it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rows: Vec<Values>,
     },
     Edit {
         section: String,
@@ -146,6 +151,15 @@ pub enum RowOp {
         row: String,
         rev: u64,
     },
+}
+
+impl Offer {
+    fn first_rows(&self) -> &[Values] {
+        match &self.what {
+            Proposal::New { rows, .. } => rows,
+            Proposal::Edit { .. } => &[],
+        }
+    }
 }
 
 impl RowOp {
@@ -210,17 +224,33 @@ impl Store {
                     Err(SectionsError::Refused(_)) => None,
                     Err(error) => return Err(error),
                 };
-                Ok(Offered { offer, shape })
+                let links = offer.first_rows().iter().flat_map(BTreeMap::values);
+                let names = tx.names_of(links.filter_map(|value| match value {
+                    Some(Value::Link(id)) => Some(id.as_str()),
+                    _ => None,
+                }))?;
+                Ok(Offered {
+                    offer,
+                    shape,
+                    names,
+                })
             });
             offered.collect()
         })
     }
 
-    /// Keeps an offer that could be saved now, and answers the section it would give.
+    /// Keeps an offer that could be saved now, and answers the section it would give. One of a new
+    /// section takes the place of an earlier one with the same id.
     pub fn put_offer(&self, scope: &str, offer: &Offer) -> Result<Section> {
         section::check_id(&offer.id)?;
         self.transact_records(scope, |tx| {
             let shape = tx.offered(offer)?;
+            fits(offer, MAX_BATCH_BYTES)?;
+            for earlier in tx.all::<Offer>(OFFER)? {
+                if matches!(&earlier.what, Proposal::New { shape: old, .. } if old.id == shape.id) {
+                    tx.gone(OFFER, &earlier.id)?;
+                }
+            }
             if tx.list_records(OFFER)?.len() >= MAX_OFFERS {
                 return Err(SectionError::TooMany {
                     what: "open offers",
@@ -248,6 +278,13 @@ impl Store {
             let shape = tx.offered(&offer)?;
             tx.reshape(&shape)?;
             tx.gone(OFFER, id)?;
+            if let Proposal::New { rows, .. } = offer.what {
+                if !rows.is_empty() {
+                    // Named by the section, so taking the section back finds them.
+                    let batch = adding(&shape.id, &shape.id, &offer.by, rows);
+                    tx.run_batch(&batch, MAX_OPS, MAX_BATCH_BYTES)?;
+                }
+            }
             Ok(shape)
         })
     }
@@ -268,7 +305,8 @@ impl Store {
         })
     }
 
-    /// Takes back the last saved change. `None`: the section was new, and is gone.
+    /// Takes back the last saved change. `None`: the section was new, and is gone with the rows it
+    /// was saved with.
     pub fn undo_section(&self, scope: &str, id: &str) -> Result<Option<Section>> {
         self.transact_records(scope, |tx| {
             let now: Section = tx
@@ -276,6 +314,9 @@ impl Store {
                 .ok_or_else(|| SectionError::UnknownSection(id.to_string()))?;
             let last = tx.pasts(id, 1)?.pop().ok_or(SectionError::Stale)?;
             let back = last.shape.as_ref().map(|past| section::revert(&now, past));
+            if back.is_none() && tx.one::<Ran>(RAN, id)?.is_some_and(|ran| !ran.undone) {
+                tx.undo_batch(id)?;
+            }
             match &back {
                 Some(shape) => {
                     tx.check_title(shape)?;
@@ -393,7 +434,7 @@ impl Store {
 
     /// Runs a batch. The same batch again changes nothing.
     pub fn write_rows(&self, scope: &str, batch: &Batch) -> Result<()> {
-        self.run_batch(scope, batch, MAX_OPS, MAX_BATCH_BYTES)
+        self.transact_records(scope, |tx| tx.run_batch(batch, MAX_OPS, MAX_BATCH_BYTES))
     }
 
     /// Adds rows read from elsewhere, as one batch with one undo.
@@ -405,17 +446,8 @@ impl Store {
         by: &str,
         rows: Vec<Values>,
     ) -> Result<()> {
-        let add = |(at, values)| RowOp::Add {
-            section: section.to_string(),
-            row: format!("{key}-{at}"),
-            values,
-        };
-        let batch = Batch {
-            key: key.to_string(),
-            by: by.to_string(),
-            ops: rows.into_iter().enumerate().map(add).collect(),
-        };
-        self.run_batch(scope, &batch, MAX_ROWS, MAX_IMPORT_BYTES)
+        let batch = adding(section, key, by, rows);
+        self.transact_records(scope, |tx| tx.run_batch(&batch, MAX_ROWS, MAX_IMPORT_BYTES))
     }
 
     /// The rows the links of `section` may point to, by name.
@@ -445,105 +477,27 @@ impl Store {
         scope: &str,
         rows: impl IntoIterator<Item = String>,
     ) -> Result<BTreeMap<String, String>> {
-        self.transact_records(scope, |tx| {
-            let mut names = BTreeMap::new();
-            for id in rows {
-                if let Some(row) = tx.one::<Row>(ROW, &id)? {
-                    let name = tx.section(&row.section)?.name_of(&row);
-                    names.insert(id, name);
-                }
-            }
-            Ok(names)
-        })
-    }
-
-    fn run_batch(&self, scope: &str, batch: &Batch, max: usize, max_bytes: usize) -> Result<()> {
-        section::check_id(&batch.key)?;
-        if batch.ops.len() > max {
-            return Err(SectionError::TooMany {
-                what: "changes at once",
-                max,
-            }
-            .into());
-        }
-        let text = serde_json::to_vec(batch)?;
-        if text.len() > max_bytes {
-            return Err(SectionError::TooBig(max_bytes).into());
-        }
-        let digest = ArtifactId::of_bytes(&text).0;
-        self.transact_records(scope, |tx| {
-            if let Some(ran) = tx.one::<Ran>(RAN, &batch.key)? {
-                return match (ran.digest == digest, ran.undone) {
-                    (true, false) => Ok(()),
-                    (true, true) => Err(SectionError::Stale.into()),
-                    (false, _) => Err(SectionError::Taken(batch.key.clone()).into()),
-                };
-            }
-            let mut written = Written::default();
-            let mut seen = BTreeSet::new();
-            for op in &batch.ops {
-                if let RowOp::Add { row, .. } = op {
-                    let number = row.rsplit_once('-').filter(|(key, _)| *key == batch.key);
-                    if number.is_none_or(|(_, n)| n.parse::<u16>().is_err()) {
-                        return Err(SectionError::RowId.into());
-                    }
-                }
-                let touched = tx.run(op, &batch.by)?;
-                if seen.insert(touched.id.clone()) {
-                    written.touched.push(touched);
-                }
-            }
-            tx.check_whole(&written.touched)?;
-            fits(&written, max_bytes)?;
-            let seq = tx.last_batch()? + 1;
-            tx.put(BATCH, &batch_id(seq), &written)?;
-            if let Some(old) = seq.checked_sub(BATCHES_KEPT) {
-                tx.gone(BATCH, &batch_id(old))?;
-            }
-            let ran = Ran {
-                digest,
-                seq,
-                undone: false,
-            };
-            tx.put(RAN, &batch.key, &ran)
-        })
+        let rows: Vec<String> = rows.into_iter().collect();
+        self.transact_records(scope, |tx| tx.names_of(rows.iter().map(String::as_str)))
     }
 
     /// Puts back every row a batch changed, or none when a later batch changed one of them.
     pub fn undo_rows(&self, scope: &str, key: &str) -> Result<()> {
-        self.transact_records(scope, |tx| {
-            let mut ran: Ran = tx.one(RAN, key)?.ok_or(SectionError::Stale)?;
-            let written: Written = match ran.undone {
-                false => tx.one(BATCH, &batch_id(ran.seq))?,
-                true => None,
-            }
-            .ok_or(SectionError::Stale)?;
-            let ids: BTreeSet<&str> = written.touched.iter().map(|t| t.id.as_str()).collect();
-            for seq in ran.seq + 1..=tx.last_batch()? {
-                let later: Written = tx.one(BATCH, &batch_id(seq))?.unwrap_or_default();
-                if later.touched.iter().any(|t| ids.contains(t.id.as_str())) {
-                    return Err(SectionError::Stale.into());
-                }
-            }
-            for touched in &written.touched {
-                let Some(before) = &touched.before else {
-                    tx.gone(ROW, &touched.id)?;
-                    continue;
-                };
-                // Above any revision a client can still hold.
-                let now: Option<Row> = tx.one(ROW, &touched.id)?;
-                let rev = now.map_or(before.rev, |row| row.rev) + 1;
-                let row = Row {
-                    rev,
-                    ..before.clone()
-                };
-                tx.put(ROW, &row.id, &row)?;
-            }
-            tx.check_whole(&written.touched)?;
-            tx.put(BATCH, &batch_id(ran.seq), &Written::default())?;
-            ran.undone = true;
-            tx.put(RAN, key, &ran)
-        })
+        self.transact_records(scope, |tx| tx.undo_batch(key))
+    }
+}
+
+/// `rows` added to `section` as one batch.
+fn adding(section: &str, key: &str, by: &str, rows: Vec<Values>) -> Batch {
+    let add = |(at, values)| RowOp::Add {
+        section: section.to_string(),
+        row: format!("{key}-{at}"),
+        values,
+    };
+    Batch {
+        key: key.to_string(),
+        by: by.to_string(),
+        ops: rows.into_iter().enumerate().map(add).collect(),
     }
 }
 
@@ -775,12 +729,13 @@ impl RecordTransaction<'_> {
 
     fn offered(&self, offer: &Offer) -> Result<Section> {
         let shape = match &offer.what {
-            Proposal::New { shape } => {
+            Proposal::New { shape, rows } => {
                 shape.check()?;
                 if self.one::<Section>(SECTION, &shape.id)?.is_some() {
                     return Err(SectionError::Taken(shape.title.clone()).into());
                 }
                 self.check_room()?;
+                self.check_first(shape, rows)?;
                 shape.clone()
             }
             Proposal::Edit {
@@ -798,6 +753,129 @@ impl RecordTransaction<'_> {
         self.check_title(&shape)?;
         self.check_targets(&shape)?;
         Ok(shape)
+    }
+
+    /// Refuses rows that could not be saved with the new section `shape`.
+    fn check_first(&self, shape: &Section, rows: &[Values]) -> Result<()> {
+        if rows.len() > MAX_OPS {
+            return Err(SectionError::TooMany {
+                what: "rows at once",
+                max: MAX_OPS,
+            }
+            .into());
+        }
+        for values in rows {
+            self.check_links(shape, values)?;
+            let mut row = Row {
+                id: String::new(),
+                section: shape.id.clone(),
+                seq: 0,
+                values: Default::default(),
+                rev: 0,
+                by: String::new(),
+            };
+            shape.write(&mut row, values.clone())?;
+            fits(&row, MAX_ROW_BYTES)?;
+        }
+        Ok(())
+    }
+
+    fn names_of<'a>(
+        &self,
+        rows: impl Iterator<Item = &'a str>,
+    ) -> Result<BTreeMap<String, String>> {
+        let mut names = BTreeMap::new();
+        for id in rows {
+            if let Some(row) = self.one::<Row>(ROW, id)? {
+                let name = self.section(&row.section)?.name_of(&row);
+                names.insert(id.to_string(), name);
+            }
+        }
+        Ok(names)
+    }
+
+    fn run_batch(&self, batch: &Batch, max: usize, max_bytes: usize) -> Result<()> {
+        section::check_id(&batch.key)?;
+        if batch.ops.len() > max {
+            return Err(SectionError::TooMany {
+                what: "changes at once",
+                max,
+            }
+            .into());
+        }
+        let text = serde_json::to_vec(batch)?;
+        if text.len() > max_bytes {
+            return Err(SectionError::TooBig(max_bytes).into());
+        }
+        let digest = ArtifactId::of_bytes(&text).0;
+        if let Some(ran) = self.one::<Ran>(RAN, &batch.key)? {
+            return match (ran.digest == digest, ran.undone) {
+                (true, false) => Ok(()),
+                (true, true) => Err(SectionError::Stale.into()),
+                (false, _) => Err(SectionError::Taken(batch.key.clone()).into()),
+            };
+        }
+        let mut written = Written::default();
+        let mut seen = BTreeSet::new();
+        for op in &batch.ops {
+            if let RowOp::Add { row, .. } = op {
+                let number = row.rsplit_once('-').filter(|(key, _)| *key == batch.key);
+                if number.is_none_or(|(_, n)| n.parse::<u16>().is_err()) {
+                    return Err(SectionError::RowId.into());
+                }
+            }
+            let touched = self.run(op, &batch.by)?;
+            if seen.insert(touched.id.clone()) {
+                written.touched.push(touched);
+            }
+        }
+        self.check_whole(&written.touched)?;
+        fits(&written, max_bytes)?;
+        let seq = self.last_batch()? + 1;
+        self.put(BATCH, &batch_id(seq), &written)?;
+        if let Some(old) = seq.checked_sub(BATCHES_KEPT) {
+            self.gone(BATCH, &batch_id(old))?;
+        }
+        let ran = Ran {
+            digest,
+            seq,
+            undone: false,
+        };
+        self.put(RAN, &batch.key, &ran)
+    }
+
+    fn undo_batch(&self, key: &str) -> Result<()> {
+        let mut ran: Ran = self.one(RAN, key)?.ok_or(SectionError::Stale)?;
+        let written: Written = match ran.undone {
+            false => self.one(BATCH, &batch_id(ran.seq))?,
+            true => None,
+        }
+        .ok_or(SectionError::Stale)?;
+        let ids: BTreeSet<&str> = written.touched.iter().map(|t| t.id.as_str()).collect();
+        for seq in ran.seq + 1..=self.last_batch()? {
+            let later: Written = self.one(BATCH, &batch_id(seq))?.unwrap_or_default();
+            if later.touched.iter().any(|t| ids.contains(t.id.as_str())) {
+                return Err(SectionError::Stale.into());
+            }
+        }
+        for touched in &written.touched {
+            let Some(before) = &touched.before else {
+                self.gone(ROW, &touched.id)?;
+                continue;
+            };
+            // Above any revision a client can still hold.
+            let now: Option<Row> = self.one(ROW, &touched.id)?;
+            let rev = now.map_or(before.rev, |row| row.rev) + 1;
+            let row = Row {
+                rev,
+                ..before.clone()
+            };
+            self.put(ROW, &row.id, &row)?;
+        }
+        self.check_whole(&written.touched)?;
+        self.put(BATCH, &batch_id(ran.seq), &Written::default())?;
+        ran.undone = true;
+        self.put(RAN, key, &ran)
     }
 
     /// Runs one change, and answers the row as it was.

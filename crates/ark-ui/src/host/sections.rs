@@ -161,7 +161,7 @@ pub(super) fn on(o: &Orchestrator, op: &str, input: Value) -> anyhow::Result<Val
         }),
         Operation::Offer(mut what) => {
             let id = uuid::Uuid::new_v4().to_string();
-            if let Proposal::New { shape } = &mut what {
+            if let Proposal::New { shape, .. } = &mut what {
                 shape.id = uuid::Uuid::new_v4().to_string();
             }
             let by = PERSON.to_string();
@@ -255,7 +255,7 @@ fn linked(value: &Cell) -> Option<String> {
 fn decimals(sections: impl Iterator<Item = Section>) -> BTreeMap<String, u32> {
     let fields = sections.flat_map(|section| section.fields);
     let currencies = fields.filter_map(|field| match field.kind {
-        FieldKind::Money { currency } => Some((code(&currency), currency.decimals())),
+        FieldKind::Money { currency, .. } => Some((code(&currency), currency.decimals())),
         _ => None,
     });
     currencies.collect()
@@ -264,7 +264,7 @@ fn decimals(sections: impl Iterator<Item = Section>) -> BTreeMap<String, u32> {
 /// The rows as a spreadsheet opens them: a column a field, no text that runs as a formula.
 fn csv(section: &Section, rows: &[Row], names: &BTreeMap<String, String>) -> String {
     let heads = section.shown().map(|field| match &field.kind {
-        FieldKind::Money { currency } => text(&format!("{} ({})", field.label, code(currency))),
+        FieldKind::Money { currency, .. } => text(&format!("{} ({})", field.label, code(currency))),
         _ => text(&field.label),
     });
     // The mark tells a spreadsheet the text is UTF-8.

@@ -4001,8 +4001,9 @@ scenarios.sections = async (page) => {
   await view.locator('input[type="file"]').first().setInputFiles({ name: "p.csv", mimeType: "text/csv", buffer: Buffer.from(second) });
   await view.locator(".sect-says", { hasText: "3 the same" }).waitFor();
   assert.equal(await view.getByLabel("Cliente").locator("option:checked").innerText(), "Client", "the same columns are remembered");
+  assert.equal(await toast.getByRole("button", { name: "Undo" }).count(), 0, "an Undo in sight would read as this import's");
   await bar.getByRole("button", { name: "Discard" }).click();
-  await toast.getByRole("button", { name: "Undo" }).click();
+  await page.keyboard.press("Meta+z");
   await view.locator(".sect-totals", { hasText: "14,001,784.65" }).waitFor();
   await view.getByRole("columnheader", { name: /Amount/ }).click();
   await view.locator(".sect-row:nth-child(2)", { hasText: "Retainer" }).waitFor();

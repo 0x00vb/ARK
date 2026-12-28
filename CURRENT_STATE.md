@@ -2,9 +2,9 @@
 
 | Item | State |
 |---|---|
-| Where | Branch `polish`, on `plugin-keeps`, with the Excel import under it. The list of 20: `../board/evidence/product-pass-20261228/README.md`, pictures after in `fixed/` |
+| Where | Branch `polish`, on `charts`, with the Excel import under it. The list of 20: `../board/evidence/product-pass-20261228/README.md`, pictures after in `fixed/` |
 | Change | Defects 3, 4, 5, 9, 11, 15, 16, 19 here (page only); 13, 14, 17, 18 in ark-desktop, branch `polish` |
-| Tests | One each in `agent-sidebar.test.mjs`; every one fails on the page before |
+| Tests | One each in `agent-sidebar.test.mjs`; every one fails on the page before. `sections` undoes by key after an import that was discarded. In Chromium on the other MacBook `section-excel`, `section-chart` and `sections` pass; `plugin-lists`, `plugin-offer` and `documents` fail there, the same without this branch |
 | Review | qa (haiku), by reading: fail, for pictures it was not given and edge cases. Fixed: a slow list held up the others, the choice moved while rows arrived (both with a test), 60 matches hid the rows, a menu that grows, an empty page in a short window. Not reviewed again |
 | Not verified | The full gate, the native window, a phone, right to left |
 

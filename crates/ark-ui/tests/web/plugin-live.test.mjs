@@ -83,6 +83,7 @@ test("a value put in a value again is written as one, and a whole one as it is",
     const code = `ark.on((m) => { if (!m.start) return;
       ark.send({ ask: 1, op: "write", input: { key: "k", ops: [
         { op: "add", role: "loans", values: { who: { is: { text: { text: "Ana" } } }, thing: { is: { link: { choice: "r1" } } }, paid: { is: { money: 1250 } }, number: "next", back: null } },
+        { op: "set", row: "r1", rev: 2, values: { paid: { is: { money: { money: 1250 } } }, state: { is: { choice: { choice: "out" } } }, since: { is: { date: { date: "2027-01-31" } } } } },
         { op: "increase", row: "r1", field: "stock", by: "-1" }] } });
       ark.send({ ask: 2, op: "rows", input: { role: "loans", equals: { who: { text: { text: "Ana" } } } } }); });`;
     window.live = livePlugin({ open: async () => ({ handle: "h", code, shapes: {}, decimals: {} }), call: async (_, op, input) => { inputs.push(input); return {}; }, kept: { read: () => null, write() {} }, refused() {}, list() {} });
@@ -92,6 +93,7 @@ test("a value put in a value again is written as one, and a whole one as it is",
   assert.deepEqual(await page.evaluate(() => inputs), [
     { key: "k", ops: [
       { op: "add", role: "loans", values: { who: { is: { text: "Ana" } }, thing: { is: { link: "r1" } }, paid: { is: { money: 1250 } }, number: "next", back: null } },
+      { op: "set", row: "r1", rev: 2, values: { paid: { is: { money: 1250 } }, state: { is: { choice: "out" } }, since: { is: { date: "2027-01-31" } } } },
       { op: "increase", row: "r1", field: "stock", by: "-1" }] },
     { role: "loans", equals: { who: { text: "Ana" } } },
   ]);

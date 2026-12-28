@@ -733,7 +733,22 @@ fn the_field_that_names_a_row_is_the_same_one_whatever_it_is_called() {
     plugin.tables[0].fields[0].label = "Nombre".into();
     let links = suggest(&plugin, &store.sections(SCOPE).unwrap());
     let known = suggest(&desk(), &store.sections(SCOPE).unwrap());
+    assert!(links["books"].fields.contains_key("title"));
     assert_eq!(links["books"], known["books"]);
+}
+
+#[test]
+fn a_name_it_may_not_write_is_not_given_for_it() {
+    let store = library();
+    let mut plugin = desk();
+    plugin.tables[0].fields[0].fixed = true;
+    let links = suggest(&plugin, &store.sections(SCOPE).unwrap());
+    store.install_plugin(SCOPE, plugin, links, None).unwrap();
+    let before = rows(&store, "books", json!({})).unwrap().count;
+    let add = json!([{ "op": "add", "role": "books", "name": "Dune", "values": {} }]);
+    let why = refused(write(&store, "k", add));
+    assert_eq!(why, PluginError::Refused(SectionError::NameField));
+    assert_eq!(rows(&store, "books", json!({})).unwrap().count, before);
 }
 
 #[test]

@@ -427,10 +427,15 @@ impl RecordTransaction<'_> {
                 PluginOp::Add { name, values, .. } => {
                     let mut values = self.put_values(&open, &section, values, &names)?;
                     // A row the code gives no name has one, so what the person did is kept.
-                    if let Some(first) = section.fields.first() {
+                    let first = section.fields.first().map(|f| f.id.as_str());
+                    let mut own = open.bound.fields.keys();
+                    if let Some(id) = own.find_map(|need| {
+                        let id = open.field_to_write(need).ok()?;
+                        (Some(id) == first).then(|| id.to_string())
+                    }) {
                         let called = name.as_ref().unwrap_or(&open.table.title);
                         let called = || Some(Value::Text(called.clone()));
-                        values.entry(first.id.clone()).or_insert_with(called);
+                        values.entry(id).or_insert_with(called);
                     }
                     if let Some(name) = name {
                         names.insert(name.as_str(), row_of(at));

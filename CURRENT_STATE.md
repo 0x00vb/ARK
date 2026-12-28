@@ -2,7 +2,7 @@
 
 | Item | State |
 |---|---|
-| Where | Branch `plugins`, worktree `ark-sections`. Not on main |
+| Where | On main, not tagged |
 | Decided | ADR 0174, third version, proposed: a plugin has no page. Its code runs in a worker and describes its screen, ARK draws it. Two independent reviews failed the first two versions; the third answers them and was not reviewed again |
 | Store | `ark_core::plugin`, `ark_store::plugins`: install, links to sections, versions, rows and writes in the plugin's words, its own 30 days of undo. An undo now looks at who wrote the row last (`Row::wrote`), not at the batches after it. An install makes the sections, fields and options it lacks, all or nothing; a field marked `fixed` is never written. `tests/plugins.rs`, 12 tests, as hostile code |
 | Window calls | `folder_plugins` (list, suggest, install, restore, remove, changes, undo since, open) and `plugin_call` (rows, write) with a handle that ends with an hour unused, an update or a removal. `ark-ui` `tests/plugins.rs`, 4 tests. A teammate's computer and the runtime this one joined are refused both. A plugin of a project on another computer is not reached yet |
@@ -17,6 +17,7 @@
 | First gate | On the rebased branch, 669 s: Rust 2495 of 2496, page scenarios 75 of 76, one WebKit test failed, the rest passed. `a_chats_turns_read_back_as_lines_and_a_talk` started a second message before the first answer: the test waits now. `a_plugin_works_on_the_persons_lists` still looked for menus that became plain text: corrected. The Terminal test is the known ResizeObserver error, card e717e507 |
 | Found by the till | A whole sale on a real host. (1) The code's own functions exist before the cleaning runs: one named `Set` took the place of the real one there and left `fetch`, `XMLHttpRequest` and `WebSocket` in the worker. The policy of the frame still stood, so nothing got out. The cleaning now takes nothing by name, and the code runs in its own function. The test fails on the version before. (2) Why a plugin stopped was lost: it is in the console now. (3) A list wider than its place ran under what is beside it: it folds, tested from 320 to 1300 px with 4, 5 and 8 columns. (4) Lists made by an install filled the sidebar: they are on the plugin's page, and come back when it is removed |
 | Review of those fixes | qa (haiku), by reading: no blocker. Fixed: a list of plugins that could not be read after an install or a removal read as a failure; a removal showed a list the person had hidden (`kept.test.mjs`); an error text was not cut; more hostile shapes in the wall test. Not reviewed again |
+| Gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on 7fefb5d5, 422 s, every step passed: Rust 2496 of 2496, page scenarios 76 of 76, node, WebKit, clippy, release build, simulated bench. Only this file changed after |
 | Next | The till (ark-desktop, branch `till`), then Charts |
 
 # Small fixes from live runs with a cheap model (2026-12-28)

@@ -337,10 +337,14 @@ fn describe(section: &Section, sections: &[Section]) -> Json {
     json!({ "title": section.title, "fields": fields })
 }
 
-/// A section's result goes to the model as it is: its rows and its link are the point.
+/// A result of sections or plugins goes to the model as it is: its rows, its link or the guide
+/// are the point.
 pub(crate) fn distiller() -> Distiller {
     Arc::new(|action: &str, out: &Json| {
-        if !action.starts_with("sections.") {
+        if !["sections.", "plugins."]
+            .iter()
+            .any(|of| action.starts_with(of))
+        {
             return None;
         }
         let whole = out.to_string();
@@ -349,7 +353,7 @@ pub(crate) fn distiller() -> Distiller {
             return Some((whole, Vec::new()));
         }
         let shown = ark_os::text::cut(&whole, SHOWN);
-        let how = "get_evidence on this result reads all of it, or sections.read with fewer rows";
+        let how = "get_evidence on this result reads all of it";
         Some((
             format!("{shown}\n(cut: {SHOWN} of {n} characters; {how})"),
             Vec::new(),
@@ -357,19 +361,24 @@ pub(crate) fn distiller() -> Distiller {
     })
 }
 
-/// The link that opens the section a call offered, from what the call answered.
+/// The link that opens the section or the plugin a call offered, from what the call answered.
 pub fn offered_link(action: &str, answer: &str) -> Option<String> {
     let answer: Json = serde_json::from_str(answer)
         .ok()
-        .filter(|_| action == SECTIONS_OFFER)?;
+        .filter(|_| [SECTIONS_OFFER, crate::PLUGINS_OFFER].contains(&action))?;
     answer["link"].as_str().map(str::to_string)
 }
 
 /// What an answer says to open the section.
 fn link(section: &Section) -> String {
-    let title = section.title.replace(['[', ']'], "");
+    named_link(&section.title, &format!("section/{}", section.id))
+}
+
+/// `[name](ark:place)`, whatever is in the name.
+pub(crate) fn named_link(name: &str, place: &str) -> String {
+    let title = name.replace(['[', ']'], "");
     let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-    format!("[{title}](ark:section/{})", section.id)
+    format!("[{title}](ark:{place})")
 }
 
 fn plain(section: &Section, row: &Row, names: &BTreeMap<String, String>) -> Json {

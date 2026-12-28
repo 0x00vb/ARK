@@ -1,0 +1,12 @@
+{
+  "name": "Lending",
+  "icon": "box",
+  "tables": [
+    { "role": "things", "title": "Things", "access": "read", "fields": [
+      { "name": "name", "label": "Name", "kind": "text" }] },
+    { "role": "loans", "title": "Loans", "access": "write", "fields": [
+      { "name": "who", "label": "Who", "kind": "text" },
+      { "name": "thing", "label": "Thing", "kind": "link", "role": "things" },
+      { "name": "since", "label": "Since", "kind": "date" },
+      { "name": "back", "label": "Returned", "kind": "date" }] }]
+}

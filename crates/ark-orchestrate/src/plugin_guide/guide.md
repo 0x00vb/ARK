@@ -1,0 +1,42 @@
+A plugin is a page of its own over the person's lists: a form that writes in several lists, a counter, a desk. Offer one only when a list with fields (sections.offer) is not enough. You write `tables` and `code`. ARK draws the page with its own look.
+
+# Tables
+What it reads and writes. The person picks which of their lists each one is, and what is missing is made for it.
+- `role`, and each field's `name`: short words the code uses. `title` and `label`: what the person reads, in their language. When a list of theirs fits, use its title and its field names.
+- `access`: "read" or "write". Ask for "write" only where the code writes.
+- The first field is text and names the row. Kinds: text, number, money, date, choice (`options`: [{ "name", "label" }]), link (`role` of another table).
+- `"fixed": true` on a field it only reads in a table it writes.
+
+# Code
+Plain JavaScript in a worker. It has `ark.send`, `ark.on` and the language. No page, network, files, storage, imports or HTML.
+It hears: `{ start: { shapes, kept } }`, `{ changed: true }` (rows are others now: read again), `{ event }`, `{ answer: n, value }` or `{ answer: n, refused: { code } }`.
+It says: `{ screen: { body: [...] } }` (the whole screen, each time), `{ ask: n, op, input }`, `{ keep: value }` (given back in `start.kept`).
+
+Values are typed: { "text": "Ana" }, { "number": "1.5" } (a string), { "money": 1250 } (whole cents), { "date": "2027-01-31" }, { "choice": "<name>" }, { "link": "<row id>" }. No value is null or not there. Add amounts as whole cents, never as decimals. The currency of a money field is in `shapes` (one for each table: `id` is the role, `fields` with `id`, `currency`).
+
+Reading: op "rows", { role, search, equals: { field: value }, sort: { field, down }, after: "<row id>" }. Answers at most 200: { rows: [{ id, rev, values }], count, more, names: { "<linked row id>": "its name" } }.
+Writing: op "write", { key, ops }. All or nothing. The same `key` writes once.
+- { op: "add", role, name, values: { field: { is: value } } }. "next" for a number field gives the highest plus one. { "added": "<name>" } links to a row added before in the same write.
+- { op: "set", row, rev, values: { field: { is: value } } }. null empties a field.
+- { op: "increase", row, field, by: "-1" } for stock and counters.
+Nothing is deleted. At most 100 ops a write, 20 writes and 60 reads in 10 s (code "too_fast": wait and ask again).
+
+# Screen
+Each part has `is` and a `key` that stays the same.
+- column, row: `of` (a row has at most 4). `side: true` on a column of a row makes it narrow.
+- text: `text`, `as` "title", "plain" or "quiet".
+- field: `label`, `kind`, `currency` for money, `value`, `wrong` (why it cannot be), `focus`, `empties` (after Enter), `live` (says each value while it is typed).
+- choice: `label`, `options` [{ id, label }] at most 50, `value` an id.
+- button: `text`, `main` (one a screen), `off`. `open: "<role>"` shows that list. `print: { name, body }` prints, with column, row, text, list and total.
+- list: `columns` [{ key, label, kind, currency, edit }] at most 8, `rows` [{ id, values: { column: value }, wrong }], `empty`, `press`, `remove`.
+- total: `label`, `kind`, `currency`, `value`.
+Text of a label, option or button: at most 80 characters. A field, column or total is text, number, money or date.
+Events: { on: "press" | "change" | "enter" | "typing" | "remove", key, value, row, column }.
+
+# Well made
+- One main button. It is off until it can work. Say why beside the field that is wrong.
+- When a list it needs is empty, a button with `open` to add to it.
+- After a write that is refused, keep what was typed.
+- No explaining text: labels are enough. In the person's language.
+
+# A whole one

@@ -636,6 +636,20 @@ impl Orchestrator {
         }
     }
 
+    /// Plugins the person's conversation writes for them (see [`crate::plugin_tools`]).
+    pub fn plugin_tools(&self) -> ark_sdk::TurnTools {
+        ark_sdk::TurnTools {
+            adapter: Arc::new(crate::plugin_tools::PluginTools {
+                orch: Arc::downgrade(&self.inner),
+                by: tools::CHAT.to_string(),
+                source: tools::CHAT.to_string(),
+                task: None,
+            }),
+            distiller: Some(crate::section_tools::distiller()),
+            on_demand: true,
+        }
+    }
+
     /// Runs `change` on the project's sections and tells every window to read them again.
     pub fn change_sections<T>(
         &self,
@@ -4694,6 +4708,14 @@ impl Inner {
                 orch: self.me.clone(),
                 by: owner.to_string(),
             }));
+            if task.own_chat_turn() {
+                board.register(Arc::new(crate::plugin_tools::PluginTools {
+                    orch: self.me.clone(),
+                    by: owner.to_string(),
+                    source: agent.scope.clone(),
+                    task: Some(id.to_string()),
+                }));
+            }
         }
         let board = board.filtered(|a| spec.tools.iter().any(|p| action_matches(p, a)));
         let board_offered = !board.adapters().is_empty();

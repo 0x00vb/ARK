@@ -162,7 +162,10 @@ impl Labels {
                 if action == ark_orchestrate::SECTIONS_OFFER {
                     return "waiting for you to save it".into();
                 }
-                if action.starts_with("sections.") {
+                if action == ark_orchestrate::PLUGINS_OFFER {
+                    return "waiting for you to try it".into();
+                }
+                if action.starts_with("sections.") || action == ark_orchestrate::PLUGINS_GUIDE {
                     return "done".into();
                 }
                 match action.starts_with("files.") {
@@ -740,6 +743,8 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
             "" => format!("Proposing the section {}", clip(s("title"), 40)),
             section => format!("Proposing a change to {}", clip(section, 40)),
         },
+        ark_orchestrate::PLUGINS_GUIDE => "Reading how plugins are made".into(),
+        ark_orchestrate::PLUGINS_OFFER => format!("Making {}", clip(s("name"), 40)),
         ark_orchestrate::BOARD_WRITE => format!("Writing the page of {}", s("board")),
         ark_orchestrate::BOARD_UPDATE => match s("state") {
             "done" => format!("Marking {} done", s("item")),

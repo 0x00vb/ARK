@@ -49,6 +49,7 @@ mod orchestrator;
 pub mod others;
 mod participants;
 pub mod persons_agents;
+mod plugin_tools;
 mod record;
 pub mod schedule;
 mod section_tools;
@@ -105,11 +106,14 @@ pub enum OrchError {
     #[error(transparent)]
     Sections(#[from] ark_store::sections::SectionsError),
     #[error(transparent)]
+    Plugins(#[from] ark_store::plugins::PluginsError),
+    #[error(transparent)]
     Provider(#[from] ark_model::ProviderError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
 }
 
+pub use plugin_tools::{PLUGINS_GUIDE, PLUGINS_OFFER};
 pub use schedule::ScheduleRunReceipt;
 pub use section_tools::{
     offered_link, SECTIONS_LIST, SECTIONS_OFFER, SECTIONS_READ, SECTIONS_WRITE,

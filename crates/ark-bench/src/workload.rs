@@ -508,7 +508,12 @@ pub async fn run(
                         } else if w.chat() {
                             let opts = TurnOptions {
                                 approvals: Some(Arc::new(ApprovalGate::new(approver.clone()))),
-                                tools: vec![o.chat_tools(), o.board_tools(), o.section_tools()],
+                                tools: vec![
+                                    o.chat_tools(),
+                                    o.board_tools(),
+                                    o.section_tools(),
+                                    o.plugin_tools(),
+                                ],
                                 ..Default::default()
                             };
                             ark.ask_session(&mut session, &spec.input, opts, |e| events.push(e))

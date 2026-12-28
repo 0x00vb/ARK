@@ -149,7 +149,7 @@ test("a file card and a thumbnail read in the agent's chat location", () => fixt
   await page.locator(".chat-view .file-card[aria-label=\"Open BRAND-GUIDE.md\"]").click();
   await page.locator("textarea.wb-editor, .fv-body").first().waitFor();
   await page.locator(".chat-view .file-card-image").first().waitFor({ state: "attached" });
-  await settle();
+  for (const until = Date.now() + 5000; !files(calls, "file_media").length && Date.now() < until;) await settle();
   const sessions = (op) => [...new Set(files(calls, op).map((r) => r.session))];
   assert.deepEqual(sessions("file_read"), ["agent-chat"]);
   assert.deepEqual(sessions("file_media"), ["agent-chat"], "the thumbnail is read there");

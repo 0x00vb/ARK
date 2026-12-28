@@ -1882,6 +1882,7 @@ impl Interaction {
                     o.chat_tools_in_zone(chat, self.zone().as_deref()),
                     o.board_tools(),
                     o.section_tools(),
+                    o.plugin_tools(),
                 ]
             })
             .collect()

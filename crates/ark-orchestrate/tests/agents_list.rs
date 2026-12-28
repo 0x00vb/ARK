@@ -297,6 +297,12 @@ async fn it_is_offered_only_on_the_persons_own_turn() {
     let (_dir, _ark, o) = setup(m.clone());
     o.set_persons_agents(Roster::of(Ok(everyone())));
     alfred(&o).await;
+    // Both or neither.
+    let offered = |n: usize| {
+        let has = m.indexed(n, "agents.list");
+        assert_eq!(m.indexed(n, "plugins.offer"), has, "{}", m.said_in(n));
+        has
+    };
     o.spawn(
         AgentSpec::new("lead")
             .model("m")
@@ -310,7 +316,7 @@ async fn it_is_offered_only_on_the_persons_own_turn() {
         .unwrap();
 
     o.run("alfred", said("hi")).await.unwrap();
-    assert!(m.indexed(0, "agents.list"), "the person's own turn has it");
+    assert!(offered(0), "the person's own turn has it");
 
     // Work another computer handed on is a chat turn, and not the person's own.
     let chat = o.start_thread("alfred").unwrap();
@@ -318,7 +324,7 @@ async fn it_is_offered_only_on_the_persons_own_turn() {
     handed.handed = Some(ExecutionMode::Auto);
     let before = m.count();
     o.run("alfred", handed).await.unwrap();
-    assert!(!m.indexed(before, "agents.list"), "a handed turn");
+    assert!(!offered(before), "a handed turn");
 
     // A scheduled run of something the person said is not their turn either.
     let s = o
@@ -332,7 +338,7 @@ async fn it_is_offered_only_on_the_persons_own_turn() {
     let run = o.tick_schedules(s.next_ms().unwrap()).await.remove(0);
     settled(&o, "alfred").await;
     assert!(o.task(&run).unwrap().person, "the run carries the flag");
-    assert!(!m.indexed(before, "agents.list"), "a scheduled run");
+    assert!(!offered(before), "a scheduled run");
 
     // A delegated task is not the person's, though its delegator's turn is.
     m.push(vec![
@@ -345,10 +351,10 @@ async fn it_is_offered_only_on_the_persons_own_turn() {
     ]);
     let before = m.count();
     o.run("lead", said("go")).await.unwrap();
-    assert!(m.indexed(before, "agents.list"), "the delegator's own turn");
+    assert!(offered(before), "the delegator's own turn");
     let worker = m.first_for("worker");
     assert!(worker > before);
-    assert!(!m.indexed(worker, "agents.list"), "a delegated task");
+    assert!(!offered(worker), "a delegated task");
 }
 
 #[tokio::test]

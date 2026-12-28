@@ -910,3 +910,80 @@ async fn an_agent_reads_a_sections_link_and_rows_whole() {
         assert!(seen.contains(&format!("number {n}\"")), "row {n}: {seen}");
     }
 }
+
+#[tokio::test]
+async fn an_agent_offers_its_own_plugins_and_nobody_elses() {
+    let load = |name: &str| calls(vec![("load_action", json!({ "name": name }))]);
+    let desk = |code: &str| {
+        json!({ "name": "Desk", "icon": "box", "code": code, "tables": [
+            { "role": "things", "title": "Things", "access": "write", "fields": [{ "name": "name", "label": "Name", "kind": "text" }] }] })
+    };
+    let mut broken = desk("ark.on(() => {})");
+    broken["tables"][0]["fields"][0] = json!({ "name": "name", "label": "Name", "kind": "photo" });
+    let model = Script::new(
+        "m",
+        vec![
+            load("plugins.guide"),
+            calls(vec![("plugins.guide", json!({}))]),
+            load("plugins.offer"),
+            calls(vec![("plugins.offer", broken)]),
+            calls(vec![("plugins.offer", desk("ark.on(() => {}) // 1"))]),
+            answer("[Desk](ark:plugins/x)"),
+        ],
+    );
+    let f = fixture(model.clone());
+    let o = orch(&f, vec![]);
+    for name in ["ann", "ben"] {
+        o.spawn(AgentSpec::new(name)).await.unwrap();
+    }
+    let said = |text: &str| {
+        let mut task = TaskSpec::new(text);
+        task.person = true;
+        task
+    };
+    o.run("ann", said("make me a desk")).await.unwrap();
+    let texts = model.texts();
+    let seen = texts.last().unwrap();
+    assert!(seen.contains("At most 100 ops a write"), "{seen}");
+    assert!(
+        seen.contains("Nothing is lent"),
+        "the example, whole: {seen}"
+    );
+    assert!(seen.contains("unknown variant `photo`"), "{seen}");
+
+    let store = &f.ark.engine().store;
+    let scope = f.project.id.as_str();
+    let offers = store.plugin_offers(scope).unwrap();
+    assert_eq!(offers.len(), 1);
+    let first = offers[0].clone();
+    let link = format!("[Desk](ark:plugins/{})", first.plugin.id);
+    assert!(seen.contains(&link), "{seen}");
+    assert_eq!(
+        (first.by.as_str(), first.plugin.version.as_str()),
+        ("ann", "1")
+    );
+    assert!(store.plugins(scope).unwrap().is_empty());
+    assert!(store.sections(scope).unwrap().is_empty());
+
+    // Another agent with the same name for it makes another; the same one, another version.
+    for (agent, code) in [("ben", "2"), ("ann", "3")] {
+        model.push(vec![
+            load("plugins.offer"),
+            calls(vec![(
+                "plugins.offer",
+                desk(&format!("ark.on(() => {{}}) // {code}")),
+            )]),
+            answer("Done."),
+        ]);
+        o.run(agent, said("make me a desk")).await.unwrap();
+    }
+    let mut now = store.plugin_offers(scope).unwrap();
+    now.sort_by_key(|offer| offer.by.clone());
+    let told: Vec<_> = now
+        .iter()
+        .map(|offer| (offer.by.as_str(), offer.plugin.version.as_str()))
+        .collect();
+    assert_eq!(told, [("ann", "2"), ("ben", "1")]);
+    assert_eq!(now[0].plugin.id, first.plugin.id);
+    assert_ne!(now[0].plugin.source, now[1].plugin.source);
+}

@@ -14,6 +14,7 @@ import { chatView, PLACED, writerAt } from "./chat-view.js";
 import { acceptDrops, uploadFolder } from "./drop.js";
 import { besideViews, besideDrag } from "./beside.js";
 import { setChip, withContext } from "./context-chips.js";
+import { diffLines, diffView, onNotes } from "./diff.js";
 import { Sidebar, ARK, agentKey, hiddenProjects, sidebarGrip } from "./sidebar.js";
 import { openRecent } from "./recent.js";
 import { Topbar } from "./topbar.js";
@@ -139,6 +140,7 @@ const api = {
   // The chat the person is in, `{ id, runtime, project }`, or null; `ark:chat` says it changed.
   currentChat: () => currentChat(),
   setChip,
+  diff: { lines: diffLines, view: diffView, onNotes },
   // The questions waiting for an answer, as `ark:approval` brought them (also those asked
   // before the app's code ran).
   approvals: () => [...state.approvals.values()],
@@ -277,6 +279,7 @@ const api = {
       else openArtifactTab(id, undefined, params, location);
     }).catch(() => openArtifactTab(id, undefined, params, location));
   },
+  openSide: (id, title, make, params) => scopedApi(currentLocation()).openSide(id, title, make, params),
   // A file of the project in a tab of its own: a spreadsheet, a document or text.
   openFile: (path, params) => {
     path = projectPath(path);
@@ -528,6 +531,10 @@ function scopedApi(location) {
     openFileTab(path, params, location, scoped);
   };
   scoped.mountFile = (el, path, params) => fileView(el, projectPath(path), scoped, params);
+  // One tab per `id` and place; `make(el, api, params)` may return `{ update(params) }`.
+  scoped.openSide = (id, title, make, params) => {
+    pane.openTab(resourceKey("side", location, id), title, "doc", (el, p) => make(el, scoped, p), params, { wide: true, api: scoped });
+  };
   scoped.openInvocation = (id) => {
     const key = resourceKey("inv", location, id);
     pane.openTab(key, `inv:${String(id).replace(/^inv:/, "").slice(0, 6)}`, "file", (el) => invocationView(el, scoped, id), undefined, { api: scoped });

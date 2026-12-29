@@ -2125,6 +2125,45 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .wb-entry[data-kind="sheet"] .ico { color: var(--sheet); }
 .wb-entry[data-kind="document"] .ico { color: var(--doc); }
 
+/* What an answer changed in the project: one quiet line, and its diff in the side pane. */
+.turn-changes { display: flex; align-self: flex-start; align-items: center; gap: 4px; min-height: 28px; margin: 4px 0; }
+.turn-changes .ico { width: 14px; height: 14px; }
+@media (pointer: coarse) { .turn-changes, .turn-diff-head button { min-height: 44px; } }
+.turn-diff-top { display: flex; }
+.turn-diff-all { margin-left: auto; }
+.turn-diff-note { padding: 8px 0; color: var(--text-3); font-size: 13px; }
+.turn-diff section { margin-top: 10px; }
+.turn-diff-head { display: flex; align-items: center; gap: 8px; }
+.turn-diff-name { display: flex; flex: 1; min-width: 0; min-height: 32px; align-items: center; gap: 6px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.turn-diff-name > .ico { flex: none; width: 14px; height: 14px; color: var(--text-3); transition: rotate 150ms var(--ease); }
+.turn-diff-name[aria-expanded="true"] > .ico { rotate: 90deg; }
+.turn-diff-file { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.turn-diff-dir { overflow: hidden; text-overflow: ellipsis; color: var(--text-3); font-size: 12px; }
+.turn-diff-tag { flex: none; color: var(--text-3); font-size: 12px; }
+.turn-diff-head .file-restore { min-height: 28px; margin: 0; border-radius: 999px; }
+
+/* One file's unified diff (diff.js), and a comment on one of its lines. */
+.git-lines { flex: 1; padding: 6px 0; border-radius: 10px; overflow: auto; background: var(--code-bg); color: var(--text-2); font: 12px/1.55 var(--mono); }
+.git-ln { display: flex; align-items: flex-start; width: max-content; min-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
+button.git-ln { cursor: pointer; }
+button.git-ln:hover { background: var(--hover); }
+button.git-ln:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }
+.git-ln[data-kind="add"] { background: color-mix(in srgb, var(--ok) 13%, transparent); }
+.git-ln[data-kind="del"] { background: color-mix(in srgb, var(--err) 11%, transparent); }
+.git-ln[data-kind="add"]:hover { background: color-mix(in srgb, var(--ok) 20%, transparent); }
+.git-ln[data-kind="del"]:hover { background: color-mix(in srgb, var(--err) 18%, transparent); }
+.git-n { flex: none; width: 4ch; padding-right: 1ch; color: var(--text-3); text-align: right; user-select: none; }
+.git-code { padding: 0 12px 0 1ch; white-space: pre; }
+/* The lines a diff skips are a quiet gap; the line numbers say where it goes on. */
+.git-hunk:not(:first-child) { height: 14px; border-top: 1px solid var(--hair); margin-top: 6px; }
+.git-note { position: sticky; left: 0; display: flex; align-items: center; gap: 8px; padding: 8px 10px 10px 40px; color: var(--text); font: 13px/1.4 var(--font); white-space: pre-wrap; }
+.git-note > .ico { flex: none; color: var(--text-3); }
+.git-note .git-message { background: var(--card); }
+.git-more { display: block; margin: 8px auto 2px; }
+@media (pointer: coarse) { .git-ln { min-height: 32px; align-items: center; } }
+.git-message { min-width: 0; flex: 1; height: 34px; border: 1px solid var(--hair); border-radius: 999px; padding: 0 14px; background: var(--sunken); color: var(--text); outline: 0; }
+.git-message:focus { border-color: color-mix(in srgb, var(--accent) 45%, var(--hair)); }
+
 .turn-files { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin: 12px 0 4px; }
 .file-card {
   display: inline-flex; align-items: center; gap: 12px;

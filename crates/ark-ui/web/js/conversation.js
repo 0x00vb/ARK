@@ -13,6 +13,7 @@ import { kindOf, kindNoun, KIND_ICON, shownName } from "./file.js";
 import { greetingFor } from "./greeting.js";
 import { plainFailure } from "./failure.js";
 import { thumb, baseName } from "./thumbs.js";
+import { changesView, deliverable, restorer } from "./turn-changes.js";
 import { Reader, readable } from "./reader.js";
 import { setFileLinkMark } from "./md.js";
 
@@ -397,6 +398,7 @@ class TurnView {
     this.links = new Set();
     /// Files the turn changed or removed: the version from before its first change (ADR 0034).
     this.before = new Map();
+    this.changes = [];
     this.started = performance.now();
     // A picture sent alone has its file name for text: the pictures say it already.
     const said = input === images.map((i) => baseName(i.path)).join(", ") ? null : input;
@@ -569,6 +571,7 @@ class TurnView {
     if (a.link) this.links.add(a.link);
     for (const b of a.before || []) if (!this.before.has(b.path)) this.before.set(b.path, b.artifact);
     const row = this.rows.get(a.call);
+    if (row && (a.files?.length || a.before?.length)) this.changes.push({ row, files: a.files || [], before: a.before || [] });
     if (!row) return;
     const ok = ev ? ev.ok : a.tone !== "error";
     // Replayed from records: "warning" is a call cut short by the stop, or never run.
@@ -705,17 +708,36 @@ class TurnView {
     this.keepWorkingLast();
   }
 
-  /// The files the turn wrote, each a card that opens it beside the conversation, then the ones
-  /// it removed. A file the turn changed or removed can be put back as it was before.
+  /// What the turn made for the person, each a card that opens it beside the conversation, then
+  /// one line for what it changed in the project.
   fileCards() {
     this.agent.querySelector(".turn-files")?.remove();
+    this.agent.querySelector(".turn-changes")?.remove();
     const all = [...new Set([...this.files, ...this.before.keys()])];
+    const made = all.filter((path) => deliverable(path, !this.before.has(path)));
     // A few files are links, as in the answer; one the answer links to already is not repeated.
-    const few = all.filter((path) => kindOf(path) !== "image").length <= FEW_FILES;
+    const few = made.filter((path) => kindOf(path) !== "image").length <= FEW_FILES;
     const said = few ? this.linkFiles(all) : new Set();
-    const paths = all.filter((path) => !said.has(path) || kindOf(path) === "image" || this.before.has(path));
-    if (!paths.length) return;
-    this.agent.append(h(`div.turn-files${few ? ".few" : ""}`, paths.map((path) => fileCard(this.api, path, this.files.has(path), this.before.get(path), (card) => this.thread.openFile(path, card)))));
+    const paths = made.filter((path) => !said.has(path) || kindOf(path) === "image" || this.before.has(path));
+    if (paths.length) this.agent.append(h(`div.turn-files${few ? ".few" : ""}`, paths.map((path) => fileCard(this.api, path, this.files.has(path), this.before.get(path), (card) => this.thread.openFile(path, card)))));
+    const changed = all.filter((path) => !made.includes(path));
+    if (!changed.length || !this.api.openSide) return;
+    this.agent.append(h("button.link.turn-changes", { type: "button", onclick: () => this.openChanges(changed) },
+      `${changed.length} file${changed.length > 1 ? "s" : ""} changed`, icon("chevron-right")));
+  }
+
+  openChanges(paths) {
+    const location = this.location && { ...this.location };
+    const calls = this.changes.map((c) => ({ ...c, files: c.files.filter((p) => paths.includes(p)), before: c.before.filter((b) => paths.includes(b.path)) }))
+      .filter((c) => c.files.length || c.before.length);
+    const turn = {
+      key: this.key ?? `${this.index}:${calls.map((c) => c.row.dataset.n).join(",")}:${paths.join("\n")}`,
+      files: paths.map((path) => ({ path, before: this.before.get(path), removed: !this.files.has(path) })),
+      calls,
+      detail: (c) => (typeof this.thread.inspect === "function" ? this.thread.inspect(this, c.row)
+        : (location && this.api.at ? this.api.at(location) : this.api).call("call", { index: this.index, n: Number(c.row.dataset.n) })),
+    };
+    this.api.openSide("turn-changes", "Changed files", changesView, turn);
   }
 
   /// The way to what the turn left to look at, when the answer does not give it.
@@ -761,6 +783,7 @@ class TurnView {
 
   done(msg) {
     this.live = false;
+    this.index = msg.index ?? this.index;
     clearInterval(this.timer);
     this.workEl?.remove();
     this.workEl = null;
@@ -821,30 +844,12 @@ function fileCard(api, path, here, before, show) {
     }).catch(() => {});
   }
   if (!before) return card;
-  let version = before;
-  let restored = false;
-  const label = h("span", "Restore");
-  const btn = h("button.file-restore", { type: "button", title: "Put the file back as it was before this turn" }, icon("undo"), label);
-  btn.onclick = async () => {
-    btn.disabled = true;
-    try {
-      const r = await api.call("file_restore", { artifact: version });
-      restored = !restored;
-      card.disabled = false;
-      card.setAttribute("aria-label", `Open ${name}`);
-      open.hidden = false;
-      sub.textContent = kindNoun(kind, path);
-      if (r.undo) version = r.undo;
-      label.textContent = restored ? "Undo" : "Restore";
-      btn.title = restored ? "Put back this turn's version" : "Put the file back as it was before this turn";
-      btn.hidden = !r.undo;
-      api.toast(restored ? `${name} is back as it was before this turn.` : `${name} has this turn's changes again.`);
-    } catch (e) {
-      api.toast(e.message);
-    } finally {
-      btn.disabled = false;
-    }
-  };
+  const { btn } = restorer(api, name, before, () => {
+    card.disabled = false;
+    card.setAttribute("aria-label", `Open ${name}`);
+    open.hidden = false;
+    sub.textContent = kindNoun(kind, path);
+  });
   return h("div.file-item", card, btn);
 }
 

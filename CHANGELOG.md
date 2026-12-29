@@ -20,6 +20,14 @@
 - Send is always in the message box, off while there is nothing to send.
 - A page stylesheet that styles `.sidebar`, `.sidebar-foot-row` or `.profile` needs a look: the list is `.side-panel`, the rail is `.rail`, and `--rail-bg` and `--panel-bg` paint them.
 
+### Changed
+
+- Under an answer, the project files it changed are one line ("3 files changed") instead of a card each. It opens that answer's changes beside the chat, file by file, with Restore and Restore all. Spreadsheets, documents, PDFs, images and other files made to open or send stay cards.
+
+### Added
+
+- `ark.diff` (`lines`, `view`, `onNotes`): one unified diff view, with comments on lines, for an app's own diffs.
+
 ## [0.75.0] - 2026-12-28
 
 ### Breaking

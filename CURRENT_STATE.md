@@ -1,3 +1,14 @@
+# On branch `plugins2`, not merged: files and a calendar for plugins (2026-12-29)
+
+| Item | State |
+|---|---|
+| Where | Branch `plugins2`, three commits over c0c35998. Design `../board/evidence/vault-social-20261228/DESIGN-SLICE3.md`, slices 1 to 3 |
+| Change | A file field holds up to 10 files; a plugin's `files` part shows a row's files and its code hears only the count; a plugin's `calendar` part. ADR 0173 and 0174 amendments |
+| Tests | ark-core, ark-store, ark-orchestrate, ark-ui `plugins`, `sections`, `agent_files`, page scenarios 79 of 79, node tests, clippy, hygiene. Not the whole `ci.sh` |
+| Not verified | A real phone or touch emulation, Desktop's window, a live model writing these parts, two real computers |
+| Waits | A project on another computer, the iPhone app. Slices 4 to 6 of the design |
+| Pictures | `../board/evidence/vault-social-20261228/built-slice3/` |
+
 # Core 0.77.0: the Vault (ADR 0179) (2026-12-29)
 
 | Item | State |
@@ -130,7 +141,7 @@
 | Item | State |
 |---|---|
 | Where | On main, not tagged: the three sections below, and what their gate found |
-| Gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on fdfb1df7, 598 s, every step passed: Rust 2564 of 2564, page scenarios 80 of 80, node 72 of 72, WebKit 458 (1 skipped), release build, simulated bench. Only this file changed after. Five rounds before it failed or were stopped. Log `../board/evidence/sections-20261228/charts/ci.log` |
+| Gate | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on fdfb1df7, 598 s, every step passed: Rust 2564 of 2564, page scenarios 79 of 79, node 72 of 72, WebKit 458 (1 skipped), release build, simulated bench. Only this file changed after. Five rounds before it failed or were stopped. Log `../board/evidence/sections-20261228/charts/ci.log` |
 | Plugins in Chromium | None started there, so none would on Windows: `TEMPORARY`, a constant of its worker, cannot be deleted. The cleaning leaves a constant that is a plain value. The three plugin test files and both plugin scenarios pass in Chromium (`ARK_UI_BROWSER=chromium`) |
 | A chat behind its store | A chat opened while an agent works in it stayed empty when the agent ended, and the next answer there could not be stored. `Interaction::catch_up`, when a task ends and before each turn |
 | Also found | A menu in the list of notes closed at any news; the head of a list whose first read failed was out of sight; the ResizeObserver error of the Terminal test (card e717e507): 3 of 48 under load before, 0 of 48 after |

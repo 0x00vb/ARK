@@ -3086,14 +3086,20 @@ for (const coarse of [false, true]) test(`Search names commands with no type wor
 test("on a phone the chosen Settings page is in view", () => fixture(async (page) => {
   await page.evaluate(() => {
     for (const id of ["account", "models", "computers", "appearance", "updates"]) window.ark.setting({ id, title: `The ${id} page`, render(el) { el.textContent = id; } });
-    window.ark.openSettings("updates");
+    window.ark.openSettings("skills");
   });
-  await page.waitForFunction(() => {
+  const inView = () => page.waitForFunction(() => {
     const list = document.querySelector(".settings-list"), on = list?.querySelector('[aria-current="true"]');
     if (!on) return false;
     const row = list.getBoundingClientRect(), at = on.getBoundingClientRect();
     return at.left >= row.left - 1 && at.right <= row.right + 1;
   });
+  await inView();
+  // Opening it again, or news from the runtime, draws the row of pages again.
+  await page.evaluate(() => { window.ark.setting({ id: "late", title: "A page added late", render() {} }); window.ark.openSettings("skills"); });
+  await page.locator('.settings-list [data-page="late"]').waitFor({ state: "attached" });
+  await page.waitForTimeout(200);
+  await inView();
 }, { width: 390, coarse: true }));
 
 for (const inDialog of [false, true]) test(`a shared list picks by keyboard${inDialog ? " inside a dialog" : ""}`, () => fixture(async (page) => {

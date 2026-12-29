@@ -164,6 +164,9 @@ impl Command for Waiting {
         "waiting",
         "What waits for you in any project: questions, work that failed, results"
     );
+    fn works_held(&self) -> bool {
+        true
+    }
     fn usage(&self) -> &str {
         "[<n> [once|session|always|deny] | clear]"
     }

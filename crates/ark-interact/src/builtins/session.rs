@@ -13,6 +13,9 @@ pub struct Help;
 #[async_trait::async_trait]
 impl Command for Help {
     meta!("help", "Show commands and keys");
+    fn works_held(&self) -> bool {
+        true
+    }
     fn aliases(&self) -> &[&str] {
         &["?"]
     }
@@ -69,6 +72,9 @@ impl Command for New {
         "new",
         "Start a new session (working state and evidence are kept)"
     );
+    fn works_held(&self) -> bool {
+        true
+    }
     async fn run(&self, ix: &mut Interaction, _args: &str) -> anyhow::Result<Reply> {
         ix.new_session()?;
         Ok(Report::new()
@@ -81,6 +87,9 @@ pub struct Resume;
 #[async_trait::async_trait]
 impl Command for Resume {
     meta!("resume", "Continue an earlier session");
+    fn works_held(&self) -> bool {
+        true
+    }
     fn usage(&self) -> &str {
         "[session]"
     }
@@ -123,6 +132,9 @@ pub struct Sessions;
 #[async_trait::async_trait]
 impl Command for Sessions {
     meta!("sessions", "List sessions in this project");
+    fn works_held(&self) -> bool {
+        true
+    }
     fn aliases(&self) -> &[&str] {
         &["chats"]
     }
@@ -232,6 +244,9 @@ impl Command for ProjectCmd {
         "project",
         "List projects, or switch: /project <name> (created if new)"
     );
+    fn works_held(&self) -> bool {
+        true
+    }
     fn usage(&self) -> &str {
         "[name]"
     }

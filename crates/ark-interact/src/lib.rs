@@ -18,6 +18,7 @@
 //! nothing about terminals, windows, HTML or ANSI codes.
 
 pub mod activity;
+pub mod agent_commands;
 pub mod approval;
 pub mod attention;
 mod builtins;
@@ -46,6 +47,9 @@ pub mod trace;
 pub mod work;
 
 pub use activity::{Activity, ActivityKind};
+pub use agent_commands::{
+    AgentChat, AgentChatCommand, AgentCommand, AgentCommandCall, AGENT_CHAT_COMMANDS,
+};
 pub use approval::{
     approval_choices, approval_title, approval_title_as, ChannelApprover, Choice, PendingApproval,
 };

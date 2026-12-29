@@ -1225,7 +1225,7 @@ impl std::error::Error for Older {}
 
 /// A computer on an older version does not know an operation, or does not take it from another
 /// computer: say the one thing that helps.
-fn older(place: &str, error: anyhow::Error) -> anyhow::Error {
+pub(super) fn older(place: &str, error: anyhow::Error) -> anyhow::Error {
     let words = error.to_string();
     // The last: a field with several files, which it reads as one path (ADR 0174).
     if words.contains("unknown variant")

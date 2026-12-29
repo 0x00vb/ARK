@@ -7,6 +7,13 @@
 - `ark_orchestrate::UnattendedComputerGrant` and `GrantWindow` are gone, with `Orchestrator::computer_unattended`, `set_computer_unattended` and `revoke_computer_unattended`, and the window calls `computer_unattended_get`, `_set` and `_revoke`. Set the agent's `allow_mutate` (ADR 0181).
 - `Orchestrator::acts_unasked` returns `bool`, not a `Result`.
 - `ark.action` has no `where: "team"`.
+- `ark_interact::CommandInfo` has a new field, `remote`, and `ResourceOperationKind` a new variant, `AgentCommand`: a struct literal and an exhaustive match need them.
+
+### Added
+
+- `/` in a chat with an agent lists its commands: `/new` (or `/clear`), `/resume`, `/model`, `/compact`, `/skills` and `/stop`. `/compact` and `/skills` run on the computer the chat is on and answer in the chat. They are not sent to the agent. An app gives `ark.chatView` an `agent` to get them.
+- `ark_interact::agent_commands`, the resource operation `agent_command` and `hello`'s `agent_commands`. `ark_interact::skills::agent_report`.
+- `Command::works_held` and `CommandInfo::remote`: which commands of ARK's own chat work while it is on another computer. The page no longer keeps that list.
 
 ### Changed
 

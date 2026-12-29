@@ -118,6 +118,8 @@ const api = {
   // hello says so). A chat asks `ark.at(location).agentChatFiles()`, which is also false for a
   // computer whose ARK is too old.
   agentChatFiles: () => !!state.agentChatFiles,
+  // The `/` list of an agent's chat (`ark_interact::agent_commands`).
+  agentCommands: () => state.agentCommands || [],
   // Open a server ARK started on another computer here (ADR 0164); null where it cannot.
   portOpener: (location) => {
     const summary = [activeSummary(), state.summary, ...[...secondaryChats.values()].map((c) => c.summary)]
@@ -384,6 +386,7 @@ const RESOURCE_METHODS = {
   graph: ["project", "graph"], task_trace: ["project", "task_trace"], task: ["project", "task"], task_call: ["project", "task_call"], orch_events: ["project", "orch_events"],
   agents: ["project", "agents"], create_agent: ["project", "create_agent"], spawn_agent: ["project", "spawn_agent"], submit_task: ["project", "submit_task"],
   agent_conversation_start: ["project", "agent_conversation_start"], agent_conversations: ["project", "agent_conversations"],
+  agent_command: ["project", "agent_command"],
   work_admit: ["project", "work_admit"], work_receipt: ["project", "work_receipt"], work_execute: ["project", "work_execute"],
   work_answer: ["project", "work_answer"], work_cancel: ["project", "work_cancel"],
   work_get: ["project", "work_get"],
@@ -2673,6 +2676,7 @@ async function bootOnce(again) {
   state.fileSnapshots = !!hello.file_snapshots;
   state.taskImages = !!hello.images;
   state.agentChatFiles = !!hello.agent_chat_files;
+  state.agentCommands = hello.agent_commands || [];
   setFileKinds(hello.file_kinds, hello.kind_nouns);
   state.commands = hello.commands || [];
   composer.commands = state.commands;

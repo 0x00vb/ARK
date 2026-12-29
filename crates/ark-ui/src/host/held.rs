@@ -724,8 +724,8 @@ impl Host {
                         "the resource location does not match its chat"
                     )));
                 }
-                Some(
-                    self.on_place(
+                let answer = self
+                    .on_place(
                         &chat,
                         "chat_resource",
                         json!({
@@ -734,8 +734,12 @@ impl Host {
                             "operation": params["operation"],
                         }),
                     )
-                    .await,
-                )
+                    .await;
+                Some(if params["operation"]["kind"] == "agent_command" {
+                    answer.map_err(|error| super::placed::older(&chat.place, error))
+                } else {
+                    answer
+                })
             }
             "summary" => {
                 let chat = self.shown_held()?;

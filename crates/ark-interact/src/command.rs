@@ -74,6 +74,11 @@ pub trait Command: Send + Sync {
     fn aliases(&self) -> &[&str] {
         &[]
     }
+    /// Whether it also works while the chat is on another computer: it moves around this
+    /// window and touches nothing of the chat.
+    fn works_held(&self) -> bool {
+        false
+    }
     /// The `/help` group it is listed under.
     fn group(&self) -> &str {
         "Commands"
@@ -89,6 +94,9 @@ pub struct CommandInfo {
     pub usage: String,
     pub aliases: Vec<String>,
     pub group: String,
+    /// [`Command::works_held`].
+    #[serde(default)]
+    pub remote: bool,
 }
 
 impl CommandInfo {
@@ -99,6 +107,7 @@ impl CommandInfo {
             usage: c.usage().to_string(),
             aliases: c.aliases().iter().map(|a| a.to_string()).collect(),
             group: c.group().to_string(),
+            remote: c.works_held(),
         }
     }
 }

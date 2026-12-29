@@ -61,7 +61,10 @@ use ark_interact::inspect::{
 use ark_interact::interaction::load_trace;
 use ark_interact::orchestration::{event_line, Control, ControlOutcome};
 use ark_interact::trace::interpret;
-use ark_interact::{Effect, Interaction, Labels, PendingApproval, TurnControl};
+use ark_interact::{
+    AgentChat, AgentCommand, AgentCommandCall, Effect, Interaction, Labels, PendingApproval, Reply,
+    Report, TurnControl,
+};
 use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault, VaultError};
 use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
 use ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer, SignInHeld, SIGN_IN_GRANT};
@@ -2978,6 +2981,59 @@ impl Host {
         orchestrator.ok_or_else(|| anyhow::anyhow!("this app runs a single agent"))
     }
 
+    /// A command typed in an agent's chat: the reply to draw there. Nothing reaches the model
+    /// and nothing is stored as a message.
+    async fn agent_command(
+        self: &Arc<Self>,
+        r: &ResourceRef,
+        input: Value,
+    ) -> anyhow::Result<Value> {
+        let call: AgentCommandCall = serde_json::from_value(input)?;
+        let o = self.resource_orchestrator(r).await?;
+        let agent = o
+            .agent(&call.agent)
+            .ok_or_else(|| anyhow::anyhow!("there is no agent `{}` here", call.agent))?;
+        let top = o.project().id.clone();
+        let reply = match call.command {
+            AgentCommand::Skills => Reply::report(ark_interact::skills::agent_report(
+                &self.engine,
+                &top,
+                &agent.spec.skills,
+            )),
+            AgentCommand::Compact => {
+                let chat = match call.chat {
+                    AgentChat::First => agent.session.clone(),
+                    AgentChat::New => None,
+                    AgentChat::Id(id) => Some(id),
+                };
+                let Some(chat) = chat else {
+                    return Ok(serde_json::to_value(Reply::report(
+                        Report::new().note("This chat is empty."),
+                    ))?);
+                };
+                let scope = ark_interact::ark_orchestrate::agent_chat_scope(
+                    &self.engine,
+                    top.as_str(),
+                    &chat,
+                )?
+                .filter(|scope| scope.as_str() == agent.scope)
+                .ok_or_else(|| anyhow::anyhow!("that is not a chat of this agent"))?;
+                // A turn saves the chat when it ends, over what compaction wrote.
+                anyhow::ensure!(
+                    !o.threads(&call.agent)?
+                        .iter()
+                        .any(|t| t.id == chat && t.running.is_some()),
+                    "This chat is at work. Try again when it is done."
+                );
+                // Read from the store now: a conversation kept open here may be behind it.
+                let conv = self.open_sibling(Some(&chat), &scope)?;
+                let mut ix = conv.ix.lock().await;
+                ix.execute("/compact").await
+            }
+        };
+        Ok(serde_json::to_value(reply)?)
+    }
+
     /// What a request asks of an agent's folder: a full path sets it, `null` goes back to the
     /// project's, and an absent `path` clears it only when `absent_clears` (the older call).
     pub(super) fn folder_change(
@@ -4327,6 +4383,7 @@ impl Host {
                 let o = self.resource_orchestrator(&r).await?;
                 self.lower_agents(&o, &project, input).await
             }
+            O::AgentCommand => self.agent_command(&r, input).await,
             O::AgentConversationStart => Ok(json!({
                 "conversation": self.resource_orchestrator(&r).await?.start_thread(&s("agent"))?,
             })),
@@ -5651,6 +5708,7 @@ impl Host {
                     "summary": summary,
                     "ui": self.info,
                     "commands": self.commands,
+                    "agent_commands": ark_interact::AGENT_CHAT_COMMANDS,
                     "running": running,
                     "live": live,
                     "seq": seq,

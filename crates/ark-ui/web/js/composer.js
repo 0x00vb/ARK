@@ -18,8 +18,6 @@ let composerNumber = 0;
 /// The most images one message carries (the host refuses more).
 const MAX_IMAGES = 8;
 
-const REMOTE_COMMANDS = new Set(["new", "resume", "project", "sessions", "help", "waiting"]);
-
 /// The models of a backend a person can chat with. The runtime marks them (`chat`, ADR 0144);
 /// a runtime from before the mark lists plain ids, and embedding models are left out by name.
 export function chatOptions(b) {
@@ -59,6 +57,8 @@ export class Composer {
     this.running = false;
     this.commands = [];
     this.slashIndex = 0;
+    /// An agent's chat: its list is already what works there, and picking one runs it.
+    this.runsPicked = !!elements.runsPicked;
     this.caret = this.input.selectionEnd || 0;
 
     this.send.append(h("span.send-icon.go", icon("arrow-up")), h("span.send-icon.stop", icon("stop")));
@@ -350,6 +350,11 @@ export class Composer {
       if ((e.key === "Tab" || e.key === "Enter") && items.length && !e.shiftKey) {
         const pick = items[this.slashIndex]?.dataset.name;
         const typed = this.input.value.trim();
+        if (pick && this.runsPicked && e.key === "Enter") {
+          e.preventDefault();
+          this.pick(pick);
+          return;
+        }
         if (pick && (e.key === "Tab" || typed !== `/${pick}`)) {
           e.preventDefault();
           this.set(`/${pick} `);
@@ -477,7 +482,7 @@ export class Composer {
     }
     const q = m[1].toLowerCase();
     const remote = this.api.summary()?.place || this.api.pendingPlace?.();
-    const items = this.commands.filter((c) => (!remote || REMOTE_COMMANDS.has(c.name))
+    const items = this.commands.filter((c) => (this.runsPicked || !remote || c.remote)
       && (c.name.startsWith(q) || c.aliases.some((a) => a.startsWith(q))));
     if (!items.length) {
       this.slash.hidden = true;
@@ -490,7 +495,7 @@ export class Composer {
         h("span.slash-sum", c.summary));
       row.addEventListener("mousedown", (e) => {
         e.preventDefault();
-        this.set(`/${c.name} `);
+        this.pick(c.name);
       });
       this.slash.append(row);
     }
@@ -499,11 +504,17 @@ export class Composer {
     this.paintSlash();
   }
 
+  pick(name) {
+    if (!this.runsPicked) return this.set(`/${name} `);
+    this.input.value = `/${name}`;
+    this.submit();
+  }
+
   commandAvailable(text) {
     if (!this.api.summary()?.place && !this.api.pendingPlace?.()) return true;
     const word = text.trim().slice(1).split(/\s+/, 1)[0].toLowerCase();
     const command = this.commands.find((c) => c.name === word || c.aliases.includes(word));
-    return !!command && REMOTE_COMMANDS.has(command.name);
+    return !!command?.remote;
   }
 
   paintSlash() {

@@ -1746,7 +1746,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 }
 .drop-hint-box { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: var(--accent); }
 
-.palette#slash {
+.palette.slash {
   position: absolute; bottom: calc(100% - 10px); left: 28px; right: 28px;
   background: var(--card); border-radius: 14px; box-shadow: var(--shadow-menu);
   padding: 6px; max-height: 320px; overflow-y: auto; z-index: 20;

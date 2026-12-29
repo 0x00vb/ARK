@@ -109,6 +109,7 @@ pub(crate) fn crosses(operation: ResourceOperationKind) -> bool {
         | O::TerminateAgent
         | O::AgentConversations
         | O::AgentConversationStart
+        | O::AgentCommand
         | O::AgentFolder
         | O::SubmitTask
         | O::CancelTask
@@ -192,6 +193,7 @@ pub(crate) fn on_any_chat(operation: ResourceOperationKind) -> bool {
             | O::Agents
             | O::AgentConversations
             | O::AgentConversationStart
+            | O::AgentCommand
             | O::SubmitTask
             | O::Task
             | O::TaskTrace
@@ -271,6 +273,10 @@ pub(crate) fn resource_allowed(params: &Value) -> Result<(), String> {
         return refused("That operation");
     }
     match operation.kind {
+        // Skills stay on their computer, in an agent's chat too.
+        ResourceOperationKind::AgentCommand if operation.input["command"] != "compact" => {
+            refused("The list of skills")
+        }
         // Only a person's chat turn: the bounded form, which takes nothing but its words.
         ResourceOperationKind::SubmitTask if operation.input.get("request_id").is_none() => {
             refused("A task without a request id")
@@ -603,5 +609,18 @@ mod tests {
         );
         assert!(allowed("dictation_begin", &json!({ "place": "desk" })).is_err());
         assert!(allowed("dictation_begin", &json!({})).is_err());
+    }
+
+    #[test]
+    fn an_agent_chats_compaction_is_open_and_its_skills_are_not() {
+        let command = |name| {
+            resource(
+                "project",
+                "agent_command",
+                json!({ "agent": "a", "chat": "first", "command": name }),
+            )
+        };
+        assert!(allowed("chat_resource", &command("compact")).is_ok());
+        assert!(allowed("chat_resource", &command("skills")).is_err());
     }
 }

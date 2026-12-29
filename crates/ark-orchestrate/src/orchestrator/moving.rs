@@ -90,15 +90,17 @@ pub enum MoveRefusal {
     },
     #[error("`{agent}` is being moved to {to}: cancel the move or use it here first")]
     Moving { agent: String, to: String },
-    #[error("there is another agent named `{0}` there: delete that one first, or keep this one where it is")]
+    #[error(
+        "another agent is already named `{0}`: delete one of the two, or keep this one where it is"
+    )]
     Another(String),
     #[error("`{0}` has more memory, notes or schedules than one move can carry, so it stays where it is")]
     TooLarge(String),
-    #[error("there is no room for `{0}` there: delete some schedules or memory there first")]
+    #[error("no room for `{0}`: delete some schedules or memory first")]
     Full(String),
-    #[error("something there already has the id of a schedule or memory of `{0}`, so it stays where it is")]
+    #[error("the id of a schedule or memory of `{0}` is already taken, so it stays where it is")]
     Clash(String),
-    #[error("`{agent}` uses the model {model}, which is not ready on this computer: set it up there or give `{agent}` another model, then move it")]
+    #[error("`{agent}` uses the model {model}, which is not ready there: set it up there or give `{agent}` another model, then move it")]
     Model { agent: String, model: String },
     #[error("that move was cancelled")]
     Cancelled,
@@ -126,6 +128,8 @@ pub enum Carry {
         /// The computer that has it, as the person reads it there.
         from: String,
         runtime: String,
+        /// It comes back to the computer the person uses.
+        home: bool,
         bundle: Box<Bundle>,
     },
     /// Of the computer it goes to: wake it.
@@ -220,10 +224,14 @@ impl Inner {
         record.map_or(Ok(()), |record| self.may_start(&record))
     }
 
-    /// An agent placed on another computer keeps its name here.
+    /// A placed agent keeps its name here until it ends there: then its row goes with the name.
     pub(super) fn not_placed(&self, agent: &str) -> Result<(), OrchError> {
         let key = format!("{}:{agent}", self.project.id);
         match self.engine.store.get_record(PLACED_AGENT, &key)? {
+            Some(at) if at["record"]["state"] == "terminated" => {
+                self.engine.store.delete_record(PLACED_AGENT, &key)?;
+                Ok(())
+            }
             Some(at) if at["mirror"] != true => Err(OrchError::NotAllowed(format!(
                 "`{agent}` is on {}, so the name is taken",
                 at["place"].as_str().unwrap_or("another computer")
@@ -391,9 +399,10 @@ impl Orchestrator {
                 id,
                 from,
                 runtime,
+                home,
                 bundle,
             } => self
-                .take(&id, from, runtime, bundle)
+                .take(&id, (from, runtime), home, bundle)
                 .await
                 .map(|()| Reply::Done),
             Carry::Start { id } => self.start(id).await.map(|agent| Reply::Started {
@@ -639,8 +648,8 @@ impl Orchestrator {
     async fn take(
         &self,
         id: &str,
-        from: String,
-        runtime: String,
+        (from, runtime): (String, String),
+        home: bool,
         bundle: Box<Bundle>,
     ) -> Result<(), OrchError> {
         let _guard = self.inner.conversations.lock().await;
@@ -651,28 +660,30 @@ impl Orchestrator {
         }
         let name = bundle.spec.name.clone();
         self.ready(&name, &bundle.moves)?;
-        // Its model is never swapped for another: refused while nothing is sealed.
+        // Never swapped for another. Coming home it is kept, ready or not.
         self.inner.admits(&bundle.spec)?;
-        let ready = self.inner.prepared(&bundle.spec).await;
-        if let Some(model) = &bundle.spec.model {
-            let models = &self.inner.models;
-            let listed = !model.contains(':')
-                || ark_runtime::worker::parse_spec(model).is_some()
-                || models.validate_selection(model).await.is_ok()
-                || models
-                    .validate_selection(&format!("{model}:latest"))
-                    .await
-                    .is_ok();
-            if !listed || ready.is_err() {
-                let model = model.strip_prefix("agent:").unwrap_or(model);
-                return Err(MoveRefusal::Model {
-                    agent: name,
-                    model: model.replace(':', " "),
+        if !home {
+            let ready = self.inner.prepared(&bundle.spec).await;
+            if let Some(model) = &bundle.spec.model {
+                let models = &self.inner.models;
+                let listed = !model.contains(':')
+                    || ark_runtime::worker::parse_spec(model).is_some()
+                    || models.validate_selection(model).await.is_ok()
+                    || models
+                        .validate_selection(&format!("{model}:latest"))
+                        .await
+                        .is_ok();
+                if !listed || ready.is_err() {
+                    let model = model.strip_prefix("agent:").unwrap_or(model);
+                    return Err(MoveRefusal::Model {
+                        agent: name,
+                        model: model.replace(':', " "),
+                    }
+                    .into());
                 }
-                .into());
             }
+            ready?;
         }
-        ready?;
         admit(&name, &bundle)?;
         // Both are written by id: one kept here for another agent stays as it is.
         let store = &self.inner.engine.store;

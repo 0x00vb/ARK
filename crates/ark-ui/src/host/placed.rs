@@ -696,22 +696,6 @@ impl Host {
             .ok_or_else(|| anyhow::anyhow!("no agent `{agent}` in `{}`", project.id))
     }
 
-    /// End the agent here once a computer holds it (finishes a move ARK 0.76.2 or earlier
-    /// stopped half way).
-    pub(super) async fn settle_away(&self, project: &Project, agent: &str) -> anyhow::Result<()> {
-        let o = self.siblings.project_orchestrator(&project.id)?;
-        if self.local_agent(project, agent).await?.state != AgentState::Terminated {
-            self.control_on(
-                &o,
-                Control::Terminate {
-                    agent: agent.to_string(),
-                },
-            )
-            .await?;
-        }
-        Ok(())
-    }
-
     /// Delete an agent that runs on another computer: it ends there and is forgotten here.
     pub(super) async fn placed_end(
         &self,
@@ -756,6 +740,11 @@ impl Host {
         let Some(ended) = ended_read(&self.engine.store, project, agent) else {
             return Ok(false);
         };
+        let here = self.local_agent(&self.top_project(project)?, agent).await;
+        anyhow::ensure!(
+            !here.is_ok_and(|a| a.state != AgentState::Terminated),
+            "another agent is named `{agent}` now: delete that one first, then undo"
+        );
         let chat = self
             .held_chat(&ended.session)
             .ok_or_else(|| anyhow::anyhow!("{} no longer holds `{agent}`", ended.place))?;

@@ -2,7 +2,7 @@
 
 | Item | State |
 |---|---|
-| Change | ADR 0114 amendment. `ark-orchestrate/src/orchestrator/moving.rs`, `ark-ui/src/host/moving.rs`, resource operation `agent_carry`, `agent_move` in `hello`. Fifth review's B1 to B5 and S1 to S10, and sixth review's B1 to B3, S1 to S4 and nit (`REVIEW-MOVE5.md`) fixed |
+| Change | ADR 0114 amendment. `ark-orchestrate/src/orchestrator/moving.rs`, `ark-ui/src/host/moving.rs`, resource operation `agent_carry`, `agent_move` in `hello`. Fifth review's B1 to B5 and S1 to S10, and sixth review's B1 to B3, S1 to S4 and nit (`REVIEW-MOVE5.md`) fixed, with the two B2 sequences its recheck left |
 | Tests | `crates/ark-ui/tests/places/moving.rs` cuts every write and call of a move, by error and by killing the process; one test for each review finding. `crates/ark-ui/tests/hub.rs`, sidebar page tests |
 | Not run | `scripts/ci.sh`, the benchmark, the whole page suite |
 | Not verified | Two real computers, a slow link, a phone |

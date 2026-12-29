@@ -972,6 +972,7 @@ impl Orchestrator {
 
     pub fn resume(&self, agent: &str) -> Result<(), OrchError> {
         self.inner.require_agent_control(agent)?;
+        self.inner.named_may_start(agent)?;
         self.inner.resume(agent)
     }
 
@@ -3395,8 +3396,17 @@ impl Inner {
         (kind, taking): (AgentKind, Option<moving::Taking>),
     ) -> Result<AgentRecord, OrchError> {
         let default_version = self.models.default_version();
-        let (worker, models) = self.prepared(&spec).await?;
-        if let Some(s) = &models.session {
+        let (worker, models) = match self.prepared(&spec).await {
+            Ok((worker, models)) => (worker, Some(models)),
+            // What a move brings arrives with its model, ready or not: asked for when used.
+            Err(_) if taking.is_some() && self.admits(&spec).is_ok() => (None, None),
+            Err(error) => return Err(error),
+        };
+        let model = models.as_ref().map(|m| m.model.clone());
+        let model = model.or_else(|| spec.model.clone()).unwrap_or_default();
+        let account = models.as_ref().map(|m| m.account.clone());
+        let account = account.unwrap_or_else(|| crate::models::account_of(&model));
+        if let Some(s) = models.as_ref().and_then(|m| m.session.as_ref()) {
             let weak = self.me.clone();
             let agent = spec.name.clone();
             s.set_listener(Arc::new(move |e| {
@@ -3440,8 +3450,8 @@ impl Inner {
                 if r.spec.groups.is_empty() && taking.is_none() {
                     r.spec.groups = groups;
                 }
-                r.model = models.model.clone();
-                r.account = models.account.clone();
+                r.model = model.clone();
+                r.account = account;
                 if r.state == AgentState::Terminated {
                     r.state = AgentState::Idle;
                 }
@@ -3466,8 +3476,8 @@ impl Inner {
                     current_task: None,
                     running: Vec::new(),
                     session: None,
-                    model: models.model.clone(),
-                    account: models.account.clone(),
+                    model: model.clone(),
+                    account,
                     usage: Usage::default(),
                     tasks_done: 0,
                     tasks_failed: 0,
@@ -3559,7 +3569,7 @@ impl Inner {
             match st.agents.get_mut(&spec.name) {
                 Some(a) => {
                     a.record = record.clone();
-                    a.models = Some(models.clone());
+                    a.models = models.clone();
                     a.worker = worker.clone();
                     a.default_version = default_version;
                     a.status.send_replace(record.state);
@@ -3572,7 +3582,7 @@ impl Inner {
                             record: record.clone(),
                             status,
                             threads: HashSet::new(),
-                            models: Some(models.clone()),
+                            models: models.clone(),
                             worker: worker.clone(),
                             default_version,
                             step: None,
@@ -3592,7 +3602,7 @@ impl Inner {
         self.emit(EventKind::AgentSpawned {
             agent: spec.name.clone(),
             parent: spec.parent.clone(),
-            model: models.model.clone(),
+            model,
         });
         Ok(record)
     }

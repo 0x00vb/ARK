@@ -1361,17 +1361,12 @@ async fn an_agent_on_a_computer_that_is_gone_is_taken_off_the_list() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_move_made_by_an_older_ark_can_be_brought_back_with_the_notes_of_both_sides() {
+async fn a_move_an_older_ark_left_half_done_ends_nobody() {
     let world = World::new().await;
-    furnished(&world).await;
+    let schedule = furnished(&world).await;
     let project = project_of(world.a()).await;
-    // As ARK 0.76.2 left it: spawned there, ended here, the notes staying on each side.
+    // As ARK 0.76.2 could leave it: on both computers, and placed here.
     let (anchor, there) = spawn_there(&world, "scout").await;
-    world
-        .a()
-        .call("agent_end", json!({"agent":"scout","project":project}))
-        .await
-        .unwrap();
     ark_store::Store::open(world.dirs[0].path())
         .unwrap()
         .put_record(
@@ -1384,26 +1379,15 @@ async fn a_move_made_by_an_older_ark_can_be_brought_back_with_the_notes_of_both_
             }),
         )
         .unwrap();
-    {
-        use ark_sdk::prelude::ark_core::*;
-        let record = world
-            .records(1, "orch_agent")
-            .into_iter()
-            .map(|(_, r)| r)
-            .find(|r| r["name"] == "scout")
-            .unwrap();
-        ark_store::Store::open(world.dirs[1].path())
-            .unwrap()
-            .put_note(
-                &ProjectId(record["scope"].as_str().unwrap().into()),
-                &Note::new(NoteKind::Note, "learned there", Author::Agent),
-            )
-            .unwrap();
-    }
-    ended(&world, None).await;
-    let has = world.has(0, "scout").unwrap();
-    assert_eq!(has.notes, ["keep it short", "learned there"]);
-    assert!(!has.away, "{has:?}");
+    world.to(Some("vps")).await.unwrap();
+    let said = world.to(None).await.unwrap_err();
+    assert!(
+        said.contains("another agent") && !said.contains("there"),
+        "{said}"
+    );
+    assert!(world.quiet(), "{:?}", world.records(0, "agent_move"));
+    assert!(world.has(0, "scout").unwrap().complete(&schedule));
+    assert!(world.has(1, "scout").is_some());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1550,7 +1534,7 @@ async fn the_way_out_stays_when_the_computer_is_removed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_model_the_other_computer_lacks_refuses_the_move() {
+async fn a_model_the_other_computer_lacks_refuses_the_way_out_only() {
     fake_ollama().await;
     for (model, words) in [
         ("ollama:no-such-model:1b", "ollama no-such-model 1b"),
@@ -1571,10 +1555,12 @@ async fn a_model_the_other_computer_lacks_refuses_the_move() {
         rewrite(&mut world, 0, "orch_agent", "scout", plain).await;
         world.to(Some("vps")).await.unwrap();
         rewrite(&mut world, 1, "orch_agent", "scout", lacking).await;
-        let said = world.to(None).await.unwrap_err();
-        assert!(said.contains(words), "{said}");
+        // It comes home with it all the same: that computer may be going away.
+        world.to(None).await.unwrap();
         assert!(world.quiet(), "{:?}", world.records(0, "agent_move"));
-        assert_eq!(world.runners(&schedule), [1]);
+        assert_eq!(world.runners(&schedule), [0], "{words}");
+        let records = world.records(0, "orch_agent");
+        assert_eq!(records[0].1["spec"]["model"], model, "{records:?}");
     }
 }
 
@@ -1901,7 +1887,11 @@ async fn a_return_whose_start_is_refused_wakes_the_other_copy() {
     world.proxy.always(&["seal"], Fate::Cut);
     assert_eq!(world.to(None).await.unwrap()["waiting"], "vps");
     // What it needs is gone here before it starts.
-    let (id, mut row) = world.records(0, "agent_arrival").pop().unwrap();
+    let (id, mut row) = world
+        .records(0, "agent_arrival")
+        .into_iter()
+        .find(|(_, r)| r["is"] == "asleep")
+        .unwrap();
     let scope = world.scope_of(0, "agent_arrival", &id);
     row["bundle"]["spec"]["profile_name"] = json!("gone");
     world.a = None;
@@ -1981,6 +1971,15 @@ async fn a_paused_agent_arrives_paused() {
         false => pause(world.a(), location).await.map_err(|e| e.to_string()),
     };
     assert!(said.unwrap_err().contains("being moved"));
+    let resumed = resource_call(
+        world.a(),
+        "project",
+        "resume_agent",
+        "",
+        json!({"agent":"scout"}),
+    )
+    .await;
+    assert!(resumed.unwrap_err().to_string().contains("being moved"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2098,4 +2097,72 @@ async fn a_computer_that_arrived_asleep_is_named_as_the_person_named_it() {
         World::rows(&b.host).await[0]["move"]["on"] == "Study"
     })
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_is_free_again_once_the_agent_ended_over_there() {
+    let world = World::new().await;
+    furnished(&world).await;
+    world.to(Some("vps")).await.unwrap();
+    let there = world.records(1, "orch_agent")[0].1["project"].clone();
+    let over_there = async |method: &str| {
+        world
+            .b()
+            .call(method, json!({"agent":"scout","project":there}))
+            .await
+            .unwrap()
+    };
+    // Deleted in that computer's own window, which this one comes to see.
+    over_there("agent_end").await;
+    until("its row to go", async || {
+        World::rows(world.a()).await.is_empty()
+    })
+    .await;
+    resource_call(
+        world.a(),
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"scout"}}),
+    )
+    .await
+    .unwrap();
+    // The old one comes back over there: here there is still one.
+    over_there("agent_restore").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    // What that computer lists as its own is another project's row.
+    let mine = json!(project_of(world.a()).await);
+    let rows = World::rows(world.a()).await;
+    let here: Vec<_> = rows.iter().filter(|r| r["project"] == mine).collect();
+    assert!(here.len() == 1 && here[0]["place"].is_null(), "{rows:?}");
+    over_there("agent_end").await;
+    world.to(Some("vps")).await.unwrap();
+    let rows = World::rows(world.a()).await;
+    let placed = |r: &&Value| r["project"] == mine && r["place"] == "vps";
+    assert_eq!(rows.iter().filter(placed).count(), 1, "{rows:?}");
+    assert!(rows.iter().all(|r| !r["place"].is_null()), "{rows:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_is_not_undone_while_another_of_the_name_lives_here() {
+    let world = World::new().await;
+    furnished(&world).await;
+    world.to(Some("vps")).await.unwrap();
+    let project = project_of(world.a()).await;
+    let scout = json!({"agent":"scout","project":project});
+    world.a().call("agent_end", scout.clone()).await.unwrap();
+    resource_call(
+        world.a(),
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"scout"}}),
+    )
+    .await
+    .unwrap();
+    let said = world.a().call("agent_restore", scout).await.unwrap_err();
+    assert!(said.to_string().contains("scout"), "{said:#}");
+    let rows = World::rows(world.a()).await;
+    assert!(rows.len() == 1 && rows[0]["place"].is_null(), "{rows:?}");
+    assert!(world.has(1, "scout").is_none());
 }

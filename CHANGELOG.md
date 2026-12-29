@@ -10,7 +10,7 @@
 
 ### Changed
 
-- Moving an agent to another computer, or back, takes its schedules, memory, notes and mode with it. It arrives asleep and starts only after the first computer let go of it, so it cannot run twice by accident (ADR 0114, amendment). The agent's row says when a move waits, or why it was refused, with Cancel or Use it here. If the first computer is lost, the computer it arrived on offers Use it here. An agent on a computer that does not answer can be taken off the list. A paused agent arrives paused. A model the computer cannot run refuses the move and names it. An older ARK is refused before anything is copied.
+- Moving an agent to another computer, or back, takes its schedules, memory, notes and mode with it. It arrives asleep and starts only after the first computer let go of it, so it cannot run twice by accident (ADR 0114, amendment). The agent's row says when a move waits, or why it was refused, with Cancel or Use it here. If the first computer is lost, the computer it arrived on offers Use it here. An agent on a computer that does not answer can be taken off the list. A paused agent arrives paused. A model the other computer cannot run refuses the move there and names it; coming back, the agent keeps its model. A move that ARK 0.76.2 left on both computers is refused, not repaired. An older ARK is refused before anything is copied.
 - An agent on another computer comes back before it goes to a third. A runtime this computer joined cannot move agents to or from it.
 - "Always for this agent" no longer serves a different agent of the same name.
 

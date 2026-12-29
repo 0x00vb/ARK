@@ -291,7 +291,9 @@ impl Host {
             return Ok(json!({ "agent": agent }));
         }
         let to = ask.place.as_deref().filter(|p| !p.is_empty());
-        let placed = self.placed_get(id, agent);
+        let placed = self
+            .placed_get(id, agent)
+            .filter(|p| p.record.state != AgentState::Terminated);
         if let Some(at) = placed.as_ref().filter(|p| p.mirror) {
             anyhow::ensure!(
                 to == Some(at.place.as_str()),
@@ -312,9 +314,7 @@ impl Host {
             }
         } else {
             match (placed, to) {
-                (Some(at), Some(to)) if at.place == to => {
-                    self.settle_away(&project, agent).await?;
-                }
+                (Some(at), Some(to)) if at.place == to => {}
                 (Some(at), Some(to)) => anyhow::bail!(
                     "`{agent}` is on {}: bring it here first, then move it to {to}",
                     at.place
@@ -344,7 +344,6 @@ impl Host {
         way: Way,
         place: &str,
     ) -> anyhow::Result<bool> {
-        let o = self.siblings.project_orchestrator(&project.id)?;
         anyhow::ensure!(
             self.links.state(place) == Some(State::Ok),
             "{place} is not answering"
@@ -363,23 +362,6 @@ impl Host {
             "{place} has not heard of the last move of `{agent}` yet: try again when it has"
         );
         let chat = self.place_anchor(place, project).await?;
-        match way {
-            Way::Out => {
-                let local = self.local_agent(project, agent).await?;
-                anyhow::ensure!(
-                    local.state != AgentState::Terminated,
-                    "no agent `{agent}` in `{}`",
-                    project.id
-                );
-            }
-            Way::Back => {
-                // ARK 0.76.2 and earlier could stop with the agent on both computers: the
-                // one here is set aside, as that move would have done.
-                if o.away(agent).is_none() {
-                    self.settle_away(project, agent).await?;
-                }
-            }
-        }
         let m = Move {
             id: uuid::Uuid::new_v4().simple().to_string(),
             project: project.id.as_str().into(),
@@ -447,6 +429,7 @@ impl Host {
                 id: id.clone(),
                 from,
                 runtime: taken_from,
+                home: m.way == Way::Back,
                 bundle,
             };
             match self.carry(&o, dest, take).await {

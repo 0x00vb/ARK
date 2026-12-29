@@ -852,7 +852,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 @media (hover: hover) and (pointer: fine) { .identity-rename:hover { background: var(--active); } }
 @media (pointer: coarse) { .identity-rename { min-height: 44px; } }
 @media (pointer: coarse) { .identity-input { font-size: 16px; } }
-.identity-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+.identity-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }
 @media (hover: hover) and (pointer: fine) { .identity-row:not(:disabled):hover { background: var(--active); } }
 .identity-row-value { min-width: 0; display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); }
 .identity-row-value > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

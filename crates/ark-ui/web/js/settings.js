@@ -105,11 +105,16 @@ export const settingsView = {
           h("span.nav-icon", icon(p.icon)), h("span.nav-label", p.title))));
       list.hidden = all.length < 2;
       if (held) list.querySelector(`[data-page="${CSS.escape(held)}"]`)?.focus();
+      // On a phone the pages are a row: once it is laid out, the one shown is in view.
+      requestAnimationFrame(() => {
+        const on = list.querySelector('[aria-current="true"]');
+        if (!on) return;
+        const row = list.getBoundingClientRect(), at = on.getBoundingClientRect();
+        list.scrollLeft += at.left - row.left - (row.width - at.width) / 2;
+      });
     };
 
     pick(params?.section);
-    // On a phone the pages are a row: the one shown is in view.
-    list.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest", inline: "center" });
     return {
       update: (p) => pick(p?.section || current),
       refresh: () => pick(current),

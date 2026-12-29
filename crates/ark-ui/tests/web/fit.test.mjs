@@ -133,7 +133,7 @@ const agents = (page) => page.evaluate(() => window.ark.view({ id: "agent", titl
 const nav = async (page, label) => {
   const reveal = page.locator("#reveal-sidebar");
   if (await reveal.isVisible()) await reveal.click();
-  await page.locator("#sidebar-rows button", { hasText: label }).click();
+  await page.locator("#rail button", { hasText: label }).click();
 };
 
 const VIEWS = [

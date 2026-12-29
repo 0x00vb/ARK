@@ -159,7 +159,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     },
     // The Schedules view's window call: the same stand-in as a folder's schedule operations.
     folder_sections: (params) => control.sections?.(params) ?? { sections: [], offers: [] },
-    folder_plugins: () => ({ plugins: [] }),
+    folder_plugins: (params) => control.plugins?.(params) ?? { plugins: [] },
     folder_documents: () => ({ documents: [], more: 0 }),
     folder_schedule: ({ project, op, input, place }) => {
       // An agent on another computer: its schedules are that computer's.
@@ -1044,7 +1044,7 @@ test("+ makes an agent through the app; with no app it starts a chat", () => fix
   assert.equal(await page.locator("#destinations, #toggle-sidebar, #new-session").count(), 0, "no rail, no hide button, no New chat row");
 }));
 
-test("the foot holds the person, who opens Settings, and the app's views as buttons", () => fixture(async (page) => {
+test("the foot of the rail holds the app's views, then the person, who opens Settings", () => fixture(async (page) => {
   await page.evaluate(() => {
     window.ark.profile(() => ({ name: "Ada Lovelace" }));
     window.ark.setting({ id: "account", title: "Account", render(el) { el.textContent = "Account section"; } });
@@ -1057,7 +1057,7 @@ test("the foot holds the person, who opens Settings, and the app's views as butt
   const board = page.locator('#sidebar-views [data-view="board"]');
   assert.equal(await board.getAttribute("aria-label"), "Board");
   const top = async (selector) => page.locator(selector).evaluate((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2));
-  assert.ok(Math.abs(await top("#open-settings") - await top('#sidebar-views [data-view="board"]')) <= 1, "on one line");
+  assert.ok(await top('#sidebar-views [data-view="board"]') < await top("#open-settings"), "the person is last");
   await board.click();
   await page.getByText("Board view").waitFor();
   assert.equal(await board.getAttribute("aria-current"), "page");
@@ -1074,7 +1074,7 @@ for (const coarse of [false, true]) test(`the sidebar's round buttons share one 
     window.ark.view({ id: "board", title: "Board", nav: true, icon: "box", render(el) { el.textContent = "Board view"; } });
   });
   await page.locator('#sidebar-views [data-view="board"]').waitFor();
-  const sizes = await page.evaluate(() => ["#search-chats", "#new-agent", "#open-settings .account-avatar", '#sidebar-views [data-view="board"]'].map((selector) => {
+  const sizes = await page.evaluate(() => ["#search-chats", "#new-agent", "#rail-chats", '#sidebar-views [data-view="board"]'].map((selector) => {
     const button = document.querySelector(selector);
     const box = button.getBoundingClientRect();
     const glyph = button.querySelector(".ico").getBoundingClientRect();
@@ -1085,7 +1085,7 @@ for (const coarse of [false, true]) test(`the sidebar's round buttons share one 
 }, { coarse }));
 
 test("the sidebar edge resizes, remembers, hides past the minimum, and keys move it", () => fixture(async (page) => {
-  const width = () => page.locator(".sidebar").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+  const width = () => page.locator(".side-panel").evaluate((el) => Math.round(el.getBoundingClientRect().width));
   const grip = page.locator("#sidebar-grip");
   const start = await width();
   const box = await grip.boundingBox();
@@ -1409,7 +1409,7 @@ const twoFolders = () => ({
 });
 const openSchedules = async (page) => {
   if (await page.evaluate(() => document.querySelector(".app")?.dataset.compact === "true")) await page.locator("#reveal-sidebar").click();
-  await page.locator('#sidebar-rows [data-view="plan"]').click();
+  await page.locator('#rail [data-view="plan"]').click();
   await page.locator(".schedules .sched-head").waitFor();
 };
 const newSchedule = async (page) => {
@@ -1803,7 +1803,7 @@ test("a calendar source that fails or holds too much never says so: the rest sho
 test("Schedules has no button without an app that draws agents' chats, and says No schedules when empty", async () => {
   await fixture(async (page) => {
     await page.waitForTimeout(300);
-    assert.equal(await page.locator('#sidebar-rows [data-view="plan"]').count(), 0);
+    assert.equal(await page.locator('#rail [data-view="plan"]').count(), 0);
   }, { agentView: false, scheds: {} });
   await fixture(async (page) => {
     await openSchedules(page);
@@ -2286,7 +2286,7 @@ const boardsOf = () => ({
 });
 const seed = async (page, control, view) => {
   control.boards = boardsOf();
-  await page.locator(`#sidebar-rows [data-view="${view}"]`).click();
+  await page.locator(`#rail [data-view="${view}"]`).click();
 };
 
 test("Plan lists tasks by when, with what is late and what waits first; a tick is done with Undo", () => fixture(async (page, { control }) => {
@@ -2317,7 +2317,7 @@ test("a schedule's runs are one row: today's run while it is on, the rest in its
     ...Array.from({ length: 3 }, (_, i) => work(`w-other-${i}`, "Fix the form", { state: "doing", owner: "Mia", tasks: [`t-old-${i}`], blocked: "stopped", created_ms: now - i * HOUR })),
   ];
   control.boards.a.tasks = { "t-now": { state: "running", view: TASK_RUNNING, owner: "Mia" }, ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`t-old-${i}`, ended])) };
-  await page.locator('#sidebar-rows [data-view="plan"]').click();
+  await page.locator('#rail [data-view="plan"]').click();
   const rows = page.locator(".task-row", { hasText: words });
   await rows.first().waitFor();
   await page.locator(".sched-row").first().waitFor();
@@ -2336,7 +2336,7 @@ test("a schedule's runs are one row: today's run while it is on, the rest in its
   control.boards.a.items = control.boards.a.items.filter((w) => w.id !== "w-now");
   await page.evaluate(() => window.ark.openView("notes"));
   await pane.waitFor({ state: "detached" });
-  await page.locator('#sidebar-rows [data-view="plan"]').click();
+  await page.locator('#rail [data-view="plan"]').click();
   await rows.first().waitFor({ state: "detached" });
   assert.equal(await page.locator(".sched-row", { hasText: words }).count(), 1, "between runs only the schedule shows");
 }, { scheds: { a: [sched("s-lead", "Mia", "Read the leads folder and write the daily report")], b: [] } }));
@@ -2346,11 +2346,11 @@ test("words of a new task stay while another view is on screen, and a note's tas
   await page.locator(".task-row").first().waitFor();
   await page.locator(".sched-head .btn.primary").click();
   await page.locator(".task-form textarea").fill("Half a thought");
-  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  await page.locator('#rail [data-view="notes"]').click();
   await page.locator(".task-form").waitFor({ state: "detached" });
   await page.locator(".note-page .task-row .task-open").first().click();
   assert.notEqual(await page.locator(".task-form textarea").inputValue(), "Half a thought");
-  await page.locator('#sidebar-rows [data-view="plan"]').click();
+  await page.locator('#rail [data-view="plan"]').click();
   await page.waitForFunction(() => document.querySelector(".task-form textarea")?.value === "Half a thought");
   assert.equal(await page.locator(".task-form").count(), 1);
 }, { scheds: twoFolders() }));
@@ -2465,7 +2465,7 @@ test("a note is a page with its tasks: written in place, with what an agent wrot
 
 test("on a phone the way back sits with the folder, and the title starts where the page does", () => fixture(async (page, { control }) => {
   control.boards = noteBoards();
-  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  await page.locator('#rail [data-view="notes"]').click();
   await page.locator(".note-item", { hasText: "Acme" }).click();
   await page.setViewportSize({ width: 390, height: 800 });
   await page.waitForTimeout(100);
@@ -2488,8 +2488,8 @@ const noteNames = (page, inside) => page.locator(`${inside} .note-item .note-nam
 test("notes sit in folders: moved by hand or from the menu, folders close, get a name, and search finds inside", () => fixture(async (page, { control }) => {
   await seed(page, control, "notes");
   control.boards = noteBoards();
-  await page.locator('#sidebar-rows [data-view="plan"]').click();
-  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  await page.locator('#rail [data-view="plan"]').click();
+  await page.locator('#rail [data-view="notes"]').click();
   const clients = '.note-folder[data-folder="Clients"]';
   await page.locator(clients).waitFor();
   assert.deepEqual(await noteNames(page, clients), ["Bolt", "Acme"]);
@@ -2535,8 +2535,8 @@ test("notes sit in folders: moved by hand or from the menu, folders close, get a
 test("a note links others: [[ offers them, a click opens, the other says where it is mentioned, and a new name is followed", () => fixture(async (page, { control }) => {
   await seed(page, control, "notes");
   control.boards = noteBoards();
-  await page.locator('#sidebar-rows [data-view="plan"]').click();
-  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  await page.locator('#rail [data-view="plan"]').click();
+  await page.locator('#rail [data-view="notes"]').click();
   await page.locator(".note-item", { hasText: "Acme" }).click();
   assert.deepEqual(await page.locator(".note-link").allTextContents(), ["Launch", "Prices"]);
   assert.equal(await page.locator(".note-link[data-new]").textContent(), "Prices", "no note of that name yet");
@@ -2571,8 +2571,8 @@ test("a new name is followed only by the links that led to that note, also when 
   await seed(page, control, "notes");
   control.boards = noteBoards();
   control.boards.b = { boards: [{ id: "b-far", goal: "Launch", created_ms: 9, body: "" }, { id: "b-x", goal: "Other", created_ms: 8, folder: "Clients", body: "See [[Launch]] and [[Fresh]]." }], items: [], tasks: {} };
-  await page.locator('#sidebar-rows [data-view="plan"]').click();
-  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  await page.locator('#rail [data-view="plan"]').click();
+  await page.locator('#rail [data-view="notes"]').click();
   const body = (where, id) => control.boards[where].boards.find((b) => b.id === id).body;
   const rename = async (id, to) => { await page.locator(`.note-item[data-id="${id}"]`).click(); await page.locator(".note-title").fill(to); await page.locator(".note-title").press("Enter"); };
   // An agent writes on the page the link is on, after the window read it.
@@ -2603,8 +2603,8 @@ test("words of a note that could not be saved are there on coming back, and save
   await body.getByText("KEEP ME").waitFor();
   assert.match(await page.evaluate(() => localStorage.getItem("ark.plan.drafts")), /KEEP ME/, "a reload keeps them too");
   control.refuseNotes = false;
-  await page.locator('#sidebar-rows [data-view="plan"]').click();
-  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  await page.locator('#rail [data-view="plan"]').click();
+  await page.locator('#rail [data-view="notes"]').click();
   await page.waitForTimeout(400);
   assert.match(control.boardCalls.filter((c) => c.op === "board_change").at(-1).input.change.body, /KEEP ME/);
   assert.match(await body.innerText(), /KEEP ME/);
@@ -2612,7 +2612,7 @@ test("words of a note that could not be saved are there on coming back, and save
 }, { scheds: {} }));
 
 test("with no notes one button makes the first; it is named in place", () => fixture(async (page, { control }) => {
-  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  await page.locator('#rail [data-view="notes"]').click();
   await page.locator(".note-page .empty").waitFor();
   await shot(page, "notes-empty-light");
   await page.getByRole("button", { name: "New note" }).click();
@@ -2624,7 +2624,7 @@ test("with no notes one button makes the first; it is named in place", () => fix
 }, { scheds: {} }));
 
 test("a long note title is read whole on a phone", () => fixture(async (page, { control }) => {
-  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  await page.locator('#rail [data-view="notes"]').click();
   await page.getByRole("button", { name: "New note" }).click();
   await page.waitForFunction(() => document.activeElement?.matches(".note-title"));
   const title = page.locator(".note-title"), name = "Ship the new pricing page and everything around it";
@@ -2646,7 +2646,7 @@ test("Now shows what waits, answers it here, and the sidebar counts it", () => f
   const ask = page.locator(".now-ask", { hasText: "Send the invoice to Ada" });
   await ask.waitFor();
   assert.equal(await page.locator(".now .empty").count(), 0);
-  assert.equal(await page.locator('#sidebar-rows [data-view="now"] .side-row-count').textContent(), "1");
+  assert.equal(await page.locator('#rail [data-view="now"] .side-row-count').textContent(), "1");
   assert.equal(await page.locator("#asks .approval:visible").count(), 0, "asked once, not twice, while Now shows it");
   await shot(page, "now-light");
   await ask.getByRole("button", { name: "Allow" }).click();
@@ -2680,7 +2680,7 @@ for (const [theme, width] of [["dark", 1180], ["light", 420]]) test(`Now, Plan a
   control.boards = boardsOf();
   const go = async (view) => {
     if (width < 700) await page.locator("#reveal-sidebar").click();
-    await page.locator(`#sidebar-rows [data-view="${view}"]`).click();
+    await page.locator(`#rail [data-view="${view}"]`).click();
   };
   for (const view of ["now", "plan", "notes"]) {
     await go(view);
@@ -2734,7 +2734,7 @@ test("Search finds a row of a list by any of its fields and a note by its text, 
   withClients(control);
   control.boards = { a: { boards: [{ id: "n1", goal: "Suppliers", body: "Pay Lúmina on Friday", created_ms: now }], items: [], tasks: {} } };
   await page.reload();
-  await page.locator('#sidebar-rows [data-view="section:clients"]').waitFor();
+  await page.locator('#rail [data-view="section:clients"]').waitFor();
   await page.evaluate(() => window.ark.openView("notes"));
   await page.locator(".note-item", { hasText: "Suppliers" }).waitFor();
   await page.locator("#search-chats").click();
@@ -2762,7 +2762,7 @@ test("a list that does not answer holds up no other, and rows that arrive leave 
     return op === "rows" ? page(clientRow) : { sections: [clients, other].map((section) => ({ section, rows: 1 })), offers: [], decimals: {} };
   };
   await page.reload();
-  await page.locator('#sidebar-rows [data-view="section:far"]').waitFor();
+  await page.locator('#rail [data-view="section:far"]').waitFor();
   await page.locator("#search-chats").click();
   await page.locator(".palette-input").fill("lumina");
   await page.locator(".palette-item", { hasText: "Óptica Lúmina" }).waitFor();
@@ -2789,7 +2789,7 @@ test("an empty page has its picture at one height, and names nobody the person d
 
 test("with Settings open, no agent reads as chosen", () => fixture(async (page) => {
   const chosen = () => page.locator('.sidebar [aria-current="true"], .sidebar [aria-current="page"]').evaluateAll((all) => all.map((el) => el.id || el.dataset.key));
-  assert.equal((await chosen()).length, 1);
+  assert.deepEqual((await chosen()).map((id) => (id === "rail-chats" ? id : "agent")), ["rail-chats", "agent"], "a place in the rail and an agent in the list");
   await page.locator("#open-settings").click();
   await page.waitForFunction(() => document.querySelector("#open-settings").getAttribute("aria-current") === "true");
   assert.deepEqual(await chosen(), ["open-settings"]);
@@ -2798,7 +2798,7 @@ test("with Settings open, no agent reads as chosen", () => fixture(async (page) 
 test("an import takes away the Undo of the change before it", () => fixture(async (page, { control }) => {
   withClients(control);
   await page.reload();
-  await page.locator('#sidebar-rows [data-view="section:clients"]').click();
+  await page.locator('#rail [data-view="section:clients"]').click();
   await page.locator(".sect-row").first().waitFor();
   await page.evaluate(() => window.ark.toast("Saved", { action: { label: "Undo", run() {} } }));
   await page.locator("#toast button").waitFor();
@@ -2811,3 +2811,98 @@ test("the name of a task keeps clear of the edge that shows it is chosen", () =>
   const gap = await page.locator(".task-open").first().evaluate((el) => el.querySelector(".task-title").getBoundingClientRect().left - el.getBoundingClientRect().left);
   assert.ok(gap >= 8, `${gap}px`);
 }));
+
+// ---- the rail -----------------------------------------------------------------------------------
+
+const till = { id: "till", name: "Till", icon: "till", version: 1, tables: [], links: {} };
+const railNames = (page) => page.locator("#rail button:visible").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label") || b.title));
+
+test("the rail holds the places, the sections and the plugins, and arrow keys walk it", () => fixture(async (page, { control }) => {
+  withClients(control);
+  control.plugins = ({ project }) => ({ plugins: project === "a" ? [till] : [] });
+  await page.evaluate(() => window.ark.setting({ id: "account", title: "Account", render() {} }));
+  await page.reload();
+  await page.evaluate(() => window.ark.view({ id: "agent-chat", title: "Chat", agentConversation: true, render: () => ({}) }));
+  await page.locator('#rail [data-view="section:clients"]').waitFor();
+  await page.locator('#rail [data-view="plugin:a/till"]').waitFor();
+  await page.locator('#rail [data-view="documents"]').waitFor();
+  await page.evaluate(() => window.ark.setting({ id: "account", title: "Account", render(el) { el.textContent = "Account section"; } }));
+  await page.locator("#open-settings").waitFor();
+  const names = await railNames(page);
+  assert.deepEqual(names.slice(0, 7), ["Chats", "Now", "Plan", "Notes", "Documents", "Clients", "Till"], `${names}`);
+  assert.match(names.at(-1), /ettings/);
+  assert.equal(await page.locator("#sidebar-rows button").count(), 0, "no row is listed twice");
+  const current = () => page.locator('#rail [aria-current="page"], #rail [aria-current="true"]').evaluateAll((all) => all.map((el) => el.getAttribute("aria-label")));
+  assert.deepEqual(await current(), ["Chats"]);
+  assert.equal(await page.locator('#rail button[tabindex="0"]').count(), 1, "one tab stop");
+  await page.locator("#rail-chats").focus();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.view), "plan");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#app").dataset.view === "plan");
+  assert.deepEqual(await current(), ["Plan"]);
+  assert.ok(await page.locator("#agents .agent-btn").count() > 0, "the list keeps the agents beside Plan");
+  await page.keyboard.press("End");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "open-settings");
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await page.evaluate(() => document.activeElement.id), "rail-chats", "it wraps");
+  await page.locator("#rail-chats").click();
+  await page.waitForFunction(() => !document.querySelector("#app").dataset.view);
+  assert.deepEqual(await current(), ["Chats"]);
+}, { scheds: {} }));
+
+test("a hidden sidebar keeps the rail, and Chats brings the list back", () => fixture(async (page) => {
+  const box = (selector) => page.locator(selector).evaluate((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; });
+  await page.keyboard.press("Meta+b");
+  await page.waitForTimeout(400);
+  assert.deepEqual(await box(".rail"), [0, 52]);
+  assert.deepEqual(await box(".sidebar"), [0, 52]);
+  assert.equal(await page.locator(".side-panel").isVisible(), false);
+  assert.equal((await box(".main"))[0], 52);
+  await page.locator('#rail [data-view="now"]').click();
+  await page.waitForFunction(() => document.querySelector("#app").dataset.view === "now");
+  await page.locator("#rail-chats").click();
+  await page.waitForFunction(() => document.querySelector("#app").dataset.sidebar === "open" && !document.querySelector("#app").dataset.view);
+}, { scheds: {} }));
+
+test("on a narrow window the drawer holds the rail, and Chats keeps it open", () => fixture(async (page) => {
+  assert.equal(await page.locator(".rail").isVisible(), false);
+  await page.locator("#reveal-sidebar").click();
+  await page.locator(".rail").waitFor();
+  await page.locator("#rail-chats").click();
+  assert.equal(await page.evaluate(() => document.querySelector("#app").dataset.drawer), "open");
+  await page.locator('#rail [data-view="now"]').click();
+  await page.waitForFunction(() => document.querySelector("#app").dataset.drawer === "closed" && document.querySelector("#app").dataset.view === "now");
+}, { width: 390, scheds: {} }));
+
+test("the window buttons of macOS cover nothing", () => fixture(async (page) => {
+  await page.evaluate(() => { document.querySelector("#app").dataset.os = "macos"; });
+  const clear = () => page.evaluate(() => ["#rail-chats", ".panel-title", "#reveal-sidebar", "#session-title"].flatMap((s) => {
+    const el = document.querySelector(s);
+    if (!el?.checkVisibility({ visibilityProperty: true })) return [];
+    const r = el.getBoundingClientRect(), left = r.left + (parseFloat(getComputedStyle(el).paddingLeft) || 0);
+    return left < 78 && r.top < 40 && r.width ? [s] : [];
+  }));
+  assert.deepEqual(await clear(), []);
+  await page.keyboard.press("Meta+b");
+  await page.waitForTimeout(400);
+  assert.deepEqual(await clear(), []);
+}, { desktop: true }));
+
+test("sections that do not fit the window's height are behind More", () => fixture(async (page, { control }) => {
+  const many = Array.from({ length: 14 }, (_, i) => ({ ...clients, id: `s${i}`, title: `List ${i}` }));
+  control.sections = ({ project, op }) => (project === "a" && op !== "rows" ? { sections: many.map((section) => ({ section, rows: 0 })), offers: [], decimals: {} } : { sections: [], offers: [], rows: [], names: {}, count: 0, totals: {}, counts: {}, more: false });
+  await page.reload();
+  await page.locator('#rail [data-view="section:s0"]').waitFor();
+  await page.setViewportSize({ width: 1180, height: 520 });
+  await page.locator("#rail-more").waitFor();
+  const inside = await page.evaluate(() => [...document.querySelectorAll("#rail button")].filter((b) => !b.hidden && b.offsetParent).every((b) => b.getBoundingClientRect().bottom <= innerHeight));
+  assert.ok(inside, "every button of the rail is in the window");
+  await page.locator("#rail-more").click();
+  await page.locator(".popover button", { hasText: "List 13" }).click();
+  await page.waitForFunction(() => document.querySelector("#app").dataset.view === "section:s13");
+  assert.equal(await page.locator("#rail-more").getAttribute("aria-current"), "page");
+  await page.setViewportSize({ width: 1180, height: 1400 });
+  await page.locator("#rail-more").waitFor({ state: "hidden" });
+}, { scheds: {} }));

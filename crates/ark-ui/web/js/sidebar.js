@@ -1,7 +1,8 @@
 // Who the person works with: ARK first, then the app's agents of every folder (ADR 0110). The
 // first few are tiles, the rest rows. Everything comes from the host (`agents {all}`); nothing is
 // kept here that could drift from the store, except the person's pins and the folders they hid.
-// The foot holds the person (profile, which opens Settings) and the app's views as buttons.
+// The rail beside the list holds the places: chats, the person's work, their sections and
+// plugins, the app's views and the person (profile, which opens Settings).
 
 import { h, icon, clear, $, agentFace, ago } from "./dom.js";
 import { bindContextMenu, contextMenu } from "./context-menu.js";
@@ -126,12 +127,12 @@ function stateLine(entry, mark) {
   return n > 1 ? `${n} working` : n === 1 ? "Working" : null;
 }
 
-/// The person's own views, as rows over the agents; an app's views sit in the foot.
+/// The person's own views, at the top of the rail; an app's views sit at its bottom.
 const MAIN = ["now", "plan", "notes", "documents"];
 
 export class Sidebar {
   /// `nav` is the window's side of it: `runtime()`, `hasAgents()`, `loadAgents()`, `arkName()`,
-  /// `arkFace(size)`, `open(entry)` (false when it could not), `newChat()`,
+  /// `arkFace(size)`, `open(entry)` (false when it could not), `showChats()`, `newChat()`,
   /// `newAgent()`, `newChatWith(entry)`, `history(entry)` and `openView(id, options)`.
   constructor(api, nav) {
     this.api = api;
@@ -143,6 +144,11 @@ export class Sidebar {
     this.settings = $("#open-settings");
     this.views = $("#sidebar-views");
     this.rows = $("#sidebar-rows");
+    this.rail = $("#rail");
+    this.mainRows = $("#rail-main");
+    this.keptRail = $("#rail-kept");
+    this.chatsButton = $("#rail-chats");
+    this.moreButton = $("#rail-more");
     this.newButton = $("#new-agent");
     this.scopeButton = $("#agents-scope");
     this.agents = null;
@@ -165,6 +171,11 @@ export class Sidebar {
     this.recent = new Map();
     this.newButton.addEventListener("click", () => registry.newAgent ? nav.newAgent() : nav.newChat());
     this.scopeButton.addEventListener("click", () => this.scopeMenu());
+    this.chatsButton.addEventListener("click", () => nav.showChats());
+    this.moreButton.addEventListener("click", (event) => this.moreMenu(event));
+    this.rail.addEventListener("keydown", (event) => this.railKeys(event));
+    this.rail.addEventListener("focusin", (event) => this.roveRail(event.target.closest("button")));
+    new ResizeObserver(() => this.fitRail()).observe(this.keptRail);
     this.settings.addEventListener("click", () => api.openSettings());
     this.list.addEventListener("keydown", (event) => this.keys(event));
     this.list.addEventListener("focusin", (event) => this.rove(event.target.closest(".agent-btn")));
@@ -209,17 +220,26 @@ export class Sidebar {
   markView(id) {
     this.view = id;
     this.settings.setAttribute("aria-current", String(id === SETTINGS));
-    for (const button of [...this.views.children, ...this.rows.children]) {
+    for (const button of this.placeButtons()) {
       if (button.dataset.view === id) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     }
+    const view = id && registry.views.get(id);
+    if (!id || view?.agentConversation || view?.groupConversation) this.chatsButton.setAttribute("aria-current", "page");
+    else this.chatsButton.removeAttribute("aria-current");
+    this.fitRail();
     this.paintCurrent();
   }
 
-  /// How many wait behind a row; `hot` when one needs the person.
+  /// The buttons that open a view: in the rail, and the notes and files kept over the agents.
+  placeButtons() {
+    return [...this.rail.querySelectorAll("[data-view]"), ...this.rows.querySelectorAll("[data-view]")];
+  }
+
+  /// How many wait behind a place; `hot` when one needs the person.
   countRow(id, count, hot) {
     this.counts = { ...this.counts, [id]: [count, hot] };
-    const mark = [...this.rows.children].find((row) => row.dataset.view === id)?.lastElementChild;
+    const mark = this.placeButtons().find((row) => row.dataset.view === id)?.lastElementChild;
     if (!mark) return;
     mark.hidden = !count;
     mark.textContent = count > 99 ? "99+" : String(count);
@@ -227,55 +247,98 @@ export class Sidebar {
     mark.parentElement.setAttribute("aria-label", `${mark.previousElementSibling.textContent}${count ? `, ${count} ${hot ? "waiting for you" : "new"}` : ""}`);
   }
 
-  /// The app's views (`nav` views of the shown folder), as buttons beside the profile.
+  /// The app's views (`nav` views of the shown folder), as buttons of the rail.
   setViews(views) {
     clear(this.views);
-    clear(this.rows);
+    clear(this.mainRows);
     for (const view of views) {
       const label = view.nav === true ? view.title : view.nav;
       if (view.row) continue;
-      if (MAIN.includes(view.id)) {
-        this.rows.append(h("button.side-row", {
-          type: "button", "data-view": view.id, onclick: () => this.nav.openView(view.id),
-        }, icon(view.icon), h("span.side-row-name", label), h("span.side-row-count", { hidden: true })));
-        continue;
-      }
-      this.views.append(h("button.icon-btn.sidebar-view", {
+      const main = MAIN.includes(view.id);
+      const button = h(main ? "button.rail-btn.side-row" : "button.rail-btn.sidebar-view", {
         type: "button", "data-view": view.id, title: label, "aria-label": label,
         onclick: () => this.nav.openView(view.id),
-      }, icon(view.icon || "box")));
+      }, icon(view.icon || "box"));
+      if (main) button.append(h("span.side-row-name", label), h("span.side-row-count", { hidden: true }));
+      (main ? this.mainRows : this.views).append(button);
     }
     this.keptDrawn = null;
     this.drawKept();
     for (const [id, [count, hot]] of Object.entries(this.counts || {})) this.countRow(id, count, hot);
   }
 
-  /// What the person keeps under the main rows, each `{ key, label, icon, view, waits, open, menu,
-  /// moveTo }` (`kept.js`).
+  /// What the person keeps, each `{ key, label, icon, view, rail, waits, open, menu, moveTo }`
+  /// (`kept.js`): sections and plugins in the rail, notes and files over the agents.
   drawKept() {
     const items = this.nav.kept?.() || [];
     const drawn = JSON.stringify(items.map((item) => [item.key, item.label, item.icon, item.waits]));
     if (drawn === this.keptDrawn) return;
     this.keptDrawn = drawn;
-    const old = [...this.rows.querySelectorAll(".side-kept")];
+    const old = [...this.keptRail.querySelectorAll(".side-kept"), ...this.rows.querySelectorAll(".side-kept")];
     const tops = new Map(old.map((row) => [row.dataset.key, row.getBoundingClientRect().top]));
     const focused = old.find((row) => row === document.activeElement)?.dataset.key;
     for (const row of old) row.remove();
     for (const item of items) {
-      const row = h("button.side-row.side-kept", { type: "button", "data-key": item.key, "data-view": item.view || null, title: item.label, onclick: item.open },
-        icon(item.icon), h("span.side-row-name", item.label), h("span.side-row-count", { hidden: true }));
+      // Sections share one glyph, so in the rail each shows the first letter of its name.
+      const glyph = item.rail && item.icon === "sheet" ? h("span.rail-letter", { "data-letter": [...item.label][0]?.toLocaleUpperCase() || "", "aria-hidden": "true" }) : icon(item.icon);
+      const row = h(item.rail ? "button.rail-btn.side-row.side-kept" : "button.side-row.side-kept", { type: "button", "data-key": item.key, "data-view": item.view || null, title: item.label, "aria-label": item.label, onclick: item.open },
+        glyph, h("span.side-row-name", item.label), h("span.side-row-count", { hidden: true }));
       bindContextMenu(row, item.menu);
       draggable(row, {
-        target: (under) => { const over = under.closest?.(".side-kept"); return over && over !== row ? { element: over, value: over.dataset.key } : null; },
+        target: (under) => { const over = under.closest?.(".side-kept"); return over && over !== row && over.parentElement === row.parentElement ? { element: over, value: over.dataset.key } : null; },
         drop: (key) => item.moveTo(key),
       });
-      this.rows.append(row);
+      if (item.rail) this.moreButton.before(row); else this.rows.append(row);
       if (item.view) this.countRow(item.view, item.waits ? 1 : 0, true);
       const from = tops.get(item.key), by = from === undefined ? 0 : from - row.getBoundingClientRect().top;
       if (by && !matchMedia("(prefers-reduced-motion: reduce)").matches) row.animate([{ translate: `0 ${by}px` }, { translate: "0 0" }], { duration: 150, easing: getComputedStyle(row).getPropertyValue("--ease").trim() || "ease-out" });
       if (item.key === focused) row.focus({ preventScroll: true });
     }
     this.markView(this.view);
+  }
+
+  /// The sections and plugins that do not fit the window's height go behind More.
+  fitRail() {
+    const rows = [...this.keptRail.querySelectorAll(".side-kept")];
+    for (const row of rows) row.hidden = false;
+    this.moreButton.hidden = true;
+    const overflows = () => this.keptRail.scrollHeight > this.keptRail.clientHeight;
+    if (rows.length && overflows()) {
+      this.moreButton.hidden = false;
+      for (let i = rows.length - 1; i >= 0 && overflows(); i--) rows[i].hidden = true;
+    }
+    const behind = rows.filter((row) => row.hidden);
+    this.moreButton.toggleAttribute("data-attention", behind.some((row) => row.querySelector(".side-row-count[data-hot]:not([hidden])")));
+    if (behind.some((row) => row.getAttribute("aria-current") === "page")) this.moreButton.setAttribute("aria-current", "page");
+    else this.moreButton.removeAttribute("aria-current");
+    this.roveRail(this.rail.contains(document.activeElement) ? document.activeElement : null);
+  }
+
+  moreMenu(event) {
+    const behind = [...this.keptRail.querySelectorAll(".side-kept[hidden]")];
+    contextMenu(event, this.moreButton, behind.map((row) => ({ label: row.title, current: row.getAttribute("aria-current") === "page", run: () => row.click() })), { handled: true });
+  }
+
+  railButtons() {
+    return [...this.rail.querySelectorAll("button")].filter((button) => !button.hidden);
+  }
+
+  /// One tab stop for the rail: the focused button, else the current one, else Chats.
+  roveRail(target) {
+    const buttons = this.railButtons();
+    const current = buttons.find((button) => button.matches('[aria-current="page"], [aria-current="true"]'));
+    const stop = buttons.includes(target) ? target : current || buttons[0];
+    for (const button of this.rail.querySelectorAll("button")) button.tabIndex = button === stop ? 0 : -1;
+  }
+
+  railKeys(event) {
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+    const buttons = this.railButtons();
+    const index = buttons.indexOf(document.activeElement);
+    const next = { ArrowDown: index + 1, ArrowUp: index - 1 + buttons.length, Home: 0, End: buttons.length - 1 }[event.key];
+    if (index < 0 || next === undefined) return;
+    event.preventDefault();
+    buttons[next % buttons.length].focus();
   }
 
   /// The person, from the app's `ark.profile`: their initial and name; else Settings.
@@ -898,7 +961,7 @@ function readWidth() {
   }
 }
 
-/// The sidebar's trailing edge: drag to resize, drag past the minimum to hide, double click for
+/// The sidebar's trailing edge: drag to resize the list beside the rail, drag past the minimum to hide, double click for
 /// the default width, arrow keys by 16 px, Home and End to the ends. The width is remembered; `toggle()` shows and hides.
 export function sidebarGrip(app, grip, toggle, toast) {
   const set = (px) => {
@@ -917,7 +980,7 @@ export function sidebarGrip(app, grip, toggle, toast) {
   };
   grip.setAttribute("aria-valuemin", String(WIDTH.min));
   grip.setAttribute("aria-valuemax", String(WIDTH.max));
-  const current = () => String(Math.round(app.querySelector(".sidebar").getBoundingClientRect().width));
+  const current = () => String(Math.round(app.querySelector(".side-panel").getBoundingClientRect().width));
   const stored = readWidth();
   if (stored > 0) set(stored);
   else grip.setAttribute("aria-valuenow", current());
@@ -926,7 +989,7 @@ export function sidebarGrip(app, grip, toggle, toast) {
     event.preventDefault();
     grip.setPointerCapture(event.pointerId);
     app.classList.add("resizing");
-    const before = app.querySelector(".sidebar").getBoundingClientRect().width;
+    const before = app.querySelector(".side-panel").getBoundingClientRect().width;
     const from = before - event.clientX;
     let width = null;
     let closing = false;
@@ -956,7 +1019,7 @@ export function sidebarGrip(app, grip, toggle, toast) {
     requestAnimationFrame(() => grip.setAttribute("aria-valuenow", current()));
   });
   grip.addEventListener("keydown", (event) => {
-    const now = Number(grip.getAttribute("aria-valuenow")) || app.querySelector(".sidebar").getBoundingClientRect().width;
+    const now = Number(grip.getAttribute("aria-valuenow")) || app.querySelector(".side-panel").getBoundingClientRect().width;
     const want = { ArrowRight: now + 16, ArrowLeft: now - 16, Home: WIDTH.min, End: WIDTH.max }[event.key];
     if (want === undefined) return;
     event.preventDefault();

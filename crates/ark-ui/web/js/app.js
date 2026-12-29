@@ -87,7 +87,7 @@ const detachedSession = pageParams.get("detached") || "";
 const detachedWindow = !!detachedSession;
 document.documentElement.dataset.runtime = transport.local ? "local" : "remote";
 const appEl = $("#app");
-const state = { summary: null, ui: {}, runtime: null, sessionId: null, running: false, approvals: new Map(), working: [], online: true, connectionEpoch: 0, extChanged: false, restyle: false, view: null, homeView: null, agent: null };
+const state = { summary: null, ui: {}, runtime: null, sessionId: null, running: false, approvals: new Map(), working: [], online: true, connectionEpoch: 0, extChanged: false, restyle: false, view: null, homeView: null, chatView: null, agent: null };
 const secondaryChats = new Map();
 let activeSession = null;
 const resourceOnline = new Map();
@@ -2011,6 +2011,7 @@ async function showView(id, params) {
   // A group's chat: its tile is the current one.
   if (v.groupConversation && params?.id) { state.agent = null; sidebar?.markAgent(`group:${params.id}`); }
   if (id !== SETTINGS) state.homeView = id;
+  if (v.agentConversation || v.groupConversation) state.chatView = id;
   appEl.dataset.view = id;
   $("#stage").hidden = false;
   showTitle();
@@ -2033,6 +2034,7 @@ async function showConversation(focusComposer = true) {
   const request = ++viewRequest;
   if (state.view && views.get(state.view)?.ctl?.beforeRemove && (!await leaveCurrentView() || request !== viewRequest)) return false;
   state.homeView = null;
+  state.chatView = null;
   setAgent(null);
   if (!state.view) {
     pane?.syncConversation();
@@ -2561,7 +2563,7 @@ function fit() {
   appEl.dataset.compact = String(compact);
   const styles = getComputedStyle(appEl);
   const px = (name) => Number.parseFloat(styles.getPropertyValue(name)) || 0;
-  const chrome = compact ? 0 : px("--sb");
+  const chrome = compact ? 0 : px("--rail") + (appEl.dataset.sidebar === "closed" ? 0 : px("--project-width"));
   const room = Math.max(320, w - chrome - px("--chat-min"));
   appEl.style.setProperty("--pw-room", `${room}px`);
   let paneWidth = 0;
@@ -2787,6 +2789,13 @@ function registerWork() {
   (window.requestIdleCallback || ((run) => setTimeout(run, 400)))(() => { void sections.refresh(); if (hasAgentView()) void store.refresh(); });
 }
 
+/// The rail's Chats: the list comes back, with the chat that was last on screen beside it.
+function showChats() {
+  if (appEl.dataset.compact !== "true" && appEl.dataset.sidebar === "closed") toggleSidebar();
+  if (state.chatView && registry.views.has(state.chatView)) void showView(state.chatView);
+  else void showConversation();
+}
+
 /// Opens a view from the sidebar, which a small window draws over it.
 function fromSidebar(id, params) {
   if (appEl.dataset.compact === "true") appEl.dataset.drawer = "closed";
@@ -2855,6 +2864,7 @@ async function start() {
     newChatWith,
     history: (entry) => openHistory(entry),
     openView: fromSidebar,
+    showChats,
     kept: () => keptRows(),
   });
   sidebarGrip(appEl, $("#sidebar-grip"), toggleSidebar, toast);
@@ -2888,7 +2898,8 @@ async function start() {
     if (appEl.dataset.drawer !== "open") return;
     const inside = e.target.closest(".sidebar");
     if (e.target.closest("#reveal-sidebar")) return;
-    if (e.target.closest(".agents-retry")) return;
+    // These change what the drawer lists, so it stays open.
+    if (e.target.closest(".agents-retry, #rail-chats, #rail-more")) return;
     if (!inside || e.target.closest("button, a")) appEl.dataset.drawer = "closed";
   });
   $("#search-chats").addEventListener("click", () => searchChats());

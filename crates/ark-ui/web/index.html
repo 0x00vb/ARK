@@ -17,26 +17,36 @@
   <body>
     <div id="app" class="app" data-pane="closed" data-sidebar="open">
       <aside class="sidebar" aria-label="Sidebar">
-        <div class="sidebar-top" data-tauri-drag-region>
-          <button class="icon-btn round" id="notifications" title="Notifications" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false" data-icon="bell" hidden></button>
-          <button class="icon-btn round" id="search-chats" title="Search (⇧⌘F)" aria-label="Search" data-icon="search"></button>
-          <button class="icon-btn round" id="new-agent" title="New agent" aria-label="New agent" data-icon="plus"></button>
+        <div class="rail" id="rail" role="toolbar" aria-orientation="vertical" aria-label="Go to">
+          <div class="rail-top" data-tauri-drag-region></div>
+          <button class="rail-btn" type="button" id="rail-chats" title="Chats" aria-label="Chats" data-icon="chat"></button>
+          <div class="rail-group" id="rail-main"></div>
+          <span class="rail-rule" aria-hidden="true"></span>
+          <div class="rail-group rail-kept" id="rail-kept">
+            <button class="rail-btn rail-more" type="button" id="rail-more" title="More" aria-label="More" aria-haspopup="menu" data-icon="more" hidden></button>
+          </div>
+          <div class="rail-group sidebar-views" id="sidebar-views"></div>
+          <button class="rail-btn profile" type="button" id="open-settings" title="Account and settings">
+            <span class="account-avatar" aria-hidden="true"></span>
+            <span class="profile-name">Settings</span>
+          </button>
         </div>
-        <div class="sidebar-ext" id="sidebar-ext" hidden></div>
-        <button class="agents-scope" id="agents-scope" type="button" aria-haspopup="menu" hidden></button>
-        <nav class="sidebar-rows" id="sidebar-rows" aria-label="Work"></nav>
-        <div class="agents-scroll">
-          <div class="agents" id="agents" role="list" aria-label="Agents"></div>
-          <div class="agents-note" id="agents-note" role="status" hidden></div>
-        </div>
-        <div class="sidebar-foot">
-          <div class="status-ext" id="status-ext"></div>
-          <div class="sidebar-foot-row">
-            <button class="profile" type="button" id="open-settings" title="Account and settings">
-              <span class="account-avatar" aria-hidden="true"></span>
-              <span class="profile-name">Settings</span>
-            </button>
-            <div class="sidebar-views" id="sidebar-views" aria-label="Views"></div>
+        <div class="side-panel">
+          <div class="sidebar-top" data-tauri-drag-region>
+            <h2 class="panel-title" data-tauri-drag-region>Chats</h2>
+            <button class="icon-btn round" id="notifications" title="Notifications" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false" data-icon="bell" hidden></button>
+            <button class="icon-btn round" id="search-chats" title="Search (⇧⌘F)" aria-label="Search" data-icon="search"></button>
+            <button class="icon-btn round" id="new-agent" title="New agent" aria-label="New agent" data-icon="plus"></button>
+          </div>
+          <div class="sidebar-ext" id="sidebar-ext" hidden></div>
+          <button class="agents-scope" id="agents-scope" type="button" aria-haspopup="menu" hidden></button>
+          <nav class="sidebar-rows" id="sidebar-rows" aria-label="Kept"></nav>
+          <div class="agents-scroll">
+            <div class="agents" id="agents" role="list" aria-label="Agents"></div>
+            <div class="agents-note" id="agents-note" role="status" hidden></div>
+          </div>
+          <div class="sidebar-foot">
+            <div class="status-ext" id="status-ext"></div>
           </div>
         </div>
         <div class="sidebar-grip" id="sidebar-grip" role="separator" aria-orientation="vertical" aria-label="Sidebar width" tabindex="0"></div>

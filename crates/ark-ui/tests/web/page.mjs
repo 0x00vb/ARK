@@ -751,11 +751,12 @@ const scenarios = {
         hscroll: document.documentElement.scrollWidth > innerWidth,
       };
     });
-    assert.deepEqual(await wide(), { sidebarWidth: 272, sidebarPadding: 10, mainLeft: 272, hscroll: false });
-    assert.equal(await page.locator(".destinations, #toggle-sidebar").count(), 0, "no fixed rail, no hide button");
+    // The sidebar is the rail (52) and the list beside it (272).
+    assert.deepEqual(await wide(), { sidebarWidth: 324, sidebarPadding: 0, mainLeft: 324, hscroll: false });
+    assert.equal(await page.locator(".destinations, #toggle-sidebar").count(), 0, "no hide button");
     await page.keyboard.press(process.platform === "darwin" ? "Meta+b" : "Control+b");
     await page.waitForTimeout(350);
-    assert.deepEqual(await wide(), { sidebarWidth: 0, sidebarPadding: 0, mainLeft: 0, hscroll: false });
+    assert.deepEqual(await wide(), { sidebarWidth: 52, sidebarPadding: 0, mainLeft: 52, hscroll: false });
     assert.ok(await page.locator("#reveal-sidebar").isVisible(), "the title bar shows it again");
 
     await page.setViewportSize({ width: 720, height: 800 });
@@ -775,7 +776,7 @@ const scenarios = {
     await page.click("#reveal-sidebar");
     await page.waitForTimeout(350);
     const open = await state();
-    assert.deepEqual(open, { compact: "true", drawer: "open", sidebarLeft: 0, sidebarWidth: 272, sidebarPadding: 10, mainBottom: 800, hscroll: false });
+    assert.deepEqual(open, { compact: "true", drawer: "open", sidebarLeft: 0, sidebarWidth: 324, sidebarPadding: 0, mainBottom: 800, hscroll: false });
     for (const button of await page.locator("#search-chats, #new-agent").all()) {
       const box = await button.boundingBox();
       assert.ok(box.width >= 32 && box.height >= 32, JSON.stringify(box));
@@ -791,7 +792,7 @@ const scenarios = {
     assert.equal(restored.compact, "false");
     assert.equal(restored.drawer, "");
     assert.equal(restored.sidebarLeft, 0);
-    assert.equal(restored.sidebarWidth, 0);
+    assert.equal(restored.sidebarWidth, 52);
     assert.equal(restored.sidebarPadding, 0);
     assert.equal(restored.hscroll, false);
   },
@@ -3284,13 +3285,13 @@ async function chatWorkspacePolish(page) {
       proofLabel: proof.getAttribute("aria-label"),
       accountParent: account.parentElement.className,
       accountLabel: account.getAttribute("aria-label"),
-      sidebarMaterial: getComputedStyle(document.querySelector(".sidebar")).backgroundColor,
+      sidebarMaterial: getComputedStyle(document.querySelector(".side-panel")).backgroundColor,
     };
   });
   assert.deepEqual(shell, {
     browserHeight: 52, nativeHeight: 52,
     titleDisplay: "flex", titleName: true, titleRecent: true, titleBarViewsHidden: true, proofParent: "sidebar-views",
-    proofLabel: "Proof", accountParent: "sidebar-foot-row", accountLabel: "Settings",
+    proofLabel: "Proof", accountParent: "rail", accountLabel: "Settings",
     sidebarMaterial: "rgb(247, 247, 246)",
   });
   await shot(page, "chat-workspace-shell");
@@ -3437,7 +3438,7 @@ async function waiting(page) {
   assert.ok(dot, "the sidebar button shows the dot");
   await page.evaluate(() => { document.querySelector("#app").dataset.sidebar = "open"; });
   const order = await page.evaluate(() => [...document.querySelector(".sidebar-top").children].map((b) => b.id));
-  assert.deepEqual(order.slice(0, 2), ["notifications", "search-chats"], "left of Search");
+  assert.deepEqual(order.slice(1, 3), ["notifications", "search-chats"], "left of Search");
   await bell.click();
   const rows = page.locator(".notify-menu .waiting .wait-row");
   await rows.first().waitFor();

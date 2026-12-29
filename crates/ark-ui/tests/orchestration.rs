@@ -2452,7 +2452,7 @@ async fn every_person_op_records_and_no_agent_path_does() {
     );
     host.call(
         "spawn_agent",
-        json!({ "spec": { "name": "scribe", "tools": ["notes.*", "agents.*", "work.*"] } }),
+        json!({ "spec": { "name": "scribe", "tools": ["notes.*", "agents.*", "work.*"], "allow_mutate": true } }),
     )
     .await
     .unwrap();

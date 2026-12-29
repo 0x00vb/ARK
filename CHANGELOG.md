@@ -16,6 +16,7 @@
 ### Fixed
 
 - A Save button's words are centred on a phone, and a menu's rows are 44 px high on touch.
+- A picture or video that cannot be read shows as a file and is not asked for again and again.
 
 ## [0.78.0] - 2026-12-29
 

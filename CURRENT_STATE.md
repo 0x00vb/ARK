@@ -2,10 +2,11 @@
 
 | Item | State |
 |---|---|
-| Where | Branch `plugins2`, three commits over c0c35998. Design `../board/evidence/vault-social-20261228/DESIGN-SLICE3.md`, slices 1 to 3 |
+| Where | Branch `plugins2`, over c0c35998 with v0.78.0 merged in. Design `../board/evidence/vault-social-20261228/DESIGN-SLICE3.md`, slices 1 to 3 |
+| Review | The findings of `../board/evidence/vault-social-20261228/REVIEW-BUILT3.md` are fixed, each with a test. Not reviewed again |
 | Change | A file field holds up to 10 files; a plugin's `files` part shows a row's files and its code hears only the count; a plugin's `calendar` part. ADR 0173 and 0174 amendments |
-| Tests | ark-core, ark-store, ark-orchestrate, ark-ui `plugins`, `sections`, `agent_files`, page scenarios 79 of 79, node tests, clippy, hygiene. Not the whole `ci.sh` |
-| Not verified | A real phone or touch emulation, Desktop's window, a live model writing these parts, two real computers |
+| Tests | ark-core, ark-store, ark-orchestrate, ark-ui `plugins`, `sections`, `agent_files`, page scenarios 80 of 80, node tests, clippy, hygiene. Not the whole `ci.sh` |
+| Not verified | A real phone (touch emulation in WebKit only), Desktop's window, a live model writing these parts, two real computers |
 | Waits | A project on another computer, the iPhone app. Slices 4 to 6 of the design |
 | Pictures | `../board/evidence/vault-social-20261228/built-slice3/` |
 

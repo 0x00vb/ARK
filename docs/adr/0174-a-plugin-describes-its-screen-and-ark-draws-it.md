@@ -138,6 +138,7 @@ all need to move and move back). Publishing changed versions is a proposal only
 |---|---|
 | What the code gets | A count for each file field of a row. Never a name, a path or bytes. `Opened::show` takes the values out before any search, sort or filter, and those are refused on a file field |
 | Writing | The code cannot write a file field, not even empty it |
+| Size | What a plugin is held to (a row, a write, its bytes a day) is measured without file values: running into a limit would tell it how long the paths are. The person's and the agents' writes count them |
 | Who shows and changes them | ARK draws them (`files` part, list column of kind `file`) from calls the page makes with the handle. The person's change is their own batch, in their undo. In a trial they are only shown |
 | Old versions | As in ADR 0173: an older ARK cannot read a list with a row with several files |
 
@@ -147,5 +148,7 @@ all need to move and move back). Publishing changed versions is a proposal only
 |---|---|
 | What | A `calendar` part: a month of items the code gives (at most 500), drawn with the calendar of Plan. No week and no hours |
 | Events | `range` once for each month shown, with its first and last day. `move` with the row and the new day, only when the part asks. The code writes the day, so a refused write leaves the item where it was |
-| The person | Drag with a mouse; "Move to a day" in the item's menu by keyboard or long press; Undo sends the same event with the old day |
+| The person | Drag with a mouse; "Move to a day" in the item's menu by keyboard or long press. After a move to another month that month is shown. Undo shows the item's month, so the code has read its row, and sends the same event with the old day. It does nothing to an item that moved again |
+| Month shown | Kept while the code draws something else |
+| Menus in a list | A popover marked `data-holds-menus` (the day's list) stays open under the menu of one of its rows |
 

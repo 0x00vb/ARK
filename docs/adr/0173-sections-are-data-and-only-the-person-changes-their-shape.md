@@ -79,4 +79,5 @@ scenario `a_section_is_kept_and_changed_by_the_person`.
 | Stored | One file is stored as before, a text. Several are a list of texts |
 | As text | Export, import and an agent's read and write carry one path a line. A path with a line break is refused |
 | Old versions | An older ARK reads a row with one file as before. It cannot read a list with a row with several files: it has to be updated, and a window that asks such a computer is told to update ARK on it |
-| Two windows | The two changes are merged: what either added stays, what either took out goes, and the other window's order wins |
+| Two windows | The two changes are merged: what either added stays, what either took out goes, and the other window's order wins. Over 10 together, the last ones are left out and the person is told how many |
+| A save that got no answer | What the person did stays on the screen and is sent again. A draft kept by an older window holds one path as text and is read as one file |

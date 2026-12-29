@@ -280,7 +280,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
       if (was?.heads === heads(got.columns)) got = await read(was.columns, next.by).catch(() => got);
       bring = { ...next, ...got, picks: got.columns.map(({ field, style }) => ({ field, style })) };
       draw();
-    } catch (error) { failed(error); }
+    } catch (error) { failed(error); laid = null; draw(); }
   }
 
   async function bringIn() {
@@ -298,7 +298,11 @@ function sectionView(el, ark, store, kept, id, params, count) {
   }
 
   const STYLES = { decimal_point: "1,234.50", decimal_comma: "1.234,50", day_first: "31/12/2026", month_first: "12/31/2026" };
+  /// What the matches on screen were drawn from. Rows read again leave them, and a list open there.
+  let laid = null;
   function drawMatches() {
+    if (bring && laid?.bring === bring && laid.rev === at.section.rev) return;
+    laid = bring && { bring, rev: at.section.rev };
     matches.hidden = !bring;
     clear(matches);
     if (!bring) return;

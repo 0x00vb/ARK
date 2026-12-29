@@ -4054,6 +4054,13 @@ scenarios["section-excel"] = async (page) => {
   const sheet = view.getByRole("button", { name: /^Sheet: / });
   await sheet.click();
   assert.deepEqual(await page.getByRole("menuitem").allInnerTexts(), ["Lista", "Mayorista"], "a sheet with nothing in it is no choice");
+  // A row that comes meanwhile is read again, and leaves the list the person opened.
+  const read = page.waitForResponse((r) => r.request().postData()?.includes('"op":"rows"'));
+  const products = (await op("list")).sections.find((s) => s.section.title === "Products").section;
+  await op("write", { key: "meanwhile", ops: [{ op: "add", section: products.id, row: "meanwhile-0", values: { name: { text: "Pava" } } }] });
+  await (await read).finished();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.equal(await page.getByRole("menuitem").count(), 2);
   await page.keyboard.press("Escape");
   await shot(page, "section-excel");
   await page.emulateMedia({ colorScheme: "dark" });

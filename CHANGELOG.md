@@ -32,6 +32,7 @@
 ### Fixed
 
 - The list of `/` commands no longer covers the top of the message box.
+- A list opened while importing a table stays open when a row changes meanwhile.
 - A command that starts with a setting the shell reads (`tmp=$(mktemp …)`) is run, not refused as a missing program.
 - A file in the home folder (`~/…`) is said to be outside the project, not missing.
 - An agent or a chat set to Ask first asks from its next change, also in work under way.

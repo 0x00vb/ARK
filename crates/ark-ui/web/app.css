@@ -839,8 +839,14 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .identity-row:active:not(:disabled) { scale: 0.99; }
 .identity-row:disabled { cursor: default; opacity: 0.6; }
 .identity-row + .identity-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: 1px; background: var(--hair); }
-.identity-row.editing { cursor: text; background: var(--active); }
-.identity-input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: transparent; color: var(--text); font: inherit; text-align: right; }
+.identity-input { max-width: 100%; box-sizing: border-box; border: 0; outline: 0; padding: 4px 10px; border-radius: 10px; background: var(--active); color: var(--text); font: inherit; text-align: center; }
+.identity-rename { max-width: 100%; display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; border: 0; border-radius: 10px; background: transparent; color: inherit; font: inherit; letter-spacing: inherit; overflow-wrap: anywhere; cursor: pointer; }
+.identity-rename > span { min-width: 0; }
+.identity-rename .ico { width: 14px; height: 14px; flex: none; color: var(--text-3); }
+.identity-rename:active { scale: 0.97; }
+.identity-rename:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+@media (hover: hover) and (pointer: fine) { .identity-rename:hover { background: var(--active); } }
+@media (pointer: coarse) { .identity-rename { min-height: 44px; } }
 @media (pointer: coarse) { .identity-input { font-size: 16px; } }
 .identity-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
 @media (hover: hover) and (pointer: fine) { .identity-row:not(:disabled):hover { background: var(--active); } }
@@ -3330,8 +3336,7 @@ button.ticket-property:disabled { cursor: default; }
 .sched-form.identity-panel .sched-words:is(:hover, :focus):not(:read-only) { background: var(--hover); }
 .sched-form.identity-panel .identity-card { margin-top: 8px; text-align: left; }
 .task-face-big { display: grid; place-items: center; }
-.task-face-big .task-me { width: 72px; height: 72px; }
-.task-face-big .task-me :is(.ico, svg) { width: 32px; height: 32px; }
+.sched-form.identity-panel.task-form .sched-words { text-align: left; }
 .task-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 12px; min-height: 48px; padding: 9px 16px; box-sizing: border-box; font-size: 14px; }
 .task-line .sched-time { justify-content: flex-end; }
 .task-line .segs { max-width: 100%; }

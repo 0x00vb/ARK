@@ -10,7 +10,7 @@
 //     asks?: () => [{ id, label, name, open(anchor) }] (where it asks before acting, read when the pane draws),
 //     agent?: { name, project, conversation, program }, chats?: false }
 // `chats: false` (a group's one chat): no chats button. The capsule says `name`; `title` (the
-// chat's title) is the pane's Name row when there is no agent. The pane's Name row renames what
+// chat's title) heads the pane when there is no agent. Pressing the pane's heading renames what
 // `rename` names: the agent, or the chat when there is no agent.
 
 import { h, icon, clear } from "./dom.js";
@@ -75,7 +75,7 @@ export class Identity {
     queueMicrotask(() => this.titleButton.setAttribute("aria-expanded", String(!!this.api.panelOpen?.(DETAILS))));
   }
 
-  /// The pane's content: face, name, description, then the model, the title and the folder as rows.
+  /// The pane's content: face, name, description, then the model and the folder as rows.
   panel(el) {
     el.classList.add("identity-panel");
     let drawn = "";
@@ -101,12 +101,12 @@ export class Identity {
           ? h("button.identity-face.identity-pet", { type: "button", "aria-label": "Pet", "aria-haspopup": "dialog", "data-row": "pet",
             onclick: (event) => latest?.pet?.open(event.currentTarget) }, identity.avatar(72))
           : h("div.identity-face", identity.avatar(72)),
-        h("h2.identity-title", identity.name),
-        identity.description && identity.description !== identity.name ? h("p.identity-description", identity.description) : null,
-        h("div.identity-card", ...[h("button.identity-row", {
-          type: "button", disabled: !identity.rename, "data-row": "name", "aria-label": `Name: ${named}${identity.rename ? ", rename" : ""}`,
+        h("h2.identity-title", identity.rename ? h("button.identity-rename", {
+          type: "button", "data-row": "name", title: "Rename", "aria-label": `${named}, rename`,
           onclick: (event) => this.rename(event.currentTarget, latest),
-        }, h("span.identity-row-label", "Name"), h("span.identity-row-value", h("span", named))),
+        }, h("span", named), icon("pencil")) : h("span", named)),
+        identity.description && identity.description !== identity.name ? h("p.identity-description", identity.description) : null,
+        model || computer || folder || asks.length ? h("div.identity-card", ...[
         model ? h("button.identity-row", {
           type: "button", "aria-haspopup": "menu", disabled: !!model.disabled, title: model.disabled ? model.disabledReason : null, "data-row": "model",
           onclick: (event) => latest?.model?.open(event.currentTarget),
@@ -131,7 +131,7 @@ export class Identity {
         },
           h("span.identity-row-label", ask.label),
           h("span.identity-row-value", h("span", ask.name), icon("chevron-down")))),
-        ].filter(Boolean)),
+        ].filter(Boolean)) : null,
       ].filter(Boolean));
       if (focused) el.querySelector(`[data-row="${focused}"]`)?.focus({ preventScroll: true });
     };
@@ -140,14 +140,14 @@ export class Identity {
     return { dispose: () => this.redraws.delete(draw) };
   }
 
-  /// The Name row turns into a field: Enter or leaving it saves, Escape keeps the old name.
-  rename(row, identity) {
+  /// The name turns into a field: Enter or leaving it saves, Escape keeps the old name.
+  rename(button, identity) {
     if (!identity?.rename) return;
-    // What the row shows now: a rename just made is there before the pane draws again.
-    const before = row.querySelector(".identity-row-value > span")?.textContent || "";
+    // What it shows now: a rename just made is there before the pane draws again.
+    const value = button.querySelector("span");
+    const before = value.textContent;
     const input = h("input.identity-input", { value: before, "aria-label": "Name", maxlength: "120" });
-    const editing = h("div.identity-row.editing", h("span.identity-row-label", "Name"), input);
-    row.replaceWith(editing);
+    button.replaceWith(input);
     input.focus();
     input.select();
     let done = false;
@@ -155,11 +155,10 @@ export class Identity {
       if (done) return;
       done = true;
       const text = input.value.trim();
-      const value = row.querySelector(".identity-row-value > span");
       const changed = save && text && text !== before;
       if (changed) value.textContent = text;
-      editing.replaceWith(row);
-      row.focus({ preventScroll: true });
+      input.replaceWith(button);
+      button.focus({ preventScroll: true });
       if (!changed) return;
       try {
         await identity.rename(text);

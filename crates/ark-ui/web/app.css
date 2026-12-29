@@ -3253,6 +3253,7 @@ button.ticket-property:disabled { cursor: default; }
 .task-runs .plan-group { margin: 10px 0 0 16px; }
 .task-runs .identity-card { margin-top: 6px; }
 .sched-form.identity-panel .sched-actions { width: 100%; margin-top: 8px; }
+.sched-form.identity-panel .sched-right { margin-left: auto; }
 
 .plan-lanes { display: grid; grid-template-columns: repeat(4, minmax(200px, 1fr)); gap: 12px; height: 100%; box-sizing: border-box; padding: 0 24px 20px; overflow-x: auto; }
 .plan-lanes[hidden] { display: none; }

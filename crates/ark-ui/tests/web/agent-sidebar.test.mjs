@@ -2341,6 +2341,20 @@ test("a schedule's runs are one row: today's run while it is on, the rest in its
   assert.equal(await page.locator(".sched-row", { hasText: words }).count(), 1, "between runs only the schedule shows");
 }, { scheds: { a: [sched("s-lead", "Mia", "Read the leads folder and write the daily report")], b: [] } }));
 
+test("words of a new task stay while another view is on screen, and a note's task leaves the pane with its note", () => fixture(async (page, { control }) => {
+  await seed(page, control, "plan");
+  await page.locator(".task-row").first().waitFor();
+  await page.locator(".sched-head .btn.primary").click();
+  await page.locator(".task-form textarea").fill("Half a thought");
+  await page.locator('#sidebar-rows [data-view="notes"]').click();
+  await page.locator(".task-form").waitFor({ state: "detached" });
+  await page.locator(".note-page .task-row .task-open").first().click();
+  assert.notEqual(await page.locator(".task-form textarea").inputValue(), "Half a thought");
+  await page.locator('#sidebar-rows [data-view="plan"]').click();
+  await page.waitForFunction(() => document.querySelector(".task-form textarea")?.value === "Half a thought");
+  assert.equal(await page.locator(".task-form").count(), 1);
+}, { scheds: twoFolders() }));
+
 test("the check of a done task is centred in its ring", () => fixture(async (page, { control }) => {
   await seed(page, control, "plan");
   const tick = page.locator('.task-row[data-status="done"] .task-tick').first();

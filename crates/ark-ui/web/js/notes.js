@@ -46,7 +46,7 @@ function notes(el, ark, deps, params) {
   function close() {
     editor?.dispose();
     editor = null; parts = null; open = null;
-    if (open) { open = null; deps.side.hide(); } clear(page);
+    deps.side.hide(el); clear(page);
   }
 
   /// A new note, in the folder it was asked from, else beside the note in view.
@@ -270,8 +270,8 @@ function notes(el, ark, deps, params) {
 
   function openTask(task) {
     open = task;
-    deps.side.show(taskForm({ store, ark, task, note: current(), leave: (kept) => {
-      open = null; deps.side.hide();
+    deps.side.show(el, taskForm({ store, ark, task, note: current(), leave: (kept) => {
+      open = null; deps.side.hide(el);
       parts?.tasks.querySelector(`[data-id="${CSS.escape(kept?.id || task.id)}"] .task-open`)?.focus();
     } }), () => { open = null; });
     deps.side.element.querySelector("textarea")?.focus();
@@ -324,7 +324,7 @@ function notes(el, ark, deps, params) {
     refresh: () => { draw(); parts?.retry(); void store.refresh(); },
     show: draw,
     update: take,
-    hide() { editor?.flush(); if (open) { open = null; deps.side.hide(); } },
+    hide() { editor?.flush(); open = null; deps.side.hide(el); },
     dispose() { alive = false; off(); document.removeEventListener("ark:scope", onScope); close(); },
   };
 }

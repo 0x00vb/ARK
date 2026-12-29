@@ -78,15 +78,17 @@ async fn run(
         .ok()
 }
 
-/// Whether Tailscale is here and on, and its other computers that are on. A Tailscale that does
-/// not answer within five seconds is off.
+/// Whether Tailscale is here and on, and its other computers that are on. One that does
+/// not answer within five seconds is not said to be off: it has no computers to offer.
 pub async fn read() -> Tailnet {
     let Some(program) = program() else {
         return Tailnet::Missing;
     };
     match run(&program, &["status", "--json"], Duration::from_secs(5)).await {
         Some(out) => state(&out.stdout),
-        None => Tailnet::Off,
+        None => Tailnet::On {
+            computers: Vec::new(),
+        },
     }
 }
 

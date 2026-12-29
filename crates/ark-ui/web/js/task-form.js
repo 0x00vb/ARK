@@ -76,7 +76,7 @@ export function detailsForm({ label, face, before, words, rows, why, actions, af
     why, actions, ...after.filter(Boolean));
 }
 
-/// Earlier runs of the same work, newest first: when, how it ended, and its chat on a click.
+/// The runs of the same work, newest first: when, how it ended, and its chat on a click.
 export function runsList(runs, open) {
   if (!runs?.length) return null;
   const when = (w) => new Date(w.created_ms).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
@@ -214,8 +214,9 @@ export const openChat = (ark, agent, task) => ark.openAgentChat(agent.name, {
 });
 
 export function removeTask(store, ark, task) {
-  const back = store.remove(task, "remove", UNDO_MS);
-  ark.toast("Task deleted", { action: { label: "Undo", run: back } });
+  // A row that stands for several runs goes with all of them.
+  const backs = (task.runs || [task]).map((one) => store.remove(one, "remove", UNDO_MS));
+  ark.toast("Task deleted", { action: { label: "Undo", run: () => { for (const back of backs) back(); } } });
 }
 
 export function tick(store, ark, task) {

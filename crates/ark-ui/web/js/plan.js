@@ -400,7 +400,9 @@ function plan(el, ark, deps, params) {
   function draw(note) {
     const element = open ? openForm() : null;
     if (open && !element) open = null;
-    if (open) side.show(element, () => { open = null; made = null; if (alive) draw(); }); else { made = null; side.hide(); }
+    // Words not saved yet stay with the view while another one is on screen.
+    if (open && !el.hidden) side.show(el, element, () => { open = null; made = null; if (alive) draw(); });
+    if (!open) { made = null; side.hide(el); }
     const bare = view === "list" && loaded && store.loaded && !note && !down.size && !groups().length;
     add.hidden = bare;
     if (view === "board") drawLanes();
@@ -657,9 +659,9 @@ function plan(el, ark, deps, params) {
   return {
     refresh,
     show: refresh,
-    hide() { if (open) { open = null; side.hide(); } },
+    hide() { side.hide(el); },
     update: take,
-    dispose() { alive = false; if (open) side.hide(); offStore(); clearTimeout(calendarTimer); clearTimeout(retry); calendar?.dispose(); window.removeEventListener("focus", onFocus); document.removeEventListener("keydown", onKey); window.removeEventListener("pagehide", onHide); document.removeEventListener("ark:scope", onScope); },
+    dispose() { alive = false; side.hide(el); offStore(); clearTimeout(calendarTimer); clearTimeout(retry); calendar?.dispose(); window.removeEventListener("focus", onFocus); document.removeEventListener("keydown", onKey); window.removeEventListener("pagehide", onHide); document.removeEventListener("ark:scope", onScope); },
   };
 }
 

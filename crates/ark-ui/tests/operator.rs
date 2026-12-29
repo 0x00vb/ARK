@@ -12,6 +12,7 @@ use ark_interact::{team as setup, App};
 use ark_sdk::prelude::ark_model::mock::Recorded;
 use ark_sdk::prelude::ark_model::{Completion, MockProvider, Role, ToolCall, Usage};
 use ark_sdk::prelude::*;
+use ark_store::Store;
 use ark_ui::access::Tokens;
 use ark_ui::remote::Client;
 use ark_ui::{Access, ArkUi, Host};
@@ -75,7 +76,10 @@ fn answer(req: &Recorded) -> Completion {
     let (name, arguments) = if text.contains("SAVE") {
         ("notes.save", json!({}))
     } else if text.contains("HANDOFF") {
-        ("agents.start", json!({ "to": "auto", "objective": "SAVE" }))
+        (
+            "agents.start",
+            json!({ "to": "scribe", "objective": "SAVE" }),
+        )
     } else if text.contains("TELL") {
         ("agents.message", json!({ "to": "b", "text": "go ahead" }))
     } else if text.contains("HANG") {
@@ -508,7 +512,7 @@ async fn what_the_person_did_meanwhile_stands() {
 }
 
 #[tokio::test]
-async fn work_from_outside_asks_whatever_was_allowed_before() {
+async fn work_from_outside_asks_unless_the_person_set_the_agent_to_auto() {
     let (host, dir, token) = runtime().await;
     let store = dir.path();
     let mine = program(store, &token);
@@ -561,8 +565,8 @@ async fn work_from_outside_asks_whatever_was_allowed_before() {
     }
     assert_eq!(saves(store), 1);
 
-    // Neither that answer nor `allow_mutate` covers work from outside.
-    for (saved, agent) in [(1, "scribe"), (2, "auto")] {
+    // That answer does not cover work from outside.
+    for (saved, agent) in [(1, "scribe")] {
         let task = send(&mine, agent, "SAVE").await;
         let waits = finished(&mine, &task).await;
         assert_eq!(waits["state"], "working", "{agent}: {waits}");
@@ -608,6 +612,15 @@ async fn work_from_outside_asks_whatever_was_allowed_before() {
         assert_eq!(saves(store), saved + 1);
     }
 
+    // The person's Auto does.
+    let task = send(&mine, "auto", "SAVE").await;
+    let done = finished(&mine, &task).await;
+    assert_eq!(done["state"], "done", "{done}");
+    assert_eq!(saves(store), 3);
+    let record = window(&host, "task", json!({ "task": task })).await;
+    let record = record.get("task").unwrap_or(&record);
+    assert_eq!(record["outside"], "claude-code", "still marked: {record}");
+
     // An agent that acts unasked is told about, and left as it is.
     let changed = set(
         &mine,
@@ -623,12 +636,11 @@ async fn work_from_outside_asks_whatever_was_allowed_before() {
 }
 
 /// The person changes an item a program gave a time, or gives it to an agent: it is still work
-/// from outside, for an agent that acts unasked too.
+/// from outside.
 #[tokio::test]
 async fn an_item_of_a_program_the_person_changes_is_still_from_outside() {
     let (host, dir, token) = runtime().await;
     let mine = program(dir.path(), &token);
-    let mut events = host.subscribe();
     window(
         &host,
         "spawn_agent",
@@ -665,7 +677,30 @@ async fn an_item_of_a_program_the_person_changes_is_still_from_outside() {
         )
     };
 
-    // Its time moved, its time taken away and given back, its words changed: one start, asking.
+    // The person's Auto runs it, and it stays marked by every road.
+    let marked = |runs: usize| {
+        let store = dir.path().to_path_buf();
+        async move {
+            for _ in 0..200 {
+                if saves(&store) == runs {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            assert_eq!(saves(&store), runs);
+            let tasks = Store::open(&store)
+                .unwrap()
+                .list_records("orch_task", None)
+                .unwrap();
+            assert_eq!(tasks.len(), runs);
+            assert!(
+                tasks.iter().all(|t| t["outside"] == "claude-code"),
+                "{tasks:?}"
+            );
+        }
+    };
+
+    // Its time moved, its time taken away and given back, its words changed: one start.
     change(json!({ "due": "2030-01-03T09:00[UTC]" })).await;
     change(json!({ "due": "" })).await;
     assert!(schedules().await.is_empty());
@@ -679,12 +714,7 @@ async fn an_item_of_a_program_the_person_changes_is_still_from_outside() {
         json!({ "schedule": kept[0]["id"] }),
     )
     .await;
-    let ask = next(&mut events, "approval").await;
-    assert_eq!(ask["request"]["agent"], "auto", "{ask}");
-    assert_eq!(saves(dir.path()), 0, "the program's words ran unasked");
-    host.call("approve", json!({ "id": ask["id"], "decision": "deny" }))
-        .await
-        .unwrap();
+    marked(1).await;
 
     folder(
         "folder_board",
@@ -692,12 +722,7 @@ async fn an_item_of_a_program_the_person_changes_is_still_from_outside() {
         json!({ "item": item, "agent": "auto" }),
     )
     .await;
-    let ask = next(&mut events, "approval").await;
-    assert_eq!(ask["request"]["agent"], "auto", "{ask}");
-    assert_eq!(saves(dir.path()), 0, "given by the person, it ran unasked");
-    host.call("approve", json!({ "id": ask["id"], "decision": "deny" }))
-        .await
-        .unwrap();
+    marked(2).await;
 
     let receipt = window(
         &host,
@@ -710,9 +735,7 @@ async fn an_item_of_a_program_the_person_changes_is_still_from_outside() {
     )
     .await;
     window(&host, "work_execute", json!({ "receipt": receipt["id"] })).await;
-    let ask = next(&mut events, "approval").await;
-    assert_eq!(ask["request"]["agent"], "auto", "{ask}");
-    assert_eq!(saves(dir.path()), 0, "asked in its ticket, it ran unasked");
+    marked(3).await;
 }
 
 #[test]
@@ -733,18 +756,18 @@ async fn what_work_from_outside_starts_asks_too() {
     window(
         &host,
         "spawn_agent",
-        json!({ "spec": { "name": "auto", "allow_mutate": true } }),
+        json!({ "spec": { "name": "scribe" } }),
     )
     .await;
     window(
         &host,
         "spawn_agent",
-        json!({ "spec": { "name": "boss", "delegates_to": ["auto"] } }),
+        json!({ "spec": { "name": "boss", "delegates_to": ["scribe"], "allow_mutate": true } }),
     )
     .await;
     send(&mine, "boss", "HANDOFF").await;
     let ask = next(&mut events, "approval").await;
-    assert_eq!(ask["request"]["agent"], "auto", "{ask}");
+    assert_eq!(ask["request"]["agent"], "scribe", "{ask}");
     assert_eq!(saves(dir.path()), 0);
 }
 

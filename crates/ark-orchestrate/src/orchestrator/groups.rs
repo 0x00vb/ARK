@@ -112,6 +112,7 @@ impl Inner {
                             .record
                             .spec
                             .colleague(&m.name, &m.role, "", &m.personality);
+                    spec.allow_mutate &= room.alone;
                     spec.model = m.selection.apply(Some(&room.inherited))?;
                     seats.push(Seat::Creates(Box::new(spec)));
                     continue;
@@ -126,6 +127,7 @@ impl Inner {
                                 .record
                                 .spec
                                 .colleague(&m.name, &m.role, "", &m.personality);
+                        spec.allow_mutate &= room.alone;
                         spec.model = m.selection.apply(Some(&room.inherited))?;
                         seats.push(Seat::Creates(Box::new(spec)));
                         continue;

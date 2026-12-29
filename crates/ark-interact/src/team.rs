@@ -1,7 +1,8 @@
 //! A team set up and run by a program outside ARK (ADR 0163): [`TeamSetup`] is checked as a
 //! whole, then made from what already exists (agents, groups, rules, the board, tasks and
 //! schedules). Everything it starts is marked with the program's name
-//! ([`TaskSpec::outside`]) and asks before it changes anything.
+//! ([`TaskSpec::outside`]) and asks before it changes anything, except for
+//! an agent the person set to act without asking.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};

@@ -46,3 +46,10 @@ The owner's real trace of 2026-11-15 (after 20:00 UTC): the agent `online-ecomme
 ## Amendment 2026-12-15: opened chats
 
 A chat opened with `agents.open_chat` (0152) reads the asking chat's mode when its work starts, as `work.later` does. The asking turn may be the person's own turn or a continuation of it in the same chat.
+
+## Amendment, 2026-12-29: Ask first in a chat holds for an agent in Auto
+
+New agents start in Auto (`allow_mutate`), so a chat set to Ask first has to ask with them too.
+With someone to ask, the person's own turn, a handed turn, their continuations and `work.later` follow only the
+chat's mode. `allow_mutate` decides for everything else: scheduled work, work from other agents and programs,
+a member's turn in a group chat and a ticket's conversation, which have no mode of their own.

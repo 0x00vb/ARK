@@ -88,7 +88,7 @@ impl Host {
             "name": name, "role": request.input["role"], "tools": ["*"],
             "title": request.input["title"].as_str().unwrap_or_default(),
             "look": request.input["look"].as_str().unwrap_or_default(),
-            "allow_mutate": false, "delegates_to": [], "model": null,
+            "allow_mutate": true, "delegates_to": [], "model": null,
         }))
         .map_err(|_| ClientMutationError::Unsupported)?;
         match orchestrator.create_once(spec, key).await {

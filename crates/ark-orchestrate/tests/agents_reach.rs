@@ -291,7 +291,7 @@ fn setup(model: Arc<Seen>, desk: Arc<Desk>) -> (tempfile::TempDir, Ark, Orchestr
     (dir, ark, o, person)
 }
 
-/// Alfred acts alone, so a spec made from his shows that what he makes does not.
+/// Alfred acts alone, and so does what he makes.
 async fn alfred(o: &Orchestrator) {
     o.spawn(AgentSpec::new("alfred").model("m").allow_mutate(true))
         .await
@@ -558,7 +558,7 @@ async fn the_widened_paths_are_offered_only_on_the_persons_own_turn() {
 }
 
 #[tokio::test]
-async fn an_agent_made_in_another_project_is_the_creators_bounds_and_never_acts_alone() {
+async fn an_agent_made_in_another_project_has_its_creators_bounds() {
     let m = Seen::new(vec![
         loads("agents.create"),
         call("agents.create", create_args()),
@@ -578,7 +578,7 @@ async fn an_agent_made_in_another_project_is_the_creators_bounds_and_never_acts_
     let spec = &created[0].spec;
     assert_eq!(spec.name, "ops-bot");
     assert!(creator.allow_mutate, "the creator acts alone");
-    assert!(!spec.allow_mutate, "what it makes never does");
+    assert!(spec.allow_mutate, "and so does what it makes");
     assert_eq!(
         spec.parent, None,
         "it is not a child of an agent of another project"

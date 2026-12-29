@@ -137,6 +137,12 @@ async fn ceo(o: &Orchestrator) {
     o.spawn(spec).await.unwrap();
 }
 
+/// The person sets `name` to ask before it changes anything.
+async fn asks_first(o: &Orchestrator, name: &str) {
+    let spec = o.agent(name).unwrap().spec.allow_mutate(false);
+    o.spawn(spec).await.unwrap();
+}
+
 fn board() -> Value {
     json!({
         "name": "Board",
@@ -220,7 +226,7 @@ async fn one_call_makes_two_agents_and_one_group() {
         assert_eq!(a.standing, personality);
         assert_eq!(a.groups, vec![id.clone()]);
         assert_eq!(a.parent.as_deref(), Some("ceo"));
-        assert!(!a.allow_mutate);
+        assert!(a.allow_mutate, "as its creator");
         assert!(a.look.is_empty() && a.title.is_empty() && a.instructions.is_empty());
         assert!(a.delegates_to.is_empty());
     }
@@ -764,7 +770,7 @@ async fn agents_create_no_longer_copies_look_or_standing() {
     assert_eq!(h.instructions, "Be brief.");
     assert_eq!(h.role, "Helps");
     assert_eq!(h.parent.as_deref(), Some("ceo"));
-    assert!(!h.allow_mutate);
+    assert!(h.allow_mutate);
     assert_eq!(h.skills, vec!["writing".to_string()]);
     assert_eq!(h.budget.max_steps, Some(7));
     assert_eq!(h.tools, vec!["*".to_string()]);
@@ -1025,6 +1031,7 @@ async fn through_the_group(gate: bool) -> Vec<String> {
         .unwrap();
     let t = o.run("ceo", said("make Ops with a cmo")).await.unwrap();
     assert_eq!(last_call(&o, &t.id, "groups.set").ok, Some(true));
+    asks_first(&o, "cmo").await;
     let cmo = o
         .run("cmo", TaskSpec::new("get ops to save"))
         .await
@@ -1192,6 +1199,7 @@ async fn work_a_member_started_still_asks_after_it_is_delegated_on() {
         .unwrap();
     let t = o.run("ceo", said("make Ops with a cmo")).await.unwrap();
     assert_eq!(last_call(&o, &t.id, "groups.set").ok, Some(true));
+    asks_first(&o, "cmo").await;
     o.run("cmo", TaskSpec::new("get it saved")).await.unwrap();
     settled(&o, "lead").await;
     settled(&o, "bob").await;
@@ -1200,4 +1208,79 @@ async fn work_a_member_started_still_asks_after_it_is_delegated_on() {
         "lead handed the work on"
     );
     assert_eq!(saves.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// Two members in Auto: nobody gains anything through the other, so nothing asks.
+#[tokio::test]
+async fn work_between_two_members_in_auto_does_not_ask() {
+    let saves = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let m = ByAgent::new(&[
+        (
+            "cmo",
+            vec![
+                call(
+                    "agents.start",
+                    json!({ "to": "ops", "objective": "save a" }),
+                ),
+                answer("asked"),
+            ],
+        ),
+        (
+            "ops",
+            vec![call("doc.save", json!({ "text": "a" })), answer("saved")],
+        ),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let ark = Ark::builder()
+        .store_root(dir.path())
+        .tool(Arc::new(Doc(saves.clone())))
+        .provider(Arc::new(ark_model::MockProvider::new("unused", vec![])))
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let project = ark.create_project("team", "a test").unwrap();
+    let o = Orchestrator::builder(&ark, &project)
+        .configure_models(move |b| b.provider("m", m as Arc<dyn Provider>))
+        .build()
+        .unwrap();
+    for name in ["cmo", "ops"] {
+        let mut spec = AgentSpec::new(name).model("m").allow_mutate(true);
+        spec.groups = vec!["g".into()];
+        o.spawn(spec).await.unwrap();
+    }
+    o.run("cmo", TaskSpec::new("get ops to save"))
+        .await
+        .unwrap();
+    settled(&o, "ops").await;
+    assert_eq!(saves.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+/// An agent passes on Auto only when its turn has it: not from work handed on in Ask first, and
+/// not for a program outside ARK.
+#[tokio::test]
+async fn an_agent_made_in_a_turn_that_asks_or_for_a_program_asks() {
+    let plain = TaskSpec::new("make one");
+    let mut handed = plain.clone();
+    handed.handed = Some(ark_core::ExecutionMode::Manual);
+    let mut outside = plain.clone();
+    outside.outside = "a-program".into();
+    for (spec, auto) in [(plain, true), (handed, false), (outside, false)] {
+        let m = Seen::new(
+            "m",
+            vec![
+                call(
+                    "agents.create",
+                    json!({ "name": "cmo", "role": "Marketing" }),
+                ),
+                answer("made"),
+            ],
+        );
+        let (_dir, _ark, o) = setup(m);
+        ceo(&o).await;
+        let what = format!("handed={:?} outside={:?}", spec.handed, spec.outside);
+        o.run("ceo", spec).await.unwrap();
+        let made = o.agent("cmo").expect("made");
+        assert_eq!(made.spec.allow_mutate, auto, "{what}");
+    }
 }

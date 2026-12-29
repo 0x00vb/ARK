@@ -41,3 +41,10 @@ no link between its members' agents.
 - Open, from ADR 0113 and not changed here: in a window group chat, a member's `@Name` reply starts the next member's turn as a person turn, so an agent with `allow_mutate` acts on another member's text without asking.
 - Not verified: whether a live model calls the tool at the right moment and not for a one-off
   request. That needs a live run with the owner's OK.
+
+## Amendment, 2026-12-29: a member in Auto hands on what it has
+
+Work reached only through a group asks when a turn that asks is anywhere in the chain that sent
+it. Between turns in Auto it does not: nobody gains anything through another. An agent made by
+another takes its maker's `allow_mutate`, as it takes its tools, when the turn that makes it acts
+without asking and no program outside ARK asked for it.

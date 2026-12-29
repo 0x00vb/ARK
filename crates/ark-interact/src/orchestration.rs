@@ -1534,7 +1534,7 @@ pub fn parse_agent(args: &str) -> Result<Control, String> {
     let need = |n: Option<String>| n.ok_or_else(|| format!("/agent {verb} needs an agent name"));
     Ok(match verb {
         "new" => {
-            let mut spec = ark_orchestrate::AgentSpec::new(need(name)?);
+            let mut spec = ark_orchestrate::AgentSpec::new(need(name)?).allow_mutate(true);
             if let Some(model) = it.next() {
                 spec = spec.model(model);
             }

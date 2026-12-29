@@ -81,3 +81,9 @@ this computer keeps only its title. An agent placed on a computer that does not 
 
 `crates/ark-store/src/power.rs`, `crates/ark-orchestrate/tests/agents_list.rs`, and the
 hand-off tests of ADR 0140 for a handed turn.
+
+## Amendment, 2026-12-29: an agent asks when its maker does
+
+`agents.create` no longer starts every agent in Ask first. The new agent takes its maker's
+`allow_mutate`; when that asks, its first chat asks too. Work started in another project is still
+handed on in Ask first. An agent the person makes, in Desktop or on the phone, starts in Auto.

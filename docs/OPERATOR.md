@@ -40,7 +40,7 @@ first call opens it.
 
 | | |
 |---|---|
-| Questions and approvals | answered in ARK. Work a program started asks before every change, also for an agent you allowed to change things and also where you said "always" |
+| Questions and approvals | answered in ARK. Work a program started asks before every change, also where you said "always". An agent you set to Auto does not ask |
 | Permissions, modes, keys, accounts | the program has no call for them |
 | Deleting agents, projects, boards, chats; resuming a paused schedule | the program has no call for it |
 | Your chats and ARK's memory | its work reads neither. It runs in a chat of its own, marked "From claude-code:" |

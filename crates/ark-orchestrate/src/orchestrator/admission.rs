@@ -206,6 +206,7 @@ impl Orchestrator {
             TaskRt {
                 execution_lease: None,
                 execution_model: None,
+                acts_alone: false,
                 record: task.clone(),
                 cancel: CancelToken::new(),
                 stop: None,
@@ -823,6 +824,7 @@ impl Inner {
                     TaskRt {
                         execution_lease: None,
                         execution_model: None,
+                        acts_alone: false,
                         record: task.clone(),
                         cancel: CancelToken::new(),
                         stop: None,

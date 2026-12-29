@@ -99,7 +99,7 @@ personality. The result lists who was created and who joined.
 | Part | Behavior |
 |---|---|
 | Membership | `AgentSpec.groups`, the group ids. Removing the id ends contact and rules |
-| Contact | members may `agents.message` and `agents.start` each other; a group adds no `agents.delegate`. Work started only through the group asks before any state-changing action, even on an agent with `allow_mutate`; such an agent takes no message from a member only through the group |
+| Contact | members may `agents.message` and `agents.start` each other; a group adds no `agents.delegate`. Work started only through the group by a turn that asks also asks, even on an agent with `allow_mutate`, and such an agent takes no message from that turn |
 | Rules | rule set `group-<id>`, every rule `always` (a call's `rules` replaces them, omitted keeps them), read by each member's next task (scheduled runs too). At most 20 rules of 300 characters per group and 20 per agent across groups |
 | Same name | the same name in the folder is the same group; a retry with the same input changes nothing. New agents are made first; if one cannot be made, those made end and nothing else is written, and a retry makes them again. Members already on the group's record join too |
 | Window | `group_update` and `group_delete` remove the id from members left out; delete removes the rule set; `ark:group` follows every change |

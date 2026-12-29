@@ -272,7 +272,7 @@ async fn a_reply_that_names_another_member_hands_on() {
     assert_eq!(t.router_calls(), 0);
 }
 
-/// A member's turn in a group chat asks before it changes anything, in a chat left in Auto:
+/// The turn of a member that asks does so in a group chat, in a chat left in Auto:
 /// the person's own message names it, or another member's reply hands on to it.
 #[tokio::test]
 async fn a_group_member_asks_before_it_changes_anything_whether_named_or_handed_on() {

@@ -423,8 +423,14 @@ async fn asking_twice_in_a_turn_starts_one_and_an_agent_keeps_at_most_three() {
 
 #[tokio::test]
 async fn the_work_asks_where_the_turn_asked_and_acts_where_it_acted() {
-    // An agent that acts alone, and a member of a group (the self-origin trap).
-    for (alone, in_group, saved) in [(true, false, 1), (true, true, 1), (false, false, 0)] {
+    // The chat decides, for an agent that acts alone and a member of a group too (the
+    // self-origin trap).
+    for (alone, in_group, mode, saved) in [
+        (true, false, ExecutionMode::Auto, 1),
+        (true, true, ExecutionMode::Auto, 1),
+        (true, false, ExecutionMode::Manual, 0),
+        (false, false, ExecutionMode::Manual, 0),
+    ] {
         let w = world(false, false);
         ceo(&w, |s| {
             let mut s = s.allow_mutate(alone);
@@ -439,24 +445,25 @@ async fn the_work_asks_where_the_turn_asked_and_acts_where_it_acted() {
             mate.groups = vec!["g1".into()];
             w.o.spawn(mate).await.unwrap();
         }
-        // The chat is in ask mode (a chat nobody chose a mode for is Auto and asks nothing,
-        // ADR 0123). The turn's own save is the baseline: the work must do what the turn does.
+        // The turn's own save is the baseline: the work must do what the turn does.
         let chat = w.o.start_thread("ceo").unwrap();
         let mut s = Session::open(w.ark.engine(), &chat).unwrap().unwrap();
-        s.set_execution_mode(w.ark.engine(), 0, ExecutionMode::Manual)
-            .unwrap();
+        s.set_execution_mode(w.ark.engine(), 0, mode).unwrap();
         let turn =
             w.o.run("ceo", said("zzsave a").thread(&chat))
                 .await
                 .unwrap();
         let in_turn = w.saves.load(Ordering::SeqCst);
-        assert_eq!(in_turn, saved, "baseline alone={alone} group={in_group}");
+        assert_eq!(
+            in_turn, saved,
+            "baseline alone={alone} group={in_group} {mode:?}"
+        );
         let _ = turn;
         let asked_in_turn = w.asked.load(Ordering::SeqCst);
         assert_eq!(
             asked_in_turn > 0,
-            !alone,
-            "the turn asks unless it acts alone"
+            saved == 0,
+            "the turn asks when its chat does"
         );
         w.o.run("ceo", said("zzdig the filings and zzsave").thread(&chat))
             .await
@@ -468,17 +475,33 @@ async fn the_work_asks_where_the_turn_asked_and_acts_where_it_acted() {
         assert_eq!(
             w.saves.load(Ordering::SeqCst),
             in_turn + saved,
-            "the work did not match the turn: alone={alone} group={in_group}"
+            "the work did not match the turn: alone={alone} group={in_group} {mode:?}"
         );
         let asked = w.asked.load(Ordering::SeqCst);
         assert_eq!(
             asked > asked_in_turn,
-            !alone,
+            saved == 0,
             "the work asks where the turn asked, and not where it did not"
         );
         let origin = lanes(&w.o)[0].origin.clone();
         assert_eq!(origin, Origin::External);
     }
+}
+
+/// A group chat has no mode: what a member's turn puts off acts as that turn does.
+#[tokio::test]
+async fn work_a_member_in_auto_puts_off_in_a_group_chat_does_not_ask() {
+    let w = world(false, false);
+    ceo(&w, |s| s.allow_mutate(true)).await;
+    let mut turn = TaskSpec::new("zzdig the filings and zzsave");
+    turn.group_turn = true;
+    w.o.run("ceo", turn).await.unwrap();
+    until("work ends", || {
+        lanes(&w.o).iter().all(|t| t.state.is_final()) && !lanes(&w.o).is_empty()
+    })
+    .await;
+    assert_eq!(w.saves.load(Ordering::SeqCst), 1);
+    assert_eq!(w.asked.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

@@ -361,7 +361,7 @@ impl Named {
 }
 
 /// An agent a model asks to make in a project of the person's, with the folder it works in when
-/// the model named one. Its spec is the creator's bounds and no more, never acting alone.
+/// the model named one. Its spec is the creator's bounds and no more.
 #[derive(Clone, Debug)]
 pub struct NewAgent {
     pub project: String,
@@ -423,8 +423,8 @@ pub trait PersonsAgents: Send + Sync {
         agent.to_string()
     }
 
-    /// Make `new` in its project on this computer. The agent's first chat is in Ask first and it
-    /// never acts alone; a folder that cannot be used (`Folder`) or a name taken (`Exists`)
+    /// Make `new` in its project on this computer. An agent that asks has its first chat in Ask
+    /// first; a folder that cannot be used (`Folder`) or a name taken (`Exists`)
     /// makes nothing. A project named twice is `NoSuchAgent`: never guessed.
     async fn create_in(&self, new: NewAgent) -> Result<Made, AgentsError>;
 

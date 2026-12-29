@@ -734,6 +734,15 @@ impl TaskRecord {
         }
     }
 
+    /// Whether the mode of the chat it runs in decides if it asks: the person's own turn there,
+    /// one an agent on another computer handed over, or the continuation of either.
+    pub(crate) fn follows_its_chat(&self) -> bool {
+        self.outside.is_empty()
+            && (self.own_chat_turn()
+                || self.handed_turn()
+                || (self.continues.is_some() && self.origin == Origin::External))
+    }
+
     /// The person's own turn in a chat with the agent: a chat turn the person typed, not a group
     /// chat's member turn (ADR 0123).
     pub(crate) fn own_chat_turn(&self) -> bool {

@@ -1157,6 +1157,11 @@ impl Orchestrator {
         from_elsewhere(&self.inner.state.lock().unwrap(), task)
     }
 
+    /// Whether an agent `task` makes may act alone.
+    pub(crate) fn makes_alone(&self, task: &str) -> bool {
+        Inner::makes_alone_in(&self.inner.state.lock().unwrap(), task)
+    }
+
     /// Mark the runs of schedule `id` as lent nothing from now on.
     pub(crate) fn lend_nothing(&self, id: &str) -> Result<ScheduleRecord, OrchError> {
         self.inner.change(id, |s| {
@@ -1730,6 +1735,8 @@ pub(crate) struct TaskRt {
     execution_lease: Option<ownership::ExecutionLease>,
     pub record: TaskRecord,
     execution_model: Option<String>,
+    /// Whether its run changes things without asking. False until it runs in this process.
+    acts_alone: bool,
     cancel: CancelToken,
     stop: Option<Stop>,
     done: watch::Sender<bool>,
@@ -1780,6 +1787,8 @@ struct CreationRoom {
     limit: usize,
     used: usize,
     inherited: String,
+    /// Whether what it makes may act alone.
+    alone: bool,
 }
 
 pub(crate) struct Inner {
@@ -3172,6 +3181,7 @@ impl Inner {
                     TaskRt {
                         execution_lease,
                         execution_model: None,
+                        acts_alone: false,
                         record: r,
                         cancel: CancelToken::new(),
                         stop: None,
@@ -3915,6 +3925,7 @@ impl Inner {
                 TaskRt {
                     execution_lease: None,
                     execution_model: None,
+                    acts_alone: false,
                     record: record.clone(),
                     cancel: CancelToken::new(),
                     stop: None,
@@ -5099,12 +5110,10 @@ impl Inner {
         } else {
             self.engine.scoped_for(&scope, registry)
         };
-        // Work a group member sent asks before it changes anything, whatever the owner may do
-        // on its own: the person agreed to a group, not to one member acting through another.
-        // Work a program outside ARK asked for asks too (ADR 0163).
-        // Work handed on in Ask first or Plan asks as well (ADR 0175).
+        // The person sets whether an agent acts without asking, and that holds whoever sent the
+        // work, a program outside ARK included (ADR 0163). An agent that asks gets no Auto
+        // through another: not through a group, nor by work handed on in Ask first (ADR 0175).
         let allow_mutate = spec.allow_mutate
-            && task.outside.is_empty()
             && task
                 .handed
                 .is_none_or(|mode| mode == ark_core::ExecutionMode::Auto)
@@ -5274,6 +5283,13 @@ impl Inner {
             Ok(pictures) => pictures,
             Err(why) => return Attempt::Fatal(why),
         };
+        // In a chat, what the person set for that chat decides (ADR 0123).
+        let mode = self.task_mode(&task, &agent, &session);
+        let chat_asks = self.approvals.is_some()
+            && !agent.on_program()
+            && self.follows_its_chat(&task)
+            && mode != ark_core::ExecutionMode::Auto;
+        let allow_mutate = allow_mutate && !chat_asks;
         let mut harness = Harness::new(models.router.clone_view())
             .pictures(pictures)
             .first_note(person_turn)
@@ -5283,7 +5299,7 @@ impl Inner {
             .planner(spec.planner.unwrap_or(self.planner))
             .critic(spec.critic.unwrap_or(self.critic))
             .allow_mutate(allow_mutate)
-            .execution_mode(self.task_mode(&task, &agent, &session))
+            .execution_mode(mode)
             .approvals(approvals.clone())
             .cancel(Some(attempt_cancel.clone()))
             .stopping(Some(self.engine.stopping()))
@@ -5324,6 +5340,7 @@ impl Inner {
         let session_id = session.id().to_string();
         if let Some(task) = self.state.lock().unwrap().tasks.get_mut(id) {
             task.execution_model = Some(self.models.selection_spec(models));
+            task.acts_alone = allow_mutate;
         }
         let attempt_no = {
             let rec = self.move_task(id, TaskEvent::Start, |t| {
@@ -6326,10 +6343,9 @@ impl Inner {
         }
     }
 
-    /// Whether a task from `origin` reached `owner` only because the two share a group: no
-    /// delegation, no parent and child.
-    /// Whether any hop of the chain that led to this task went only through a group: work a
-    /// member started, then handed on by delegation, still asks.
+    /// Whether any hop of the chain that led to this task went only through a group (no
+    /// delegation, no parent and child) from a turn that asks: work it started, then handed
+    /// on by delegation, still asks. A turn in Auto gives no more than it has.
     fn sent_through_group(&self, origin: &Origin, owner: &str) -> bool {
         let st = self.state.lock().unwrap();
         let mut origin = origin.clone();
@@ -6338,7 +6354,8 @@ impl Inner {
             let Origin::Agent { agent: from, task } = origin else {
                 return false;
             };
-            if Self::group_only_in(&st, &from, &to) {
+            let asks = !st.tasks.get(&task).is_some_and(|t| t.acts_alone);
+            if asks && Self::group_only_in(&st, &from, &to) {
                 return true;
             }
             let Some(t) = st.tasks.get(&task) else {
@@ -6364,6 +6381,30 @@ impl Inner {
             && !a.record.spec.may_contact(to)
             && a.record.spec.parent.as_deref() != Some(to)
             && b.record.spec.parent.as_deref() != Some(from)
+    }
+
+    /// [`TaskRecord::follows_its_chat`], where work a turn put off (`work.later`) is as that turn.
+    fn follows_its_chat(&self, task: &TaskRecord) -> bool {
+        if !task.later {
+            return task.follows_its_chat();
+        }
+        let st = self.state.lock().unwrap();
+        let turn = task.work.as_deref().and_then(|turn| st.tasks.get(turn));
+        turn.is_none_or(|t| t.record.follows_its_chat())
+    }
+
+    /// Whether the running `task` changes things without asking.
+    pub(crate) fn turn_acts_alone(&self, task: &str) -> bool {
+        let st = self.state.lock().unwrap();
+        st.tasks.get(task).is_some_and(|t| t.acts_alone)
+    }
+
+    /// Whether an agent `task` makes may act alone: the turn does, and no program outside ARK
+    /// asked for it (ADR 0163).
+    fn makes_alone_in(st: &State, task: &str) -> bool {
+        st.tasks
+            .get(task)
+            .is_some_and(|t| t.acts_alone && t.record.outside.is_empty())
     }
 
     /// Whether `agent` runs its state-changing actions without asking.
@@ -6553,14 +6594,15 @@ impl Inner {
             limit,
             used,
             inherited,
+            alone: Self::makes_alone_in(st, task),
         })
     }
 
     /// The spec of an agent `from` makes in another project (ADR 0175), read in this
     /// orchestrator because the creator's bounds are here: the creator's tools, model and budget
-    /// and no more, never acting alone, no parent (it is not a child of an agent of this
-    /// project). The request may make as many agents as it may here, those made in other
-    /// projects counted with the ones made here. Gives the spec and the request's root.
+    /// and no more, no parent (it is not a child of an agent of this project). The request may
+    /// make as many agents as it may here, those made in other projects counted with the ones
+    /// made here. Gives the spec and the request's root.
     pub(crate) async fn colleague_elsewhere(
         &self,
         from: &str,
@@ -6596,6 +6638,7 @@ impl Inner {
                 )));
             }
             let mut spec = source.record.spec.colleague(name, role, instructions, "");
+            spec.allow_mutate &= room.alone;
             spec.parent = None;
             spec.title = crate::spec::display_title(name);
             spec.model = selection.apply(Some(&room.inherited))?;
@@ -6705,6 +6748,7 @@ impl Inner {
                 )));
             }
             let mut spec = source.record.spec.colleague(name, role, instructions, "");
+            spec.allow_mutate &= room.alone;
             spec.title = crate::spec::display_title(name);
             spec.model = selection.apply(Some(&room.inherited))?;
             (spec, room.root)
@@ -6902,6 +6946,7 @@ impl Inner {
                 TaskRt {
                     execution_lease: None,
                     execution_model: None,
+                    acts_alone: false,
                     record: record.clone(),
                     cancel: CancelToken::new(),
                     stop: None,

@@ -933,7 +933,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
           const compatible = target && selected.item.target?.kind === "agent" && selected.item.target.name === target.name;
           const request = crypto.randomUUID();
           draft.attempt = { request_id: request, receipt: compatible ? selected.active_receipt || null : null, target, task: { objective: text, item: w.id } };
-          if (!target) draft.creation = { request_id: request, spec: { name: `agent-${request.slice(0, 8)}`, role: w.title.slice(0, 500) } };
+          if (!target) draft.creation = { request_id: request, spec: { name: `agent-${request.slice(0, 8)}`, role: w.title.slice(0, 500), allow_mutate: true } };
         }
         if (!draft.attempt.target) {
           const agent = await ark.call("create_agent", draft.creation);

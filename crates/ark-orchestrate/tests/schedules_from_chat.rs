@@ -362,7 +362,7 @@ async fn an_agent_whose_tools_leave_it_out_is_not_offered_them() {
 }
 
 #[tokio::test]
-async fn the_agent_made_for_a_schedule_has_no_more_tools_than_its_maker_and_asks() {
+async fn the_agent_made_for_a_schedule_has_no_more_than_its_maker() {
     let w = world(true);
     agent(&w, "ceo", |s| {
         s.tools(["agents.schedule", "agents.unschedule"])
@@ -373,7 +373,7 @@ async fn the_agent_made_for_a_schedule_has_no_more_tools_than_its_maker_and_asks
     let own = w.o.schedules()[0].agent.clone();
     let spec = w.o.agent(&own).unwrap().spec;
     assert_eq!(spec.tools, ["agents.schedule", "agents.unschedule"]);
-    assert!(!spec.allow_mutate, "its changes ask");
+    assert!(spec.allow_mutate, "in Auto as its maker");
     assert_eq!(spec.parent.as_deref(), Some("ceo"));
 }
 

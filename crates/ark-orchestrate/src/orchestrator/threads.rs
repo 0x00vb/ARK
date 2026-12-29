@@ -1457,6 +1457,7 @@ mod tests {
                 TaskRt {
                     execution_lease: None,
                     execution_model: None,
+                    acts_alone: false,
                     record,
                     cancel: CancelToken::new(),
                     stop: None,

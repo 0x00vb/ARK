@@ -228,7 +228,7 @@ impl AgentSpec {
     }
 
     /// The spec of an agent this one creates. It keeps what bounds its creator (model, tools,
-    /// budget, profile, skills) and nothing that is the creator's own: display metadata,
+    /// budget, profile, skills, whether it asks) and nothing that is the creator's own: display metadata,
     /// standing role, contacts and groups.
     pub(crate) fn colleague(
         &self,
@@ -247,7 +247,6 @@ impl AgentSpec {
             standing: standing.to_string(),
             delegates_to: Vec::new(),
             groups: Vec::new(),
-            allow_mutate: false,
             parent: Some(self.name.clone()),
             ..self.clone()
         }
@@ -436,8 +435,9 @@ pub struct TaskSpec {
     pub previous_run: Option<Box<str>>,
     /// The program outside ARK that asked for this work (ADR 0163), by the name of its token;
     /// empty when the work started here. Such a task and everything it delegates asks before it
-    /// changes anything, whatever the agent may do on its own, runs in a chat of its own, and
-    /// sends no messages into other agents' running work.
+    /// changes anything unless the person set the agent to act without asking, whatever they
+    /// allowed before, runs in a chat of its own, and sends no messages into other agents'
+    /// running work.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub outside: String,
     /// Files the task must leave in the project folder (ADR 0159): relative paths or simple

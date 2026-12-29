@@ -61,3 +61,14 @@ a program and an agent may share a name.
 
 Before this, a change by the person made the item's schedule again without the mark. A program
 can no longer be called by a name that stands for the person (`user`, `you`, `person`, `chat`).
+
+## Amendment, 2026-12-29: the person's Auto holds for a program's work
+
+The owner: "my bots are always on auto unless I state otherwise". Work from a program ran against
+that: it asked even for an agent the person had set to act without asking.
+
+| Part | Decision |
+|---|---|
+| Rule | `AgentSpec::allow_mutate` decides, whoever sent the work. The person sets it. A program cannot: it is refused in a setup, an agent a program makes asks, and an agent that acts without asking is not reconfigured by one |
+| Kept | The mark, the separate chat, no memory, no earlier chats, no messages into other work, no unattended Computer grant. For an agent that asks, a lasting "allow" still does not answer. An action that asks at every call, or only the person may allow, still asks |
+| Limit accepted | A connected program, or a process of the same user that reads its token, can have an agent in Auto change files and run commands with no question. That process could already do so itself |

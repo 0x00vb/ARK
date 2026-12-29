@@ -566,7 +566,7 @@ impl Adapter for AgentTools {
                 }
             });
             if self.reaches_agents.is_some() {
-                schema["properties"]["project"] = json!({ "type": "string", "description": "make it in another of the person's projects, as agents.list names it; its first chat asks first and its scheduled work and work from other agents ask first too" });
+                schema["properties"]["project"] = json!({ "type": "string", "description": "make it in another of the person's projects, as agents.list names it" });
                 schema["properties"]["folder"] = json!({ "type": "string", "description": "the full path of the folder it works in" });
             }
             v.push(ActionDescriptor::new(
@@ -860,7 +860,7 @@ impl Adapter for AgentTools {
                         "agent": made.agent,
                         "project": made.project,
                         "folder": made.folder,
-                        "note": "Its first chat, its scheduled work and its work from other agents ask first. Give it work with agents.start.",
+                        "note": "Give it work with agents.start.",
                     })));
                 }
                 let a = orch
@@ -1206,9 +1206,12 @@ impl Adapter for AgentTools {
                     },
                 };
                 let to = to.as_str();
-                // Text from a group member would steer a task that does not ask: work for such
-                // an agent goes through `agents.start`, which asks.
-                if orch.group_only(&self.agent, to) && orch.acts_alone(to) {
+                // Text from a group member that asks would steer a task that does not: work for
+                // such an agent goes through `agents.start`, which asks.
+                if orch.group_only(&self.agent, to)
+                    && orch.acts_alone(to)
+                    && !orch.turn_acts_alone(&self.task)
+                {
                     return Err(AdapterError::bad_input(
                         action,
                         format!("`{to}` is in Auto for work from other agents; use agents.start to ask it for work"),
@@ -1640,10 +1643,14 @@ impl Scheduling<'_> {
                         "does a scheduled task: {}",
                         crate::brief::clip(objective, 80)
                     );
-                    // An agent's own agent has no more tools than it has and asks before it
-                    // changes anything.
+                    // An agent's own agent has no more tools than it has, and asks when it does.
                     let spec = match self.by.and_then(|me| self.orch.agent(me)) {
-                        Some(me) => me.spec.colleague(&to, &role, "", ""),
+                        Some(me) => {
+                            let mut spec = me.spec.colleague(&to, &role, "", "");
+                            spec.allow_mutate &=
+                                self.turn.is_some_and(|t| self.orch.makes_alone(t));
+                            spec
+                        }
                         None => AgentSpec::new(&to).role(role),
                     };
                     self.orch.spawn_for_schedule(spec).await.map_err(fail)?;

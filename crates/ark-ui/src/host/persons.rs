@@ -998,8 +998,8 @@ impl Host {
         }
     }
 
-    /// Make `new.spec` in its project (ADR 0175): never acting alone, its first chat in Ask
-    /// first, in `new.folder` when one was named. Made as a whole or not at all.
+    /// Make `new.spec` in its project (ADR 0175): it asks when its maker does, its first chat
+    /// too, in `new.folder` when one was named. Made as a whole or not at all.
     async fn create_in(self: &Arc<Self>, new: NewAgent) -> Result<Made, AgentsError> {
         let top = self.project_named(&new.project)?;
         let folder = new
@@ -1022,14 +1022,14 @@ impl Host {
             });
         }
         let mut spec = new.spec;
-        spec.allow_mutate = false;
         spec.parent = None;
         let name = spec.name.clone();
+        let asks = !spec.allow_mutate;
         self.ensure_made_here(&o).map_err(unavailable)?;
         o.spawn_made_by(spec, &new.task, &new.root)
             .await
             .map_err(unavailable)?;
-        if let Err(error) = self.settle_new(&o, &name, folder.as_deref()).await {
+        if let Err(error) = self.settle_new(&o, &name, asks, folder.as_deref()).await {
             if let Err(cleanup) = self
                 .control_on(
                     &o,
@@ -1050,17 +1050,21 @@ impl Host {
         })
     }
 
-    /// A new agent's first chat asks first, and it works in `folder` when given one.
+    /// The first chat of a new agent that `asks` asks first, and it works in `folder` when given
+    /// one.
     async fn settle_new(
         self: &Arc<Self>,
         o: &Orchestrator,
         name: &str,
+        asks: bool,
         folder: Option<&std::path::Path>,
     ) -> Result<(), AgentsError> {
-        let chat = o.default_thread(name).map_err(unavailable)?;
-        let record = self.chat_record(&chat)?.ok_or(AgentsError::Unavailable)?;
-        self.set_chat_mode(&chat, &record, ExecutionMode::Manual)
-            .await?;
+        if asks {
+            let chat = o.default_thread(name).map_err(unavailable)?;
+            let record = self.chat_record(&chat)?.ok_or(AgentsError::Unavailable)?;
+            self.set_chat_mode(&chat, &record, ExecutionMode::Manual)
+                .await?;
+        }
         if let Some(dir) = folder {
             let path = dir.to_string_lossy();
             self.agent_folder_of(o, name, Some(Some(path.as_ref())))
@@ -1520,7 +1524,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn an_agent_made_in_another_project_asks_first_and_never_acts_alone() {
+    async fn an_agent_made_in_another_project_asks_when_its_maker_does() {
         let dir = tempfile::tempdir().unwrap();
         let host = two_projects(dir.path()).await;
         let area = tempfile::tempdir().unwrap();
@@ -1529,7 +1533,7 @@ mod tests {
         let new = |name: &str, project: &str, folder: Option<String>| NewAgent {
             project: project.into(),
             folder,
-            spec: AgentSpec::new(name).allow_mutate(true),
+            spec: AgentSpec::new(name),
             task: "t-0".into(),
             root: "t-0".into(),
         };
@@ -1547,7 +1551,7 @@ mod tests {
         );
         let o = redagro(&host).await;
         let record = o.agent("ops-bot").expect("made in redagro");
-        assert!(!record.spec.allow_mutate, "it never acts alone");
+        assert!(!record.spec.allow_mutate);
         assert_eq!(record.spec.parent, None);
         let chat = o.default_thread("ops-bot").unwrap();
         let stored: SessionRecord =
@@ -1557,6 +1561,14 @@ mod tests {
             ExecutionMode::Manual,
             "its first chat asks first"
         );
+        let mut free = new("free-bot", "redagro", None);
+        free.spec.allow_mutate = true;
+        host.create_in(free).await.unwrap();
+        assert!(o.agent("free-bot").unwrap().spec.allow_mutate);
+        let chat = o.default_thread("free-bot").unwrap();
+        let stored: SessionRecord =
+            serde_json::from_value(host.engine.store.get_session(&chat).unwrap().unwrap()).unwrap();
+        assert_eq!(stored.mode(), ExecutionMode::Auto);
         assert!(host.agent_in(&named("ops-bot", "redagro")).is_ok());
         assert_eq!(
             host.agent_in(&named("ops-bot", "test")).err(),

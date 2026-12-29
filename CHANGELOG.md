@@ -10,6 +10,9 @@
 
 ### Changed
 
+- An agent the person set to Auto does not ask for work another program or a member of its group in Auto sent. Such work always asked (ADR 0163, 0117).
+- A chat set to Ask first asks also when its agent is in Auto. It did not (ADR 0123).
+- An agent made on the phone, from a board item or with `/agent new` starts in Auto. One made by another agent takes its maker's setting (ADR 0175).
 - Moving an agent to another computer, or back, takes its schedules, memory, notes and mode with it. It arrives asleep and starts only after the first computer let go of it, so it cannot run twice by accident (ADR 0114, amendment). The agent's row says when a move waits, or why it was refused, with Cancel or Use it here. If the first computer is lost, the computer it arrived on offers Use it here. An agent on a computer that does not answer can be taken off the list. A paused agent arrives paused. A model the other computer cannot run refuses the move there and names it; coming back, the agent keeps its model. A move that ARK 0.76.2 left on both computers is refused, not repaired. An older ARK is refused before anything is copied.
 - An agent on another computer comes back before it goes to a third. A runtime this computer joined cannot move agents to or from it.
 - "Always for this agent" no longer serves a different agent of the same name.
@@ -17,6 +20,8 @@
 ### Fixed
 
 - A schedule that cannot start three times in a row says in its chat why it paused. It paused without a word.
+- A group's two faces stay in their square in the sidebar and the title bar.
+- The name over the chat list clears the Mac's window buttons.
 
 ## [0.78.0] - 2026-12-29
 

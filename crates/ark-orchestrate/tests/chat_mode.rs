@@ -331,21 +331,24 @@ async fn the_owners_sequence_in_an_auto_chat_asks_nothing() {
 
 #[tokio::test]
 async fn manual_asks_before_every_change_and_plan_offers_none() {
-    let w = world(false);
-    w.agent("ceo", |s| s).await;
-    let chat = w.chat("ceo", ExecutionMode::Manual);
-    w.o.run("ceo", said("zzreplay").thread(&chat))
-        .await
-        .unwrap();
-    assert_eq!(w.ran(), Vec::<String>::new());
-    assert_eq!(w.asked(), strs(&REPLAY));
-    w.reset();
-    let chat = w.chat("ceo", ExecutionMode::Plan);
-    w.o.run("ceo", said("zzreplay").thread(&chat))
-        .await
-        .unwrap();
-    assert_eq!(w.ran(), Vec::<String>::new());
-    assert_eq!(w.asked(), Vec::<String>::new());
+    // The chat decides, also for an agent in Auto.
+    for alone in [false, true] {
+        let w = world(false);
+        w.agent("ceo", |s| s.allow_mutate(alone)).await;
+        let chat = w.chat("ceo", ExecutionMode::Manual);
+        w.o.run("ceo", said("zzreplay").thread(&chat))
+            .await
+            .unwrap();
+        assert_eq!(w.ran(), Vec::<String>::new(), "alone={alone}");
+        assert_eq!(w.asked(), strs(&REPLAY), "alone={alone}");
+        w.reset();
+        let chat = w.chat("ceo", ExecutionMode::Plan);
+        w.o.run("ceo", said("zzreplay").thread(&chat))
+            .await
+            .unwrap();
+        assert_eq!(w.ran(), Vec::<String>::new(), "alone={alone}");
+        assert_eq!(w.asked(), Vec::<String>::new(), "alone={alone}");
+    }
 }
 
 #[tokio::test]
@@ -362,6 +365,18 @@ async fn auto_still_asks_what_asks_every_time_and_what_only_the_person_may_run()
             "alone={alone}"
         );
     }
+}
+
+/// A program's work follows the person's Auto, and no further (ADR 0163).
+#[tokio::test]
+async fn a_programs_work_on_an_agent_in_auto_asks_what_asks_every_time() {
+    let w = world(false);
+    w.agent("ceo", |s| s.allow_mutate(true)).await;
+    let mut spec = TaskSpec::new("zzask");
+    spec.outside = "a-program".into();
+    w.o.run("ceo", spec).await.unwrap();
+    assert_eq!(w.ran(), strs(&["process.start"]));
+    assert_eq!(w.asked(), strs(&["computer.look", "pay.send"]));
 }
 
 #[tokio::test]

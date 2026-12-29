@@ -3,6 +3,7 @@
 import { h, icon } from "./dom.js";
 import { dayFrom } from "./due.js";
 import { mark, optionOf, options, parse, show } from "./section-values.js";
+import { pick } from "./pick.js";
 
 const CHIPS = 5;
 
@@ -47,10 +48,8 @@ function choice(f, { typed, set }) {
   const now = optionOf(f, typed());
   if (now?.removed) listed.push(now);
   if (listed.length > CHIPS) {
-    const pick = h("select.sched-input", { "aria-label": f.label }, h("option", { value: "" }, ""), listed.map((o) => h("option", { value: o.id }, o.label)));
-    pick.value = typed();
-    pick.onchange = () => set(pick.value);
-    return { control: pick, put: () => { pick.value = typed(); } };
+    const list = pick(f.label, [["", "None"], ...listed.map((o) => [o.id, o.label])], typed(), { onchange: () => set(list.value) });
+    return { control: list, put: () => { list.value = typed(); } };
   }
   const chips = h("div.sched-agents", { role: "group", "aria-label": f.label });
   const put = () => { for (const b of chips.children) b.setAttribute("aria-pressed", String(b.dataset.id === typed())); };

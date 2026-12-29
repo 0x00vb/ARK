@@ -5,6 +5,7 @@ import { h, clear, icon, agentFace } from "./dom.js";
 import { dayFrom, dueWords, isLate, readDue, writeDue } from "./due.js";
 import { draggable } from "./drag.js";
 import { PERSON } from "./plan-store.js";
+import { pick } from "./pick.js";
 
 const DAYS = [["mon", "M"], ["tue", "T"], ["wed", "W"], ["thu", "T"], ["fri", "F"], ["sat", "S"], ["sun", "S"]];
 const EVERY = [[15, "15 minutes"], [30, "30 minutes"], [60, "hour"], [120, "2 hours"], [180, "3 hours"], [360, "6 hours"], [720, "12 hours"]];
@@ -41,9 +42,8 @@ export function timeFields(t, { kinds, wholeDay = false, changed }) {
     return input;
   };
   if (t.kind === "every") {
-    const pick = h("select.sched-input", { "aria-label": "Repeat" }, EVERY.map(([m, label]) => h("option", { value: String(m), selected: m === t.every }, label)));
-    pick.onchange = () => { t.every = Number(pick.value); };
-    parts.push(pick);
+    const every = pick("Repeat", EVERY.map(([m, label]) => [String(m), label]), t.every, { onchange: () => { t.every = Number(every.value); } });
+    parts.push(every);
   } else if (t.kind === "once") {
     const date = h("input.sched-input", { type: "date", value: t.date, "aria-label": "Date" });
     date.onchange = () => { t.date = date.value || t.date; };
@@ -132,7 +132,10 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
   function draw() {
     people = [null, ...(task ? store.agents.filter((a) => a.project === task.project && (far || a.online !== false || a.name === task.owner) && (!task.note || (a.place || "") === (task.place || ""))) : store.mine().filter((a) => !note || (a.project === note.project && (a.place || "") === (note.place || ""))))];
     const name = f.agent ? f.agent.title || f.agent.name : "Me";
-    clear(face).append(f.agent ? agentFace(f.agent.name, 72, f.agent.look) : h("span.task-me", icon("person")));
+    // A task of the person's own needs no picture of them.
+    face.hidden = !f.agent;
+    clear(face);
+    if (f.agent) face.append(agentFace(f.agent.name, 72, f.agent.look));
     clear(who).append(h("span.identity-row-label", "Who"), h("span.identity-row-value", h("span", name), far ? null : icon("chevron-down")));
     who.setAttribute("aria-label", `Who: ${name}`);
     clear(when);

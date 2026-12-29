@@ -14,6 +14,7 @@ import { canChart, drawChart, grouping } from "./section-chart.js";
 import { rowForm } from "./section-form.js";
 import { Refused, partKey } from "./section-store.js";
 import { isAmount, isRound, mark, optionOf, options, refusal, show, showNamed, shownFields } from "./section-values.js";
+import { pick } from "./pick.js";
 
 /// Whether this person looks at a section as a list, a board or a chart, on this computer.
 const LOOK = "ark.sections.look";
@@ -304,26 +305,22 @@ function sectionView(el, ark, store, kept, id, params, count) {
     const again = (i, change) => { const picks = bring.picks.map((p, n) => (n === i ? { ...p, ...change } : p)); void preview({ file: bring.file, key: bring.key, columns: picks }); };
     const labelOf = (fid) => at.section.fields.find((f) => f.id === fid)?.label;
     if (bring.sheets) {
-      const pick = h("select.sched-input", { "aria-label": "Sheet", onchange: () => void preview({ file: { book: { ...bring.file.book, sheet: pick.value } }, key: bring.key }) },
-        bring.sheets.map((name) => h("option", { value: name }, name)));
-      pick.value = bring.sheet;
-      matches.append(h("div.sect-match", h("span.sect-found-name", { "data-wide": "" }, "Sheet"), pick));
+      const list = pick("Sheet", bring.sheets.map((name) => [name, name]), bring.sheet, { onchange: () => void preview({ file: { book: { ...bring.file.book, sheet: list.value } }, key: bring.key }) });
+      matches.append(h("div.sect-match", h("span.sect-found-name", { "data-wide": "" }, "Sheet"), list));
     }
     if (bring.keys.length) {
-      const pick = h("select.sched-input", { "aria-label": "Rows already here", onchange: () => void preview({ file: bring.file, key: bring.key, columns: bring.picks, by: pick.value ? { field: pick.value } : "add" }) },
-        bring.keys.map((fid) => h("option", { value: fid }, `Change by ${labelOf(fid)}`)), h("option", { value: "" }, "Add again"));
-      pick.value = bring.by.field || "";
-      matches.append(h("div.sect-match", h("span.sect-found-name", { "data-wide": "" }, "Rows already here"), pick));
+      const list = pick("Rows already here", [...bring.keys.map((fid) => [fid, `Change by ${labelOf(fid)}`]), ["", "Add again"]], bring.by.field || "",
+        { onchange: () => void preview({ file: bring.file, key: bring.key, columns: bring.picks, by: list.value ? { field: list.value } : "add" }) });
+      matches.append(h("div.sect-match", h("span.sect-found-name", { "data-wide": "" }, "Rows already here"), list));
     }
     // A column named as its field, and read for sure, needs no look.
     matches.append(...bring.columns.map((c, i) => {
       const field = at.section.fields.find((f) => f.id === c.field);
       if (field && !c.unsure && field.label.toLocaleLowerCase() === c.head.trim().toLocaleLowerCase()) return null;
-      const pick = h("select.sched-input", { "aria-label": c.head || `Column ${i + 1}`, onchange: () => again(i, { field: pick.value || null, style: null }) },
-        h("option", { value: "" }, "Leave out"), shownFields(at.section).map((f) => h("option", { value: f.id, disabled: f.id !== c.field && bring.picks.some((p) => p.field === f.id) }, f.label)));
-      pick.value = c.field || "";
+      const list = pick(c.head || `Column ${i + 1}`, [["", "Leave out"], ...shownFields(at.section).map((f) => [f.id, f.label, f.id !== c.field && bring.picks.some((p) => p.field === f.id)])], c.field || "",
+        { onchange: () => again(i, { field: list.value || null, style: null }) });
       const ways = c.unsure && c.style ? (c.style.startsWith("decimal") ? ["decimal_point", "decimal_comma"] : ["day_first", "month_first"]) : [];
-      return h("div.sect-match", h("span.sect-found-name", c.head || "No name"), h("span.sect-sample", c.sample), pick,
+      return h("div.sect-match", h("span.sect-found-name", c.head || "No name"), h("span.sect-sample", c.sample), list,
         ways.length ? h("div.segs", { role: "group", "aria-label": `How ${c.head} is written` }, ways.map((w) => h("button.seg", { type: "button", "aria-pressed": String(w === c.style), onclick: () => again(i, { style: w }) }, STYLES[w]))) : null);
     }).filter(Boolean));
     matches.hidden = !matches.childElementCount;

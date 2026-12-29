@@ -18,10 +18,23 @@
 ### Changed
 
 - An agent has one permission, Auto or Ask first. It holds for its chats, its scheduled work, work from other agents and its use of apps. `spawn_agent` with `chats: true` puts its chats in it, and a new chat starts in it (ADR 0181).
+- A list a plugin works with is in the sidebar only when you show it. It is inside the plugin.
+- Search lists what you look for, with no type words, and no keys on a touch screen.
+- Choices such as Repeat and a list's choice fields use the window's menu, not the system's control. A new list's amounts start in your region's currency.
+- `ark.empty` draws an app's empty state as the window draws its own.
 
 ### Removed
 
 - "Use apps on its own" in an agent's details, and the menu on a project's heading.
+- An agent's details no longer repeat its name: press the heading to rename.
+- The "my task" icon in a task, and the card that said there are no computers.
+
+
+### Fixed
+
+- Now does not say nothing needs you while today has something.
+- A long name in the message box ends in an ellipsis. Settings rows wrap on a phone, and the chosen Settings page is in view.
+- Plan's month leaves daily schedules to Week and Day.
 
 ## [0.80.0] - 2026-12-29
 

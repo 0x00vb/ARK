@@ -1,12 +1,13 @@
 // What the person keeps in the sidebar, in their order: sections, plugins,
 // notes and documents. A preference of this browser for one runtime. A section and a plugin are
-// there until they are hidden, the others once they are shown.
+// there until they are hidden, the others once they are shown. A list a plugin works with is on
+// the plugin's page, so it is there only once it is shown.
 
 import { kindOf, KIND_ICON } from "./file.js";
 
 const KEY = "ark-rows:";
 const SECTION = "section:", PLUGIN = "plugin:";
-/// What is there without being asked for.
+/// The kinds a row of which may be there without being asked for.
 const STANDS = new Set(["section", "plugin"]);
 /// Sections and plugins are buttons of the rail; notes and files are rows of the list.
 const inRail = (row) => STANDS.has(row.kind);
@@ -19,8 +20,8 @@ const FIELDS = { section: ["id"], plugin: ["id"], note: ["id"], file: ["project"
 const valid = (row) => !!FIELDS[row?.kind]?.every((field) => typeof row[field] === "string");
 
 export class Kept {
-  /// `runtime()`: its id. `standing()`: `{ kind, id }` of every section and plugin there is. `failed()`: says that
-  /// nothing could be written.
+  /// `runtime()`: its id. `standing()`: `{ kind, id }` of every section and plugin that is there
+  /// without being asked for. `failed()`: says that nothing could be written.
   constructor({ runtime, standing, failed }) {
     this.runtime = runtime;
     this.standing = standing;
@@ -35,7 +36,8 @@ export class Kept {
   rows() {
     try {
       const rows = JSON.parse(localStorage.getItem(KEY + this.runtime()));
-      return Array.isArray(rows) ? rows.filter(valid) : [];
+      // `by` marks what installing a plugin once hid. That is computed now, so it is no choice.
+      return Array.isArray(rows) ? rows.filter((row) => valid(row) && !row.by) : [];
     } catch { return []; }
   }
 
@@ -47,21 +49,17 @@ export class Kept {
 
   shown(row) {
     const at = this.rows().find((r) => sameRow(r, row));
-    return at ? !at.out : STANDS.has(row.kind);
+    return at ? !at.out : STANDS.has(row.kind) && this.standing().some((r) => sameRow(r, row));
   }
 
-  /// `by`: the plugin whose page a row went to. The person's own choice takes its place.
-  show(row, on, by) {
+  show(row, on) {
     // Each keeps the place it is seen in; what is shown now goes last.
     const rows = this.order();
     if (!STANDS.has(row.kind)) return this.save(on ? [...rows, row] : rows.filter((r) => !sameRow(r, row)));
-    const next = { kind: row.kind, id: row.id, ...(on ? {} : { out: true, ...(by ? { by } : {}) }) };
+    const next = { kind: row.kind, id: row.id, ...(on ? {} : { out: true }) };
     // One that was just made may not be read yet.
     return this.save(rows.some((r) => sameRow(r, row)) ? rows.map((r) => (sameRow(r, row) ? next : r)) : [...rows, next]);
   }
-
-  /// The rows a plugin took to its page.
-  takenBy(by) { return this.rows().filter((r) => r.out && r.by === by); }
 
   /// Every row in its order, hidden ones and those of a computer not read yet too; what
   /// stands and has no place yet after the others.

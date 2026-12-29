@@ -1,3 +1,12 @@
+# Interface fixes from the audit (branch `polish`) (2026-12-29)
+
+| Item | State |
+|---|---|
+| Where | Branch `polish` here and in ark-desktop, on top of the one permission change. Not pushed or tagged |
+| Change | Rows of `../board/evidence/one-permission-20261229/UI-AUDIT.md`; `CHANGELOG.md` `[Unreleased]`. New `pick.js` (the shared list), `ask.js` (the shared question), `ark.empty` |
+| Not verified | `tests/page.rs` scenarios (not built), a real phone, Desktop's own window |
+| Left | Rows 3, 10, 11, 14 (beyond `.dk-empty`), 18, spacing. Native selects stay in the 3D viewer. "The operation is insecure." not reproduced |
+
 # Core 0.80.0: an agent set to Auto stops asking at once (2026-12-29)
 
 | Item | State |

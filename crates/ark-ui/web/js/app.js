@@ -331,6 +331,7 @@ const api = {
   },
   toast,
   popover,
+  empty: emptyState,
   contextMenu,
   refreshSidebar: () => sidebar.refresh(state.sessionId),
   refreshNavigation: () => { topbar?.render(); sidebar?.paintProfile(); },
@@ -2220,24 +2221,27 @@ function panelShown(panel, project = api.project()) {
   }
 }
 
-/// What the window can do, as rows of the search: `{ label, hint, run }`.
+/// What the window can do, as rows of the search: `{ label, hint?, run }`.
 function commands() {
+  // A keyboard hint where there is a keyboard.
+  const keys = (chord) => (matchMedia("(pointer: coarse)").matches ? "" : label(chord));
   return [
-    { label: "New chat", hint: label("⌘N"), run: () => api.newSession() },
-    ...((api.canPickFolder || api.isLocal()) ? [{ label: "Open folder…", hint: "folder", run: () => void openFolder() }] : []),
-    ...(!api.canPickFolder ? [{ label: "Upload a folder…", hint: "folder", run: () => uploadFolder({
+    { label: "New chat", hint: keys("⌘N"), run: () => api.newSession() },
+    ...((api.canPickFolder || api.isLocal()) ? [{ label: "Open folder…", run: () => void openFolder() }] : []),
+    ...(!api.canPickFolder ? [{ label: "Upload a folder…", run: () => uploadFolder({
       ...api,
       openProject: async (id) => { if (await api.openProject(id)) await arkNewChat(id); },
     }) }] : []),
-    ...sidebar.hiddenList().map(([id, name]) => ({ label: `Show ${name} again`, hint: "folder", run: () => sidebar.restore(id) })),
+    ...sidebar.hiddenList().map(([id, name]) => ({ label: `Show ${name} again`, run: () => sidebar.restore(id) })),
     ...[...registry.views.values()]
-      .filter((v) => !v.when || v.when({ project: api.project() }))
-      .map((v) => ({ label: v.title, hint: "view", run: () => showView(v.id) })),
-    ...(registry.settings.size ? [{ label: "Settings", hint: label("⌘,"), run: () => api.openSettings() }] : []),
+      // A view of one chat, group or file is found by that, not by its kind.
+      .filter((v) => !v.resourceScoped && !v.groupConversation && (!v.when || v.when({ project: api.project() })))
+      .map((v) => ({ label: v.title, run: () => showView(v.id) })),
+    ...(registry.settings.size ? [{ label: "Settings", hint: keys("⌘,"), run: () => api.openSettings() }] : []),
     ...[...registry.panels.values()]
       .filter((p) => panelShown(p))
-      .map((p) => ({ label: p.title, hint: "panel", run: () => api.openPanel(p.id) })),
-    ...registry.actions.filter((a) => (!a.where || a.where === "palette") && shown(a)).map((a) => ({ label: a.label, hint: "action", run: () => a.run({}, window.ark) })),
+      .map((p) => ({ label: p.title, run: () => api.openPanel(p.id) })),
+    ...registry.actions.filter((a) => (!a.where || a.where === "palette") && shown(a)).map((a) => ({ label: a.label, run: () => a.run({}, window.ark) })),
     ...(state.commands || [])
       .filter((c) => composer.commandAvailable(`/${c.name}`))
       .map((c) => ({ label: `/${c.name}${c.usage ? " " + c.usage : ""}`, hint: c.summary, run: () => (c.usage && !c.usage.startsWith("[") ? composer.set(`/${c.name} `) : runCommand(`/${c.name}`)) })),
@@ -2297,7 +2301,7 @@ async function searchChats({ scope = null, words = "" } = {}) {
   // One live region for the whole search, changed in place: a fresh node per keystroke is announced again each time.
   const said = h("div.sr-only", { role: "status" });
   const say = (text) => { if (said.textContent !== text) said.textContent = text; };
-  const local = scope ? [] : [...known(), ...commands().map((c) => ({ title: c.label, kind: c.hint, open: c.run }))];
+  const local = scope ? [] : [...known(), ...commands().map((c) => ({ title: c.label, kind: c.hint, command: true, open: c.run }))];
   let items = !scope && lastFound?.runtime === searchRuntime ? lastFound.items : [];
   let failedProjects = 0;
   let loadState = "loading";
@@ -2366,7 +2370,7 @@ async function searchChats({ scope = null, words = "" } = {}) {
     const has = (item) => [item.title, item.description, item.project?.name, item.words].some(text => text && plain(text).includes(query));
     const starts = (item) => plain(item.title || "").startsWith(query) ? 0 : 1;
     const shown = scope ? items.filter((item) => !query || has(item)).slice(0, 100)
-      : !query ? [...items.slice(0, 20), ...local.filter((item) => item.kind && !["Task", "Note"].includes(item.kind))]
+      : !query ? [...items.slice(0, 20), ...local.filter((item) => item.command)]
       : [...[...[...local, ...items].filter(has).sort((a, b) => starts(a) - starts(b)).slice(0, 60), ...rows.filter((item) => item.asked === input.value.trim() || has(item))].sort((a, b) => starts(a) - starts(b)), taskOf(input.value)].filter(Boolean);
     selected = Math.min(selected, Math.max(0, shown.length - 1));
     chosen = shown[selected] || null;
@@ -2380,11 +2384,11 @@ async function searchChats({ scope = null, words = "" } = {}) {
     }
     if (loadState === "error" && !shown.length) {
       say("");
-      list.append(h("div.palette-empty", { role: "status" }, loadError || "Search is not available", h("button.dk-btn", { type: "button", onclick: () => void loadResults() }, "Try again")));
+      list.append(h("div.palette-empty", { role: "status" }, loadError || "Search is not available", h("button.btn", { type: "button", onclick: () => void loadResults() }, "Try again")));
       input.removeAttribute("aria-activedescendant");
       return [];
     }
-    if (failedProjects) list.append(h("div.palette-note", "Some results are not available", h("button.dk-btn.ghost", { type: "button", onclick: () => void loadResults() }, "Try again")));
+    if (failedProjects) list.append(h("div.palette-note", "Some results are not available", h("button.btn.ghost", { type: "button", onclick: () => void loadResults() }, "Try again")));
     let message = "";
     if (!shown.length) {
       const noun = scope ? "chats" : "chats or agents";
@@ -2395,7 +2399,7 @@ async function searchChats({ scope = null, words = "" } = {}) {
     }
     say(message);
     shown.forEach((item, index) => {
-      const face = item.icon ? icon(item.icon) : item.kind ? null : item.face ? item.face(28) : item.source ? item.source.face?.(item.entry, 28) || null : arkFace(28);
+      const face = item.icon ? icon(item.icon) : item.kind || item.command ? null : item.face ? item.face(28) : item.source ? item.source.face?.(item.entry, 28) || null : arkFace(28);
       const row = h("div.palette-item", { id: `chat-search-${index}`, role: "option", "aria-selected": String(index === selected) },
         face ? h("span.palette-face", { "aria-hidden": "true" }, face) : null,
         h("span.palette-item-main", h("span", item.title || "Untitled"), h("span.palette-hint", [item.project?.name, item.description].filter(Boolean).join(" · "))),
@@ -2777,7 +2781,11 @@ function registerWork() {
     call: (method, params) => transport.call(method, params), runtime: () => state.runtime, loadAgents,
     hidden: () => window.ark.hiddenFolders(), scopeFilter, picked: () => sidebar.picked(), toast,
   });
-  const kept = new Kept({ runtime: () => state.runtime, standing: () => [...sections.list().map((s) => ({ kind: "section", id: s.section.id })), ...plugins.store.list().map((p) => ({ kind: "plugin", id: keyOf(p) }))], failed: () => toast("Could not save the sidebar preference") });
+  const kept = new Kept({ runtime: () => state.runtime, standing: () => {
+    // One offered a change shows until that is answered, a plugin's list too.
+    const owned = new Set(plugins.store.list().flatMap((p) => Object.values(p.links).map((link) => link.section)));
+    return [...sections.list().filter((s) => s.offer || !owned.has(s.section.id)).map((s) => ({ kind: "section", id: s.section.id })), ...plugins.store.list().map((p) => ({ kind: "plugin", id: keyOf(p) }))];
+  }, failed: () => toast("Could not save the sidebar preference") });
   const shared = { store, kept, side: new Side(window.ark), hasAgents: hasAgentView };
   registerNow(window.ark, { ...shared, waiting, loadAgents, approvals: () => [...state.approvals.values()], decide });
   registerPlan(window.ark, { ...shared, runtime: () => state.runtime, loadAgents, scopeFilter, agentAt: (element) => sidebar.agentAt(element),

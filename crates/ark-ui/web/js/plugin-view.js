@@ -9,6 +9,7 @@ import { livePlugin } from "./plugin-live.js";
 import { filesAt } from "./section-files.js";
 import { SECTION, sectionInside } from "./sections.js";
 import { shownFields } from "./section-values.js";
+import { pick as picker } from "./pick.js";
 
 export const PLUGIN = "plugin:";
 /// What the code of a plugin keeps between openings, on this computer.
@@ -87,6 +88,17 @@ export class PluginStore {
   }
   find(key) { return this.all.find((p) => keyOf(p) === key) || null; }
 }
+
+/// The browser names a region but not its money: the currency of the regions most likely here.
+/// Any other starts with none chosen.
+const MONEY = Object.fromEntries(Object.entries({
+  ARS: "AR", AUD: "AU", BOB: "BO", BRL: "BR", CAD: "CA", CHF: "CH LI", CLP: "CL", CNY: "CN", COP: "CO", CRC: "CR",
+  CZK: "CZ", DKK: "DK", DOP: "DO", EUR: "AT BE CY DE EE ES FI FR GR HR IE IT LT LU LV MT NL PT SI SK", GBP: "GB",
+  GTQ: "GT", HKD: "HK", HNL: "HN", HUF: "HU", IDR: "ID", ILS: "IL", INR: "IN", JPY: "JP", KRW: "KR", MXN: "MX",
+  NIO: "NI", NOK: "NO", NZD: "NZ", PEN: "PE", PHP: "PH", PLN: "PL", PYG: "PY", RON: "RO", SEK: "SE", SGD: "SG",
+  THB: "TH", TRY: "TR", TWD: "TW", USD: "US EC PA PR SV", UYU: "UY", VND: "VN", ZAR: "ZA",
+}).flatMap(([money, regions]) => regions.split(" ").map((region) => [region, money])));
+const localMoney = () => { try { return MONEY[new Intl.Locale(navigator.language).maximize().region] || ""; } catch { return ""; } };
 
 /// What the person sends to have it mended. What the code said is quoted: it is not the person's.
 const asking = (name, said) => {
@@ -422,10 +434,8 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
   /// A list to choose from, with what is made when none fits first or last.
   const menu = (label, options, now, make, onpick) => {
     if (options.every(([, , off]) => off)) return h("span.pl-made", make);
-    const select = h("select.sched-input", { "aria-label": label }, options.map(([id, text, off]) => h("option", { value: id, disabled: off }, text)), h("option", { value: "" }, make));
-    select.value = now || "";
-    select.onchange = () => { onpick(select.value); draw(select.getAttribute("aria-label")); };
-    return select;
+    const list = picker(label, [...options, ["", make]], now || "", { onchange: () => { onpick(list.value); draw(label); } });
+    return list;
   };
 
   let currency = null;
@@ -459,15 +469,13 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
     money.hidden = !amounts;
     if (amounts && !currency) {
       const counts = theirs.flatMap((s) => shownFields(s)).filter((f) => f.kind === "money").map((f) => f.currency);
-      currency = counts.sort((a, b) => counts.filter((c) => c === b).length - counts.filter((c) => c === a).length)[0] || "";
+      currency = counts.sort((a, b) => counts.filter((c) => c === b).length - counts.filter((c) => c === a).length)[0] || localMoney();
       const names = new Intl.DisplayNames(undefined, { type: "currency" });
-      const select = h("select.sched-input", { "aria-label": "Amounts in" }, h("option", { value: "", disabled: true, hidden: true }, "Choose"), Intl.supportedValuesOf("currency").map((c) => h("option", { value: c }, `${c} ${names.of(c)}`)));
-      select.value = currency;
-      select.onchange = () => { currency = select.value; ready(); };
-      clear(money).append(h("span.pl-what", "Amounts in"), select);
+      const list = picker("Amounts in", Intl.supportedValuesOf("currency").map((c) => [c, `${c} ${names.of(c)}`]), currency, { placeholder: "Choose", onchange: () => { currency = list.value; ready(); } });
+      clear(money).append(h("span.pl-what", "Amounts in"), list);
     }
     ready();
-    if (focus) [...sheet.querySelectorAll("select")].find((s) => s.getAttribute("aria-label") === focus)?.focus();
+    if (focus) [...sheet.querySelectorAll(".pick")].find((s) => s.dataset.label === focus)?.focus();
   }
   const ready = () => { add.disabled = !money.hidden && !currency; if (attempt) attempt.disabled = add.disabled; };
   const input = () => ({ links, ...(money.hidden ? {} : { currency }) });
@@ -548,5 +556,5 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
   draw();
   document.body.append(sheet);
   sheet.showModal();
-  (add.disabled ? money.querySelector("select") : add).focus();
+  (add.disabled ? money.querySelector(".pick") : add).focus();
 }

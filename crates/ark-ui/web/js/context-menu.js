@@ -32,11 +32,23 @@ export function contextMenu(event, anchor, actions, { handled = false } = {}) {
     }
   };
   const enabled = () => [...menu.querySelectorAll("button:not(:disabled)")];
+  // The row in use, else the first one.
+  const first = () => enabled().find((b) => b.getAttribute("aria-current") === "true") || enabled()[0] || menu;
+  // Letters typed go to the row that begins with them, as in a list of the system.
+  let typed = "", forget = 0;
   const stack = [];
   const keys = e => {
     if (e.key === "ArrowLeft" && stack.length) { e.preventDefault(); render(stack.pop()); return; }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); return; }
     if (e.key === "Tab") { close(true); return; }
+    if (e.key.length === 1 && e.key !== " " && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      e.preventDefault(); e.stopPropagation();
+      clearTimeout(forget);
+      forget = setTimeout(() => { typed = ""; }, 800);
+      typed += e.key.toLocaleLowerCase();
+      enabled().find((b) => b.textContent.toLocaleLowerCase().startsWith(typed))?.focus();
+      return;
+    }
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
     e.preventDefault(); e.stopPropagation();
     const buttons = enabled(), index = buttons.indexOf(document.activeElement);
@@ -73,10 +85,13 @@ export function contextMenu(event, anchor, actions, { handled = false } = {}) {
       control.addEventListener("keydown", event => { if (action.items && event.key === "ArrowRight") { event.preventDefault(); control.click(); } });
       menu.append(control);
     }
-    clamp(); (enabled()[0] || menu).focus({preventScroll: true});
+    clamp(); first().focus({preventScroll: true});
   }
   render(items);
-  document.body.append(menu);
+  // Over a modal dialog the menu is part of it, or a press would not reach it.
+  const dialog = anchor.closest("dialog[open]");
+  (dialog || document.body).append(menu);
+  if (dialog) { menu.popover = "manual"; menu.showPopover(); }
   const rect = anchor.getBoundingClientRect();
   const keyboard = event.type === "keydown" || event.clientX === 0 && event.clientY === 0;
   const x = keyboard ? rect.left : event.clientX, y = keyboard ? rect.bottom : event.clientY;
@@ -87,7 +102,8 @@ export function contextMenu(event, anchor, actions, { handled = false } = {}) {
   window.addEventListener("resize", resize);
   window.addEventListener("blur", resize);
   observer.observe(document.body, { childList: true, subtree: true });
-  current = close; (enabled()[0] || menu).focus({ preventScroll: true });
+  current = close; first().focus({ preventScroll: true });
+  first().scrollIntoView?.({ block: "nearest" });
   return close;
 }
 

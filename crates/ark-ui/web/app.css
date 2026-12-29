@@ -1260,6 +1260,13 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .sched-words:focus, .sched-input:focus { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); }
 .sched-time { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .sched-says { color: var(--text-2); font-size: 13px; }
+.pick { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; cursor: pointer; text-align: left; }
+.pick-value { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick .ico { width: 14px; height: 14px; flex: none; color: var(--text-3); }
+.pick:disabled { opacity: 0.5; cursor: default; }
+.pick:focus-visible { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); }
+/* In a modal dialog the menu sits in the top layer: none of the browser's own box around it. */
+.context-menu[popover] { inset: auto; margin: 0; border: 0; color: inherit; }
 .sched-input { height: 30px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--hover); color: var(--text); font: 13px var(--font); outline: none; color-scheme: light dark; }
 .sched-days { display: inline-flex; gap: 4px; }
 .sched-day { width: 28px; height: 28px; border: 0; border-radius: 999px; background: var(--hover); color: var(--text-3); font: 12px var(--font); cursor: pointer; transition: background-color 150ms var(--ease), color 150ms var(--ease); }
@@ -3598,7 +3605,7 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 .sect-field > :is(.sched-why, .sect-theirs) { grid-column: 2; }
 .sect-field .sched-words { min-height: 36px; padding: 8px 12px; font-size: 14px; }
 .sect-field[data-wrong] :is(.sched-input, .sched-words) { box-shadow: 0 0 0 1px var(--err); }
-.sect-field > select, .sect-field > input { justify-self: start; max-width: 100%; }
+.sect-field > .pick, .sect-field > input { justify-self: start; max-width: 100%; }
 .sect-amount { display: flex; align-items: center; gap: 8px; }
 .sect-amount .sched-input { flex: 1; min-width: 0; text-align: end; font-variant-numeric: tabular-nums; }
 .sect-mark { flex: none; font-size: 13px; color: var(--text-3); }

@@ -32,6 +32,12 @@ async function shape(page) {
   });
 }
 
+// A choice of the shared list: press it, then the row with these words.
+async function chooseFrom(control, words) {
+  await control.click();
+  await control.page().getByRole("menuitem", { name: words, exact: true }).click();
+}
+
 // A picture of the page for a person to check, when `ARK_UI_SHOTS` names a folder.
 async function shot(page, name) {
   const dir = process.env.ARK_UI_SHOTS;
@@ -4044,7 +4050,9 @@ scenarios["section-excel"] = async (page) => {
   assert.match(await row("Mate").innerText(), /0107[^]*1\.23/);
   await view.locator(".sect-wrong", { hasText: "Line 6" }).waitFor();
   const sheet = view.getByLabel("Sheet", { exact: true });
-  assert.deepEqual(await sheet.locator("option").allInnerTexts(), ["Lista", "Mayorista"], "a sheet with nothing in it is no choice");
+  await sheet.click();
+  assert.deepEqual(await page.getByRole("menuitem").allInnerTexts(), ["Lista", "Mayorista"], "a sheet with nothing in it is no choice");
+  await page.keyboard.press("Escape");
   await shot(page, "section-excel");
   await page.emulateMedia({ colorScheme: "dark" });
   await shot(page, "section-excel-dark");
@@ -4055,9 +4063,9 @@ scenarios["section-excel"] = async (page) => {
   // The other sheet has the same codes, so it changes those rows, and one Undo takes that back.
   await choose(new URL("./fixtures/prices.xlsx", import.meta.url).pathname);
   await view.locator(".sect-says", { hasText: "2 the same" }).waitFor();
-  await sheet.selectOption("Mayorista");
+  await chooseFrom(sheet, "Mayorista");
   await bar.getByRole("button", { name: "Change 2" }).waitFor();
-  assert.equal(await sheet.inputValue(), "Mayorista");
+  assert.equal(await sheet.evaluate((el) => el.value), "Mayorista");
   assert.equal(await row("Lámpara").locator('[data-changed][data-kind="money"]').innerText(), "1,493.75\n1,357.95");
   await page.setViewportSize({ width: 390, height: 844 });
   await view.locator(".sect-two").first().waitFor();
@@ -4151,10 +4159,10 @@ scenarios.sections = async (page) => {
   // The same list again, in other words: what changes is seen beside what it was, and one Undo.
   const second = "Trabajo,Cliente,Importe,Due,State\nLogo,Ana Torres,500.00,03/02/2027,Paid\nHosting,Ana Torres,99.90,28/02/2027,Late\nPrinting,,20.00,,Waiting\n";
   await view.locator('input[type="file"]').first().setInputFiles({ name: "p.csv", mimeType: "text/csv", buffer: Buffer.from(second) });
-  await view.getByLabel("Cliente").selectOption({ label: "Client" });
+  await chooseFrom(view.getByLabel("Cliente"), "Client");
   await bar.getByRole("button", { name: "Change 1, add 1" }).waitFor();
   assert.match(await view.locator(".sect-says").innerText(), /1 the same/);
-  assert.equal(await view.getByLabel("Trabajo").inputValue(), "name");
+  assert.equal(await view.getByLabel("Trabajo").evaluate((el) => el.value), "name");
   assert.equal(await view.locator('.sect-row [data-changed][data-kind="money"]').innerText(), "450\n500");
   await shot(page, "sections-import-again");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -4162,14 +4170,14 @@ scenarios.sections = async (page) => {
   await view.locator(".sect-two").first().waitFor();
   await shot(page, "sections-import-again-phone");
   await page.setViewportSize({ width: 1280, height: 800 });
-  await view.getByLabel("Rows already here").selectOption({ label: "Add again" });
+  await chooseFrom(view.getByLabel("Rows already here"), "Add again");
   await bar.getByRole("button", { name: "Bring in 3" }).waitFor();
-  await view.getByLabel("Rows already here").selectOption({ label: "Change by Concept" });
+  await chooseFrom(view.getByLabel("Rows already here"), "Change by Concept");
   await bar.getByRole("button", { name: "Change 1, add 1" }).click();
   await view.locator(".sect-totals", { hasText: "14,001,854.65" }).waitFor();
   await view.locator('input[type="file"]').first().setInputFiles({ name: "p.csv", mimeType: "text/csv", buffer: Buffer.from(second) });
   await view.locator(".sect-says", { hasText: "3 the same" }).waitFor();
-  assert.equal(await view.getByLabel("Cliente").locator("option:checked").innerText(), "Client", "the same columns are remembered");
+  assert.equal(await view.getByLabel("Cliente").locator(".pick-value").innerText(), "Client", "the same columns are remembered");
   assert.equal(await toast.getByRole("button", { name: "Undo" }).count(), 0, "an Undo in sight would read as this import's");
   await bar.getByRole("button", { name: "Discard" }).click();
   await page.keyboard.press("Meta+z");
@@ -4479,14 +4487,14 @@ scenarios["plugin-lists"] = async (page) => {
   assert.deepEqual(await sheet.locator(".pl-does").allInnerTexts(), ["Changes Copies", "Adds and changes"]);
   const go = sheet.getByRole("button", { name: "Add Lending desk" });
   assert.ok(await go.isDisabled());
-  await sheet.getByLabel("Amounts in").selectOption("USD");
+  await chooseFrom(sheet.getByLabel("Amounts in"), "USD US Dollar");
   await page.waitForTimeout(250);
   await shot(page, "plugin-sheet");
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "detached" });
   assert.equal(await side.count(), 0, "nothing is added without the button");
   await add(desk("1"));
-  await sheet.getByLabel("Amounts in").selectOption("USD");
+  await chooseFrom(sheet.getByLabel("Amounts in"), "USD US Dollar");
   await go.click();
 
   // It opens, and works on the person's own lists.

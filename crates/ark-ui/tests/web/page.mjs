@@ -4348,7 +4348,7 @@ scenarios.sections = async (page) => {
   await page.locator(".side-row", { hasText: "Studio jobs" }).click();
   const poster = (lane) => view.locator(`.bd-col[data-state="${lane}"] .bd-card`, { hasText: "Poster" });
   await poster("a").click();
-  assert.ok(await panel.getByRole("button", { name: "Choose a file" }).isDisabled(), "no file lands on this computer instead");
+  assert.ok(await panel.locator(".sect-add").isDisabled(), "no file lands on this computer instead");
   await page.keyboard.press("Escape");
   await poster("a").focus();
   await page.keyboard.press("Shift+ArrowRight");
@@ -4853,8 +4853,8 @@ scenarios.documents = async (page) => {
   const list = page.locator(".sect:visible");
   await list.getByRole("button", { name: "New", exact: true }).click();
   await list.getByLabel("Name", { exact: true }).fill("Ana");
-  await list.locator('.sect-file input[type="file"]').setInputFiles({ name: "Deal.csv", mimeType: "text/csv", buffer: Buffer.from("item,sum\nSailboat,900\n") });
-  await list.locator(".sect-file .sect-pick", { hasText: "Deal.csv" }).click();
+  await list.locator('.sect-files input[type="file"]').setInputFiles({ name: "Deal.csv", mimeType: "text/csv", buffer: Buffer.from("item,sum\nSailboat,900\n") });
+  await list.locator('.sect-square[data-path$="Deal.csv"]').click();
   await page.getByText("Sailboat").first().waitFor();
   await list.locator(".sched-panel").getByRole("button", { name: "Save" }).click();
   await list.locator(".sect-row", { hasText: "Ana" }).waitFor();
@@ -5076,6 +5076,106 @@ scenarios.vault = async (page) => {
     await page.waitForFunction((n) => document.querySelectorAll(".vault-list .plugin-row").length === n, left - 1);
   }
   await page.getByText("No logins or tokens yet").waitFor();
+};
+
+/// A plugin's month and the files of a row, on a real host: the menu of an item listed under
+/// "N more", a move to another month and its Undo, a file that is no picture, a save that was not
+/// answered, and the same on a touch screen.
+scenarios["plugin-month"] = async (page) => {
+  await page.waitForFunction(() => window.ark.summary()?.location?.project);
+  const project = await page.evaluate(() => window.ark.summary().location.project);
+  const op = (op, input = {}) => page.evaluate(([project, op, input]) => window.ark.call("folder_sections", { project, op, input }), [project, op, input]);
+  const month = new Date().toISOString().slice(0, 8);
+  await op("offer", { proposal: "new", shape: { id: "new", title: "Posts", fields: [{ id: "a", label: "Name", kind: "text" }, { id: "d", label: "Day", kind: "date" }, { id: "p", label: "Photos", kind: "file" }] },
+    rows: ["Autumn menu", "New cabins", "Staff picks", "Terrace", "Winter card"].map((t) => ({ a: { text: t }, d: { date: `${month}08` } })) });
+  await op("save", { offer: (await op("list")).offers[0].offer.id });
+  await page.locator(".side-row", { hasText: "Posts" }).click();
+  await page.locator(".sect-row", { hasText: "Autumn menu" }).click();
+  const picture = Buffer.from((await page.evaluate(() => { const c = document.createElement("canvas"); c.width = 320; c.height = 240; const g = c.getContext("2d"); g.fillStyle = "#6a8"; g.fillRect(0, 0, 320, 240); return c.toDataURL("image/png").split(",")[1]; })), "base64");
+  await page.locator('.sect-files input[type="file"]').setInputFiles([{ name: "soup.png", mimeType: "image/png", buffer: picture }, { name: "notes.png", mimeType: "image/png", buffer: Buffer.from("not a picture") }]);
+  await page.locator(".sect-square .sect-mark-file").waitFor();
+  await page.locator(".sect-square img").first().waitFor();
+  await page.waitForTimeout(400);
+  await shot(page, "files-no-picture");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.locator(".sect-form").waitFor({ state: "detached" });
+
+  const head = `let n = 0; const waits = new Map(); const ask = (op, input) => new Promise((done) => { waits.set(++n, done); ark.send({ ask: n, op, input }); });`;
+  const hear = (body) => `ark.on(async (m) => { if (m.answer) { waits.get(m.answer)?.(m); return waits.delete(m.answer); } ${body} });`;
+  const code = `${head} let rows = [], shown = null, open = null;
+    const draw = () => ark.send({ screen: { body: open ? [{ is: "files", key: "ph", label: "Photos", row: open, field: "photos", edit: true }, { is: "button", key: "back", text: "Month" }] : [{ is: "calendar", key: "cal", label: "Posts", press: true, move: true, items: rows.map((r) => ({ id: r.id, date: r.values.day, title: r.values.name.text, tone: "waiting" })) }] } });
+    const read = async () => { if (!shown) return draw(); rows = (await ask("rows", { role: "posts", part: { field: "day", part: { dates: shown } } })).value.rows; draw(); };
+    ${hear(`if (m.start || m.changed) return read(); const { on, key, row, value, from, to } = m.event;
+      if (on === "range") { shown = { from, to }; return read(); }
+      if (on === "press") { open = key === "back" ? null : row; return draw(); }
+      if (on === "move") { await ask("write", { key: String(Date.now()), ops: [{ op: "set", row, rev: rows.find((r) => r.id === row).rev, values: { day: { is: value } } }] }); return read(); }`)}`;
+  const tables = [{ role: "posts", title: "Posts", access: "write", fields: [{ name: "name", label: "Name", kind: "text" }, { name: "day", label: "Day", kind: "date" }, { name: "photos", label: "Photos", kind: "file" }] }];
+  await page.evaluate(([plugin, project]) => window.ark.addPlugin(plugin, project), [{ id: "month", name: "Month", version: "1", source: "here", code, tables }, project]);
+  const sheet = page.locator(".pl-sheet");
+  await sheet.getByRole("button", { name: "Add Month" }).click();
+  await sheet.waitFor({ state: "detached" });
+  const view = page.locator(".pl-page:visible");
+  await view.locator(".cal-event").first().waitFor();
+  const days = () => page.evaluate(async (project) => { const got = await window.ark.call("folder_sections", { project, op: "list", input: {} }); const rows = await window.ark.call("folder_sections", { project, op: "rows", input: { section: got.sections[0].section.id } }); return Object.fromEntries(rows.rows.map((r) => [r.values[got.sections[0].section.fields[0].id].text, r.values[got.sections[0].section.fields[1].id].date])); }, project);
+
+  // The list under "N more" is a popover, and the menu of one of its items closes it.
+  await view.locator(".cal-more").click();
+  const listed = page.locator(".cal-day-list .cal-event").last();
+  const name = await listed.innerText();
+  await listed.click({ button: "right" });
+  await page.waitForTimeout(400);
+  await shot(page, "cal-day-menu");
+  // Escape closes the menu alone, and the item has the keys again.
+  await page.keyboard.press("Escape");
+  await page.getByRole("menu", { name: "Actions" }).waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => document.activeElement.closest(".cal-day-list") && document.activeElement.innerText), name);
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Move to a day" }).click();
+  const two = await page.evaluate(() => { const d = new Date(); d.setDate(15); d.setMonth(d.getMonth() + 2); return { day: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-15`, name: d.toLocaleDateString(undefined, { month: "long", year: "numeric" }) }; });
+  await page.locator("dialog.cal-to input").fill(two.day);
+  await page.keyboard.press("Enter");
+  // The month it went to is shown, with its Undo.
+  await view.locator(".cal-nav h2", { hasText: two.name }).waitFor();
+  await page.locator("#toast", { hasText: "Moved to" }).waitFor();
+  assert.equal((await days())[name], two.day);
+  await page.waitForTimeout(400);
+  await shot(page, "cal-other-month");
+  await page.locator("#toast button", { hasText: "Undo" }).click();
+  await view.locator(".cal-event", { hasText: name }).or(view.locator(".cal-more")).first().waitFor();
+  await page.waitForTimeout(500);
+  assert.equal((await days())[name], `${month}08`);
+
+  // A save the computer did not answer: the order stays, and is sent again.
+  await view.locator(".cal-event", { hasText: "Autumn menu" }).or(view.locator(".cal-more")).first().click();
+  const popped = page.locator(".cal-day-list .cal-event", { hasText: "Autumn menu" });
+  if (await popped.count()) await popped.click();
+  await view.locator(".sect-square img").first().waitFor();
+  let cut = 1;
+  await page.route("**/rpc", (route) => (cut && route.request().postData()?.includes("put_files") ? (cut--, route.abort()) : route.fallback()));
+  await view.locator('[data-path$="soup.png"]').focus();
+  await page.keyboard.press("Alt+ArrowRight");
+  await view.getByText("Not saved yet. Trying again.").waitFor();
+  await shot(page, "files-not-saved");
+  await view.getByText("Not saved yet. Trying again.").waitFor({ state: "hidden", timeout: 10000 });
+  await page.unroute("**/rpc");
+
+  if (!process.env.ARK_UI_SHOTS) return;
+  const phone = await browser.newPage({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
+  await phone.goto(url);
+  await phone.waitForFunction(() => window.ark?.summary()?.location?.project);
+  assert.ok(await phone.evaluate(() => matchMedia("(pointer: coarse)").matches), "touch");
+  const go = async (row) => {
+    await phone.getByRole("button", { name: /sidebar/i }).first().click();
+    await phone.locator(".side-row", { hasText: row }).first().click();
+    await phone.waitForTimeout(700);
+  };
+  await go("Month");
+  await shot(phone, "cal-month-touch");
+  await go("Posts");
+  await phone.locator(".sect-row", { hasText: "Autumn menu" }).click();
+  await phone.waitForTimeout(700);
+  await shot(phone, "files-form-touch");
+  await phone.close();
 };
 
 const run = scenarios[scenario];

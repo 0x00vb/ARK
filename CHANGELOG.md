@@ -2,11 +2,21 @@
 
 ## [Unreleased]
 
+## [0.79.0] - 2026-12-29
+
 ### Breaking
 
 - An agent is not made under the name of one placed on another computer.
 - `ark_orchestrate::AgentRecord` has a new field, `moves`, and `OrchError` a new variant, `Move`: a struct literal and an exhaustive match need them.
 - `ark_interact::links::Links::rehello` returns the `hello` it read.
+- `ark_core::plugin::NeedKind` has a `File` kind and `ark_store::sections::Found` a `files` map.
+- `ark_core::section::Value::File` holds `Files`, up to 10 paths, not one `String`. A row with one file is stored as before. An older ARK cannot read a list with a row with several files.
+
+### Added
+
+- A section's file field holds up to 10 files, in order: pictures and videos show in squares, can be moved, taken out and put back, and open large.
+- A plugin can have a file field. Its page shows a row's photos (part `files`, a list column of kind `file` for pictures in tiles), where the person adds and orders them. The code hears only how many there are: it cannot read, search, sort or write them.
+- A plugin can show a month (`calendar`): the person opens an item or moves it to another day, by drag or by its menu, and the code writes the day.
 
 ### Changed
 
@@ -22,6 +32,8 @@
 - A schedule that cannot start three times in a row says in its chat why it paused. It paused without a word.
 - A group's two faces stay in their square in the sidebar and the title bar.
 - The name over the chat list clears the Mac's window buttons.
+- A Save button's words are centred on a phone, and a menu's rows are 44 px high on touch.
+- A picture or video that cannot be read shows as a file and is not asked for again and again.
 
 ## [0.78.0] - 2026-12-29
 

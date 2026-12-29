@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use ark_interact::ark_orchestrate::board::PERSON;
 use ark_sdk::prelude::ark_core::plugin::{suggest, Links, Plugin, PluginError};
-use ark_sdk::prelude::ark_core::section::Currency;
+use ark_sdk::prelude::ark_core::section::{Currency, Files, Value as Cell};
 use ark_store::plugins::{Installed, PluginWrite, PluginsError, Version};
-use ark_store::sections::Search;
+use ark_store::sections::{Batch, RowOp, Search};
 use ark_store::Store;
 use serde::Deserialize;
 
@@ -101,6 +101,21 @@ enum Operation {
     Open {
         plugin: String,
     },
+    /// The files of a row of an open plugin, for the page to draw. The code never asks.
+    Files {
+        handle: String,
+        row: String,
+        field: String,
+    },
+    /// The person's own change of them: added, moved, taken out. Undone as any of theirs.
+    PutFiles {
+        handle: String,
+        key: String,
+        row: String,
+        rev: u64,
+        field: String,
+        files: Vec<String>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -186,6 +201,7 @@ impl Host {
                 | Operation::Suggest { .. }
                 | Operation::Changes { .. }
                 | Operation::Open { .. }
+                | Operation::Files { .. }
         );
         let done = match operation {
             Operation::List {} => store.plugins(scope).map(|plugins| {
@@ -295,11 +311,65 @@ impl Host {
                 undone.map(|(undone, stay)| json!({ "undone": undone, "stay": stay }))
             }
             Operation::Open { plugin } => self.open_plugin(project, &plugin, None),
+            Operation::Files { handle, row, field } => {
+                self.opened(project, &handle).and_then(|(plugin, trial)| {
+                    let store = trial.as_ref().map_or(&**store, |t| &t.store);
+                    let held = store.plugin_files(scope, &plugin, &row, &field)?;
+                    // What would be added in a trial lands in the project's own folder.
+                    Ok(
+                        json!({ "files": held.files, "rev": held.rev, "section": held.section,
+                        "edit": held.edit && trial.is_none(), "trial": trial.is_some() }),
+                    )
+                })
+            }
+            Operation::PutFiles {
+                handle,
+                key,
+                row,
+                rev,
+                field,
+                files,
+            } => self.opened(project, &handle).and_then(|(plugin, trial)| {
+                if trial.is_some() {
+                    return Err(PluginError::ReadOnly(field).into());
+                }
+                let held = store.plugin_files(scope, &plugin, &row, &field)?;
+                if !held.edit {
+                    return Err(PluginError::ReadOnly(field).into());
+                }
+                let files = (!files.is_empty()).then_some(Cell::File(Files(files)));
+                let op = RowOp::Set {
+                    row,
+                    rev,
+                    values: [(held.field, files)].into(),
+                };
+                let by = PERSON.to_string();
+                let batch = Batch {
+                    key,
+                    by,
+                    ops: vec![op],
+                };
+                store.write_rows(scope, &batch)?;
+                Ok(json!({ "section": held.section }))
+            }),
         };
         if changes && done.is_ok() {
             o.change_sections(PERSON, |_, _| Ok(()))?;
         }
         refusal(done)
+    }
+
+    /// The plugin of an open handle of this project, and the trial it runs on.
+    fn opened(
+        &self,
+        project: &str,
+        handle: &str,
+    ) -> Result<(String, Option<Arc<Trial>>), PluginsError> {
+        let mut open = self.plugins_open.lock().unwrap();
+        let found = open.get_mut(handle).filter(|open| open.project == project);
+        let found = found.ok_or(PluginError::Ended)?;
+        found.used = Instant::now();
+        Ok((found.plugin.clone(), found.trial.clone()))
     }
 
     /// Ends the open ones of a plugin that changed.

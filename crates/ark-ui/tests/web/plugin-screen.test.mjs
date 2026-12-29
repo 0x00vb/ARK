@@ -30,7 +30,23 @@ beforeEach(async () => {
   await page.evaluate(async () => {
     const { pluginScreen } = await import("/js/plugin-screen.js");
     window.events = [];
-    window.screen_ = pluginScreen(document.querySelector(".pl-screen"), { decimals: { USD: 2 }, event: (e) => { events.push(e); window.answer?.(e); }, open: (role) => events.push({ open: role }) });
+    // The files of the rows, as the runtime would answer them.
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    window.kept = { held: {}, asked: [], puts: [], rev: 1 };
+    const api = { openFile: (path) => events.push({ file: path }), call: async (method, input) => (method === "file_media" ? { media_type: "image/png", data: png } : { entries: [], path: input?.path }) };
+    const files = {
+      ark: {
+        toast: (words, { action } = {}) => { kept.said = words; kept.undo = action?.run; },
+        popover: (anchor, children) => { const el = document.createElement("div"); el.className = "popover open"; el.append(...children); el.close = () => el.remove(); el.style.cssText = "top:8px;left:8px"; document.body.append(el); return el; },
+      },
+      held: async (row) => { kept.asked.push(row); if (window.heldFails) { window.heldFails--; throw new Error("away"); } window.api_?.(api); window.api_ = null; return { files: [...(kept.held[row] || [])], rev: kept.rev, edit: true, api: window.noApi && window.noApi-- ? null : api }; },
+      put: async (row, rev, field, list) => {
+        if (window.putFails) { window.putFails--; throw new Error("away"); }
+        if (rev !== kept.rev) throw Object.assign(new Error("stale"), { refused: { code: "stale" } });
+        kept.puts.push([row, field, list]); kept.held[row] = list; kept.rev++;
+      },
+    };
+    window.screen_ = pluginScreen(document.querySelector(".pl-screen"), { files, decimals: { USD: 2 }, event: (e) => { events.push(e); window.answer?.(e); }, open: (role) => events.push({ open: role }) });
     window.draw = (body) => { try { screen_.draw({ body }); return "drawn"; } catch (e) { return e.constructor.name; } };
   });
 });
@@ -376,4 +392,323 @@ test("large buttons of a list that cannot be chosen say nothing", async () => {
   assert.equal(await page.getByRole("button").filter({ hasText: "Lamp" }).count(), 0);
   await page.locator(".pl-tile").click();
   assert.deepEqual(await events(), []);
+});
+
+const photos = [{ is: "files", key: "photos", label: "Photos", row: "r1", field: "photos", edit: true }];
+const names = () => page.locator(".sect-square[data-path]").evaluateAll((all) => all.map((s) => s.dataset.path));
+
+test("an order is saved once, after the last move, and over what changed meanwhile", async () => {
+  await page.evaluate(() => { kept.held.r1 = ["a.png", "b.png", "c.png"]; });
+  await draw(photos);
+  await page.locator(".sect-square[data-path]").nth(2).focus();
+  await page.keyboard.press("Alt+ArrowLeft");
+  await page.keyboard.press("Alt+ArrowLeft");
+  // Someone else adds one before it is saved.
+  await page.evaluate(() => { kept.held.r1 = ["a.png", "b.png", "c.png", "d.png"]; kept.rev++; });
+  await page.waitForFunction(() => kept.puts.length);
+  await page.waitForTimeout(800);
+  assert.deepEqual(await page.evaluate(() => kept.puts), [["r1", "photos", ["c.png", "a.png", "b.png", "d.png"]]]);
+  assert.deepEqual(await names(), ["c.png", "a.png", "b.png", "d.png"]);
+  assert.deepEqual(await events(), [], "the code hears nothing of it");
+});
+
+test("tiles read only the files of rows in sight", async () => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.evaluate(() => {
+    for (let i = 0; i < 200; i++) kept.held[`r${i}`] = [`p${i}.png`];
+    draw([{ is: "list", key: "all", label: "All", as: "tiles", columns: [{ key: "name" }, { key: "photo", kind: "file" }], rows: Array.from({ length: 200 }, (_, i) => ({ id: `r${i}`, values: { name: { text: `Post ${i}` }, photo: { file: { row: `r${i}`, field: "photos" } } } })) }]);
+  });
+  await page.waitForFunction(() => document.querySelector(".pl-tile-picture img"));
+  await page.waitForTimeout(300);
+  const seen = await page.evaluate(() => ({ asked: new Set(kept.asked).size, images: document.querySelectorAll(".pl-tile-picture img").length }));
+  assert.ok(seen.asked < 80 && seen.images < 80, JSON.stringify(seen));
+  await page.locator(".pl-tile").last().scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => document.querySelector(".pl-tile:last-child .pl-tile-picture img"));
+  await page.waitForFunction(() => !document.querySelector(".pl-tile:first-child .pl-tile-picture img"));
+});
+
+test("a file is not a value to type, to add up or to fill in", async () => {
+  for (const node of [{ is: "field", key: "f", label: "F", kind: "file" }, { is: "total", key: "t", label: "T", kind: "file" }, { is: "list", key: "l", columns: [{ key: "p", kind: "file" }], rows: [{ id: "r", values: { p: { file: "keys/id_rsa" } } }] }]) {
+    assert.equal(await draw([node]), "Unreadable", node.is);
+  }
+});
+
+const monthOf = (dates, more = {}) => [{ is: "calendar", key: "cal", label: "Posts", press: true, move: true, ...more,
+  items: dates.map((date, i) => ({ id: `p${i}`, date, title: `Post ${i}`, tone: "waiting" })) }];
+const dayOf = (day) => page.evaluate((day) => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`; }, day);
+const item = (i) => page.locator(`.cal-event[data-item="p${i}"]`);
+
+test("a month asks for the days it shows, the last one included", async () => {
+  await draw(monthOf([await dayOf(10)]));
+  const [range] = await events();
+  assert.equal(range.on, "range");
+  assert.equal((Date.parse(range.to) - Date.parse(range.from)) / 86400000, 41, JSON.stringify(range));
+  await draw(monthOf([await dayOf(10)]));
+  assert.deepEqual(await events(), [], "once for each month shown");
+});
+
+test("an item moves by keyboard and by mouse, and comes back with Undo", async () => {
+  const [ten, twelve, twenty] = [await dayOf(10), await dayOf(12), await dayOf(20)];
+  await draw(monthOf([ten]));
+  await events();
+  await item(0).focus();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Move to a day" }).click();
+  const sheet = page.locator("dialog.cal-to");
+  assert.ok(await sheet.getByRole("button", { name: "Move" }).isDisabled());
+  await sheet.getByLabel("Day").fill(twelve);
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await events(), [{ on: "move", key: "cal", row: "p0", value: { date: twelve } }]);
+  assert.equal(await page.evaluate(() => kept.said), undefined, "not moved until the code shows it there");
+  await draw(monthOf([twelve]));
+  assert.match(await page.evaluate(() => kept.said), /^Moved to /);
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.item), "p0");
+  await page.evaluate(() => kept.undo());
+  assert.deepEqual(await events(), [{ on: "move", key: "cal", row: "p0", value: { date: ten } }]);
+  await draw(monthOf([ten]));
+  const from = await item(0).boundingBox(), to = await page.locator(`.cal-date-group[data-date="${twenty}"]`).boundingBox();
+  await page.mouse.move(from.x + 5, from.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 30, to.y + 60, { steps: 5 });
+  await page.mouse.up();
+  assert.deepEqual(await events(), [{ on: "move", key: "cal", row: "p0", value: { date: twenty } }]);
+});
+
+test("a day with many lists all of them over it, and what went leaves the focus on the next", async () => {
+  const ten = await dayOf(10);
+  await draw(monthOf(Array(6).fill(ten)));
+  await events();
+  await page.getByRole("button", { name: /3 more items/ }).click();
+  assert.equal(await page.locator(".cal-day-list .cal-event").count(), 6);
+  assert.deepEqual(await events(), [], "the month stays");
+  await page.locator(".cal-day-list .cal-event").nth(4).click();
+  assert.deepEqual(await events(), [{ on: "press", key: "cal", row: "p4" }]);
+  await item(1).focus();
+  await draw(monthOf(Array(6).fill(ten)).map((n) => ({ ...n, items: n.items.filter((i) => i.id !== "p1") })));
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.item), "p2");
+});
+
+test("without move nothing is dragged and the menu says only Open", async () => {
+  await draw(monthOf([await dayOf(10)], { move: false }));
+  await item(0).click({ button: "right" });
+  assert.deepEqual(await page.getByRole("menuitem").allInnerTexts(), ["Open"]);
+});
+
+/// Code that reads only the days it is asked for, and writes the day of a move.
+const monthCode = (dates) => page.evaluate((dates) => {
+  window.rows = dates.map((date, i) => ({ id: `p${i}`, date, title: `Post ${i}`, tone: "waiting" }));
+  window.shown = null;
+  window.redraw = () => draw([{ is: "calendar", key: "cal", label: "Posts", press: true, move: true, items: rows.filter((r) => !shown || r.date >= shown.from && r.date <= shown.to) }]);
+  window.answer = (e) => {
+    if (e.on === "range") shown = { from: e.from, to: e.to };
+    else if (e.on === "move") rows.find((r) => r.id === e.row).date = e.value.date;
+    else return;
+    setTimeout(redraw, 10);
+  };
+  redraw();
+}, dates);
+const title = () => page.locator(".cal-nav h2").innerText();
+const toMonth = (months) => page.evaluate((months) => { const d = new Date(); d.setDate(15); d.setMonth(d.getMonth() + months); return { day: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-15`, name: d.toLocaleDateString("en-US", { month: "long", year: "numeric" }) }; }, months);
+const moveBySheet = async (day) => {
+  await item(0).focus();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Move to a day" }).click();
+  await page.locator("dialog.cal-to").getByLabel("Day").fill(day);
+  await page.keyboard.press("Enter");
+};
+const soon = () => page.waitForTimeout(80);
+const moves = async () => (await events()).filter((e) => e.on === "move").map((e) => e.value.date);
+const said = () => page.evaluate(() => { const words = kept.said; kept.said = undefined; return words; });
+
+test("a move to another month shows that month, and Undo brings it back", async () => {
+  const [ten, later] = [await dayOf(10), await toMonth(2)];
+  await monthCode([ten]);
+  await moveBySheet(later.day);
+  await soon();
+  assert.equal(await title(), later.name);
+  assert.match((await said()) || "", /^Moved to /);
+  await page.evaluate(() => kept.undo());
+  await soon();
+  assert.deepEqual(await moves(), [later.day, ten]);
+  assert.equal(await title(), (await toMonth(0)).name);
+  assert.equal(await item(0).count(), 1);
+});
+
+test("Undo after the month was changed goes back to the item before it moves it", async () => {
+  const [ten, twelve] = [await dayOf(10), await dayOf(12)];
+  await monthCode([ten]);
+  await moveBySheet(twelve);
+  await soon();
+  await page.getByRole("button", { name: "Next period" }).click();
+  await page.getByRole("button", { name: "Next period" }).click();
+  await soon();
+  await page.evaluate(() => kept.undo());
+  await soon();
+  assert.deepEqual(await moves(), [twelve, ten]);
+});
+
+test("Undo leaves alone an item that moved again, and a refused move is forgotten", async () => {
+  const [ten, twelve, twenty] = [await dayOf(10), await dayOf(12), await dayOf(20)];
+  await monthCode([ten]);
+  await moveBySheet(twelve);
+  await soon();
+  await said();
+  await page.evaluate((day) => { rows[0].date = day; redraw(); }, twenty);
+  await events();
+  await page.evaluate(() => kept.undo());
+  await soon();
+  assert.deepEqual(await moves(), []);
+  assert.match((await said()) || "", /moved again/);
+  // Refused: the code leaves it where it is. A day later it gets there another way.
+  await page.evaluate(() => { window.answer = null; });
+  await moveBySheet(ten);
+  await page.evaluate((day) => { const now = Date.now; Date.now = () => now() + 60000; rows[0].date = day; redraw(); }, ten);
+  await soon();
+  assert.equal(await said(), undefined);
+});
+
+test("an item is not read as all day, and its colour is said", async () => {
+  await monthCode([await dayOf(10)]);
+  assert.equal(await item(0).getAttribute("aria-label"), "Post 0, Waiting");
+});
+
+test("the month shown is kept when the code shows something else and comes back", async () => {
+  await monthCode([await dayOf(10)]);
+  await soon();
+  await page.getByRole("button", { name: "Next period" }).click();
+  await soon();
+  await draw([{ is: "button", key: "back", text: "Back" }]);
+  await page.evaluate(() => redraw());
+  await soon();
+  assert.equal(await title(), (await toMonth(1)).name);
+});
+
+const row = (id) => [{ is: "files", key: "ph", label: "Photos", row: id, field: "photos", edit: true }];
+const squares = () => page.locator(".sect-square[data-path]").evaluateAll((all) => all.map((s) => s.dataset.path));
+
+test("the files of a row are read once for each time they may have changed", async () => {
+  await page.evaluate(() => { kept.held.r1 = ["a.png"]; });
+  for (let i = 0; i < 3; i++) await draw(row("r1"));
+  await soon();
+  await page.evaluate(() => { kept.asked.length = 0; screen_.refresh(); });
+  await soon();
+  assert.deepEqual(await page.evaluate(() => kept.asked), ["r1"]);
+});
+
+test("a file that cannot be shown says so and is not read again", async () => {
+  await page.evaluate(() => {
+    kept.held.r1 = ["broken.png", "unread.png"];
+    window.reads = [];
+    window.api_ = (api) => {
+      api.call = async (method, input) => {
+        if (method !== "file_media") return { entries: [{ name: "broken.png", size: 10 }, { name: "unread.png", size: 10 }] };
+        reads.push(input.path);
+        if (input.path === "unread.png") throw new Error("not a picture");
+        return { media_type: "image/png", data: "AAAA" };
+      };
+    };
+  });
+  await draw(row("r1"));
+  await page.waitForTimeout(3600);
+  assert.equal(await page.locator(".sect-square .sect-mark-file").count(), 2);
+  assert.deepEqual(await page.evaluate(() => reads.sort()), ["broken.png", "unread.png"]);
+});
+
+test("a save the computer did not answer keeps what the person did, and is sent again", async () => {
+  await page.evaluate(() => { kept.held.r1 = ["a.png", "b.png"]; window.putFails = 1; });
+  await draw(row("r1"));
+  await page.locator('[data-path="a.png"]').focus();
+  await page.keyboard.press("Alt+ArrowRight");
+  await page.waitForTimeout(900);
+  assert.deepEqual(await squares(), ["b.png", "a.png"]);
+  await page.waitForFunction(() => kept.puts.length === 1, null, { timeout: 6000 });
+  assert.deepEqual(await page.evaluate(() => kept.held.r1), ["b.png", "a.png"]);
+  assert.equal(await page.locator(".pl-field .sched-why").first().textContent(), "");
+});
+
+test("a first read that fails, or comes before the computer can be read, is asked again", async () => {
+  await page.evaluate(() => { kept.held.r1 = ["a.png"]; window.heldFails = 1; window.noApi = 1; });
+  await draw(row("r1"));
+  await page.locator(".sect-square img").waitFor({ timeout: 9000 });
+});
+
+test("two windows that together pass ten are told what was left out", async () => {
+  await page.evaluate(() => {
+    kept.held.r1 = Array.from({ length: 9 }, (_, i) => `${i}.png`);
+    window.api_ = (api) => { const call = api.call; api.call = async (method, input) => (method === "upload_add" ? { added: ["mine.png"], as: { "mine.png": "mine.png" } } : method.startsWith("upload_") ? {} : call(method, input)); };
+  });
+  await draw(row("r1"));
+  await page.locator('[data-path="0.png"]').waitFor();
+  await page.evaluate(() => { kept.held.r1 = [...kept.held.r1, "theirs.png"]; kept.rev++; });
+  await page.locator('.sect-files input[type="file"]').setInputFiles({ name: "mine.png", mimeType: "image/png", buffer: Buffer.from("x") });
+  await page.waitForFunction(() => kept.puts.length === 1, null, { timeout: 6000 });
+  assert.equal(await page.evaluate(() => kept.held.r1.length), 10);
+  assert.equal(await page.locator(".pl-field > .sched-why").textContent(), "10 at most. 1 was not added");
+});
+
+test("a row with ten files has no plus, and more are refused in words", async () => {
+  await page.evaluate(() => { kept.held.r1 = Array.from({ length: 10 }, (_, i) => `${i}.png`); });
+  await draw(row("r1"));
+  await page.locator('[data-path="9.png"]').waitFor();
+  assert.equal(await page.locator(".sect-add").count(), 0);
+  await page.locator('.sect-files input[type="file"]').setInputFiles({ name: "more.png", mimeType: "image/png", buffer: Buffer.from("x") });
+  assert.equal(await page.locator(".sect-files-box > .sched-why").textContent(), "10 at most. 1 was not added");
+});
+
+test("a tile that was out of sight when its row changed shows the new cover", async () => {
+  await page.evaluate(() => {
+    for (let i = 0; i < 60; i++) kept.held[`r${i}`] = [`old${i}.png`];
+    window.reads = [];
+    window.api_ = (api) => { const call = api.call; api.call = (method, input) => { if (method === "file_media") reads.push(input.path); return call(method, input); }; };
+    const rows = Array.from({ length: 60 }, (_, i) => ({ id: `r${i}`, values: { name: { text: `Post ${i}` }, photo: { file: { row: `r${i}`, field: "photos" } } } }));
+    draw([{ is: "list", key: "all", label: "Posts", as: "tiles", columns: [{ key: "name", kind: "text" }, { key: "photo", kind: "file" }], rows }]);
+  });
+  const see = (i) => page.locator(`.pl-tile[data-row="r${i}"]`).evaluate((t) => t.scrollIntoView());
+  await page.waitForFunction(() => reads.includes("old0.png"));
+  await see(59);
+  await page.waitForFunction(() => reads.includes("old59.png"));
+  await page.evaluate(() => { kept.held.r0 = ["new.png"]; screen_.refresh(); });
+  await soon();
+  await see(0);
+  await page.waitForFunction(() => reads.includes("new.png"), null, { timeout: 5000 });
+});
+
+test("a draft the version before kept, with one file as text, stays one file", async () => {
+  await page.evaluate(async () => {
+    const { rowForm } = await import("/js/section-form.js");
+    const section = { id: "s", title: "Posts", fields: [{ id: "n", label: "Name", kind: "text" }, { id: "p", label: "Photos", kind: "file" }] };
+    const store = { draft: () => ({ words: { n: "A", p: "shop/one.png" } }), setDraft: () => {}, find: () => null };
+    const form = rowForm({ store, ark: {}, at: { section, decimals: {} }, saved: () => {}, leave: () => {}, open: () => {}, remove: () => {} });
+    document.body.append(form.element || form);
+  });
+  assert.deepEqual(await squares(), ["shop/one.png"]);
+});
+
+test("a month the person changes is not pulled back to a move the code has not shown", async () => {
+  const [ten, later] = [await dayOf(10), await toMonth(3)];
+  await monthCode([ten]);
+  // The write is slow, or refused: the item stays.
+  await page.evaluate(() => { const answer = window.answer; window.answer = (e) => (e.on === "move" ? null : answer(e)); });
+  await moveBySheet(later.day);
+  await soon();
+  await page.getByRole("button", { name: "Next period" }).click();
+  await soon();
+  assert.equal(await title(), (await toMonth(1)).name);
+});
+
+test("a save that failed is sent again after the person leaves the screen", async () => {
+  await page.evaluate(() => { kept.held.r1 = ["a.png", "b.png"]; window.putFails = 1; });
+  await draw(row("r1"));
+  await page.locator('[data-path="a.png"]').focus();
+  await page.keyboard.press("Alt+ArrowRight");
+  await page.waitForTimeout(900);
+  await draw([{ is: "button", key: "back", text: "Back" }]);
+  await page.waitForFunction(() => kept.puts.length === 1, null, { timeout: 6000 });
+  assert.deepEqual(await page.evaluate(() => kept.held.r1), ["b.png", "a.png"]);
+});
+
+test("a tile whose first read fails is read again", async () => {
+  await page.evaluate(() => { kept.held.r1 = ["a.png"]; window.heldFails = 1; });
+  await draw([{ is: "list", key: "all", label: "Posts", as: "tiles", columns: [{ key: "name", kind: "text" }, { key: "photo", kind: "file" }], rows: [{ id: "r1", values: { name: { text: "Post" }, photo: { file: { row: "r1", field: "photos" } } } }] }]);
+  await page.locator(".pl-first img").waitFor({ timeout: 6000 });
 });

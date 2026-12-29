@@ -42,11 +42,13 @@ const clock = minutes => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:$
 /// `range(from, to)`: the dates now shown, `to` excluded. `select(event, button)`: an event was
 /// opened; without it the details open in place. `slot(date, time)`: an empty half hour was
 /// picked. `face(event)`: the mark before an event's words. `drag(event)`: what dragging it does
-/// (drag.js), or null.
+/// (drag.js), or null. `bind(button, event)`: each event as it is drawn. `more(day, button)`:
+/// the month is all there is, and a date or "3 more" lists its day here instead of its hours.
+/// `date`: a day of the period to start on. `words(event)`: what is read after its title.
 export function calendarView(el, file, sourceLabel = 'Source', options = {}) {
   const root = h('section.cal', { 'aria-label': 'Calendar', 'data-embedded': options.head ? 'true' : null });
   el.append(root);
-  let data, date, mode = options.mode || 'month', selected = null, scroll = null, narrow = false, lastRange = '';
+  let data, date = options.date, mode = options.mode || 'month', selected = null, scroll = null, narrow = false, lastRange = '';
   const eventButtons = new Map();
   const time = (ms, zone = true) => new Intl.DateTimeFormat(undefined, { timeZone: data.timezone, hour: 'numeric', minute: '2-digit', ...(zone ? { timeZoneName: 'short' } : {}) }).format(ms);
   const today = () => dateInZone(Date.now(), data.timezone);
@@ -97,15 +99,16 @@ export function calendarView(el, file, sourceLabel = 'Source', options = {}) {
   }
 
   function eventButton(event, extra = {}) {
-    const words = [event.count ? `${event.count} times` : event.all_day ? 'All day' : time(event.start_ms, false), event.state === 'planned' ? '' : STATES[event.state]].filter(Boolean).join(', ');
+    const words = options.words ? options.words(event) : [event.count ? `${event.count} times` : event.all_day ? 'All day' : time(event.start_ms, false), event.state === 'planned' ? '' : STATES[event.state]].filter(Boolean).join(', ');
     const button = h('button.cal-event', {
-      type: 'button', 'data-state': event.state, 'data-delivery': event.delivery, 'data-count': event.count, 'aria-label': `${event.title}, ${words}`, title: event.title, ...extra,
+      type: 'button', 'data-state': event.state, 'data-delivery': event.delivery, 'data-count': event.count, 'aria-label': [event.title, words].filter(Boolean).join(', '), title: event.title, ...extra,
       onclick: () => { if (options.select) options.select(event, button); else { selected = event; draw(); } },
     }, options.face?.(event) || h('span.cal-dot', { 'aria-hidden': 'true' }),
       h('span.cal-event-title', event.title),
       h('span.cal-event-time', event.count ? `\u00d7${event.count}` : event.all_day ? '' : time(event.start_ms, false)));
     const drag = options.drag?.(event);
     if (drag) draggable(button, drag);
+    options.bind?.(button, event);
     eventButtons.set(event.id, button);
     return button;
   }
@@ -113,9 +116,10 @@ export function calendarView(el, file, sourceLabel = 'Source', options = {}) {
   const dayGroup = (day, items, ...children) => h('section.cal-date-group', {
     'data-date': day, 'data-outside': String(mode === 'month' && day.slice(0, 7) !== date.slice(0, 7)), 'data-empty': String(!items.length), 'data-today': day === today() ? 'true' : null, 'aria-label': dateLabel(day),
   }, ...children);
+  const openDay = (day, from) => { if (options.more) return options.more(day, from); show('day', day); root.querySelector('.cal-event, .cal-hours')?.focus(); };
   const dayButton = (day, ...children) => h('button.cal-date', {
-    type: 'button', 'aria-label': dateLabel(day), 'aria-current': day === today() ? 'date' : null, disabled: mode === 'day',
-    onclick: () => { show('day', day); root.querySelector('.cal-event, .cal-hours')?.focus(); },
+    type: 'button', 'aria-label': dateLabel(day), 'aria-current': day === today() ? 'date' : null, disabled: mode === 'day' || (!!options.more && !eventsOnDay(data.events, day, data.timezone).length),
+    onclick: event => openDay(day, event.currentTarget),
   }, ...children);
 
   /// Month, and every period on a narrow page: dates with their events under them.
@@ -127,7 +131,7 @@ export function calendarView(el, file, sourceLabel = 'Source', options = {}) {
       grid.append(dayGroup(day, items,
         dayButton(day, narrow ? dateLabel(day) : h('span.cal-date-number', String(Number(day.slice(-2))))),
         ...visible.map(event => eventButton(event)),
-        visible.length < items.length ? h('button.cal-more', { type: 'button', 'aria-label': `${items.length - visible.length} more items on ${dateLabel(day)}`, onclick: () => show('day', day) }, `${items.length - visible.length} more`) : null));
+        visible.length < items.length ? h('button.cal-more', { type: 'button', 'aria-label': `${items.length - visible.length} more items on ${dateLabel(day)}`, onclick: event => openDay(day, event.currentTarget) }, `${items.length - visible.length} more`) : null));
     }
     const weekdays = mode === 'month' && !narrow ? h('div.cal-weekdays', { 'aria-hidden': 'true' }, days.slice(0, 7).map(day => h('span', dated(day, { weekday: 'short' })))) : null;
     return [weekdays, grid];
@@ -237,7 +241,7 @@ export function calendarView(el, file, sourceLabel = 'Source', options = {}) {
   sized.observe(root);
   update(file);
   return {
-    update, setMode: value => { if (value !== mode) show(value); }, when,
+    update, setMode: value => { if (value !== mode) show(value); }, when, go: day => show(mode, day),
     date: () => date,
     focus: () => ({ surface: { kind_tag: 'calendar', title: data?.title || 'Calendar' } }),
     dispose() { sized.disconnect(); root.remove(); },

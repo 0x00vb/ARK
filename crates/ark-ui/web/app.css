@@ -502,7 +502,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .link:hover { color: var(--text); }
 
 .btn {
-  display: inline-flex; align-items: center; gap: var(--control-gap);
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--control-gap);
   border: 0; border-radius: 999px;
   padding: var(--control-padding-y) max(var(--control-padding-x), 14px); min-height: var(--control-size); line-height: 20px;
   font-size: 13px; font-weight: 500;
@@ -1916,6 +1916,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   font-size: 14px; cursor: pointer;
 }
 .menu-item:hover, .menu-item:focus-visible { background: var(--hover); outline: none; }
+@media (pointer: coarse) { .menu-item { min-height: 44px; align-items: center; } }
 .menu-item[aria-current="true"]::after { content: "✓"; color: var(--text-3); font-size: 12px; }
 .menu-sub { font-size: 12px; color: var(--text-3); }
 .menu-sub.pad { padding: 0 10px 8px; font-family: var(--mono); font-size: 12px; }
@@ -3614,9 +3615,50 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 .sect-chip:active, .sect-pick:active { scale: 0.97; }
 .sect-chip[aria-pressed="true"] { background: var(--seg-on); color: var(--text); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
 .sect-pick { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 36px; padding: 0 12px; box-sizing: border-box; border: 0; border-radius: 10px; background: var(--hover); color: var(--text); font: 14px var(--font); text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: scale 150ms var(--ease); }
+/* The files of one field, in order: equal squares, and a plus while there is room. */
+.sect-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 8px; min-width: 0; }
+.sect-files[data-away] { opacity: 0.55; }
+.sect-files-box { min-width: 0; }
+.sect-files-box > .sched-why:empty { display: none; }
+.sect-files-why { margin: 4px 0 0; font-size: 12px; color: var(--text-3); }
+.sect-square { position: relative; display: grid; place-items: center; aspect-ratio: 1; min-width: 0; padding: 0; border: 0; border-radius: 12px; overflow: hidden; background: var(--hover); color: var(--text-2); cursor: pointer; touch-action: manipulation; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; transition: scale 120ms var(--ease), opacity 150ms var(--ease); }
+.sect-square:active { scale: 0.97; }
+.sect-square > :is(img, video), .pl-first > :is(img, video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.sect-square:has(> :is(img, video))::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--hair); pointer-events: none; }
+.sect-square:focus-visible, .sect-square[data-menu] { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
+.sect-square > .ico { width: 18px; height: 18px; }
+.sect-square > video + .ico, .pl-first > video + .ico { position: relative; width: 24px; height: 24px; padding: 5px; box-sizing: border-box; border-radius: 50%; background: rgb(0 0 0 / 0.55); color: #fff; }
+.sect-square[data-gone] { opacity: 0.55; }
+.sect-mark-file { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; max-width: 100%; padding: 4px; box-sizing: border-box; font-size: 11px; line-height: 14px; }
+.sect-mark-file > span { max-width: 100%; max-height: 28px; overflow: hidden; overflow-wrap: anywhere; }
+.sect-mark-file > .ico { width: 18px; height: 18px; flex: none; }
+/* Being added: its own picture, faint, and one control that shows how far it is and stops it. */
+.sect-square[data-adding] > img { opacity: 0.35; }
+.sect-ring { position: relative; width: 32px; height: 32px; }
+.sect-ring circle { fill: none; stroke-width: 2.5; stroke: color-mix(in srgb, var(--text) 18%, transparent); }
+.sect-ring circle + circle { stroke: var(--text); stroke-linecap: round; transform: rotate(-90deg); transform-origin: center; transition: stroke-dashoffset 200ms linear; }
+.sect-ring rect { fill: var(--text); }
+/* The lifted one is the gap it would land in; the copy under the pointer stays a square. */
+.sect-square.drag-lifted { opacity: 1; background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent); }
+.sect-square.drag-lifted > * { visibility: hidden; }
+.drag-ghost.sect-square { position: fixed; }
+.sect-field[data-kind="file"] { align-items: start; }
+.sect-field[data-kind="file"] > .sect-label { padding-top: 8px; }
+@container view (max-width: 640px) {
+  .sect-field[data-kind="file"] { grid-template-columns: minmax(0, 1fr); }
+  .sect-field[data-kind="file"] > * { grid-column: 1; }
+  .sect-field[data-kind="file"] > .sect-label { padding-top: 0; }
+}
+/* A picture or a video opened large, with what can be done to it under the thumb. */
+dialog.sect-open { width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; background: var(--bg); color: var(--text); }
+dialog.sect-open[open] { display: flex; flex-direction: column; }
+.sect-open > .pane-head { padding-inline: 20px 8px; }
+.sect-open .title { font-variant-numeric: tabular-nums; }
+.sect-open > footer { display: flex; justify-content: space-between; gap: 8px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px)); }
+.sect-open > footer[hidden] { display: none; }
+.sect-open > footer > div { display: flex; gap: 8px; }
 .sect-file { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
-.sect-file .sect-pick { flex: 1; width: auto; }
-.sect-progress:empty, .sect-theirs:empty, .sect-links:empty { display: none; }
+.sect-theirs:empty, .sect-links:empty { display: none; }
 .sect-theirs { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
 .sect-links { display: grid; gap: 12px; padding-top: 4px; }
 .sect-link > header { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; font-weight: 600; }
@@ -3677,7 +3719,7 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 
 /* What a plugin describes (ADR 0174), in the pieces of a section. */
 .pl { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.pl-screen, .pl-paper { --w-text: minmax(96px, 1fr); --w-number: minmax(56px, 88px); --w-money: minmax(88px, 112px); --w-date: minmax(80px, 96px); }
+.pl-screen, .pl-paper { --w-text: minmax(96px, 1fr); --w-number: minmax(56px, 88px); --w-money: minmax(88px, 112px); --w-date: minmax(80px, 96px); --w-file: 44px; }
 .pl-screen { transition: opacity 150ms var(--ease); }
 .pl-screen[inert] { opacity: 0.5; transition-delay: 200ms; }
 .pl-over { display: flex; align-items: center; gap: 12px; margin: 0 24px 20px; padding: 8px 8px 8px 16px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow-menu); font-size: 13px; color: var(--text); }
@@ -3740,6 +3782,41 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 .pl-tile-more { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .pl-tile-wrong { font-size: 12px; color: var(--err); }
 .pl-tile-wrong:empty { display: none; }
+.pl-screen .sect-files { grid-template-columns: repeat(auto-fill, minmax(76px, 96px)); }
+@container plugin (max-width: 560px) { .pl-screen .sect-files { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.pl-tiles[data-pictures] { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.pl-tile[data-picture] { justify-content: flex-start; gap: 2px; padding: 0 0 12px; overflow: hidden; }
+.pl-tile[data-picture] > :not(.pl-tile-picture) { padding-inline: 12px; }
+.pl-tile-picture { align-self: stretch; aspect-ratio: 4 / 3; margin-bottom: 8px; background: var(--hover); overflow: hidden; }
+.pl-first { position: relative; display: grid; place-items: center; width: 100%; height: 100%; color: var(--text-2); }
+.pl-first > .ico { position: relative; width: 24px; height: 24px; }
+.pl-first[data-gone] { opacity: 0.55; }
+.pl-list .sect-cell[data-kind="file"] { display: grid; width: 44px; height: 44px; border-radius: 8px; overflow: hidden; background: var(--hover); }
+.pl-list .sect-cell[data-kind="file"] .sect-mark-file > span { display: none; }
+/* A plugin's month. */
+.pl-calendar { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pl-screen:has(> .pl-calendar) { padding: 16px 20px 0; overflow: hidden; }
+.pl-calendar > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; }
+.pl-calendar .cal-nav { margin: 0; }
+.pl-calendar .cal[data-embedded="true"] { flex: 1; height: auto; padding: 0; }
+.pl-calendar .cal-event > .sect-dot, .cal-day-list .cal-event > .sect-dot { margin: 0 2px 0 0; }
+.pl-calendar .cal-event, .cal-day-list .cal-event { touch-action: manipulation; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.pl-calendar .cal-event[data-menu] { background: var(--active); }
+.pl-calendar .cal-event-time, .cal-day-list .cal-event-time { display: none; }
+/* Without hours the words of an item get the whole width, on two lines before they are cut. */
+.pl-calendar .cal-days.month:not([data-list]) .cal-event { padding-inline: 5px; }
+.pl-calendar .cal-days.month:not([data-list]) .cal-event-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.pl-calendar .cal-date:disabled { opacity: 1; }
+.cal-day-list { width: 240px; }
+.cal-day-list > h3 { margin: 0; padding: 7px 10px 4px; font-size: 13px; font-weight: 600; }
+.cal-day-list .cal-event { min-height: 32px; padding-inline: 8px; }
+.cal-day-list .cal-event:focus-visible { outline: none; background: var(--hover); }
+@media (hover: hover) and (pointer: fine) { .cal-day-list .cal-event:hover { background: var(--hover); } }
+@media (pointer: coarse) { .pl-calendar .cal-event, .cal-day-list .cal-event { min-height: 44px; } }
+.pl-sheet.cal-to { width: min(360px, calc(100vw - 32px)); }
+.pl-sheet.cal-to > form { display: flex; flex-direction: column; gap: 20px; margin: 0; }
+.pl-sheet.cal-to footer { display: flex; justify-content: flex-end; gap: 8px; }
+.pl-sheet.cal-to .sched-input { min-height: 44px; width: 100%; box-sizing: border-box; font-size: 16px; }
 .pl-screen .pl-field[data-as="tiles"][data-as] { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .pl-field[data-as="tiles"] > .sched-why { grid-column: 1; }
 .pl-field[data-as="tiles"] .sched-agents { min-height: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
@@ -3835,6 +3912,7 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 .pl-what { overflow-wrap: anywhere; }
 .pl-inner > .pl-what { padding-inline-start: 16px; color: var(--text-2); }
 .pl-does { font-size: 13px; color: var(--text-2); }
+.pl-line > .pl-does:only-child { grid-column: 2 / -1; }
 .pl-new { margin-inline-end: 8px; padding: 2px 6px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text); font-size: 12px; }
 .pl-sheet > .sched-why:empty { display: none; }
 .pl-sheet[data-trying] { width: min(960px, calc(100vw - 32px)); height: min(720px, calc(100dvh - 48px)); }
@@ -3862,7 +3940,7 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 @media print {
   html:has(.pl-paper), body:has(> .pl-paper) { display: block; height: auto; overflow: visible; background: #fff; }
   body:has(> .pl-paper) > :not(.pl-paper) { display: none !important; }
-  .pl-paper { container: plugin / inline-size; --bg: #fff; --text: #000; --text-2: #333; --text-3: #555; --hair: #ccc; --w-text: minmax(0, 2fr); --w-number: minmax(0, 0.7fr); --w-money: minmax(0, 1.2fr); --w-date: minmax(0, 1fr); display: flex; flex-direction: column; gap: 16px; color: #000; }
+  .pl-paper { container: plugin / inline-size; --bg: #fff; --text: #000; --text-2: #333; --text-3: #555; --hair: #ccc; --w-text: minmax(0, 2fr); --w-number: minmax(0, 0.7fr); --w-money: minmax(0, 1.2fr); --w-date: minmax(0, 1fr); --w-file: 44px; display: flex; flex-direction: column; gap: 16px; color: #000; }
   .pl-paper .pl-row > [data-side] { position: static; }
   .pl-paper .sect-heads, .pl-paper .sect-row { column-gap: 8px; padding: 0; }
   .pl-paper .sect-row { min-height: 0; padding-block: 6px; border-radius: 0; font-size: 13px; box-shadow: 0 1px 0 var(--hair); break-inside: avoid; }

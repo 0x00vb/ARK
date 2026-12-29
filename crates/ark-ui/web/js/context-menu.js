@@ -6,7 +6,10 @@ export function contextMenu(event, anchor, actions, { handled = false } = {}) {
   if (String(window.getSelection() || "") && !event.target.closest("button,[role=treeitem]")) return;
   const items = actions.filter(Boolean);
   if (!items.length) return;
-  event.preventDefault(); event.stopPropagation(); current?.(); document.querySelector(".popover")?.close?.();
+  event.preventDefault(); event.stopPropagation(); current?.();
+  // A popover that holds the menus of its own rows stays under this one.
+  const open = document.querySelector(".popover");
+  if (!(open?.dataset.holdsMenus === "" && open.contains(anchor))) open?.close?.();
   const focused = document.activeElement;
   const scrollPositions = new Map();
   for (let node = anchor; node; node = node.parentElement) scrollPositions.set(node, { top: node.scrollTop, left: node.scrollLeft });

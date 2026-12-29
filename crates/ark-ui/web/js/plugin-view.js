@@ -6,6 +6,7 @@ import { contextMenu } from "./context-menu.js";
 import { registry } from "./ext.js";
 import { ICONS } from "./icons.js";
 import { livePlugin } from "./plugin-live.js";
+import { filesAt } from "./section-files.js";
 import { SECTION, sectionInside } from "./sections.js";
 import { shownFields } from "./section-values.js";
 
@@ -28,6 +29,16 @@ export function reason({ code, about }) {
     default: return "Not added. Try again.";
   }
 }
+
+/// What the page needs to draw a row's files in an open plugin of `project`.
+const showsFiles = (ark, store, sections, project) => ({
+  ark,
+  held: async (handle, row, field) => {
+    const got = await store.ask(project, "files", { handle, row, field });
+    return { ...got, api: filesAt(ark, sections.find(got.section)) };
+  },
+  put: (handle, row, rev, field, files) => store.ask(project, "put_files", { handle, key: crypto.randomUUID(), row, rev, field, files }),
+});
 
 export class PluginStore {
   /// `call(op, input)` of a project, `projects()` the ids of this computer's.
@@ -228,6 +239,7 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
         write: (value) => { try { localStorage.setItem(slot, JSON.stringify(value)); } catch { localStorage.removeItem(slot); } },
       },
       refused,
+      shows: showsFiles(ark, store, sections, at.project),
       list: (role, fresh) => {
         if (lists.has(role)) { select(role, fresh ? { new: true } : null); lists.get(role).button.focus(); return; }
         const id = at?.tables.some((t) => t.role === role) && at.links[role]?.section;
@@ -389,6 +401,14 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
     return table.fields.filter((f) => !f.fixed && was.fields.some((o) => o.name === f.name && o.fixed)).map((f) => f.label);
   };
 
+  /// Its files are drawn by ARK, and it says so: the code has no part of them.
+  const shown = (table) => {
+    const files = table.fields.filter((f) => f.kind === "file");
+    if (!files.length) return null;
+    const changes = table.access === "write" && files.some((f) => !f.fixed);
+    return h("div.pl-line.pl-inner", h("span.pl-does", `Shows ${changes ? "and changes " : ""}the ${words(files.map((f) => f.label.toLocaleLowerCase()))} of ${table.title}`));
+  };
+
   function pick(table, section) {
     if (!section) { delete links[table.role]; return; }
     const bound = links[table.role] = { section: section.id, fields: {}, options: {} };
@@ -439,7 +459,7 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
         return added.length ? [h("div.pl-line.pl-inner", h("span.pl-what", section.fields.find((f) => f.id === bound.fields[need.name]).label), h("span.pl-does", `Adds ${words(added)}`))] : [];
       }) : [];
       const does = h("span.pl-does", isNew(table) ? [h("span.pl-new", "New"), " "] : null, effect(table) || (isNew(table) ? "Reads" : ""), plugin && !table.fields[0].fixed && freed(table).length ? `, now also ${words(freed(table))}` : null);
-      return h("div.pl-table", h("div.pl-line", h("span.pl-what", table.title), select, does), inner, more);
+      return h("div.pl-table", h("div.pl-line", h("span.pl-what", table.title), select, does), shown(table), inner, more);
     }));
     money.hidden = !amounts;
     if (amounts && !currency) {
@@ -487,6 +507,7 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
         return got;
       },
       kept: { read: () => kept, write: (value) => { kept = value; } },
+      shows: showsFiles(ark, store, sections, project),
       refused: (refused) => { leave(); why.textContent = reason(refused); },
       list: () => ark.toast(`Your list opens here once you add ${about.name}`),
       fix: write && ((said) => { sheet.close(); write(asking(about.name, said)); }),

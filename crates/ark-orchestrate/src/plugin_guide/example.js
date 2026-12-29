@@ -9,9 +9,21 @@ const key = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 let things = [], loans = { rows: [], names: {} }, form = { find: null, who: null, thing: null }, wrong = {};
 
+/// Every page of a list: an answer has at most 200.
+async function all(input) {
+  const got = { rows: [], names: {} };
+  for (;;) {
+    const page = (await ask("rows", { ...input, after: got.rows.at(-1)?.id })).value;
+    if (!page) return null;
+    got.rows.push(...page.rows);
+    Object.assign(got.names, page.names);
+    if (!page.more) return got;
+  }
+}
+
 async function read() {
-  things = (await ask("rows", { role: "things", sort: { field: "name" } })).value?.rows || [];
-  loans = (await ask("rows", { role: "loans", sort: { field: "since", down: true } })).value || loans;
+  things = (await all({ role: "things", sort: { field: "name" } }))?.rows || [];
+  loans = (await all({ role: "loans", sort: { field: "since", down: true } })) || loans;
   draw();
 }
 

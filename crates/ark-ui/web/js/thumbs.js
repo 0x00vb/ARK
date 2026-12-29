@@ -5,6 +5,13 @@
 
 import { h } from "./dom.js";
 
+/// A file of the project (`file_media`) as a URL this page can show; who asked frees it.
+export async function fileUrl(api, path) {
+  const m = await api.call("file_media", { path });
+  const bytes = Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0));
+  return URL.createObjectURL(new Blob([bytes], { type: m.media_type }));
+}
+
 export function thumb(api, { path, url }, { keep = false } = {}) {
   const img = h("img.thumb", { alt: "", draggable: "false", hidden: true });
   const show = (src, free) => {
@@ -21,10 +28,7 @@ export function thumb(api, { path, url }, { keep = false } = {}) {
     show(url, !keep);
     return img;
   }
-  api.call("file_media", { path }).then((m) => {
-    const bytes = Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0));
-    show(URL.createObjectURL(new Blob([bytes], { type: m.media_type })), true);
-  }).catch(() => {
+  fileUrl(api, path).then((src) => show(src, true)).catch(() => {
     // A file that is gone or unreadable leaves its tile empty.
     img.dataset.failed = "true";
   });

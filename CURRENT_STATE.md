@@ -1,18 +1,21 @@
-# Branch move: moving an agent carries it, and it arrives asleep (2026-12-29)
+# Core 0.79.0: moving an agent, photos and a calendar in plugins, bots in Auto (2026-12-29)
 
 | Item | State |
 |---|---|
-| Change | ADR 0114 amendment. `ark-orchestrate/src/orchestrator/moving.rs`, `ark-ui/src/host/moving.rs`, resource operation `agent_carry`, `agent_move` in `hello`. Fifth review's B1 to B5 and S1 to S10, and sixth review's B1 to B3, S1 to S4 and nit (`REVIEW-MOVE5.md`) fixed, with the two B2 sequences its recheck left |
-| Tests | `crates/ark-ui/tests/places/moving.rs` cuts every write and call of a move, by error and by killing the process; one test for each review finding. `crates/ark-ui/tests/hub.rs`, sidebar page tests |
-| Not run | `scripts/ci.sh`, the benchmark, the whole page suite |
-| Not verified | Two real computers, a slow link, a phone |
-| Open | S11 of the review: no "Waiting for" screen in `design/ARK.html`; the iPhone app does not know `move` or `use_here` |
+| Latest tag | v0.79.0 (2026-12-29), over v0.78.0 |
+| Moving | ADR 0114 amendment: an agent takes its schedules, memory and notes, and arrives asleep. Six reviews; `ark-ui` `places/moving.rs` cuts every write and call of a move |
+| Plugins | ADR 0173 and 0174 amendments: a file field holds up to 10 files, a plugin shows a row's files and a month. Reviewed twice, no blocker; four small fixes after |
+| Auto | ADR 0163, 0117, 0123 and 0175 amendments: the person's Auto holds whoever sent the work, a chat's Ask first holds for an agent in Auto, an agent passes on only what its turn has. Reviewed twice; the first failed it (2 blockers), the second passed, its two should-fix done with tests |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit |
+| Not verified | Two real computers, a real phone, the iPhone app with a moved agent, a live model, Windows |
+| Limits | After a restart, group work that waited asks. An agent made from ARK's own main chat asks. Work started in another project asks (ADR 0175) |
+| Next | The home computer (card ce75efa1), slices 4 to 6 of plugins, then an ARK agent makes the Social plugin |
 
 # Core 0.78.0: a program's work always asks (ADR 0163) (2026-12-29)
 
 | Item | State |
 |---|---|
-| Latest tag | v0.78.0 (2026-12-29), over v0.77.0 |
+| Tag | v0.78.0 (2026-12-29), over v0.77.0 |
 | Found | Reading the design of plugins: a change by the person made a program's timed task again without its mark, so an agent that acts alone ran it unasked. Shown by a test that fails without the fix |
 | Change | `WorkItem::outside`, one place that marks (`outside_as_its_item`), a program cannot be called `user`, `you`, `person` or `chat` |
 | Checks | Two rounds of an independent review: the first failed it, the second passed; its two should-fix done after it. `scripts/ci.sh` with the page tests |

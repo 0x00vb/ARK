@@ -37,9 +37,11 @@ const plain = (input, shapes) => ({
 /// `open()` answers the plugin with its code and a handle, `call(handle, op, input)` what the
 /// runtime says, both `{ refused }` for a no. `kept` reads and writes what the code keeps.
 /// `refused(why)` when it cannot open, `list(role)` shows one of its lists. `fix(said)`, where
-/// someone can mend the code, is asked for by the person with why it stopped. Returns
+/// someone can mend the code, is asked for by the person with why it stopped. `shows` reads and
+/// changes a row's files for the page, by the handle: `held(handle, row, field)` and
+/// `put(handle, row, rev, field, paths)`. The code has no part in it. Returns
 /// `{ element, changed, stop, restart }`: `changed()` says that rows it may show are others now.
-export function livePlugin({ open, call, kept, refused, list, fix = null }) {
+export function livePlugin({ open, call, kept, refused, list, fix = null, shows = null }) {
   const screenEl = h("div.pl-screen");
   const again = h("button.btn.small", { type: "button", onclick: () => void start() }, "Reopen");
   let because = "";
@@ -76,6 +78,23 @@ export function livePlugin({ open, call, kept, refused, list, fix = null }) {
     waiting = setTimeout(() => stop("silent"), HEARS);
   };
 
+  /// A handle ends after an hour without a call: the same version goes on with another.
+  async function held(ask) {
+    try { return await ask(plugin.handle); }
+    catch (error) {
+      if (error.refused?.code !== "ended") throw error;
+      const next = await open();
+      if (next?.refused || next.code !== plugin.code) throw error;
+      plugin = next;
+      return ask(plugin.handle);
+    }
+  }
+  const files = shows && {
+    ark: shows.ark,
+    held: (row, field) => held((handle) => shows.held(handle, row, field)),
+    put: (row, rev, field, paths) => held((handle) => shows.put(handle, row, rev, field, paths)),
+  };
+
   async function start() {
     const mine = ++turn;
     stop();
@@ -88,7 +107,7 @@ export function livePlugin({ open, call, kept, refused, list, fix = null }) {
     line.hidden = true;
     // What was on screen stays until there is something to draw.
     screenEl.inert = true;
-    screen = pluginScreen(screenEl, { decimals: got.decimals, event: (event) => tell({ event }), open: list });
+    screen = pluginScreen(screenEl, { decimals: got.decimals, event: (event) => tell({ event }), open: list, files });
     const live = runPlugin(got.code, { onSaid: (said) => { if (run === live) hear(said); }, onEnded: (why, said) => { if (run === live) over(why, said); } });
     run = live;
     tell({ start: { shapes: got.shapes, kept: kept.read() } });
@@ -124,5 +143,5 @@ export function livePlugin({ open, call, kept, refused, list, fix = null }) {
   }
 
   void start();
-  return { element, changed: () => tell({ changed: true }), stop: () => { turn++; stop(); }, restart: () => void start() };
+  return { element, changed: () => { screen?.refresh(); tell({ changed: true }); }, stop: () => { turn++; stop(); }, restart: () => void start() };
 }

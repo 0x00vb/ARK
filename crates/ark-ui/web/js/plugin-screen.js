@@ -1,22 +1,34 @@
 // Draws what a plugin's code describes, with ARK's own components (ADR 0174). The description is
 // not trusted: it is read into a closed set first, and what does not fit is refused whole.
 
+import { calendarView } from "./calendar.js";
+import { shiftDate } from "./calendar-data.js";
 import { figure } from "./chart.js";
+import { bindContextMenu } from "./context-menu.js";
 import { h, icon } from "./dom.js";
+import { lazyFile, queued, watch } from "./lazy-file.js";
+import { fileSquares } from "./section-files.js";
 import { inputs } from "./section-inputs.js";
-import { drawnAt, parse, show, showWhole } from "./section-values.js";
+import { MOST, drawnAt, mergedFiles, parse, show, showWhole, tooMany } from "./section-values.js";
 
 /// How long after a key the code hears of it.
 const TYPING = 120;
 /// The most a pressed button waits for the code to draw.
 const BUSY = 5000;
+/// How long after the last move of a file its order is saved.
+const SETTLED = 600;
+/// How long until what a computer did not answer is asked again, and until a move the code never
+/// showed is forgotten.
+const AGAIN = 3000, FORGET = 10000;
 const NODES = 2000, DEEP = 6, LONG = 4000, SHORT = 80;
 /// What can be on paper: nothing to press or fill in.
 const PAPER = ["column", "row", "text", "list", "total"];
 // The least each `--w-*` of app.css takes, and the widths under which a list folds there.
-const LEAST = { text: 96, number: 56, money: 88, date: 80 };
+const LEAST = { text: 96, number: 56, money: 88, date: 80, file: 44 };
 const ROOMS = [432, 560, 920];
 const TONES = ["neutral", "good", "waiting", "bad"];
+/// A tone said, for one who does not see it.
+const TONE_WORDS = { good: "Good", waiting: "Waiting", bad: "Bad" };
 const CHARTS = { columns: ["column", 60], bars: ["bar", 60], line: ["line", 400] };
 const AS = { title: "h2", plain: "p", quiet: "p" };
 
@@ -33,7 +45,11 @@ const VALUES = {
   number: (v) => (typeof v === "string" && /^-?\d{1,14}(\.\d{1,4})?$/.test(v) ? v : no("a number")),
   money: (v) => (Number.isSafeInteger(v) ? v : no("an amount")),
   date: (v) => (typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : no("a date")),
+  // Whose files: ARK reads them, and the code never has them.
+  file: (v) => ({ row: text(v?.row), field: text(v?.field) }),
 };
+/// One value the person could type or ARK could add up.
+const typedKind = (field) => (field.kind === "file" ? no("a kind") : field);
 
 /// What is common to a field, a column and a total: what kind of value it holds.
 function kindOf(from) {
@@ -57,9 +73,9 @@ const NODE = {
   row: (n, read) => ({ of: listOf(n.of, 4).map(read) }),
   text: (n) => ({ text: text(n.text, LONG), as: Object.hasOwn(AS, n.as ?? "plain") ? n.as ?? "plain" : no("a look") }),
   button: (n, _, paper) => ({ text: text(n.text), main: flag(n.main), off: flag(n.off), open: n.open == null ? null : text(n.open), new: flag(n.new), print: n.print == null ? null : { name: text(n.print.name), body: paper(n.print.body) } }),
-  field: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), inside: flag(n.inside) }; },
+  field: (n) => { const field = typedKind(kindOf(n)); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), inside: flag(n.inside) }; },
   choice: (n) => ({ field: { id: "value", kind: "choice", label: text(n.label), options: listOf(n.options, 50).map((o) => ({ id: text(o.id), label: text(o.label), tone: TONES.includes(o.tone) ? o.tone : null })) }, value: n.value == null ? "" : text(typeof n.value === "object" ? n.value.choice : n.value), as: lookOf(n) }),
-  total: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), quiet: flag(n.quiet) }; },
+  total: (n) => { const field = typedKind(kindOf(n)); return { field, value: valueOf(field, n.value), quiet: flag(n.quiet) }; },
   chart: (n) => {
     const field = kindOf({ ...n, kind: n.kind ?? "number" });
     if (field.kind !== "number" && field.kind !== "money") no("an amount");
@@ -69,8 +85,20 @@ const NODE = {
     const series = listOf(n.series, 4).map((s) => { const values = listOf(s.values, most).map((v) => valueOf(field, v)); return { label: text(s.label ?? ""), values: values.length === points.length ? values : no("a value for each point") }; });
     return { field, as, points, series: series.length ? series : no("a series"), press: flag(n.press) };
   },
+  files: (n) => ({ label: text(n.label), row: text(n.row), name: text(n.field), edit: flag(n.edit) }),
+  calendar: (n) => {
+    const seen = new Set();
+    const items = listOf(n.items, 500).flatMap((item) => {
+      const id = text(item.id), date = valueOf({ kind: "date" }, item.date)?.date;
+      if (seen.has(id)) no("each item once");
+      seen.add(id);
+      // A row with no day is not in a month.
+      return date ? [{ id, date, title: text(item.title ?? "", LONG).slice(0, 240) || "Untitled", tone: TONES.includes(item.tone) ? item.tone : "neutral" }] : [];
+    });
+    return { label: text(n.label), press: flag(n.press), move: flag(n.move), items };
+  },
   list: (n) => {
-    const columns = listOf(n.columns, 8).map((c) => ({ ...kindOf(c), id: text(c.key), edit: flag(c.edit), step: flag(c.step) }));
+    const columns = listOf(n.columns, 8).map((c) => { const kind = kindOf(c), file = kind.kind === "file"; return { ...kind, id: text(c.key), edit: !file && flag(c.edit), step: !file && flag(c.step) }; });
     const seen = new Set();
     const rows = listOf(n.rows, 500).map((r) => {
       const id = text(r.id);
@@ -94,6 +122,7 @@ export function read(screen) {
     if (keys.has(key)) no("each key once");
     keys.add(key);
     if (Array.isArray(node.rows)) rows += node.rows.length;
+    if (Array.isArray(node.items)) rows += node.items.length;
     if (Array.isArray(node.points) && Array.isArray(node.series)) rows += Math.max(1, node.points.length * node.series.length);
     if (rows > NODES) no("fewer rows");
     try {
@@ -165,8 +194,14 @@ async function print({ name, body }, by) {
 
 /// The screen of a plugin in `el`. `event` gets what the person did: `{ on, key, row, value }`.
 /// `open(role, fresh)` shows the list a table of the plugin is, with a new row when `fresh`.
-export function pluginScreen(el, { decimals = {}, event, open }) {
+/// `files` shows and changes the files of a row: `held(row, field)` answers them with `api`, the
+/// runtime's calls at their project, and `put(row, rev, field, paths)` is the person's change.
+export function pluginScreen(el, { decimals = {}, event, open, files }) {
   const by = { decimals };
+  /// What shows files reads them again when rows may be others.
+  const reads = new Set();
+  /// The month each calendar shows, kept while the code draws something else.
+  const months = new Map();
   let parts = new Map(), sender = null;
   /// What the person did last goes back to the field that waits, unless they went elsewhere.
   const send = (what, back) => { if (back) sender = document.activeElement; event(what); };
@@ -210,8 +245,216 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
         now.press ? (i) => send({ on: "press", key: n.key, row: now.points[i].id }) : null);
       } };
     },
+    files: (n) => rowFiles(n),
+    calendar: (n) => month(n),
     list: (n) => (n.as === "tiles" ? tiles(n) : list(n)),
   };
+
+  /// Items on their days, drawn with the calendar of Plan, a month at a time.
+  function month(n) {
+    const nav = h("div"), box = h("div");
+    const element = h("div.pl-calendar", { role: "group", "aria-label": n.label }, h("header", nav), box);
+    const ark = files?.ark;
+    // A move the code has not shown yet, and an Undo that waits for the month of its item. The
+    // code may never do either, so both are forgotten.
+    let items = new Map(), moved = null, undoing = null, span = null, list = null;
+    const waits = (what) => (what && Date.now() - what.at < FORGET ? what : null);
+    const words = (day) => new Intl.DateTimeFormat(undefined, { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${day}T00:00:00Z`));
+    const data = (all) => ({ title: n.label, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, generated_ms: 0, events: all.map(({ id, title, tone, date }) => ({ id, title, tone, date, all_day: true, start: date, end: shiftDate(date, 1), start_ms: Date.parse(date), end_ms: Date.parse(shiftDate(date, 1)), end_known: true, state: "planned", delivery: "event" })) });
+    const dot = (tone) => h("span.sect-dot", { "data-tone": tone, "aria-hidden": "true" });
+    const shown = (id) => [...element.querySelectorAll(".cal-event")].find((b) => b.dataset.item === id);
+    /// The code writes it; it is moved once the code shows it on that day.
+    const move = (id, to, back = false) => {
+      const item = items.get(id);
+      if (!item || item.date === to) return;
+      moved = { id, from: item.date, to, back, at: Date.now() };
+      event({ on: "move", key: n.key, row: id, value: { date: to } });
+    };
+    /// The code writes a row it has read: the month of the item is shown first.
+    const undo = (id, from, to) => {
+      undoing = { id, from, to, at: Date.now() };
+      if (items.has(id)) undoNow(); else view.go(to);
+    };
+    const undoNow = () => {
+      const { id, from, to } = undoing;
+      undoing = null;
+      if (items.get(id).date === to) move(id, from, true); else ark?.toast("Not undone: it was moved again");
+    };
+    const press = (id) => send({ on: "press", key: n.key, row: id }, true);
+    const actions = (id) => () => [
+      n.press ? { label: "Open", run: () => { list?.close(); press(id); } } : null,
+      n.move ? { label: "Move to a day", run: () => { list?.close(); ask(id); } } : null,
+    ].filter(Boolean);
+    const bind = (button, { id }) => {
+      button.dataset.item = id;
+      if (n.press || n.move) bindContextMenu(button, actions(id));
+    };
+    function ask(id) {
+      const item = items.get(id);
+      const go = h("button.btn.primary", { type: "submit", disabled: true }, "Move");
+      const day = h("input.sched-input", { type: "date", "aria-label": "Day", value: item.date, oninput: () => { go.disabled = !day.value || day.value === item.date; } });
+      const form = h("form", { method: "dialog" }, h("h2", item.title), day, h("footer", h("button.btn.ghost", { type: "button", onclick: () => sheet.close() }, "Cancel"), go));
+      const sheet = h("dialog.pl-sheet.cal-to", { "aria-label": `Move ${item.title}`, "data-ark-overlay": "" }, form);
+      form.onsubmit = () => { if (day.value) move(id, day.value); };
+      sheet.onclose = () => { sheet.remove(); shown(id)?.focus(); };
+      document.body.append(sheet);
+      sheet.showModal();
+      day.focus();
+    }
+    /// The whole of one day, over it.
+    function day(at, from) {
+      const all = [...items.values()].filter((i) => i.date === at);
+      const rows = all.map((i) => { const button = h("button.cal-event", { type: "button", onclick: () => { if (n.press) { list?.close(); press(i.id); } } }, dot(i.tone), h("span.cal-event-title", i.title)); bind(button, i); return button; });
+      list = ark?.popover(from, [h("h3", words(at)), ...rows]);
+      if (!list) return;
+      list.classList.add("cal-day-list");
+      list.dataset.holdsMenus = "";
+      list.setAttribute("role", "dialog");
+      list.setAttribute("aria-label", words(at));
+      rows[0]?.focus();
+    }
+    const view = calendarView(box, { data: data([]) }, "", {
+      head: nav,
+      face: ({ tone }) => dot(tone),
+      select: ({ id }) => { if (n.press) press(id); },
+      date: months.get(n.key),
+      words: ({ tone }) => TONE_WORDS[tone] || "",
+      range: (from, to) => {
+        span = [from, shiftDate(to, -1)];
+        // The person went to another month: a move not shown yet no longer takes them to its own.
+        if (moved && (moved.to < span[0] || moved.to > span[1])) moved = null;
+        // The seventh day of the grid is always of the month shown.
+        months.set(n.key, shiftDate(from, 7));
+        event({ on: "range", key: n.key, from, to: span[1] });
+      },
+      drag: n.move ? ({ id }) => ({
+        target: (under) => { const on = under.closest?.(".cal-date-group[data-date]"); return on && element.contains(on) ? { element: on, value: on.dataset.date } : null; },
+        drop: (to) => move(id, to),
+      }) : () => null,
+      bind,
+      more: day,
+    });
+    return { element, put: (now) => {
+      const before = [...items.keys()];
+      const held = element.contains(document.activeElement) ? document.activeElement.dataset.item : null;
+      items = new Map(now.items.map((i) => [i.id, i]));
+      view.update({ data: data(now.items) });
+      // What went leaves the focus on the one that was after it.
+      if (held && !items.has(held)) shown(before.slice(before.indexOf(held) + 1).find((id) => items.has(id)) ?? before.slice(0, before.indexOf(held)).reverse().find((id) => items.has(id)))?.focus();
+      undoing = waits(undoing);
+      if (undoing && items.has(undoing.id)) undoNow();
+      moved = waits(moved);
+      if (!moved) return;
+      const { id, from, to, back } = moved, item = items.get(id);
+      if (item && item.date !== to) return;
+      // Gone from this month, or there on a day out of sight: the month it went to is shown.
+      if (to < span[0] || to > span[1]) return view.go(to);
+      if (!item) return;
+      moved = null;
+      shown(id)?.focus();
+      if (!back) ark?.toast(`Moved to ${words(to)}`, { action: { label: "Undo", run: () => undo(id, from, to) } });
+    } };
+  }
+
+  /// The `files` part: the squares of one field of a row.
+  function rowFiles(n) {
+    const holder = h("div"), why = h("p.sched-why", { role: "alert" });
+    const element = h("div.sect-field.pl-field", { "data-kind": "file" }, h("span.sect-label", { "aria-hidden": "true" }, n.label), holder, why);
+    let squares = null, held = null, shown = [], pending = null, later = 0, saving = false, turn = 0;
+    const draw = (how) => squares?.set(pending || shown, { edit: n.edit && !!held?.edit, why: n.edit && held?.trial ? "Add the plugin to add photos" : "", ...how });
+    const read = async () => {
+      const mine = ++turn;
+      const got = await files?.held(n.row, n.name).catch(() => null);
+      if (mine !== turn) return;
+      if (!got?.api) retry();
+      // What was known stays, dimmed.
+      if (!got) return draw({ away: true });
+      // What the person is changing stays until it is saved.
+      if (pending && held) shown = got.files;
+      else { held = got; shown = got.files; }
+      if (!squares) {
+        squares = fileSquares({ ark: files.ark, files: got.api, label: n.label, media: true, change: (paths) => { pending = paths; clearTimeout(later); later = setTimeout(save, SETTLED); } });
+        holder.append(squares.element);
+      }
+      draw({ away: !got.api, api: got.api });
+    };
+    const retry = again(element, () => read());
+    /// One save for all the moves before it, over what someone else changed meanwhile.
+    const save = async () => {
+      if (saving || !pending) return;
+      saving = true;
+      why.textContent = "";
+      const mine = pending, from = held;
+      let failed = false, over = 0;
+      try {
+        let list = mine;
+        for (let at = from, again = 0; ; again++) {
+          try { await files.put(n.row, at.rev, n.name, list); break; }
+          catch (error) {
+            if (error.refused?.code !== "stale" || again) throw error;
+            at = await files.held(n.row, n.name);
+            const all = mergedFiles(from.files, mine, at.files);
+            over = Math.max(0, all.length - MOST);
+            list = all.slice(0, MOST);
+          }
+        }
+        if (pending === mine) pending = null;
+        held = { ...held, files: list };
+        shown = list;
+        if (over) why.textContent = tooMany(over);
+      } catch (error) {
+        // No answer, or changed again under us: what the person did is kept and sent again.
+        failed = [undefined, "away", "stale"].includes(error.refused?.code);
+        if (failed) { clearTimeout(later); later = setTimeout(save, AGAIN); }
+        else pending = null;
+        why.textContent = failed ? "Not saved yet. Trying again." : "Not saved.";
+      }
+      saving = false;
+      await read();
+      if (pending && !failed) void save();
+    };
+    reads.add({ element, read });
+    return { element, put: () => void read() };
+  }
+
+  /// Nothing to show yet, or no way to read it: asked again, quietly, while `element` is shown.
+  function again(element, read) {
+    let timer = 0;
+    return () => { clearTimeout(timer); timer = setTimeout(() => { if (element.isConnected) void read(); }, AGAIN); };
+  }
+
+  /// The first picture of a row's files, read once it is in sight.
+  function firstPicture(cell) {
+    let of = null, path, near = false, old = true, turn = 0;
+    /// One out of sight is read when it is seen.
+    const read = () => {
+      old = true;
+      const mine = ++turn, wanted = of;
+      if (!near || !wanted || !files) return;
+      queued(async () => {
+        const got = await files.held(wanted.row, wanted.field).catch(() => null);
+        if (mine !== turn) return;
+        if (!got?.api) return retry();
+        old = false;
+        if (got.files[0] === path) return;
+        path = got.files[0];
+        const next = h("span.pl-first");
+        cell.replaceChildren(next);
+        if (path) lazyFile(next, got.api, path);
+      });
+    };
+    const retry = again(cell, read);
+    watch(cell, (seen) => { near = seen; if (seen && old) read(); });
+    reads.add({ element: cell, read });
+    return (value) => {
+      const next = value?.file || null;
+      if (next?.row === of?.row && next?.field === of?.field) return;
+      of = next;
+      path = undefined;
+      cell.replaceChildren();
+      read();
+    };
+  }
 
   /// A part for each row, the one it had when it was drawn before: what is typed or focused stays.
   function keyed(make_) {
@@ -225,17 +468,21 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
 
   /// Each row a large button: its first column, then the others under it.
   function tiles(n) {
-    const element = h("div.pl-tiles", { role: "group", "aria-label": n.label });
+    const pictured = n.columns.some((c) => c.kind === "file"), named = n.columns.find((c) => c.kind !== "file");
+    const element = h("div.pl-tiles", { role: "group", "aria-label": n.label, "data-pictures": pictured ? "" : null });
     const empty = h("p.pl-empty");
     const tiles_ = keyed((r) => {
-      const cells = n.columns.map((c, i) => h(i ? "span.pl-tile-more" : "span.pl-tile-name", { "data-kind": c.kind }));
+      const cells = n.columns.map((c) => h(c.kind === "file" ? "span.pl-tile-picture" : c === named ? "span.pl-tile-name" : "span.pl-tile-more", { "data-kind": c.kind }));
+      const first = n.columns.map((c, i) => c.kind === "file" && firstPicture(cells[i]));
+      // The pictures above the words, whatever order the columns come in.
+      const inOrder = [...cells.filter((_, i) => first[i]), ...cells.filter((_, i) => !first[i])];
       const wrong = h("span.pl-tile-wrong");
       // As in a list, one that cannot be chosen says nothing when pressed.
       const tile = n.press
-        ? h("button.pl-tile", { type: "button", "data-row": r.id, onclick: () => send({ on: "press", key: n.key, row: r.id }, true) }, cells, wrong)
-        : h("div.pl-tile", { "data-row": r.id, "data-still": "" }, cells, wrong);
+        ? h("button.pl-tile", { type: "button", "data-row": r.id, "data-picture": pictured ? "" : null, onclick: () => send({ on: "press", key: n.key, row: r.id }, true) }, inOrder, wrong)
+        : h("div.pl-tile", { "data-row": r.id, "data-still": "", "data-picture": pictured ? "" : null }, inOrder, wrong);
       return { element: tile, put: (now) => {
-        n.columns.forEach((c, i) => { const words = show(c, now.values[c.id], by); if (cells[i].textContent !== words) cells[i].textContent = words; });
+        n.columns.forEach((c, i) => { if (first[i]) return first[i](now.values[c.id]); const words = show(c, now.values[c.id], by); if (cells[i].textContent !== words) cells[i].textContent = words; });
         wrong.textContent = now.wrong;
       } };
     });
@@ -257,7 +504,7 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
       const cells = new Map();
       const wrong = h("p.sched-why.pl-why", { role: "alert" });
       const element = h("div.sect-row", { role: "row", "data-row": r.id, tabindex: n.press ? "0" : null, "data-still": n.press ? null : "" }, n.columns.map((c) => {
-        if (!c.edit) { const cell = h("span.sect-cell", { role: "gridcell", "data-kind": c.kind, "data-name": c.label || null }); cells.set(c.id, (v) => { cell.textContent = show(c, v, by); }); return cell; }
+        if (!c.edit) { const cell = h("span.sect-cell", { role: "gridcell", "data-kind": c.kind, "data-name": c.label || null }); cells.set(c.id, c.kind === "file" ? firstPicture(cell) : (v) => { cell.textContent = show(c, v, by); }); return cell; }
         const change = (value, how) => send({ on: "change", key: n.key, row: r.id, column: c.id, value }, how === "enter");
         const held = control(c, by, change);
         held.element.dataset.column = c.id;
@@ -275,7 +522,8 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
       return { element, put: (now) => {
         for (const c of n.columns) cells.get(c.id)(now.values[c.id]);
         wrong.textContent = now.wrong;
-        const name = show(n.columns[0], now.values[n.columns[0]?.id], by);
+        const first = n.columns.find((c) => c.kind !== "file") || { kind: "text" };
+        const name = show(first, now.values[first.id], by);
         element.querySelector(".pl-remove")?.setAttribute("aria-label", `Remove ${name}`);
         for (const button of element.querySelectorAll(".pl-step")) button.setAttribute("aria-label", `${button.dataset.step < 0 ? "One less" : "One more"} ${name}`);
       } };
@@ -299,7 +547,7 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
   }
 
   /// What cannot change in a part: another of these is another part.
-  const shape = ({ is, field, as, main, inside, quiet, columns, press, remove }) => JSON.stringify([is, field && { ...field, label: is === "total" || is === "button" ? "" : field.label }, as, main, inside, quiet, columns, press, remove]);
+  const shape = ({ is, field, as, main, inside, quiet, columns, press, remove, row, name, edit, label, move }) => JSON.stringify([is, field && { ...field, label: is === "total" || is === "button" ? "" : field.label }, as, main, inside, quiet, columns, press, remove, row, name, edit, move, (is === "files" || is === "calendar") && label]);
   let next = null;
   function draw(node) {
     const key = `${node.key}\n${shape(node)}`;
@@ -329,5 +577,7 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
     draw: (screen) => put(read(screen)),
     /// Draws one that was read.
     show: put,
+    /// Rows may be others: what shows their files reads them again.
+    refresh: () => { for (const r of reads) if (r.element.isConnected) r.read(); else reads.delete(r); },
   };
 }

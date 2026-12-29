@@ -97,6 +97,17 @@ export function addFiles(api, captureDraft, files, { captureOrigin, progressTarg
   });
 }
 
+/// `files` into the project's folder: the paths they got there, in the same order, or nothing
+/// while other files are on their way. `upload` hears how many bytes went and says to stop.
+export function uploadFiles(api, files, upload) {
+  const list = numbered(files.map((file) => ({ path: file.name, file })), new Set());
+  return once(api, async () => {
+    const { added, as } = await send(api, list, upload, { method: "upload_add", params: {} });
+    // An older runtime does not say which name became which path: it answers them sorted.
+    return as ? list.map(({ path }) => as[path]) : added;
+  });
+}
+
 /// What was dropped goes into the project, and `done` gets the runtime's answer. Progress is
 /// shown in `progressTarget`.
 export function dropIntoProject(api, dataTransfer, progressTarget, done) {
@@ -155,7 +166,7 @@ export function uploadFolder(api) {
 
 function once(api, work) {
   if (busy) return api.toast("Files are still being added. Wait for them, or stop them first.");
-  busy = work().finally(() => (busy = null));
+  return (busy = work().finally(() => (busy = null)));
 }
 
 function choose(attrs, picked) {
@@ -223,17 +234,19 @@ async function fitImage(item) {
 /// The images among `list`: files at the top of the drop. Two with one name (screenshots pasted
 /// one after the other are all `image.png`) get a number, so each is its own file.
 function uniquePictures(list) {
-  const taken = new Set(list.filter((f) => f.path.includes("/") || !isImage(f.file)).map((f) => f.path.split("/")[0]));
-  const out = [];
+  const picture = (f) => !f.path.includes("/") && isImage(f.file);
+  return numbered(list.filter(picture), new Set(list.filter((f) => !picture(f)).map((f) => f.path.split("/")[0])));
+}
+
+/// Gives each of `list` a path no other and nothing `taken` has.
+function numbered(list, taken) {
   for (const item of list) {
-    if (item.path.includes("/") || !isImage(item.file)) continue;
     let path = item.path;
     for (let n = 2; taken.has(path); n++) path = item.path.replace(/(\.[^.]*)?$/, ` ${n}$1`);
     taken.add(path);
     item.path = path;
-    out.push(item);
   }
-  return out;
+  return list;
 }
 
 /// Send `list` in calls of at most `CALL` bytes (a part of a large file, or many small ones),

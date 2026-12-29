@@ -3682,13 +3682,14 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 .pl-tiles > .pl-empty { grid-column: 1 / -1; }
 .pl-tile { display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 4px; min-width: 0; min-height: 76px; padding: 12px; border: 0; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 1px var(--hair); color: var(--text); font: 14px var(--font); text-align: start; cursor: pointer; transition: background-color 150ms var(--ease), scale 160ms var(--ease); }
 .pl-tile:active { scale: 0.97; }
+.pl-tile[data-still] { cursor: default; scale: none; }
 .pl-tile:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
-@media (hover: hover) and (pointer: fine) { .pl-tile:hover { background: var(--hover); } }
+@media (hover: hover) and (pointer: fine) { button.pl-tile:hover { background: var(--hover); } }
 .pl-tile-name { font-weight: 500; overflow-wrap: anywhere; }
 .pl-tile-more { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .pl-tile-wrong { font-size: 12px; color: var(--err); }
 .pl-tile-wrong:empty { display: none; }
-.pl-field[data-as="tiles"] { grid-template-columns: minmax(0, 1fr) !important; gap: 8px; }
+.pl-screen .pl-field[data-as="tiles"][data-as] { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .pl-field[data-as="tiles"] > .sched-why { grid-column: 1; }
 .pl-field[data-as="tiles"] .sched-agents { min-height: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
 .pl-field[data-as="tiles"] .sect-chip { justify-content: center; min-height: 56px; padding: 8px; border-radius: 14px; font-size: 14px; font-weight: 500; }
@@ -3769,6 +3770,7 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 .pl-sheet { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); box-sizing: border-box; padding: 24px; border: 0; border-radius: 22px; background: var(--card); color: var(--text); box-shadow: var(--shadow-float); overflow-y: auto; opacity: 1; transition: opacity 200ms var(--ease), translate 200ms var(--ease); }
 .pl-sheet[open] { display: flex; flex-direction: column; gap: 20px; }
 @starting-style { .pl-sheet[open] { opacity: 0; translate: 0 8px; } }
+.pl-older { margin: 0; font-size: 13px; color: var(--warn); }
 .pl-sheet::backdrop { background: color-mix(in srgb, var(--bg) 60%, transparent); }
 .pl-sheet > header { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px; }
 .pl-sheet h2 { margin: 0; font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }

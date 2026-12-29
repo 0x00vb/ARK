@@ -332,7 +332,7 @@ test("a chart of what the code gives: named, pressed, drawn again in place, and 
 
 test("rows as large buttons are picked by one press, and a number steps without typing", async () => {
   await draw([
-    { is: "list", key: "shop", label: "Products", as: "tiles", columns: [{ key: "name", label: "" }, { key: "price", label: "", kind: "money", currency: "USD" }],
+    { is: "list", key: "shop", label: "Products", as: "tiles", press: true, columns: [{ key: "name", label: "" }, { key: "price", label: "", kind: "money", currency: "USD" }],
       rows: [{ id: "lamp", values: { name: { text: "Lamp" }, price: { money: 1250 } } }, { id: "rope", wrong: "None left", values: { name: { text: "Rope" }, price: { money: 300 } } }] },
     { is: "list", key: "cart", label: "Cart", columns: [{ key: "name", label: "Name" }, { key: "many", label: "Many", kind: "number", edit: true, step: true }],
       rows: [{ id: "lamp", values: { name: { text: "Lamp" }, many: { number: "2" } } }] }]);
@@ -369,4 +369,11 @@ test("a line being made centres its number and ends its cross and its amount on 
   });
   assert.equal(align, "center");
   assert.ok(Math.abs(cross - amount) <= 2, `${cross} ${amount}`);
+});
+
+test("large buttons of a list that cannot be chosen say nothing", async () => {
+  await draw([{ is: "list", key: "shop", label: "Products", as: "tiles", columns: [{ key: "name", label: "" }], rows: [{ id: "lamp", values: { name: { text: "Lamp" } } }] }]);
+  assert.equal(await page.getByRole("button").filter({ hasText: "Lamp" }).count(), 0);
+  await page.locator(".pl-tile").click();
+  assert.deepEqual(await events(), []);
 });

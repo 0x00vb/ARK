@@ -14,6 +14,8 @@ use crate::sections::{read, ByPlugin, Found, RowOp, Search, SectionsError, Writt
 use crate::{RecordTransaction, Store, StoreError};
 
 const PLUGIN: &str = "plugin";
+/// What was removed, by id, so that putting it back keeps the version it could go back to.
+const REMOVED: &str = "plugin_removed";
 /// Plugins that wait for the person, by the plugin's id: one of each.
 const OFFER: &str = "plugin_offer";
 /// What a plugin wrote today and how much its undo holds, by plugin.
@@ -129,8 +131,14 @@ impl Store {
                 Some(old) if old.now.plugin.from.is_some() && plugin.from.is_some() => {
                     old.before.or(Some(old.now))
                 }
-                old => old.map(|old| old.now),
+                Some(old) => Some(old.now),
+                None => {
+                    let gone: Option<Installed> = tx.one(REMOVED, &plugin.id)?;
+                    let same = gone.filter(|gone| gone.now.plugin == plugin);
+                    same.and_then(|gone| gone.before)
+                }
             };
+            tx.gone(REMOVED, &plugin.id)?;
             // One offered since the person looked is another, and still waits.
             let offered: Option<PluginOffer> = tx.one(OFFER, &plugin.id)?;
             if offered.is_some_and(|offer| offer.plugin == plugin) {
@@ -144,7 +152,8 @@ impl Store {
         })
     }
 
-    /// Keeps a plugin for the person to look at. It takes the place of an earlier one with its id.
+    /// Keeps a plugin for the person to look at. It takes the place of an earlier one with its
+    /// id and origin, whoever offered that.
     pub fn offer_plugin(&self, scope: &str, offer: &PluginOffer) -> Result<()> {
         let plugin = &offer.plugin;
         plugin.check()?;
@@ -157,7 +166,7 @@ impl Store {
             }
             let mut others: Vec<PluginOffer> = tx.all(OFFER)?;
             if let Some(at) = others.iter().position(|o| o.plugin.id == plugin.id) {
-                if others.remove(at).plugin.source != plugin.source {
+                if others.remove(at).plugin.origin() != plugin.origin() {
                     return Err(PluginError::OtherSource(plugin.id.clone()).into());
                 }
             }
@@ -239,7 +248,8 @@ impl Store {
     /// Takes a plugin away. The rows it wrote stay, and can still be undone.
     pub fn remove_plugin(&self, scope: &str, id: &str) -> Result<()> {
         self.transact_records(scope, |tx| {
-            tx.plugin(id)?;
+            let installed = tx.plugin(id)?;
+            tx.put(REMOVED, id, &installed)?;
             Ok(tx.gone(PLUGIN, id)?)
         })
     }

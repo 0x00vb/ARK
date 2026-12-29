@@ -104,8 +104,9 @@ function marketplace(el, ark) {
       })) : [];
     const appPlugins = [...registry.plugins.values()].map(entry => ({ ...entry, id: `app:${entry.id}`, source: "app" }));
     await Promise.all(appPlugins.filter((entry) => entry.state).map(async (entry) => {
-      const state = await entry.state(ark).catch(() => null);
-      if (state) states.set(entry.id, state); else states.delete(entry.id);
+      // One that cannot say is not taken for one they have.
+      const state = await Promise.resolve().then(() => entry.state(ark)).catch((error) => { console.error(error); return { installed: false, label: "Set up" }; });
+      states.set(entry.id, state);
     }));
     if (!alive || current !== generation) return;
     offers = [...appPlugins, ...managed, ...local];

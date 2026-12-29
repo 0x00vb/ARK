@@ -4562,6 +4562,29 @@ scenarios["plugin-lists"] = async (page) => {
   await more("Back to the original");
   await view.getByRole("button", { name: "Add a tool" }).waitFor({ state: "detached" });
   await row("Drill").waitFor();
+  // One made before the version they have says so, and they pick. A field it could only read
+  // before and writes now is new.
+  const stale = desk("2", { source: "chat", from: { source: "ARK, here", version: "0" }, code: changed });
+  stale.tables[0].fields[2].fixed = false;
+  await add(stale);
+  await sheet.getByText("Made from version 0. Yours is version 1.").waitFor();
+  assert.match((await sheet.locator(".pl-does").allInnerTexts()).join(" "), /New.*Copies and Fee/);
+  await shot(page, "plugin-sheet-older");
+  await sheet.getByRole("button", { name: "Keep mine" }).click();
+  await sheet.waitFor({ state: "detached" });
+  assert.equal(await sheet.getByRole("button", { name: "Replace mine" }).count(), 0);
+  // Also where the list is one it adds to: the words would be the same, so they say which.
+  const kept = desk("2");
+  kept.tables[1].fields[3].fixed = true;
+  await add(kept);
+  await sheet.getByRole("button", { name: "Update" }).click();
+  await sheet.waitFor({ state: "detached" });
+  await add(desk("3"));
+  await sheet.getByText("now also Fee").waitFor();
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached" });
+  await more("Back to version 1");
+  await row("Drill").waitFor();
   // Change writes the request in the chat and sends nothing.
   await more("Change");
   await page.waitForFunction(() => document.querySelector("#input").value === "Change my Lending desk plugin: ");

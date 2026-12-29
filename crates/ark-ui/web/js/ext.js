@@ -51,11 +51,14 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      `lines(text)` parses it; `view({ path, text, location })` answers
 //                      `{ el, draw() }`, each line able to take a comment for the current chat;
 //                      `onNotes(fn)` says when a sent comment left, and answers its off().
-//   ark.action({ id, label, icon, danger?, where: "artifact" | "palette" | "project" | "agent", when(ctx), run(ctx, api) })
+//   ark.action({ id, label, icon, danger?, where: "artifact" | "palette" | "project" | "agent" | "team", when(ctx), run(ctx, api) })
 //                      `danger`: it destroys something; menus put it last, in the error colour.
 //                      `agent`: an item in an agent tile's menu (not ARK's); `ctx` is
 //                      `{ agent: { name, project, title } }`
 //                      `group`: an item in a group tile's menu; `ctx` is `{ group: { id, name } }`
+//                      `team`: an item for all agents of one project (two or more), in its sidebar
+//                      heading and in the project menu; `ctx` is `{ project: { id, name }, agents,
+//                      runtime }`, `agents` as `agents {all}` lists them
 //                      `project`: an item in the chat's Folder menu (its details); `ctx` is
 //                      `{ project }` (`id`, `name`, `workspace`, `current`)
 //   ark.newChat({ open({ project, location, createChat }) })

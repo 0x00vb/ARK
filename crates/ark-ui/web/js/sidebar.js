@@ -494,8 +494,34 @@ export class Sidebar {
     contextMenu(at, this.scopeButton, [
       pick("All", null, null),
       ...projects.map((p) => pick(p.name, p.id, p)),
+      ...this.teamActions(projects.find((p) => p.id === current) || (projects.length === 1 ? projects[0] : null))
+        .map((action, i) => ({ ...action, apart: i === 0 })),
       { label: "New project", apart: true, run: () => void this.newProject() },
     ], { handled: true });
+  }
+
+  /// The app's `where: "team"` actions for the agents of one project, two or more.
+  teamActions(project) {
+    if (!project || !this.online) return [];
+    const agents = (this.agents || []).filter((agent) => this.inScope(agent, project.id));
+    if (agents.length < 2) return [];
+    const ctx = { project: { id: project.id, name: project.name }, agents, runtime: this.nav.runtime() };
+    return registry.actions
+      .filter((action) => action.where === "team" && (!action.when || action.when(ctx)))
+      .map((action) => ({ label: action.label, run: () => action.run(ctx, window.ark) }));
+  }
+
+  /// A project's name over its rows, a button when the app has something to do with all of them.
+  paintHead(head, id, name) {
+    const acts = this.teamActions({ id, name }).length > 0;
+    const signature = JSON.stringify([id, name, acts]);
+    if (head.dataset.signature === signature) return;
+    head.dataset.signature = signature;
+    if (!acts) return void head.replaceChildren(name);
+    const button = h("button.agents-head-menu", { type: "button", "aria-haspopup": "menu" }, h("span", name), icon("chevron-down"));
+    button.addEventListener("click", (event) => contextMenu(event, button, this.teamActions({ id, name }), { handled: true }));
+    bindContextMenu(button, () => this.teamActions({ id, name }));
+    head.replaceChildren(button);
   }
 
   /// A folder the person picks becomes a project; it is picked and a new agent opens there.
@@ -653,7 +679,7 @@ export class Sidebar {
     const id = (entry) => (entry.group ? "" : projectOf(entry).id);
     const rows = entries.slice(this.tiles).sort((a, b) => name(a).localeCompare(name(b)) || id(a).localeCompare(id(b)));
     rows.forEach((entry, i) => {
-      if (!entry.group && (i === 0 || id(entry) !== id(rows[i - 1]))) heads.set(entry.key, name(entry));
+      if (!entry.group && (i === 0 || id(entry) !== id(rows[i - 1]))) heads.set(entry.key, { id: id(entry), name: name(entry) });
     });
     return { entries: [...entries.slice(0, this.tiles), ...rows], heads };
   }
@@ -693,7 +719,8 @@ export class Sidebar {
       this.paint(item, entry, entry.chat ? "live" : index < this.tiles ? "tile" : "row");
       if (heads.has(entry.key)) {
         const head = this.heads.get(entry.key) || h("div.agents-head", { role: "heading", "aria-level": "3" });
-        head.textContent = heads.get(entry.key);
+        const { id, name } = heads.get(entry.key);
+        this.paintHead(head, id, name);
         this.heads.set(entry.key, head);
         place(head);
       }

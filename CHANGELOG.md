@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- An app can offer something for all agents of one project (`ark.action` with `where: "team"`): in the project's heading in the sidebar, which then opens a menu, and in the project menu.
+
 ## [0.76.1] - 2026-12-29
 
 ### Added

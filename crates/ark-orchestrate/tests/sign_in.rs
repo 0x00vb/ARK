@@ -195,6 +195,9 @@ async fn a_yes_is_for_one_agent_one_login_until_it_is_taken_back() {
     w.vault
         .revoke(&w.item, &allowed[0].project, "agent:a")
         .unwrap();
+    // The third sign-in at once held it, whichever agent it was for.
+    assert!(w.vault.list().unwrap()[0].held().is_some());
+    w.vault.try_again(&w.item).unwrap();
     run(&w, "a", TaskSpec::new("after")).await;
     assert_eq!(asked(), 3);
     assert_eq!(w.site.given_to(HOST), 4);

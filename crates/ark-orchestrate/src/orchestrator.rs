@@ -1674,10 +1674,11 @@ impl Orchestrator {
     pub(crate) fn change_work_as_agent(
         &self,
         agent: &str,
+        outside: &str,
         id: &str,
         change: WorkChange,
     ) -> Result<WorkItem, OrchError> {
-        self.inner.change_work_as_agent(agent, id, change)
+        self.inner.change_work_as_agent(agent, outside, id, change)
     }
 
     /// Remove an item. Tasks run for it stay as they are.

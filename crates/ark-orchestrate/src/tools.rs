@@ -2284,7 +2284,9 @@ impl Adapter for BoardTools {
                 };
                 let w = match &self.writer {
                     BoardWriter::Chat => orch.change_work(CHAT, &id, change),
-                    BoardWriter::Agent(me) => orch.change_work_as_agent(me, &id, change),
+                    BoardWriter::Agent(me) => {
+                        orch.change_work_as_agent(me, &self.outside, &id, change)
+                    }
                 }
                 .map_err(bad)?;
                 Ok(ActionOutput::json(json!({ "updated": item_json(&w) })))

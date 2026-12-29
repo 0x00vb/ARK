@@ -506,7 +506,7 @@ impl Inner {
         id: &str,
         change: WorkChange,
     ) -> Result<WorkItem, OrchError> {
-        self.change_work_by(by, id, change, false)
+        self.change_work_by(by, id, change, None)
     }
 
     /// `change_work` by agent `by` from its own board actions: only an item it owns or nobody
@@ -515,10 +515,11 @@ impl Inner {
     pub(crate) fn change_work_as_agent(
         &self,
         by: &str,
+        outside: &str,
         id: &str,
         change: WorkChange,
     ) -> Result<WorkItem, OrchError> {
-        self.change_work_by(by, id, change, true)
+        self.change_work_by(by, id, change, Some(outside))
     }
 
     fn change_work_by(
@@ -526,9 +527,12 @@ impl Inner {
         by: &str,
         id: &str,
         mut change: WorkChange,
-        agent: bool,
+        agent: Option<&str>,
     ) -> Result<WorkItem, OrchError> {
         let timed = change.due.is_some();
+        // A program's words in an item make it that program's (ADR 0163).
+        let outside = agent.filter(|_| change.title.is_some() || change.note.is_some());
+        let agent = agent.is_some();
         let item = self.with_work(|data, tx| {
             let mut item = data
                 .items
@@ -603,6 +607,9 @@ impl Inner {
             }
             change.before = None;
             data.apply(&mut item, by, change)?;
+            if let Some(program) = outside.filter(|_| item.outside.is_empty()) {
+                item.outside = program.to_string();
+            }
             item.updated_ms = now_ms();
             tx.put_record(WORK, id, &serde_json::to_value(&item)?)?;
             data.items.insert(id.to_string(), item.clone());

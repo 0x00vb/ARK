@@ -3739,3 +3739,88 @@ async fn q6_the_tick_pauses_at_three_failures_but_a_run_ending_leaves_a_paused_o
     assert_eq!(o.schedule_record(&id).unwrap().failures(), 4);
     assert_eq!(schedule_changes(&o) - before, 1, "no second pause");
 }
+
+/// A program's item stays its own however work starts for it (ADR 0163).
+#[tokio::test]
+async fn work_for_a_programs_item_is_from_outside_by_every_road() {
+    let (_dir, ark, project) = fixture();
+    let o = Orchestrator::builder(&ark, &project)
+        .models(test_models())
+        .build()
+        .unwrap();
+    for name in ["lead", "reader"] {
+        o.spawn(AgentSpec::new(name).delegates_to(["reader"]))
+            .await
+            .unwrap();
+    }
+    let plain = || crate::WorkChange::default();
+    let item = o.add_work_from("codex", "codex", "look", plain()).unwrap();
+    let mine = o.add_work("reader", "mine", plain()).unwrap();
+    assert_eq!(mine.outside, "");
+
+    // Handed on by an agent on the person's own work.
+    let own = o
+        .inner
+        .create_task("lead", TaskSpec::new("plan"), Origin::External, None)
+        .unwrap();
+    let origin = Origin::Agent {
+        agent: "lead".into(),
+        task: own,
+    };
+    let handed = o
+        .inner
+        .create_task("reader", TaskSpec::new("look").item(&item.id), origin, None)
+        .unwrap();
+    assert_eq!(o.task(&handed).unwrap().outside, "codex");
+
+    // Only an agent that works for the program makes an item the program's, and by its words.
+    let noted = |note: &str| crate::WorkChange {
+        note: Some(note.into()),
+        ..Default::default()
+    };
+    let kept = o
+        .change_work_as_agent("reader", "", &mine.id, noted("a"))
+        .unwrap();
+    assert_eq!(kept.outside, "");
+    let turned = o
+        .change_work_as_agent("reader", "codex", &mine.id, noted("b"))
+        .unwrap();
+    assert_eq!(turned.outside, "codex");
+
+    let refused = o
+        .admit_work(
+            WorkTarget::General { model: None },
+            TaskSpec::new("look").item(&mine.id),
+            "window",
+            "one",
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("comes from codex"), "{refused}");
+}
+
+/// An item kept before `outside` was is read by who made it.
+#[tokio::test]
+async fn an_old_item_of_a_program_is_read_as_its_own() {
+    let (_dir, ark, project) = fixture();
+    let build = || {
+        Orchestrator::builder(&ark, &project)
+            .models(test_models())
+            .build()
+            .unwrap()
+    };
+    let o = build();
+    o.spawn(AgentSpec::new("reader")).await.unwrap();
+    let ids: Vec<String> = ["codex", "reader", crate::board::PERSON, crate::CHAT]
+        .iter()
+        .map(|by| o.add_work(by, "look", Default::default()).unwrap().id)
+        .collect();
+    drop(o);
+    let o = build();
+    let read: Vec<String> = ids
+        .iter()
+        .map(|id| o.work_item(id).unwrap().outside)
+        .collect();
+    assert_eq!(read, ["codex", "", "", ""]);
+}

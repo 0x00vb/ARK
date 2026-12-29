@@ -285,9 +285,9 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
       n.press ? { label: "Open", run: () => { list?.close(); press(id); } } : null,
       n.move ? { label: "Move to a day", run: () => { list?.close(); ask(id); } } : null,
     ].filter(Boolean);
-    const bind = (button, { id }, under) => {
+    const bind = (button, { id }) => {
       button.dataset.item = id;
-      if (n.press || n.move) bindContextMenu(button, actions(id), under);
+      if (n.press || n.move) bindContextMenu(button, actions(id));
     };
     function ask(id) {
       const item = items.get(id);
@@ -304,10 +304,11 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
     /// The whole of one day, over it.
     function day(at, from) {
       const all = [...items.values()].filter((i) => i.date === at);
-      const rows = all.map((i) => { const button = h("button.cal-event", { type: "button", onclick: () => { if (n.press) { list?.close(); press(i.id); } } }, dot(i.tone), h("span.cal-event-title", i.title)); bind(button, i, from); return button; });
+      const rows = all.map((i) => { const button = h("button.cal-event", { type: "button", onclick: () => { if (n.press) { list?.close(); press(i.id); } } }, dot(i.tone), h("span.cal-event-title", i.title)); bind(button, i); return button; });
       list = ark?.popover(from, [h("h3", words(at)), ...rows]);
       if (!list) return;
       list.classList.add("cal-day-list");
+      list.dataset.holdsMenus = "";
       list.setAttribute("role", "dialog");
       list.setAttribute("aria-label", words(at));
       rows[0]?.focus();

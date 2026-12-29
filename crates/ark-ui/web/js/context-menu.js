@@ -6,7 +6,10 @@ export function contextMenu(event, anchor, actions, { handled = false } = {}) {
   if (String(window.getSelection() || "") && !event.target.closest("button,[role=treeitem]")) return;
   const items = actions.filter(Boolean);
   if (!items.length) return;
-  event.preventDefault(); event.stopPropagation(); current?.(); document.querySelector(".popover")?.close?.();
+  event.preventDefault(); event.stopPropagation(); current?.();
+  // A popover that holds the menus of its own rows stays under this one.
+  const open = document.querySelector(".popover");
+  if (!(open?.dataset.holdsMenus === "" && open.contains(anchor))) open?.close?.();
   const focused = document.activeElement;
   const scrollPositions = new Map();
   for (let node = anchor; node; node = node.parentElement) scrollPositions.set(node, { top: node.scrollTop, left: node.scrollLeft });
@@ -93,8 +96,7 @@ const LONG_PRESS = 450;
 const DRIFT = 10;
 
 /// The menu of `element`: the other button, the menu key, or a long press on a touch screen.
-/// `under`: what the menu belongs to when `element` is in a popover, which the menu closes.
-export function bindContextMenu(element, actions, under = null) {
+export function bindContextMenu(element, actions) {
   let close, timer, from;
   const swallow = event => { event.preventDefault(); event.stopPropagation(); };
   const press = event => {
@@ -111,7 +113,7 @@ export function bindContextMenu(element, actions, under = null) {
   };
   const lifted = () => clearTimeout(timer);
   const moved = event => { if (from && Math.hypot(event.clientX - from.clientX, event.clientY - from.clientY) > DRIFT) lifted(); };
-  const open = event => { close = contextMenu(event, under || (element.matches("button,[tabindex]") ? element : element.querySelector("button,[tabindex]") || element), actions()); };
+  const open = event => { close = contextMenu(event, element.matches("button,[tabindex]") ? element : element.querySelector("button,[tabindex]") || element, actions()); };
   const keys = event => {
     if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") open(event);
   };

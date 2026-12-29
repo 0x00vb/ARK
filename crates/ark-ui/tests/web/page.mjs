@@ -5088,6 +5088,7 @@ scenarios["plugin-month"] = async (page) => {
   await page.locator('.sect-files input[type="file"]').setInputFiles([{ name: "soup.png", mimeType: "image/png", buffer: picture }, { name: "notes.png", mimeType: "image/png", buffer: Buffer.from("not a picture") }]);
   await page.locator(".sect-square .sect-mark-file").waitFor();
   await page.locator(".sect-square img").first().waitFor();
+  await page.waitForTimeout(400);
   await shot(page, "files-no-picture");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await page.locator(".sect-form").waitFor({ state: "detached" });
@@ -5117,6 +5118,11 @@ scenarios["plugin-month"] = async (page) => {
   await listed.click({ button: "right" });
   await page.waitForTimeout(400);
   await shot(page, "cal-day-menu");
+  // Escape closes the menu alone, and the item has the keys again.
+  await page.keyboard.press("Escape");
+  await page.getByRole("menu", { name: "Actions" }).waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => document.activeElement.closest(".cal-day-list") && document.activeElement.innerText), name);
+  await page.keyboard.press("Shift+F10");
   await page.getByRole("menuitem", { name: "Move to a day" }).click();
   const two = await page.evaluate(() => { const d = new Date(); d.setDate(15); d.setMonth(d.getMonth() + 2); return { day: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-15`, name: d.toLocaleDateString(undefined, { month: "long", year: "numeric" }) }; });
   await page.locator("dialog.cal-to input").fill(two.day);
@@ -5125,6 +5131,7 @@ scenarios["plugin-month"] = async (page) => {
   await view.locator(".cal-nav h2", { hasText: two.name }).waitFor();
   await page.locator("#toast", { hasText: "Moved to" }).waitFor();
   assert.equal((await days())[name], two.day);
+  await page.waitForTimeout(400);
   await shot(page, "cal-other-month");
   await page.locator("#toast button", { hasText: "Undo" }).click();
   await view.locator(".cal-event", { hasText: name }).or(view.locator(".cal-more")).first().waitFor();
@@ -5147,7 +5154,7 @@ scenarios["plugin-month"] = async (page) => {
 
   if (!process.env.ARK_UI_SHOTS) return;
   const phone = await browser.newPage({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
-  await phone.goto(page.url());
+  await phone.goto(url);
   await phone.waitForFunction(() => window.ark?.summary()?.location?.project);
   assert.ok(await phone.evaluate(() => matchMedia("(pointer: coarse)").matches), "touch");
   const go = async (row) => {

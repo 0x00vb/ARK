@@ -742,6 +742,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
   box-shadow: 0 0 0 1px var(--hair), 0 16px 48px rgba(0, 0, 0, 0.18);
 }
 .app[data-shell="desktop"][data-os="macos"][data-sidebar="closed"] .topbar { padding-left: calc(84px - var(--rail)); }
+.app[data-shell="desktop"][data-os="macos"] .sidebar-top { padding-left: calc(84px - var(--rail) - 22px); }
 .app[data-shell="desktop"][data-os="macos"][data-sidebar="closed"][data-pane-expanded="true"]:not([data-compact="true"]) .pane-head { padding-left: calc(84px - var(--rail)); }
 .app[data-compact="true"][data-shell="desktop"][data-os="macos"] .topbar { padding-left: 84px; }
 .title {
@@ -3177,9 +3178,9 @@ button.ticket-property:disabled { cursor: default; }
 .turn > .user:empty { display: none; }
 
 /* A group's tile: two members' faces, overlapped. */
-.group-face { position: relative; display: inline-block; flex: none; }
-.group-face > :first-child { position: absolute; left: 0; top: 0; }
-.group-face > :nth-child(2) { position: absolute; right: 0; bottom: 0; }
+.group-face { display: inline-grid; flex: none; }
+.group-face > * { grid-area: 1 / 1; place-self: start; }
+.group-face > :nth-child(2) { place-self: end; }
 
 /* What agents said to each other (ADR 0119): a quiet line under a turn, and the view it opens. */
 .xline {

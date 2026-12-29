@@ -3309,8 +3309,13 @@ async function chatWorkspacePolish(page) {
     const browserHeight = Math.round(topbar.getBoundingClientRect().height);
     app.dataset.shell = "desktop";
     const nativeHeight = Math.round(topbar.getBoundingClientRect().height);
+    app.dataset.os = "macos";
+    const list = document.querySelector(".panel-title");
+    const listTitleStart = list.getBoundingClientRect().left + parseFloat(getComputedStyle(list).paddingLeft);
+    delete app.dataset.os;
     app.dataset.shell = "browser";
     return {
+      listTitleStart,
       browserHeight,
       nativeHeight,
       // The capsule shows the face and the name, and the chats button beside it.
@@ -3326,6 +3331,8 @@ async function chatWorkspacePolish(page) {
     };
   });
   assert.deepEqual(shell, {
+    // Clear of the Mac's window buttons, as the title bar is with the list hidden.
+    listTitleStart: 84,
     browserHeight: 52, nativeHeight: 52,
     titleDisplay: "flex", titleName: true, titleRecent: true, titleBarViewsHidden: true, proofParent: "sidebar-views",
     proofLabel: "Proof", accountParent: "rail", accountLabel: "Settings",

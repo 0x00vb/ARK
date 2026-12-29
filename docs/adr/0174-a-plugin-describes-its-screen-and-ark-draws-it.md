@@ -140,3 +140,12 @@ all need to move and move back). Publishing changed versions is a proposal only
 | Writing | The code cannot write a file field, not even empty it |
 | Who shows and changes them | ARK draws them (`files` part, list column of kind `file`) from calls the page makes with the handle. The person's change is their own batch, in their undo. In a trial they are only shown |
 | Old versions | As in ADR 0173: an older ARK cannot read a list with a row with several files |
+
+## Amendment: a calendar (2026-12-29)
+
+| Part | Decision |
+|---|---|
+| What | A `calendar` part: a month of items the code gives (at most 500), drawn with the calendar of Plan. No week and no hours |
+| Events | `range` once for each month shown, with its first and last day. `move` with the row and the new day, only when the part asks. The code writes the day, so a refused write leaves the item where it was |
+| The person | Drag with a mouse; "Move to a day" in the item's menu by keyboard or long press; Undo sends the same event with the old day |
+

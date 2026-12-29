@@ -35,7 +35,10 @@ beforeEach(async () => {
     window.kept = { held: {}, asked: [], puts: [], rev: 1 };
     const api = { openFile: (path) => events.push({ file: path }), call: async (method, input) => (method === "file_media" ? { media_type: "image/png", data: png } : { entries: [], path: input?.path }) };
     const files = {
-      ark: { toast: () => {} },
+      ark: {
+        toast: (words, { action } = {}) => { kept.said = words; kept.undo = action?.run; },
+        popover: (anchor, children) => { const el = document.createElement("div"); el.className = "popover open"; el.append(...children); el.close = () => el.remove(); el.style.cssText = "top:8px;left:8px"; document.body.append(el); return el; },
+      },
       held: async (row) => { kept.asked.push(row); return { files: [...(kept.held[row] || [])], rev: kept.rev, edit: true, api }; },
       put: async (row, rev, field, list) => {
         if (rev !== kept.rev) throw Object.assign(new Error("stale"), { refused: { code: "stale" } });
@@ -427,4 +430,65 @@ test("a file is not a value to type, to add up or to fill in", async () => {
   for (const node of [{ is: "field", key: "f", label: "F", kind: "file" }, { is: "total", key: "t", label: "T", kind: "file" }, { is: "list", key: "l", columns: [{ key: "p", kind: "file" }], rows: [{ id: "r", values: { p: { file: "keys/id_rsa" } } }] }]) {
     assert.equal(await draw([node]), "Unreadable", node.is);
   }
+});
+
+const monthOf = (dates, more = {}) => [{ is: "calendar", key: "cal", label: "Posts", press: true, move: true, ...more,
+  items: dates.map((date, i) => ({ id: `p${i}`, date, title: `Post ${i}`, tone: "waiting" })) }];
+const dayOf = (day) => page.evaluate((day) => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`; }, day);
+const item = (i) => page.locator(`.cal-event[data-item="p${i}"]`);
+
+test("a month asks for the days it shows, the last one included", async () => {
+  await draw(monthOf([await dayOf(10)]));
+  const [range] = await events();
+  assert.equal(range.on, "range");
+  assert.equal((Date.parse(range.to) - Date.parse(range.from)) / 86400000, 41, JSON.stringify(range));
+  await draw(monthOf([await dayOf(10)]));
+  assert.deepEqual(await events(), [], "once for each month shown");
+});
+
+test("an item moves by keyboard and by mouse, and comes back with Undo", async () => {
+  const [ten, twelve, twenty] = [await dayOf(10), await dayOf(12), await dayOf(20)];
+  await draw(monthOf([ten]));
+  await events();
+  await item(0).focus();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Move to a day" }).click();
+  const sheet = page.locator("dialog.cal-to");
+  assert.ok(await sheet.getByRole("button", { name: "Move" }).isDisabled());
+  await sheet.getByLabel("Day").fill(twelve);
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await events(), [{ on: "move", key: "cal", row: "p0", value: { date: twelve } }]);
+  assert.equal(await page.evaluate(() => kept.said), undefined, "not moved until the code shows it there");
+  await draw(monthOf([twelve]));
+  assert.match(await page.evaluate(() => kept.said), /^Moved to /);
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.item), "p0");
+  await page.evaluate(() => kept.undo());
+  assert.deepEqual(await events(), [{ on: "move", key: "cal", row: "p0", value: { date: ten } }]);
+  await draw(monthOf([ten]));
+  const from = await item(0).boundingBox(), to = await page.locator(`.cal-date-group[data-date="${twenty}"]`).boundingBox();
+  await page.mouse.move(from.x + 5, from.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(to.x + 30, to.y + 60, { steps: 5 });
+  await page.mouse.up();
+  assert.deepEqual(await events(), [{ on: "move", key: "cal", row: "p0", value: { date: twenty } }]);
+});
+
+test("a day with many lists all of them over it, and what went leaves the focus on the next", async () => {
+  const ten = await dayOf(10);
+  await draw(monthOf(Array(6).fill(ten)));
+  await events();
+  await page.getByRole("button", { name: /3 more items/ }).click();
+  assert.equal(await page.locator(".cal-day-list .cal-event").count(), 6);
+  assert.deepEqual(await events(), [], "the month stays");
+  await page.locator(".cal-day-list .cal-event").nth(4).click();
+  assert.deepEqual(await events(), [{ on: "press", key: "cal", row: "p4" }]);
+  await item(1).focus();
+  await draw(monthOf(Array(6).fill(ten)).map((n) => ({ ...n, items: n.items.filter((i) => i.id !== "p1") })));
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.item), "p2");
+});
+
+test("without move nothing is dragged and the menu says only Open", async () => {
+  await draw(monthOf([await dayOf(10)], { move: false }));
+  await item(0).click({ button: "right" });
+  assert.deepEqual(await page.getByRole("menuitem").allInnerTexts(), ["Open"]);
 });

@@ -12,9 +12,11 @@
 
 - A section's file field holds up to 10 files, in order: pictures and videos show in squares, can be moved, taken out and put back, and open large.
 - A plugin can have a file field. Its page shows a row's photos (part `files`, a list column of kind `file` for pictures in tiles), where the person adds and orders them. The code hears only how many there are: it cannot read, search, sort or write them.
+- A plugin can show a month (`calendar`): the person opens an item or moves it to another day, by drag or by its menu, and the code writes the day.
 
 ### Fixed
 
+- A Save button's words are centred on a phone, and a menu's rows are 44 px high on touch.
 - A task an outside program set always asks first, also after the person changes it, moves its time, gives it to an agent or writes in its ticket (ADR 0163). It could run without asking, for an agent that acts alone.
 - A task that waits for another still waits after its time or owner changes.
 

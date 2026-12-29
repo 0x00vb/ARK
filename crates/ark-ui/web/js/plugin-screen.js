@@ -1,7 +1,10 @@
 // Draws what a plugin's code describes, with ARK's own components (ADR 0174). The description is
 // not trusted: it is read into a closed set first, and what does not fit is refused whole.
 
+import { calendarView } from "./calendar.js";
+import { shiftDate } from "./calendar-data.js";
 import { figure } from "./chart.js";
+import { bindContextMenu } from "./context-menu.js";
 import { h, icon } from "./dom.js";
 import { lazyFile, queued, watch } from "./lazy-file.js";
 import { fileSquares } from "./section-files.js";
@@ -78,6 +81,17 @@ const NODE = {
     return { field, as, points, series: series.length ? series : no("a series"), press: flag(n.press) };
   },
   files: (n) => ({ label: text(n.label), row: text(n.row), name: text(n.field), edit: flag(n.edit) }),
+  calendar: (n) => {
+    const seen = new Set();
+    const items = listOf(n.items, 500).flatMap((item) => {
+      const id = text(item.id), date = valueOf({ kind: "date" }, item.date)?.date;
+      if (seen.has(id)) no("each item once");
+      seen.add(id);
+      // A row with no day is not in a month.
+      return date ? [{ id, date, title: text(item.title ?? "", LONG).slice(0, 240) || "Untitled", tone: TONES.includes(item.tone) ? item.tone : "neutral" }] : [];
+    });
+    return { label: text(n.label), press: flag(n.press), move: flag(n.move), items };
+  },
   list: (n) => {
     const columns = listOf(n.columns, 8).map((c) => { const kind = kindOf(c), file = kind.kind === "file"; return { ...kind, id: text(c.key), edit: !file && flag(c.edit), step: !file && flag(c.step) }; });
     const seen = new Set();
@@ -103,6 +117,7 @@ export function read(screen) {
     if (keys.has(key)) no("each key once");
     keys.add(key);
     if (Array.isArray(node.rows)) rows += node.rows.length;
+    if (Array.isArray(node.items)) rows += node.items.length;
     if (Array.isArray(node.points) && Array.isArray(node.series)) rows += Math.max(1, node.points.length * node.series.length);
     if (rows > NODES) no("fewer rows");
     try {
@@ -224,8 +239,86 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
       } };
     },
     files: (n) => rowFiles(n),
+    calendar: (n) => month(n),
     list: (n) => (n.as === "tiles" ? tiles(n) : list(n)),
   };
+
+  /// Items on their days, drawn with the calendar of Plan, a month at a time.
+  function month(n) {
+    const nav = h("div"), box = h("div");
+    const element = h("div.pl-calendar", { role: "group", "aria-label": n.label }, h("header", nav), box);
+    const ark = files?.ark;
+    let items = new Map(), moved = null, list = null;
+    const words = (day) => new Intl.DateTimeFormat(undefined, { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${day}T00:00:00Z`));
+    const data = (all) => ({ title: n.label, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, generated_ms: 0, events: all.map(({ id, title, tone, date }) => ({ id, title, tone, date, all_day: true, start: date, end: shiftDate(date, 1), start_ms: Date.parse(date), end_ms: Date.parse(shiftDate(date, 1)), end_known: true, state: "planned", delivery: "event" })) });
+    const dot = (tone) => h("span.sect-dot", { "data-tone": tone, "aria-hidden": "true" });
+    const shown = (id) => [...element.querySelectorAll(".cal-event")].find((b) => b.dataset.item === id);
+    /// The code writes it; it is moved once the code shows it on that day.
+    const move = (id, to, back = false) => {
+      const item = items.get(id);
+      if (!item || item.date === to) return;
+      moved = { id, from: item.date, to, back };
+      event({ on: "move", key: n.key, row: id, value: { date: to } });
+    };
+    const press = (id) => send({ on: "press", key: n.key, row: id }, true);
+    const actions = (id) => () => [
+      n.press ? { label: "Open", run: () => { list?.close(); press(id); } } : null,
+      n.move ? { label: "Move to a day", run: () => { list?.close(); ask(id); } } : null,
+    ].filter(Boolean);
+    const bind = (button, { id }) => {
+      button.dataset.item = id;
+      if (n.press || n.move) bindContextMenu(button, actions(id));
+    };
+    function ask(id) {
+      const item = items.get(id);
+      const go = h("button.btn.primary", { type: "submit", disabled: true }, "Move");
+      const day = h("input.sched-input", { type: "date", "aria-label": "Day", value: item.date, oninput: () => { go.disabled = !day.value || day.value === item.date; } });
+      const form = h("form", { method: "dialog" }, h("h2", item.title), day, h("footer", h("button.btn.ghost", { type: "button", onclick: () => sheet.close() }, "Cancel"), go));
+      const sheet = h("dialog.pl-sheet.cal-to", { "aria-label": `Move ${item.title}`, "data-ark-overlay": "" }, form);
+      form.onsubmit = () => { if (day.value) move(id, day.value); };
+      sheet.onclose = () => { sheet.remove(); shown(id)?.focus(); };
+      document.body.append(sheet);
+      sheet.showModal();
+      day.focus();
+    }
+    /// The whole of one day, over it.
+    function day(at, from) {
+      const all = [...items.values()].filter((i) => i.date === at);
+      const rows = all.map((i) => { const button = h("button.cal-event", { type: "button", onclick: () => { if (n.press) { list?.close(); press(i.id); } } }, dot(i.tone), h("span.cal-event-title", i.title)); bind(button, i); return button; });
+      list = ark?.popover(from, [h("h3", words(at)), ...rows]);
+      if (!list) return;
+      list.classList.add("cal-day-list");
+      list.setAttribute("role", "dialog");
+      list.setAttribute("aria-label", words(at));
+      rows[0]?.focus();
+    }
+    const view = calendarView(box, { data: data([]) }, "", {
+      head: nav,
+      face: ({ tone }) => dot(tone),
+      select: ({ id }) => { if (n.press) press(id); },
+      range: (from, to) => event({ on: "range", key: n.key, from, to: shiftDate(to, -1) }),
+      drag: n.move ? ({ id }) => ({
+        target: (under) => { const on = under.closest?.(".cal-date-group[data-date]"); return on && element.contains(on) ? { element: on, value: on.dataset.date } : null; },
+        drop: (to) => move(id, to),
+      }) : () => null,
+      bind,
+      more: day,
+    });
+    return { element, put: (now) => {
+      const before = [...items.keys()];
+      const held = element.contains(document.activeElement) ? document.activeElement.dataset.item : null;
+      items = new Map(now.items.map((i) => [i.id, i]));
+      view.update({ data: data(now.items) });
+      // What went leaves the focus on the one that was after it.
+      if (held && !items.has(held)) shown(before.slice(before.indexOf(held) + 1).find((id) => items.has(id)) ?? before.slice(0, before.indexOf(held)).reverse().find((id) => items.has(id)))?.focus();
+      if (moved && items.get(moved.id)?.date === moved.to) {
+        const { id, from, to, back } = moved;
+        moved = null;
+        shown(id)?.focus();
+        if (!back) ark?.toast(`Moved to ${words(to)}`, { action: { label: "Undo", run: () => move(id, from, true) } });
+      }
+    } };
+  }
 
   /// The `files` part: the squares of one field of a row.
   function rowFiles(n) {
@@ -396,7 +489,7 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
   }
 
   /// What cannot change in a part: another of these is another part.
-  const shape = ({ is, field, as, main, inside, quiet, columns, press, remove, row, name, edit, label }) => JSON.stringify([is, field && { ...field, label: is === "total" || is === "button" ? "" : field.label }, as, main, inside, quiet, columns, press, remove, row, name, edit, is === "files" && label]);
+  const shape = ({ is, field, as, main, inside, quiet, columns, press, remove, row, name, edit, label, move }) => JSON.stringify([is, field && { ...field, label: is === "total" || is === "button" ? "" : field.label }, as, main, inside, quiet, columns, press, remove, row, name, edit, move, (is === "files" || is === "calendar") && label]);
   let next = null;
   function draw(node) {
     const key = `${node.key}\n${shape(node)}`;

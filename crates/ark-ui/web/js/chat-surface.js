@@ -35,7 +35,7 @@ export function createChatSurface({ kind = "secondary", session, capabilities = 
   const actions = h("span.chat-view-actions");
   const place = primary ? h("button.chip.place-chip", { id: "place-chip", type: "button", hidden: true }) : null;
   const context = primary ? h("button.ctx-meter", { id: "ctx-ring", type: "button", title: "Context" }) : null;
-  const send = h("button.send", { ...id("send"), type: "submit", "aria-label": "Send" });
+  const send = h("button.send", { ...id("send"), type: "submit", "aria-label": "Send", disabled: true });
   // One row: + on the left, the text, then the microphone and Send (the text grows the row).
   const form = h("form.composer", { ...id("composer"), autocomplete: "off" }, dictationStatus,
     h("div.composer-bar", attach, input, mic, model, place, context, actions, send));

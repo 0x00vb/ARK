@@ -100,18 +100,16 @@ function writePins(runtime, pins) {
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 
-/// The agents whose chats the person opened (true) or closed (false) in the sidebar, by key.
-/// One they did not touch is open while two or more of its chats work or wait.
-const UNFOLDED = "ark-unfolded:";
-function readUnfolded(runtime) {
-  try {
-    const saved = JSON.parse(localStorage.getItem(UNFOLDED + runtime) || "{}");
-    return saved && typeof saved === "object" ? saved : {};
-  } catch { return {}; }
-}
-/// Chats an open agent shows at least, when it has them. All of those at work show.
+/// A chat shows under its agent while it matters: at work, waiting, with something not seen, or
+/// used in the last hours. At most CHATS of them.
 const CHATS = 3;
+const RECENT = 3 * 3600_000;
+const URGENCY = { asking: 0, working: 1, new: 2 };
+const SAID = { asking: "needs you", working: "working", new: "new" };
 const liveChats = (entry) => (Array.isArray(entry.live) ? entry.live : []).map((chat) => ({ ...chat, mark: chat.asking ? "asking" : "working" }));
+const usedAt = (chat) => (chat.updated_at ? Date.parse(chat.updated_at) : Infinity);
+/// A group and an agent program have one chat, which their own row opens.
+const hasChats = (entry) => !entry.group && !entry.program && !entry.chat;
 
 /// The folder a path sits in: tells two projects of one name apart.
 const parentOf = (path) => String(path || "").split(/[\\/]/).filter(Boolean).at(-2) || "";
@@ -127,8 +125,10 @@ function stateLine(entry, mark) {
   return n > 1 ? `${n} working` : n === 1 ? "Working" : null;
 }
 
-/// The person's own views, at the top of the rail; an app's views sit at its bottom.
-const MAIN = ["now", "plan", "notes", "documents"];
+/// The person's own views; an app's views sit at the bottom of the rail.
+const MAIN = ["now", "plan", "notes"];
+/// Documents is reached from the palette and from links, and listed nowhere.
+const UNLISTED = "documents";
 
 export class Sidebar {
   /// `nav` is the window's side of it: `runtime()`, `hasAgents()`, `loadAgents()`, `arkName()`,
@@ -169,6 +169,13 @@ export class Sidebar {
     this.agentView = false;
     this.typed = { text: "", at: 0 };
     this.recent = new Map();
+    this.shown = new Map();
+    this.heads = new Map();
+    // What waited for the pointer and the focus to leave the list comes in then.
+    const settle = () => { if (this.stale && !this.held()) this.draw(); };
+    this.list.addEventListener("pointerleave", settle);
+    this.list.addEventListener("focusout", () => setTimeout(settle));
+    setInterval(() => this.draw(), 60_000);
     this.newButton.addEventListener("click", () => registry.newAgent ? nav.newAgent() : nav.newChat());
     this.scopeButton.addEventListener("click", () => this.scopeMenu());
     this.chatsButton.addEventListener("click", () => nav.showChats());
@@ -245,6 +252,7 @@ export class Sidebar {
     mark.textContent = count > 99 ? "99+" : String(count);
     mark.toggleAttribute("data-hot", !!hot);
     mark.parentElement.setAttribute("aria-label", `${mark.previousElementSibling.textContent}${count ? `, ${count} ${hot ? "waiting for you" : "new"}` : ""}`);
+    if (this.keptRail.contains(mark)) this.fitRail();
   }
 
   /// The app's views (`nav` views of the shown folder), as buttons of the rail.
@@ -253,9 +261,9 @@ export class Sidebar {
     clear(this.mainRows);
     for (const view of views) {
       const label = view.nav === true ? view.title : view.nav;
-      if (view.row) continue;
+      if (view.row || view.id === UNLISTED) continue;
       const main = MAIN.includes(view.id);
-      const button = h(main ? "button.rail-btn.side-row" : "button.rail-btn.sidebar-view", {
+      const button = h(main ? "button.rail-btn.side-row" : "button.rail-btn", {
         type: "button", "data-view": view.id, title: label, "aria-label": label,
         onclick: () => this.nav.openView(view.id),
       }, icon(view.icon || "box"));
@@ -280,9 +288,14 @@ export class Sidebar {
     for (const row of old) row.remove();
     for (const item of items) {
       // Sections share one glyph, so in the rail each shows the first letter of its name.
-      const glyph = item.rail && item.icon === "sheet" ? h("span.rail-letter", { "data-letter": [...item.label][0]?.toLocaleUpperCase() || "", "aria-hidden": "true" }) : icon(item.icon);
-      const row = h(item.rail ? "button.rail-btn.side-row.side-kept" : "button.side-row.side-kept", { type: "button", "data-key": item.key, "data-view": item.view || null, title: item.label, "aria-label": item.label, onclick: item.open },
-        glyph, h("span.side-row-name", item.label), h("span.side-row-count", { hidden: true }));
+      const letter = [...item.label][0]?.toLocaleUpperCase() || "";
+      const glyph = item.rail && item.icon === "sheet"
+        ? h("span.rail-letter", { "data-letter": letter, "aria-hidden": "true" })
+        : icon(item.icon);
+      const row = h(item.rail ? "button.rail-btn.side-row.side-kept" : "button.side-row.side-kept", {
+        type: "button", "data-key": item.key, "data-view": item.view || null,
+        title: item.label, "aria-label": item.label, onclick: item.open,
+      }, glyph, h("span.side-row-name", item.label), h("span.side-row-count", { hidden: true }));
       bindContextMenu(row, item.menu);
       draggable(row, {
         target: (under) => { const over = under.closest?.(".side-kept"); return over && over !== row && over.parentElement === row.parentElement ? { element: over, value: over.dataset.key } : null; },
@@ -297,9 +310,10 @@ export class Sidebar {
     this.markView(this.view);
   }
 
-  /// The sections and plugins that do not fit the window's height go behind More.
+  /// What does not fit the window's height goes behind More, from the last section up. Chats,
+  /// the app's views and the person are outside it, so they always show.
   fitRail() {
-    const rows = [...this.keptRail.querySelectorAll(".side-kept")];
+    const rows = [...this.keptRail.querySelectorAll(".rail-btn:not(#rail-more)")];
     for (const row of rows) row.hidden = false;
     this.moreButton.hidden = true;
     const overflows = () => this.keptRail.scrollHeight > this.keptRail.clientHeight;
@@ -308,15 +322,20 @@ export class Sidebar {
       for (let i = rows.length - 1; i >= 0 && overflows(); i--) rows[i].hidden = true;
     }
     const behind = rows.filter((row) => row.hidden);
-    this.moreButton.toggleAttribute("data-attention", behind.some((row) => row.querySelector(".side-row-count[data-hot]:not([hidden])")));
+    const waiting = behind.reduce((sum, row) => sum + (Number.parseInt(row.querySelector(".side-row-count[data-hot]:not([hidden])")?.textContent, 10) || 0), 0);
+    const name = waiting ? `More, ${waiting} waiting for you` : "More";
+    this.moreButton.toggleAttribute("data-attention", waiting > 0);
+    this.moreButton.title = name;
+    this.moreButton.setAttribute("aria-label", name);
     if (behind.some((row) => row.getAttribute("aria-current") === "page")) this.moreButton.setAttribute("aria-current", "page");
     else this.moreButton.removeAttribute("aria-current");
     this.roveRail(this.rail.contains(document.activeElement) ? document.activeElement : null);
   }
 
   moreMenu(event) {
-    const behind = [...this.keptRail.querySelectorAll(".side-kept[hidden]")];
-    contextMenu(event, this.moreButton, behind.map((row) => ({ label: row.title, current: row.getAttribute("aria-current") === "page", run: () => row.click() })), { handled: true });
+    const behind = [...this.keptRail.querySelectorAll(".rail-btn[hidden]:not(#rail-more)")];
+    const items = behind.map((row) => ({ label: row.title, current: row.getAttribute("aria-current") === "page", run: () => row.click() }));
+    contextMenu(event, this.moreButton, items, { handled: true });
   }
 
   railButtons() {
@@ -544,29 +563,47 @@ export class Sidebar {
 
   find(key) {
     const entries = this.entries();
-    return entries.find((entry) => entry.key === key) || entries.flatMap((entry) => this.chatsOf(entry, false)).find((entry) => entry.key === key) || null;
+    return entries.find((entry) => entry.key === key)
+      || [...this.shown.values()].flat().find((entry) => entry.key === key) || null;
   }
 
-  /// Whether an agent can open in the list: a group and an agent program have one chat.
-  folds(entry) {
-    return !entry.group && !entry.program && !entry.chat;
+  /// Whether the pointer or the keyboard is on the list: no row comes or goes under it.
+  held() {
+    return this.list.contains(document.activeElement) || (matchMedia("(hover: hover)").matches && this.list.matches(":hover"));
   }
 
-  unfolded(entry) {
-    if (!this.folds(entry)) return false;
-    return readUnfolded(this.nav.runtime())[entry.key] ?? liveChats(entry).length > 1;
+  /// Whether an agent can have a chat to show, so its chats are worth reading.
+  wants(entry) {
+    if (entry.ark || liveChats(entry).length || entry.asking || Date.now() - (entry.updated_ms || 0) < RECENT) return true;
+    return (this.nav.unseen?.() || []).some((item) => item.agent === entry.name && item.project === entry.project);
   }
 
-  /// The chats under an open agent: those that wait, those that work, then its latest ones.
-  chatsOf(entry, underTile) {
-    if (!this.unfolded(entry)) return [];
-    const read = this.recent.get(entry.key)?.rows;
-    const live = Array.isArray(entry.live) ? liveChats(entry) : (read || []).filter((chat) => chat.mark);
-    const ids = new Set(live.map((chat) => chat.id));
-    const rest = (read || []).filter((chat) => !ids.has(chat.id)).map((chat) => ({ ...chat, mark: null })).slice(0, Math.max(0, CHATS - live.length));
-    const chats = [...live, ...rest];
-    if (read && !chats.length) chats.push({ id: "", title: "New chat", first: true });
-    return chats.map((chat) => ({ key: `live:${entry.key}:${chat.id}`, agent: entry, chat, label: chat.title || "Chat", underTile }));
+  /// The chats under an agent, newest first. While the list is held, the same ones stay.
+  chatsOf(entry, underTile, held) {
+    if (!hasChats(entry)) return [];
+    const unseen = new Set((this.nav.unseen?.() || []).map((item) => item.chat));
+    const known = new Map((this.recent.get(entry.key)?.rows || []).map((chat) => [chat.id, chat]));
+    const live = new Map(liveChats(entry).map((chat) => [chat.id, chat]));
+    for (const chat of live.values()) known.set(chat.id, { ...known.get(chat.id), ...chat });
+    const all = [...known.values()].map((chat) => {
+      // The listing of agents is the newer word on what is at work.
+      const work = Array.isArray(entry.live) ? live.get(chat.id)?.mark : chat.mark;
+      return { ...chat, mark: work || (unseen.has(chat.id) ? "new" : null) };
+    });
+    const now = Date.now();
+    let chats = all.filter((chat) => chat.mark || (chat.turns !== 0 && now - usedAt(chat) < RECENT))
+      .sort((a, b) => (URGENCY[a.mark] ?? 3) - (URGENCY[b.mark] ?? 3) || usedAt(b) - usedAt(a))
+      .slice(0, CHATS)
+      .sort((a, b) => usedAt(b) - usedAt(a));
+    if (held) {
+      const byId = new Map(all.map((chat) => [chat.id, chat]));
+      const before = this.shown.get(entry.key) || [];
+      if (chats.map((chat) => chat.id).join() !== before.map((row) => row.chat.id).join()) this.stale = true;
+      chats = before.map((row) => byId.get(row.chat.id) || { ...row.chat, mark: null });
+    }
+    const rows = chats.map((chat) => ({ key: `live:${entry.key}:${chat.id}`, agent: entry, chat, label: chat.title || "Chat", underTile }));
+    this.shown.set(entry.key, rows);
+    return rows;
   }
 
   /// Reads an open agent's chats again when something happened in it. What was read stays until
@@ -590,25 +627,32 @@ export class Sidebar {
     return mine.reading;
   }
 
-  async fold(entry, open) {
-    const runtime = this.nav.runtime();
-    try { localStorage.setItem(UNFOLDED + runtime, JSON.stringify({ ...readUnfolded(runtime), [entry.key]: open })); }
-    catch { return this.api.toast("Could not save the sidebar preference"); }
-    this.draw();
-    if (!open || await this.readChats(entry) || this.recent.get(entry.key)?.rows || liveChats(entry).length) return;
-    this.api.toast(`Could not load the chats with ${entry.label}. Try again.`);
-    // No choice is kept: it was the person's wish to open it.
-    void this.fold(entry, undefined);
-  }
-
-  /// The agents in list order with the chats of the open ones (board/evidence/orca-threads-20261215):
+  /// The agents in list order with the chats that matter (board/evidence/orca-threads-20261215):
   /// under a row, right after it; a tile's after the last tile, so the grid keeps its pairs and
   /// arrows keep their order (`keys`).
   withLive(entries) {
+    const held = this.held();
+    this.stale = false;
     const out = entries.slice(0, this.tiles);
-    out.push(...out.flatMap((entry) => this.chatsOf(entry, true)));
-    for (const entry of entries.slice(this.tiles)) out.push(entry, ...this.chatsOf(entry, false));
+    out.push(...out.flatMap((entry) => this.chatsOf(entry, true, held)));
+    for (const entry of entries.slice(this.tiles)) out.push(entry, ...this.chatsOf(entry, false, held));
     return out;
+  }
+
+  /// With every project shown and more than one among them, the rows under the tiles are grouped
+  /// by project, each group under its name. `heads` names the group that starts at a key.
+  byProject(entries) {
+    const projectIds = new Set(entries.filter((entry) => !entry.ark && !entry.group).map((entry) => projectOf(entry).id));
+    const heads = new Map();
+    if (this.scope() || projectIds.size < 2) return { entries, heads };
+    const names = new Map(this.projects().map((p) => [p.id, p.detail ? `${p.name} · ${p.detail}` : p.name]));
+    const name = (entry) => (entry.group ? "" : names.get(projectOf(entry).id) || projectOf(entry).name);
+    const id = (entry) => (entry.group ? "" : projectOf(entry).id);
+    const rows = entries.slice(this.tiles).sort((a, b) => name(a).localeCompare(name(b)) || id(a).localeCompare(id(b)));
+    rows.forEach((entry, i) => {
+      if (!entry.group && (i === 0 || id(entry) !== id(rows[i - 1]))) heads.set(entry.key, name(entry));
+    });
+    return { entries: [...entries.slice(0, this.tiles), ...rows], heads };
   }
 
   mark(entry) {
@@ -624,12 +668,18 @@ export class Sidebar {
 
   draw() {
     this.paintScope();
-    const agents = this.arrange(this.entries());
-    if (this.online) for (const entry of agents) if (this.unfolded(entry)) void this.readChats(entry);
+    const { entries: agents, heads } = this.byProject(this.arrange(this.entries()));
+    if (this.online) for (const entry of agents) if (hasChats(entry) && this.wants(entry)) void this.readChats(entry);
     const entries = this.withLive(agents);
     const focused = this.list.contains(document.activeElement) ? document.activeElement.closest(".agent-btn")?.dataset.key : null;
     const seen = new Set();
     let previous = null;
+    const place = (element) => {
+      const next = previous ? previous.nextElementSibling : this.list.firstElementChild;
+      if (next !== element) this.list.insertBefore(element, next);
+      previous = element;
+    };
+    for (const [key, head] of this.heads) if (!heads.has(key)) { head.remove(); this.heads.delete(key); }
     entries.forEach((entry, index) => {
       let item = this.items.get(entry.key);
       const fresh = !item;
@@ -638,9 +688,13 @@ export class Sidebar {
         this.items.set(entry.key, item);
       }
       this.paint(item, entry, entry.chat ? "live" : index < this.tiles ? "tile" : "row");
-      const next = previous ? previous.nextElementSibling : this.list.firstElementChild;
-      if (next !== item) this.list.insertBefore(item, next);
-      previous = item;
+      if (heads.has(entry.key)) {
+        const head = this.heads.get(entry.key) || h("div.agents-head", { role: "heading", "aria-level": "3" });
+        head.textContent = heads.get(entry.key);
+        this.heads.set(entry.key, head);
+        place(head);
+      }
+      place(item);
       if (fresh && this.drawn) this.enter(item);
       seen.add(entry.key);
     });
@@ -667,11 +721,7 @@ export class Sidebar {
     const button = h("button.agent-btn", { type: "button", tabindex: "-1", "data-key": key });
     button.addEventListener("click", () => void this.open(key));
     bindContextMenu(button, () => this.menu(key));
-    const more = h("button.agent-more", { type: "button", tabindex: "-1", hidden: true, onclick: () => {
-      const entry = this.find(key);
-      if (entry) void this.fold(entry, !this.unfolded(entry));
-    } }, icon("chevron-right"));
-    return h("div.agent-item", { role: "listitem", "data-key": key }, button, more);
+    return h("div.agent-item", { role: "listitem", "data-key": key }, button);
   }
 
   face(entry, size) {
@@ -693,11 +743,9 @@ export class Sidebar {
     const home = entry.twin && projectOf(entry);
     const where = home ? (home.place ? [home.name, this.projects().find((p) => p.id === home.id)?.detail].filter(Boolean).join(" · ") : entry.project_name) : null;
     const when = kind === "row" && entry.updated_ms ? ago(entry.updated_ms) : null;
-    const more = item.lastElementChild, open = this.unfolded(entry);
-    more.hidden = !this.folds(entry);
-    more.setAttribute("aria-expanded", String(open));
-    more.setAttribute("aria-label", `Chats with ${label}`);
-    const sub0 = entry.twin ? where : kind === "row" ? stateLine(entry, mark) || entry.preview : null;
+    // A waiting chat shown under the row already says it: the line keeps the last message.
+    const said = mark === "asking" && (this.shown.get(entry.key) || []).some((row) => row.chat.mark === "asking");
+    const sub0 = entry.twin ? where : kind === "row" ? (!said && stateLine(entry, mark)) || entry.preview : null;
     const sub = given && sub0 ? cap(sub0, 120) : sub0;
     const signature = JSON.stringify([kind, label, sub, mark, when, entry.ark ? this.nav.arkFaceKey?.() ?? "" : entry.group ? entry.members.map((m) => m.look) : entry.look]);
     item.dataset.kind = kind;
@@ -708,7 +756,7 @@ export class Sidebar {
         h("span.agent-face-box", this.face(entry, FACE[kind]),
           mark ? h("span.agent-mark", { "data-mark": mark }, mark === "asking" ? icon("alert") : null) : null),
         h("span.agent-text", h("span.agent-name", label), when ? h("span.agent-when", when) : null,
-          sub ? h("span.agent-sub", { "data-ask": mark === "asking" && !entry.twin ? "" : null }, sub) : null));
+          sub ? h("span.agent-sub", { "data-ask": mark === "asking" && !said && !entry.twin ? "" : null }, sub) : null));
     }
     // An agent whose computer is not answering (ADR 0139) is dimmed; its label says so.
     const away = Boolean(entry.place) && entry.online === false;
@@ -720,12 +768,11 @@ export class Sidebar {
   }
 
   /// A chat under its agent: the agent's small face when the agent is a tile (its row is not
-  /// right above), a dot while it works or waits, the chat's title, and when it last moved.
+  /// right above), the mark of the model it runs on, its title, and one state at the end.
   paintLive(item, entry, mark) {
     const button = item.firstElementChild;
-    const when = mark === "asking" ? "Needs you" : !mark && entry.chat.updated_at ? ago(entry.chat.updated_at) : null;
-    const signature = JSON.stringify(["live", entry.label, mark, entry.underTile, entry.agent.look, when]);
-    item.lastElementChild.hidden = true;
+    const spec = entry.chat.model || (entry.agent.ark ? "" : entry.agent.model) || "";
+    const signature = JSON.stringify(["live", entry.label, mark, entry.underTile, entry.agent.look, spec, !!registry.modelPicker]);
     item.dataset.kind = "live";
     item.dataset.agent = entry.agent.key;
     button.classList.add("agent-live-row");
@@ -736,12 +783,13 @@ export class Sidebar {
     if (button.dataset.signature !== signature) {
       button.dataset.signature = signature;
       button.replaceChildren(
-        ...(entry.underTile ? [h("span.agent-live-face", agentFace(entry.agent.name, 18, entry.agent.look))] : []),
-        h("span.agent-live-glyph", { "aria-hidden": "true" }),
+        h("span.agent-live-lead", { "aria-hidden": "true" },
+          entry.underTile ? h("span.agent-live-face", agentFace(entry.agent.name, 18, entry.agent.look)) : null,
+          h("span.agent-live-model", (spec && registry.modelPicker?.mark?.(spec)) || null)),
         h("span.agent-live-title", entry.label),
-        ...(when ? [h("span.agent-when", { "data-ask": mark === "asking" ? "" : null }, when)] : []));
+        h("span.agent-live-state", { "data-state": mark || null, "aria-hidden": "true" }, mark === "asking" ? icon("alert") : null));
     }
-    const words = [entry.label, entry.agent.label, mark === "asking" ? "needs you" : mark === "working" ? "working" : null];
+    const words = [entry.label, entry.agent.label, SAID[mark]];
     button.setAttribute("aria-label", words.filter(Boolean).join(", "));
     button.title = `${entry.label}\n${entry.agent.label}`;
     button.setAttribute("aria-disabled", String(!this.online));
@@ -770,7 +818,7 @@ export class Sidebar {
 
   paintCurrent() {
     // One place is current: a view of the person's work, Settings, or an agent and its chat in view.
-    const current = this.pending || (this.view === SETTINGS || MAIN.includes(this.view) || registry.views.get(this.view)?.row ? null : this.current);
+    const current = this.pending || (this.view === SETTINGS || MAIN.includes(this.view) || this.view === UNLISTED || registry.views.get(this.view)?.row ? null : this.current);
     const chat = this.nav.chatInView?.();
     const shown = `live:${this.current}:${chat || this.recent.get(this.current)?.rows?.find((row) => row.default)?.id}`;
     for (const [key, item] of this.items) {
@@ -839,7 +887,6 @@ export class Sidebar {
     return [
       !entry.program && { label: "New chat", run: () => this.nav.newChatWith(entry) },
       { label: "All chats", run: () => this.nav.history(entry) },
-      this.folds(entry) && { label: this.unfolded(entry) ? "Hide chats" : "Show chats", run: () => void this.fold(entry, !this.unfolded(entry)) },
       !entry.ark && { label: pinned ? "Unpin" : "Pin", run: () => this.pin(entry, !pinned) },
       ...(entry.ark ? [] : this.agentActions(entry)),
     ].filter(Boolean);
@@ -870,13 +917,9 @@ export class Sidebar {
     const tiles = this.tiles;
     const last = buttons.length - 1;
     let next = null;
-    // A row opens with the right arrow and closes with the left, as a tree does.
-    const at = index >= tiles && (event.key === "ArrowRight" || event.key === "ArrowLeft") ? this.find(buttons[index].dataset.key) : null;
-    if (at?.chat && event.key === "ArrowLeft") next = buttons.indexOf(this.button(at.agent.key));
-    else if (at && this.folds(at) && this.unfolded(at) !== (event.key === "ArrowRight")) {
-      event.preventDefault();
-      void this.fold(at, event.key === "ArrowRight");
-      return;
+    const at = event.key === "ArrowLeft" ? this.find(buttons[index].dataset.key) : null;
+    if (at?.chat) {
+      next = buttons.indexOf(this.button(at.agent.key));
     } else if (event.key === "ArrowRight") next = Math.min(last, index + 1);
     else if (event.key === "ArrowLeft") next = Math.max(0, index - 1);
     else if (event.key === "ArrowDown") {

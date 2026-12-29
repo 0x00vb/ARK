@@ -744,19 +744,23 @@ const scenarios = {
       const sidebar = document.querySelector(".sidebar");
       const main = document.querySelector(".main");
       const style = getComputedStyle(sidebar);
+      const panel = document.querySelector(".side-panel");
       return {
         sidebarWidth: Math.round(sidebar.getBoundingClientRect().width),
         sidebarPadding: Math.round(parseFloat(style.paddingLeft)),
+        railWidth: Math.round(document.querySelector(".rail").getBoundingClientRect().width),
+        panelPadding: Math.round(parseFloat(getComputedStyle(panel).paddingLeft)),
+        panelShown: panel.checkVisibility({ visibilityProperty: true }),
         mainLeft: Math.round(main.getBoundingClientRect().left),
         hscroll: document.documentElement.scrollWidth > innerWidth,
       };
     });
     // The sidebar is the rail (52) and the list beside it (272).
-    assert.deepEqual(await wide(), { sidebarWidth: 324, sidebarPadding: 0, mainLeft: 324, hscroll: false });
+    assert.deepEqual(await wide(), { sidebarWidth: 324, sidebarPadding: 0, railWidth: 52, panelPadding: 10, panelShown: true, mainLeft: 324, hscroll: false });
     assert.equal(await page.locator(".destinations, #toggle-sidebar").count(), 0, "no hide button");
     await page.keyboard.press(process.platform === "darwin" ? "Meta+b" : "Control+b");
     await page.waitForTimeout(350);
-    assert.deepEqual(await wide(), { sidebarWidth: 52, sidebarPadding: 0, mainLeft: 52, hscroll: false });
+    assert.deepEqual(await wide(), { sidebarWidth: 52, sidebarPadding: 0, railWidth: 52, panelPadding: 10, panelShown: false, mainLeft: 52, hscroll: false });
     assert.ok(await page.locator("#reveal-sidebar").isVisible(), "the title bar shows it again");
 
     await page.setViewportSize({ width: 720, height: 800 });
@@ -768,6 +772,8 @@ const scenarios = {
       sidebarLeft: Math.round(document.querySelector(".sidebar").getBoundingClientRect().left),
       sidebarWidth: Math.round(document.querySelector(".sidebar").getBoundingClientRect().width),
       sidebarPadding: Math.round(parseFloat(getComputedStyle(document.querySelector(".sidebar")).paddingLeft)),
+      railWidth: Math.round(document.querySelector(".rail").getBoundingClientRect().width),
+      panelPadding: Math.round(parseFloat(getComputedStyle(document.querySelector(".side-panel")).paddingLeft)),
       mainBottom: Math.round(document.querySelector(".main").getBoundingClientRect().bottom),
       hscroll: document.documentElement.scrollWidth > innerWidth,
     }));
@@ -776,7 +782,7 @@ const scenarios = {
     await page.click("#reveal-sidebar");
     await page.waitForTimeout(350);
     const open = await state();
-    assert.deepEqual(open, { compact: "true", drawer: "open", sidebarLeft: 0, sidebarWidth: 324, sidebarPadding: 0, mainBottom: 800, hscroll: false });
+    assert.deepEqual(open, { compact: "true", drawer: "open", sidebarLeft: 0, sidebarWidth: 324, sidebarPadding: 0, railWidth: 52, panelPadding: 10, mainBottom: 800, hscroll: false });
     for (const button of await page.locator("#search-chats, #new-agent").all()) {
       const box = await button.boundingBox();
       assert.ok(box.width >= 32 && box.height >= 32, JSON.stringify(box));
@@ -794,6 +800,8 @@ const scenarios = {
     assert.equal(restored.sidebarLeft, 0);
     assert.equal(restored.sidebarWidth, 52);
     assert.equal(restored.sidebarPadding, 0);
+    assert.equal(restored.railWidth, 52);
+    assert.equal(restored.panelPadding, 10);
     assert.equal(restored.hscroll, false);
   },
 
@@ -902,7 +910,7 @@ const scenarios = {
 // esc does not deny it.
 async function agents(page) {
   await page.evaluate(() => window.ark.view({ id: "board", title: "Board", nav: true, render: (el) => el.append("the board") }));
-  const tab = page.locator('.sidebar-view[data-view="board"]');
+  const tab = page.locator('#sidebar-views [data-view="board"]');
   await tab.click();
   assert.equal(await page.locator("#stage").isVisible(), true);
   assert.equal(await page.locator("#scroller").isVisible(), false);
@@ -1201,7 +1209,7 @@ async function board(page) {
   // A window wide enough for the pane to show the three columns side by side.
   await page.setViewportSize({ width: 1440, height: 900 });
   // No fixed place for it: the rail has no Board and the sidebar lists agents only.
-  assert.equal(await page.locator('.sidebar-view[data-view="board"]').count(), 0);
+  assert.equal(await page.locator('#sidebar-views [data-view="board"]').count(), 0);
   await page.locator("#input").fill("plan chapter 3");
   await page.keyboard.press("Enter");
   const bd = page.locator(".pane-view.bd");
@@ -2601,7 +2609,7 @@ scenarios.plugins = plugins;
 // Plugins is a global destination. An unavailable broker is a visible account state, never an
 // empty search result, and Settings has no duplicate Plugins or Connections sections.
 async function marketplace(page) {
-  const destination = page.locator('.sidebar-view[data-view="marketplace"]');
+  const destination = page.locator('#sidebar-views [data-view="marketplace"]');
   await destination.waitFor();
   assert.equal(await destination.getAttribute("aria-label"), "Plugins");
   await destination.click();
@@ -3267,7 +3275,7 @@ async function chatWorkspacePolish(page) {
     const app = document.querySelector("#app");
     const topbar = document.querySelector(".topbar");
     const views = document.querySelector("#view-tabs");
-    const proof = document.querySelector('.sidebar-view[data-view="project-view-proof"]');
+    const proof = document.querySelector('#sidebar-views [data-view="project-view-proof"]');
     const account = document.querySelector("#open-settings");
     const browserHeight = Math.round(topbar.getBoundingClientRect().height);
     app.dataset.shell = "desktop";
@@ -3331,7 +3339,7 @@ async function chatWorkspacePolish(page) {
   assert.equal(await tile.evaluate((el) => getComputedStyle(el).transitionProperty), "background-color, color, scale", "hover changes colour only, press scales");
 
   await page.locator("#close-pane").click();
-  const proofDestination = page.locator('.sidebar-view[data-view="project-view-proof"]');
+  const proofDestination = page.locator('#sidebar-views [data-view="project-view-proof"]');
   assert.equal(await proofDestination.isVisible(), true);
   await shot(page, "chat-workspace-polish");
 
@@ -3437,8 +3445,8 @@ async function waiting(page) {
   const dot = await page.locator("#reveal-sidebar").evaluate((b) => b.hasAttribute("data-waiting") && getComputedStyle(b, "::after").content !== "none" && getComputedStyle(b).display !== "none");
   assert.ok(dot, "the sidebar button shows the dot");
   await page.evaluate(() => { document.querySelector("#app").dataset.sidebar = "open"; });
-  const order = await page.evaluate(() => [...document.querySelector(".sidebar-top").children].map((b) => b.id));
-  assert.deepEqual(order.slice(1, 3), ["notifications", "search-chats"], "left of Search");
+  const order = await page.evaluate(() => [...document.querySelector(".sidebar-top").children].map((b) => b.id || b.className));
+  assert.deepEqual(order, ["panel-title", "notifications", "search-chats", "new-agent"], "left of Search");
   await bell.click();
   const rows = page.locator(".notify-menu .waiting .wait-row");
   await rows.first().waitFor();
@@ -3724,7 +3732,7 @@ scenarios["narrow-pane"] = narrowPane;
 // ADR 0045: the Computer is off until the person turns it on, in Plugins (Turn on, Turn off),
 // or by Allow when an agent asks mid-task; the turn then goes on in the app.
 async function computerSwitch(page) {
-  const destination = page.locator('.sidebar-view[data-view="marketplace"]');
+  const destination = page.locator('#sidebar-views [data-view="marketplace"]');
   const row = page.locator('.market-row[data-id="capability:computer"]');
   const state = () => page.evaluate(async () => (await window.ark.call("capabilities")).find((c) => c.id === "computer")?.state);
   await destination.click();
@@ -4186,7 +4194,7 @@ scenarios.sections = async (page) => {
   const base = (await op("list")).sections.find((s) => s.section.id === made).section.rev;
   await op("offer", { proposal: "edit", section: made, base_rev: base, changes: [{ change: "add_field", field: { id: "note", label: "Note", kind: "text" } }] });
   await bar.getByText("Adds Note").waitFor();
-  assert.deepEqual(await page.locator(".side-row").evaluateAll((all) => all.map((r) => [r.innerText.trim().split("\n")[0], !r.querySelector(".side-row-count").hidden])), [["Clients", false], ["Payments", true]], "the list with the change says it waits");
+  assert.deepEqual(await page.locator(".side-row").evaluateAll((all) => all.map((r) => [r.querySelector(".side-row-name").textContent, !r.querySelector(".side-row-count").hidden])), [["Clients", false], ["Payments", true]], "the list with the change says it waits");
   await shot(page, "sections-offer-edit");
   await bar.getByRole("button", { name: "Save" }).click();
   await bar.waitFor({ state: "hidden" });
@@ -4675,7 +4683,12 @@ scenarios.documents = async (page) => {
   const order = async (...want) => { await page.waitForFunction((want) => JSON.stringify([...document.querySelectorAll(".side-kept .side-row-name")].map((e) => e.textContent)) === JSON.stringify(want), want).catch(async () => assert.deepEqual(await names(), want)); };
   const menu = async (at, item) => { await at.click({ button: "right" }); await page.getByRole("menuitem", { name: item, exact: true }).click(); };
 
-  await page.locator('.side-row[data-view="documents"]').click();
+  // Listed nowhere in the sidebar: the palette opens it.
+  assert.equal(await page.locator('.sidebar [data-view="documents"]').count(), 0);
+  const openDocuments = () => page.evaluate(() => window.ark.openView("documents"));
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
+  await page.locator(".palette-input").fill("Documents");
+  await page.locator(".palette-item", { hasText: "Documents" }).first().click();
   await row("Prices.csv").waitFor();
   const listed = await docs.locator(".docs-name").allInnerTexts();
   assert.equal(listed.length, 3, `a text file is not a document: ${listed}`);
@@ -4710,16 +4723,17 @@ scenarios.documents = async (page) => {
     await window.ark.call("folder_sections", { project, op: "save", input: { offer: offers[0].offer.id } });
     return shape.id;
   }, await project());
-  await order("Prices.csv", "Clients");
+  // Sections are in the rail, notes and files over the agents, each in its own order.
+  await order("Clients", "Prices.csv");
   await page.locator('.side-row[data-view="notes"]').click();
   await menu(page.locator(".note-item", { hasText: "Trip to Rosario" }), "Show in sidebar");
-  await order("Prices.csv", "Clients", "Trip to Rosario");
+  await order("Clients", "Prices.csv", "Trip to Rosario");
 
   // Their order, by the menu and by dragging.
   await menu(kept.filter({ hasText: "Trip to Rosario" }), "Move up");
-  await order("Prices.csv", "Trip to Rosario", "Clients");
+  await order("Clients", "Trip to Rosario", "Prices.csv");
   await page.waitForTimeout(200);
-  const [from, to] = [await kept.nth(2).boundingBox(), await kept.nth(0).boundingBox()];
+  const [from, to] = [await kept.nth(2).boundingBox(), await kept.nth(1).boundingBox()];
   await page.mouse.move(from.x + 40, from.y + 10);
   await page.mouse.down();
   await page.mouse.move(to.x + 40, to.y + 12, { steps: 6 });
@@ -4774,7 +4788,7 @@ scenarios.documents = async (page) => {
   // What did not answer is not "none", and asking again finds them.
   const silent = (route) => (route.request().postData()?.includes('"folder_documents"') ? route.abort() : route.continue());
   await page.route("**/rpc", silent);
-  await page.locator('.side-row[data-view="documents"]').click();
+  await openDocuments();
   await page.getByText("Not everything answered").waitFor();
   await page.waitForTimeout(700);
   await shot(page, "documents-silent");
@@ -4782,7 +4796,7 @@ scenarios.documents = async (page) => {
   await page.getByRole("button", { name: "Look again" }).click();
   await row("Prices.csv").waitFor();
 
-  await page.locator('.side-row[data-view="documents"]').click();
+  await openDocuments();
   await row("Prices.csv").waitFor();
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForTimeout(250);

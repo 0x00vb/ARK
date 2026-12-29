@@ -1307,7 +1307,7 @@ async function arkChats() {
   const running = (chat) => chat.working || state.working.some(w => w.session === chat.id);
   return waitingFirst((await transport.call("sessions", { general: true }) || [])
     .filter(chat => (chat.turns > 0 || running(chat)) && !hidden.has(chat.project))
-    .map(chat => ({ id: chat.id, title: chat.title || "Untitled chat", updated_at: chat.updated_at, project: chat.project, folder: chat.project_name,
+    .map(chat => ({ id: chat.id, title: chat.title || "Untitled chat", updated_at: chat.updated_at, project: chat.project, folder: chat.project_name, model: chat.model,
       mark: asking.has(chat.id) ? "asking" : running(chat) ? "working" : null })));
 }
 
@@ -1319,7 +1319,7 @@ const waitingFirst = (chats) => [...chats].sort((a, b) => (RANK[a.mark] ?? 2) - 
 /// call answers for every agent, whichever chat is shown: an agent on another computer is asked there.
 async function agentChats(entry) {
   const rows = await transport.call("agent_chats", { agent: entry.name, project: entry.project });
-  return waitingFirst((Array.isArray(rows) ? rows : []).map(row => ({ id: row.id, title: row.title || "Untitled chat", updated_at: row.updated_at, default: !!row.default, turns: row.turns || 0,
+  return waitingFirst((Array.isArray(rows) ? rows : []).map(row => ({ id: row.id, title: row.title || "Untitled chat", updated_at: row.updated_at, default: !!row.default, turns: row.turns || 0, model: row.model,
     mark: row.asking ? "asking" : row.running ? "working" : null })));
 }
 
@@ -2779,6 +2779,7 @@ function registerWork() {
   };
   store.on(count);
   waiting.on(count);
+  waiting.on(() => sidebar.draw());
   for (const name of ["ark:approval", "ark:approval_closed"]) window.ark.on(name, () => queueMicrotask(count));
   document.addEventListener("ark:scope", count);
   window.ark.on("ark:orch", (m) => { sections.heard(m); if (m.ref) return; if (hasAgentView()) store.heard(m); });
@@ -2865,6 +2866,7 @@ async function start() {
     history: (entry) => openHistory(entry),
     openView: fromSidebar,
     showChats,
+    unseen: () => waiting?.items || [],
     kept: () => keptRows(),
   });
   sidebarGrip(appEl, $("#sidebar-grip"), toggleSidebar, toast);

@@ -200,11 +200,17 @@ export class Composer {
     i.style.height = `${Math.min(i.scrollHeight, 240)}px`;
     this.paintChips();
     this.form.dataset.empty = String(!i.value.trim() && !this.images?.length && !this.hasChips());
+    this.paintSend();
     this.updateSlash();
   }
 
   chatId() {
     return this.chat?.()?.id || "";
+  }
+
+  /// Send is off with nothing to send; while a turn runs the empty box's button is Stop.
+  paintSend() {
+    this.send.disabled = this.form.dataset.empty !== "false" && this.form.dataset.running !== "true";
   }
 
   hasChips() {
@@ -222,6 +228,7 @@ export class Composer {
       h("button", { type: "button", title: "Remove", "aria-label": `Remove ${chip.label}`, onclick: () => { removeChip(chat, id); this.focus(); } }, icon("x")))));
     this.chips.hidden = !chips.length;
     this.form.dataset.empty = String(!this.input.value.trim() && !this.images.length && !chips.length);
+    this.paintSend();
   }
 
   // ---- images --------------------------------------------------------------------------------
@@ -286,6 +293,7 @@ export class Composer {
   setRunning(on) {
     this.running = on;
     this.form.dataset.running = String(on);
+    this.paintSend();
     this.send.setAttribute("aria-label", on ? "Stop" : "Send");
     this.input.placeholder = on ? "Message the agent" : this.placeholder || "Ask anything";
   }

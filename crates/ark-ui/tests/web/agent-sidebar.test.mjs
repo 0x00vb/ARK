@@ -57,8 +57,9 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     execution_mode: "auto", execution_mode_revision: 0,
   };
   const generalChats = general || [
-    { id: "chat-a", title: "First draft", turns: 2, updated_at: iso(2 * HOUR), project: "a", project_name: "Notes" },
-    { id: "chat-b", title: "Garden plan", turns: 3, updated_at: iso(HOUR), project: "b", project_name: "Writing" },
+    // Older than the hours a chat stays under its agent.
+    { id: "chat-a", title: "First draft", turns: 2, updated_at: iso(5 * HOUR), project: "a", project_name: "Notes" },
+    { id: "chat-b", title: "Garden plan", turns: 3, updated_at: iso(4 * HOUR), project: "b", project_name: "Writing" },
   ];
   let releaseAgents = null;
   const control = { holdConversations: null, failConversations: false, agentsCalls: 0, scheduleCalls: [], made: 0, holdSave: null, refuseSave: null, failAgents, holdAgents: holdAgents ? new Promise((done) => { releaseAgents = done; }) : null };
@@ -141,7 +142,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     transcript: () => [],
     groups: () => [{ id: "g1", name: "Launch team", members: [{ project: "a", agent: "Mia" }, { project: "b", agent: "Writer" }], updated_ms: now - 3 * HOUR }],
     places: () => ({ here: "This computer", places: [] }),
-    attention_all: () => ({ items: [], notes: [], away: [] }),
+    attention_all: () => control.attention || ({ items: [], notes: [], away: [] }),
     plugins: () => [], computers: () => [],
     context: () => ({ total: 0, budget: 64000 }),
     dictation_status: () => ({ status: "unavailable" }),
@@ -310,9 +311,8 @@ test("tiles: ARK and pins in pin order, two at least; rows after by latest activ
   await fixture(async (page) => {
     const order = await keys(page);
     assert.deepEqual(order.slice(0, 2), [["tile", "ark"], ["tile", "c/Editor"]]);
-    assert.deepEqual(order.slice(2, 6), [["row", "a/Mia"], ["row", "b/Writer"], ["row", "d/Scout"], ["row", "e/Planner"]]);
-    assert.deepEqual(order.slice(2).map(([kind]) => kind), Array(order.length - 2).fill("row"));
-    assert.equal(order.at(-1)[1], "b/Mia", "the oldest last");
+    // Under the tiles: by project, the latest first within each.
+    assert.deepEqual(order.slice(2), ["a/Mia", "a/Builder", "b/Writer", "b/Critic", "b/Mia", "d/Scout", "e/Planner", "f/Archivist"].map((key) => ["row", key]));
     // Pin from the tile menu: it moves after the pins, the menu offers Unpin next time.
     await agent(page, "f", "Archivist").click({ button: "right" });
     await page.getByRole("menuitem", { name: "Pin", exact: true }).click();
@@ -416,7 +416,7 @@ test("an attention event that is not about a link leaves the agents alone", () =
 test("an agent in another folder opens its latest chat there; latest click wins",() => fixture(async (page, { calls }) => {
   await agent(page, "b", "Writer").click();
   await page.getByText("Chat with Writer conv-2", { exact: true }).waitFor();
-  const conversationsCall = calls.find((call) => call.method === "agent_chats");
+  const conversationsCall = calls.find((call) => call.method === "agent_chats" && call.params.agent === "Writer");
   assert.deepEqual(conversationsCall.params, { agent: "Writer", project: "b" });
   assert.deepEqual(calls.filter((call) => call.method === "open_project").map((call) => call.params.id), ["b"]);
   assert.deepEqual(await page.evaluate(() => window.opened.at(-1)), { name: "Writer", project: "b", conversation: "conv-2" });
@@ -630,11 +630,13 @@ test("Search lists agents' chats, a running one too, and nothing from a hidden f
 // An agent on another computer keeps its chats there, and this computer has no record of them. Search
 // lists them by name and opens one there; it said "Some results are not available" before.
 test("Search lists an agent on another computer and opens its chat there", () => fixture(async (page, { control }) => {
+  await page.locator("#agents .agent-live-row").first().waitFor();
+  const asked = control.placedChatsCalls;
   const titles = await searchRows(page);
   assert.equal(await page.locator(".palette-note").count(), 0, "no warning for an agent of another computer");
   assert.ok(titles.includes("Scout notes") && titles.includes("Scout plan"), `${titles}`);
   assert.equal(await page.locator(".palette-item", { hasText: "Scout plan" }).locator(".palette-item-main .palette-hint").textContent(), "Scout", "the row says whose chat it is, not where it runs");
-  assert.equal(control.placedChatsCalls, 1, "asked the agent's computer through this one");
+  assert.equal(control.placedChatsCalls, asked + 1, "asked the agent's computer through this one");
   await page.locator(".palette-input").fill("scout notes");
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => window.openedAt);
@@ -779,8 +781,9 @@ test("New chat with an agent on a computer that does not answer says so and open
 // An agent on another computer shows what it does there: the mark, its line and its chats at work.
 test("an agent on another computer shows Needs you and its chats at work under it, and a click opens that chat there", () => fixture(async (page) => {
   const scout = page.locator('#agents .agent-item[data-key="a/Scout"]');
-  await scout.locator(".agent-sub").waitFor();
-  assert.equal(await scout.locator(".agent-sub").textContent(), "Needs you");
+  // Said once: the waiting chat under the row says it, and the row keeps its mark.
+  await scout.locator('.agent-mark[data-mark="asking"]').waitFor();
+  assert.equal(await scout.getByText("Needs you").count(), 0);
   const live = page.locator('#agents .agent-item[data-agent="a/Scout"] .agent-live-row');
   assert.deepEqual(await live.evaluateAll((rows) => rows.slice(0, 2).map((row) => row.querySelector(".agent-live-title").textContent)), ["Fix the pay button", "Release notes"]);
   assert.equal(await live.nth(0).getAttribute("data-mark"), "asking");
@@ -1057,7 +1060,9 @@ test("the foot of the rail holds the app's views, then the person, who opens Set
   const board = page.locator('#sidebar-views [data-view="board"]');
   assert.equal(await board.getAttribute("aria-label"), "Board");
   const top = async (selector) => page.locator(selector).evaluate((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2));
-  assert.ok(await top('#sidebar-views [data-view="board"]') < await top("#open-settings"), "the person is last");
+  const [above, person] = [await board.boundingBox(), await profile.boundingBox()];
+  assert.ok(Math.abs(above.x + above.width / 2 - person.x - person.width / 2) <= 1, "in one column");
+  assert.equal(Math.round(person.y - above.y - above.height), 4, "the person is right under the app's views");
   await board.click();
   await page.getByText("Board view").waitFor();
   assert.equal(await board.getAttribute("aria-current"), "page");
@@ -2166,7 +2171,8 @@ test("an agent row lists its chats at work under it, waiting first, and a click 
   assert.deepEqual(await live.evaluateAll((rows) => rows.slice(0, 2).map((row) => row.querySelector(".agent-live-title").textContent)), ["Fix the pay button", "Release notes"]);
   assert.equal(await live.nth(0).getAttribute("data-mark"), "asking");
   assert.equal(await live.nth(1).getAttribute("data-mark"), "working");
-  assert.equal(await builder.locator(".agent-sub").textContent(), "Needs you");
+  assert.equal(await builder.locator(".agent-sub").textContent(), "Latest with Builder", "the waiting chat under it says it needs the person");
+  assert.equal(await builder.locator('.agent-mark[data-mark="asking"]').count(), 1);
   await live.nth(1).click();
   await page.waitForFunction(() => window.opened.at(-1)?.conversation === "c2");
   assert.deepEqual(await page.evaluate(() => window.opened.at(-1)), { name: "Builder", project: "a", conversation: "c2" });
@@ -2177,58 +2183,73 @@ test("an agent row lists its chats at work under it, waiting first, and a click 
   assert.equal(await page.locator('#agents .agent-item[data-key="e/Planner"] .agent-sub').textContent(), "2 working");
 }, { agents: liveRows() }));
 
-test("one chat at work adds no row under the agent: the agent opens it; its line says Working", () => fixture(async (page) => {
+test("one chat at work shows under its agent, and the agent's line says Working", () => fixture(async (page) => {
   const scout = page.locator('#agents .agent-item[data-key="d/Scout"]');
-  await scout.locator(".agent-sub").waitFor();
-  assert.equal(await page.locator('#agents .agent-item[data-agent="d/Scout"]').count(), 0);
+  const chats = page.locator('#agents .agent-item[data-agent="d/Scout"] .agent-live-row');
+  await chats.first().waitFor();
+  assert.equal(await chats.count(), 1);
   assert.equal(await scout.locator(".agent-sub").textContent(), "Working");
-  assert.equal(await page.locator('#agents .agent-item[data-key="b/Writer"] .agent-sub').textContent(), "Latest with Writer");
   assert.equal(await page.locator('#agents .agent-item[data-key="c/Editor"] .agent-sub').textContent(), "Latest with Editor", "no listed chat: the last answer");
-  assert.equal(await page.locator("#agents .agent-live-row[data-mark]").count(), 4, "Builder's two and Planner's two");
+  assert.equal(await page.locator("#agents .agent-live-row[data-mark]").count(), 5, "Builder's two, Planner's two and Scout's one");
 }, { agents: liveRows() }));
 
-const manyChats = () => ({ "b:Writer": ["Garden plan", "Letter", "Invoice", "Old draft"].map((title, i) => ({ id: `w-${i}`, title, updated_at: iso((i + 1) * HOUR), turns: 2, running: null, asking: false, default: i === 1 })) });
-test("an agent opens in the sidebar to its last three chats, a click opens one, and it stays open after a reload", () => fixture(async (page, { control }) => {
-  const writer = page.locator('#agents .agent-item[data-key="b/Writer"]');
-  const chats = page.locator('#agents .agent-item[data-agent="b/Writer"]:not([data-leaving]) .agent-live-row');
-  const more = writer.locator(".agent-more");
-  await writer.waitFor();
-  assert.equal(await more.getAttribute("aria-expanded"), "false");
-  const calls = control.agentChatsCalls || 0;
-  await more.click();
+const manyChats = () => ({ "b:Writer": [["Garden plan", 2], ["Letter", 1], ["Invoice", 2.5], ["Too old", 4], ["Old but new to me", 30]].map(([title, hours], i) => ({ id: `w-${i}`, title, updated_at: iso(hours * HOUR), turns: 2, running: null, asking: false, default: i === 1, model: i ? undefined : "codex:gpt" })) });
+const chatsOf = (page, key) => page.locator(`#agents .agent-item[data-agent="${key}"]:not([data-leaving]) .agent-live-row`);
+
+test("an agent's chats show while they matter, at most three, the newest first, each with its model and state", () => fixture(async (page, { control, emit }) => {
+  const chats = chatsOf(page, "b/Writer"), titles = () => chats.locator(".agent-live-title").allTextContents();
   await chats.nth(2).waitFor();
-  assert.deepEqual(await chats.locator(".agent-live-title").allTextContents(), ["Garden plan", "Letter", "Invoice"]);
-  assert.deepEqual(await chats.locator(".agent-when").allTextContents(), ["1h", "2h", "3h"]);
-  assert.equal(await more.getAttribute("aria-expanded"), "true");
-  assert.equal(control.agentChatsCalls, calls + 1, "read once");
-  await shot(page, "agent-open-light");
-  await chats.nth(2).click();
-  await page.waitForFunction(() => window.opened.at(-1)?.conversation === "w-2");
-  await page.reload();
-  await page.locator("#agents .agent-btn").first().waitFor({ state: "attached" });
-  await page.evaluate(() => window.ark.view({ id: "agent-chat", title: "Chat", agentConversation: true, render: () => ({ update() {} }) }));
+  assert.deepEqual(await titles(), ["Letter", "Garden plan", "Invoice"]);
+  assert.equal(await page.locator(".agent-more").count(), 0, "nothing to open");
+  assert.equal(await chats.locator(".agent-live-state[data-state]").count(), 0);
+  // Something not seen yet matters, however old, and goes ahead of what was only used.
+  control.attention = { items: [{ id: "f1", kind: "finished", project: "b", agent: "Writer", chat: "w-4" }], notes: [], away: [] };
+  await emit({ kind: "attention" });
+  await page.locator('#agents .agent-live-state[data-state="new"]').waitFor();
+  assert.deepEqual(await titles(), ["Letter", "Garden plan", "Old but new to me"]);
+  assert.equal(await chats.nth(2).getAttribute("aria-label"), "Old but new to me, Writer, new");
+  await page.evaluate(() => window.ark.modelPicker({ label: (d) => d, render() {}, mark: (spec) => window.ark.h("b", spec) }));
+  await page.evaluate(() => window.ark.refreshSidebar());
+  await page.waitForFunction(() => [...document.querySelectorAll(".agent-live-model")].some((m) => m.textContent === "codex:gpt"));
+  await shot(page, "chats-that-matter");
+}, { conversations: manyChats() }));
+
+test("no chat row comes or goes under the pointer or the focus, and the left arrow goes back to its agent", () => fixture(async (page, { control, emit }) => {
+  const chats = chatsOf(page, "b/Writer");
   await chats.nth(2).waitFor();
-  // The arrows close and open it, and go back from a chat to its agent.
+  const arrive = () => { control.attention = { items: [{ id: "f1", kind: "finished", project: "b", agent: "Writer", chat: "w-4" }], notes: [], away: [] }; return emit({ kind: "attention" }); };
+  await chats.nth(0).hover();
+  await arrive();
+  await page.waitForTimeout(400);
+  assert.deepEqual(await chats.locator(".agent-live-title").allTextContents(), ["Letter", "Garden plan", "Invoice"], "held under the pointer");
+  await page.mouse.move(900, 400);
+  await chats.filter({ hasText: "Old but new to me" }).waitFor();
   await chats.nth(1).focus();
   await page.keyboard.press("ArrowLeft");
   assert.equal(await page.evaluate(() => document.activeElement.dataset.key), "b/Writer");
-  await page.keyboard.press("ArrowLeft");
-  await page.waitForFunction(() => !document.querySelector('#agents .agent-item[data-agent="b/Writer"]:not([data-leaving])'));
-  await page.keyboard.press("ArrowRight");
-  await chats.nth(2).waitFor();
 }, { conversations: manyChats() }));
 
-test("an agent whose chats cannot be read says so and closes again", () => fixture(async (page, { control }) => {
-  const more = page.locator('#agents .agent-item[data-key="b/Writer"] .agent-more');
-  await more.waitFor();
+test("an agent whose chats cannot be read stands alone, with no error", () => fixture(async (page, { control }) => {
   control.failConversations = true;
-  await more.click();
-  await page.locator("#toast", { hasText: "Could not load the chats with Writer" }).waitFor();
-  assert.equal(await more.getAttribute("aria-expanded"), "false");
-  control.failConversations = false;
-  await more.click();
-  await page.locator('#agents .agent-item[data-agent="b/Writer"] .agent-live-row').first().waitFor();
+  await page.evaluate(() => window.ark.refreshSidebar());
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator("#agents .agent-live-row").count(), 0);
+  assert.equal(await page.locator("#toast", { hasText: "Could not" }).count(), 0);
 }));
+
+test("with every project shown the rows are grouped under their project's name; one project needs none", async () => {
+  await fixture(async (page) => {
+    const heads = page.locator("#agents .agents-head");
+    await heads.first().waitFor();
+    assert.deepEqual(await heads.allTextContents(), ["Folder A", "Folder B", "Folder D", "Folder E", "Folder F"]);
+    await page.locator("#agents-scope").click();
+    await page.getByRole("menuitem", { name: "Folder B" }).click();
+    await page.waitForFunction(() => !document.querySelector("#agents .agents-head"));
+  }, { agents: agentRows(8), pins: [["c", "Editor"]] });
+  await fixture(async (page) => {
+    assert.equal(await page.locator("#agents .agents-head").count(), 0);
+  }, { agents: agentRows(5, { projects: ["a"], twin: false }) });
+});
 
 test("a tile's chats at work come after the tiles with its face, and the arrows reach them", () => fixture(async (page) => {
   const live = page.locator('#agents .agent-item[data-agent="a/Builder"] .agent-live-row');
@@ -2265,10 +2286,10 @@ for (const [theme, width] of [["light", 1180], ["dark", 1180], ["light", 760]]) 
 test("⌘1 to ⌘9 count agents, not their chats at work", () => fixture(async (page) => {
   await page.locator("#agents .agent-live-row").first().waitFor();
   const agents = await page.locator("#agents .agent-btn:not(.agent-live-row)").evaluateAll((buttons) => buttons.map((b) => b.dataset.key));
-  const index = agents.indexOf("f/Archivist");
+  const index = agents.indexOf("e/Planner");
   assert.ok(index > 0 && index < 9, `${agents}`);
   await page.keyboard.press(`Meta+${index + 1}`);
-  await page.waitForFunction(() => window.opened.at(-1)?.name === "Archivist");
+  await page.waitForFunction(() => window.opened.at(-1)?.name === "Planner");
 }, { agents: liveRows(), desktop: true }));
 
 // Now, Plan, Notes and the one search field: the person's work across projects.
@@ -2789,7 +2810,7 @@ test("an empty page has its picture at one height, and names nobody the person d
 
 test("with Settings open, no agent reads as chosen", () => fixture(async (page) => {
   const chosen = () => page.locator('.sidebar [aria-current="true"], .sidebar [aria-current="page"]').evaluateAll((all) => all.map((el) => el.id || el.dataset.key));
-  assert.deepEqual((await chosen()).map((id) => (id === "rail-chats" ? id : "agent")), ["rail-chats", "agent"], "a place in the rail and an agent in the list");
+  assert.deepEqual(await chosen(), ["rail-chats", "ark"], "a place in the rail and an agent in the list");
   await page.locator("#open-settings").click();
   await page.waitForFunction(() => document.querySelector("#open-settings").getAttribute("aria-current") === "true");
   assert.deepEqual(await chosen(), ["open-settings"]);
@@ -2825,11 +2846,11 @@ test("the rail holds the places, the sections and the plugins, and arrow keys wa
   await page.evaluate(() => window.ark.view({ id: "agent-chat", title: "Chat", agentConversation: true, render: () => ({}) }));
   await page.locator('#rail [data-view="section:clients"]').waitFor();
   await page.locator('#rail [data-view="plugin:a/till"]').waitFor();
-  await page.locator('#rail [data-view="documents"]').waitFor();
+  await page.locator('#rail [data-view="notes"]').waitFor();
   await page.evaluate(() => window.ark.setting({ id: "account", title: "Account", render(el) { el.textContent = "Account section"; } }));
   await page.locator("#open-settings").waitFor();
   const names = await railNames(page);
-  assert.deepEqual(names.slice(0, 7), ["Chats", "Now", "Plan", "Notes", "Documents", "Clients", "Till"], `${names}`);
+  assert.deepEqual(names.slice(0, 6), ["Chats", "Now", "Plan", "Notes", "Clients", "Till"], `${names}`);
   assert.match(names.at(-1), /ettings/);
   assert.equal(await page.locator("#sidebar-rows button").count(), 0, "no row is listed twice");
   const current = () => page.locator('#rail [aria-current="page"], #rail [aria-current="true"]').evaluateAll((all) => all.map((el) => el.getAttribute("aria-label")));
@@ -2876,33 +2897,63 @@ test("on a narrow window the drawer holds the rail, and Chats keeps it open", ()
   await page.waitForFunction(() => document.querySelector("#app").dataset.drawer === "closed" && document.querySelector("#app").dataset.view === "now");
 }, { width: 390, scheds: {} }));
 
-test("the window buttons of macOS cover nothing", () => fixture(async (page) => {
+/// Every control that shows inside the area of the macOS window buttons: 84 px by the header.
+const underWindowButtons = (page) => page.evaluate(() => [...document.querySelectorAll('button, a, input, textarea, select, [role="separator"], [tabindex="0"]')].flatMap((el) => {
+  if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return [];
+  const r = el.getBoundingClientRect();
+  return r.width && r.height && r.left < 84 && r.top < 52 && r.right > 0 && r.bottom > 0 ? [el.id || el.className] : [];
+}));
+
+test("no control sits where macOS draws its window buttons: open, hidden and compact", () => fixture(async (page) => {
   await page.evaluate(() => { document.querySelector("#app").dataset.os = "macos"; });
-  const clear = () => page.evaluate(() => ["#rail-chats", ".panel-title", "#reveal-sidebar", "#session-title"].flatMap((s) => {
-    const el = document.querySelector(s);
-    if (!el?.checkVisibility({ visibilityProperty: true })) return [];
-    const r = el.getBoundingClientRect(), left = r.left + (parseFloat(getComputedStyle(el).paddingLeft) || 0);
-    return left < 78 && r.top < 40 && r.width ? [s] : [];
-  }));
-  assert.deepEqual(await clear(), []);
+  assert.equal(await page.evaluate(() => document.querySelector("#app").dataset.shell), "desktop");
+  const check = async (state) => {
+    await page.waitForTimeout(400);
+    assert.deepEqual(await underWindowButtons(page), [], state);
+  };
+  await check("open");
+  await page.locator("#sidebar-grip").focus();
+  await page.keyboard.press("Home");
+  await check("open at its narrowest");
   await page.keyboard.press("Meta+b");
-  await page.waitForTimeout(400);
-  assert.deepEqual(await clear(), []);
+  await check("hidden");
+  await page.keyboard.press("Meta+b");
+  await page.setViewportSize({ width: 700, height: 800 });
+  await check("compact, drawer closed");
+  await page.locator("#reveal-sidebar").click();
+  await check("compact, drawer open");
 }, { desktop: true }));
 
-test("sections that do not fit the window's height are behind More", () => fixture(async (page, { control }) => {
+test("in a short window More takes the sections first, and the app's views and the person stay", () => fixture(async (page, { control, emit }) => {
   const many = Array.from({ length: 14 }, (_, i) => ({ ...clients, id: `s${i}`, title: `List ${i}` }));
   control.sections = ({ project, op }) => (project === "a" && op !== "rows" ? { sections: many.map((section) => ({ section, rows: 0 })), offers: [], decimals: {} } : { sections: [], offers: [], rows: [], names: {}, count: 0, totals: {}, counts: {}, more: false });
   await page.reload();
+  await page.evaluate(() => {
+    window.ark.view({ id: "agent-chat", title: "Chat", agentConversation: true, render: () => ({}) });
+    window.ark.view({ id: "marketplace", title: "Plugins", icon: "workspace", nav: "Plugins", render() {} });
+    window.ark.setting({ id: "account", title: "Account", render() {} });
+  });
   await page.locator('#rail [data-view="section:s0"]').waitFor();
+  const outside = () => page.evaluate(() => ['#rail-chats', '#sidebar-views [data-view="marketplace"]', '#open-settings'].filter((selector) => {
+    const r = document.querySelector(selector).getBoundingClientRect();
+    return !r.height || r.top < 0 || r.bottom > innerHeight;
+  }));
+  const shown = () => page.locator("#rail-kept .rail-btn:visible").evaluateAll((all) => all.map((b) => b.title));
   await page.setViewportSize({ width: 1180, height: 520 });
   await page.locator("#rail-more").waitFor();
-  const inside = await page.evaluate(() => [...document.querySelectorAll("#rail button")].filter((b) => !b.hidden && b.offsetParent).every((b) => b.getBoundingClientRect().bottom <= innerHeight));
-  assert.ok(inside, "every button of the rail is in the window");
+  assert.deepEqual(await outside(), []);
+  assert.deepEqual((await shown()).slice(0, 4), ["Now", "Plan", "Notes", "List 0"], "sections go first");
   await page.locator("#rail-more").click();
   await page.locator(".popover button", { hasText: "List 13" }).click();
   await page.waitForFunction(() => document.querySelector("#app").dataset.view === "section:s13");
   assert.equal(await page.locator("#rail-more").getAttribute("aria-current"), "page");
+  await page.setViewportSize({ width: 1180, height: 200 });
+  await page.waitForTimeout(200);
+  assert.deepEqual(await outside(), [], "nothing outside the list of places is ever cut");
+  assert.ok((await shown()).length < 5, `${await shown()}`);
+  await emit({ kind: "approval", id: 7, session: "", project: "a", line: "Send the invoice", request: { agent: "Mia", action: "mail.send" }, choices: [{ label: "Allow", decision: "allow_once" }] });
+  await page.waitForFunction(() => document.querySelector("#rail-more").getAttribute("aria-label") === "More, 1 waiting for you");
+  assert.equal(await page.locator("#rail-more").getAttribute("title"), "More, 1 waiting for you");
   await page.setViewportSize({ width: 1180, height: 1400 });
   await page.locator("#rail-more").waitFor({ state: "hidden" });
 }, { scheds: {} }));

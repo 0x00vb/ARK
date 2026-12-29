@@ -1729,7 +1729,7 @@ const tomorrow = async (page) => {
   await page.getByRole("button", { name: "Month", exact: true }).click();
   const day = page.locator(`.cal-date-group[data-date="${dayOf(1)}"]`);
   if (!await day.count()) await page.getByRole("button", { name: "Next period" }).click();
-  await day.locator(".cal-event", { hasText: "Sum up the week" }).waitFor();
+  await day.locator(".cal-event", { hasText: "Check the site is up" }).waitFor();
   return day;
 };
 
@@ -1737,7 +1737,7 @@ test("Schedules on a calendar shows schedules, due board items and the connected
   control.calendars = calendars(); control.connected = connected();
   const day = await tomorrow(page);
   await day.locator(".cal-event", { hasText: "Call with Ada" }).waitFor();
-  assert.deepEqual(await day.locator(".cal-event-title").allTextContents(), ["Publish the post", "Check the site is up", "Sum up the week", "Call with Ada"]);
+  assert.deepEqual(await day.locator(".cal-event-title").allTextContents(), ["Publish the post", "Check the site is up", "Call with Ada"]);
   assert.equal(await day.locator(".cal-event", { hasText: "Check the site" }).locator(".cal-event-time").textContent(), "\u00d712", "work that repeats all day is one line");
   await shot(page, "schedules-calendar-month-light");
   await day.locator(".cal-date").click();
@@ -1755,22 +1755,18 @@ test("Schedules on a calendar shows schedules, due board items and the connected
 }, { scheds: twoFolders() }));
 
 test("a month leaves a daily schedule to Week and Day", () => fixture(async (page, { control }) => {
-  control.calendars = calendars(); control.connected = connected();
-  await openSchedules(page);
-  await page.getByRole("button", { name: "Month", exact: true }).click();
-  const daily = page.locator(".cal-event", { hasText: "Sum up the week" });
-  // The connected calendar says the month was read.
-  await page.locator(".cal-event", { hasText: "Call with Ada" }).or(page.getByRole("button", { name: "Next period" })).first().waitFor();
-  await page.waitForTimeout(600);
+  control.calendars = calendars();
+  const day = await tomorrow(page);
+  const daily = day.locator(".cal-event", { hasText: "Sum up the week" });
   assert.equal(await daily.count(), 0);
-  await page.getByRole("button", { name: "Week", exact: true }).click();
-  if (!await daily.count()) await page.getByRole("button", { name: "Next period" }).click();
-  await daily.first().waitFor();
-}, { scheds: (() => { const rows = twoFolders(); rows.a[0].when = { at: "09:00", days: [] }; return rows; })() }));
+  await day.locator(".cal-date").click();
+  await daily.waitFor();
+}, { scheds: twoFolders() }));
 
 test("a schedule opens the list's own editor from the calendar, and an empty hour makes one at that time", () => fixture(async (page, { control }) => {
   control.calendars = calendars();
   const day = await tomorrow(page);
+  await day.locator(".cal-date").click();
   await day.locator(".cal-event", { hasText: "Sum up the week" }).click();
   const form = page.locator(".sched-form");
   assert.equal(await form.locator("textarea").inputValue(), "Sum up the week");
@@ -1779,7 +1775,6 @@ test("a schedule opens the list's own editor from the calendar, and an empty hou
   await page.keyboard.press("Escape");
   await page.locator(".sched-form").waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => document.activeElement?.title), "Sum up the week", "focus goes back to the event");
-  await day.locator(".cal-date").click();
   const column = page.locator(".cal-days.day .cal-date-group");
   await page.locator(".cal-hours").evaluate((e) => { e.scrollTop = 0; });
   await column.click({ position: { x: 300, y: 48 * 6 + 30 } });
@@ -3080,6 +3075,7 @@ test("a list a plugin works with is not in the rail beside the plugin", () => fi
 
 for (const coarse of [false, true]) test(`Search names commands with no type words and ${coarse ? "no keys on touch" : "keys for a keyboard"}`, () => fixture(async (page) => {
   await page.evaluate(() => window.ark.view({ id: "one-file", title: "One file", resourceScoped: true, render: () => ({}) }));
+  if (coarse) await page.locator("#reveal-sidebar").click();
   await page.locator("#search-chats").click();
   await page.locator('#chat-search-results[aria-busy="false"]').waitFor();
   const rows = await page.locator(".palette-item").allInnerTexts();

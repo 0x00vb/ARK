@@ -1,16 +1,16 @@
 // One row of a section: its fields, and what links to it. The same form makes a row and changes it.
 
 import { h, clear, icon } from "./dom.js";
-import { dropIntoProject } from "./drop.js";
+import { fileSquares } from "./section-files.js";
 import { inputs } from "./section-inputs.js";
-import { isAmount, parse, refusal, show, showNamed, showWhole, shownFields } from "./section-values.js";
+import { filesOf, isAmount, mergedFiles, parse, refusal, show, showNamed, showWhole, shownFields } from "./section-values.js";
 import { Refused } from "./section-store.js";
 
 const FOUND = 8;
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /// What an input shows for `value`: a day as the date control keeps it, an id as it is.
-const typedOf = (field, value, by) => (isAmount(field) || field.kind === "text" ? show(field, value, by) : value?.[field.kind] || "");
+const typedOf = (field, value, by) => (field.kind === "file" ? filesOf(value?.file) : isAmount(field) || field.kind === "text" ? show(field, value, by) : value?.[field.kind] || "");
 
 /// `at` is the section as the store lists it. `row` is null for a new one, which starts with
 /// `start`. `saved(key, row, undo)` after a save; `leave()` closes; `open(section, row, start)`
@@ -24,7 +24,8 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
   const first = row?.values || start;
   const typed = Object.fromEntries(fields.map((f) => [f.id, kept.words?.[f.id] ?? typedOf(f, first[f.id], by)]));
   const parts = new Map();
-  let base = row, saving = false, gone = false, sent = kept.sent || null;
+  let base = row, saving = false, gone = false, sent = kept.sent || null, sending = 0;
+  const uploads = [];
 
   const box = h("div.sched-form.sect-form", { role: "group", "aria-label": row ? show(fields[0], row.values[fields[0].id]) : `New in ${section.title}` });
   const why = h("p.sched-why", { role: "alert" });
@@ -33,7 +34,7 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
   const drop = row ? h("button.btn.ghost.small.sched-delete", { type: "button", disabled: true, onclick: () => remove(base) }, "Delete") : null;
 
   const before = (f) => (base ? base.values : start)[f.id];
-  const changed = (f) => typed[f.id] !== typedOf(f, before(f), by);
+  const changed = (f) => !same(typed[f.id], typedOf(f, before(f), by));
   /// What was typed is kept until it is saved or cancelled, also when the window closes.
   const keep = () => {
     const words = Object.fromEntries(fields.filter(changed).map((f) => [f.id, typed[f.id]]));
@@ -42,7 +43,7 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
     ready();
   };
   const away = () => !!store.find(section.id)?.away;
-  const ready = () => { save.disabled = saving || gone || away() || !typed[fields[0].id].trim() || (!!base && !fields.some(changed)); };
+  const ready = () => { save.disabled = saving || gone || sending > 0 || away() || !typed[fields[0].id].trim() || (!!base && !fields.some(changed)); };
   const say = (f, words) => { const p = parts.get(f.id); p.why.textContent = words || ""; p.element.toggleAttribute("data-wrong", !!words); };
   const set = (f, value) => { typed[f.id] = value; say(f, ""); keep(); };
 
@@ -90,49 +91,40 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
 
   function file(f) {
     const files = ark.at({ ...(at.location || { ...ark.summary().location, project: at.project }), session: at.chat || "" });
-    const input = h("input", { type: "file", hidden: true });
     // Without a chat of that project no file can be opened; and while its computer has not said
-    // where its files are, nothing is put on this one instead.
+    // where its files are, nothing is put on this one instead. The list asks again by itself.
     const nowhere = !at.chat || !!at.place && !at.location;
-    const add = (from) => !nowhere && dropIntoProject(files, from, progress, ({ added }) => { if (added?.[0]) { set(f, added[0]); put(); } });
-    input.onchange = () => { if (input.files.length) add({ files: [input.files[0]] }); input.value = ""; };
-    const progress = h("div.sect-progress");
-    const control = h("div.sect-file");
-    const put = () => {
-      const path = typed[f.id];
-      control.replaceChildren(input, ...(path ? [
-        h("button.sect-pick", { type: "button", disabled: nowhere, onclick: () => files.openFile(path) }, icon("file"), h("span.sect-found-name", path.split("/").pop())),
-        h("button.icon-btn", { type: "button", "aria-label": `Take ${f.label} out`, onclick: () => { set(f, ""); put(); } }, icon("x")),
-      ] : [h("button.btn.small", { type: "button", disabled: nowhere, onclick: () => input.click() }, "Choose a file")]), progress);
-    };
-    control.ondragover = (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); e.stopPropagation(); } };
-    control.ondrop = (e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); e.stopPropagation(); add(e.dataTransfer); };
+    const squares = fileSquares({ ark, files: nowhere ? null : files, label: f.label, change: (paths) => set(f, paths), busy: (on) => { sending += on ? 1 : -1; ready(); } });
+    const put = () => squares.set(typed[f.id], { edit: true, away: nowhere || away() });
+    uploads.push({ stop: squares.stop, put });
     put();
-    return { control, put };
+    return { control: squares.element, put };
   }
 
   const own = { link, file };
   for (const f of fields) {
     const { control, put } = own[f.kind]?.(f) || inputs[f.kind](f, { typed: () => typed[f.id], set: (text) => set(f, text), wrong: (words) => say(f, words), by });
     const theirs = h("div.sect-theirs"), wrong = h("p.sched-why");
-    const element = h("div.sect-field", { "data-field": f.id }, h("span.sect-label", { "aria-hidden": "true" }, f.label), control, wrong, theirs);
+    const element = h("div.sect-field", { "data-field": f.id, "data-kind": f.kind === "file" ? f.kind : null }, h("span.sect-label", { "aria-hidden": "true" }, f.label), control, wrong, theirs);
     parts.set(f.id, { element, put, why: wrong, theirs });
     box.append(element);
   }
   box.append(links, why, h("div.sched-actions", h("div.sched-left", drop), h("div.sched-right", h("button.btn.ghost.small", { type: "button", onclick: cancel }, "Cancel"), save)));
 
-  const wordsFor = (error) => error instanceof Refused ? refusal(error.refused, section) : { at: null, words: "Not saved. Try again." };
+  const wordsFor = (error) => error instanceof Refused ? refusal(error.refused, section) : { at: null, words: error.message?.startsWith("Update ARK") ? error.message : "Not saved. Try again." };
 
   /// The row changed elsewhere: what the person did not touch follows it, and what they did
   /// shows the other value beside theirs.
   function take(now) {
     if (!base || now.rev === base.rev) return;
-    const mine = fields.filter(changed);
+    const mine = fields.filter(changed), was = base.values;
     base = now;
     for (const f of fields) {
       const { put, theirs } = parts.get(f.id), other = typedOf(f, now.values[f.id], by);
       clear(theirs);
       if (!mine.includes(f)) { typed[f.id] = other; put(); continue; }
+      // Files merge: nobody has to choose between an order and a new photo.
+      if (f.kind === "file") { typed[f.id] = mergedFiles(filesOf(was[f.id]?.file), typed[f.id], other); put(); continue; }
       if (typed[f.id] === other) continue;
       const use = h("button.btn.ghost.small", { type: "button", onclick: () => { typed[f.id] = other; put(); clear(theirs); keep(); } }, "Use this");
       theirs.append(h("span.sect-found-name", showWhole(f, now.values[f.id], by) || "Empty"), use);
@@ -178,7 +170,8 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
     }
   }
 
-  function cancel() { store.setDraft(id, null); leave(); }
+  const stop = () => { for (const u of uploads) u.stop(); };
+  function cancel() { stop(); store.setDraft(id, null); leave(); }
 
   async function readLinks() {
     const got = await store.ask(at, "row", { row: base.id }).catch((error) => error);
@@ -204,10 +197,10 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
   }
 
   box.onkeydown = (e) => {
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); leave(); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); stop(); leave(); }
     if (e.key === "Enter" && !e.isComposing && !e.target.closest("button, select") && (e.metaKey || e.ctrlKey || !e.shiftKey)) { e.preventDefault(); void submit(); }
   };
   ready();
   if (row) void readLinks();
-  return { element: box, focus: () => box.querySelector("textarea, input")?.focus(), again: () => { ready(); if (drop && away()) drop.disabled = true; if (base && !saving) void readLinks(); } };
+  return { element: box, focus: () => box.querySelector("textarea, input")?.focus(), again: () => { ready(); for (const u of uploads) u.put(); if (drop && away()) drop.disabled = true; if (base && !saving) void readLinks(); } };
 }

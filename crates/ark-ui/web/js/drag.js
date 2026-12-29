@@ -5,7 +5,7 @@
 
 const MOVED = 5;
 
-export function draggable(el, { target, drop }) {
+export function draggable(el, { target, drop, done }) {
   el.addEventListener("pointerdown", (down) => {
     if (down.button !== 0 || down.pointerType === "touch" || down.target.closest("input, select, textarea, [data-no-drag]")) return;
     let ghost = null, over = null;
@@ -48,6 +48,7 @@ export function draggable(el, { target, drop }) {
       addEventListener("click", swallow, { capture: true, once: true });
       setTimeout(() => removeEventListener("click", swallow, true), 0);
       if (dropped && at) drop(at.value);
+      done?.();
     };
     const swallow = (e) => { e.preventDefault(); e.stopPropagation(); };
     const up = () => end(true), cancel = () => end(false);

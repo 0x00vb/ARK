@@ -4341,7 +4341,7 @@ scenarios.sections = async (page) => {
   await page.locator(".side-row", { hasText: "Studio jobs" }).click();
   const poster = (lane) => view.locator(`.bd-col[data-state="${lane}"] .bd-card`, { hasText: "Poster" });
   await poster("a").click();
-  assert.ok(await panel.getByRole("button", { name: "Choose a file" }).isDisabled(), "no file lands on this computer instead");
+  assert.ok(await panel.locator(".sect-add").isDisabled(), "no file lands on this computer instead");
   await page.keyboard.press("Escape");
   await poster("a").focus();
   await page.keyboard.press("Shift+ArrowRight");
@@ -4846,8 +4846,8 @@ scenarios.documents = async (page) => {
   const list = page.locator(".sect:visible");
   await list.getByRole("button", { name: "New", exact: true }).click();
   await list.getByLabel("Name", { exact: true }).fill("Ana");
-  await list.locator('.sect-file input[type="file"]').setInputFiles({ name: "Deal.csv", mimeType: "text/csv", buffer: Buffer.from("item,sum\nSailboat,900\n") });
-  await list.locator(".sect-file .sect-pick", { hasText: "Deal.csv" }).click();
+  await list.locator('.sect-files input[type="file"]').setInputFiles({ name: "Deal.csv", mimeType: "text/csv", buffer: Buffer.from("item,sum\nSailboat,900\n") });
+  await list.locator('.sect-square[data-path$="Deal.csv"]').click();
   await page.getByText("Sailboat").first().waitFor();
   await list.locator(".sched-panel").getByRole("button", { name: "Save" }).click();
   await list.locator(".sect-row", { hasText: "Ana" }).waitFor();

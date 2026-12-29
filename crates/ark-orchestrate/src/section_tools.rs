@@ -315,7 +315,9 @@ pub(crate) fn describe(section: &Section, sections: &[Section]) -> Json {
                     json!(format!("amount in {}", String::from(currency.clone())))
                 }
                 FieldKind::Date => json!("date, YYYY-MM-DD"),
-                FieldKind::File => json!("the path of a file in the project"),
+                FieldKind::File => {
+                    json!("the path of a file in the project; up to 10, one a line")
+                }
                 FieldKind::Choice { options } => json!(options
                     .iter()
                     .filter(|o| !o.removed)

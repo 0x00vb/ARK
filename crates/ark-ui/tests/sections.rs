@@ -508,3 +508,67 @@ async fn a_new_section_is_offered_whole_and_one_save_keeps_it() {
         json!([])
     );
 }
+
+#[tokio::test]
+async fn a_list_of_files_goes_out_and_comes_back_as_it_was() {
+    let w = Window::open().await;
+    let shape = json!({ "id": "x", "title": "Cabins", "fields": [
+        { "id": "name", "label": "Name", "kind": "text" },
+        { "id": "photos", "label": "Photos", "kind": "file" }] });
+    let offered = w
+        .person("offer", json!({ "proposal": "new", "shape": shape }))
+        .await
+        .unwrap();
+    let saved = w
+        .person("save", json!({ "offer": offered["offer"]["id"] }))
+        .await
+        .unwrap();
+    let (section, photos) = (
+        &saved["section"]["id"],
+        &saved["section"]["fields"][1]["id"],
+    );
+    let name = &saved["section"]["fields"][0]["id"];
+    let list = json!({ "file": ["p/b.jpg", "p/a, 2.jpg"] });
+    let one = json!({ "file": "p/a.jpg" });
+    let add = json!([
+        { "op": "add", "section": section, "row": "k-0", "values": { name.as_str().unwrap(): { "text": "Lake" }, photos.as_str().unwrap(): list } },
+        { "op": "add", "section": section, "row": "k-1", "values": { name.as_str().unwrap(): { "text": "Farm" }, photos.as_str().unwrap(): one } }]);
+    let wrote = w
+        .person("write", json!({ "key": "k", "ops": add }))
+        .await
+        .unwrap();
+    assert_eq!(wrote, json!({}));
+    let all = json!({ "section": section });
+    let before = w.person("rows", all.clone()).await.unwrap()["rows"].clone();
+
+    let file = w.person("export", all.clone()).await.unwrap();
+    let again = json!({ "section": section, "text": file["text"] });
+    let shown = w.person("preview", again).await.unwrap();
+    assert_eq!(
+        (&shown["count"], &shown["change_count"], &shown["same"]),
+        (&json!(0), &json!(0), &json!(2)),
+        "{shown}"
+    );
+
+    let read = w
+        .agent("sections.read", json!({ "section": "Cabins" }))
+        .await
+        .unwrap();
+    let rows = read["rows"].clone();
+    w.agent(
+        "sections.write",
+        json!({ "section": "Cabins", "rows": rows }),
+    )
+    .await
+    .unwrap();
+    let after = w.person("rows", all).await.unwrap()["rows"].clone();
+    for (before, after) in before
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(after.as_array().unwrap())
+    {
+        assert_eq!(before["values"], after["values"]);
+    }
+    assert_eq!(after[1]["values"][photos.as_str().unwrap()], list);
+}

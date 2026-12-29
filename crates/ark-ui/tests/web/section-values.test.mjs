@@ -100,3 +100,20 @@ test("an amount with no cents is short where it is asked to be, and a number alo
   assert.equal(en.showNamed(stock, { number: "0" }), "Stock 0");
   assert.match(en.showNamed(price, { money: -90000 }), /^[-−]\$ 900$/);
 });
+
+test("one file is sent as a text, as an older ARK reads it, and several as a list", async () => {
+  const { filesOf, mergedFiles, parse, show } = await import("../../web/js/section-values.js");
+  const field = { id: "p", label: "Photos", kind: "file" };
+  assert.deepEqual(parse(field, []), { value: null });
+  assert.deepEqual(parse(field, ["a.jpg"]), { value: { file: "a.jpg" } });
+  assert.deepEqual(parse(field, ["b.jpg", "a.jpg"]), { value: { file: ["b.jpg", "a.jpg"] } });
+  assert.deepEqual(filesOf("a.jpg"), ["a.jpg"]);
+  assert.equal(show(field, { file: "shop/a.jpg" }), "a.jpg");
+  assert.equal(show(field, { file: ["a.jpg", "b.jpg", "c.jpg"] }), "3");
+  // Two windows order the same photos: the other order shows, and the new photo stays.
+  assert.deepEqual(mergedFiles(["a", "b", "c"], ["b", "a", "c", "new"], ["c", "b", "a"]), ["c", "b", "a", "new"]);
+  // One ordered them and the other only added: the order stays.
+  assert.deepEqual(mergedFiles(["a", "b", "c"], ["c", "a", "b"], ["a", "b", "c", "d"]), ["c", "a", "b", "d"]);
+  // What either took out stays out.
+  assert.deepEqual(mergedFiles(["a", "b", "c"], ["b", "c"], ["a", "c", "x"]), ["c", "x"]);
+});

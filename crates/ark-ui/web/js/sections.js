@@ -151,11 +151,13 @@ function sectionView(el, ark, store, kept, id, params, count) {
       charted = got && { how, got };
       el.dataset.old = String(!!at.away);
       draw();
-    } catch {
+    } catch (error) {
       if (mine !== asked || !alive) return;
       el.dataset.old = String(!!found);
       read = true;
       draw();
+      // Only the person can fix this one.
+      if (!found && error.message?.startsWith("Update ARK")) { table.hidden = true; stage.hidden = false; stage.replaceChildren(emptyState({ line: error.message })); }
       clearTimeout(load.again);
       load.again = setTimeout(() => { if (alive && !el.closest("[hidden]")) void load(); }, 3000);
     } finally { if (mine === asked) reading = false; }

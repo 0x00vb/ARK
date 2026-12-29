@@ -432,10 +432,26 @@ pub fn source(root: &Path, rel: &str) -> Result<File, Error> {
     })
 }
 
-/// A file the window shows as itself (a PDF, an image): its bytes, its media type and version.
+/// The media type of a video a page plays. No format reads one, so it is only shown.
+fn video_type(rel: &str) -> Option<&'static str> {
+    let ext = Path::new(rel).extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "mp4" => Some("video/mp4"),
+        "mov" => Some("video/quicktime"),
+        "webm" => Some("video/webm"),
+        _ => None,
+    }
+}
+
+/// A file the window shows as itself (a PDF, an image, a video): its bytes, its media type and version.
 /// Other kinds are drawn from what they read as ([`File::page`]) and are refused here.
 pub fn media(root: &Path, rel: &str) -> Result<(Vec<u8>, String, String), Error> {
     let path = inside(root, rel)?;
+    if let Some(media_type) = video_type(rel) {
+        let bytes = read_bytes(&path, rel)?;
+        let version = version_of(&bytes);
+        return Ok((bytes, media_type.to_string(), version));
+    }
     let media_type = match kind_of(rel) {
         Kind::Pdf => "application/pdf".to_string(),
         Kind::Image => {
@@ -602,6 +618,20 @@ mod tests {
             (std::io::Error::other("ordinary failure"), true),
         ] {
             assert_eq!(io_error_message(&error, windows), error.to_string());
+        }
+    }
+
+    #[test]
+    fn a_video_is_shown_as_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        for (name, kind) in [
+            ("a.mp4", "video/mp4"),
+            ("b.MOV", "video/quicktime"),
+            ("c.webm", "video/webm"),
+        ] {
+            std::fs::write(dir.path().join(name), [0, 1, 2]).unwrap();
+            let (bytes, media_type, _) = media(dir.path(), name).unwrap();
+            assert_eq!((bytes, media_type.as_str()), (vec![0, 1, 2], kind));
         }
     }
 

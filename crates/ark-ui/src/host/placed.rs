@@ -1346,7 +1346,11 @@ fn refreshed(
 /// computer: say the one thing that helps.
 fn older(place: &str, error: anyhow::Error) -> anyhow::Error {
     let words = error.to_string();
-    if words.contains("unknown variant") || words.starts_with("That operation is not open to") {
+    // The last: a field with several files, which it reads as one path (ADR 0174).
+    if words.contains("unknown variant")
+        || words.contains("invalid type: sequence, expected a string")
+        || words.starts_with("That operation is not open to")
+    {
         anyhow::anyhow!("Update ARK on {place} to do this from here")
     } else {
         error
@@ -1424,6 +1428,23 @@ mod tests {
         .unwrap();
         assert_eq!(kept.folder.as_deref(), Some("/a"));
         assert!(kept.own_folder);
+    }
+
+    #[test]
+    fn an_old_computer_is_told_to_update_for_several_files() {
+        // What an ARK whose file field held one path says of a row with two.
+        #[derive(Debug, serde::Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Before {
+            #[allow(dead_code)]
+            File(String),
+        }
+        let list = json!({ "file": ["a.jpg", "b.jpg"] });
+        let real = serde_json::from_value::<Before>(list).unwrap_err();
+        assert_eq!(
+            older("vps", anyhow::Error::new(real)).to_string(),
+            "Update ARK on vps to do this from here"
+        );
     }
 
     #[test]

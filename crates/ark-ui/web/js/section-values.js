@@ -12,6 +12,16 @@ const LATIN_POINT = POINT === "٫" ? "." : POINT;
 const whole = new Intl.NumberFormat(NUMBERS, { useGrouping: true });
 
 export const label = (field) => field.label;
+/// The paths a file field holds, in order. One is kept as a text, several as a list.
+export const filesOf = (held) => (held ? [].concat(held) : []);
+/// Two windows changed the files of one row, both from `was`: what either added stays, what
+/// either took out goes. The other window's order wins when it changed the order, else this one's.
+export function mergedFiles(was, mine, theirs, most = 10) {
+  const moved = theirs.filter((path) => was.includes(path)).join("\n") !== was.filter((path) => theirs.includes(path)).join("\n");
+  const [order, other] = moved ? [theirs, mine] : [mine, theirs];
+  const stays = (path) => (mine.includes(path) || !was.includes(path)) && (theirs.includes(path) || !was.includes(path));
+  return [...order.filter(stays), ...other.filter((path) => stays(path) && !order.includes(path))].slice(0, most);
+}
 export const shownFields = (section) => section.fields.filter((f) => !f.removed);
 export const isAmount = (field) => field.kind === "money" || field.kind === "number";
 export const options = (field) => (field.options || []).filter((o) => !o.removed);
@@ -56,7 +66,7 @@ export function show(field, value, { names = {}, decimals = {}, short = false } 
     case "date": { const at = day(held); return (at.getFullYear() === new Date().getFullYear() ? near : far).format(at); }
     case "choice": return optionOf(field, held)?.label || "";
     case "link": return names[held] || "";
-    case "file": return held.split("/").pop();
+    case "file": { const paths = filesOf(held); return paths.length > 1 ? written(String(paths.length)) : paths[0].split("/").pop(); }
     default: return held;
   }
 }
@@ -118,6 +128,8 @@ function plainNumber(text) {
 /// What a person typed or picked, as the runtime keeps it: `{ value }`, null when empty, or
 /// `{ wrong }` with the words to show.
 export function parse(field, text, { decimals = {} } = {}) {
+  // Typed as a list, and kept as a text while it is one, which an older ARK reads.
+  if (field.kind === "file") { const paths = filesOf(text); return { value: paths.length ? { file: paths.length > 1 ? paths : paths[0] } : null }; }
   const typed = String(text ?? "").trim();
   if (!typed) return { value: null };
   if (!isAmount(field)) return { value: { [field.kind]: typed } };

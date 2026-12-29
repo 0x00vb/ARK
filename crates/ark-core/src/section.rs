@@ -19,6 +19,7 @@ pub const MAX_LABEL: usize = 80;
 pub const MAX_ALSO: usize = 20;
 pub const MAX_TEXT: usize = 4000;
 pub const MAX_ID: usize = 64;
+pub const MAX_FILES: usize = 10;
 /// The largest amount a page (IEEE doubles) reads exactly.
 pub const MAX_MONEY: i64 = (1 << 53) - 1;
 
@@ -259,7 +260,7 @@ pub enum FieldKind {
     Link {
         section: String,
     },
-    /// A file of the project, by its path in it.
+    /// Up to [`MAX_FILES`] files of the project, in order.
     File,
 }
 
@@ -314,7 +315,55 @@ pub enum Value {
     Date(Day),
     Choice(String),
     Link(String),
-    File(String),
+    File(Files),
+}
+
+/// The files of one field, by their paths in the project, in order: never none, none twice.
+/// One is kept as a text, as it was before a field held several, so an older ARK reads it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Paths", into = "Paths")]
+pub struct Files(pub Vec<String>);
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Paths {
+    One(String),
+    Several(Vec<String>),
+}
+
+impl From<Paths> for Files {
+    fn from(paths: Paths) -> Self {
+        match paths {
+            Paths::One(path) => Self(vec![path]),
+            Paths::Several(paths) => Self(paths),
+        }
+    }
+}
+
+impl From<Files> for Paths {
+    fn from(Files(mut paths): Files) -> Self {
+        match paths.len() {
+            1 => Self::One(paths.remove(0)),
+            _ => Self::Several(paths),
+        }
+    }
+}
+
+impl Files {
+    /// One path a line: how a list is written and read as text.
+    pub fn from_lines(text: &str) -> Self {
+        let lines = text.lines().filter(|line| !line.is_empty());
+        Self(lines.map(str::to_string).collect())
+    }
+
+    fn check(&self) -> bool {
+        let mut seen = BTreeSet::new();
+        (1..=MAX_FILES).contains(&self.0.len())
+            && self
+                .0
+                .iter()
+                .all(|path| is_inside(path) && seen.insert(path))
+    }
 }
 
 /// Values to write, by field. `None` clears one.
@@ -444,7 +493,7 @@ pub(crate) fn check_label(label: &str) -> Result<()> {
 fn is_inside(path: &str) -> bool {
     let plain = |part: &str| !["", ".", ".."].contains(&part);
     path.chars().count() <= MAX_TEXT
-        && !path.contains(['\\', '\0', ':'])
+        && !path.contains(['\\', '\0', ':', '\n', '\r'])
         && path.split('/').all(plain)
 }
 
@@ -702,7 +751,7 @@ impl Field {
                     .ok_or_else(|| SectionError::UnknownOption(text.to_string()))?,
             ),
             FieldKind::Link { .. } => Value::Link(text.to_string()),
-            FieldKind::File => Value::File(text.to_string()),
+            FieldKind::File => Value::File(Files::from_lines(text)),
         })
     }
 
@@ -714,8 +763,11 @@ impl Field {
         };
         let name = |id: &str| names.get(id).map(|name| name.to_lowercase());
         match (a, b) {
-            (Value::Text(a), Value::Text(b)) | (Value::File(a), Value::File(b)) => {
-                a.to_lowercase().cmp(&b.to_lowercase())
+            (Value::Text(a), Value::Text(b)) => a.to_lowercase().cmp(&b.to_lowercase()),
+            (Value::File(a), Value::File(b)) => {
+                a.0.join("\n")
+                    .to_lowercase()
+                    .cmp(&b.0.join("\n").to_lowercase())
             }
             (Value::Number(a), Value::Number(b)) => a.cmp(b),
             (Value::Money(a), Value::Money(b)) => a.cmp(b),
@@ -746,10 +798,8 @@ impl Field {
             (_, Value::Number(number)) => number.to_string(),
             (_, Value::Money(minor)) => minor.to_string(),
             (_, Value::Date(day)) => day.0.clone(),
-            (
-                _,
-                Value::Text(text) | Value::Choice(text) | Value::Link(text) | Value::File(text),
-            ) => text.clone(),
+            (_, Value::Text(text) | Value::Choice(text) | Value::Link(text)) => text.clone(),
+            (_, Value::File(files)) => files.0.join("\n"),
         }
     }
 
@@ -786,8 +836,8 @@ impl Field {
             (FieldKind::Choice { .. }, _) => wrong("one of its options"),
             (FieldKind::Link { .. }, Value::Link(id)) => check_id(id),
             (FieldKind::Link { .. }, _) => wrong("a row of its section"),
-            (FieldKind::File, Value::File(path)) if is_inside(path) => Ok(()),
-            (FieldKind::File, _) => wrong("the path of a file in the project"),
+            (FieldKind::File, Value::File(files)) if files.check() => Ok(()),
+            (FieldKind::File, _) => wrong("up to 10 files of the project, each once"),
         }
     }
 }
@@ -832,6 +882,40 @@ mod tests {
         ] {
             assert!(!takes(path), "{path}");
         }
+        let held = |paths: &[&str]| {
+            let value = Value::File(Files(paths.iter().map(|p| p.to_string()).collect()));
+            field.check(&value).is_ok()
+        };
+        let many: Vec<String> = (0..11).map(|n| format!("p/{n}.jpg")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        assert!(held(&many[..10]));
+        for paths in [&many[..], &[], &["a.jpg", "a.jpg"], &["a.jpg", "b\nc.jpg"]] {
+            assert!(!held(paths), "{paths:?}");
+        }
+    }
+
+    #[test]
+    fn one_file_is_kept_as_before_and_several_are_one_path_a_line() {
+        let field = Field {
+            id: "f".into(),
+            label: "Photos".into(),
+            kind: FieldKind::File,
+            removed: false,
+            also: Vec::new(),
+        };
+        for (text, stored) in [
+            ("a.jpg", json!({ "file": "a.jpg" })),
+            ("b.jpg\na.jpg", json!({ "file": ["b.jpg", "a.jpg"] })),
+        ] {
+            let value = field.read(text).unwrap();
+            assert_eq!(serde_json::to_value(&value).unwrap(), stored);
+            assert_eq!(serde_json::from_value::<Value>(stored).unwrap(), value);
+            assert_eq!(field.show(&value), text);
+        }
+        assert_eq!(
+            field.read("b.jpg\r\na.jpg\n").unwrap(),
+            field.read("b.jpg\na.jpg").unwrap()
+        );
     }
 
     fn row(section: &Section) -> Row {

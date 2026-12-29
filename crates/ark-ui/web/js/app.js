@@ -108,7 +108,7 @@ const views = new Map();
 // ---- the api views and app scripts use ------------------------------------------------------
 
 const api = {
-  h, icon, markdown,
+  h, icon, markdown, duration,
   fileSnapshots: () => !!state.fileSnapshots,
   // Whether this page's own runtime takes `task.images` in `submit_task` and `work_admit` (its
   // hello says so). A runtime without the flag drops them without saying so. A chat asks

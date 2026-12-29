@@ -5626,10 +5626,13 @@ impl Inner {
                 return self.limit(id, format!("time: {} hours", LONGEST_RUN.as_secs() / 3600));
             }
             if now >= active + most {
-                return self.limit(id, format!(
-                    "silence: nothing for {}",
-                    ark_os::time::duration(most.as_millis() as u64)
-                ));
+                return self.limit(
+                    id,
+                    format!(
+                        "silence: nothing for {}",
+                        ark_os::time::duration(most.as_millis() as u64)
+                    ),
+                );
             }
             tokio::time::sleep_until((active + most).min(end)).await;
         }

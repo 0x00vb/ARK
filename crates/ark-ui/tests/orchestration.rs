@@ -1858,94 +1858,61 @@ async fn an_agent_in_another_folder_ends_and_comes_back_from_the_chat_in_view() 
     }
 }
 
-/// ADR 0157: the window gives, reads and ends the grant that lets an agent use apps in runs
-/// nobody watches. Bad input never reaches the store.
+/// ADR 0181: the agent's setting is the one permission. Saving it from its details puts its chats
+/// in it, leaves one in Plan, and a new chat starts in it.
 #[tokio::test]
-async fn the_person_gives_reads_and_ends_an_agents_unattended_grant() {
+async fn an_agents_chats_follow_its_permission_when_the_person_sets_it() {
     let dir = tempfile::tempdir().unwrap();
     let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
-    let project = host.call("summary", json!({})).await.unwrap()["project"]["id"]
-        .as_str()
-        .unwrap()
-        .to_string();
-    host.call("spawn_agent", json!({"spec":{"name":"scout"}}))
-        .await
-        .unwrap();
-    let on = |extra: Value| {
-        let mut params = json!({"project": project, "agent": "scout"});
-        for (k, v) in extra.as_object().unwrap() {
-            params[k] = v.clone();
-        }
-        params
+    let set = |auto: bool, chats: bool| {
+        host.call(
+            "spawn_agent",
+            json!({ "spec": { "name": "scout", "allow_mutate": auto }, "chats": chats }),
+        )
     };
-    let none = host
-        .call("computer_unattended_get", on(json!({})))
-        .await
-        .unwrap();
-    assert!(none["grant"].is_null(), "off by default: {none}");
-
-    for bad in [
-        json!({"apps": ["Notes"], "days": 91}),
-        json!({"apps": ["Notes"], "days": 0}),
-        json!({"apps": [], "days": 7}),
-        json!({"apps": ["Notes"], "days": 7, "actions": ["menu"]}),
-    ] {
-        assert!(
-            host.call("computer_unattended_set", on(bad.clone()))
-                .await
-                .is_err(),
-            "{bad}"
-        );
-    }
-    assert!(host
-        .call("computer_unattended_get", on(json!({})))
-        .await
-        .unwrap()["grant"]
-        .is_null());
-
-    let set = host
-        .call(
-            "computer_unattended_set",
-            on(json!({"apps": ["Notes"], "days": 30, "sends_per_day": 3})),
-        )
-        .await
-        .unwrap();
-    assert_eq!(set["grant"]["apps"], json!(["Notes"]));
-    assert_eq!(set["grant"]["sends_per_day"], 3);
-    assert_eq!(set["grant"]["sends_per_run"], 8);
-    let days = (set["grant"]["expires_ms"].as_u64().unwrap()
-        - set["grant"]["created_ms"].as_u64().unwrap())
-        / 86_400_000;
-    assert_eq!(days, 30);
-    let read = host
-        .call("computer_unattended_get", on(json!({})))
-        .await
-        .unwrap();
-    assert_eq!(read["grant"], set["grant"]);
-
-    let revoked = host
-        .call("computer_unattended_revoke", on(json!({})))
-        .await
-        .unwrap();
-    assert_eq!(revoked["revoked"], true);
-    assert!(host
-        .call("computer_unattended_get", on(json!({})))
-        .await
-        .unwrap()["grant"]
-        .is_null());
-    for call in ["computer_unattended_get", "computer_unattended_revoke"] {
-        assert!(host
-            .call(call, json!({"project": "nowhere", "agent": "scout"}))
+    let new_chat = || async {
+        host.call("agent_conversation_start", json!({ "agent": "scout" }))
             .await
-            .is_err());
+            .unwrap()["conversation"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let mode = |chat: String| {
+        let host = host.clone();
+        async move {
+            let read = host.call("chat_read", json!({ "session": chat })).await;
+            let summary = read.unwrap()["summary"].clone();
+            (
+                summary["execution_mode"].as_str().unwrap().to_string(),
+                summary["execution_mode_revision"].as_u64().unwrap(),
+            )
+        }
+    };
+    set(true, true).await.unwrap();
+    let (work, plan) = (new_chat().await, new_chat().await);
+    assert_eq!(mode(work.clone()).await.0, "auto");
+    let (_, revision) = mode(plan.clone()).await;
+    host.call(
+        "chat_execution_mode",
+        json!({ "session": plan, "mode": "plan", "revision": revision }),
+    )
+    .await
+    .unwrap();
+
+    set(false, false).await.unwrap();
+    assert_eq!(mode(work.clone()).await.0, "auto", "another save of it");
+    set(false, true).await.unwrap();
+    assert_eq!(mode(work.clone()).await.0, "manual");
+    assert_eq!(mode(plan.clone()).await.0, "plan");
+    let later = new_chat().await;
+    assert_eq!(mode(later.clone()).await.0, "manual", "a new chat");
+
+    set(true, true).await.unwrap();
+    for chat in [work, later] {
+        assert_eq!(mode(chat).await.0, "auto");
     }
-    assert!(host
-        .call(
-            "computer_unattended_set",
-            json!({"project": project, "agent": "nobody", "apps": ["Notes"], "days": 7}),
-        )
-        .await
-        .is_err());
+    assert_eq!(mode(plan).await.0, "plan");
 }
 
 #[tokio::test]

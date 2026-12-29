@@ -67,10 +67,9 @@ pub use models::{AgentModels, ModelResolver, Models, ModelsBuilder, StoreLedger}
 pub use orchestrator::{
     agent_chat_scope, agent_threads, agent_threads_with, known, latest_thread_preview,
     person_tasks, said, valid_name, AgentThread, GeneralWorkResult, GeneralWorkStart,
-    GeneralWorkState, GrantWindow, GroupChange, Known, NamedProfile, Orchestrator,
-    OrchestratorBuilder, Said, UnattendedComputerGrant, WorkEntry, WorkFailure, WorkPage,
-    WorkReceipt, WorkRunRef, WorkTarget, WorkTemplate, EMPTY_ANSWER, INTERRUPTED, RESTARTED,
-    UNATTENDED_TOKENS_PER_DAY, WAITING_PERSON,
+    GeneralWorkState, GroupChange, Known, NamedProfile, Orchestrator, OrchestratorBuilder, Said,
+    WorkEntry, WorkFailure, WorkPage, WorkReceipt, WorkRunRef, WorkTarget, WorkTemplate,
+    EMPTY_ANSWER, INTERRUPTED, RESTARTED, UNATTENDED_TOKENS_PER_DAY, WAITING_PERSON,
 };
 pub use participants::chat_participants;
 pub use record::{

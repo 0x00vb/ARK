@@ -536,9 +536,6 @@ mod tests {
             "folder_documents",
             "folder_plugins",
             "plugin_call",
-            "computer_unattended_get",
-            "computer_unattended_set",
-            "computer_unattended_revoke",
             "",
         ] {
             assert!(allowed(call, &json!({})).is_err(), "{call}");

@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `ark_orchestrate::UnattendedComputerGrant` and `GrantWindow` are gone, with `Orchestrator::computer_unattended`, `set_computer_unattended` and `revoke_computer_unattended`, and the window calls `computer_unattended_get`, `_set` and `_revoke`. Set the agent's `allow_mutate` (ADR 0181).
+- `Orchestrator::acts_unasked` returns `bool`, not a `Result`.
+- `ark.action` has no `where: "team"`.
+
+### Changed
+
+- An agent has one permission, Auto or Ask first. It holds for its chats, its scheduled work, work from other agents and its use of apps. `spawn_agent` with `chats: true` puts its chats in it, and a new chat starts in it (ADR 0181).
+
+### Removed
+
+- "Use apps on its own" in an agent's details, and the menu on a project's heading.
+
 ## [0.80.0] - 2026-12-29
 
 ### Breaking

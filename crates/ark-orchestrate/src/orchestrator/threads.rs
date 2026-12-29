@@ -297,8 +297,7 @@ impl Orchestrator {
             return Err(OrchError::Terminated(agent.into()));
         }
         refuse_program(&record)?;
-        let session = Session::start(&self.inner.engine, &ProjectId(record.scope))?;
-        Ok(session.id().to_string())
+        Ok(self.inner.new_chat(&record)?.id().to_string())
     }
 
     /// The agent's default conversation, made now when it has none yet (it is made by its
@@ -314,9 +313,7 @@ impl Orchestrator {
         if let Some(id) = record.session {
             return Ok(id);
         }
-        let made = Session::start(&self.inner.engine, &ProjectId(record.scope))?
-            .id()
-            .to_string();
+        let made = self.inner.new_chat(&record)?.id().to_string();
         let kept = self
             .inner
             .update_agent(agent, |a| {

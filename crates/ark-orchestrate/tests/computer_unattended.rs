@@ -1,6 +1,6 @@
-//! ADR 0157: an agent the person gave a bounded grant uses the Computer in a scheduled run
-//! without asking, and asks as before outside it. The screen is the fake one; the model is a
-//! script.
+//! ADR 0181: an agent in Auto uses the Computer in work nobody watches without asking, one in Ask
+//! first asks, and what must have the person stops both. The screen is the fake one; the model is
+//! a script.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -124,27 +124,16 @@ fn world(screen: FakeScreen, plan: Vec<Completion>) -> World {
 }
 
 impl World {
-    async fn agent(&self) {
+    async fn agent(&self, auto: bool) {
         self.o
             .spawn(
                 AgentSpec::new("alfred")
                     .model("m")
                     .tools(["computer.*"])
-                    .allow_mutate(true),
+                    .allow_mutate(auto),
             )
             .await
             .unwrap();
-    }
-
-    fn grant(&self, apps: &[&str], change: impl FnOnce(&mut UnattendedComputerGrant)) {
-        let mut grant: UnattendedComputerGrant = serde_json::from_value(json!({
-            "agent": "alfred",
-            "apps": apps,
-            "expires_ms": now_ms() + 30 * 86_400_000u64,
-        }))
-        .unwrap();
-        change(&mut grant);
-        self.o.set_computer_unattended(grant).unwrap();
     }
 
     async fn scheduled_run(&self) -> TaskRecord {
@@ -173,13 +162,6 @@ impl World {
     }
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64
-}
-
 fn write_the_note() -> Vec<Completion> {
     vec![
         calls(vec![("computer.look", json!({ "app": "Notes" }))]),
@@ -196,10 +178,9 @@ fn notes() -> FakeScreen {
 }
 
 #[tokio::test]
-async fn a_scheduled_run_with_a_grant_drives_the_screen_unasked() {
+async fn a_scheduled_run_of_an_agent_in_auto_drives_the_screen_unasked() {
     let w = world(notes(), write_the_note());
-    w.agent().await;
-    w.grant(&["Notes"], |_| {});
+    w.agent(true).await;
     let run = w.scheduled_run().await;
     assert_eq!(run.state, TaskState::Done, "{:?}", run.error);
     assert!(w.asked().is_empty(), "{:?}", w.asked());
@@ -222,54 +203,30 @@ async fn a_scheduled_run_with_a_grant_drives_the_screen_unasked() {
     assert_eq!(by.len(), 2);
     assert!(
         by.iter()
-            .all(|g| g.as_deref().is_some_and(|g| g.starts_with("alfred@"))),
+            .all(|g| g.as_deref().is_some_and(|g| g == "alfred")),
         "{by:?}"
     );
 }
 
 #[tokio::test]
-async fn a_grant_given_while_the_run_goes_holds_the_same_send_cap() {
-    let screen = FakeScreen::new().app("WhatsApp", &[("button", "Chats")]);
-    let send = |text: &str| {
-        calls(vec![(
-            "computer.send",
-            json!({ "app": "WhatsApp", "recipient": "Me", "text": text }),
-        )])
-    };
-    let w = world(
-        screen,
-        vec![send("one"), send("two"), answer("sent one, not two")],
-    );
-    w.agent().await;
+async fn an_agent_set_to_ask_first_while_its_run_goes_asks_from_the_next_call() {
+    let w = world(notes(), write_the_note());
+    w.agent(true).await;
     let o = w.o.clone();
     *w.script.during.lock().unwrap() = Some(Box::new(move || {
-        let grant: UnattendedComputerGrant = serde_json::from_value(json!({
-            "agent": "alfred",
-            "apps": ["WhatsApp"],
-            "sends_per_run": 1,
-            "expires_ms": now_ms() + 30 * 86_400_000u64,
-        }))
-        .unwrap();
-        o.set_computer_unattended(grant).unwrap();
+        let spec = o.agent("alfred").unwrap().spec.allow_mutate(false);
+        tokio::spawn(async move { o.spawn(spec).await.unwrap() });
     }));
-    let run = w.scheduled_run().await;
-    assert_eq!(run.state, TaskState::Done, "{:?}", run.error);
-    assert!(w.asked().is_empty(), "{:?}", w.asked());
-    let results = w.script.results.lock().unwrap().clone();
-    assert_eq!(results.len(), 2, "{results:?}");
-    assert!(!results[0].contains("refused"), "{results:?}");
-    assert!(
-        results
-            .last()
-            .is_some_and(|r| r.contains("refused") && r.contains("this run")),
-        "{results:?}"
-    );
+    w.scheduled_run().await;
+    let asked: Vec<String> = w.asked().iter().map(|r| r.action.clone()).collect();
+    assert_eq!(asked.last().map(String::as_str), Some("computer.type"));
+    assert!(w.log().iter().all(|l| !l.contains("hola")), "{:?}", w.log());
 }
 
 #[tokio::test]
-async fn a_scheduled_run_without_a_grant_still_asks_once() {
+async fn a_scheduled_run_of_an_agent_in_ask_first_asks() {
     let w = world(notes(), write_the_note());
-    w.agent().await;
+    w.agent(false).await;
     let run = w.scheduled_run().await;
     assert_eq!(run.state, TaskState::Done, "{:?}", run.error);
     let asked: Vec<String> = w.asked().iter().map(|r| r.action.clone()).collect();
@@ -279,28 +236,6 @@ async fn a_scheduled_run_without_a_grant_still_asks_once() {
         "a no is never remembered"
     );
     assert!(w.log().is_empty(), "{:?}", w.log());
-}
-
-#[tokio::test]
-async fn a_grant_for_another_app_asks_as_without_one() {
-    let w = world(notes(), write_the_note());
-    w.agent().await;
-    w.grant(&["Mail"], |_| {});
-    w.scheduled_run().await;
-    assert_eq!(w.asked().len(), 2);
-    assert!(w.log().is_empty());
-}
-
-#[tokio::test]
-async fn a_revoked_or_expired_grant_asks_again() {
-    let w = world(notes(), write_the_note());
-    w.agent().await;
-    w.grant(&["Notes"], |_| {});
-    assert!(w.o.revoke_computer_unattended("alfred").unwrap());
-    assert!(!w.o.revoke_computer_unattended("alfred").unwrap());
-    assert!(w.o.computer_unattended("alfred").unwrap().is_none());
-    w.scheduled_run().await;
-    assert_eq!(w.asked().len(), 2);
 }
 
 #[tokio::test]
@@ -321,8 +256,7 @@ async fn a_qr_on_screen_pauses_the_run_and_says_why() {
         answer("stopped"),
     ];
     let w = world(screen, plan);
-    w.agent().await;
-    w.grant(&["WhatsApp"], |_| {});
+    w.agent(true).await;
     w.scheduled_run().await;
     let asked = w.asked();
     assert_eq!(asked.len(), 1, "{asked:?}");
@@ -336,34 +270,7 @@ async fn a_qr_on_screen_pauses_the_run_and_says_why() {
 }
 
 #[tokio::test]
-async fn the_daily_send_cap_refuses_the_send_and_the_run_still_ends_done() {
-    let screen = FakeScreen::new().app("WhatsApp", &[("button", "Chats")]);
-    let send = |text: &str| {
-        calls(vec![(
-            "computer.send",
-            json!({ "app": "WhatsApp", "recipient": "Me", "text": text }),
-        )])
-    };
-    let w = world(
-        screen,
-        vec![send("one"), send("two"), answer("sent one, not two")],
-    );
-    w.agent().await;
-    w.grant(&["WhatsApp"], |g| g.sends_per_day = 1);
-    let run = w.scheduled_run().await;
-    assert_eq!(run.state, TaskState::Done, "{:?}", run.error);
-    assert!(w.asked().is_empty(), "{:?}", w.asked());
-    let results = w.script.results.lock().unwrap().clone();
-    assert!(
-        results
-            .last()
-            .is_some_and(|r| r.contains("refused") && r.contains("today")),
-        "{results:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_quit_shortcut_is_refused_inside_the_grant_and_never_reaches_the_screen() {
+async fn a_quit_shortcut_is_refused_in_auto_and_never_reaches_the_screen() {
     let screen = FakeScreen::new().app("Notes", &[("button", "Save")]);
     let plan = vec![
         calls(vec![(
@@ -373,8 +280,7 @@ async fn a_quit_shortcut_is_refused_inside_the_grant_and_never_reaches_the_scree
         answer("done"),
     ];
     let w = world(screen, plan);
-    w.agent().await;
-    w.grant(&["Notes"], |_| {});
+    w.agent(true).await;
     w.scheduled_run().await;
     assert!(w.asked().is_empty());
     assert!(
@@ -395,8 +301,7 @@ async fn pictures_are_refused_when_screen_recording_is_off_and_the_rest_goes_on(
         answer("done"),
     ];
     let w = world(screen, plan);
-    w.agent().await;
-    w.grant(&["Notes"], |g| g.actions.push("see".into()));
+    w.agent(true).await;
     let run = w.scheduled_run().await;
     assert_eq!(run.state, TaskState::Done, "{:?}", run.error);
     assert!(w.asked().is_empty());
@@ -409,28 +314,18 @@ async fn pictures_are_refused_when_screen_recording_is_off_and_the_rest_goes_on(
 }
 
 #[tokio::test]
-async fn only_the_persons_methods_make_a_grant() {
-    let w = world(notes(), vec![]);
-    w.agent().await;
-    let mut grant: UnattendedComputerGrant = serde_json::from_value(json!({
-        "agent": "alfred", "apps": ["Notes"], "expires_ms": now_ms() + 100 * 86_400_000u64,
-    }))
-    .unwrap();
-    assert!(
-        w.o.set_computer_unattended(grant.clone()).is_err(),
-        "more than 90 days"
-    );
-    grant.expires_ms = now_ms() + 7 * 86_400_000;
-    grant.agent = "nobody".into();
-    assert!(matches!(
-        w.o.set_computer_unattended(grant),
-        Err(OrchError::UnknownAgent(_))
-    ));
-    let offered = ark_sdk::offered_tools(w.ark.engine(), w.ark.per_agent());
-    for name in offered.actions().iter().map(|d| d.name.clone()) {
-        assert!(
-            !name.contains("unattended") && !name.contains("grant"),
-            "{name} could reach the grant"
-        );
-    }
+async fn a_menu_item_that_deletes_is_refused_in_auto() {
+    let plan = vec![
+        calls(vec![(
+            "computer.menu",
+            json!({ "app": "Notes", "path": "Edit > Delete" }),
+        )]),
+        answer("done"),
+    ];
+    let w = world(notes(), plan);
+    w.agent(true).await;
+    w.scheduled_run().await;
+    assert!(w.asked().is_empty(), "{:?}", w.asked());
+    let results = w.script.results.lock().unwrap().clone();
+    assert!(results.iter().any(|r| r.contains("refused")), "{results:?}");
 }

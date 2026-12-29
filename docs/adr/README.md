@@ -225,3 +225,4 @@ Local integration decisions:
 - [0178-another-computer-reads-like-this-one-and-tailscale-is-offered](0178-another-computer-reads-like-this-one-and-tailscale-is-offered.md)
 - [0179-the-vault-keeps-logins-and-tokens-nothing-returns](0179-the-vault-keeps-logins-and-tokens-nothing-returns.md)
 - [0180-a-rail-of-places-beside-the-list](0180-a-rail-of-places-beside-the-list.md)
+- [0181-one-permission-per-agent](0181-one-permission-per-agent.md)

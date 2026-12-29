@@ -55,7 +55,6 @@ use crate::OrchError;
 
 mod admission;
 mod computer_unattended;
-pub use computer_unattended::{GrantWindow, UnattendedComputerGrant};
 mod elsewhere;
 mod exchange;
 mod general;
@@ -530,11 +529,23 @@ impl Orchestrator {
         self.inner.outside_thread(agent, program)
     }
 
-    /// Whether `agent` can change something with nobody answering: its `allow_mutate`, or a
-    /// grant to use the computer unattended. A program outside ARK never changes such an
-    /// agent.
-    pub fn acts_unasked(&self, agent: &str) -> Result<bool, OrchError> {
-        Ok(self.inner.acts_alone(agent) || self.computer_unattended(agent)?.is_some())
+    /// Whether `chat` holds work a program outside ARK gave `agent` (ADR 0163): it always asks.
+    pub fn holds_outside_work(&self, agent: &str, chat: &str) -> bool {
+        let st = self.inner.state.lock().unwrap();
+        st.tasks.values().any(|t| {
+            t.record.owner == agent
+                && !t.record.outside.is_empty()
+                && t.record.thread.as_deref() == Some(chat)
+        }) || st.schedules.values().any(|s| {
+            s.agent == agent
+                && !s.task.outside.is_empty()
+                && s.task.report_to.as_deref() == Some(chat)
+        })
+    }
+
+    /// Whether `agent` is in Auto: it changes things with nobody answering.
+    pub fn acts_unasked(&self, agent: &str) -> bool {
+        self.inner.acts_alone(agent)
     }
 
     pub fn agent(&self, name: &str) -> Option<AgentRecord> {
@@ -1263,48 +1274,6 @@ impl Orchestrator {
             .and_then(|t| st.tasks.get(t))
             .map(|t| &t.record);
         crate::ScheduleState::of(s, last)
-    }
-
-    /// The grant that lets `agent` use apps in runs nobody watches (ADR 0157), if the person
-    /// gave one. An expired one is returned too: the person sees that it ended.
-    pub fn computer_unattended(
-        &self,
-        agent: &str,
-    ) -> Result<Option<UnattendedComputerGrant>, OrchError> {
-        computer_unattended::load(
-            &self.inner.engine.store,
-            self.inner.project.id.as_str(),
-            agent,
-        )
-    }
-
-    /// Give or replace `agent`'s grant. Only the person's methods call this; no tool does.
-    pub fn set_computer_unattended(
-        &self,
-        grant: UnattendedComputerGrant,
-    ) -> Result<UnattendedComputerGrant, OrchError> {
-        match self.agent(&grant.agent) {
-            None => return Err(OrchError::UnknownAgent(grant.agent)),
-            Some(a) if a.state == AgentState::Terminated => {
-                return Err(OrchError::Terminated(grant.agent))
-            }
-            Some(_) => {}
-        }
-        computer_unattended::save(
-            &self.inner.engine.store,
-            self.inner.project.id.as_str(),
-            grant,
-        )
-    }
-
-    /// Take `agent`'s grant away. Runs already going ask from their next call. False when
-    /// there was none.
-    pub fn revoke_computer_unattended(&self, agent: &str) -> Result<bool, OrchError> {
-        computer_unattended::revoke(
-            &self.inner.engine.store,
-            self.inner.project.id.as_str(),
-            agent,
-        )
     }
 
     /// Stop a schedule. A run already working goes on (cancel its task to stop it); one only
@@ -5257,7 +5226,7 @@ impl Inner {
                 .and_then(|s| Session::open(&self.engine, s).ok().flatten())
             {
                 Some(s) => s,
-                None => match Session::start(&self.engine, &scope) {
+                None => match self.new_chat(&agent) {
                     Ok(s) => s,
                     Err(e) => return Attempt::Failed(e.to_string()),
                 },
@@ -5335,25 +5304,15 @@ impl Inner {
             .skills(catalog)
             .done_before(done);
 
-        // The grant for unattended runs is the person's, not an outside program's (ADR 0163).
-        if task.schedule.is_some() && task.outside.is_empty() {
-            match computer_unattended::load(&self.engine.store, self.project.id.as_str(), owner) {
-                Ok(Some(grant)) => {
-                    if let Err(why) = self.computer_preflight(&spec.tools, &grant) {
-                        return Attempt::Fatal(why);
-                    }
-                }
-                Ok(None) => {}
-                Err(error) => return Attempt::Fatal(error.to_string()),
-            }
-            // Always in place: a grant the person gives while the run goes is read at the next
-            // call and held to the same limits.
+        // Work nobody watches uses apps as the agent's setting says. A program outside ARK gets
+        // none of that (ADR 0163), and a chat's own mode decides in it.
+        if task.outside.is_empty()
+            && !self.follows_its_chat(&task)
+            && self.may_act_alone(&task, owner)
+        {
             harness = harness.standing(Arc::new(computer_unattended::ComputerUnattended::new(
-                self.engine.store.clone(),
-                self.project.id.as_str(),
+                self.clone(),
                 owner,
-                &self.slot_root(&task),
-                self.computer.clone(),
             )));
         }
         let session_id = session.id().to_string();
@@ -6529,6 +6488,15 @@ impl Inner {
             Some(thread) => Ok(thread),
             None => self.asking_chat(&ProjectId(scope), ark_core::ExecutionMode::Manual),
         }
+    }
+
+    /// A new chat of `agent`, in the agent's own setting: Auto, or Ask first.
+    pub(super) fn new_chat(&self, agent: &AgentRecord) -> Result<Session, OrchError> {
+        let mut session = Session::start(&self.engine, &ProjectId(agent.scope.clone()))?;
+        if !agent.spec.allow_mutate {
+            session.set_execution_mode(&self.engine, 0, ark_core::ExecutionMode::Manual)?;
+        }
+        Ok(session)
     }
 
     /// A new chat for a program's work, set to ask: what the person types there later reads

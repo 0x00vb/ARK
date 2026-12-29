@@ -799,6 +799,32 @@ impl Host {
             .transpose()
     }
 
+    /// Put every chat of `agent` in the agent's own setting, Auto or Ask first: the person set
+    /// one permission for all of it (ADR 0181). A chat in Plan stays there, and one that holds a
+    /// program's words goes on asking (ADR 0163).
+    pub(super) async fn chats_follow(
+        self: &Arc<Self>,
+        o: &Orchestrator,
+        agent: &AgentRecord,
+    ) -> anyhow::Result<()> {
+        let to = if agent.spec.allow_mutate {
+            ExecutionMode::Auto
+        } else {
+            ExecutionMode::Manual
+        };
+        for chat in Session::list(&self.engine, Some(&ProjectId(agent.scope.clone())))? {
+            if !general(&chat) || chat.mode() == to || chat.mode() == ExecutionMode::Plan {
+                continue;
+            }
+            if to != ExecutionMode::Auto
+                || !o.holds_outside_work(&agent.spec.name, chat.id.as_str())
+            {
+                self.set_chat_mode(chat.id.as_str(), &chat, to).await?;
+            }
+        }
+        Ok(())
+    }
+
     /// Put a chat in `to`, as the chat is stored in `record`.
     pub(super) async fn set_chat_mode(
         self: &Arc<Self>,

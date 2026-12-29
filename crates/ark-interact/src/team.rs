@@ -390,7 +390,7 @@ pub async fn check(
     let known = |n: &str| named.contains(n) || live(n);
     let unasked = |n: &str| -> Result<bool> {
         Ok(match o {
-            Some(o) if live(n) => o.acts_unasked(n)?,
+            Some(o) if live(n) => o.acts_unasked(n),
             _ => false,
         })
     };
@@ -776,7 +776,7 @@ pub async fn apply(
         for member in o.group_members(&setup.team)? {
             let own = o.agent(&member).is_some_and(|a| a.spec.made_by == program);
             ensure!(
-                own && !o.acts_unasked(&member)?,
+                own && !o.acts_unasked(&member),
                 "the team `{}` changed in ARK meanwhile: read it and try again",
                 setup.team
             );
@@ -1063,7 +1063,7 @@ pub fn status(o: &Orchestrator, program: &str) -> Result<Value> {
             "role": a.spec.role,
             "state": a.state,
             "waiting_for_person": waiting.contains(&a.name),
-            "acts_without_asking": o.acts_unasked(&a.name)?,
+            "acts_without_asking": o.acts_unasked(&a.name),
         }));
     }
     let board: Vec<Value> = o

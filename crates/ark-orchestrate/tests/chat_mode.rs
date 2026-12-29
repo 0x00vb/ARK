@@ -97,14 +97,6 @@ impl Provider for Model {
             let start = json!({ "to": "helper", "objective": "zzscreen started" });
             return Ok(step(&[("agents.start", start)]));
         }
-        if said.contains("zzgrantedmail") {
-            let click = json!({ "app": "Mail", "ref": 1, "name": "Go" });
-            return Ok(step(&[("computer.click", click)]));
-        }
-        if said.contains("zzgranted") {
-            let click = json!({ "app": "Notes", "ref": 1, "name": "Go" });
-            return Ok(step(&[("computer.click", click)]));
-        }
         if said.contains("zzscreen") {
             return Ok(step(&[
                 ("screen.look", json!({})),
@@ -999,10 +991,10 @@ async fn an_unanswered_question_keeps_the_run_waiting_until_it_is_stopped() {
 }
 
 /// ADR 0128: what asks once a turn runs in the person's own Auto turn and in work it starts
-/// (ADR 0107), and asks in a scheduled run (even of an agent that acts alone, and with no grant
-/// of its own). A no is never remembered, so each refused call asks.
+/// (ADR 0107), and in a scheduled run as its agent's setting says (ADR 0181). A no is never
+/// remembered, so each refused call asks.
 #[tokio::test]
-async fn the_screen_runs_in_auto_work_and_asks_in_a_scheduled_run() {
+async fn the_screen_runs_unasked_in_auto_work_and_in_a_scheduled_run_of_an_agent_in_auto() {
     let w = world(false);
     w.agent("ceo", |s| s.allow_mutate(true).delegates_to(["helper"]))
         .await;
@@ -1024,12 +1016,8 @@ async fn the_screen_runs_in_auto_work_and_asks_in_a_scheduled_run() {
         .unwrap();
     let id = w.o.run_schedule_now(&s.id).await.unwrap();
     w.o.wait(&id).await.unwrap();
-    assert_eq!(w.ran(), Vec::<String>::new(), "scheduled");
-    assert_eq!(
-        w.asked(),
-        strs(&["screen.look", "screen.click"]),
-        "scheduled"
-    );
+    assert_eq!(w.ran(), strs(&["screen.look", "screen.click"]), "scheduled");
+    assert_eq!(w.asked(), Vec::<String>::new(), "scheduled");
 
     for (mode, ran, asked) in [
         (
@@ -1056,75 +1044,4 @@ async fn the_screen_runs_in_auto_work_and_asks_in_a_scheduled_run() {
         assert_eq!(w.ran(), strs(&ran), "started from {mode:?}");
         assert_eq!(w.asked(), strs(&asked), "started from {mode:?}");
     }
-}
-
-/// ADR 0157: the person's grant for one agent lets its scheduled run use the Computer unasked
-/// inside the grant. Another app, work an agent starts and a chat that asks are not covered.
-#[tokio::test]
-async fn a_scheduled_run_with_a_grant_runs_the_screen_and_work_outside_it_still_asks() {
-    let w = world(false);
-    w.agent("ceo", |s| s.allow_mutate(true).delegates_to(["helper"]))
-        .await;
-    w.agent("helper", |s| s.allow_mutate(true)).await;
-    let chat = w.chat("ceo", ExecutionMode::Auto);
-    let grant: UnattendedComputerGrant = serde_json::from_value(json!({
-        "agent": "ceo",
-        "apps": ["Notes"],
-        "expires_ms": now_ms() + 7 * 86_400_000u64,
-    }))
-    .unwrap();
-    w.o.set_computer_unattended(grant).unwrap();
-    run_scheduled(&w, &chat, "zzgranted").await;
-    assert_eq!(w.ran(), strs(&["computer.click"]), "inside the grant");
-    assert_eq!(w.asked(), Vec::<String>::new(), "inside the grant");
-
-    w.reset();
-    run_scheduled(&w, &chat, "zzgrantedmail").await;
-    assert_eq!(
-        w.ran(),
-        Vec::<String>::new(),
-        "an app the grant does not name"
-    );
-    assert_eq!(
-        w.asked(),
-        strs(&["computer.click"]),
-        "an app the grant does not name"
-    );
-
-    w.reset();
-    let other = w.chat("ceo", ExecutionMode::Manual);
-    w.o.run("ceo", said("zzkickscreen").thread(&other))
-        .await
-        .unwrap();
-    until("helper ran", || {
-        w.o.tasks()
-            .iter()
-            .any(|t| t.owner == "helper" && t.state.is_final())
-    })
-    .await;
-    assert_eq!(
-        w.ran(),
-        Vec::<String>::new(),
-        "work the helper was started on has no grant"
-    );
-    assert_eq!(w.asked(), strs(&["screen.look", "screen.click"]));
-}
-
-async fn run_scheduled(w: &World, chat: &str, objective: &str) {
-    let s =
-        w.o.schedule(
-            "ceo",
-            TaskSpec::new(objective).report_to(chat),
-            When::daily_at("02:00").in_zone("UTC"),
-        )
-        .unwrap();
-    let id = w.o.run_schedule_now(&s.id).await.unwrap();
-    w.o.wait(&id).await.unwrap();
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64
 }

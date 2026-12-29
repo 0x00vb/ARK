@@ -8,15 +8,12 @@
 //     rename?(name) -> Promise, pet?: { open(anchor) },
 //     computer?: { name, open?(anchor) }, folder?: { name, path?, open?(anchor) },
 //     asks?: () => [{ id, label, name, open(anchor) }] (where it asks before acting, read when the pane draws),
-//     apps?: { kind, value, open(anchor), revoke() } (an agent's use of apps on its own, unattended.js),
-//     appsFor?: () => apps (the same, read when the details pane draws),
 //     agent?: { name, project, conversation, program }, chats?: false }
 // `chats: false` (a group's one chat): no chats button. The capsule says `name`; `title` (the
 // chat's title) is the pane's Name row when there is no agent. The pane's Name row renames what
 // `rename` names: the agent, or the chat when there is no agent.
 
 import { h, icon, clear } from "./dom.js";
-import { appsRow } from "./unattended.js";
 
 export const DETAILS = "chat-details";
 
@@ -83,7 +80,6 @@ export class Identity {
     el.classList.add("identity-panel");
     let drawn = "";
     let latest = null;
-    let latestApps = null;
     let latestAsks = [];
     const draw = (identity) => {
       latest = identity;
@@ -91,12 +87,10 @@ export class Identity {
       const model = identity?.model;
       const folder = identity?.folder;
       const computer = identity?.computer;
-      const apps = identity?.apps || identity?.appsFor?.() || null;
-      latestApps = apps;
       const asks = latestAsks = identity?.asks?.() || [];
       const named = identity ? (identity.agent ? identity.name : identity.title || identity.name) : "";
       const sig = identity ? JSON.stringify([identity.name, identity.description, model?.label, model?.disabled, model?.disabledReason, !!model?.mark,
-        named, !!identity.rename, !!identity.pet, computer?.name, !!computer?.open, folder?.name, folder?.path, !!folder?.open, identity.look, apps?.kind, apps?.value, asks.map((a) => [a.id, a.label, a.name])]) : "";
+        named, !!identity.rename, !!identity.pet, computer?.name, !!computer?.open, folder?.name, folder?.path, !!folder?.open, identity.look, asks.map((a) => [a.id, a.label, a.name])]) : "";
       if (sig === drawn && el.firstChild) return;
       drawn = sig;
       const focused = el.contains(document.activeElement) ? document.activeElement.dataset.row : null;
@@ -137,7 +131,6 @@ export class Identity {
         },
           h("span.identity-row-label", ask.label),
           h("span.identity-row-value", h("span", ask.name), icon("chevron-down")))),
-        apps ? appsRow({ ...apps, open: (anchor) => latestApps?.open(anchor), revoke: () => latestApps?.revoke() }) : null,
         ].filter(Boolean)),
       ].filter(Boolean));
       if (focused) el.querySelector(`[data-row="${focused}"]`)?.focus({ preventScroll: true });

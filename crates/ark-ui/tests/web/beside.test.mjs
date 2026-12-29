@@ -62,7 +62,6 @@ async function fixture(run, { width = 1440, theme = null, agents = AGENTS } = {}
     plugins: () => [], computers: () => [], transcript: () => [],
     context: () => ({ total: 0, budget: 1 }),
     dictation_status: () => ({ status: "unavailable" }),
-    computer_unattended_get: () => ({ grant: null, apps: [], computer: null }),
     open_project: (params) => { open(params.id); return null; },
     // A chat on another computer: the window lands there a moment later.
     open_session: async ({ id }) => {

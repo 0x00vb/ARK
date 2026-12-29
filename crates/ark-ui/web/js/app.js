@@ -53,7 +53,6 @@ import { registerDevices, keepInStep, openItems, deviceName } from "./devices.js
 import { os, label, relabel } from "./keys.js";
 import { Places } from "./places.js";
 import { Identity, DETAILS } from "./identity.js";
-import { Unattended } from "./unattended.js";
 import { registerComputers } from "./computers.js";
 import { reviewComputerMessage } from "./computer-recovery.js";
 import { openLinksOutside, openPlaces, setOpener } from "./links.js";
@@ -573,7 +572,7 @@ function scopedApi(location) {
 // Terminal, Browser and Files first, so an app's panel with the same id replaces one.
 registerBuiltins(installApi(api));
 
-let thread, composer, sidebar, topbar, identity, pane, waiting, places, unattended;
+let thread, composer, sidebar, topbar, identity, pane, waiting, places;
 let primarySurface;
 // The chat the window shows: the window's own, or a detached window's.
 let chatLayout = null;
@@ -2121,7 +2120,6 @@ function chatIdentity() {
       if (project) identity.folder = { name: project.name, path: project.workspace || "", open: projectActions(project).length ? (anchor) => folderMenu(anchor, { agent: true }) : null };
     }
     // Read only when the details pane draws: opening an agent asks nothing more.
-    if (identity?.agent && !identity.apps && unattended) identity.appsFor = () => unattended.row(identity.agent);
     return identity;
   }
   const summary = activeSummary();
@@ -2909,7 +2907,6 @@ async function start() {
   waiting = new Waiting(api, transport, () => state.sessionId, popover);
   topbar = new Topbar(api, sidebar);
   identity = new Identity(api, chatIdentity, recentMenu);
-  unattended = new Unattended({ call: (method, params) => transport.call(method, params), popover, toast, changed: () => identity?.draw(chatIdentity()) });
   pane = new Pane(appEl, api, { conversation: () => {
     const entry = state.view && views.get(state.view);
     const liveConversation = entry?.ctl?.conversation?.();

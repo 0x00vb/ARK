@@ -224,7 +224,6 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     project_terminal_open: (params) => { control.terminals = [...(control.terminals || []), params]; throw Error("no shell in this fixture"); },
     new_session: (params) => { switchTo(params?.project || summary.project.id, `new-${calls.filter((c) => c.method === "new_session").length}`); return null; },
     rename_session: () => null,
-    computer_unattended_get: () => ({ grant: null, apps: [], computer: null }),
     agent_move: (params) => { control.moved = params; for (const row of agents) if (row.name === params.agent) { delete row.move; delete row.also_on; } return { agent: params.agent, place: null, session: null }; },
     agent_end: ({ agent }) => { agents.splice(agents.findIndex((row) => row.name === agent), 1); return {}; },
   };

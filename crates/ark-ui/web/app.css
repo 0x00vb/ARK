@@ -597,13 +597,6 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 /* With every project shown, each group of rows sits under its project's name. */
 .agents-head { flex-basis: 100%; min-width: 0; padding: 14px 12px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; color: var(--text-3); }
 .agents-head + .agent-item[data-kind="row"] { margin-top: 0; }
-.agents-head-menu { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; margin: -4px -6px; padding: 4px 6px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
-.agents-head-menu > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agents-head-menu .ico { flex: none; width: 12px; height: 12px; display: inline-flex; opacity: 0.6; }
-.agents-head-menu .ico svg { width: 100%; height: 100%; }
-.agents-head-menu:hover { background: var(--hover); color: var(--text); }
-.agents-head-menu:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }
-@media (pointer: coarse) { .agents-head-menu { min-height: 44px; } }
 .agent-when { flex: none; font-size: 12px; line-height: 19px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agent-when[data-ask], .agent-sub[data-ask] { color: var(--warn); }
 .agent-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
@@ -847,15 +840,6 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .identity-row:disabled { cursor: default; opacity: 0.6; }
 .identity-row + .identity-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: 1px; background: var(--hair); }
 .identity-row.editing { cursor: text; background: var(--active); }
-.identity-row.split { padding: 0 8px 0 0; cursor: default; }
-.identity-row-main {
-  flex: 1; min-width: 0; min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 0 8px 0 16px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
-}
-.identity-row-main:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; border-radius: 8px; }
-.identity-row-main:active { scale: 0.99; transition: scale 100ms var(--ease); }
-.identity-revoke { flex: none; }
-.menu-actions { display: flex; justify-content: flex-end; padding: 2px 5px 4px; }
 .identity-input { flex: 1; min-width: 0; border: 0; outline: 0; padding: 0; background: transparent; color: var(--text); font: inherit; text-align: right; }
 @media (pointer: coarse) { .identity-input { font-size: 16px; } }
 .identity-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }

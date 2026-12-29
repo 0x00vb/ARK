@@ -1,6 +1,6 @@
 # 0157. The Computer runs unattended under a bounded grant
 
-Status: Accepted. Date: 2026-12-17. Amends 0128 (the Computer asks once a turn).
+Status: Replaced by 0181 (one permission per agent). Date: 2026-12-17. Amends 0128 (the Computer asks once a turn).
 
 ## Context
 

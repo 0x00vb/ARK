@@ -24,7 +24,6 @@ crates/ark-interact/src/groups.rs||clip ends with three dots
 crates/ark-browser/src/accounts.rs||now_ms is the clock seam of a trait, faked in tests
 crates/ark-ui/src/host/placed.rs||debt: same meaning as ark_os::time::now_ms
 crates/ark-orchestrate/tests/chat_mode.rs||debt: same body as ark_os::time::now_ms
-crates/ark-orchestrate/tests/computer_unattended.rs||debt: same body as ark_os::time::now_ms
 crates/ark-ui/tests/attention.rs||debt: same body as ark_os::time::now_ms
 '
 

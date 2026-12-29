@@ -104,6 +104,8 @@ const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").match
 /// used in the last hours. At most CHATS of them.
 const CHATS = 3;
 const RECENT = 3 * 3600_000;
+/// How long a computer that did not answer is left alone before its chats are asked for again.
+const ASK_AGAIN = 60_000;
 const URGENCY = { asking: 0, working: 1, new: 2 };
 const SAID = { asking: "needs you", working: "working", new: "new" };
 const liveChats = (entry) => (Array.isArray(entry.live) ? entry.live : []).map((chat) => ({ ...chat, mark: chat.asking ? "asking" : "working" }));
@@ -591,7 +593,7 @@ export class Sidebar {
       return { ...chat, mark: work || (unseen.has(chat.id) ? "new" : null) };
     });
     const now = Date.now();
-    let chats = all.filter((chat) => chat.mark || (chat.turns !== 0 && now - usedAt(chat) < RECENT))
+    let chats = all.filter((chat) => chat.mark || (chat.turns !== 0 && Number.isFinite(usedAt(chat)) && now - usedAt(chat) < RECENT))
       .sort((a, b) => (URGENCY[a.mark] ?? 3) - (URGENCY[b.mark] ?? 3) || usedAt(b) - usedAt(a))
       .slice(0, CHATS)
       .sort((a, b) => usedAt(b) - usedAt(a));
@@ -611,14 +613,14 @@ export class Sidebar {
   async readChats(entry) {
     const about = entry.ark ? `${this.gen}:${[...this.working]}:${this.attention.map((item) => item.id)}` : JSON.stringify([entry.updated_ms, entry.live, entry.online]);
     const had = this.recent.get(entry.key);
-    if (had?.about === about) return had.reading;
+    if (entry.online === false || (had?.about === about && !(had.again <= Date.now()))) return had?.reading;
     const mine = { about, rows: had?.rows };
     this.recent.set(entry.key, mine);
     mine.reading = (async () => {
       try {
         mine.rows = await this.nav.chats(entry);
       } catch {
-        mine.about = null;
+        mine.again = Date.now() + ASK_AGAIN;
         return false;
       }
       if (this.recent.get(entry.key) === mine) this.draw();

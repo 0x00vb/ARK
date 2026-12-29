@@ -33,7 +33,7 @@ export function agentRows(count, { projects = ["a", "b", "c", "d", "e", "f"], tw
   return rows;
 }
 
-async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {}, scheds = null, scope = null, desktop = false, settle = true, failHello = false, signedOut = false } = {}) {
+async function fixture(run, { agentView = true, agents = agentRows(4), general = null, conversations = {}, pins = null, hidden = null, failAgents = false, holdAgents = false, width = 1180, coarse = false, theme = null, board = null, reducedMotion = "no-preference", held = {}, scheds = null, scope = null, desktop = false, settle = true, failHello = false, signedOut = false, failPlaced = null } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 800 }, hasTouch: coarse, reducedMotion });
   if (scope) await context.addInitScript((scope) => localStorage.setItem("ark-project:fixture", JSON.stringify(scope)), scope);
   if (pins || hidden) await context.addInitScript(([pins, hidden]) => {
@@ -62,7 +62,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     { id: "chat-b", title: "Garden plan", turns: 3, updated_at: iso(4 * HOUR), project: "b", project_name: "Writing" },
   ];
   let releaseAgents = null;
-  const control = { holdConversations: null, failConversations: false, agentsCalls: 0, scheduleCalls: [], made: 0, holdSave: null, refuseSave: null, failAgents, holdAgents: holdAgents ? new Promise((done) => { releaseAgents = done; }) : null };
+  const control = { holdConversations: null, failConversations: false, agentsCalls: 0, scheduleCalls: [], made: 0, holdSave: null, refuseSave: null, failPlaced, failAgents, holdAgents: holdAgents ? new Promise((done) => { releaseAgents = done; }) : null };
   control.release = () => { control.holdAgents = null; releaseAgents?.(); };
   const switchTo = (project, session) => {
     const p = projects.find((entry) => entry.id === project);
@@ -2375,6 +2375,24 @@ test("words of a new task stay while another view is on screen, and a note's tas
   await page.waitForFunction(() => document.querySelector(".task-form textarea")?.value === "Half a thought");
   assert.equal(await page.locator(".task-form").count(), 1);
 }, { scheds: twoFolders() }));
+
+test("a computer that does not answer is not asked for its chats again and again, and a chat with no date does not stay", () => fixture(async (page, { control }) => {
+  await page.waitForFunction(() => document.querySelector("#agents .agent-item"));
+  await page.waitForTimeout(600);
+  const asked = control.placedChatsCalls || 0;
+  assert.ok(asked >= 1, "asked once");
+  for (let i = 0; i < 6; i++) { await page.evaluate(() => window.ark.refreshSidebar()); await page.waitForTimeout(80); }
+  await page.waitForTimeout(600);
+  assert.ok((control.placedChatsCalls || 0) <= asked + 1, `${asked} then ${control.placedChatsCalls}`);
+  control.failPlaced = null;
+}, { agents: [...agentRows(3), farScout({ updated_ms: now })], held: farHeld, failPlaced: "laptop did not answer in time" }));
+
+test("a chat with no date and nothing at work is not shown under its agent", () => fixture(async (page) => {
+  await page.locator("#agents .agent-item", { hasText: "Dated chat" }).waitFor();
+  assert.equal(await page.locator("#agents .agent-item", { hasText: "Dateless chat" }).count(), 0);
+}, { agents: [...agentRows(3), farScout({ updated_ms: now })], held: farHeld, conversations: { "far:Scout": [
+  { id: "c-dated", title: "Dated chat", updated_at: iso(HOUR / 2), turns: 2, running: null, asking: false },
+  { id: "c-none", title: "Dateless chat", turns: 2, running: null, asking: false }] } }));
 
 test("the check of a done task is centred in its ring", () => fixture(async (page, { control }) => {
   await seed(page, control, "plan");

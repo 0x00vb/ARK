@@ -432,6 +432,45 @@ async fn wasm_compilation_is_scoped_to_an_exact_trusted_worker() {
 }
 
 #[tokio::test]
+async fn an_html_file_is_drawn_where_it_reaches_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, served) = ArkUi::new(app(dir.path()))
+        .asset("preview.html", b"<p>another</p>".as_slice())
+        .serve_background("127.0.0.1:0")
+        .await
+        .unwrap();
+    let ask = async |path: String| {
+        let host = format!("127.0.0.1:{}", served.port);
+        raw(
+            served.port,
+            format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n"),
+        )
+        .await
+    };
+    for path in [
+        "/preview.html".to_string(),
+        format!("/_ark/{}/preview.html", ark_ui::VERSION),
+    ] {
+        let answer = ask(path).await;
+        let policy = answer
+            .lines()
+            .find_map(|line| line.strip_prefix("Content-Security-Policy: "))
+            .unwrap();
+        let alone = "; sandbox allow-scripts; frame-ancestors 'self'";
+        let shared = policy.strip_suffix(alone).expect(policy);
+        assert!(shared.starts_with("default-src 'none'"), "{shared}");
+        // The native window has only the page's own.
+        assert!(answer.contains(&format!("content=\"{shared}\"")));
+        assert_eq!(answer.matches("Content-Security-Policy: ").count(), 1);
+    }
+    for path in ["/", "/ext/preview.html"] {
+        let answer = ask(path.into()).await;
+        assert!(!answer.contains("script-src 'unsafe-inline'"), "{path}");
+        assert!(answer.contains("frame-ancestors 'none'"), "{path}");
+    }
+}
+
+#[tokio::test]
 async fn only_registered_frame_assets_receive_the_same_origin_policy() {
     let dir = tempfile::tempdir().unwrap();
     let (_, served) = ArkUi::new(app(dir.path()))

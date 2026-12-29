@@ -1,4 +1,4 @@
-// What the person keeps in the sidebar, in their order: sections, plugins,
+// What the person keeps in the sidebar, in their order: sections, plugins, an app's views,
 // notes and documents. A preference of this browser for one runtime. A section and a plugin are
 // there until they are hidden, the others once they are shown. A list a plugin works with is on
 // the plugin's page, so it is there only once it is shown.
@@ -9,14 +9,14 @@ const KEY = "ark-rows:";
 const SECTION = "section:", PLUGIN = "plugin:";
 /// The kinds a row of which may be there without being asked for.
 const STANDS = new Set(["section", "plugin"]);
-/// Sections and plugins are buttons of the rail; notes and files are rows of the list.
-const inRail = (row) => STANDS.has(row.kind);
+/// Places are buttons of the rail; notes and files are rows of the list.
+const inRail = (row) => STANDS.has(row.kind) || row.kind === "view";
 
 const sameRow = (a, b) => a.kind === b.kind && (a.kind === "file"
   ? a.project === b.project && a.place === b.place && a.path === b.path && a.session === b.session
   : a.id === b.id);
 
-const FIELDS = { section: ["id"], plugin: ["id"], note: ["id"], file: ["project", "place", "path", "session"] };
+const FIELDS = { section: ["id"], plugin: ["id"], view: ["id"], note: ["id"], file: ["project", "place", "path", "session"] };
 const valid = (row) => !!FIELDS[row?.kind]?.every((field) => typeof row[field] === "string");
 
 export class Kept {
@@ -82,9 +82,9 @@ export class Kept {
   }
 }
 
-/// What the sidebar draws, in the person's order. `sections()` and `plugin(id)` the ones there are, `note(id)` what
+/// What the sidebar draws, in the person's order. `sections()`, `plugin(id)` and `view(id)` the ones there are, `note(id)` what
 /// a note is now, `open` how each kind opens.
-export function keptItems(kept, { sections, plugin, note, open }) {
+export function keptItems(kept, { sections, plugin, view, note, open }) {
   const listed = new Map(sections().map((s) => [s.section.id, s]));
   const items = kept.order().flatMap((row) => {
     if (row.kind === "section") {
@@ -97,6 +97,10 @@ export function keptItems(kept, { sections, plugin, note, open }) {
     if (row.kind === "plugin") {
       const found = kept.shown(row) && plugin(row.id);
       return found ? [{ row, label: found.name, icon: found.icon, view: PLUGIN + row.id }] : [];
+    }
+    if (row.kind === "view") {
+      const found = view(row.id);
+      return found ? [{ row, label: found.title, icon: found.icon || "box", view: row.id }] : [];
     }
     if (row.kind === "file") return [{ row, label: row.path.split("/").pop(), icon: KIND_ICON[kindOf(row.path)] || "file" }];
     const found = note(row.id);

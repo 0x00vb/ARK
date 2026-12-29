@@ -580,6 +580,22 @@ async fn the_documents_of_a_project_are_its_own_and_its_agents_and_each_opens() 
         let read = file_op(&host, &location, "file_read", path, json!({})).await;
         assert_eq!(read.unwrap()["kind"], "sheet", "{document}");
     }
+    let folder = Path::new(top.as_str().unwrap()).join("designs");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("shop.html"), "<h1>Shop</h1>").unwrap();
+    let designs = host
+        .call(
+            "folder_documents",
+            json!({ "project": chat["project"], "search": "", "designs": true }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(designs["documents"][0]["path"], "designs/shop.html");
+    assert_eq!(
+        designs["documents"].as_array().unwrap().len(),
+        1,
+        "{designs}"
+    );
     let found = ask("CLIENTS").await;
     assert_eq!(found["documents"][0]["path"], "clients.csv", "{found}");
     assert_eq!(found["documents"].as_array().unwrap().len(), 1);

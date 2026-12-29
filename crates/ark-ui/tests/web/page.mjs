@@ -88,15 +88,15 @@ const scenarios = {
     await page.getByRole('tab',{name:'Skills',exact:true}).click();
     const data={id:'private.notes',name:'Private notes',summary:'Private workflow',publisher:'Local author',version:'1',skills:[{name:'private-notes',files:{'SKILL.md':'---\nname: private-notes\ndescription: Keep private notes\n---\nRead references/checklist.md.','references/checklist.md':'Use actual evidence. '+ 'x'.repeat(500)}}]};
     await page.getByLabel('Skill package file').setInputFiles({name:'private.skills.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
-    await page.getByRole('heading',{name:'Review skill package'}).waitFor();
-    assert.equal(await page.getByRole('heading',{name:'Review skill package'}).evaluate(el=>el===document.activeElement),true);
+    await page.getByRole('heading',{name:'Private notes',level:2}).waitFor();
+    assert.equal(await page.getByRole('heading',{name:'Private notes',level:2}).evaluate(el=>el===document.activeElement),true);
     await page.getByText('references/checklist.md',{exact:true}).click();
     await page.setViewportSize({width:390,height:850});
     assert.ok(await page.locator('.market-skills').evaluate(el=>el.scrollWidth<=el.clientWidth));
     await shot(page,'real-private-import-narrow');
-    await page.getByRole('button',{name:'Install package',exact:true}).click();
+    await page.getByRole('button',{name:'Add Private notes',exact:true}).click();
     await page.getByRole('button',{name:'View Private notes',exact:true}).click();
-    const downloading=page.waitForEvent('download');await page.getByRole('button',{name:'Export package',exact:true}).click();
+    const downloading=page.waitForEvent('download');await page.getByRole('button',{name:'Export',exact:true}).click();
     const download=await downloading;const stream=await download.createReadStream();let source='';for await(const chunk of stream)source+=chunk;
     assert.deepEqual(JSON.parse(source),data);
     await page.getByRole('button',{name:'Remove',exact:true}).click();
@@ -2717,7 +2717,7 @@ async function marketplace(page) {
     window.__restoreArkCall = () => { window.ark.call = call; };
   });
   await destination.click();
-  await page.getByText("Plugins on this computer could not be loaded.").waitFor();
+  await page.getByText("Some plugins could not be loaded.").waitFor();
   assert.equal(await page.getByRole("button", { name: "Retry" }).count() > 0, true);
   await page.evaluate(() => window.__restoreArkCall());
   await page.getByRole("button", { name: "Disconnect" }).click();

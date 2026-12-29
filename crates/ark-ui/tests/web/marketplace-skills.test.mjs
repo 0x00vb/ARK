@@ -40,11 +40,12 @@ async function fixture(run, full = false) {
         if (method === "skill_package_remove") { window.packages[at][0].installed = false; return {}; }
         throw Error(`Unexpected ${method}`);
       };
-      window.api = { summary: () => ({ location: { runtime: window.runtime, project: "project", session: "chat" }, place: { name: window.runtime === "mac" ? "Office Mac" : "Project server" } }),
+      window.api = { summary: () => ({ location: { runtime: window.runtime, project: "project", session: "chat" }, place: window.runtime === "mac" ? undefined : { name: "Project server" } }),
         at: location => ({ call: (method, params) => call(location.runtime, method, params) }),
         call: (method, params) => call(window.runtime, method, params),
         on: (event, fn) => { window.callbacks.set(event, fn); return () => window.callbacks.delete(event); },
         ext: async name => name === "desktop.account" ? { state: "signed_out" } : {},
+        toasts: [], toast(words, { action } = {}) { this.toasts.push(words); window.undo = action?.run; },
         view: view => { window.view = view; }, project: () => ({ id: "project" }),
       };
       if (full) {
@@ -61,57 +62,71 @@ async function fixture(run, full = false) {
   }
 }
 
-test("install and removal keep builtins, pinned identity, search and installed scope truthful", async () => fixture(async page => {
-  await page.getByRole("button", { name: "Install Release notes", exact: true }).waitFor();
-  assert.match(await page.locator(".market-install-scope").innerText(), /Office Mac/);
+test("a skill is added and removed, removal can be undone, and nothing says what goes without saying", async () => fixture(async page => {
+  const add = page.getByRole("button", { name: "Add Release notes", exact: true });
+  const groups = () => page.locator(".market-catalog section").evaluateAll(all => all.map(el => [el.querySelector("h2").textContent, ...[...el.querySelectorAll("strong")].map(name => name.textContent)]));
+  await add.waitFor();
+  assert.deepEqual(await groups(), [["Installed", "Data analysis"], ["Available", "Release notes"]]);
   assert.equal(await page.getByText("Included", { exact: true }).count(), 1);
-  await page.getByRole("searchbox").fill("release");
-  await page.getByRole("button", { name: "Install Release notes", exact: true }).click();
-  await page.getByText("Release notes installed.").waitFor();
-  assert.equal(await page.getByRole("searchbox").inputValue(), "release");
-  await page.getByRole("button", { name: "Installed", exact: true }).click();
+  assert.doesNotMatch(await page.locator("#stage").innerText(), /All projects|computer/i);
+  const search = page.getByRole("searchbox");
+  await search.pressSequentially("release");
+  assert.equal(await search.evaluate(input => input === document.activeElement), true);
+  await add.click();
+  await page.waitForFunction(() => document.querySelector(".market-catalog h2")?.textContent === "Installed");
+  assert.equal(await search.inputValue(), "release");
   await page.getByRole("button", { name: "View Release notes", exact: true }).click();
-  assert.match(await page.locator(".market-includes").innerText(), /release-notes/);
+  assert.match(await page.locator(".market-facts").innerText(), /release-notes/);
+  assert.equal(await search.isVisible(), false, "the page of one skill has its own head");
   await page.getByRole("button", { name: "Remove", exact: true }).click();
-  await page.getByText("Release notes removed. Local files were kept.").waitFor();
-  await page.getByRole("button", { name: "Back", exact: true }).click();
-  assert.equal(await page.getByRole("button", { name: "View Release notes", exact: true }).count(), 0);
+  await add.waitFor();
+  assert.deepEqual(await page.evaluate(() => window.api.toasts), ["Removed Release notes"]);
+  await page.evaluate(() => window.undo());
+  await page.waitForFunction(() => window.packages.mac[0].installed);
   const install = await page.evaluate(() => window.calls.find(call => call.method === "skill_package_install"));
   assert.equal(install.at, "mac"); assert.deepEqual(install.params, { id: "example.notes", digest: "pinned" });
   assert.equal(await page.evaluate(() => window.calls.filter(call => call.method === "send").length), 0);
 }));
 
+test("Back returns to the row it came from", async () => fixture(async page => {
+  await page.getByRole("button", { name: "View Release notes", exact: true }).click();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "View Release notes");
+}));
+
 test("catalog failure keeps visible data and prevents stale installs", async () => fixture(async page => {
-  await page.getByRole("button", { name: "Install Release notes", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Add Release notes", exact: true }).waitFor();
   await page.evaluate(async () => { window.failCatalog = true; await window.control.refresh(); });
   assert.equal(await page.getByRole("button", { name: "View Release notes", exact: true }).count(), 1);
-  assert.equal(await page.getByRole("button", { name: "Install Release notes", exact: true }).isDisabled(), true);
-  assert.match(await page.locator("#stage").innerText(), /Skill packages are unavailable/);
+  assert.equal(await page.getByRole("button", { name: "Add Release notes", exact: true }).isDisabled(), true);
+  assert.match(await page.locator("#stage").innerText(), /Some skills could not be loaded/);
   await page.evaluate(() => window.failCatalog = false);
   await page.getByRole("button", { name: "Retry", exact: true }).click();
-  await page.getByRole("button", { name: "Install Release notes", exact: true }).waitFor({ state: "visible" });
-  assert.equal(await page.getByRole("button", { name: "Install Release notes", exact: true }).isEnabled(), true);
+  await page.getByRole("button", { name: "Add Release notes", exact: true }).waitFor({ state: "visible" });
+  assert.equal(await page.getByRole("button", { name: "Add Release notes", exact: true }).isEnabled(), true);
 }));
 
 test("an in-flight install stays bound to its original computer", async () => fixture(async page => {
-  await page.getByRole("button", { name: "Install Release notes", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Add Release notes", exact: true }).waitFor();
   await page.evaluate(() => window.holdInstall = true);
-  await page.getByRole("button", { name: "Install Release notes", exact: true }).click();
-  await page.getByRole("button", { name: "Install Release notes", exact: true }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "Install Release notes", exact: true }).isDisabled(), true);
+  await page.getByRole("button", { name: "Add Release notes", exact: true }).click();
+  await page.getByRole("button", { name: "Add Release notes", exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Add Release notes", exact: true }).isDisabled(), true);
   await page.evaluate(() => { window.runtime = "server"; window.callbacks.get("ark:summary")(); });
-  await page.waitForFunction(() => document.querySelector(".market-install-scope")?.textContent.includes("Project server"));
-  assert.equal(await page.getByRole("button", { name: "Install Release notes", exact: true }).isEnabled(), true);
+  await page.waitForFunction(() => document.querySelector('[aria-label="Add Release notes"]')?.disabled === false);
+  assert.equal(await page.getByRole("button", { name: "Add Release notes", exact: true }).isEnabled(), true);
   await page.evaluate(() => window.releaseInstall());
   await page.waitForFunction(() => window.packages.mac[0].installed);
   assert.equal(await page.evaluate(() => window.packages.server[0].installed), false);
   assert.equal(await page.evaluate(() => window.calls.filter(call => call.method === "skill_package_install").length), 1);
+  await page.getByRole("button", { name: "View Release notes", exact: true }).click();
+  assert.match(await page.locator(".market-facts").innerText(), /Project server/, "a skill of another computer says which");
 }));
 
 test("Plugins and Skills selector supports keyboard, dark and narrow layouts", async () => fixture(async page => {
   await page.getByRole("tab", { name: "Plugins", exact: true }).waitFor();
   await page.getByRole("tab", { name: "Plugins", exact: true }).focus(); await page.keyboard.press("ArrowRight");
-  await page.getByRole("button", { name: "Install Release notes", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Add Release notes", exact: true }).waitFor();
   assert.equal(await page.getByRole("tab", { name: "Skills", exact: true }).getAttribute("aria-selected"), "true");
   const shots = process.env.ARK_UI_SHOTS;
   if (shots) { await mkdir(shots, { recursive: true }); await page.screenshot({ path: resolve(shots, "skills-light.png") }); }
@@ -138,16 +153,16 @@ test('private file preview is inert, shows all files as text, cancels and instal
   });
   const source=await page.evaluate(()=>JSON.stringify(window.sourcePackage));
   await page.getByLabel('Skill package file').setInputFiles({name:'private.skills.json',mimeType:'application/json',buffer:Buffer.from(source)});
-  await page.getByRole('heading',{name:'Review skill package'}).waitFor();
+  await page.getByRole('heading',{name:'Private notes',level:2}).waitFor();
   assert.equal(await page.evaluate(()=>window.importInstalls||0),0);
   await page.getByText('SKILL.md',{exact:true}).click();
   assert.equal(await page.getByText('<script>bad()</script>',{exact:true}).count(),1);
   assert.equal(await page.locator('.market-skills script').count(),0);
-  await page.getByRole('button',{name:'Cancel',exact:true}).click();
+  await page.getByRole('button',{name:'Back',exact:true}).click();
   assert.equal(await page.evaluate(()=>window.importInstalls||0),0);
   await page.getByLabel('Skill package file').setInputFiles({name:'private.skills.json',mimeType:'application/json',buffer:Buffer.from(source)});
-  await page.getByRole('heading',{name:'Review skill package'}).waitFor();
-  await page.getByRole('button',{name:'Install package',exact:true}).click();
+  await page.getByRole('heading',{name:'Private notes',level:2}).waitFor();
+  await page.getByRole('button',{name:'Add Private notes',exact:true}).click();
   await page.waitForFunction(()=>window.importInstalls===1);
   assert.equal(await page.evaluate(()=>window.installLocation.runtime),'mac');
   await page.getByRole('button',{name:'Import skill package'}).waitFor();
@@ -163,4 +178,29 @@ test("an app plugin that cannot say what the person has is not taken for install
   });
   const group = (title) => page.locator(".market-catalog section", { has: page.getByRole("heading", { name: title }) }).locator(".market-copy strong").allInnerTexts();
   assert.deepEqual([await group("Installed"), await group("Available")], [["whole"], ["broken"]]);
+}, true));
+
+test("one verb for each thing: what can be done is a button, what is so is words", async () => fixture(async page => {
+  await page.evaluate(async () => {
+    const { registry } = await import("/js/ext.js");
+    window.did = [];
+    registry.plugins.set("desk", { id: "desk", name: "Desk", summary: "Lends things", category: "Business", icon: "/logo.svg", state: async () => (window.has ? { installed: true, label: "Open", run: () => window.did.push("open") } : { installed: false, label: "Add", run: async () => { window.has = true; window.did.push("add"); } }), render: (el) => { window.hosts = (window.hosts || 0) + 1; el.append(Object.assign(document.createElement("input"), { id: "kept" })); } });
+    const call = window.api.call;
+    window.api.call = (method, params) => method === "capabilities" ? Promise.resolve([
+      { id: "mail", label: "Mail", says: "reads mail", state: "ready", account: "ana@example.com" },
+      { id: "calendar", label: "Calendar", says: "reads dates", state: "connect" }]) : call(method, params);
+    await window.control.refresh();
+  });
+  const mail = page.locator('.market-row[data-id="capability:mail"]');
+  assert.deepEqual([await mail.getByText("Connected").count(), await mail.getByRole("button").count()], [1, 1], "words, and the row itself");
+  assert.doesNotMatch(await page.locator("#stage").innerText(), /ARK Account|managed/i, "signed out is no failure");
+  await page.getByRole("button", { name: "View Desk", exact: true }).click();
+  await page.locator("#kept").fill("typed");
+  await page.getByRole("button", { name: "Add Desk", exact: true }).click();
+  await page.getByRole("button", { name: "Open Desk", exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => [window.did, window.hosts, document.querySelector("#kept").value]), [["add"], 1, "typed"]);
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await mail.getByRole("button", { name: "View Mail" }).click();
+  assert.equal(await page.getByRole("button", { name: "Disconnect" }).count(), 1);
+  assert.match(await page.locator(".market-facts").innerText(), /ana@example\.com/);
 }, true));

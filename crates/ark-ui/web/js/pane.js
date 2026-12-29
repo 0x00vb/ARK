@@ -235,6 +235,9 @@ export class Pane {
     if (focused?.isConnected && !focused.disabled) focused.focus({ preventScroll: true });
   }
 
+  /// Puts `text` in the message box under a workspace view; false when there is none.
+  ask(text) { return !!this.conversationMount?.ask(text); }
+
   syncConversation() {
     if (!this.expanded && !this.workspace) return;
     const current = this.conversation?.();
@@ -273,6 +276,16 @@ export class Pane {
       root.dataset.composer = "expanded";
       toggle.setAttribute("aria-label", "Show conversation");
       surface.querySelector("textarea")?.focus({ preventScroll: true });
+    };
+    /// Words to go on from, after what is already written.
+    const ask = (text) => {
+      expandComposer();
+      const field = surface.querySelector("textarea");
+      if (!field) return false;
+      if (!field.value.endsWith(text)) field.value = field.value.trim() ? `${field.value}\n\n${text}` : text;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      field.setSelectionRange(field.value.length, field.value.length);
+      return true;
     };
     const minimize = h("button.workspace-conversation-minimize", {
       type: "button", "aria-label": "Minimize composer", title: "Minimize",
@@ -356,7 +369,7 @@ export class Pane {
     const insetObserver = new ResizeObserver(updateInset);
     insetObserver.observe(root); insetObserver.observe(root.parentElement);
     updateInset();
-    this.conversationMount = { surface, anchor, root, label, observer, insetObserver, events, attention: current.attention, attentionAnchor, insetTarget };
+    this.conversationMount = { ask, surface, anchor, root, label, observer, insetObserver, events, attention: current.attention, attentionAnchor, insetTarget };
   }
 
   /// Tell the agent what the visible tab shows (or that nothing beside the chat is shown).

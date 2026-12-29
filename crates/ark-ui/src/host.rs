@@ -4981,7 +4981,8 @@ impl Host {
             }
             O::Documents => {
                 let o = self.resource_orchestrator(&r).await?;
-                documents::of(&o, &self.engine, &s("search")).await
+                let designs = input["designs"] == true;
+                documents::of(&o, &self.engine, &s("search"), designs).await
             }
             O::BoardNew | O::BoardRename | O::BoardDelete => {
                 let o = self.resource_orchestrator(&r).await?;

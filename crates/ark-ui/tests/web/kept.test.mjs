@@ -5,7 +5,7 @@ import { beforeEach, test } from "node:test";
 
 const kept_ = new Map();
 globalThis.localStorage = { getItem: (key) => kept_.get(key) ?? null, setItem: (key, value) => kept_.set(key, value) };
-const { Kept } = await import("../../web/js/kept.js");
+const { Kept, keptItems } = await import("../../web/js/kept.js");
 const row = (id) => ({ kind: "section", id });
 let there;
 const make = () => new Kept({ runtime: () => "r", standing: () => there, failed: () => {} });
@@ -35,4 +35,17 @@ test("a list a plugin works with is there only once the person shows it", () => 
 test("what installing once hid is no choice of the person's", () => {
   localStorage.setItem("ark-rows:r", JSON.stringify([{ kind: "section", id: "a", out: true, by: "p/desk" }]));
   assert.equal(make().shown(row("a")), true);
+});
+
+test("an app's view is in the rail once it is added, and leaves it by the same menu", () => {
+  const kept = make(), studio = { kind: "view", id: "studio" };
+  const items = () => keptItems(kept, { sections: () => [], plugin: () => null, note: () => null, view: (id) => ({ studio: { title: "Studio", icon: "pencil" } })[id], open: { view: () => {} } });
+  assert.deepEqual([kept.shown(studio), items()], [false, []]);
+  kept.show(studio, true);
+  const [item] = items();
+  assert.deepEqual([item.label, item.icon, item.view, item.rail], ["Studio", "pencil", "studio", true]);
+  item.menu().find((entry) => entry?.label === "Hide from sidebar").run();
+  assert.deepEqual([kept.shown(studio), items()], [false, []]);
+  kept.show({ kind: "view", id: "gone" }, true);
+  assert.deepEqual(items(), [], "a view that is not there now is not drawn");
 });

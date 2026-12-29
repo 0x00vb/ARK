@@ -170,26 +170,22 @@ test("echo keeps a person's words, cut at 24 characters", async () => fixture(as
   assert.equal(long, `"${"x".repeat(23)}…"`);
 }));
 
-test("a skills catalog says what is empty: no match with Clear search, none installed with Browse skills", async () => fixture(async page => {
+test("a skills catalog says what is empty: no match with Clear search", async () => fixture(async page => {
   await page.evaluate(async () => {
     const call = async (method) => method === "skill_packages" ? [{ id: "example.notes", name: "Release notes", summary: "Write notes", publisher: "Example", version: "1", digest: "d", skills: ["notes"], installed: false, available: true, error: null, category: "Writing" }] : method === "skills" ? [] : [];
     const api = { summary: () => ({ location: { runtime: "mac", project: "p", session: "c" }, place: { name: "Mac" } }), at: () => ({ call }), call, on: () => () => {}, ext: async () => ({}), project: () => ({ id: "p" }), view() {} };
     const { skillsMarketplace } = await import("/js/marketplace-skills.js");
     window.control = skillsMarketplace(document.querySelector("#stage"), api);
   });
-  await page.getByRole("button", { name: "Install Release notes", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Add Release notes", exact: true }).waitFor();
   await page.getByRole("searchbox").fill("zzz");
   const none = page.locator(".empty[data-kind=quiet]");
   assert.equal(await none.innerText().then(text => text.replace(/\s+/g, " ")), "No skills match \"zzz\" Clear search");
   assert.equal(await none.getAttribute("role"), "status");
   await page.getByRole("button", { name: "Clear search" }).click();
   assert.equal(await page.getByRole("searchbox").inputValue(), "");
-  await page.getByRole("button", { name: "Install Release notes", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Add Release notes", exact: true }).waitFor();
   assert.equal(await page.evaluate(() => document.activeElement.classList.contains("market-search")), true, "typing can go on");
-  await page.getByRole("button", { name: "Installed", exact: true }).click();
-  assert.match(await page.locator(".empty").innerText(), /No skills installed\.\s+Browse skills/);
-  await page.getByRole("button", { name: "Browse skills" }).click();
-  await page.getByRole("button", { name: "Install Release notes", exact: true }).waitFor();
   await page.evaluate(() => window.control.dispose());
 }));
 

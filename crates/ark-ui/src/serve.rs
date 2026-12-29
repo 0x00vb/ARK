@@ -193,6 +193,11 @@ Referrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n";
 // 'none' (seen with ARK Desktop's IFC worker). Consumers stub `Worker` inside the worker.
 const WASM_WORKER_HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'none'; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n";
 
+/// What an HTML file of the person's is drawn in (`web/preview.html`, ADR 0181): its own inline
+/// scripts and styles, an origin of its own, and no way out. The page carries the same policy as
+/// `<meta>` for the native window, which has no headers; a test holds the two together.
+const PREVIEW_HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'; sandbox allow-scripts; frame-ancestors 'self'\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n";
+
 /// How long a typed device code is good for, and how long the session it becomes lasts: a
 /// phone stays signed in for a season; revoking its name ends it (ADR 0047).
 const PAIR_VALID_SECS: u64 = 10 * 60;
@@ -3176,6 +3181,13 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                     .is_some_and(|assets| assets.is_frame_asset(path)) =>
             {
                 respond_with_policy(&mut sock, "200 OK", mime, "", &body, FRAME_ASSET_HEADERS).await
+            }
+            Some((body, mime))
+                if assets
+                    .as_ref()
+                    .is_some_and(|assets| assets.is_preview(path)) =>
+            {
+                respond_with_policy(&mut sock, "200 OK", mime, "", &body, PREVIEW_HEADERS).await
             }
             Some((body, mime)) => respond(&mut sock, "200 OK", mime, &body).await,
             None => respond(&mut sock, "404 Not Found", "text/plain", b"not found").await,

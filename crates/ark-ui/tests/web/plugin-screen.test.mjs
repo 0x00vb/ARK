@@ -712,3 +712,54 @@ test("a tile whose first read fails is read again", async () => {
   await draw([{ is: "list", key: "all", label: "Posts", as: "tiles", columns: [{ key: "name", kind: "text" }, { key: "photo", kind: "file" }], rows: [{ id: "r1", values: { name: { text: "Post" }, photo: { file: { row: "r1", field: "photos" } } } }] }]);
   await page.locator(".pl-first img").waitFor({ timeout: 6000 });
 });
+
+/// A till: what to pick, and beside it what was picked with the thing to do at its foot.
+const till = (count) => [{ is: "row", key: "all", of: [
+  { is: "column", key: "left", of: [
+    { is: "field", key: "code", label: "Search", inside: true, kind: "text", value: { text: "" } },
+    { is: "list", key: "products", label: "Products", as: "tiles", press: true, columns: [{ key: "name", label: "" }, { key: "price", label: "", kind: "money", currency: "USD" }],
+      rows: Array.from({ length: 40 }, (_, i) => ({ id: `p${i}`, values: { name: { text: `Product ${i}` }, price: { money: 1200 + i } } })) }] },
+  { is: "column", key: "right", side: true, brief: count ? `${count} products` : "", of: [
+    ...(count ? [{ is: "list", key: "lines", label: "Sale", remove: true, columns: [{ key: "name", label: "Name" }, { key: "many", label: "Many", kind: "number", edit: true, step: true }, { key: "sum", label: "Sum", kind: "money", currency: "USD" }],
+      rows: Array.from({ length: count }, (_, i) => ({ id: `l${i}`, values: { name: { text: `Product ${i}` }, many: { number: "1" }, sum: { money: 1200 } } })) },
+    { is: "column", key: "foot", foot: true, of: [{ is: "button", key: "pay", text: "Charge", main: true, amount: { money: 1200 * count, currency: "USD" } }] }] : [{ is: "text", key: "start", text: "Tap a product to sell it", as: "quiet" }])] }] }];
+const inView = (selector) => page.locator(selector).evaluate((el) => { const box = el.getBoundingClientRect(), at = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2); return box.top >= 0 && box.bottom <= innerHeight && !!at && el.contains(at); });
+const stage = async (width, height) => { await page.setViewportSize({ width, height }); await page.addStyleTag({ content: "#out { display: none } body { margin: 0; height: 100dvh; display: flex; flex-direction: column }" }); };
+
+test("what a press comes to is on the button, and only money is", async () => {
+  assert.equal(await draw(till(2)), "drawn");
+  const pay = page.getByRole("button", { name: /^Charge/ });
+  assert.equal(await pay.innerText().then((words) => words.replace(/\s+/g, " ")), "Charge $ 24.00");
+  await draw(till(3));
+  assert.match(await pay.innerText(), /36/);
+  const one = (button) => [{ is: "button", key: "b", text: "Go", ...button }];
+  assert.equal(await draw(one({ amount: { money: "24", currency: "USD" } })), "Unreadable");
+  assert.equal(await draw(one({ amount: { money: 1, currency: "<b>" } })), "Unreadable");
+  assert.equal(await draw(one({ as: "huge" })), "Unreadable");
+  assert.equal(await draw(one({ as: "back", text: "Back to the sale" })), "drawn");
+  assert.equal(await page.getByRole("button", { name: "Back to the sale", exact: true }).innerText(), "");
+});
+
+test("with room, both sides scroll on their own and the main button never leaves", async () => {
+  await stage(1100, 640);
+  await draw(till(30));
+  assert.equal(await inView('[data-foot] .btn.primary'), true);
+  await page.locator(".pl-tile").last().scrollIntoViewIfNeeded();
+  assert.deepEqual([await inView('[data-foot] .btn.primary'), await inView('[data-inside] textarea')], [true, true]);
+});
+
+test("on a phone what was picked is a bar at the bottom that opens, and Esc closes it", async () => {
+  await stage(390, 700);
+  await draw(till(0));
+  assert.equal(await page.locator(".pl-brief").isVisible(), false, "nothing picked, no bar");
+  await draw(till(12));
+  const bar = page.getByRole("button", { name: "12 products" });
+  assert.deepEqual([await bar.isVisible(), await inView('[data-foot] .btn.primary'), await page.locator('[data-side] .sect-row').first().isVisible()], [true, true, false]);
+  await page.locator(".pl-tile").last().scrollIntoViewIfNeeded();
+  assert.equal(await inView('[data-foot] .btn.primary'), true);
+  await bar.click();
+  assert.deepEqual([await bar.getAttribute("aria-expanded"), await page.locator('[data-side] .sect-row').first().isVisible(), await inView('.pl-brief')], ["true", true, true]);
+  await page.keyboard.press("Escape");
+  assert.deepEqual([await bar.getAttribute("aria-expanded"), await bar.evaluate((el) => el === document.activeElement)], ["false", true]);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});

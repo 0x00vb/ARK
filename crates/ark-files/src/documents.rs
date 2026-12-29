@@ -1,4 +1,5 @@
 //! The documents under a folder: what a person reads and edits, not the source of a program.
+//! Or its designs: the HTML files kept in a folder named `designs`.
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ pub struct Paper {
 /// and the limits are for all of them together.
 pub struct Look {
     words: Vec<String>,
+    designs: bool,
     seen: HashSet<PathBuf>,
     left: usize,
     until: Instant,
@@ -35,10 +37,20 @@ impl Look {
     pub fn new(words: &str) -> Self {
         Self {
             words: words.split_whitespace().map(ark_os::text::plain).collect(),
+            designs: false,
             seen: HashSet::new(),
             left: ENTRIES,
             until: Instant::now() + TIME,
             whole: true,
+        }
+    }
+
+    /// Looks for designs, not documents. In the source of a program they count too: the folder
+    /// says what they are.
+    pub fn designs(words: &str) -> Self {
+        Self {
+            designs: true,
+            ..Self::new(words)
         }
     }
 
@@ -95,6 +107,7 @@ impl Look {
     fn document(&self, entry: &std::fs::DirEntry, path: String, source: bool) -> Option<Paper> {
         let kind = crate::kind_of(&path);
         let wanted = match kind {
+            _ if self.designs => is_design(&path),
             Kind::Document | Kind::Sheet | Kind::Pdf => true,
             Kind::Markdown => !source,
             _ => false,
@@ -111,6 +124,12 @@ impl Look {
             modified: since.as_millis() as u64,
         })
     }
+}
+
+fn is_design(path: &str) -> bool {
+    let mut parts = path.rsplit('/');
+    let name = parts.next().unwrap_or_default().to_ascii_lowercase();
+    (name.ends_with(".html") || name.ends_with(".htm")) && parts.any(|folder| folder == "designs")
 }
 
 #[cfg(test)]
@@ -173,6 +192,27 @@ mod tests {
             paths(&mut Look::new("AMPLIACI\u{d3}N"), dir.path()).len(),
             1
         );
+    }
+
+    #[test]
+    fn designs_are_the_html_files_of_a_designs_folder() {
+        let dir = made(&[
+            "designs/checkout.html",
+            "app/.git/HEAD",
+            "app/designs/v2/Home.HTM",
+            "app/designs/notes.md",
+            "app/index.html",
+            "designs.html",
+        ]);
+        assert_eq!(
+            paths(&mut Look::designs(""), dir.path()),
+            ["app/designs/v2/Home.HTM", "designs/checkout.html"]
+        );
+        assert_eq!(
+            paths(&mut Look::designs("HOME"), dir.path()),
+            ["app/designs/v2/Home.HTM"]
+        );
+        assert!(paths(&mut Look::new(""), dir.path()).is_empty());
     }
 
     #[test]

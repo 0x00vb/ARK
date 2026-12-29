@@ -908,9 +908,10 @@ impl Host {
         project: &str,
         place: &str,
         search: &str,
+        designs: bool,
     ) -> anyhow::Result<Value> {
         let (chat, _) = self.place_chat_of(project, place)?;
-        let asked = json!({ "search": search });
+        let asked = json!({ "search": search, "designs": designs });
         let answer = self.place_op(&chat, ResourceOperationKind::Documents, asked);
         match tokio::time::timeout(READ, answer).await {
             Ok(answer) => answer,

@@ -152,3 +152,13 @@ all need to move and move back). Publishing changed versions is a proposal only
 | Month shown | Kept while the code draws something else |
 | Menus in a list | A popover marked `data-holds-menus` (the day's list) stays open under the menu of one of its rows |
 
+## Amendment: the side of a screen (2026-12-29)
+
+| Part | Decision |
+|---|---|
+| `foot` | A column in the side column stays at its bottom, always in sight: the total and the main button |
+| `brief` | What the side column holds, in a few words. On a narrow window it is a bar at the bottom that opens the column. Without it there is no bar |
+| `amount` | A button may carry money, `{money, currency}`, drawn apart from its words. ARK writes it as it writes all money |
+| `as` | A button may be `back` (an arrow with its words for a screen reader) or `quiet` |
+
+With room, both sides scroll by themselves. An older ARK refuses a screen with these parts.

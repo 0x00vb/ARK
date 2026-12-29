@@ -35,6 +35,7 @@ import { registerCalendar } from "./calendar.js";
 import { registerPlan } from "./plan.js";
 import { registerDocuments } from "./documents.js";
 import { Kept, keptItems } from "./kept.js";
+import { previewFrame } from "./preview.js";
 import { registerNotes } from "./notes.js";
 import { Side } from "./side.js";
 import { registerNow } from "./now.js";
@@ -143,6 +144,7 @@ const api = {
   // The chat the person is in, `{ id, runtime, project }`, or null; `ark:chat` says it changed.
   currentChat: () => currentChat(),
   setChip,
+  previewFrame,
   diff: { lines: diffLines, view: diffView, onNotes },
   // The questions waiting for an answer, as `ark:approval` brought them (also those asked
   // before the app's code ran).
@@ -200,6 +202,8 @@ const api = {
     composer.set(draft ? `${draft}\n\n${text}` : text);
     if (images.length) composer.addImages(images);
   },
+  /// The same where the person is: in a view with the conversation under it they stay there.
+  ask: async (text) => { if (!pane?.ask(text)) await api.compose(text, { append: true }); },
   submit: (text, options) => submit(text, options),
   steer,
   cancel: () => transport.call("cancel").catch(() => {}),
@@ -394,6 +398,7 @@ const RESOURCE_METHODS = {
   work_list: ["project", "work_list"], work_archive: ["project", "work_archive"], work_resolve: ["project", "work_resolve"],
   cancel_task: ["project", "cancel_task"], retry_task: ["project", "retry_task"],
   schedules: ["project", "schedules"], schedule: ["project", "schedule"], unschedule: ["project", "unschedule"],
+  documents: ["project", "documents"],
   schedule_pause: ["project", "schedule_pause"], schedule_resume: ["project", "schedule_resume"], schedule_run: ["project", "schedule_run"],
   board: ["project", "board"], board_add: ["project", "board_add"], board_change: ["project", "board_change"],
   board_remove: ["project", "board_remove"], board_give: ["project", "board_give"],
@@ -2810,9 +2815,12 @@ function registerWork() {
   const plugins = registerPluginViews(window.ark, { sections, kept, call: (method, params) => transport.call(method, params), agents: () => listAgents(true) });
   openPlugin = plugins.open;
   window.ark.addPlugin = plugins.add;
+  window.ark.keepsView = (id) => kept.shown({ kind: "view", id });
+  window.ark.keepView = (id) => { if (!window.ark.keepsView(id) && !kept.show({ kind: "view", id }, true)) kept.failed(); };
   keptRows = () => keptItems(kept, {
     sections: () => sections.list(), plugin: (key) => { const p = plugins.store.find(key); return p && { name: p.name, icon: glyph(p) }; }, note: (id) => store.notes().find((n) => n.id === id),
-    open: { section: ({ id }) => fromSidebar(`${SECTION}${id}`), plugin: ({ id }) => fromSidebar(`${PLUGIN}${id}`), note: ({ id }) => fromSidebar("notes", { note: id }), file: (row) => void openDocument(row) },
+    view: (id) => registry.views.get(id),
+    open: { view: ({ id }) => fromSidebar(id), section: ({ id }) => fromSidebar(`${SECTION}${id}`), plugin: ({ id }) => fromSidebar(`${PLUGIN}${id}`), note: ({ id }) => fromSidebar("notes", { note: id }), file: (row) => void openDocument(row) },
   });
   for (const from of [kept, store, sections, plugins.store]) from.on(() => sidebar.drawKept());
   openSection = async (id) => {

@@ -28,11 +28,11 @@ Nothing is deleted. At most 100 ops a write, 20 writes and 60 reads in 10 s (cod
 
 # Screen
 Each part has `is` and a `key` that stays the same.
-- column, row: `of` (a row has at most 4). `side: true` on a column makes it narrow: beside the rest of its row, or in the middle when it is the whole screen.
+- column, row: `of` (a row has at most 4). `side: true` on a column makes it narrow: beside the rest of its row, or in the middle when it is the whole screen. On a phone it is a bar at the bottom that opens, when it has `brief` (a few words: "3 products"). A column in it with `foot: true` stays at its bottom: put the main button there.
 - text: `text`, `as` "title", "plain" or "quiet".
 - field: `label`, `kind`, `currency` for money, `value`, `wrong` (why it cannot be), `focus`, `empties` (after Enter).
 - choice: `label`, `options` [{ id, label }] at most 50, `value` an id. `as: "tiles"` for a few large ones.
-- button: `text`, `main` (one a screen), `off`. `open: "<role>"` shows that list, with `new: true` a new row of it to fill in. `print: { name, body }` prints, with column, row, text, list and total.
+- button: `text`, `main` (one a screen), `off`, `as` "back" (an arrow, first on the screen) or "quiet" (not what to do now), `amount` { money, currency } written after its text. `open: "<role>"` shows that list, with `new: true` a new row of it to fill in. `print: { name, body }` prints, with column, row, text, list and total.
 - files: `label`, `row` (id), `field` (name), `edit: true`. ARK draws that row's photos, where the person adds, orders and takes out. Without `edit`, or on a `fixed` field, only the pictures. Do not say anywhere that a photo was added.
 - list: `columns` [{ key, label, kind, currency, edit }] at most 8, `rows` [{ id, values: { column: value }, wrong }], `empty`, `press: true` when a row can be chosen (without it a press on a row says nothing), `remove: true`. `as: "tiles"` draws each row as a large button, for picking by touch. A number column with `edit` and `step: true` has minus and plus. A column of `kind: "file"` with value `{ file: { row, field } }` shows the first photo of that row.
 - chart: `label`, `as` "columns", "bars" (names that are not dates) or "line", `kind` number or money, `currency`, `points` [{ id, label }], `series` [{ label, values: [one value or null for each point] }] at most 4, `press` (`row` is the point's id). At most 60 points, a line 400.

@@ -89,6 +89,11 @@ impl Assets {
         confined_asset_path(path) && self.frame_assets.contains(path)
     }
 
+    /// ARK's own page that draws an HTML file (`preview.html`), never a consumer's.
+    pub(crate) fn is_preview(&self, path: &str) -> bool {
+        self.unversioned(path) == "preview.html"
+    }
+
     pub(crate) fn with_wasm_workers(mut self, paths: std::collections::HashSet<String>) -> Self {
         self.wasm_workers = paths;
         self

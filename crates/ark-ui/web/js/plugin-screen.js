@@ -65,14 +65,20 @@ const valueOf = ({ kind }, value) => {
   return { [kind]: VALUES[kind](kind === "number" && typeof bare === "number" ? String(+bare.toFixed(4)) : bare) };
 };
 
+/// What pressing a button comes to, beside its words.
+const amountOf = (from) => { const field = kindOf({ kind: "money", currency: from.currency }); return { field, value: valueOf(field, from.money) }; };
+
 /// The one other look a list or a choice has: large buttons.
 const lookOf = (n) => (n.as == null ? null : n.as === "tiles" ? "tiles" : no("a look"));
 
+/// The two other looks of a button: the way back, and one that is not the thing to do now.
+const BUTTONS = ["back", "quiet"];
+
 const NODE = {
-  column: (n, read) => ({ of: listOf(n.of, NODES).map(read) }),
+  column: (n, read) => ({ of: listOf(n.of, NODES).map(read), foot: flag(n.foot), brief: text(n.brief ?? "") }),
   row: (n, read) => ({ of: listOf(n.of, 4).map(read) }),
   text: (n) => ({ text: text(n.text, LONG), as: Object.hasOwn(AS, n.as ?? "plain") ? n.as ?? "plain" : no("a look") }),
-  button: (n, _, paper) => ({ text: text(n.text), main: flag(n.main), off: flag(n.off), open: n.open == null ? null : text(n.open), new: flag(n.new), print: n.print == null ? null : { name: text(n.print.name), body: paper(n.print.body) } }),
+  button: (n, _, paper) => ({ text: text(n.text), as: n.as == null ? null : BUTTONS.includes(n.as) ? n.as : no("a look"), amount: n.amount == null ? null : amountOf(n.amount), main: flag(n.main), off: flag(n.off), open: n.open == null ? null : text(n.open), new: flag(n.new), print: n.print == null ? null : { name: text(n.print.name), body: paper(n.print.body) } }),
   field: (n) => { const field = typedKind(kindOf(n)); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), inside: flag(n.inside) }; },
   choice: (n) => ({ field: { id: "value", kind: "choice", label: text(n.label), options: listOf(n.options, 50).map((o) => ({ id: text(o.id), label: text(o.label), tone: TONES.includes(o.tone) ? o.tone : null })) }, value: n.value == null ? "" : text(typeof n.value === "object" ? n.value.choice : n.value), as: lookOf(n) }),
   total: (n) => { const field = typedKind(kindOf(n)); return { field, value: valueOf(field, n.value), quiet: flag(n.quiet) }; },
@@ -207,14 +213,34 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
   const send = (what, back) => { if (back) sender = document.activeElement; event(what); };
 
   const make = {
-    column: () => { const element = h("div.pl-column"); return { element, put: (n) => place(element, n.of.map(draw)) }; },
+    column: (n) => {
+      const element = h("div.pl-column");
+      if (!n.side) return { element, put: (now) => { element.toggleAttribute("data-foot", now.foot); place(element, now.of.map(draw)); } };
+      // Where there is no room beside the rest it is a bar under it, that opens.
+      const words = h("span");
+      const handle = h("button.pl-brief", { type: "button", "aria-expanded": "false", onclick: () => { open(!element.hasAttribute("data-open")); handle.focus(); } }, words, icon("chevron-down"));
+      const open = (on) => { element.toggleAttribute("data-open", on); handle.setAttribute("aria-expanded", String(on)); };
+      element.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.defaultPrevented && element.hasAttribute("data-open") && handle.offsetParent) { e.preventDefault(); open(false); handle.focus(); } });
+      return { element, put: (now) => {
+        words.textContent = now.brief;
+        element.toggleAttribute("data-brief", !!now.brief);
+        if (!now.brief) open(false);
+        place(element, [handle, ...now.of.map(draw)]);
+      } };
+    },
     row: () => { const element = h("div.pl-row"); return { element, put: (n) => place(element, n.of.map((c) => { const child = draw(c); child.toggleAttribute("data-side", c.side); return child; })) }; },
     text: (n) => { const element = h(`${AS[n.as]}.pl-text`, { "data-as": n.as }); return { element, put: (now) => { if (element.textContent !== now.text) element.textContent = now.text; } }; },
     button: (n) => {
       let busy = 0, off = false, paper = null, list = null, fresh = false;
-      const element = h("button.btn", { type: "button", class: n.main ? "primary" : "", onclick: () => { if (paper) return void print(paper, by); if (list) return void open(list, fresh); element.disabled = true; clearTimeout(busy); busy = setTimeout(() => { element.disabled = off; }, BUSY); send({ on: "press", key: n.key }, true); } });
+      const words = h("span"), sum = h("span.pl-sum");
+      const back = n.as === "back";
+      const element = h(back ? "button.icon-btn.pl-back" : "button.btn", { type: "button", class: n.main ? "primary" : n.as === "quiet" ? "ghost" : "", onclick: () => { if (paper) return void print(paper, by); if (list) return void open(list, fresh); element.disabled = true; clearTimeout(busy); busy = setTimeout(() => { element.disabled = off; }, BUSY); send({ on: "press", key: n.key }, true); } }, back ? icon("arrow-left") : words);
       // Words drawn again under a pressed pointer lose the click in WebKit.
-      return { element, put: (now) => { clearTimeout(busy); if (element.textContent !== now.text) element.textContent = now.text; element.disabled = off = now.off; paper = now.print; list = now.open; fresh = now.new; } };
+      return { element, put: (now) => { clearTimeout(busy); if (back) { element.title = now.text; element.setAttribute("aria-label", now.text); } else if (words.textContent !== now.text) words.textContent = now.text;
+        const comes = now.amount?.value ? showWhole(now.amount.field, now.amount.value, { ...by, short: false }) : "";
+        if (sum.textContent !== comes) sum.textContent = comes;
+        if (!back && !!comes !== sum.isConnected) comes ? element.append(sum) : sum.remove();
+        element.disabled = off = now.off; paper = now.print; list = now.open; fresh = now.new; } };
     },
     field: (n) => {
       let now = n;
@@ -547,7 +573,7 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
   }
 
   /// What cannot change in a part: another of these is another part.
-  const shape = ({ is, field, as, main, inside, quiet, columns, press, remove, row, name, edit, label, move }) => JSON.stringify([is, field && { ...field, label: is === "total" || is === "button" ? "" : field.label }, as, main, inside, quiet, columns, press, remove, row, name, edit, move, (is === "files" || is === "calendar") && label]);
+  const shape = ({ is, side, field, as, main, inside, quiet, columns, press, remove, row, name, edit, label, move }) => JSON.stringify([is, side, field && { ...field, label: is === "total" || is === "button" ? "" : field.label }, as, main, inside, quiet, columns, press, remove, row, name, edit, move, (is === "files" || is === "calendar") && label]);
   let next = null;
   function draw(node) {
     const key = `${node.key}\n${shape(node)}`;

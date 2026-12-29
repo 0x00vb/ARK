@@ -9,10 +9,7 @@ import { pluginArtwork } from "./plugin-art.js";
 import { skillsMarketplace } from "./marketplace-skills.js";
 import { openOutside } from "./links.js";
 import { emptyState as emptyBlock, echo } from "./empty.js";
-
-function entryIcon(entry) {
-  return pluginArtwork(entry);
-}
+import { marketRow, marketHead, marketState, marketFacts, marketGroups } from "./market-row.js";
 
 function marketplace(el, ark) {
   el.classList.add("marketplace");
@@ -22,6 +19,7 @@ function marketplace(el, ark) {
   let detailControl = null;
   let mountedAppId = null;
   let selected = null;
+  let chosen = 0;
   let query = "";
   let loading = true;
   let account = null;
@@ -44,10 +42,16 @@ function marketplace(el, ark) {
     onclick: () => choose(index),
   }, title));
   function choose(index) {
+    chosen = index;
     tabs.forEach((tab, at) => { tab.setAttribute("aria-selected", String(at === index)); tab.tabIndex = at === index ? 0 : -1; });
     body.hidden = index !== 0; skillBody.hidden = index !== 1;
-    search.hidden = index !== 0 || !!selected;
-    if (index === 1 && !skillControl) skillControl = skillsMarketplace(skillBody, ark);
+    if (index === 1 && !skillControl) skillControl = skillsMarketplace(skillBody, ark, { tools: skillTools, changed: heads });
+    heads();
+  }
+  /// The tabs and the search belong to the lists; the page of one thing has its own head.
+  function heads() {
+    search.hidden = chosen !== 0; skillTools.hidden = chosen !== 1;
+    bar.hidden = chosen === 0 ? !!selected : !!skillControl?.inside();
   }
   const kinds = h("div.market-types", { role: "tablist", "aria-label": "Catalog type" }, tabs);
   kinds.addEventListener("keydown", event => {
@@ -56,7 +60,8 @@ function marketplace(el, ark) {
     if (at < 0 || next === null) return;
     event.preventDefault(); choose(next); tabs[next].focus();
   });
-
+  const skillTools = h("div.market-tools", { hidden: true });
+  const bar = h("div.market-bar", kinds, search, skillTools);
 
   const result = (promise) => promise.then((value) => ({ value }), (error) => ({ error }));
   const load = async () => {
@@ -126,7 +131,7 @@ function marketplace(el, ark) {
       } else {
         await ark.ext("desktop.plugins_connect", { offer: entry.id });
       }
-      notice.textContent = "Finish connecting in your browser. This page will update when it is ready.";
+      notice.textContent = "Finish in your browser.";
       const until = Date.now() + 300000;
       while (alive && Date.now() < until) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -168,58 +173,64 @@ function marketplace(el, ark) {
     }
   };
 
-  const switchButton = (entry, size = ".small", look = "") => {
+  const switchButton = (entry, look) => {
     const label = entry.on ? "Turn off" : "Turn on";
-    return h(`button.btn${look}${size}.market-switch`, {
+    return h(`button.btn${look}`, {
       type: "button", "aria-label": `${label} ${entry.name}`, disabled: connecting.has(entry.id), onclick: () => turn(entry),
     }, label);
   };
 
   const show = (entry) => { selected = entry; draw(); };
-
-  /// One action a row, all of one weight. What is done already is said dimmed.
-  const action = (entry) => {
-    if (entry.source === "app") {
-      const state = states.get(entry.id), label = state?.label || "Open";
-      // With nothing to run, its details hold the first step.
-      return h("button.btn.small.market-add", { type: "button", "aria-label": `${label} ${entry.name}`, disabled: !!state?.off, onclick: () => (state?.run ? state.run() : show(entry)) }, label);
-    }
-    if (entry.switch) return switchButton(entry);
-    if (entry.connection?.state === "connected") return h("button.btn.small.market-add", { type: "button", disabled: true }, "Connected");
-    const pending = connecting.has(entry.id);
-    const button = h("button.btn.small.market-add", { type: "button", "aria-label": `Connect ${entry.name}` }, pending ? "Connecting…" : "Connect");
-    button.disabled = pending || entry.unavailable || (entry.source === "managed" && !!connectionsError);
-    button.onclick = () => connect(entry);
-    return button;
+  const leave = () => {
+    const from = selected?.id;
+    selected = null;
+    draw();
+    [...body.querySelectorAll(".market-row")].find((el) => el.dataset.id === from)?.querySelector(".market-open").focus();
   };
 
-  const row = (entry) => h("div.market-row", { "data-id": entry.id },
-    h("button.market-open", { type: "button", onclick: () => show(entry), "aria-label": `View ${entry.name}` },
-      entryIcon(entry), h("span.market-copy", h("strong", entry.name), h("small", entry.summary))), action(entry));
+  /// The one thing to do with an entry, the same in its row and on its page; there it is the
+  /// main button, unless it takes something away.
+  const action = (entry, page = false) => {
+    const look = page ? ".primary" : ".small.market-add";
+    if (entry.source === "app") {
+      const state = states.get(entry.id), label = state?.label || "Open";
+      // With nothing to run, its page holds the first step.
+      if (page && !state?.run) return null;
+      return h(`button.btn${look}`, { type: "button", "aria-label": `${label} ${entry.name}`, disabled: !!state?.off, onclick: () => (state?.run ? run(entry, state) : show(entry)) }, label);
+    }
+    if (entry.switch) return switchButton(entry, page && entry.on ? "" : look);
+    if (entry.connection?.state === "connected") return marketState("Connected");
+    if (entry.unavailable) return marketState("Not available");
+    const pending = connecting.has(entry.id);
+    return h(`button.btn${look}`, {
+      type: "button", "aria-label": `Connect ${entry.name}`, onclick: () => connect(entry),
+      disabled: pending || (entry.source === "managed" && !!connectionsError),
+    }, pending ? "Connecting…" : "Connect");
+  };
+
+  /// What it did may change what the person has.
+  const run = async (entry, state) => {
+    try { await state.run(); }
+    catch (error) { notice.textContent = error.message || String(error); return; }
+    if (alive) await load();
+  };
+
+  const row = (entry) => marketRow({ ...entry, art: pluginArtwork(entry), action: action(entry), open: () => show(entry) });
 
   const emptyState = () => {
     if (loading) return h("p.settings-none", { role: "status" }, "Loading plugins…");
     if (query) return emptyBlock({ kind: "quiet", status: true, line: `No plugins match ${echo(query)}`, action: { label: "Clear search", ghost: true, run: clearSearch } });
     if (catalogError && account?.state === "signed_out") {
-      return emptyBlock({ kind: "quiet", line: "Sign in to see managed plugins.", action: { label: "Open Account", run: () => ark.openSettings("account") } });
+      return emptyBlock({ kind: "quiet", line: "Sign in to see plugins.", action: { label: "Open Account", run: () => ark.openSettings("account") } });
     }
-    if (catalogError) return emptyBlock({ kind: "quiet", status: true, line: "Managed plugins could not be loaded.", action: { label: "Retry", ghost: true, run: load } });
+    if (catalogError) return emptyBlock({ kind: "quiet", status: true, line: "Plugins could not be loaded.", action: { label: "Retry", ghost: true, run: load } });
     return emptyBlock({ kind: "quiet", line: "No plugins available." });
   };
 
-  const catalogStatus = () => {
-    const statuses = [];
-    if (catalogError && account?.state === "signed_out") statuses.push(h("div.market-notice.quiet", { role: "status" },
-      "Sign in to your ARK Account to see managed plugins. ",
-      h("button.btn.ghost.small", { type: "button", onclick: () => ark.openSettings("account") }, "Open Account")));
-    else if (catalogError) statuses.push(h("div.market-notice", { role: "status" }, "Managed plugins could not be loaded. ",
-      h("button.btn.ghost.small", { type: "button", onclick: load }, "Retry")));
-    if (connectionsError && offers.some((entry) => entry.source === "managed")) statuses.push(h("div.market-notice", { role: "status" },
-      "Connection status could not be loaded. ", h("button.btn.ghost.small", { type: "button", onclick: load }, "Retry")));
-    if (capabilityError) statuses.push(h("div.market-notice", { role: "status" }, "Plugins on this computer could not be loaded. ",
-      h("button.btn.ghost.small", { type: "button", onclick: load }, "Retry")));
-    return statuses;
-  };
+  /// Being signed out is no failure: what needs an account is simply not listed.
+  const catalogStatus = () => ((account?.state !== "signed_out" && ((catalogError && offers.length) || connectionsError)) || capabilityError
+    ? [h("div.market-notice.quiet", { role: "status" }, "Some plugins could not be loaded. ", h("button.btn.ghost.small", { type: "button", onclick: load }, "Retry"))]
+    : []);
 
   const clearSearch = () => {
     query = search.value = "";
@@ -232,61 +243,51 @@ function marketplace(el, ark) {
 
   const drawCatalog = () => {
     const filtered = offers.filter((entry) => `${entry.name} ${entry.summary} ${entry.category}`.toLowerCase().includes(query.toLowerCase()));
-    const catalog = h("div.market-catalog");
-    for (const [title, group] of [["Installed", filtered.filter(has)], ["Available", filtered.filter((entry) => !has(entry))]]) {
-      if (group.length) catalog.append(h("section", h("h2.market-heading", title), h("div.market-grid", group.map(row))));
-    }
+    const catalog = h("div.market-catalog", marketGroups(filtered, has, row));
     if (!filtered.length) catalog.append(emptyState());
     clear(body).append(catalog, ...catalogStatus(), notice);
   };
 
+  const head = (entry) => marketHead({ ...entry, art: pluginArtwork(entry), action: action(entry, true), back: leave });
+
   const drawDetail = (entry) => {
-    const connection = entry.connection;
-    const pending = connecting.has(entry.id);
-    const back = h("button.btn.ghost.small", { type: "button", onclick: () => { selected = null; draw(); } }, "Back");
+    clear(body).append(head(entry));
     if (entry.source === "app") {
       const host = h("div.market-plugin-settings");
-      clear(body).append(h("div.market-detail-head", back),
-        h("section.market-detail", entryIcon(entry), h("div", h("h2", entry.name), h("p", entry.summary))),
-        ...(entry.skills?.length ? [h("section", h("h3.market-heading", "Included skills"), h("ul.market-includes", entry.skills.map(skill => h("li", skill.name))))] : []),
-        host);
+      body.append(...(entry.skills?.length ? [marketFacts([["Skills", entry.skills.map((skill) => skill.name).join(", ")]])] : []), host, notice);
       mountedAppId = entry.id;
       try { detailControl = entry.render(host, ark) || null; }
       catch (error) { host.append(h("p.market-notice", { role: "alert" }, error.message || String(error))); }
       return;
     }
-    if (entry.switch) {
-      clear(body).append(
-        h("div.market-detail-head", back),
-        h("section.market-detail", entryIcon(entry), h("div", h("h2", entry.name), h("p", entry.summary))),
-        h("div.market-detail-actions", switchButton(entry, ""), h("p.market-state", "ARK asks before each step.")),
-        ...catalogStatus(),
-        notice,
-      );
-      return;
-    }
-    const primary = connection?.state === "connected"
-      ? h("button.btn.primary", { type: "button", disabled: true }, "Connected")
-      : h("button.btn.primary", { type: "button", disabled: pending || entry.unavailable || (entry.source === "managed" && !!connectionsError), onclick: () => connect(entry) }, pending ? "Connecting…" : "Connect");
-    const data = entry.disclosure?.payloadProcessors?.map((processor) => processor.name).join(", ") || "The connection provider processes requested actions";
-    clear(body).append(
-      h("div.market-detail-head", back),
-      h("section.market-detail", entryIcon(entry), h("div", h("h2", entry.name), h("p", entry.summary))),
-      h("div.market-detail-actions", primary,
-        h("p.market-state", entry.unavailable ? entry.unavailableReason : connection?.state === "connected" ? "Connected" : "Continue in your browser")),
-      h("dl.market-facts", h("div", h("dt", "Connection"), h("dd", entry.source === "managed" ? "Requires an ARK Account" : "Stored on this computer")), h("div", h("dt", "Data"), h("dd", data))),
-      ...(connection?.state === "connected" ? [h("button.btn.ghost.small.market-remove-detail", { type: "button", onclick: () => disconnect(entry) }, "Disconnect")] : []),
+    const facts = marketFacts([
+      ["Account", entry.connection?.accountLabel],
+      ["Data goes through", entry.disclosure?.payloadProcessors?.map((processor) => processor.name).join(", ")],
+    ]);
+    const connected = entry.connection?.state === "connected";
+    body.append(...[
+      entry.unavailable ? h("p.market-state", entry.unavailableReason) : null,
+      facts,
+      connected ? h("button.btn.ghost.market-remove-detail", { type: "button", onclick: () => disconnect(entry) }, "Disconnect") : null,
       ...catalogStatus(),
       notice,
-    );
+    ].filter(Boolean));
   };
 
   const draw = () => {
-    if (!alive || (selected?.source === "app" && mountedAppId === selected.id)) return;
+    if (!alive) return;
+    heads();
+    // What the person types on the page of an app's plugin stays; its head follows.
+    if (selected?.source === "app" && mountedAppId === selected.id) {
+      const entry = offers.find((offer) => offer.id === selected.id) || selected;
+      const old = body.querySelector(".market-detail"), focused = old.contains(document.activeElement) && document.activeElement.getAttribute("aria-label");
+      old.replaceWith(head(entry));
+      if (focused) (body.querySelector(`.market-detail [aria-label="${CSS.escape(focused)}"]`) || body.querySelector(".market-detail .btn"))?.focus();
+      return;
+    }
     detailControl?.dispose?.();
     detailControl = null;
     mountedAppId = null;
-    search.hidden = !!selected || body.hidden;
     if (selected) drawDetail(offers.find(entry => entry.id === selected.id) || selected);
     else drawCatalog();
   };
@@ -300,7 +301,7 @@ function marketplace(el, ark) {
   });
   visibility.observe(el, { attributes: true, attributeFilter: ["hidden"] });
   if (el.parentElement) visibility.observe(el.parentElement, { attributes: true, attributeFilter: ["hidden"] });
-  el.append(h("div.market-bar", kinds, search), body, skillBody);
+  el.append(bar, body, skillBody);
   draw();
   load();
   return { refresh: () => Promise.all([load(), skillControl?.refresh()]), dispose() { alive = false; skillControl?.dispose(); generation += 1; visibility.disconnect(); detailControl?.dispose?.(); detailControl = null; } };

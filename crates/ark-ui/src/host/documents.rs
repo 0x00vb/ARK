@@ -18,8 +18,9 @@ impl Host {
         params: &Value,
     ) -> anyhow::Result<Value> {
         let search = params["search"].as_str().unwrap_or_default();
+        let designs = params["designs"] == true;
         if let Some(place) = params["place"].as_str().filter(|place| !place.is_empty()) {
-            return self.placed_documents(project, place, search).await;
+            return self.placed_documents(project, place, search, designs).await;
         }
         let top = self
             .engine
@@ -28,7 +29,7 @@ impl Host {
             .filter(|p| p.parent.is_none())
             .ok_or_else(|| anyhow::anyhow!("there is no project `{project}` here"))?;
         let o = self.siblings.project_orchestrator(&top.id)?;
-        of(&o, &self.engine, search).await
+        of(&o, &self.engine, search, designs).await
     }
 }
 
@@ -52,7 +53,13 @@ fn chats(store: &ark_store::Store, project: &ProjectId) -> ark_store::Result<Vec
 /// `documents` newest first, `more` for how many others there were, `whole` false when some
 /// folders were not looked at. `session` is the chat that opens the file: one of the project, or
 /// of the agent whose own folder it is in (ADR 0124).
-pub(super) async fn of(o: &Orchestrator, engine: &Engine, search: &str) -> anyhow::Result<Value> {
+/// With `designs` its HTML designs, not its documents.
+pub(super) async fn of(
+    o: &Orchestrator,
+    engine: &Engine,
+    search: &str,
+    designs: bool,
+) -> anyhow::Result<Value> {
     let project = &o.project().id;
     let mut folders = vec![(engine.workspace_dir(project)?, chat_of(engine, project)?)];
     for agent in o.agents() {
@@ -76,7 +83,10 @@ pub(super) async fn of(o: &Orchestrator, engine: &Engine, search: &str) -> anyho
             break;
         }
     }
-    let mut look = Look::new(search);
+    let mut look = match designs {
+        true => Look::designs(search),
+        false => Look::new(search),
+    };
     tokio::task::spawn_blocking(move || {
         let mut found: Vec<(Paper, String, PathBuf)> = Vec::new();
         for (folder, session) in folders {

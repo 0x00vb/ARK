@@ -1,8 +1,16 @@
+# Core 0.76.2: a project's heading acts on all its agents (2026-12-29)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.76.2 (2026-12-29), over v0.76.1. Page code only |
+| Change | `where: "team"` actions in the sidebar heading and the project menu; Desktop sets Ask first or Auto there |
+| Not verified | A real computer that is away; a physical phone |
+
 # Core 0.76.1: a new person writes at once (2026-12-29)
 
 | Item | State |
 |---|---|
-| Latest tag | v0.76.1 (2026-12-29), over v0.76.0. Page code only |
+| Tag | v0.76.1 (2026-12-29), over v0.76.0. Page code only |
 | Change | With no agent: a question and the message box (`first.js`); a pasted picture reaches the box in every chat |
 | Not verified | The signed-in web app with every computer away; a real phone; a live model |
 

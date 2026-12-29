@@ -4,6 +4,7 @@
 
 import { dayFrom, readDue } from "./due.js";
 import { viewOf } from "./state.js";
+import { latestRun } from "./destination.js";
 
 const LAST = "ark.plan.last";
 /// Words of notes that could not be saved yet, kept on this computer: note id -> { text, base }.
@@ -139,7 +140,7 @@ export class PlanStore {
   items() {
     return [...this.parts.values()].flatMap((part) => part.items
       .filter((w) => !this.removing.has(w.id) && this.shows(part, w.owner))
-      .map((w) => ({ ...w, project: part.project, place: part.place, away: !!part.away, note: noteOf(part, w), status: status(w, part.tasks), question: question(w, part.tasks), stopped: stopped(w, part.tasks) })));
+      .map((w) => ({ ...w, project: part.project, place: part.place, away: !!part.away, note: noteOf(part, w), status: status(w, part.tasks), question: question(w, part.tasks), stopped: stopped(w, part.tasks), run: latestRun(w, (id) => part.tasks[id]) })));
   }
 
   /// The tasks as a person counts them: work an agent does again and again in the same words is

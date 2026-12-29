@@ -3056,3 +3056,11 @@ test("an agent on a computer that does not answer can be taken off the list", as
     assert.deepEqual(calls.filter((call) => call.method === "agent_end").map((call) => call.params), [{ agent: "Writer", project: "b", forget: true }]);
   }, { agents });
 });
+
+test("a click on work that has a chat opens that chat, and none of the details", () => fixture(async (page) => {
+  await page.evaluate(() => window.ark.openPanel("board", { board: "bd" }));
+  await page.locator(".bd-card", { hasText: "Write the post" }).click();
+  await page.waitForFunction(() => window.opened.at(-1)?.conversation === "chat-post");
+  assert.equal(await page.evaluate(() => window.opened.at(-1).name), "Writer");
+  assert.equal(await page.locator(".bd-detail .bd-panel").count(), 0);
+}, { agents: agentRows(8), board: { boards: [{ id: "bd", goal: "Launch" }], items: [{ id: "w1", board: "bd", project: "a", title: "Write the post", state: "doing", owner: "Writer", tasks: ["t1"], conversation: "own", log: [] }], tasks: { t1: { id: "t1", owner: "Writer", state: "running", thread: "chat-post" } }, agents: [{ name: "Writer", role: "writing" }] } }));

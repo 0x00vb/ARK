@@ -3828,7 +3828,9 @@ async function agentConversations(page, fromNewChat = false) {
     assert.equal(await page.locator('.view[data-view="work-chat"]').count(), 0);
     const original = (await page.evaluate(() => window.ark.call("work_list"))).items[0];
     await (await boardResults(page)).first().click();
-    await page.locator('.pane-view.bd .bd-card', { hasText: original.title }).click();
+    // A click on work with a chat opens that chat; its details are in the card's menu.
+    await page.locator('.pane-view.bd .bd-card', { hasText: original.title }).click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Open task" }).click();
     await page.locator(".bd-detail:visible").getByRole("textbox", { name: "Title", exact: true }).waitFor();
     assert.equal(await page.locator(".bd-detail:visible").count(), 1, "the board opens its shared ticket detail");
     const taskActions = page.getByRole("button", { name: "More work actions", exact: true });

@@ -20,6 +20,7 @@ import { ticketShell, ticketProperty, ticketMenu } from "./ticket.js";
 import { emptyState } from "./empty.js";
 import { asking as askingOn, running as runningOn, openTask as openTaskOn, needsYou as needsYouOn, viewOf } from "./state.js";
 import { dayFrom, dueWords, isLate, readDue } from "./due.js";
+import { destination, goToChat, latestRun } from "./destination.js";
 
 const COLUMNS = [
   { state: "todo", label: "To do" },
@@ -361,6 +362,8 @@ export function boardView(el, params, context = null) {
       "data-state": w.state,
       "aria-label": w.title,
       "aria-current": openId() === id ? "true" : null,
+      // "Open task" of the card's menu: the details, also of a task that has a chat.
+      onclick: (e) => { const x = current(id); if (x && e.detail === 0) open(x); },
     },
     mark,
     h("div.bd-body", title, tags.length ? h("div.bd-tags", tags) : null),
@@ -503,6 +506,13 @@ export function boardView(el, params, context = null) {
 
   const openId = () => (v.detail && store.openItem) || null;
 
+  /// A click on a card: the chat of its work, or its details when it has none.
+  function choose(w) {
+    const to = destination(w, latestRun(w, task));
+    const agent = to.to === "agent" && store.agents.find((a) => a.name === to.agent && (!a.project || a.project === w.project));
+    if (!goToChat(ark, to, { project: w.project, ...(agent?.place ? { session: agent.session } : {}) })) open(w);
+  }
+
   /// The item, in place of the board; Back or Escape returns to its card.
   function open(w) {
     close();
@@ -596,7 +606,7 @@ export function boardView(el, params, context = null) {
     const col = [...(lists.get(w.state)?.querySelectorAll(".bd-card") || [])];
     const i = col.findIndex((c) => c.dataset.id === w.id);
     const ci = COLUMNS.findIndex((c) => c.state === w.state);
-    if (e.key === "Enter") { e.preventDefault(); return open(w); }
+    if (e.key === "Enter") { e.preventDefault(); return choose(w); }
     if (e.key === " ") { e.preventDefault(); return toggleDone(w); }
     if (e.key === "Backspace" || e.key === "Delete") { e.preventDefault(); return remove(w); }
     if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
@@ -647,7 +657,7 @@ export function boardView(el, params, context = null) {
       removeEventListener("keydown", onKey, true);
       v.pressing = false;
       if (drag) return drag.drop(ev, cancelled);
-      if (!cancelled) open(w);
+      if (!cancelled) choose(w);
       if (v.pending) render({ animate: false });
     };
     const onUp = (ev) => end(ev, false);
@@ -903,7 +913,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
     }
 
     clear(chat);
-    const openChat = () => w.owner && w.owner !== PERSON ? ark.openAgentChat(w.owner, w.conversation) : ark.openSession(w.conversation);
+    const chatAt = destination(w, latestRun(w, task));
     const draftKey = `${ark.location?.runtime || ""}:${ark.location?.project || w.project}:${w.id}`;
     const draft = ticketDrafts.get(draftKey) || { text: "", attempt: null, receipt: null, sending: false };
     ticketDrafts.set(draftKey, draft);
@@ -943,11 +953,11 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
         draft.receipt ||= await ark.call("work_admit", draft.attempt);
         const executed = await ark.call("work_execute", { receipt: draft.receipt.id });
         ticketDrafts.delete(draftKey);
-        if (alive) await ark.openAgentChat(draft.attempt.target.name, executed.conversation || draft.receipt.conversation);
+        if (alive) await ark.openAgentChat(draft.attempt.target.name, { project: w.project, fallback: executed.conversation || draft.receipt.conversation });
       } catch (error) { shell.status.textContent = error.message; }
       finally { draft.sending = false; if (alive) draw(); }
     };
-    if (w.conversation) chat.append(h("button.bd-p-chat-open", { type: "button", onclick: openChat }, icon("chat"), h("span", "Conversation")));
+    if (chatAt.to !== "details") chat.append(h("button.bd-p-chat-open", { type: "button", onclick: () => goToChat(ark, chatAt, { project: w.project }) }, icon("chat"), h("span", "Conversation")));
     chat.append(form);
     if (focusedMessage) { message.focus({ preventScroll: true }); message.setSelectionRange(...messageSelection); }
 

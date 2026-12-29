@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- A click on a board task whose work has a chat opens that chat; "Open task" in its menu opens the task. "Conversation", "Open chat" in Plan and Now, and a working agent's row open the chat the work is in, not a new or the default one.
 - A run's time reads in minutes, hours and days (`45s`, `2m 31s`, `1h 5m`, `2d 3h`) in the chat, the step details, reports and the terminal. `ark_interact::fmt::millis` is now `fmt::duration`, and `workedFor` and `secs` of the page are `duration`.
 - A chat row in the sidebar shows the maker of the model it runs on. It showed this computer's default model's maker for a chat of an agent on another model, and nothing for an agent that follows the default. Without a known maker there is no icon.
 

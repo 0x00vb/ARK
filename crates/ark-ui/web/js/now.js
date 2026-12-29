@@ -7,6 +7,7 @@ import { approvalCard } from "./conversation.js";
 import { emptyState } from "./empty.js";
 import { dayFrom, readDue } from "./due.js";
 import { viewOf } from "./state.js";
+import { liveChat } from "./destination.js";
 import { whereOf } from "./waiting.js";
 
 export function registerNow(ark, deps) {
@@ -48,7 +49,7 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
     card.querySelector(".approval-title").textContent = who;
     if (q.away) for (const b of card.querySelectorAll("button")) b.disabled = true;
     const chat = agents.find((a) => a.name === q.agent && !a.place);
-    if (chat) card.querySelector(".approval-actions").append(h("button.btn.ghost", { type: "button", onclick: () => void ark.openAgentChat(chat.name, { project: chat.project }) }, "Open chat"));
+    if (chat) card.querySelector(".approval-actions").append(h("button.btn.ghost", { type: "button", onclick: () => void ark.openAgentChat(chat.name, { project: chat.project, conversation: liveChat(chat, true) }) }, "Open chat"));
     return h("div.now-ask", { "data-id": q.id, "data-away": q.away ? "true" : null }, face(q.project, q.agent), card);
   }
 
@@ -95,7 +96,7 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
     ]);
     section("work", "Working", v.working.map(({ agent: a, doing }) => line({
       id: `${a.project}/${a.name}`, mark: face(a.project, a.name), title: clip(doing || a.title || a.name, 90), sub: doing ? a.title || a.name : "", end: h("span.task-live", { role: "img", "aria-label": "Working" }),
-      open: () => void ark.openAgentChat(a.name, { project: a.project, ...(a.place ? { session: a.session } : {}) }),
+      open: () => void ark.openAgentChat(a.name, { project: a.project, conversation: liveChat(a), ...(a.place ? { session: a.session } : {}) }),
     })));
     section("today", "Today", v.today.map((w) => line({ id: w.id, mark: h("span.now-time", readDue(w.due).day < dayFrom(0) ? icon("alert") : readDue(w.due).at || icon("schedule")), title: w.title, end: w.owner && w.owner !== "user" ? face(w.project, w.owner, 24) : null, open: () => ark.openView("plan", { task: w.id }) })));
     section("news", "Done", v.news.map((n) => h("div.now-news", { "data-id": n.id, "data-kind": n.kind },

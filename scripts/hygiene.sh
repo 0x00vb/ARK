@@ -37,6 +37,7 @@ crates/ark-ui/web/js/app.js|item.mark === "asking"|mark is the attention word of
 crates/ark-ui/web/js/sidebar.js|mark === "asking"|mark is the attention word of a row, not a state
 crates/ark-ui/web/js/sidebar.js|this.mark(entry) === "asking"|mark is the attention word of a row, not a state
 crates/ark-ui/web/js/now.js|c.mark !== "asking"|mark is the attention word of a row, not a state
+crates/ark-ui/web/js/destination.js|c.mark === "asking"|mark is the attention word of a row, not a state
 crates/ark-ui/web/js/board.js|t.state === "running"|debt: a task state word, send it from state_view.rs
 '
 

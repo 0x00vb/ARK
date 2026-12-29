@@ -673,7 +673,7 @@ impl Adapter for AgentTools {
             v.push(
                 ActionDescriptor::new(
                     AGENTS_LIST,
-                    "list every agent the person has, in every project and on every computer: its name as the person knows it, its project, folder, model, its chats with their mode (Plan, Ask first or Auto; none when the chat is on another computer), `acts_alone` only on an agent that is in Auto for its scheduled work and work from other agents, whatever the modes of its chats, its groups, its computer and whether that computer is away; at most 50, most recent first, and `more` says how many were left out. Use these names and words when you tell the person",
+                    "list every agent the person has, in every project and on every computer: its name as the person knows it, its project, folder, model, its chats with their mode (Plan, Ask first or Auto; none when the chat is on another computer), `acts_alone` only on an agent in Auto, its groups, its computer and whether that computer is away; at most 50, most recent first, and `more` says how many were left out. Use these names and words when you tell the person",
                     RiskTier::Observe,
                 )
                 .volatile(),
@@ -683,7 +683,7 @@ impl Adapter for AgentTools {
             v.push(
                 ActionDescriptor::new(
                     AGENTS_PERMISSIONS,
-                    "change what the person's agents may do, after the person allows it on one card: two settings, each Ask first or Auto: a chat's mode (Plan, Ask first or Auto), and an agent's scheduled work and work from other agents (`acts_alone`). When the person asks for Auto for an agent that has a schedule or gets work from other agents, ask for both settings; when the person limits it (\"only in this chat\"), ask for the chat's mode only. Name each agent by the name or id and each project as agents.list gave them, and each chat by its title. Never the agent you are. Of an agent on another computer only a chat from Auto to Ask first can be changed from here; the person asks for any other change there in a chat on that computer. A change applies only if the agent was left as listed",
+                    "change what the person's agents may do, after the person allows it on one card: an agent's permission, Ask first or Auto (`acts_alone`), holds for its chats, its scheduled work and work from other agents. Only when the person limits it (\"only in this chat\") ask for that chat's mode (`chat_mode`: Plan, Ask first or Auto). Name each agent by the name or id and each project as agents.list gave them, and each chat by its title. Never the agent you are. Of an agent on another computer only a chat from Auto to Ask first can be changed from here; the person asks for any other change there in a chat on that computer. A change applies only if the agent was left as listed",
                     RiskTier::Mutate,
                 )
                 .person_only()

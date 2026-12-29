@@ -16,11 +16,15 @@ Auto and they went on asking, because another of the three still said no. The ow
 |---|---|
 | The setting | `AgentSpec::allow_mutate`: Auto or Ask first. It holds for the agent's chats, its scheduled work, work from other agents and its use of apps. The details pane has one row, Permissions |
 | Its chats | The person's save sends `chats: true` with `spawn_agent`. The runtime puts the agent's chats in the setting (`Host::chats_follow`). A chat in Plan stays in Plan. A chat that holds work of a program outside ARK goes on asking (0163) |
+| An agent asked to change it | `agents.permissions` shows one card with the agent's Permissions and each chat that goes with it, and Undo puts each back |
 | A chat set apart | A chat can still differ (`mode.set` when the person asks for it in the chat, Plan, a chat from before). The row then says it, "Auto in this chat", and a pick puts the agent and its chats in one |
 | New chats | A new chat of an agent starts in the agent's setting (`Inner::new_chat`) |
-| Apps | In work nobody watches, an agent in Auto uses the Computer without a question; in Ask first it asks. The setting is read at each call. `UnattendedComputerGrant`, its limits, records and window calls are gone |
-| What still stops | A sign-in, code, QR or captcha on the screen pauses the run and asks. A shortcut that quits or deletes, and a control or menu item that deletes, removes or logs out, are refused. A password field is refused. A payment and what only the person may allow ask (`person_only`, `ask_each_time`) |
-| Who asks anyway | Work of a program outside ARK, work handed on by a turn in Ask first, group work of a turn that asks |
+| Work from other agents | It runs in Auto when the turn it came from does and the agent doing it is in Auto. Else it asks |
+| Apps | In work nobody watches, group turns included, an agent in Auto uses the Computer without a question, as it changes files and runs commands; in Ask first it asks. The setting is read at each call. `UnattendedComputerGrant`, its limits, records and window calls are gone |
+| What still stops | A sign-in, code, QR or captcha on the screen pauses the run and asks. A shortcut that quits or deletes, and a control or menu item that deletes, removes or logs out, are refused. A click on a place of a picture (`computer.point`) asks: it has no name to check. A password field is refused. What only the person may allow asks (`person_only`, `ask_each_time`). A button that pays, pressed in an app by its name, is not known as a payment |
+| A program outside ARK | Its work gets no apps unasked. Files and commands follow the agent's setting (0163) |
+| Another computer of the person | The runtime this computer joined may send `chats: true`: it may already set the agent's permission and give it work, so the chats add no reach. A teammate's computer may not change agents |
+| Who asks anyway | Work handed on by a turn in Ask first, group work of a turn that asks |
 
 ## What is lost
 
@@ -36,7 +40,8 @@ Auto, as they do for commands and files. Ask first is the way to have a question
 ## Old stores
 
 Records `computer_unattended`, `computer_sends` and `computer_run_sends` are not read. They stay
-until the store is deleted. An agent that had a grant and Ask first asks again.
+until the store is deleted. An agent that had a grant and Ask first asks again. The chats of an
+agent already in Ask first keep the mode they had, and the row says so, until the person picks.
 
 ## Alternatives
 
@@ -48,8 +53,10 @@ until the store is deleted. An agent that had a grant and Ask first asks again.
 ## Tests
 
 - `crates/ark-orchestrate/tests/computer_unattended.rs`: Auto runs, Ask first asks, a change to
-  Ask first during a run holds, a QR pauses, a quit shortcut and a delete item are refused.
+  Ask first during a run holds, also in work from a chat in Auto; a QR pauses; a quit shortcut and a delete item are refused,
+  however the path is written; a click on a place asks.
 - `crates/ark-orchestrate/tests/chat_mode.rs`:
-  `the_screen_runs_unasked_in_auto_work_and_in_a_scheduled_run_of_an_agent_in_auto`.
+  `the_screen_runs_unasked_in_auto_work_and_in_a_scheduled_run_of_an_agent_in_auto`, and
+  `the_persons_turn_and_what_it_hands_on_follow_the_chat_a_group_turn_asks` (Ask first receives).
 - `crates/ark-ui/tests/orchestration.rs`:
   `an_agents_chats_follow_its_permission_when_the_person_sets_it`.

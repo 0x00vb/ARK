@@ -413,7 +413,7 @@ async fn in_auto_the_request_is_the_permission_and_no_mode_says_changes_ask_firs
 async fn the_persons_turn_and_what_it_hands_on_follow_the_chat_a_group_turn_asks() {
     let w = world(false);
     w.agent("ceo", |s| s.delegates_to(["helper"])).await;
-    w.agent("helper", |s| s).await;
+    w.agent("helper", |s| s.allow_mutate(true)).await;
     let chat = w.chat("ceo", ExecutionMode::Auto);
     // A turn the group driver makes for a member, and an `@Name` hand-on is one too.
     let mut group = TaskSpec::new("zzreplay").thread(&chat);
@@ -456,6 +456,27 @@ async fn the_persons_turn_and_what_it_hands_on_follow_the_chat_a_group_turn_asks
             .for_each(|t| assert!(t.state.is_final()));
         w.reset();
         w.o.run("helper", TaskSpec::new("zzping")).await.unwrap();
+    }
+    // One permission per agent (ADR 0181): work from a turn in Auto asks of one in Ask first.
+    w.agent("helper", |s| s).await;
+    for marker in ["zzdelegate", "zzkick"] {
+        w.reset();
+        w.o.run("ceo", said(marker).thread(&chat)).await.unwrap();
+        until("helper ran", || {
+            let tasks = w.o.tasks();
+            tasks
+                .iter()
+                .filter(|t| t.owner == "helper")
+                .all(|t| t.state.is_final())
+                && !w.asked().is_empty()
+        })
+        .await;
+        assert_eq!(
+            w.ran(),
+            Vec::<String>::new(),
+            "{marker} to one in Ask first"
+        );
+        assert_eq!(w.asked(), strs(&REPLAY), "{marker} to one in Ask first");
     }
 }
 

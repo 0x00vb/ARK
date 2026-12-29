@@ -16,9 +16,11 @@ use serde_json::{json, Value};
 struct Script {
     replies: Mutex<VecDeque<Completion>>,
     results: Mutex<Vec<String>>,
-    /// Runs once, inside the first model call: the person acts while the run goes.
-    during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs once, when this many replies are left: the person acts while the run goes.
+    during: Mutex<Option<(usize, Act)>>,
 }
+
+type Act = Box<dyn FnOnce() + Send>;
 
 fn calls(plan: Vec<(&str, Value)>) -> Completion {
     Completion {
@@ -52,9 +54,12 @@ impl Provider for Script {
         messages: &[Message],
         _: &[ToolDef],
     ) -> ark_model::Result<Completion> {
-        if let Some(during) = self.during.lock().unwrap().take() {
-            during();
+        let left = self.replies.lock().unwrap().len();
+        let mut during = self.during.lock().unwrap();
+        if during.as_ref().is_some_and(|(at, _)| *at == left) {
+            during.take().unwrap().1();
         }
+        drop(during);
         if let Some(last) = messages.iter().rev().find(|m| m.tool_name.is_some()) {
             self.results.lock().unwrap().push(last.content.clone());
         }
@@ -213,10 +218,11 @@ async fn an_agent_set_to_ask_first_while_its_run_goes_asks_from_the_next_call() 
     let w = world(notes(), write_the_note());
     w.agent(true).await;
     let o = w.o.clone();
-    *w.script.during.lock().unwrap() = Some(Box::new(move || {
+    let act: Act = Box::new(move || {
         let spec = o.agent("alfred").unwrap().spec.allow_mutate(false);
         tokio::spawn(async move { o.spawn(spec).await.unwrap() });
-    }));
+    });
+    *w.script.during.lock().unwrap() = Some((3, act));
     w.scheduled_run().await;
     let asked: Vec<String> = w.asked().iter().map(|r| r.action.clone()).collect();
     assert_eq!(asked.last().map(String::as_str), Some("computer.type"));
@@ -314,18 +320,73 @@ async fn pictures_are_refused_when_screen_recording_is_off_and_the_rest_goes_on(
 }
 
 #[tokio::test]
-async fn a_menu_item_that_deletes_is_refused_in_auto() {
+async fn a_menu_item_that_deletes_is_refused_in_auto_however_its_path_is_written() {
+    for path in ["Edit > Delete", "Edit›Delete", "Edit > Delete >"] {
+        let plan = vec![
+            calls(vec![(
+                "computer.menu",
+                json!({ "app": "Notes", "path": path }),
+            )]),
+            answer("done"),
+        ];
+        let w = world(notes(), plan);
+        w.agent(true).await;
+        w.scheduled_run().await;
+        assert!(w.asked().is_empty(), "{path}: {:?}", w.asked());
+        let results = w.script.results.lock().unwrap().clone();
+        assert!(
+            results.iter().any(|r| r.contains("refused")),
+            "{path}: {results:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_click_on_a_place_with_no_name_asks_in_auto() {
     let plan = vec![
+        calls(vec![("computer.see", json!({ "app": "Notes" }))]),
         calls(vec![(
-            "computer.menu",
-            json!({ "app": "Notes", "path": "Edit > Delete" }),
+            "computer.point",
+            json!({ "app": "Notes", "x": 10, "y": 10 }),
         )]),
         answer("done"),
     ];
     let w = world(notes(), plan);
     w.agent(true).await;
     w.scheduled_run().await;
-    assert!(w.asked().is_empty(), "{:?}", w.asked());
-    let results = w.script.results.lock().unwrap().clone();
-    assert!(results.iter().any(|r| r.contains("refused")), "{results:?}");
+    let asked: Vec<String> = w.asked().iter().map(|r| r.action.clone()).collect();
+    assert_eq!(asked, ["computer.point"]);
+}
+
+#[tokio::test]
+async fn work_from_an_auto_chat_asks_once_the_agent_doing_it_is_set_to_ask_first() {
+    let mut plan = vec![calls(vec![(
+        "agents.delegate",
+        json!({ "to": "alfred", "objective": "write the note" }),
+    )])];
+    plan.extend(write_the_note());
+    plan.push(answer("done"));
+    let w = world(notes(), plan);
+    w.agent(true).await;
+    w.o.spawn(
+        AgentSpec::new("lead")
+            .model("m")
+            .allow_mutate(true)
+            .delegates_to(["alfred"]),
+    )
+    .await
+    .unwrap();
+    let o = w.o.clone();
+    let act: Act = Box::new(move || {
+        let spec = o.agent("alfred").unwrap().spec.allow_mutate(false);
+        tokio::spawn(async move { o.spawn(spec).await.unwrap() });
+    });
+    *w.script.during.lock().unwrap() = Some((4, act));
+    let chat = w.o.start_thread("lead").unwrap();
+    let mut said = TaskSpec::new("have the note written").thread(&chat);
+    said.person = true;
+    w.o.run("lead", said).await.unwrap();
+    let asked: Vec<String> = w.asked().iter().map(|r| r.action.clone()).collect();
+    assert_eq!(asked.last().map(String::as_str), Some("computer.type"));
+    assert!(w.log().iter().all(|l| !l.contains("hola")), "{:?}", w.log());
 }

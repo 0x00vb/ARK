@@ -51,8 +51,8 @@ pub fn acts_word(alone: bool) -> &'static str {
     }
 }
 
-/// The card's own line for whether an agent is Ask first or Auto outside the chats the person is in.
-pub const ACTS_ROW: &str = "Scheduled work and work from other agents";
+/// The card's own line for whether an agent is Ask first or Auto (ADR 0181).
+pub const ACTS_ROW: &str = "Permissions";
 
 /// The card's line for more chats than [`CHATS_NAMED`] that change the same way.
 pub const CHATS_ROW: &str = "In its chats";

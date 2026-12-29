@@ -671,7 +671,9 @@ impl Inner {
         }
     }
 
-    /// The mode of work handed on from the task `from`: Auto when that task runs in Auto.
+    /// The mode of work handed on from the task `from`: Auto when that task runs in Auto and the
+    /// agent that gets it is in Auto too (ADR 0181). An agent on another computer is not known
+    /// here: its own chat decides there.
     pub(super) fn handed_mode(&self, task: &TaskRecord, from: &str) -> ark_core::ExecutionMode {
         use ark_core::ExecutionMode::{Auto, Manual};
         if task.run.is_some() || self.sent_through_group(&task.origin, &task.owner) {
@@ -679,6 +681,10 @@ impl Inner {
         }
         let found = {
             let st = self.state.lock().unwrap();
+            let receiver = st.agents.get(&task.owner);
+            if receiver.is_some_and(|a| !a.record.spec.allow_mutate) {
+                return Manual;
+            }
             st.tasks.get(from).and_then(|t| {
                 let agent = st.agents.get(&t.record.owner)?;
                 Some((t.record.clone(), agent.record.clone()))

@@ -2,6 +2,8 @@
 
 Status: Accepted. Date: 2026-11-16. Builds on 0107 (every chat starts in Auto), 0104 (the chat's mode), 0109 (an agent has many chats), 0113 and 0117 (group-reached work asks), 0118 (`work.later`), 0120 (schedules read the chat's mode). Amends 0118 and 0120 where they say nothing reads the mode for an orchestrated agent. Amended by 0128: the Computer no longer asks in Auto.
 
+Amended by [0181](0181-one-permission-per-agent.md): an agent has one permission, and its chats and the work it gets follow it.
+
 ## Context
 
 The owner's real trace of 2026-11-15 (after 20:00 UTC): the agent `online-ecommerce-ceo`, on the person's own turns in a chat left in Auto, raised approval requests for `process.start` 18 times, `files.write` 6, `files.edit` 3, `computer.open` 2, and one each for `code.run`, `computer.click`, `computer.menu`.

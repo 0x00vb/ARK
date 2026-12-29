@@ -5,6 +5,8 @@ Date: 2026-11-07
 
 Amends [0064](0064-execution-mode-is-per-chat-and-per-turn.md) and [0103](0103-a-calm-chat-page.md).
 
+Amended by [0181](0181-one-permission-per-agent.md): an agent has one permission, and its chats and the work it gets follow it.
+
 ## Context
 
 The owner's chats stopped and waited on permission questions. Two causes:

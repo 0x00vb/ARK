@@ -450,6 +450,11 @@ impl Host {
             }
             changes.push(change);
         }
+        for (change, line) in self.chats_with(&changes)? {
+            let row = rows_of[&(change.project.clone(), change.agent.clone())];
+            items[row].chats.push(line);
+            changes.push(change);
+        }
         rows_of
             .values()
             .for_each(|at| merge_chat_rows(&mut items[*at]));
@@ -490,6 +495,79 @@ impl Host {
         self.remembered_chats(placed)
             .is_empty()
             .then(|| "Open it once to see its chats".to_string())
+    }
+
+    /// The chats that go with each agent whose permission changes (ADR 0181), as rows of the same
+    /// card and record, so Undo puts each back. A chat the call names itself keeps what it asks.
+    fn chats_with(&self, changes: &[Change]) -> Result<Vec<(Change, ItemChange)>, AgentsError> {
+        let named: HashSet<&str> = changes
+            .iter()
+            .filter_map(|c| match &c.what {
+                Fixed::ChatMode { chat_id, .. } => Some(chat_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mut rows = Vec::new();
+        for change in changes {
+            let Fixed::ActsAlone { to, .. } = change.what else {
+                continue;
+            };
+            let o = self
+                .siblings
+                .project_orchestrator(&ProjectId(change.project.clone()))
+                .map_err(unavailable)?;
+            let agent = o.agent(&change.agent).ok_or_else(|| self.gone(change))?;
+            for (chat, to) in self.chats_apart(&o, &agent, to).map_err(unavailable)? {
+                if named.contains(chat.id.as_str()) {
+                    continue;
+                }
+                let title = chat_title(&chat);
+                rows.push((
+                    Change {
+                        what: Fixed::ChatMode {
+                            chat: title.clone(),
+                            chat_id: chat.id.as_str().to_string(),
+                            from: chat.mode(),
+                            to,
+                        },
+                        ..change.clone()
+                    },
+                    ItemChange {
+                        title,
+                        before: mode_word(chat.mode()).to_string(),
+                        after: mode_word(to).to_string(),
+                    },
+                ));
+            }
+        }
+        Ok(rows)
+    }
+
+    /// The chats of `agent` that are not in its permission `auto`, each with the mode to put it
+    /// in. A chat in Plan stays there, and one that holds a program's words goes on asking
+    /// (ADR 0163).
+    fn chats_apart(
+        &self,
+        o: &Orchestrator,
+        agent: &AgentRecord,
+        auto: bool,
+    ) -> anyhow::Result<Vec<(SessionRecord, ExecutionMode)>> {
+        let to = if auto {
+            ExecutionMode::Auto
+        } else {
+            ExecutionMode::Manual
+        };
+        let chats = Session::list(&self.engine, Some(&ProjectId(agent.scope.clone())))?;
+        Ok(chats
+            .into_iter()
+            .filter(|chat| {
+                general(chat)
+                    && chat.mode() != to
+                    && chat.mode() != ExecutionMode::Plan
+                    && !(auto && o.holds_outside_work(&agent.spec.name, chat.id.as_str()))
+            })
+            .map(|chat| (chat, to))
+            .collect())
     }
 
     /// One asked change of a local agent, with the value it has now. `None` when it already
@@ -800,29 +878,19 @@ impl Host {
     }
 
     /// Put every chat of `agent` in the agent's own setting, Auto or Ask first: the person set
-    /// one permission for all of it (ADR 0181). A chat in Plan stays there, and one that holds a
-    /// program's words goes on asking (ADR 0163).
+    /// one permission for all of it (ADR 0181). One chat that fails does not keep the others.
     pub(super) async fn chats_follow(
         self: &Arc<Self>,
         o: &Orchestrator,
         agent: &AgentRecord,
     ) -> anyhow::Result<()> {
-        let to = if agent.spec.allow_mutate {
-            ExecutionMode::Auto
-        } else {
-            ExecutionMode::Manual
-        };
-        for chat in Session::list(&self.engine, Some(&ProjectId(agent.scope.clone())))? {
-            if !general(&chat) || chat.mode() == to || chat.mode() == ExecutionMode::Plan {
-                continue;
-            }
-            if to != ExecutionMode::Auto
-                || !o.holds_outside_work(&agent.spec.name, chat.id.as_str())
-            {
-                self.set_chat_mode(chat.id.as_str(), &chat, to).await?;
+        let mut failed = Ok(());
+        for (chat, to) in self.chats_apart(o, agent, agent.spec.allow_mutate)? {
+            if let Err(error) = self.set_chat_mode(chat.id.as_str(), &chat, to).await {
+                failed = Err(error.into());
             }
         }
-        Ok(())
+        failed
     }
 
     /// Put a chat in `to`, as the chat is stored in `record`.
@@ -1420,6 +1488,81 @@ mod tests {
             .list_records(ark_interact::ark_orchestrate::agent_change::RECORD, None)
             .unwrap()
             .is_empty());
+    }
+
+    /// One permission (ADR 0181): the card of an agent's permission holds its chats too, so each
+    /// is changed and put back with it. A chat in Plan stays, and one the call names is not doubled.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_change_of_an_agents_permission_brings_its_chats() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = host(dir.path()).await;
+        project_call(&host, "spawn_agent", json!({"spec":{"name":"scout"}})).await;
+        let entry = || {
+            let mut agents = host.client_agents().unwrap().into_iter();
+            agents.find(|e| e.agent.name == "scout").unwrap()
+        };
+        let mut chats = Vec::new();
+        for mode in ["manual", "plan"] {
+            let made = project_call(
+                &host,
+                "agent_conversation_start",
+                json!({ "agent": "scout" }),
+            )
+            .await;
+            let id = made["conversation"].as_str().unwrap().to_string();
+            let stored: SessionRecord =
+                serde_json::from_value(host.engine.store.get_session(&id).unwrap().unwrap())
+                    .unwrap();
+            let to = if mode == "plan" {
+                ExecutionMode::Plan
+            } else {
+                ExecutionMode::Manual
+            };
+            if stored.mode() != to {
+                host.set_chat_mode(&id, &stored, to).await.unwrap();
+            }
+            chats.push(id);
+        }
+        let by = Asker {
+            project: "p".into(),
+            agent: "alfred".into(),
+            chat: None,
+        };
+        let resolved = host
+            .resolve_permissions(
+                &by,
+                &[Ask {
+                    agent: "scout".into(),
+                    project: entry().project.name,
+                    want: Want::ActsAlone { to: Acts::Auto },
+                }],
+            )
+            .await
+            .unwrap();
+        let moved: Vec<&str> = resolved
+            .changes
+            .iter()
+            .filter_map(|c| match &c.what {
+                Fixed::ChatMode { chat_id, to, .. } => {
+                    assert_eq!(*to, ExecutionMode::Auto);
+                    Some(chat_id.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(moved.contains(&chats[0].as_str()), "{moved:?}");
+        assert!(!moved.contains(&chats[1].as_str()), "a chat in Plan stays");
+        assert_eq!(resolved.items.len(), 1, "one card row for the agent");
+        host.apply_permissions(&by, resolved.changes, resolved.far)
+            .await
+            .unwrap();
+        assert!(entry().agent.spec.allow_mutate);
+        for (chat, mode) in chats.iter().zip([ExecutionMode::Auto, ExecutionMode::Plan]) {
+            let stored: SessionRecord =
+                serde_json::from_value(host.engine.store.get_session(chat).unwrap().unwrap())
+                    .unwrap();
+            assert_eq!(stored.mode(), mode);
+        }
     }
 
     /// An agent goes by its name or its title; a word two agents go by is never guessed.

@@ -1481,7 +1481,12 @@ impl Harness {
 
                 // Auto asks nothing, but what asks at every call (`person_only` implies it). With
                 // nobody to ask (a one-shot client, `ask: false`) it runs only what is contained.
+                // In a run that carries a standing grant, that grant decides what asks once a turn,
+                // with what it knows now: neither the mode the run began in nor a guard does.
+                let grant_decides =
+                    self.standing.is_some() && desc.risk == RiskTier::Mutate && desc.once_a_turn;
                 let auto = self.execution_mode == ExecutionMode::Auto
+                    && !grant_decides
                     && !desc.ask_each_time
                     && (self.approvals.is_some() || desc.auto_eligible);
                 let turn_class = desc.once_a_turn.then(|| {
@@ -1496,12 +1501,6 @@ impl Harness {
                 let mut pending_invocation = None;
                 let mut approved = match &guarded {
                     Some(verdict) => {
-                        // In a run that carries a standing grant, a guard that allows what asks
-                        // once a turn does so for that grant, which then has to say yes with its
-                        // live counts. A turn without one keeps the guard's answer.
-                        let grant_decides = self.standing.is_some()
-                            && desc.risk == RiskTier::Mutate
-                            && desc.once_a_turn;
                         *verdict == crate::guard::Verdict::Allow
                             && !again
                             && !desc.person_only

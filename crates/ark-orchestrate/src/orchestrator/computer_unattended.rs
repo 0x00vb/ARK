@@ -42,11 +42,11 @@ fn never(action: &str, input: &Value, destructive_focus: bool) -> Option<String>
         }
         computer::CLICK | computer::MENU => {
             let target = match action {
-                computer::MENU => input["path"].as_str().and_then(|p| p.rsplit('>').next()),
-                _ => input["name"].as_str(),
-            };
-            let target = target.unwrap_or("").trim();
-            signals::destructive(target).then(|| {
+                computer::MENU => computer::menu_path(input["path"].as_str().unwrap_or("")).pop(),
+                _ => input["name"].as_str().map(|n| n.trim().to_string()),
+            }
+            .unwrap_or_default();
+            signals::destructive(&target).then(|| {
                 format!("\"{target}\" deletes, removes or logs out, so it is never pressed without the person")
             })
         }
@@ -107,6 +107,13 @@ impl StandingGrant for ComputerUnattended {
             {
                 return Standing::Refuse(why);
             }
+        }
+        // A point on the screen has no name, so nothing can tell what it presses.
+        if action == computer::POINT {
+            let app = input["app"].as_str().unwrap_or("the app");
+            return Standing::Ask(Some(format!(
+                "Click a place in {app} that has no name to check"
+            )));
         }
         Standing::Allow {
             grant: self.agent.clone(),

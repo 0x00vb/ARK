@@ -46,6 +46,14 @@ pub mod signals;
 #[doc(hidden)]
 pub use desktop::tree;
 
+/// The items of a menu path (`File > New`), as [`MENU`] walks them.
+pub fn menu_path(path: &str) -> Vec<String> {
+    path.split(['>', '›'])
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
 pub const APPS: &str = "computer.apps";
 pub const ACTIVE_WINDOW: &str = "computer.active_window";
 pub const LOOK: &str = "computer.look";
@@ -2264,13 +2272,7 @@ impl Adapter for Computer {
                 self.look(&app).await
             }
             MENU => {
-                let path: Vec<String> = input["path"]
-                    .as_str()
-                    .unwrap_or("")
-                    .split(['>', '›'])
-                    .map(|p| p.trim().to_string())
-                    .filter(|p| !p.is_empty())
-                    .collect();
+                let path = menu_path(input["path"].as_str().unwrap_or(""));
                 let name = app.clone();
                 let menu = self
             .blocking(move |s| {

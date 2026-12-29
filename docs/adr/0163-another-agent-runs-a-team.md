@@ -2,6 +2,8 @@
 
 Status: Accepted. Date: 2026-12-27.
 
+Amended by [0181](0181-one-permission-per-agent.md): an agent has one permission, and its chats and the work it gets follow it.
+
 ## Context
 
 A person wants to tell Claude Code, Codex or another MCP client "set up ARK to run my startup

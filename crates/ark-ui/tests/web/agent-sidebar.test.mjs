@@ -2695,7 +2695,7 @@ test("a long note title is read whole on a phone", () => fixture(async (page, { 
 test("Now shows what waits, answers it here, and the sidebar counts it", () => fixture(async (page, { control, emit }) => {
   await seed(page, control, "now");
   await page.locator(".now-group", { hasText: "Today" }).waitFor();
-  assert.equal(await page.locator(".now .empty-line").innerText(), "Nothing needs you");
+  assert.equal(await page.locator(".now .empty").count(), 0, "not calm while today has something");
   await emit({ kind: "approval", id: 7, session: "", project: "a", line: "Send the invoice to Ada", request: { agent: "Mia", action: "mail.send" }, choices: [{ label: "Allow", decision: "allow_once" }, { label: "Not now", decision: "deny" }] });
   const ask = page.locator(".now-ask", { hasText: "Send the invoice to Ada" });
   await ask.waitFor();
@@ -3069,3 +3069,69 @@ test("an agent on a computer that does not answer can be taken off the list", as
     assert.deepEqual(calls.filter((call) => call.method === "agent_end").map((call) => call.params), [{ agent: "Writer", project: "b", forget: true }]);
   }, { agents });
 });
+
+test("a list a plugin works with is not in the rail beside the plugin", () => fixture(async (page, { control }) => {
+  withClients(control);
+  control.plugins = ({ project }) => ({ plugins: project === "a" ? [{ ...till, links: { client: { section: "clients" } } }] : [] });
+  await page.reload();
+  await page.locator('#rail [data-view="plugin:a/till"]').waitFor();
+  assert.equal(await page.locator('#rail [data-view="section:clients"]').count(), 0);
+}));
+
+for (const coarse of [false, true]) test(`Search names commands with no type words and ${coarse ? "no keys on touch" : "keys for a keyboard"}`, () => fixture(async (page) => {
+  await page.evaluate(() => window.ark.view({ id: "one-file", title: "One file", resourceScoped: true, render: () => ({}) }));
+  await page.locator("#search-chats").click();
+  await page.locator('#chat-search-results[aria-busy="false"]').waitFor();
+  const rows = await page.locator(".palette-item").allInnerTexts();
+  assert.ok(!rows.some((row) => /(^|\n)(view|folder|panel|action)($|\n)/.test(row) || row.includes("One file")), rows.join(" | "));
+  assert.equal(rows.some((row) => row.includes("⌘") || row.includes("Ctrl")), !coarse);
+}, { coarse, width: coarse ? 390 : 1180 }));
+
+test("on a phone the chosen Settings page is in view", () => fixture(async (page) => {
+  await page.evaluate(() => {
+    for (const id of ["account", "models", "computers", "appearance", "updates"]) window.ark.setting({ id, title: `The ${id} page`, render(el) { el.textContent = id; } });
+    window.ark.openSettings("updates");
+  });
+  await page.waitForFunction(() => {
+    const list = document.querySelector(".settings-list"), on = list?.querySelector('[aria-current="true"]');
+    if (!on) return false;
+    const row = list.getBoundingClientRect(), at = on.getBoundingClientRect();
+    return at.left >= row.left - 1 && at.right <= row.right + 1;
+  });
+}, { width: 390, coarse: true }));
+
+for (const inDialog of [false, true]) test(`a shared list picks by keyboard${inDialog ? " inside a dialog" : ""}`, () => fixture(async (page) => {
+  await page.evaluate(async (inDialog) => {
+    const { pick } = await import("/js/pick.js");
+    const host = document.body.appendChild(document.createElement(inDialog ? "dialog" : "div"));
+    host.style.cssText = "position:fixed;inset:40px;z-index:99";
+    const made = pick("Repeat", [["d", "Daily"], ["w", "Weekly"], ["m", "Monthly"]], "w", { onchange: () => { window.changed = made.value; } });
+    host.append(made);
+    if (inDialog) host.showModal();
+  }, inDialog);
+  const button = page.getByRole("button", { name: "Repeat: Weekly" });
+  await button.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), "Weekly", "starts on the one chosen");
+  await page.keyboard.press("m");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Repeat: Monthly" }).waitFor();
+  assert.equal(await page.evaluate(() => window.changed), "m");
+}));
+
+test("a question before a change is the window's dialog, and starts on Cancel", () => fixture(async (page) => {
+  const open = () => page.evaluate(async () => {
+    const { ask } = await import("/js/ask.js");
+    window.answer = undefined;
+    void ask({ title: "Copy?", line: "It takes a while.", ok: "Copy" }).then((yes) => { window.answer = yes; });
+  });
+  for (const [press, expected] of [["Enter", false], ["Escape", false]]) {
+    await open();
+    await page.getByRole("dialog", { name: "Copy?" }).waitFor();
+    await page.keyboard.press(press);
+    await page.waitForFunction((expected) => window.answer === expected, expected);
+  }
+  await open();
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await page.waitForFunction(() => window.answer === true);
+}));

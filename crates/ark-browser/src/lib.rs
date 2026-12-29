@@ -70,9 +70,8 @@ const SNAPSHOT_JS: &str = include_str!("snapshot.js");
 const SECRET_FIELD_JS: &str = include_str!("secret_field.js");
 const PAGE_TEXT: usize = 50_000;
 const ELEMENT_TEXT: usize = 80;
-/// Every string of a page a picture could draw.
 const SIGN_IN_GAP: Duration = Duration::from_secs(60);
-
+/// Every string of a page a picture could draw.
 const DRAWN_JS: &str = "[location.href, document.title, document.body?.innerText || '', ...[...document.querySelectorAll('input, textarea')].map((el) => el.value), ...[...document.querySelectorAll('*')].flatMap((el) => [...el.attributes].map((a) => a.value))]";
 
 /// `script` with the one test of a password field put where it asks for it.
@@ -689,8 +688,6 @@ impl BrowserService {
             .contains_key(&(owner.to_string(), id.clone()))
     }
 
-    /// The page `owner` drives in browser `kind`: its fresh one, or (holding the lease or the
-    /// account) its signed-in one.
     /// Close `page` of `owner`, with whatever it holds.
     pub(crate) async fn drop_page(&self, owner: &str, page: &Page) {
         if let Some(pages) = self.state.lock().await.owners.get_mut(owner) {
@@ -701,6 +698,8 @@ impl BrowserService {
         }
     }
 
+    /// The page `owner` drives in browser `kind`: its fresh one, or (holding the lease or the
+    /// account) its signed-in one.
     async fn page(&self, owner: &str, kind: &Kind) -> std::result::Result<Page, String> {
         match kind {
             Kind::Fresh => {}

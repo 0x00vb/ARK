@@ -41,7 +41,7 @@ programs or control this computer is not fully walled off from it."
 | Where the checks run | A world of their own, where the page's scripts cannot change what is read |
 | Two pages | User, then password: each page is checked again |
 | After it | The password field is emptied. Answer: `signed in`, `wrong user or password`, `needs you: code` (or captcha, checkpoint, the site refused, no form ARK can check), or `no login kept for <host>` |
-| Tries | The item is held from before the value is read, across restarts, and only `signed in` frees it: a wrong password, a need, an error, a stop or a crash hold it until the person presses its button in the item ("Asked for a code. Try again") or gives a new password. Tries are 60 s apart. There is no count per day: a good sign-in does not count, and every other one already waits for the person |
+| Tries | The item is held from before the value is read, across restarts, and only `signed in` frees it: a wrong password, a need, an error, a stop or a crash hold it until the person presses its button in the item ("Asked for a code. Try again") or gives a new password. Tries are 60 s apart. A site that shows no password field after a failed sign-in reads as signed in: the third in a row, each within 10 minutes of the last, holds it too. There is no count per day |
 | An account (ADR 0155) | A sign-in page ARK keeps the login of does not pause it. A code, a captcha or a checkpoint after sending does |
 | What is a password field | One function (`secret_field.js`) for the snapshot, the refusal of `browser.type`, the sign-in detection and the fill. A field ARK filled stays one after "show password" |
 | Text that leaves | Everything a browser tool returns, errors too, is compared in the host with each password typed since ARK started, setting aside spaces, case and percent escapes. A string that holds one is replaced whole, and long strings are cut only after |
@@ -72,6 +72,7 @@ It protects from copies of the store, from other people and from what the model 
 | A page that shows the password after ARK restarts | The list of typed passwords is in memory only |
 | A login with no form, in a frame, or with two password fields | Not typed: needs you |
 | A login that posts to another host, or whose next page loads only from another host | Stopped, also a post to a captcha or sign-in service on another host: some real sites will not sign in. A redirect without a body is followed |
+| A joined runtime (your hub) | It can type in a Terminal of the chat it shares, so it reaches what you can on this computer, a server's `secrets.key` too. It is lent no login, and it is not walled off. Work it queued or scheduled before this version counts as yours |
 | The person's own calls from another computer | A schedule or a task they make there through the window's calls is theirs, not handed on |
 | A host where strangers publish under paths | Only the public suffix list is refused |
 | An app that collects `log` records without `tracing` | The socket library's frames are silenced for `tracing` only |

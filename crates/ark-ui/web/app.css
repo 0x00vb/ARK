@@ -3867,6 +3867,7 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 @media (prefers-reduced-motion: reduce) { .pl-sheet { transition: opacity 120ms var(--ease); } @starting-style { .pl-sheet[open] { translate: none; } } }
 
 /* The Vault (Settings and the card of `vault.ask`). */
+.vault-limits { margin: 12px 2px 0; white-space: normal; }
 .vault-form { display: flex; flex-direction: column; gap: 10px; }
 .vault-card .vault-body { margin-top: 10px; }
 .vault-card .sched-input { width: 100%; box-sizing: border-box; min-width: 0; }

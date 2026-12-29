@@ -4051,7 +4051,7 @@ scenarios["section-excel"] = async (page) => {
   assert.match(await row("Lámpara").innerText(), /0042[^]*1,493\.75/);
   assert.match(await row("Mate").innerText(), /0107[^]*1\.23/);
   await view.locator(".sect-wrong", { hasText: "Line 6" }).waitFor();
-  const sheet = view.getByLabel("Sheet", { exact: true });
+  const sheet = view.getByRole("button", { name: /^Sheet: / });
   await sheet.click();
   assert.deepEqual(await page.getByRole("menuitem").allInnerTexts(), ["Lista", "Mayorista"], "a sheet with nothing in it is no choice");
   await page.keyboard.press("Escape");
@@ -4481,10 +4481,13 @@ scenarios["plugin-lists"] = async (page) => {
   await op("save", { offer: (await op("list")).offers[0].offer.id });
   await page.locator(".side-row", { hasText: "Tools" }).waitFor();
 
-  // The sheet: what is found is filled in, what is missing is made, and an amount needs a currency.
+  // The sheet: what is found is filled in, what is missing is made, and an amount needs a currency:
+  // none is chosen where the region names no money.
+  const region = (value) => page.evaluate((v) => Object.defineProperty(navigator, "language", { value: v, configurable: true }), value);
+  await region("en-AQ");
   await add(desk("1"));
   await sheet.waitFor();
-  assert.equal(await sheet.getByLabel("Tools", { exact: true }).evaluate((s) => s.selectedOptions[0].text), "Tools");
+  await sheet.getByRole("button", { name: "Tools: Tools", exact: true }).waitFor();
   assert.deepEqual(await sheet.locator(".pl-made").allInnerTexts(), ["New field", "New list"], "nothing to choose is not a menu");
   assert.deepEqual(await sheet.locator(".pl-does").allInnerTexts(), ["Changes Copies", "Adds and changes"]);
   const go = sheet.getByRole("button", { name: "Add Lending desk" });
@@ -4495,18 +4498,19 @@ scenarios["plugin-lists"] = async (page) => {
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "detached" });
   assert.equal(await side.count(), 0, "nothing is added without the button");
+  await region("en-US");
   await add(desk("1"));
-  await chooseFrom(sheet.getByLabel("Amounts in"), "USD US Dollar");
+  await sheet.getByRole("button", { name: "Amounts in: USD US Dollar" }).waitFor();
   await go.click();
 
   // It opens, and works on the person's own lists.
   await side.waitFor();
   await view.getByText("Nothing is out").waitFor();
-  // Its screen and its lists are tabs of one page. The person's own list stays in the sidebar too.
+  // Its screen and its lists are tabs of one page, so the sidebar has none of the lists.
   const rowOf = (name) => page.locator(".side-row", { hasText: name });
   assert.deepEqual(await tabs.getByRole("tab").allInnerTexts(), ["Lending desk", "Tools", "Loans"]);
   assert.equal(await chosen(), "Lending desk");
-  assert.deepEqual([await rowOf("Tools").count(), await rowOf("Loans").count()], [1, 0]);
+  assert.deepEqual([await rowOf("Tools").count(), await rowOf("Loans").count()], [0, 0]);
   await tool.fill("drill");
   await page.keyboard.press("Enter");
   await row("Drill").waitFor();
@@ -4661,6 +4665,7 @@ scenarios["plugin-lists"] = async (page) => {
   await side.waitFor({ state: "detached" });
   assert.equal(await page.locator("iframe").count(), 0, "one that was removed does not run");
   await rowOf("Loans").waitFor();
+  await rowOf("Tools").waitFor();
   await toast.getByRole("button", { name: "Undo" }).click();
   await side.waitFor();
   await row("Drill").waitFor();

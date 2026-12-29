@@ -1996,7 +1996,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .palette-item:has(.palette-face) .palette-item-main { flex: 1; }
 .palette-item > .palette-hint { flex: none; max-width: none; }
 .palette-empty { padding: 20px 12px; color: var(--text-2); text-align: center; }
-.palette-empty .dk-btn { display: block; margin: 10px auto 0; }
+.palette-empty .btn { display: block; margin: 10px auto 0; }
 .palette-note { min-height: 34px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 6px; color: var(--text-3); font-size: 12px; }
 
 .toast {

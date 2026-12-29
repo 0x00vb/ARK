@@ -2380,11 +2380,11 @@ async function searchChats({ scope = null, words = "" } = {}) {
     }
     if (loadState === "error" && !shown.length) {
       say("");
-      list.append(h("div.palette-empty", { role: "status" }, loadError || "Search is not available", h("button.dk-btn", { type: "button", onclick: () => void loadResults() }, "Try again")));
+      list.append(h("div.palette-empty", { role: "status" }, loadError || "Search is not available", h("button.btn", { type: "button", onclick: () => void loadResults() }, "Try again")));
       input.removeAttribute("aria-activedescendant");
       return [];
     }
-    if (failedProjects) list.append(h("div.palette-note", "Some results are not available", h("button.dk-btn.ghost", { type: "button", onclick: () => void loadResults() }, "Try again")));
+    if (failedProjects) list.append(h("div.palette-note", "Some results are not available", h("button.btn.ghost", { type: "button", onclick: () => void loadResults() }, "Try again")));
     let message = "";
     if (!shown.length) {
       const noun = scope ? "chats" : "chats or agents";

@@ -223,3 +223,4 @@ Local integration decisions:
 - [0176-documents-are-looked-for-not-kept](0176-documents-are-looked-for-not-kept.md)
 - [0177-ark-fetches-its-own-browser-when-none-is-installed](0177-ark-fetches-its-own-browser-when-none-is-installed.md)
 - [0178-another-computer-reads-like-this-one-and-tailscale-is-offered](0178-another-computer-reads-like-this-one-and-tailscale-is-offered.md)
+- [0179-the-vault-keeps-logins-and-tokens-nothing-returns](0179-the-vault-keeps-logins-and-tokens-nothing-returns.md)

@@ -308,6 +308,17 @@ project folder, contained ([ADR 0020](adr/0020-running-code-contained-in-the-pro
 | Asks | Every run, unless the person allows it in the project: the run is contained, so the grant covers only contained runs |
 | Where it is offered | Where ARK has a `Sandbox` ([ADR 0032](adr/0032-run-code-contained-on-every-system.md)): macOS; Linux with `bwrap` and user namespaces; Windows when the program calls `ark_exec::entry()` first in `main` (a run starts through the program, in an AppContainer). Elsewhere it is not listed |
 
+### The Vault
+
+With connections on, ARK keeps the person's logins and tokens (ADR 0179). An agent asks with
+`vault.ask { site, kind, why }` (`kind`: `login` or `token`). The window draws a card, also in
+Auto, and the value goes from the card to the secret store by its own call. The model gets
+`saved: <name>` or `the person did not give it`. No action reads or uses a saved value yet.
+The person manages items in Settings › Vault. Window calls: `vault_list`, `vault_save`,
+`vault_replace`, `vault_delete`, `vault_restore`.
+
+An action can set its own words for a refusal with `ActionDescriptor::when_declined`.
+
 ### Approvals that last
 
 Most approvals offer Allow, Not now and a small "Always allow this"

@@ -4797,6 +4797,127 @@ scenarios.documents = async (page) => {
   await shot(page, "documents-390-open");
 };
 
+scenarios.vault = async (page) => {
+  const card = "zz-card-1a", typed = "zz-settings-2b", imported = "zz-import-3c";
+  const markers = [card, typed, imported];
+  // The value leaves the page only on the two calls that keep it, and never comes back.
+  page.on("request", (r) => {
+    const body = r.postData() || "";
+    if (markers.some((m) => body.includes(m))) assert.match(JSON.parse(body).method, /^vault_(save|replace)$/);
+  });
+  page.on("response", async (r) => {
+    if (!r.url().endsWith("/rpc")) return;
+    const text = await r.text().catch(() => "");
+    assert.ok(!markers.some((m) => text.includes(m)), "an answer holds a value");
+  });
+  const nowhere = async () => {
+    const text = await page.evaluate(() => document.body.innerText + [...document.querySelectorAll("input, textarea")].map((i) => i.value).join(" "));
+    assert.ok(!markers.some((m) => text.includes(m)), "a value is on the page");
+  };
+  await page.locator("#app.ready").waitFor();
+  await page.locator("form.composer textarea").fill("check my orders");
+  await page.locator("form.composer textarea").press("Enter");
+  const ask = page.locator(".vault-card");
+  await ask.waitFor();
+  assert.match(await ask.innerText(), /asks for a login[\s\S]*example\.com[\s\S]*To check your orders/);
+  const secret = ask.locator('input[aria-label="Password"]');
+  assert.equal(await secret.getAttribute("type"), "password");
+  assert.ok(!(await secret.evaluate((el) => el === document.activeElement)), "the card does not take the keys");
+  assert.ok(await ask.getByRole("button", { name: "Save to Vault" }).isDisabled());
+  await ask.locator('input[aria-label="User"]').fill("ana");
+  await secret.fill(card);
+  await ask.getByRole("button", { name: "Show" }).click();
+  assert.equal(await secret.getAttribute("type"), "text");
+  await ask.getByRole("button", { name: "Hide" }).click();
+  assert.equal(await secret.getAttribute("type"), "password");
+  await shot(page, "vault-card");
+  await secret.press("Enter");
+  await ask.getByText("Saved example.com").waitFor();
+  await ask.getByRole("button", { name: "Replace" }).waitFor();
+  await page.getByText("Thanks, it is kept.").waitFor();
+  await nowhere();
+  await shot(page, "vault-saved");
+
+  await page.evaluate(() => window.ark.openSettings("vault"));
+  const rows = page.locator(".vault-list .plugin-row");
+  await rows.first().waitFor();
+  assert.match(await rows.first().innerText(), /example\.com[\s\S]*example\.com · ana/);
+  // A bad site says why and keeps what was typed.
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  const form = page.locator(".vault-work form");
+  await form.locator('input[aria-label="Site"]').fill("http://shop.example");
+  await form.locator('input[aria-label="Password"]').fill(typed);
+  await form.getByRole("button", { name: "Save" }).click();
+  await form.getByRole("alert").getByText(/only https/).waitFor();
+  await form.locator('input[aria-label="Site"]').fill("shop.example");
+  await form.getByRole("button", { name: "Save" }).click();
+  await form.waitFor({ state: "detached" });
+  assert.equal(await rows.count(), 2);
+  // Open by keyboard, leave with Escape.
+  await rows.first().focus();
+  await page.keyboard.press("Enter");
+  await form.waitFor();
+  await page.keyboard.press("Escape");
+  await form.waitFor({ state: "detached" });
+  await rows.filter({ hasText: "shop.example" }).click();
+  await form.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByText("Needs its password again").waitFor();
+  await page.locator('input[aria-label="CSV file"]').setInputFiles({
+    name: "passwords.csv", mimeType: "text/csv",
+    buffer: Buffer.from(`Title,URL,Username,Password,Notes\n"Bank, personal",https://bank.example/in,ana,${imported},keep\nOld,http://old.example,ana,x,\nOther,https://other.example,bo,y,\n`),
+  });
+  const picks = page.locator(".vault-pick");
+  await picks.first().waitFor();
+  assert.equal(await picks.count(), 3);
+  assert.equal(await page.locator(".vault-pick input:checked").count(), 0, "none is picked to begin with");
+  assert.ok(await picks.nth(1).locator("input").isDisabled());
+  assert.ok(await page.getByRole("button", { name: "Import", exact: true }).last().isDisabled());
+  await picks.first().locator("input").check();
+  await shot(page, "vault-import");
+  await page.getByRole("button", { name: "Import 1" }).click();
+  await rows.filter({ hasText: "Bank, personal" }).waitFor();
+  assert.equal(await rows.count(), 3);
+  await nowhere();
+  await shot(page, "vault-settings");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 390, height: 780 });
+  await rows.first().click();
+  await form.waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 390), "no sideways scroll at 390 px");
+  await page.waitForTimeout(300);
+  await shot(page, "vault-390-dark");
+
+  // A phone: the list only.
+  const phone = await (await page.context().browser().newContext({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true })).newPage();
+  await phone.goto(url);
+  await phone.locator("#app.ready").waitFor();
+  await phone.evaluate(() => window.ark.openSettings("vault"));
+  await phone.locator(".vault-list .plugin-row").first().waitFor();
+  assert.equal(await phone.getByRole("button", { name: /^(New|Import)$/ }).count(), 0);
+  assert.equal(await phone.locator(".vault-list button, .vault-list input").count(), 0);
+  await shot(phone, "vault-phone");
+  await phone.close();
+
+  // A read that fails says so and offers another try; a Vault with nothing says that.
+  await page.route("**/rpc", (route) => (route.request().postDataJSON().method === "vault_list"
+    ? route.fulfill({ contentType: "application/json", body: JSON.stringify({ ok: false, error: "the keychain is locked" }) })
+    : route.continue()));
+  await page.evaluate(() => window.ark.openSettings("general"));
+  await page.evaluate(() => window.ark.openSettings("vault"));
+  await page.getByText("Could not read the Vault").waitFor();
+  await page.unroute("**/rpc");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await rows.first().waitFor();
+  for (let left = await rows.count(); left > 0; left--) {
+    await rows.first().click();
+    await form.getByRole("button", { name: "Delete" }).click();
+    await form.waitFor({ state: "detached" });
+    await page.waitForFunction((n) => document.querySelectorAll(".vault-list .plugin-row").length === n, left - 1);
+  }
+  await page.getByText("No logins or tokens yet").waitFor();
+};
+
 const run = scenarios[scenario];
 if (!run) {
   console.error(`unknown scenario ${scenario}`);

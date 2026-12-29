@@ -15,6 +15,7 @@ pub mod model_accounts;
 pub mod oauth;
 pub mod secrets;
 pub mod services;
+pub mod vault;
 
 mod acquire;
 mod connections;
@@ -24,6 +25,7 @@ pub use catalog::{Capability, Catalog, OAuth, Provider};
 pub use connections::{Account, CapabilityStatus, Connecting, Connections, State};
 pub use model_accounts::ModelAccounts;
 pub use secrets::{FileSecrets, Keychain, MemorySecrets, Secrets, SECRETS_KEY_VAR};
+pub use vault::{Vault, VaultTool};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectError {

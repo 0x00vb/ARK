@@ -6,6 +6,7 @@
 // call: arguments, result, duration, approval, and what it added to the model's context.
 
 import { h, icon, clear, clip, secs, tokens, esc, touch, agentFace } from "./dom.js";
+import { vaultCard } from "./vault.js";
 import { markdown } from "./md.js";
 import { renderReport } from "./report.js";
 import { registry } from "./ext.js";
@@ -322,6 +323,8 @@ export class Thread {
   /// the tray at once).
   approvalClosed(id) {
     for (const card of document.querySelectorAll(`.approval[data-id="${id}"]`)) {
+      // A card that saved to the Vault stays, with Replace.
+      if (card.dataset.saved != null) continue;
       card.classList.add("leaving");
       setTimeout(() => card.remove(), 180);
     }
@@ -778,7 +781,7 @@ class TurnView {
     this.fileCards();
     this.placeLinks();
     this.footer(msg.footer, msg.index);
-    for (const card of this.agent.querySelectorAll(".approval:not(.decided)")) {
+    for (const card of this.agent.querySelectorAll(".approval:not(.decided):not([data-saved])")) {
       if (card.dataset.items != null) card.replaceWith(notChanged());
       else card.remove();
     }
@@ -920,11 +923,14 @@ function itemList(items) {
 /// default but that answer. Escape inside a card that offers "no" answers it.
 /// A new question takes the keys on its safe answer (Not now) when it has one, else on Allow.
 export function takeKeys(card) {
+  // A password field never takes the keys on its own: what is being typed would land in it.
+  if (card.classList.contains("vault-card")) return;
   card.querySelector(card.dataset.safe != null ? '.btn[data-decision="deny"]' : ".btn.primary")?.focus({ preventScroll: true });
 }
 
 export function approvalCard(msg, onDecide, api = window.ark) {
   const req = msg.request;
+  if (req.action === "vault.ask") return vaultCard(msg, onDecide);
   const own = !req.agent;
   const items = req.items || [];
   const answers = msg.choices || [

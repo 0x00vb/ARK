@@ -2,6 +2,8 @@
 
 Status: Accepted (browser half). Date: 2026-12-17. Amends 0015 (the signed-in browser). The Computer half (WhatsApp desktop) follows in its own change.
 
+Amended by 0179: the model never types a password; the host may fill one, only from the Vault (not built yet).
+
 ## Context
 
 A person's Instagram or WhatsApp account has no official integration ARK can use today. The route

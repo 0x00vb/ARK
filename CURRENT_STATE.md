@@ -1,3 +1,13 @@
+# On branch vault, not tagged: the Vault, slice 1 (ADR 0179) (2026-12-29)
+
+| Item | State |
+|---|---|
+| Plan | `../board/evidence/vault-social-20261228/PLAN.md`. Branch `vault`, worktree `ark-vault` |
+| Change | `ark_connect::vault`, `vault.ask` and its card, Settings, Vault with CSV import. No action uses a saved value |
+| Checks | clippy `-D warnings`, hygiene, page scenarios 79 of 79, node 75 of 75, WebKit 468 of 469 (1 skipped). Rust 2647 of 2650; the 3 (`browser get` lock, `parallel_tools` timing, `places` undo delete) pass alone. Full `ci.sh` not run |
+| Not verified | A live model calling `vault.ask`, the real keychain, Desktop's window, a real phone |
+| Next | Slice 2 (fill a login, use a token) with the plan's conditions 1, 2, 4, 5, 7. An independent security review |
+
 # Core 0.75.0: another computer reads like this one, Plan in the side pane (2026-12-28)
 
 | Item | State |

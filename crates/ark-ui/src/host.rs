@@ -62,6 +62,7 @@ use ark_interact::interaction::load_trace;
 use ark_interact::orchestration::{event_line, Control, ControlOutcome};
 use ark_interact::trace::interpret;
 use ark_interact::{Effect, Interaction, Labels, PendingApproval, TurnControl};
+use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault};
 use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
 use ark_sdk::prelude::ark_runtime::{instructions, learn::Signal, STATE_DIGEST_ITEMS};
 use ark_sdk::prelude::*;
@@ -5413,6 +5414,66 @@ impl Host {
         }
     }
 
+    fn vault(&self) -> Option<Vault> {
+        let connections = self.caps.connections.as_ref()?;
+        Some(Vault::new(
+            self.engine.store.clone(),
+            connections.secret_store(),
+        ))
+    }
+
+    fn kept_vault(&self) -> anyhow::Result<Vault> {
+        self.vault()
+            .ok_or_else(|| anyhow::anyhow!("this app keeps no logins"))
+    }
+
+    /// Keep an item: a new one, the one a `vault.ask` question wants, or (with `id` and no
+    /// value) new words for one. A question's site and kind are the question's, never the
+    /// page's.
+    fn vault_save(&self, params: &Value) -> anyhow::Result<Value> {
+        let vault = self.kept_vault()?;
+        let mut fields = params.clone();
+        if !params["ask"].is_null() {
+            let request = self.vault_question(&params["ask"])?;
+            fields["site"] = request["input"]["site"].clone();
+            fields["kind"] = request["input"]["kind"].clone();
+        }
+        // Read by hand, so an error never echoes what the request held.
+        let text = |k: &str| fields[k].as_str().unwrap_or("").to_string();
+        let fields = Fields {
+            kind: serde_json::from_value(fields["kind"].clone())
+                .map_err(|_| anyhow::anyhow!("a login or a token"))?,
+            site: text("site"),
+            name: text("name"),
+            user: text("user"),
+            note: text("note"),
+        };
+        Ok(json!(match params["id"].as_str() {
+            Some(id) => vault.edit(id, fields)?,
+            None => vault.save(fields, given_value(params)?)?,
+        }))
+    }
+
+    /// The request of the waiting `vault.ask` question `id`.
+    fn vault_question(&self, id: &Value) -> anyhow::Result<Value> {
+        let request = match id.as_u64() {
+            Some(n) => self
+                .approvals
+                .lock()
+                .unwrap()
+                .get(&n)
+                .map(|(shown, _)| shown["request"].clone()),
+            None => self
+                .kept_questions(&[])
+                .into_iter()
+                .find(|q| q["id"] == *id)
+                .map(|q| q["request"].clone()),
+        };
+        request
+            .filter(|r| r["action"] == json!(vault::ASK))
+            .ok_or_else(|| anyhow::anyhow!("that question is not waiting on this computer"))
+    }
+
     /// The calls this runtime answers itself, apart from `call` so that a chat call does not keep
     /// this large frame on the stack. `None`: not one of them.
     async fn own_call(
@@ -6340,6 +6401,20 @@ impl Host {
                 keys.forget(&s("provider"))?;
                 Ok(json!({ "saved": keys.saved() }))
             }
+            // The Vault (ADR 0179). A value comes in on `vault_save` or `vault_replace` and
+            // goes to the secret store; no call gives one back, and nothing is emitted.
+            "vault_list" => match self.vault() {
+                Some(vault) => Ok(json!({ "can_save": true, "items": vault.list()? })),
+                None => Ok(json!({ "can_save": false, "items": [] })),
+            },
+            "vault_save" => self.vault_save(params),
+            "vault_replace" => Ok(json!(self
+                .kept_vault()?
+                .replace(&s("id"), given_value(params)?)?)),
+            "vault_delete" => Ok(json!(self.kept_vault()?.delete(&s("id"))?)),
+            "vault_restore" => Ok(json!(self
+                .kept_vault()?
+                .restore(serde_json::from_value(params["item"].clone())?)?)),
             // What the subscription CLIs last reported about their accounts' usage limits.
             "subscription_usage" => Ok(serde_json::to_value(
                 ark_interact::ark_sdk::prelude::ark_model::subscription_usage(),
@@ -8037,6 +8112,13 @@ fn proc_project(ev: &ark_sdk::prelude::ark_proc::Event) -> Option<&str> {
         Event::Started { process } | Event::Changed { process, .. } => Some(&process.project),
         Event::Output { .. } => None,
     }
+}
+
+/// The value of a Vault request. The one place the host reads it, on its way to the secret store.
+fn given_value(params: &Value) -> anyhow::Result<SecretValue> {
+    Ok(SecretValue::new(
+        params["value"].as_str().unwrap_or("").to_string(),
+    )?)
 }
 
 fn proc_id(ev: &ark_sdk::prelude::ark_proc::Event) -> Option<&str> {

@@ -170,7 +170,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     entry.streamed = text;
     const want = new Map((turn.approvals || []).map((m) => [String(m.id), m]));
     for (const card of entry.view.agent.querySelectorAll(":scope > .approval")) {
-      if (want.has(card.dataset.id)) continue;
+      if (want.has(card.dataset.id) || card.dataset.saved != null) continue;
       card.remove();
       keys.delete(card.dataset.id);
       placed = true;
@@ -192,6 +192,12 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
 
   /// A turn drawn again keeps the tool rows the person opened.
   function carry(from, to) {
+    // A Vault card moves with its turn: what is typed in it stays, and so does "Saved".
+    for (const card of from.agent.querySelectorAll(":scope > .vault-card")) {
+      const at = document.activeElement;
+      if (card.contains(at)) requestAnimationFrame(() => at.focus({ preventScroll: true }));
+      to.agent.append(card);
+    }
     for (const row of from.el.querySelectorAll('.act[data-expanded="true"]')) {
       const more = row.querySelector(":scope > .act-more");
       const same = [...to.el.querySelectorAll(".act[data-call]")].find((r) => r.dataset.call && r.dataset.call === row.dataset.call);

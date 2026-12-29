@@ -1404,6 +1404,10 @@ impl ArkBuilder {
             // Saved API keys reach the model APIs; the environment still comes first.
             ark_model::keys::set_source(Arc::new(c.api_keys().clone()));
             engine.add_source(Arc::new(c.clone()));
+            engine.try_register(Arc::new(ark_connect::VaultTool(ark_connect::Vault::new(
+                engine.store.clone(),
+                c.secret_store(),
+            ))))?;
             profile
                 .distillers
                 .push(Arc::new(ark_connect::services::distill));

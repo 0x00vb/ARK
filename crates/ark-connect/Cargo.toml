@@ -11,6 +11,7 @@ ark-os.workspace = true
 ark-core.workspace = true
 ark-tools.workspace = true
 ark-runtime.workspace = true
+ark-store.workspace = true
 ark-model.workspace = true
 serde.workspace = true
 serde_json.workspace = true

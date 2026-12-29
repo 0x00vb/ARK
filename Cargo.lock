@@ -351,6 +351,7 @@ dependencies = [
  "ark-model",
  "ark-os",
  "ark-runtime",
+ "ark-store",
  "ark-tools",
  "async-trait",
  "base64 0.22.1",

@@ -5,6 +5,7 @@
 ### Breaking
 
 - `ark_orchestrate::AgentRecord` has a new field, `moves`, and `OrchError` a new variant, `Move`: a struct literal and an exhaustive match need them.
+- `ark_interact::links::Links::rehello` returns the `hello` it read.
 
 ### Changed
 

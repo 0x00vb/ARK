@@ -13,7 +13,7 @@ use ark_interact::ark_orchestrate::{AgentRecord, AgentState};
 use ark_interact::held::HeldChat;
 use ark_interact::links::State;
 
-pub(super) const PLACED: &str = "placed_agent";
+pub(super) const PLACED: &str = ark_interact::ark_orchestrate::PLACED_AGENT;
 
 /// A placed agent that was deleted, kept so that Undo can bring it back on its computer.
 const ENDED: &str = "placed_agent_ended";

@@ -77,7 +77,7 @@ pub use threads::{
 };
 mod work;
 mod work_snapshot;
-pub use moving::{Arrival, Away, Bundle, Carry, MoveRefusal, Reply, Stay};
+pub use moving::{Arrival, Away, Bundle, Carry, MoveRefusal, Reply, Stay, PLACED_AGENT};
 pub use work_snapshot::{WorkEntry, WorkPage, WorkTemplate};
 
 pub(crate) const AGENT: &str = "orch_agent";
@@ -966,6 +966,7 @@ impl Orchestrator {
     /// suspended; it runs again, from the agent's working state, on [`resume`](Self::resume).
     pub fn suspend(&self, agent: &str) -> Result<(), OrchError> {
         self.inner.require_agent_control(agent)?;
+        self.inner.named_may_start(agent)?;
         self.inner.suspend(agent)
     }
 
@@ -3317,17 +3318,8 @@ impl Inner {
         .await
     }
 
-    /// All that making an agent of `spec` needs here.
-    async fn prepared(
-        &self,
-        spec: &AgentSpec,
-    ) -> Result<
-        (
-            Option<Arc<dyn ark_runtime::worker::Worker>>,
-            Arc<AgentModels>,
-        ),
-        OrchError,
-    > {
+    /// What making an agent of `spec` needs here, apart from its model.
+    fn admits(&self, spec: &AgentSpec) -> Result<(), OrchError> {
         self.require_agent_control(&spec.name)?;
         if spec.title.chars().count() > 120
             || spec.description.chars().count() > 500
@@ -3359,6 +3351,21 @@ impl Inner {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// All that making an agent of `spec` needs here.
+    async fn prepared(
+        &self,
+        spec: &AgentSpec,
+    ) -> Result<
+        (
+            Option<Arc<dyn ark_runtime::worker::Worker>>,
+            Arc<AgentModels>,
+        ),
+        OrchError,
+    > {
+        self.admits(spec)?;
         let worker = self.worker_for(spec.model.as_deref())?;
         let models = match &worker {
             Some(w) => Arc::new(elsewhere::models(
@@ -3409,9 +3416,10 @@ impl Inner {
             .get(&spec.name)
             .map(|a| a.record.clone());
         // What a move brings replaces the agent here, which is sealed or ended.
-        if let Some(r) = &existing {
-            if taking.is_none() && r.state != AgentState::Terminated {
-                self.may_start(r)?;
+        if taking.is_none() {
+            match &existing {
+                Some(r) if r.state != AgentState::Terminated => self.may_start(r)?,
+                _ => self.not_placed(&spec.name)?,
             }
         }
         let remade = taking.is_none()
@@ -3517,8 +3525,7 @@ impl Inner {
                     .store
                     .delete_record("agent_away", &record.scope)?;
             }
-            if taking.is_some() {
-            } else if let Some(request) = model_request {
+            if let Some(request) = model_request {
                 let effect = serde_json::json!({ "agent": spec.name, "project": self.project.id, "model": spec.model });
                 self.engine.store.put_records(&[
                     (AGENT, &id, self.project.id.as_str(), &saved_record),
@@ -3541,7 +3548,7 @@ impl Inner {
                         effect,
                     ),
                 ])?;
-            } else {
+            } else if taking.is_none() {
                 self.engine.store.put_record(
                     AGENT,
                     &id,
@@ -6438,13 +6445,20 @@ impl Inner {
         };
         match known {
             Some(thread) => Ok(thread),
-            None => {
-                // Set to ask: what the person types here later reads the program's words.
-                let mut session = Session::start(&self.engine, &ProjectId(scope))?;
-                session.set_execution_mode(&self.engine, 0, ark_core::ExecutionMode::Manual)?;
-                Ok(session.id().to_string())
-            }
+            None => self.asking_chat(&ProjectId(scope), ark_core::ExecutionMode::Manual),
         }
+    }
+
+    /// A new chat for a program's work, set to ask: what the person types there later reads
+    /// the program's words.
+    pub(super) fn asking_chat(
+        &self,
+        scope: &ProjectId,
+        mode: ark_core::ExecutionMode,
+    ) -> Result<String, OrchError> {
+        let mut session = Session::start(&self.engine, scope)?;
+        session.set_execution_mode(&self.engine, 0, mode)?;
+        Ok(session.id().to_string())
     }
 
     /// Set what made an agent (`creation_request`), and keep the record.

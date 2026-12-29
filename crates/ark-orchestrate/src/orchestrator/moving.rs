@@ -7,7 +7,10 @@ use ark_core::{ExecutionMode, Note, ProjectMemory};
 use ark_runtime::session::{CarryPolicy, SessionRecord};
 use ark_store::Belongings;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
+/// Where the app keeps an agent it placed on another computer, by `{project}:{agent}`.
+pub const PLACED_AGENT: &str = "placed_agent";
 /// An agent that moves or moved away, keyed by its own project: see [`Away`].
 const AWAY: &str = "agent_away";
 /// What arrived here, by the id of its move: see [`Arrival`].
@@ -34,8 +37,10 @@ pub struct Away {
     pub agent: String,
     /// The orchestrator's project.
     pub project: String,
-    /// The other computer, as the person here reads it.
+    /// The other computer: its name when this was written, and its runtime.
     pub to: String,
+    #[serde(default)]
+    pub runtime: String,
     pub stay: Stay,
 }
 
@@ -62,6 +67,7 @@ pub struct Bundle {
     pub moves: Vec<String>,
     /// The strictest mode of the chats it works in: its own and the ones its schedules post to.
     pub mode: Option<ExecutionMode>,
+    pub paused: bool,
     pub schedules: Vec<ScheduleRecord>,
     /// Every memory, the forgotten and superseded ones too.
     pub memories: Vec<ProjectMemory>,
@@ -92,6 +98,8 @@ pub enum MoveRefusal {
     Full(String),
     #[error("something there already has the id of a schedule or memory of `{0}`, so it stays where it is")]
     Clash(String),
+    #[error("`{agent}` uses the model {model}, which is not ready on this computer: set it up there or give `{agent}` another model, then move it")]
+    Model { agent: String, model: String },
     #[error("that move was cancelled")]
     Cancelled,
 }
@@ -106,6 +114,7 @@ pub enum Carry {
         id: String,
         agent: String,
         to: String,
+        runtime: String,
     },
     /// Of the computer that has it: it lives on the other one now.
     Seal { id: String, agent: String },
@@ -116,6 +125,7 @@ pub enum Carry {
         id: String,
         /// The computer that has it, as the person reads it there.
         from: String,
+        runtime: String,
         bundle: Box<Bundle>,
     },
     /// Of the computer it goes to: wake it.
@@ -210,6 +220,18 @@ impl Inner {
         record.map_or(Ok(()), |record| self.may_start(&record))
     }
 
+    /// An agent placed on another computer keeps its name here.
+    pub(super) fn not_placed(&self, agent: &str) -> Result<(), OrchError> {
+        let key = format!("{}:{agent}", self.project.id);
+        match self.engine.store.get_record(PLACED_AGENT, &key)? {
+            Some(at) if at["mirror"] != true => Err(OrchError::NotAllowed(format!(
+                "`{agent}` is on {}, so the name is taken",
+                at["place"].as_str().unwrap_or("another computer")
+            ))),
+            _ => Ok(()),
+        }
+    }
+
     fn record_of(&self, name: &str) -> Option<AgentRecord> {
         self.state
             .lock()
@@ -280,20 +302,36 @@ impl Inner {
         record.moves = bundle.moves.clone();
         record.moves.push(taking.id.clone());
         record.inbox = bundle.inbox.clone();
-        let schedules: Vec<ScheduleRecord> = bundle
-            .schedules
-            .iter()
-            .cloned()
-            .map(|mut s| {
-                s.project = self.project.id.as_str().to_string();
-                s.agent = record.name.clone();
-                s.last_task = None;
-                s.forget_counted();
-                s.task.thread = s.task.thread.map(|_| chat.clone());
-                s.task.report_to = s.task.report_to.map(|_| chat.clone());
-                s
-            })
-            .collect();
+        record.state = if bundle.paused {
+            AgentState::Suspended
+        } else {
+            AgentState::Idle
+        };
+        let asks = strictest(
+            ExecutionMode::Manual,
+            bundle.mode.unwrap_or(ExecutionMode::Manual),
+        );
+        // A program's schedules post to a chat of its own, as where they came from.
+        let mut programs = BTreeMap::new();
+        let mut schedules = bundle.schedules.clone();
+        for s in &mut schedules {
+            s.project = self.project.id.as_str().to_string();
+            s.agent = record.name.clone();
+            s.last_task = None;
+            s.forget_counted();
+            let program = &s.task.outside;
+            let to = match programs.get(program) {
+                _ if program.is_empty() => chat.clone(),
+                Some(to) => String::clone(to),
+                None => {
+                    let to = self.asking_chat(&scope, asks)?;
+                    programs.insert(program.clone(), to.clone());
+                    to
+                }
+            };
+            s.task.thread = s.task.thread.take().map(|_| to.clone());
+            s.task.report_to = s.task.report_to.take().map(|_| to);
+        }
         let project = self.project.id.as_str();
         let agent_id = format!("{project}/{}", record.name);
         let arrived = Arrival::Awake {
@@ -337,16 +375,27 @@ impl Orchestrator {
     /// Make one call of a move on this computer.
     pub async fn carry(&self, call: Carry) -> Reply {
         let done = match call {
-            Carry::Hold { id, agent, to } => {
-                self.hold(&id, &agent, &to).map(|bundle| Reply::Held {
+            Carry::Hold {
+                id,
+                agent,
+                to,
+                runtime,
+            } => self
+                .hold(&id, &agent, to, runtime)
+                .map(|bundle| Reply::Held {
                     bundle: Box::new(bundle),
-                })
-            }
+                }),
             Carry::Seal { id, agent } => self.seal(&id, &agent, &[]).map(|()| Reply::Done),
             Carry::Release { id, agent } => self.release(&id, &agent).map(|()| Reply::Done),
-            Carry::Take { id, from, bundle } => {
-                self.take(&id, from, bundle).await.map(|()| Reply::Done)
-            }
+            Carry::Take {
+                id,
+                from,
+                runtime,
+                bundle,
+            } => self
+                .take(&id, from, runtime, bundle)
+                .await
+                .map(|()| Reply::Done),
             Carry::Start { id } => self.start(id).await.map(|agent| Reply::Started {
                 agent: Box::new(agent),
             }),
@@ -370,7 +419,13 @@ impl Orchestrator {
         }
     }
 
-    fn hold(&self, id: &str, agent: &str, to: &str) -> Result<Bundle, OrchError> {
+    fn hold(
+        &self,
+        id: &str,
+        agent: &str,
+        to: String,
+        runtime: String,
+    ) -> Result<Bundle, OrchError> {
         let inner = &self.inner;
         let _one = inner.ticks.lock().unwrap();
         if matches!(inner.arrival(id)?, Some(Arrival::Never)) {
@@ -398,7 +453,8 @@ impl Orchestrator {
                         id: id.into(),
                         agent: agent.into(),
                         project: inner.project.id.as_str().into(),
-                        to: to.into(),
+                        to,
+                        runtime,
                         stay: Stay::Held,
                     };
                     inner.engine.store.put_record(
@@ -428,18 +484,20 @@ impl Orchestrator {
             .into_iter()
             .filter(|s| s.agent == record.name && s.kept())
             .collect();
-        let chats = record.session.iter().chain(
-            schedules
-                .iter()
-                .filter_map(|s| s.task.thread.as_ref().or(s.task.report_to.as_ref())),
-        );
+        let scheduled = schedules.iter().filter_map(|s| {
+            let chat = s.task.thread.as_ref().or(s.task.report_to.as_ref())?;
+            Some((chat, !s.task.outside.is_empty()))
+        });
         let mut mode = None;
-        for chat in chats {
+        for (chat, program) in record.session.iter().map(|c| (c, false)).chain(scheduled) {
             let Some(value) = store.get_session(chat)? else {
                 continue;
             };
             let found = serde_json::from_value::<SessionRecord>(value)?.mode();
-            mode = Some(mode.map_or(found, |m| strictest(m, found)));
+            // A program's chat asks wherever it is: only Plan there is the person's.
+            if !program || found == ExecutionMode::Plan {
+                mode = Some(mode.map_or(found, |m| strictest(m, found)));
+            }
         }
         for s in &mut schedules {
             // The last run is counted here: the other computer does not have its task.
@@ -463,6 +521,7 @@ impl Orchestrator {
             spec: record.spec.clone(),
             moves: record.moves.clone(),
             mode,
+            paused: record.state == AgentState::Suspended,
             schedules,
             memories: store.all_memories(&scope)?,
             notes: store.list_notes(&scope)?,
@@ -577,7 +636,13 @@ impl Orchestrator {
     }
 
     /// Checked here is all that `start` needs: after the seal there is no other place for it.
-    async fn take(&self, id: &str, from: String, mut bundle: Box<Bundle>) -> Result<(), OrchError> {
+    async fn take(
+        &self,
+        id: &str,
+        from: String,
+        runtime: String,
+        bundle: Box<Bundle>,
+    ) -> Result<(), OrchError> {
         let _guard = self.inner.conversations.lock().await;
         match self.inner.arrival(id)? {
             Some(Arrival::Never) => return Err(MoveRefusal::Cancelled.into()),
@@ -586,20 +651,28 @@ impl Orchestrator {
         }
         let name = bundle.spec.name.clone();
         self.ready(&name, &bundle.moves)?;
-        if let Some(model) = bundle.spec.model.clone() {
+        // Its model is never swapped for another: refused while nothing is sealed.
+        self.inner.admits(&bundle.spec)?;
+        let ready = self.inner.prepared(&bundle.spec).await;
+        if let Some(model) = &bundle.spec.model {
             let models = &self.inner.models;
             let listed = !model.contains(':')
-                || ark_runtime::worker::parse_spec(&model).is_some()
-                || models.validate_selection(&model).await.is_ok()
+                || ark_runtime::worker::parse_spec(model).is_some()
+                || models.validate_selection(model).await.is_ok()
                 || models
                     .validate_selection(&format!("{model}:latest"))
                     .await
                     .is_ok();
-            if !listed || self.inner.prepared(&bundle.spec).await.is_err() {
-                bundle.spec.model = None;
+            if !listed || ready.is_err() {
+                let model = model.strip_prefix("agent:").unwrap_or(model);
+                return Err(MoveRefusal::Model {
+                    agent: name,
+                    model: model.replace(':', " "),
+                }
+                .into());
             }
         }
-        self.inner.prepared(&bundle.spec).await?;
+        ready?;
         admit(&name, &bundle)?;
         // Both are written by id: one kept here for another agent stays as it is.
         let store = &self.inner.engine.store;
@@ -636,6 +709,7 @@ impl Orchestrator {
             agent: name,
             project: project.into(),
             to: from,
+            runtime,
             stay: Stay::Sealed,
         };
         self.inner.put_arrival(

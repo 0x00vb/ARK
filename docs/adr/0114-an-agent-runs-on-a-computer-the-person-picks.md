@@ -76,8 +76,13 @@ changes the project's own folder, files or other agents. Over a link it arrives 
 | Use it here (after the seal) | This computer's copy runs; the other is told `stop` when it answers. If it ran, its schedules are paused and it stays an agent of its own |
 | The way out | Needs no chat on the other computer, so it works when that computer was removed |
 | May also run on X | Said after "Use it here" until the person dismisses it or removes that computer. A copy that moved further refuses `stop`, which stays owed |
-| Checked by `take` | All that `start` needs: profile, program, model, name and limits. A model the computer does not offer is dropped, both ways. A refusal is before the seal |
-| A start refused | The row says why, in place of "Waiting for" |
+| Checked by `take` | All that `start` needs: profile, program, model, name and limits. A model the computer cannot run refuses the move, both ways: nothing swaps it. A refusal is before the seal |
+| A start refused | On the way out the row says why, in place of "Waiting for". On the way back the move is given up and the other copy wakes |
+| A paused agent | Arrives paused. It is not paused while it moves |
+| A program's schedules | Post to a new chat of that program there, which asks. Only Plan in such a chat counts towards the agent's mode |
+| A name placed elsewhere | No agent is made under it on the computer that placed it (`placed_agent`): not by a person, not by an agent |
+| Not heard yet | No new move to a computer that still has a call of an earlier one of this agent to hear. A call goes only to the runtime it was made for, whatever took its name |
+| Retries | Only a move asked for wakes them at once; a try that fails waits for the pause |
 | One computer to another | Refused: bring it here first |
 | A sealed copy of the same name | Replaced only by the agent it became (its `moves` holds the sealed move). Ids of schedules and memory kept there for another agent refuse the move |
 | Sign-ins | "Always for this agent" is dropped when an agent is made again under the name, or arrives and is not the one that left |

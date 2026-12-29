@@ -44,7 +44,7 @@ enum Step {
     Starting,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Move {
     id: String,
     project: String,
@@ -72,7 +72,7 @@ struct Owed {
 }
 
 /// The computer an owed call goes to. Its identity outlasts the name of its link.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct At {
     place: String,
     runtime: String,
@@ -212,15 +212,21 @@ impl Host {
     /// The chat the calls of a move go through. A computer removed and added again under
     /// another name is found by its identity.
     async fn move_chat(self: &Arc<Self>, project: &Project, at: &At) -> anyhow::Result<HeldChat> {
+        let place = self.links.name_of(&at.runtime);
+        let place = place.unwrap_or_else(|| at.place.clone());
+        // Another computer may have taken the name: it is never asked, nor sent the project.
+        let other = self
+            .links
+            .runtime_id(&place)
+            .is_some_and(|r| r != at.runtime);
+        anyhow::ensure!(!other, "{place} is not answering");
         if let Some(chat) = ark_interact::held::list(&self.engine, None)
             .into_iter()
-            .find(|c| c.session == at.session && self.links.state(&c.place).is_some())
+            .find(|c| c.session == at.session && c.place == place && c.runtime == at.runtime)
         {
             return Ok(chat);
         }
-        let place = self.links.name_of(&at.runtime);
-        self.place_anchor(place.as_deref().unwrap_or(&at.place), project)
-            .await
+        self.place_anchor(&place, project).await
     }
 
     async fn carry(&self, o: &Orchestrator, side: Side<'_>, call: Carry) -> Result<Reply, Failed> {
@@ -260,6 +266,15 @@ impl Host {
     /// `agent_move {agent, project, place | cancel | use_here}`. Asking for where the agent
     /// already is changes nothing. Answers `{waiting}` when the move goes on by itself.
     pub(super) async fn agent_move(self: &Arc<Self>, params: &Value) -> anyhow::Result<Value> {
+        let done = self.asked_move(params).await;
+        // What waits now is tried again, and every window lists again. Only from here: a try
+        // that wakes the retries itself never waits between them.
+        self.move_waits.notify_one();
+        self.emit(json!({ "kind": "attention", "linked": true }));
+        done
+    }
+
+    async fn asked_move(self: &Arc<Self>, params: &Value) -> anyhow::Result<Value> {
         let ask: Ask = serde_json::from_value(params.clone())?;
         let project = self.top_project(&ask.project)?;
         let agent = ask.agent.as_str();
@@ -338,6 +353,15 @@ impl Host {
         if self.links.rehello(place).await?["agent_move"] != true {
             return Err(Older(place.into()).into());
         }
+        // A `stop` it has not heard would pause the agent after it arrived again.
+        let unheard = self.moves::<Owed>(OWED).into_iter().any(|o| {
+            let there = o.at.and_then(|at| self.links.name_of(&at.runtime));
+            o.project == project.id.as_str() && o.agent == agent && there.as_deref() == Some(place)
+        });
+        anyhow::ensure!(
+            !unheard,
+            "{place} has not heard of the last move of `{agent}` yet: try again when it has"
+        );
         let chat = self.place_anchor(place, project).await?;
         match way {
             Way::Out => {
@@ -377,11 +401,11 @@ impl Host {
     /// Go on with a move from where its record says. `false` when it waits for the other
     /// computer. An error before the seal gives the move up; after it, the record stays.
     async fn drive(self: &Arc<Self>, mut m: Move) -> anyhow::Result<bool> {
+        let before = self.move_of(&m.project, &m.agent)?;
         let done = self.drive_on(&mut m).await;
-        if !matches!(done, Ok(true)) {
-            self.move_waits.notify_one();
+        if self.move_of(&m.project, &m.agent)? != before {
+            self.emit(json!({ "kind": "attention", "linked": true }));
         }
-        self.emit(json!({ "kind": "attention", "linked": true }));
         done
     }
 
@@ -395,15 +419,23 @@ impl Host {
         };
         let (id, agent) = (m.id.clone(), m.agent.clone());
         if m.step == Step::Taking {
-            // What each of the two calls the other.
-            let (to, from) = match m.way {
-                Way::Out => (m.at.place.clone(), computer_name()),
-                Way::Back => (computer_name(), m.at.place.clone()),
+            // What each of the two calls the other, and its runtime.
+            let here = || {
+                (
+                    computer_name(),
+                    ark_interact::held::runtime_id(&self.engine),
+                )
+            };
+            let there = || (m.at.place.clone(), m.at.runtime.clone());
+            let ((to, held_for), (from, taken_from)) = match m.way {
+                Way::Out => (there(), here()),
+                Way::Back => (here(), there()),
             };
             let hold = Carry::Hold {
                 id: id.clone(),
                 agent: agent.clone(),
                 to,
+                runtime: held_for,
             };
             let bundle = match self.carry(&o, holder, hold).await {
                 Ok(Reply::Held { bundle }) => bundle,
@@ -414,6 +446,7 @@ impl Host {
             let take = Carry::Take {
                 id: id.clone(),
                 from,
+                runtime: taken_from,
                 bundle,
             };
             match self.carry(&o, dest, take).await {
@@ -462,6 +495,11 @@ impl Host {
             }
         }
         let asked = self.carry(&o, dest, Carry::Start { id: id.clone() }).await;
+        // It cannot run here and never did: it goes on where it was.
+        let asked = match asked {
+            Err(Failed::Refused(e)) if m.way == Way::Back => return self.give_up(m, e).await,
+            asked => asked,
+        };
         let refused = match &asked {
             Err(Failed::Refused(e)) => Some(e.to_string()),
             _ => None,
@@ -596,7 +634,6 @@ impl Host {
                 _ => return Ok(()),
             };
             self.carry(&o, Side::Here, call).await?;
-            self.emit(json!({ "kind": "attention", "linked": true }));
             return Ok(());
         };
         anyhow::ensure!(
@@ -628,7 +665,6 @@ impl Host {
             }
             self.pay(&key(&m.project, &m.agent)).await;
         }
-        self.emit(json!({ "kind": "attention", "linked": true }));
         Ok(())
     }
 
@@ -641,7 +677,6 @@ impl Host {
         {
             if let Err(error) = self.pay_one(owed).await {
                 tracing::debug!(%error, "a call of a move still waits");
-                self.move_waits.notify_one();
             }
         }
     }
@@ -679,7 +714,6 @@ impl Host {
                     .put_record(OWED, &id, &owed.project, &row)?;
             }
         }
-        self.emit(json!({ "kind": "attention", "linked": true }));
         Ok(())
     }
 
@@ -748,6 +782,11 @@ impl Host {
                     .iter()
                     .any(|a| a.stay == Stay::Sealed && is(row, &a.project, &a.agent))
         });
+        // As the person named it, when this computer has a link to it.
+        let named = |a: &Away| {
+            let name = self.links.name_of(&a.runtime);
+            name.unwrap_or_else(|| a.to.clone())
+        };
         for row in list.iter_mut() {
             if let Some(m) = moves.iter().find(|m| is(row, &m.project, &m.agent)) {
                 row["move"] = json!({
@@ -761,7 +800,7 @@ impl Host {
                 .find(|a| row["place"].is_null() && is(row, &a.project, &a.agent))
             {
                 row["move"] = json!({
-                    "on": a.to,
+                    "on": named(a),
                     "action": if a.stay == Stay::Held { "cancel" } else { "use_here" },
                     "since_ms": 0,
                 });
@@ -796,7 +835,8 @@ impl Host {
                 );
             }
             for row in list.iter_mut().filter(|row| here(row)) {
-                row["move"] = json!({ "on": a.to, "action": "use_here", "since_ms": since_ms });
+                row["move"] =
+                    json!({ "on": named(&a), "action": "use_here", "since_ms": since_ms });
             }
         }
     }

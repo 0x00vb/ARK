@@ -458,7 +458,6 @@ impl Inner {
                         "this agent program cannot yet open an isolated work conversation".into(),
                     ));
                 }
-                self.may_start(&agent)?;
                 Some(agent)
             }
         };

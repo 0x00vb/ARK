@@ -1754,6 +1754,20 @@ test("Schedules on a calendar shows schedules, due board items and the connected
   assert.equal(await page.evaluate(() => localStorage.getItem("ark.plan.view")), "week", "the choice is kept");
 }, { scheds: twoFolders() }));
 
+test("a month leaves a daily schedule to Week and Day", () => fixture(async (page, { control }) => {
+  control.calendars = calendars(); control.connected = connected();
+  await openSchedules(page);
+  await page.getByRole("button", { name: "Month", exact: true }).click();
+  const daily = page.locator(".cal-event", { hasText: "Sum up the week" });
+  // The connected calendar says the month was read.
+  await page.locator(".cal-event", { hasText: "Call with Ada" }).or(page.getByRole("button", { name: "Next period" })).first().waitFor();
+  await page.waitForTimeout(600);
+  assert.equal(await daily.count(), 0);
+  await page.getByRole("button", { name: "Week", exact: true }).click();
+  if (!await daily.count()) await page.getByRole("button", { name: "Next period" }).click();
+  await daily.first().waitFor();
+}, { scheds: (() => { const rows = twoFolders(); rows.a[0].when = { at: "09:00", days: [] }; return rows; })() }));
+
 test("a schedule opens the list's own editor from the calendar, and an empty hour makes one at that time", () => fixture(async (page, { control }) => {
   control.calendars = calendars();
   const day = await tomorrow(page);

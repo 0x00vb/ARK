@@ -54,6 +54,9 @@ export function writeWhen(form, tz) {
   return { at: form.at, days: form.days, tz };
 }
 
+/// Whether a schedule is at a time of every day, or of every weekday.
+const daily = (when) => !!when?.at && !when.date && (!when.days?.length || when.days.includes("weekdays"));
+
 /// Running or waiting first, then the soonest next run, paused last.
 export function order(rows) {
   const rank = (r) => (viewOf(r).working || viewOf(r).needs_you) ? 0 : r.paused ? 2 : 1;
@@ -297,6 +300,8 @@ function plan(el, ark, deps, params) {
       const data = joinCalendars(parts, tz, "Plan");
       data.events = data.events.filter((e) => !undoing.has(e.source_record) && !pending().some((p) => p.id === e.source_record)
         && (!e.agent || !e.origin?.project || agents.some((a) => a.project === e.origin.project && a.name === e.agent)));
+      // A month is for dates: a daily schedule would fill every one. Week and Day have it.
+      if (view === "month") data.events = data.events.filter((e) => e.delivery !== "agent_run" || !daily(rows.find((r) => r.id === e.source_record && r.project === e.origin?.project)?.when));
       // Each source paints as it answers: the same events are not drawn again under a click.
       const drawn = JSON.stringify(data.events);
       if (drawn === painted) return;

@@ -1516,6 +1516,8 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
   padding: 9px 4px;
 }
 .composer textarea::placeholder { color: var(--text-3); }
+/* A long name ends in an ellipsis, never on a second line cut in half. */
+.composer textarea:placeholder-shown { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Images waiting to go with the message: small pictures, each with a way to take it back. */
 .composer-images { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 8px 8px 6px; }
 .composer-images[hidden] { display: none; }

@@ -41,7 +41,7 @@ Found from the owner's first move to a real second Mac: Stop looked dead, the Mo
 | Item | Decision |
 |---|---|
 | Folder | A placed agent's folder is a folder on its computer. `agent_folder` routes there (resource op `agent_folder`); that computer checks the path. Rows carry its `folder` and `own_folder`. The page asks for a typed path: Core has no remote folder browser |
-| Model | `agent_move` keeps the agent's model when the target offers it or does not answer within 3 s; otherwise the agent gets the target's default |
+| Model | Replaced by the amendment of 2026-12-29: a model the target cannot run refuses the move |
 | Stop | `cancel_task` asks the task to stop and answers within 3 s, `{stopping: true}` while a step that cannot be cut short still runs. A link call times out at 8 s, so waiting for the task to end made Stop fail |
 | Old target | A target without the `agent_folder` op shows the project folder; a change there fails with that computer's error |
 

@@ -4053,25 +4053,6 @@ async fn a_moved_agents_folder_is_a_folder_on_its_computer() {
     assert_eq!(back["own_folder"], false, "{back}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_move_drops_a_model_the_computer_does_not_offer() {
-    fake_ollama().await;
-    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
-    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
-    moved_scout(
-        &a,
-        json!({"name":"scout","model":"ollama:no-such-model:1b"}),
-    )
-    .await;
-    let theirs = row_of(
-        &b.call("agents", json!({"all":true})).await.unwrap(),
-        "scout",
-    )
-    .unwrap();
-    assert!(theirs["model"].is_null(), "runs on B's default: {theirs}");
-}
-
 /// An Ollama that lists one model, so that a computer's model list does not depend on this Mac.
 async fn fake_ollama() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

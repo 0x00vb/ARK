@@ -315,9 +315,8 @@ With connections on, ARK keeps the person's logins and tokens (ADR 0179). An age
 Auto, and the value goes from the card to the secret store by its own call. The model gets
 `saved: <name>` or `the person did not give it`. No action reads or uses a saved value yet.
 The person manages items in Settings › Vault. Window calls: `vault_list`, `vault_save`,
-`vault_replace`, `vault_delete`, `vault_restore`.
-
-An action can set its own words for a refusal with `ActionDescriptor::when_declined`.
+`vault_replace`, `vault_delete`, `vault_restore`. `vault_save` over an item answers
+`{ replaces }` and writes nothing until the call says `replace: true`.
 
 ### Approvals that last
 

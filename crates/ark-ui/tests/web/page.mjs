@@ -4821,15 +4821,17 @@ scenarios.vault = async (page) => {
   await ask.waitFor();
   assert.match(await ask.innerText(), /asks for a login[\s\S]*example\.com[\s\S]*To check your orders/);
   const secret = ask.locator('input[aria-label="Password"]');
-  assert.equal(await secret.getAttribute("type"), "password");
+  const masked = () => secret.evaluate((el) => getComputedStyle(el).webkitTextSecurity === "disc");
+  assert.ok(await masked());
+  assert.equal(await page.locator('input[type="password"]').count(), 0, "nothing for a browser to offer to keep");
   assert.ok(!(await secret.evaluate((el) => el === document.activeElement)), "the card does not take the keys");
   assert.ok(await ask.getByRole("button", { name: "Save to Vault" }).isDisabled());
   await ask.locator('input[aria-label="User"]').fill("ana");
   await secret.fill(card);
   await ask.getByRole("button", { name: "Show" }).click();
-  assert.equal(await secret.getAttribute("type"), "text");
+  assert.ok(!(await masked()));
   await ask.getByRole("button", { name: "Hide" }).click();
-  assert.equal(await secret.getAttribute("type"), "password");
+  assert.ok(await masked());
   await shot(page, "vault-card");
   await secret.press("Enter");
   await ask.getByText("Saved example.com").waitFor();
@@ -4853,6 +4855,15 @@ scenarios.vault = async (page) => {
   await form.getByRole("button", { name: "Save" }).click();
   await form.waitFor({ state: "detached" });
   assert.equal(await rows.count(), 2);
+  // The same site and user again says what it would replace, and waits for a yes.
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await form.locator('input[aria-label="Site"]').fill("shop.example");
+  await form.locator('input[aria-label="Password"]').fill(typed);
+  await form.getByRole("button", { name: "Save" }).click();
+  await form.getByText("Replaces shop.example").waitFor();
+  await form.getByRole("button", { name: "Replace" }).click();
+  await form.waitFor({ state: "detached" });
+  assert.equal(await rows.count(), 2);
   // Open by keyboard, leave with Escape.
   await rows.first().focus();
   await page.keyboard.press("Enter");
@@ -4865,14 +4876,18 @@ scenarios.vault = async (page) => {
   await page.getByText("Needs its password again").waitFor();
   await page.locator('input[aria-label="CSV file"]').setInputFiles({
     name: "passwords.csv", mimeType: "text/csv",
-    buffer: Buffer.from(`Title,URL,Username,Password,Notes\n"Bank, personal",https://bank.example/in,ana,${imported},keep\nOld,http://old.example,ana,x,\nOther,https://other.example,bo,y,\n`),
+    buffer: Buffer.from(`Title,URL,Username,Password,Notes\n"Bank, personal",https://bank.example/in,ana,${imported},keep\nOld,http://old.example,ana,x,\nOther,https://other.example,bo,y,\nMine,https://example.com,ana,${imported},\n`),
   });
   const picks = page.locator(".vault-pick");
   await picks.first().waitFor();
-  assert.equal(await picks.count(), 3);
+  assert.equal(await picks.count(), 4);
+  assert.match(await picks.nth(3).innerText(), /Replaces example\.com/);
   assert.equal(await page.locator(".vault-pick input:checked").count(), 0, "none is picked to begin with");
   assert.ok(await picks.nth(1).locator("input").isDisabled());
   assert.ok(await page.getByRole("button", { name: "Import", exact: true }).last().isDisabled());
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  assert.ok(!(await picks.nth(3).locator("input").isChecked()), "a replacement is not picked for the person");
+  await page.getByRole("button", { name: "All", exact: true }).click();
   await picks.first().locator("input").check();
   await shot(page, "vault-import");
   await page.getByRole("button", { name: "Import 1" }).click();

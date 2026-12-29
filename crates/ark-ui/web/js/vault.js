@@ -10,22 +10,28 @@ const KINDS = { login: "Login", token: "Token" };
 const SECRET = { login: "Password", token: "Token" };
 const MAX_FILE = 5 * 1024 * 1024;
 
-function input(name, { type = "text", value = "", placeholder = "", max, autocomplete = "off" } = {}) {
-  return h("input.sched-input", { type, name, value, placeholder, maxlength: max || null, autocomplete, autocapitalize: "off", spellcheck: "false", "aria-label": name });
+function input(name, { type = "text", value = "", placeholder = "", max } = {}) {
+  return h("input.sched-input", { type, name, value, placeholder, maxlength: max || null, autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false", "aria-label": name });
 }
 
 const field = (label, control) => h("label.sect-field", h("span", label), control);
 
 /// A masked field. Show reveals only what is being typed here: there is nothing else to reveal.
+/// It is masked by style, not a password field, so that a browser or a password manager does not
+/// offer to keep what is typed. Where the style is not known it is a password field.
 function secretInput(label) {
-  const box = input(label, { type: "password", autocomplete: "new-password" });
+  const masks = CSS.supports("-webkit-text-security", "disc");
+  const box = input(label, { type: masks ? "text" : "password" });
+  box.classList.add("vault-masked");
+  for (const mark of ["data-1p-ignore", "data-lpignore", "data-bwignore"]) box.setAttribute(mark, "true");
   const reveal = h("button.btn.ghost.small.vault-reveal", { type: "button", "aria-pressed": "false" }, "Show");
   const show = (on) => {
-    box.type = on ? "text" : "password";
+    box.classList.toggle("vault-masked", !on);
+    if (!masks) box.type = on ? "text" : "password";
     reveal.textContent = on ? "Hide" : "Show";
     reveal.setAttribute("aria-pressed", String(on));
   };
-  reveal.addEventListener("click", () => { show(box.type === "password"); box.focus(); });
+  reveal.addEventListener("click", () => { show(box.classList.contains("vault-masked")); box.focus(); });
   const clearIt = () => { box.value = ""; show(false); };
   return { box, el: h("span.vault-secret", box, reveal), clear: clearIt };
 }
@@ -42,11 +48,13 @@ export function vaultCard(msg, onDecide) {
     h("div.approval-line", site),
     why ? h("div.approval-summary", why) : null,
     body);
-  const decide = (decision) => {
+  // The answer only says the person is done with the card: the model hears what was saved, so
+  // Cancel is the same answer with nothing saved.
+  const decide = () => {
     card.classList.add("decided");
-    onDecide(msg.id, decision);
+    onDecide(msg.id, "allow_once");
   };
-  const cancel = () => h("button.btn.ghost", { type: "button", onclick: () => { for (const b of card.querySelectorAll("button, input")) b.disabled = true; decide("deny"); } }, "Cancel");
+  const cancel = () => h("button.btn.ghost", { type: "button", onclick: () => { for (const b of card.querySelectorAll("button, input")) b.disabled = true; decide(); } }, "Cancel");
   // The answer did not reach the runtime.
   card.restore = () => {
     card.classList.remove("decided");
@@ -65,15 +73,20 @@ export function vaultCard(msg, onDecide) {
   const name = kind === "token" ? input("Name", { max: 100, placeholder: "What it is for" }) : null;
   const secret = secretInput(SECRET[kind]);
   const why_ = h("p.sched-why", { role: "alert" });
+  const over = h("p.vault-replaces", { role: "status" });
   let item = null;
 
   const form = (replacing) => {
     const save = h("button.btn.primary", { type: "submit", disabled: true }, replacing ? "Save" : "Save to Vault");
+    const fresh = () => { over.textContent = ""; save.textContent = replacing ? "Save" : "Save to Vault"; };
+    fresh();
     secret.box.oninput = () => { save.disabled = !secret.box.value; };
+    for (const box of [user, name]) if (box) box.oninput = fresh;
     const el = h("form.vault-form", { novalidate: true },
       !replacing && user ? field("User", user) : null,
       !replacing && name ? field("Name", name) : null,
       field(SECRET[kind], secret.el),
+      over,
       why_,
       h("div.approval-actions", save,
         replacing ? h("button.btn.ghost", { type: "button", onclick: () => { secret.clear(); saved(); } }, "Cancel") : cancel()));
@@ -83,9 +96,17 @@ export function vaultCard(msg, onDecide) {
       save.disabled = true;
       why_.textContent = "";
       try {
-        item = replacing
+        const got = replacing
           ? await ark.call("vault_replace", { id: item.id, value: secret.box.value })
-          : await ark.call("vault_save", { ask: msg.id, user: user?.value || "", name: name?.value || "", value: secret.box.value });
+          : await ark.call("vault_save", { ask: msg.id, site, kind, user: user?.value || "", name: name?.value || "", value: secret.box.value, replace: !!over.textContent });
+        // Nothing was written: the person says whether to.
+        if (got.replaces) {
+          over.textContent = `Replaces ${got.replaces}`;
+          save.textContent = "Replace";
+          save.disabled = false;
+          return;
+        }
+        item = got;
       } catch (error) {
         why_.textContent = error.message || String(error);
         save.disabled = false;
@@ -93,7 +114,7 @@ export function vaultCard(msg, onDecide) {
       }
       secret.clear();
       saved();
-      if (!replacing) decide("allow_once");
+      if (!replacing) decide();
     });
     el.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.isComposing) return;
@@ -115,7 +136,7 @@ export function vaultCard(msg, onDecide) {
     card.classList.remove("decided");
     for (const b of card.querySelectorAll("button, input")) b.disabled = false;
     // Saved, but the question still waits: it can be told again.
-    if (item && !body.querySelector(".vault-resend")) body.append(h("div.approval-actions.vault-resend", h("button.btn", { type: "button", onclick: (e) => { e.currentTarget.parentElement.remove(); decide("allow_once"); } }, "Continue")));
+    if (item && !body.querySelector(".vault-resend")) body.append(h("div.approval-actions.vault-resend", h("button.btn", { type: "button", onclick: (e) => { e.currentTarget.parentElement.remove(); decide(); } }, "Continue")));
   };
   form(false);
   return card;
@@ -239,6 +260,7 @@ function section(el, ark) {
     const note = input("When to use it", { value: item?.note || "", max: 500 });
     let secret = secretInput(SECRET[kind]);
     const why = h("p.sched-why", { role: "alert" });
+    const over = h("p.vault-replaces", { role: "status" });
     const userField = field("User", user);
     const secretField = h("div");
     const putKind = () => {
@@ -300,11 +322,12 @@ function section(el, ark) {
       userField,
       field("Note", note),
       secretField,
+      over,
       why,
       h("div.sched-actions",
         item ? h("button.btn.ghost.small.sched-delete", { type: "button", onclick: remove }, "Delete") : h("span"),
         h("span.vault-right", h("button.btn.ghost.small", { type: "button", onclick: close }, "Cancel"), save)));
-    box.addEventListener("input", ready);
+    box.addEventListener("input", () => { over.textContent = ""; save.textContent = "Save"; ready(); });
     box.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.isComposing) return;
       e.preventDefault();
@@ -316,8 +339,15 @@ function section(el, ark) {
       if (save.disabled) return;
       save.disabled = true;
       const what = { kind, site: site.value, name: name.value, user: kind === "login" ? user.value : "", note: note.value };
-      const sent = item ? { ...what, id: item.id } : { ...what, value: secret.box.value };
-      if (!(await run(() => ark.call("vault_save", sent)))) return;
+      const sent = item ? { ...what, id: item.id } : { ...what, value: secret.box.value, replace: !!over.textContent };
+      let got;
+      if (!(await run(async () => { got = await ark.call("vault_save", sent); }))) return;
+      if (got.replaces) {
+        over.textContent = `Replaces ${got.replaces}`;
+        save.textContent = "Replace";
+        save.disabled = false;
+        return;
+      }
       secret.clear();
       close();
       await load();
@@ -337,16 +367,24 @@ function section(el, ark) {
   /// Pick the rows of an export to bring in. None is picked to begin with.
   const pick = (rows) => {
     const why = h("p.sched-why", { role: "alert" });
+    // What a row would write over. "All" leaves those out: each is the person's own choice.
+    const over = rows.map((row) => items.find((i) => i.kind === "login" && !i.needs_value && i.site === row.site && i.user === row.user.trim()));
     const boxes = rows.map((row) => h("input", { type: "checkbox", disabled: row.why ? true : null, onchange: () => count() }));
     const go = h("button.btn.primary.small", { type: "submit", disabled: true }, "Import");
     const picked = () => rows.filter((_, i) => boxes[i].checked);
     const count = () => { const n = picked().length; go.disabled = !n; go.textContent = n ? `Import ${n}` : "Import"; };
-    const all = h("button.btn.ghost.small", { type: "button", onclick: () => { const on = boxes.some((b) => !b.disabled && !b.checked); for (const b of boxes) if (!b.disabled) b.checked = on; count(); } }, "All");
+    const all = h("button.btn.ghost.small", { type: "button", onclick: () => {
+      const plain = boxes.filter((b, i) => !b.disabled && !over[i]);
+      const on = plain.some((b) => !b.checked);
+      for (const b of plain) b.checked = on;
+      count();
+    } }, "All");
     const box = h("form.sched-form.vault-form.vault-import", { "aria-label": "Import" },
       h("div.vault-picks", rows.map((row, i) => h("label.vault-pick", boxes[i],
         h("span.plugin-main",
           h("span.plugin-name", row.name || row.site || row.address),
-          h("span.plugin-detail", row.why || [row.site, row.user].filter(Boolean).join(" · ")))))),
+          h("span.plugin-detail", row.why || [row.site, row.user].filter(Boolean).join(" · ")),
+          over[i] && !row.why ? h("span.plugin-detail.vault-replaces", `Replaces ${over[i].name}`) : null)))),
       why,
       h("div.sched-actions", all, h("span.vault-right", h("button.btn.ghost.small", { type: "button", onclick: close }, "Cancel"), go)));
     box.addEventListener("submit", async (e) => {
@@ -357,7 +395,11 @@ function section(el, ark) {
       for (const [i, row] of rows.entries()) {
         if (!boxes[i].checked) continue;
         try {
-          await ark.call("vault_save", { kind: "login", site: row.site, name: row.name, user: row.user, value: row.value });
+          const got = await ark.call("vault_save", { kind: "login", site: row.site, name: row.name, user: row.user, value: row.value, replace: !!over[i] });
+          if (got.replaces) {
+            failed.push(`${row.name || row.site}: would replace ${got.replaces}`);
+            continue;
+          }
           boxes[i].checked = false;
           boxes[i].disabled = true;
           done++;
@@ -389,8 +431,6 @@ function section(el, ark) {
   return { refresh: load, dispose: () => clear(work) };
 }
 
-/// Only where the app keeps secrets. A read that fails still shows the page, which says so.
-export async function registerVault(ark) {
-  const can = await ark.call("vault_list").then((got) => got.can_save, (e) => { console.error(e); return true; });
-  if (can) ark.setting({ id: "vault", title: "Vault", icon: "shield", builtin: true, render: (el) => section(el, ark) });
+export function registerVault(ark) {
+  ark.setting({ id: "vault", title: "Vault", icon: "shield", builtin: true, render: (el) => section(el, ark) });
 }

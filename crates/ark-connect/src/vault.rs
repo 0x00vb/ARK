@@ -5,7 +5,7 @@
 //! An agent asks with `vault.ask`. The person answers on a card ARK draws; what they type goes
 //! to the host by its own call, so the model hears only whether the item was saved.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use ark_core::{ActionDescriptor, RiskTier};
 use ark_store::Store;
@@ -29,6 +29,13 @@ const MAX_NOTE: usize = 500;
 const MAX_WHY: usize = 200;
 const MAX_VALUE: usize = 16 * 1024;
 
+/// One for every [`Vault`]: a host makes one per call, and two windows write at once.
+static WRITES: Mutex<()> = Mutex::new(());
+
+fn writing() -> MutexGuard<'static, ()> {
+    WRITES.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum VaultError {
     #[error("the site has to be one https host, like example.com ({0})")]
@@ -41,6 +48,8 @@ pub enum VaultError {
     Missing,
     #[error("that item is already in the Vault")]
     Exists,
+    #[error("that would replace {0}")]
+    Replaces(String),
     #[error(transparent)]
     Secrets(#[from] ConnectError),
     #[error(transparent)]
@@ -181,14 +190,9 @@ impl Fields {
                 false => Ok(text),
             }
         };
-        let name = within(self.name, MAX_NAME, "the name")?;
         Ok(Checked {
             kind: self.kind,
-            name: if name.is_empty() {
-                site.host().to_string()
-            } else {
-                name
-            },
+            name: within(self.name, MAX_NAME, "the name")?,
             user: within(self.user, MAX_USER, "the user")?,
             note: within(self.note, MAX_NOTE, "the note")?,
             site,
@@ -230,53 +234,83 @@ impl Vault {
         Ok(self.store.put_record(RECORD, &item.id, "", &record)?)
     }
 
-    /// Keep a new item. The same login (site and user) or token (site and name) is replaced, so
-    /// giving it again never makes two.
-    pub fn save(&self, fields: Fields, value: SecretValue) -> Result<Item, VaultError> {
+    /// Keep a value. The same login (site and user) or token (site and name) is one item:
+    /// over one that has a value only when `replace` says so, and an empty name or note keeps
+    /// what it had.
+    pub fn save(
+        &self,
+        fields: Fields,
+        value: SecretValue,
+        replace: bool,
+    ) -> Result<Item, VaultError> {
         let c = fields.checked()?;
-        let same = self.list()?.into_iter().find(|i| {
+        let named = |name: &str| match name {
+            "" => c.site.host().to_string(),
+            name => name.to_string(),
+        };
+        let _held = writing();
+        let old = self.list()?.into_iter().find(|i| {
             i.kind == c.kind
                 && i.site == c.site
                 && match c.kind {
                     Kind::Login => i.user == c.user,
-                    Kind::Token => i.name == c.name,
+                    Kind::Token => i.name == named(&c.name),
                 }
         });
-        let new = same.is_none();
+        if let Some(old) = old.as_ref().filter(|old| !old.needs_value && !replace) {
+            return Err(VaultError::Replaces(old.name.clone()));
+        }
+        let kept = |new: String, old: Option<&String>| match old {
+            Some(old) if new.is_empty() => old.clone(),
+            _ => new,
+        };
         let item = Item {
-            id: same.map_or_else(|| format!("{ID_PREFIX}{}", uuid::Uuid::new_v4()), |i| i.id),
+            id: old.as_ref().map_or_else(
+                || format!("{ID_PREFIX}{}", uuid::Uuid::new_v4()),
+                |i| i.id.clone(),
+            ),
             kind: c.kind,
-            name: c.name,
-            site: c.site,
+            name: named(&kept(c.name.clone(), old.as_ref().map(|i| &i.name))),
+            note: kept(c.note, old.as_ref().map(|i| &i.note)),
+            site: c.site.clone(),
             user: c.user,
-            note: c.note,
             updated_ms: ark_os::time::now_ms(),
             needs_value: false,
         };
-        self.secrets.set(&item.id, &value.0)?;
-        if let Err(e) = self.put(&item) {
-            // A value with no record would stay for ever.
-            if new {
-                self.secrets.delete(&item.id)?;
-            }
-            return Err(e);
+        if old.is_none() {
+            // The record first: a value never exists without an item that can delete it.
+            self.put(&Item {
+                needs_value: true,
+                ..item.clone()
+            })?;
         }
+        if let Err(e) = self.secrets.set(&item.id, &value.0) {
+            if old.is_none() {
+                self.secrets.delete(&item.id)?;
+                self.store.delete_record(RECORD, &item.id)?;
+            }
+            return Err(e.into());
+        }
+        self.put(&item)?;
         Ok(item)
     }
 
-    /// Change what an item says about itself; its value stays.
+    /// Change what an item says about itself; its value and when that was given stay.
     pub fn edit(&self, id: &str, fields: Fields) -> Result<Item, VaultError> {
-        let old = self.get(id)?;
         let c = fields.checked()?;
+        let _held = writing();
+        let old = self.get(id)?;
         // A value given for one site is not moved to another.
         if c.site != old.site || c.kind != old.kind {
             return Err(VaultError::Site("make a new item for another site"));
         }
         let item = Item {
-            name: c.name,
+            name: match c.name.as_str() {
+                "" => c.site.host().to_string(),
+                _ => c.name,
+            },
             user: c.user,
             note: c.note,
-            updated_ms: ark_os::time::now_ms(),
             ..old
         };
         self.put(&item)?;
@@ -285,6 +319,7 @@ impl Vault {
 
     /// Give an item a new value.
     pub fn replace(&self, id: &str, value: SecretValue) -> Result<Item, VaultError> {
+        let _held = writing();
         let mut item = self.get(id)?;
         self.secrets.set(&item.id, &value.0)?;
         item.updated_ms = ark_os::time::now_ms();
@@ -295,6 +330,7 @@ impl Vault {
 
     /// Remove an item. Its value goes first and at once.
     pub fn delete(&self, id: &str) -> Result<Item, VaultError> {
+        let _held = writing();
         let item = self.get(id)?;
         self.secrets.delete(&item.id)?;
         self.store.delete_record(RECORD, &item.id)?;
@@ -302,16 +338,13 @@ impl Vault {
     }
 
     /// Undo a delete: the item without its value, which it says it needs.
-    pub fn restore(&self, mut item: Item) -> Result<Item, VaultError> {
+    pub fn restore(&self, item: Item) -> Result<Item, VaultError> {
         let ours = item
             .id
             .strip_prefix(ID_PREFIX)
             .is_some_and(|u| uuid::Uuid::parse_str(u).is_ok());
         if !ours {
             return Err(VaultError::Missing);
-        }
-        if self.store.get_record(RECORD, &item.id)?.is_some() {
-            return Err(VaultError::Exists);
         }
         let c = Fields {
             kind: item.kind,
@@ -321,13 +354,19 @@ impl Vault {
             note: item.note,
         }
         .checked()?;
-        item = Item {
+        let _held = writing();
+        if self.store.get_record(RECORD, &item.id)?.is_some() {
+            return Err(VaultError::Exists);
+        }
+        let item = Item {
             name: c.name,
             user: c.user,
             note: c.note,
             needs_value: true,
             ..item
         };
+        // Whatever a delete that did not finish left behind.
+        self.secrets.delete(&item.id)?;
         self.put(&item)?;
         Ok(item)
     }
@@ -364,7 +403,6 @@ impl Adapter for VaultTool {
             RiskTier::Mutate,
         )
         .person_only()
-        .when_declined(NOT_GIVEN)
         .with_input_schema(json!({
             "type": "object",
             "required": ["site", "kind", "why"],
@@ -382,7 +420,7 @@ impl Adapter for VaultTool {
             input: json!({
                 "site": ask.site,
                 "kind": ask.kind,
-                "why": ark_os::text::clip(ask.why.trim(), MAX_WHY),
+                "why": ark_os::text::clip(&ask.why.split_whitespace().collect::<Vec<_>>().join(" "), MAX_WHY),
                 "asked_ms": ark_os::time::now_ms(),
             }),
             items: Vec::new(),
@@ -441,7 +479,11 @@ mod tests {
     fn an_item_is_saved_replaced_deleted_and_brought_back_without_its_value() {
         let (_dir, vault, secrets) = vault();
         let item = vault
-            .save(login("https://Example.com/login", "ana"), value("first"))
+            .save(
+                login("https://Example.com/login", "ana"),
+                value("first"),
+                false,
+            )
             .unwrap();
         assert_eq!(
             (item.site.host(), item.name.as_str()),
@@ -450,7 +492,7 @@ mod tests {
         assert_eq!(secrets.get(&item.id).unwrap().as_deref(), Some("first"));
         // The same login again is the same item.
         let again = vault
-            .save(login("example.com", "ana"), value("second"))
+            .save(login("example.com", "ana"), value("second"), true)
             .unwrap();
         assert_eq!(again.id, item.id);
         vault.replace(&item.id, value("third")).unwrap();
@@ -476,7 +518,9 @@ mod tests {
     #[test]
     fn restore_cannot_take_another_secrets_key() {
         let (_dir, vault, _) = vault();
-        let mut item = vault.save(login("example.com", "ana"), value("v")).unwrap();
+        let mut item = vault
+            .save(login("example.com", "ana"), value("v"), false)
+            .unwrap();
         item.id = "api-key:anthropic".into();
         assert!(matches!(vault.restore(item), Err(VaultError::Missing)));
     }
@@ -508,5 +552,151 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn saving_over_an_item_takes_a_yes_and_keeps_its_name_and_note() {
+        let (_dir, vault, secrets) = vault();
+        let mut fields = login("example.com", "ana");
+        fields.name = "Shop".into();
+        fields.note = "for orders".into();
+        let item = vault.save(fields, value("first"), false).unwrap();
+        let refused = vault.save(login("example.com", "ana"), value("second"), false);
+        assert!(matches!(refused, Err(VaultError::Replaces(name)) if name == "Shop"));
+        assert_eq!(secrets.get(&item.id).unwrap().as_deref(), Some("first"));
+        let over = vault
+            .save(login("example.com", "ana"), value("second"), true)
+            .unwrap();
+        assert_eq!(
+            (over.name.as_str(), over.note.as_str()),
+            ("Shop", "for orders")
+        );
+        assert_eq!(secrets.get(&item.id).unwrap().as_deref(), Some("second"));
+    }
+
+    /// A secret store that stops inside `set`, after or before writing.
+    struct Stops {
+        kept: MemorySecrets,
+        keys: Mutex<Vec<String>>,
+        entered: Mutex<std::sync::mpsc::Sender<()>>,
+        crash: std::sync::atomic::AtomicBool,
+    }
+
+    impl Secrets for Stops {
+        fn get(&self, key: &str) -> Result<Option<String>, ConnectError> {
+            self.kept.get(key)
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), ConnectError> {
+            self.entered.lock().unwrap().send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            self.keys.lock().unwrap().push(key.into());
+            self.kept.set(key, value)?;
+            assert!(
+                !self.crash.load(std::sync::atomic::Ordering::SeqCst),
+                "crash"
+            );
+            Ok(())
+        }
+        fn delete(&self, key: &str) -> Result<(), ConnectError> {
+            self.kept.delete(key)
+        }
+    }
+
+    fn stopping() -> (
+        tempfile::TempDir,
+        Vault,
+        Arc<Stops>,
+        std::sync::mpsc::Receiver<()>,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let (entered, inside) = std::sync::mpsc::channel();
+        let secrets = Arc::new(Stops {
+            kept: MemorySecrets::default(),
+            keys: Mutex::default(),
+            entered: Mutex::new(entered),
+            crash: Default::default(),
+        });
+        let store = Arc::new(Store::open(dir.path()).unwrap());
+        let vault = Vault::new(store, secrets.clone());
+        (dir, vault, secrets, inside)
+    }
+
+    #[test]
+    fn a_delete_during_a_replace_waits_and_nothing_comes_back() {
+        let (_dir, vault, secrets, inside) = stopping();
+        let item = vault
+            .save(login("example.com", "ana"), value("first"), false)
+            .unwrap();
+        inside.recv().unwrap();
+        // Another window, with its own `Vault`.
+        let other = vault.clone();
+        let id = item.id.clone();
+        let writing = std::thread::spawn(move || other.replace(&id, value("second")).map(|_| ()));
+        inside.recv().unwrap();
+        vault.delete(&item.id).unwrap();
+        writing.join().unwrap().unwrap();
+        assert!(vault.list().unwrap().is_empty());
+        assert_eq!(secrets.get(&item.id).unwrap(), None);
+        assert!(matches!(
+            vault.edit(&item.id, login("example.com", "bo")),
+            Err(VaultError::Missing)
+        ));
+    }
+
+    #[test]
+    fn a_crash_while_saving_leaves_no_value_without_an_item() {
+        let (_dir, vault, secrets, _inside) = stopping();
+        secrets
+            .crash
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let saving = vault.clone();
+        assert!(std::thread::spawn(move || {
+            saving
+                .save(login("example.com", "ana"), value("first"), false)
+                .map(|_| ())
+        })
+        .join()
+        .is_err());
+        let key = secrets.keys.lock().unwrap()[0].clone();
+        let items = vault.list().unwrap();
+        assert_eq!(
+            (items[0].id.as_str(), items[0].needs_value),
+            (key.as_str(), true)
+        );
+        vault.delete(&key).unwrap();
+        assert_eq!(secrets.get(&key).unwrap(), None);
+    }
+
+    #[test]
+    fn restore_removes_a_value_left_behind() {
+        let (_dir, vault, secrets) = vault();
+        let item = vault
+            .save(login("example.com", "ana"), value("first"), false)
+            .unwrap();
+        let gone = vault.delete(&item.id).unwrap();
+        secrets.set(&item.id, "left").unwrap();
+        vault.restore(gone).unwrap();
+        assert_eq!(secrets.get(&item.id).unwrap(), None);
+    }
+
+    #[test]
+    fn a_look_alike_host_is_shown_as_punycode() {
+        // The first letter is Cyrillic.
+        let site = Site::parse("https://\u{430}pple.com").unwrap();
+        assert!(site.host().starts_with("xn--"), "{}", site.host());
+    }
+
+    #[tokio::test]
+    async fn the_reason_is_one_line() {
+        let (_dir, vault, _) = vault();
+        let asked = VaultTool(vault)
+            .prepare(
+                ASK,
+                json!({ "site": "example.com", "kind": "login", "why": "to post\n\nSaved\r\n  ok" }),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(asked.input["why"], "to post Saved ok");
     }
 }

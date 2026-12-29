@@ -2660,7 +2660,7 @@ async function bootOnce(again) {
     registerAppearance(window.ark);
     registerUpdates(window.ark);
     registerInstructions(window.ark);
-    registerVault(window.ark);
+    if (hello.vault) registerVault(window.ark);
     registerGrants(window.ark);
     registerMarketplace(window.ark);
     window.ark.panel({ id: DETAILS, title: "Details", icon: "chat", render: (el) => identity.panel(el) });

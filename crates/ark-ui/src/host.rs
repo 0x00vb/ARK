@@ -62,7 +62,7 @@ use ark_interact::interaction::load_trace;
 use ark_interact::orchestration::{event_line, Control, ControlOutcome};
 use ark_interact::trace::interpret;
 use ark_interact::{Effect, Interaction, Labels, PendingApproval, TurnControl};
-use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault};
+use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault, VaultError};
 use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
 use ark_sdk::prelude::ark_runtime::{instructions, learn::Signal, STATE_DIGEST_ITEMS};
 use ark_sdk::prelude::*;
@@ -5428,16 +5428,20 @@ impl Host {
     }
 
     /// Keep an item: a new one, the one a `vault.ask` question wants, or (with `id` and no
-    /// value) new words for one. A question's site and kind are the question's, never the
-    /// page's.
+    /// value) new words for one. A card sends the site and kind it shows, and they must be the
+    /// question's: ids start again after a restart. Over an item that has a value the answer
+    /// is `{replaces}` and nothing is written, until the person says `replace`.
     fn vault_save(&self, params: &Value) -> anyhow::Result<Value> {
         let vault = self.kept_vault()?;
-        let mut fields = params.clone();
         if !params["ask"].is_null() {
             let request = self.vault_question(&params["ask"])?;
-            fields["site"] = request["input"]["site"].clone();
-            fields["kind"] = request["input"]["kind"].clone();
+            for shown in ["site", "kind"] {
+                if params[shown] != request["input"][shown] {
+                    anyhow::bail!("that question changed: open the chat again");
+                }
+            }
         }
+        let fields = params;
         // Read by hand, so an error never echoes what the request held.
         let text = |k: &str| fields[k].as_str().unwrap_or("").to_string();
         let fields = Fields {
@@ -5448,10 +5452,15 @@ impl Host {
             user: text("user"),
             note: text("note"),
         };
-        Ok(json!(match params["id"].as_str() {
-            Some(id) => vault.edit(id, fields)?,
-            None => vault.save(fields, given_value(params)?)?,
-        }))
+        if let Some(id) = params["id"].as_str() {
+            return Ok(json!(vault.edit(id, fields)?));
+        }
+        let replace = params["replace"].as_bool() == Some(true);
+        match vault.save(fields, given_value(params)?, replace) {
+            Ok(item) => Ok(json!(item)),
+            Err(VaultError::Replaces(name)) => Ok(json!({ "replaces": name })),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// The request of the waiting `vault.ask` question `id`.
@@ -5572,6 +5581,8 @@ impl Host {
                     // A file location may name an agent's chat, and the files are then in
                     // that agent's folder (ADR 0124). A runtime without this key refuses it.
                     "agent_chat_files": true,
+                    // Settings, Vault: only where the app keeps secrets.
+                    "vault": self.caps.connections.is_some(),
                     // This runtime's store id: another runtime knows it by this (ADR 0052).
                     "runtime": ark_interact::held::runtime_id(&self.engine),
                 }))

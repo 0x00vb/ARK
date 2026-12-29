@@ -3742,6 +3742,9 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 .vault-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }
 .vault-row > .ico { flex: none; color: var(--text-3); }
 .vault-needs { color: var(--err); }
+.vault-masked { -webkit-text-security: disc; }
+.vault-replaces { margin: 0; color: var(--text); font-size: 13px; }
+.vault-replaces:empty { display: none; }
 .vault-kinds { display: flex; gap: 16px; font-size: 14px; }
 .vault-kind { display: inline-flex; align-items: center; gap: 6px; }
 .vault-replace { display: flex; justify-content: flex-end; margin-top: 8px; }

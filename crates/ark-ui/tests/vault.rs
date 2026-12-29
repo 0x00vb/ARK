@@ -11,7 +11,7 @@ use ark_connect::{MemorySecrets, Secrets};
 use ark_interact::App;
 use ark_model::{Completion, MockProvider, ToolCall, Usage};
 use ark_sdk::prelude::*;
-use ark_ui::{ArkUi, Host};
+use ark_ui::{ArkUi, Host, Served};
 use serde_json::{json, Value};
 
 const FIRST: &str = "zz-marker-first-9f3a";
@@ -55,6 +55,28 @@ fn asks(site: &'static str) -> Arc<MockProvider> {
 }
 
 async fn open(dir: &Path, model: Arc<MockProvider>, secrets: Arc<MemorySecrets>) -> Arc<Host> {
+    serve(dir, model, secrets).await.0
+}
+
+/// One `/rpc` call, as the window's page makes it.
+async fn rpc(served: &Served, method: &str, params: Value) -> Value {
+    reqwest::Client::new()
+        .post(format!("http://127.0.0.1:{}/rpc", served.port))
+        .bearer_auth(&served.token)
+        .json(&json!({ "method": method, "params": params }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
+async fn serve(
+    dir: &Path,
+    model: Arc<MockProvider>,
+    secrets: Arc<MemorySecrets>,
+) -> (Arc<Host>, Served) {
     let ark = Ark::builder()
         .store_root(dir)
         .provider(model)
@@ -65,10 +87,9 @@ async fn open(dir: &Path, model: Arc<MockProvider>, secrets: Arc<MemorySecrets>)
         .build()
         .unwrap();
     ArkUi::new(App::new("Vault").ark(ark))
-        .open()
+        .serve_background("127.0.0.1:0")
         .await
         .unwrap()
-        .0
 }
 
 type Seen = Arc<Mutex<Vec<Value>>>;
@@ -136,7 +157,7 @@ async fn a_value_given_on_the_card_is_only_in_the_secret_store() {
     let dir = tempfile::tempdir().unwrap();
     let secrets = Arc::new(MemorySecrets::default());
     let model = asks("https://Example.com/login");
-    let host = open(dir.path(), model.clone(), secrets.clone()).await;
+    let (host, served) = serve(dir.path(), model.clone(), secrets.clone()).await;
     let seen = record(&host);
     let mut answers = Vec::new();
 
@@ -148,16 +169,24 @@ async fn a_value_given_on_the_card_is_only_in_the_secret_store() {
     assert_eq!(ask["request"]["action"], "vault.ask");
     assert_eq!(ask["request"]["input"]["site"], "example.com");
     answers.push(host.call("hello", json!({})).await.unwrap());
-    // The page cannot choose another site for the question.
-    let item = host
-        .call(
-            "vault_save",
-            json!({ "ask": ask["id"], "site": "evil.com", "kind": "token", "user": "ana", "value": FIRST }),
-        )
-        .await
-        .unwrap();
+    // A card that shows another site or kind than the question's is refused.
+    for (site, kind) in [("evil.com", "login"), ("example.com", "token")] {
+        let why = host
+            .call(
+                "vault_save",
+                json!({ "ask": ask["id"], "site": site, "kind": kind, "value": FIRST }),
+            )
+            .await
+            .unwrap_err();
+        assert!(why.to_string().contains("question changed"), "{why}");
+    }
+    // The value comes over HTTP, as from the page.
+    let sent = json!({ "ask": ask["id"], "site": "example.com", "kind": "login", "user": "ana", "value": FIRST });
+    let said = rpc(&served, "vault_save", sent).await;
+    assert_eq!(said["ok"], true, "{said}");
+    answers.push(said.clone());
+    let item = said["result"].clone();
     assert_eq!(item["site"], "example.com");
-    assert_eq!(item["kind"], "login");
     let id = item["id"].as_str().unwrap().to_string();
     assert_eq!(secrets.get(&id).unwrap().as_deref(), Some(FIRST));
     host.call(
@@ -171,11 +200,26 @@ async fn a_value_given_on_the_card_is_only_in_the_secret_store() {
         done.to_string().contains("saved: example.com"),
         "the model hears the name: {done}"
     );
-    answers.push(item);
+    // Saving over it takes a yes.
+    let over = json!({ "kind": "login", "site": "example.com", "user": "ana", "value": SECOND });
+    let said = rpc(&served, "vault_save", over).await;
+    assert_eq!(said["result"], json!({ "replaces": "example.com" }));
+    assert_eq!(secrets.get(&id).unwrap().as_deref(), Some(FIRST));
+    answers.push(said);
+    // A request that fails over HTTP says nothing of what it held.
+    let bad = json!({ "kind": "login", "site": "http://example.com", "value": SECOND });
+    answers.push(rpc(&served, "vault_save", bad).await);
+    answers.push(
+        rpc(
+            &served,
+            "vault_replace",
+            json!({ "id": id, "value": SECOND }),
+        )
+        .await,
+    );
 
     for (method, params) in [
         ("vault_list", json!({})),
-        ("vault_replace", json!({ "id": id, "value": SECOND })),
         (
             "vault_save",
             json!({ "id": id, "kind": "login", "site": "example.com", "name": "Example", "user": "ana", "note": "" }),
@@ -263,15 +307,14 @@ async fn answer_without_saving(decision: &str) -> String {
     until(&seen, "turn_finished", 0).await.to_string()
 }
 
+/// The card's Cancel is this answer (approval-card.test.mjs).
 #[tokio::test(flavor = "multi_thread")]
-async fn cancel_or_an_answer_with_nothing_saved_is_not_given() {
-    for decision in ["deny", "allow_once"] {
-        let done = answer_without_saving(decision).await;
-        assert!(
-            done.contains("The Vault says: ") && done.contains("the person did not give it"),
-            "{decision}: {done}"
-        );
-    }
+async fn an_answer_with_nothing_saved_is_not_given() {
+    let done = answer_without_saving("allow_once").await;
+    assert!(
+        done.contains("The Vault says: ") && done.contains("the person did not give it"),
+        "{done}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -285,4 +328,57 @@ async fn a_bad_site_is_refused_without_asking_the_person() {
     let done = until(&seen, "turn_finished", 0).await.to_string();
     assert!(done.contains("only https"), "{done}");
     assert!(!seen.lock().unwrap().iter().any(|v| v["kind"] == "approval"));
+}
+
+/// What the model hears when the person answers a question after `before` ran.
+async fn heard_after(before: impl AsyncFnOnce(&Arc<Host>, &Value)) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(dir.path(), asks("example.com"), Arc::default()).await;
+    let seen = record(&host);
+    let old = json!({ "kind": "login", "site": "example.com", "user": "ana", "value": FIRST });
+    host.call("vault_save", old).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    host.call("send", json!({ "text": "sign me in" }))
+        .await
+        .unwrap();
+    let ask = until(&seen, "approval", 0).await;
+    before(&host, &ask).await;
+    host.call(
+        "approve",
+        json!({ "id": ask["id"], "decision": "allow_once" }),
+    )
+    .await
+    .unwrap();
+    until(&seen, "turn_finished", 0).await.to_string()
+}
+
+async fn item(host: &Arc<Host>) -> Value {
+    host.call("vault_list", json!({})).await.unwrap()["items"][0].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_saved_before_the_question_does_not_answer_it() {
+    let done = heard_after(async |host, _| {
+        // New words for it are not the value being given.
+        let id = item(host).await["id"].clone();
+        let words = json!({ "id": id, "kind": "login", "site": "example.com", "name": "Shop" });
+        host.call("vault_save", words).await.unwrap();
+    })
+    .await;
+    assert!(done.contains("the person did not give it"), "{done}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_that_needs_its_value_does_not_answer_the_question() {
+    let done = heard_after(async |host, ask| {
+        let given = json!({ "ask": ask["id"], "site": "example.com", "kind": "login", "user": "ana", "replace": true, "value": SECOND });
+        host.call("vault_save", given).await.unwrap();
+        let id = item(host).await["id"].clone();
+        let gone = host.call("vault_delete", json!({ "id": id })).await.unwrap();
+        host.call("vault_restore", json!({ "item": gone }))
+            .await
+            .unwrap();
+    })
+    .await;
+    assert!(done.contains("the person did not give it"), "{done}");
 }

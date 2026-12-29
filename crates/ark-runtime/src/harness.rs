@@ -1585,9 +1585,7 @@ impl Harness {
                             refused_call = true;
                             round.push(Message::tool_result(
                                 call,
-                                desc.declined.as_deref().unwrap_or(
-                                    "denied: the user declined this action. Do not retry it; continue from read-only evidence or ask the user.",
-                                ),
+                                "denied: the user declined this action. Do not retry it; continue from read-only evidence or ask the user.",
                             ));
                             continue;
                         }

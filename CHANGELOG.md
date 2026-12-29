@@ -2,10 +2,6 @@
 
 ## [Unreleased]
 
-### Breaking
-
-- `ActionDescriptor` has a new public field, `declined` (what the model is told when the person says no). Code that builds one field by field adds `declined: None`.
-
 ### Added
 
 - The Vault (ADR 0179): the person keeps logins and tokens in Settings › Vault (with Import from a password manager's CSV), and an agent asks for one with `vault.ask`, answered on a card in the chat. The value stays in the secret store: no action returns or uses it yet.

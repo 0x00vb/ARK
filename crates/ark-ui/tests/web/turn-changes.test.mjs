@@ -29,12 +29,33 @@ const PRODUCED = { c1: ["a1", "a0"], c2: ["b1"], c3: ["c0"] };
 const rows = (results) => results.flatMap((r) => [{ kind: "tool", call: r.call, action: "files.write", label: `Writing ${r.files[0] || r.before[0].path}` }, r]);
 
 // `far`: the chat is an agent's, mounted as Desktop mounts it, on another computer.
+// The host's restore as `Engine::restore_file` does it, over the version each file is at now.
+function folder(results) {
+  const now = new Map(), records = new Map(), fail = new Set();
+  for (const r of results) {
+    for (const path of r.files) now.set(path, Object.keys(ARTIFACTS).filter((id) => ARTIFACTS[id][0] === path).at(-1));
+    for (const b of r.before || []) if (!r.files.includes(b.path)) now.set(b.path, null);
+  }
+  const restore = ({ artifact, expect, force, check }) => {
+    const path = ARTIFACTS[artifact][0], is = now.get(path) ?? null, last = records.get(path);
+    if (check) return { restored: last?.to === artifact && is === artifact, undo: last?.undo ?? null };
+    if (fail.has(path)) throw Error(`${path} is read-only`);
+    if (is === artifact) return { state: "done", path, undo: last?.undo ?? null };
+    if (!force && is !== expect) return { state: "changed", path };
+    records.set(path, { to: artifact, undo: is });
+    now.set(path, artifact);
+    return { state: "done", path, undo: is };
+  };
+  return { now, fail, restore };
+}
+
 async function fixture(run, { results = [EDIT, NEW, DROP], answer = "Done. The total counts quantities now.", width = 1280, theme = "light" } = {}) {
   const project = { id: "a", name: "Shop", workspace: "/shop" };
   const location = { runtime: "fixture", project: "a", session: "chat-a" };
   const summary = { name: "Shop", tagline: "", model: "mock", grants: [], project, session: { id: "chat-a", title: "Totals", project: "a", turns: 1 }, location, execution_mode: "auto", execution_mode_revision: 0 };
   const turns = [{ index: 0, input: "Count quantities in the total and add a test.", answer, activity: rows(results) }];
   const errors = [], calls = [];
+  const disk = folder(results);
   const rpc = async (method, params) => {
     calls.push({ method, params });
     if (method === "hello") return { summary, ui: {}, commands: [], seq: 0, working: [], approvals: [], runtime: "fixture", file_kinds: { md: "markdown", xlsx: "sheet", pdf: "pdf" }, kind_nouns: { sheet: "Spreadsheet", markdown: "Markdown document", pdf: "PDF" } };
@@ -56,7 +77,7 @@ async function fixture(run, { results = [EDIT, NEW, DROP], answer = "Done. The t
         const [path, text] = ARTIFACTS[ref.id];
         return { artifact: { id: ref.id, name: path.split("/").pop(), path }, text, total: text.length };
       }
-      if (kind === "file_restore") return { path: ARTIFACTS[input.artifact][0], undo: "a1" };
+      if (kind === "file_restore") return disk.restore(input);
       if (["subscribe", "unsubscribe", "focus"].includes(kind)) return {};
       return [];
     }
@@ -87,7 +108,7 @@ async function fixture(run, { results = [EDIT, NEW, DROP], answer = "Done. The t
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
     await page.locator(".turn .answer").waitFor();
-    await run(page, { calls });
+    await run(page, { calls, disk });
     assert.deepEqual(errors, []);
   } finally {
     await context.close(); server.closeAllConnections(); await new Promise((ok) => server.close(ok));
@@ -115,6 +136,8 @@ for (const theme of ["light", "dark"]) test(`changed files are one line that ope
   await open(page);
   assert.deepEqual(await page.locator(".turn-diff-head").allInnerTexts().then((t) => t.map((x) => x.replace(/\s+/g, " ").trim())),
     ["total.js src Restore", "total.test.js tests New", "old.config.json Removed Restore"]);
+  const name = page.locator(".turn-diff-name").first();
+  assert.equal(await page.locator(`[id="${await name.getAttribute("aria-controls")}"] .git-lines`).count(), 1);
   const first = page.locator(".turn-diff section").first();
   assert.deepEqual(await first.locator('.git-ln[data-kind="del"] .git-code').allTextContents(), ["  let sum = 0;", "  for (const item of items) sum += item.price;", "  return sum;"]);
   assert.deepEqual(await first.locator('.git-ln[data-kind="add"] .git-code').allTextContents(), ["  return items.reduce((sum, item) => sum + item.price * item.quantity, 0);"]);
@@ -127,26 +150,113 @@ for (const theme of ["light", "dark"]) test(`changed files are one line that ope
   await shot(page, `changes-open-${theme}`);
 }, { theme }));
 
+const restores = (calls) => resources(calls, "file_restore").map((c) => c.params.operation.input).filter((i) => !i.check);
+const button = (page, name) => page.getByRole("button", { name, exact: true });
+
 test("one file is one line, and its Restore puts it back and undoes", () => fixture(async (page, { calls }) => {
   assert.equal(await line(page).innerText(), "1 file changed");
   await open(page);
   assert.equal(await page.locator(".turn-diff-all").count(), 0, "one file needs no Restore all");
-  await page.getByRole("button", { name: "Restore", exact: true }).click();
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await page.getByRole("button", { name: "Restore", exact: true }).waitFor();
-  assert.deepEqual(resources(calls, "file_restore").map((c) => c.params.operation.input.artifact), ["a0", "a1"]);
+  await button(page, "Restore total.js").click();
+  await button(page, "Undo restore of total.js").click();
+  await button(page, "Restore total.js").waitFor();
+  assert.deepEqual(restores(calls), [{ artifact: "a0", expect: "a1" }, { artifact: "a1", expect: "a0" }]);
 }, { results: [EDIT] }));
 
-test("Restore all puts every file back, then offers to undo all", () => fixture(async (page, { calls }) => {
+test("a file changed since the answer is left alone until the person says so again", () => fixture(async (page, { calls, disk }) => {
   await open(page);
-  await page.getByRole("button", { name: "Restore all but new", exact: true }).click();
-  await page.getByRole("button", { name: "Undo all" }).waitFor();
-  assert.deepEqual(resources(calls, "file_restore").map((c) => c.params.operation.input.artifact), ["a0", "c0"]);
+  disk.now.set("src/total.js", "later");
+  await button(page, "Restore total.js").click();
+  await page.getByText("This file changed since this answer.").waitFor();
+  assert.equal(disk.now.get("src/total.js"), "later", "nothing was written");
+  await button(page, "Restore total.js anyway").click();
+  await button(page, "Undo restore of total.js").waitFor();
+  assert.equal(disk.now.get("src/total.js"), "a0");
+  assert.deepEqual(restores(calls).at(-1), { artifact: "a0", force: true });
+}, { results: [EDIT] }));
+
+test("Undo is still offered after the window is loaded again, and brings back what was replaced", () => fixture(async (page, { disk }) => {
+  await open(page);
+  disk.now.set("src/total.js", "a1");
+  await button(page, "Restore total.js").click();
+  await button(page, "Undo restore of total.js").waitFor();
+  await page.evaluate(() => location.reload());
+  await page.locator(".turn .answer").waitFor();
+  await open(page);
+  await button(page, "Undo restore of total.js").click();
+  await button(page, "Restore total.js").waitFor();
+  assert.equal(disk.now.get("src/total.js"), "a1");
+}, { results: [EDIT] }));
+
+test("Restore all restores what it can, names what changed or failed, and leaves new files", () => fixture(async (page, { disk }) => {
+  await open(page);
+  await page.getByText("New files stay: tests/total.test.js.").waitFor();
+  disk.now.set("src/total.js", "later");
+  disk.fail.add("tests/none");
+  await button(page, "Restore all").click();
+  await page.getByText("Left as they are, changed since: src/total.js.").waitFor();
+  assert.equal(disk.now.get("old.config.json"), "c0", "the other one was restored");
+  assert.equal(await button(page, "Restore all").count(), 1);
+}));
+
+test("one restore that fails does not hide the rest", () => fixture(async (page, { disk }) => {
+  await open(page);
+  disk.fail.add("src/total.js");
+  await button(page, "Restore all").click();
+  await page.getByText("Could not restore: src/total.js.").waitFor();
+  assert.equal(disk.now.get("old.config.json"), "c0");
+}));
+
+test("with no side pane each file is still there to open", () => fixture(async (page) => {
+  await page.evaluate(async () => {
+    const { Thread } = await import("./js/conversation.js");
+    window.opened = [];
+    const root = document.createElement("div");
+    root.id = "bare";
+    document.querySelector(".main").append(root);
+    const thread = new Thread(root, root, { openFile: (path) => window.opened.push(path), call: async () => ({}), toast() {} }, { inspect: false });
+    thread.renderStored([{ input: "go", index: 0, answer: "Done.", activity: [{ kind: "result", files: ["src/total.js"] }] }]);
+    const own = window.ark.summary().location;
+    const mount = document.createElement("div");
+    mount.id = "bare-agent";
+    document.querySelector(".main").append(mount);
+    const base = Object.create(window.ark);
+    base.openSide = undefined;
+    base.at = () => base;
+    base.openFile = (path) => window.opened.push(path);
+    const { chatView } = await import("./js/chat-view.js");
+    chatView(mount, base, { submit: async () => {}, location: () => own, fileLocation: () => own }).render([{ key: "t", input: "go", answer: "Done.", activity: [{ kind: "result", files: ["src/total.js"] }] }]);
+  });
+  for (const id of ["#bare", "#bare-agent"]) await page.locator(`${id} .file-card`, { hasText: "total" }).click();
+  assert.deepEqual(await page.evaluate(() => window.opened), ["src/total.js", "src/total.js"]);
+}));
+
+test("the diff of the largest file read is made quickly", () => fixture(async (page) => {
+  const times = await page.evaluate(async () => {
+    const { unified } = await import("./js/diff.js");
+    const many = (make) => Array.from({ length: 30000 }, (_, i) => make(i)).join("\n").slice(0, 512 * 1024);
+    const cases = {
+      rewritten: [many((i) => `old line ${i}`), many((i) => `new line ${i}`)],
+      repeated: [many((i) => (i % 2 ? "}" : "{")), many((i) => (i % 3 ? "}" : "{"))],
+      blank: [many(() => ""), many((i) => (i % 40 ? "" : "x"))],
+      short: [many((i) => "a"), many((i) => (i % 25 ? "a" : "b"))],
+      // Long equal runs between many changes: each step of the search walks far.
+      spaced: ["a\n".repeat(262000), ("a\n".repeat(64) + "b\n").repeat(4000)],
+    };
+    return Object.entries(cases).map(([name, [a, b]]) => {
+      const start = performance.now();
+      const out = unified(a, b);
+      return [name, Math.round(performance.now() - start), out.length > 0];
+    });
+  });
+  console.log("diff of 512 KB, ms:", JSON.stringify(times));
+  for (const [name, ms, some] of times) assert.ok(some && ms < 500, `${name}: ${ms} ms`);
 }));
 
 test("with no new file the button restores all", () => fixture(async (page) => {
   await open(page);
-  await page.getByRole("button", { name: "Restore all", exact: true }).waitFor();
+  await button(page, "Restore all").waitFor();
+  assert.equal(await page.getByText("New files stay").count(), 0);
 }, { results: [EDIT, DROP] }));
 
 test("what was made to open or send stays a card beside the line", () => fixture(async (page) => {

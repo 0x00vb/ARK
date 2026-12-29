@@ -80,11 +80,17 @@ sequenceDiagram
 - `ark-sdk` (`a_file_put_back_can_be_put_back_again`).
 - Page test `restore`.
 
-## Amendment 2026-12-29: changed files are one line
+## Amendment 2026-12-29: changed files are one line, and a restore does not overwrite later work
 
-A file made to open or send keeps its card and its Restore. Every other file the turn changed or
-removed is listed behind one line under the answer. It opens the turn's diffs in the side pane,
-with Restore on each file and for all of them. A file the turn wrote new has nothing to put back,
-so the button for all says "Restore all but new". The page reads both versions when the diff is
-opened: the version before from `before`, the version written from the artifacts the turn's calls
-produced. Page test `turn-changes`.
+| What | Rule |
+|---|---|
+| Card | A file made to open or send, and a Markdown file written new, keep their card and its Restore |
+| Line | Every other file the answer changed or removed is behind one line under it. It opens the diffs in the side pane, with Restore per file and Restore all. Files written new stay; the pane names them |
+| No side pane | Every file is a card |
+| Compare | `restore_file` takes what the answer left (a version, or no file). A file that is something else is left alone and the answer is `Changed`. The person can then restore anyway, as a second step |
+| Undo | The host records the last restore of a path (`file_restore` record: the version put back, the one it replaced), so Undo is offered again after the pane or the window is closed |
+| Public | `ark.diff` (`lines`, `view`, `onNotes`) is the diff view an app uses for its own diffs |
+
+Both versions are read when the diff is opened: the one before from `before`, the one written
+from the artifacts the answer's calls produced. Checks: `ark-sdk`
+`a_file_put_back_can_be_put_back_again`, page tests `turn-changes` and `restore`.

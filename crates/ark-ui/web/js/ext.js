@@ -39,7 +39,7 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      button. `label` gets the host's model ("claude sonnet") and returns
 //                      the text, or `{ text, missing: true }` while nothing is chosen: then
 //                      sending opens the menu instead. `ark.refreshModel()` asks again.
-//                      `mark(model)` returns the provider's own icon, shown in the chat's details.
+//                      `mark(model)` gets the same form and returns the provider's own icon.
 //   ark.artifactViewer({ id, label, match(artifact), primary, presents, wide, render(el, artifact, api, params) })
 //   ark.fileViewer({ id, kinds, render(el, file, api) })
 //                      trusted shipped code over immutable file bytes. `api.read(offset)`

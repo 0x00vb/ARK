@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A chat row in the sidebar shows the maker of the model it runs on. It showed this computer's default model's maker for a chat of an agent on another model, and nothing for an agent that follows the default. Without a known maker there is no icon.
+
 ## [0.79.0] - 2026-12-29
 
 ### Breaking

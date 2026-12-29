@@ -2212,7 +2212,7 @@ test("an agent's chats show while they matter, at most three, the newest first, 
   assert.equal(await chats.nth(2).getAttribute("aria-label"), "Old but new to me, Writer, new");
   await page.evaluate(() => window.ark.modelPicker({ label: (d) => d, render() {}, mark: (spec) => window.ark.h("b", spec) }));
   await page.evaluate(() => window.ark.refreshSidebar());
-  await page.waitForFunction(() => [...document.querySelectorAll(".agent-live-model")].some((m) => m.textContent === "codex:gpt"));
+  await page.waitForFunction(() => [...document.querySelectorAll(".agent-live-model")].some((m) => m.textContent === "codex gpt"));
   await shot(page, "chats-that-matter");
 }, { conversations: manyChats() }));
 

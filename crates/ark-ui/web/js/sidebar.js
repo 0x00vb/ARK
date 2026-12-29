@@ -859,7 +859,9 @@ export class Sidebar {
   /// right above), the mark of the model it runs on, its title, and one state at the end.
   paintLive(item, entry, mark) {
     const button = item.firstElementChild;
-    const spec = entry.chat.model || (entry.agent.ark ? "" : entry.agent.model) || "";
+    // The chat's own model, else the one its agent runs on. Without a maker in it, no icon.
+    const own = entry.chat.model || (entry.agent.ark ? "" : entry.agent.model) || "";
+    const spec = own.includes(":") ? own.replace(":", " ") : "";
     const signature = JSON.stringify(["live", entry.label, mark, entry.underTile, entry.agent.look, spec, !!registry.modelPicker]);
     item.dataset.kind = "live";
     item.dataset.agent = entry.agent.key;

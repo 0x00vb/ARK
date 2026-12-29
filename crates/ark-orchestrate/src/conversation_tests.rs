@@ -2617,8 +2617,14 @@ async fn legacy_schedule_preflight_failure_retains_due_occurrence_and_durable_ba
         .models(Arc::new(Offline(calls.clone())))
         .build()
         .unwrap();
+    let mut task = TaskSpec::new("Report");
+    let chat = Session::start(ark.engine(), &project.id)
+        .unwrap()
+        .id()
+        .to_string();
+    task.report_to = Some(chat.clone());
     let schedule = o
-        .schedule("scheduled", TaskSpec::new("Report"), When::every_minutes(5))
+        .schedule("scheduled", task, When::every_minutes(5))
         .unwrap();
     let slot = schedule.next_ms().unwrap();
     assert!(o.tick_schedules(slot).await.is_empty());
@@ -2638,9 +2644,12 @@ async fn legacy_schedule_preflight_failure_retains_due_occurrence_and_durable_ba
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), resolutions);
     assert!(o.tasks().is_empty());
     assert!(o.board().is_empty());
-    assert!(Session::list(ark.engine(), Some(&project.id))
-        .unwrap()
-        .is_empty());
+    assert_eq!(
+        Session::list(ark.engine(), Some(&project.id))
+            .unwrap()
+            .len(),
+        1
+    );
     let observer = Orchestrator::builder(&ark, &project)
         .models(Arc::new(Offline(calls)))
         .build()
@@ -2661,6 +2670,9 @@ async fn legacy_schedule_preflight_failure_retains_due_occurrence_and_durable_ba
     assert!(paused.paused());
     assert_eq!(paused.admission_slot_ms, Some(slot));
     assert_eq!(paused.admission_failures, 3);
+    let said = ark_runtime::session::posts(ark.engine(), &chat, 0, 100).unwrap();
+    assert_eq!(said.len(), 1);
+    assert!(said[0].1.text.contains("account is offline"), "{said:?}");
     let reopened = Orchestrator::builder(&ark, &project)
         .models(test_models())
         .build()

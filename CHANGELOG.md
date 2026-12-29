@@ -14,6 +14,10 @@
 - An agent on another computer comes back before it goes to a third. A runtime this computer joined cannot move agents to or from it.
 - "Always for this agent" no longer serves a different agent of the same name.
 
+### Fixed
+
+- A schedule that cannot start three times in a row says in its chat why it paused. It paused without a word.
+
 ## [0.78.0] - 2026-12-29
 
 ### Breaking

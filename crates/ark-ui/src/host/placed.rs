@@ -743,7 +743,7 @@ impl Host {
         let here = self.local_agent(&self.top_project(project)?, agent).await;
         anyhow::ensure!(
             !here.is_ok_and(|a| a.state != AgentState::Terminated),
-            "another agent is named `{agent}` now: delete that one first, then undo"
+            "another agent is named `{agent}` now, so this delete cannot be undone here"
         );
         let chat = self
             .held_chat(&ended.session)

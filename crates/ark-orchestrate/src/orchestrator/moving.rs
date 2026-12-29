@@ -90,9 +90,7 @@ pub enum MoveRefusal {
     },
     #[error("`{agent}` is being moved to {to}: cancel the move or use it here first")]
     Moving { agent: String, to: String },
-    #[error(
-        "another agent is already named `{0}`: delete one of the two, or keep this one where it is"
-    )]
+    #[error("another agent is already named `{0}`, so this one stays where it is")]
     Another(String),
     #[error("`{0}` has more memory, notes or schedules than one move can carry, so it stays where it is")]
     TooLarge(String),

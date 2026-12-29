@@ -2588,15 +2588,19 @@ impl Inner {
         }
     }
 
-    /// Pause a schedule whose runs keep failing, and say so in its chat.
+    /// Pause a schedule whose runs keep failing, or cannot start, and say so in its chat.
     fn pause_failing(&self, s: &mut ScheduleRecord) -> Result<(), ScheduleRefused> {
         s.apply(ScheduleEvent::Pause)?;
-        self.note(
-            s,
-            format!(
-                "Paused after {} runs in a row did not finish. Ask to resume it when the cause is fixed.",
+        let why = match &s.admission_error {
+            Some(error) => format!("Paused: it could not start. {error}."),
+            None => format!(
+                "Paused after {} runs in a row did not finish.",
                 s.failures()
             ),
+        };
+        self.note(
+            s,
+            format!("{why} Ask to resume it when the cause is fixed."),
         );
         self.emit(EventKind::ScheduleChanged {
             schedule: s.id.clone(),
@@ -2890,7 +2894,7 @@ impl Inner {
                             ),
                         ));
                         if s.admission_failures >= MAX_FAILURES {
-                            if let Err(r) = s.apply(ScheduleEvent::Pause) {
+                            if let Err(r) = self.pause_failing(&mut s) {
                                 r.report(&s.id);
                             }
                         }

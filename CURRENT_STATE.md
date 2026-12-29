@@ -2,6 +2,7 @@
 
 | Item | State |
 |---|---|
+| Latest tag | v0.75.0 (2026-12-28), over v0.74.0 |
 | Asked | The owner (2026-12-28): any computer feels like localhost with no labels; Plan showed one schedule's runs as many tasks, opened a card in the list, and the check was off centre |
 | Change | ADR 0178. `side.js` (one item in the side pane, for Plan and Notes), `PlanStore.once()`, `tailnet::read` and `turn_on`, `work_follows` ends a task a schedule made for one run |
 | Cause of the repeats | Each run makes its own task; a failed or stopped run left it `doing` with `blocked` for good |
@@ -11,7 +12,7 @@
 
 | Item | State |
 |---|---|
-| Latest tag | v0.74.0 (2026-12-28), over v0.73.0. The owner's mandate of 2026-12-28: finish every piece, then one release |
+| Tag | v0.74.0 (2026-12-28), over v0.73.0. The owner's mandate of 2026-12-28: finish every piece, then one release |
 | Change | The sections below, down to "Core 0.73.0". `CHANGELOG.md` 0.74.0 has the breaking changes |
 | Gate before the version | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on 734e107d: all checks passed in 417 s. Rust 2642 of 2642 (15 skipped), node 75 of 75, WebKit 462 of 463 (1 skipped), page walks 81 of 81, simulated bench. Three rounds before it were red: browser tests that found this Mac's Chrome, and tests that reported a call the browser cuts at a reload. Logs `../board/evidence/auto-update-20261228/combined-ci*.log` |
 | Live, Haiku | Selling screens made on request 0 of 3 before the guide fix, 3 of 3 after; another request 3 of 3 (`../board/evidence/product-pass-20261228/live/`). An agent moves another to a new folder: Not now, Allow, Undo, three refused places |

@@ -43,6 +43,7 @@ function section(el, ark) {
       v = await ark.call("computers");
     } catch {
       clear(list);
+      list.hidden = false;
       list.append(settingRow("Could not read the computers", null,
         h("button.btn.small", { type: "button", onclick: () => drawList() }, "Try again")));
       return;
@@ -56,7 +57,8 @@ function section(el, ark) {
       return;
     }
     clear(list);
-    if (!v.computers.length) list.append(h("p.settings-none", "Only this computer."));
+    // With no computer linked there is nothing to list: the way to add one says so.
+    list.hidden = !v.computers.length;
     for (const c of v.computers) {
       const detail = [STATE[c.state] || "Not set up"];
       const controls = [];

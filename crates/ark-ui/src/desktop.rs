@@ -1879,7 +1879,10 @@ fn notify_questions(
             let _ = app
                 .notification()
                 .builder()
-                .title(format!("{name} is waiting for your answer"))
+                .title(ark_interact::attention::headline(
+                    ark_interact::attention::Kind::Question,
+                    ev["who"].as_str().unwrap_or(&name),
+                ))
                 .body(body)
                 .show();
         }

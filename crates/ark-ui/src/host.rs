@@ -2900,10 +2900,14 @@ impl Host {
 
     /// The headline of a question: an agent asks under the title the person gave it.
     fn approval_headline(&self, request: &ApprovalRequest) -> String {
-        // The title the person gave the asking agent; its name when no open project holds the
-        // task (a question kept from before a restart), so the card still names who asks.
-        let shown = request.agent.as_deref().and_then(|agent| {
-            let task = request.task.as_deref()?;
+        ark_interact::approval_title_as(request, self.asker(request).as_deref())
+    }
+
+    /// The agent behind a question, by the title the person gave it; its name when no open
+    /// project holds the task (a question kept from before a restart).
+    fn asker(&self, request: &ApprovalRequest) -> Option<String> {
+        let agent = request.agent.as_deref()?;
+        let shown = request.task.as_deref().and_then(|task| {
             self.orchs
                 .list()
                 .into_iter()
@@ -2911,7 +2915,7 @@ impl Host {
                 .and_then(|o| o.agent(agent))
                 .map(|a| a.spec.shown().to_string())
         });
-        ark_interact::approval_title_as(request, shown.as_deref().or(request.agent.as_deref()))
+        Some(shown.unwrap_or_else(|| agent.to_string()))
     }
 
     /// Questions tasks keep whose run is not waiting live in this process (it restarted), in
@@ -8318,14 +8322,16 @@ async fn forward_approvals(
             None => (Value::Null, Value::Null),
         };
         let project = host.task_project(pending.request.task.as_deref());
-        let shown = json!({ "request": pending.request, "line": line, "title": title, "choices": choices, "session": session, "chat": chat, "project": project, "asked_ms": crate::notify::now_ms() });
+        // The agent that asks, as the person knows it: the window's notification names it.
+        let who = host.asker(&pending.request);
+        let shown = json!({ "who": who, "request": pending.request, "line": line, "title": title, "choices": choices, "session": session, "chat": chat, "project": project, "asked_ms": crate::notify::now_ms() });
         host.approvals
             .lock()
             .unwrap()
             .insert(id, (shown.clone(), reply));
         host.notify_soon();
         host.emit(
-            json!({ "kind": "approval", "id": id, "request": shown["request"], "line": line, "title": shown["title"], "choices": shown["choices"], "session": session, "chat": chat, "project": shown["project"] }),
+            json!({ "kind": "approval", "id": id, "who": shown["who"], "request": shown["request"], "line": line, "title": shown["title"], "choices": shown["choices"], "session": session, "chat": chat, "project": shown["project"] }),
         );
         let h = host.clone();
         tokio::spawn(async move {

@@ -3188,7 +3188,7 @@ async fn a_handed_turn_is_not_the_persons_own_turn_and_follows_the_stricter_mode
             "project",
             "spawn_agent",
             "",
-            json!({"spec":{"name":name}}),
+            json!({"spec":{"name":name,"allow_mutate":true}}),
         )
         .await
         .unwrap();
@@ -3275,7 +3275,7 @@ async fn a_hand_off_between_auto_chats_runs_without_asking() {
         "project",
         "spawn_agent",
         "",
-        json!({"spec":{"name":"keeper","title":"Keeper"}}),
+        json!({"spec":{"name":"keeper","title":"Keeper","allow_mutate":true}}),
     )
     .await
     .unwrap();
@@ -3285,7 +3285,7 @@ async fn a_hand_off_between_auto_chats_runs_without_asking() {
         "project",
         "spawn_agent",
         "",
-        json!({"spec":{"name":"lead"}}),
+        json!({"spec":{"name":"lead","allow_mutate":true}}),
     )
     .await
     .unwrap();

@@ -1128,24 +1128,24 @@ impl Session {
         self.record.execution_mode_revision
     }
 
-    /// Change future-turn authority only when the caller saw the current revision.
+    /// Change future-turn authority only when the caller saw the current revision. A session
+    /// already in `mode` has nothing to change, whatever the caller saw.
     pub fn set_execution_mode(
         &mut self,
         engine: &Engine,
         expected_revision: u64,
         mode: ExecutionMode,
     ) -> Result<(), AgentError> {
+        if self.record.execution_mode == mode {
+            return Ok(());
+        }
         if self.record.execution_mode_revision != expected_revision {
             return Err(AgentError::StaleExecutionMode);
         }
-        if self.record.execution_mode != mode {
-            self.record.execution_mode = mode;
-            self.record.execution_mode_revision =
-                self.record.execution_mode_revision.saturating_add(1);
-            self.record.updated_at = OffsetDateTime::now_utc();
-            self.save(engine)?;
-        }
-        Ok(())
+        self.record.execution_mode = mode;
+        self.record.execution_mode_revision = self.record.execution_mode_revision.saturating_add(1);
+        self.record.updated_at = OffsetDateTime::now_utc();
+        self.save(engine)
     }
 
     /// Read the posts that arrived since the last turn, for the next turn to carry.

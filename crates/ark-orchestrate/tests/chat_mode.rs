@@ -313,7 +313,7 @@ fn strs(v: &[&str]) -> Vec<String> {
 #[tokio::test]
 async fn the_owners_sequence_in_an_auto_chat_asks_nothing() {
     let w = world(false);
-    w.agent("ceo", |s| s).await;
+    w.agent("ceo", |s| s.allow_mutate(true)).await;
     // The agent's own chat nobody chose a mode for (no thread named, no record yet).
     w.o.run("ceo", said("zzreplay")).await.unwrap();
     assert_eq!(w.ran(), strs(&REPLAY));
@@ -427,56 +427,36 @@ async fn the_persons_turn_and_what_it_hands_on_follow_the_chat_a_group_turn_asks
         .await
         .unwrap();
     assert_eq!(w.ran(), strs(&REPLAY));
-    // Work another agent hands on, by delegation and by `agents.start`.
-    for (marker, mode) in [
-        ("zzdelegate", ExecutionMode::Auto),
-        ("zzkick", ExecutionMode::Auto),
-        ("zzdelegate", ExecutionMode::Manual),
-        ("zzkick", ExecutionMode::Manual),
+    // Work another agent hands on, by delegation and by `agents.start`, asks as the agent that
+    // does it is set, whatever the chat it came from (ADR 0181).
+    for (marker, mode, alone) in [
+        ("zzdelegate", ExecutionMode::Auto, true),
+        ("zzkick", ExecutionMode::Auto, true),
+        ("zzdelegate", ExecutionMode::Manual, true),
+        ("zzkick", ExecutionMode::Manual, true),
+        ("zzdelegate", ExecutionMode::Auto, false),
+        ("zzkick", ExecutionMode::Auto, false),
+        ("zzdelegate", ExecutionMode::Manual, false),
+        ("zzkick", ExecutionMode::Manual, false),
     ] {
+        w.agent("helper", |s| s.allow_mutate(alone)).await;
         w.reset();
+        let before = w.o.tasks().len();
         let chat = w.chat("ceo", mode);
         w.o.run("ceo", said(marker).thread(&chat)).await.unwrap();
-        // Every task the helper got has ended, not only the first.
         until("helper ran", || {
             let tasks = w.o.tasks();
-            let helper: Vec<_> = tasks.iter().filter(|t| t.owner == "helper").collect();
-            !helper.is_empty() && helper.iter().all(|t| t.state.is_final())
+            tasks.len() >= before + 2 && tasks.iter().all(|t| t.state.is_final())
         })
         .await;
-        let (ran, asked) = match mode {
-            ExecutionMode::Auto => (strs(&REPLAY), vec![]),
-            _ => (vec![], strs(&REPLAY)),
+        let (ran, asked) = match alone {
+            true => (strs(&REPLAY), vec![]),
+            false => (vec![], strs(&REPLAY)),
         };
-        assert_eq!(w.ran(), ran, "{marker} {mode:?}");
-        assert_eq!(w.asked(), asked, "{marker} {mode:?}");
-        w.o.tasks()
-            .iter()
-            .filter(|t| t.owner == "helper")
-            .for_each(|t| assert!(t.state.is_final()));
+        assert_eq!(w.ran(), ran, "{marker} {mode:?} {alone}");
+        assert_eq!(w.asked(), asked, "{marker} {mode:?} {alone}");
         w.reset();
         w.o.run("helper", TaskSpec::new("zzping")).await.unwrap();
-    }
-    // One permission per agent (ADR 0181): work from a turn in Auto asks of one in Ask first.
-    w.agent("helper", |s| s).await;
-    for marker in ["zzdelegate", "zzkick"] {
-        w.reset();
-        w.o.run("ceo", said(marker).thread(&chat)).await.unwrap();
-        until("helper ran", || {
-            let tasks = w.o.tasks();
-            tasks
-                .iter()
-                .filter(|t| t.owner == "helper")
-                .all(|t| t.state.is_final())
-                && !w.asked().is_empty()
-        })
-        .await;
-        assert_eq!(
-            w.ran(),
-            Vec::<String>::new(),
-            "{marker} to one in Ask first"
-        );
-        assert_eq!(w.asked(), strs(&REPLAY), "{marker} to one in Ask first");
     }
 }
 
@@ -1040,18 +1020,14 @@ async fn the_screen_runs_unasked_in_auto_work_and_in_a_scheduled_run_of_an_agent
     assert_eq!(w.ran(), strs(&["screen.look", "screen.click"]), "scheduled");
     assert_eq!(w.asked(), Vec::<String>::new(), "scheduled");
 
-    for (mode, ran, asked) in [
-        (
-            ExecutionMode::Auto,
-            vec!["screen.look", "screen.click"],
-            vec![],
-        ),
-        (
-            ExecutionMode::Manual,
-            vec![],
-            vec!["screen.look", "screen.click"],
-        ),
+    // What it starts goes as the agent that does it is set, whatever the chat it came from.
+    let both = vec!["screen.look", "screen.click"];
+    for (mode, alone, ran, asked) in [
+        (ExecutionMode::Auto, true, both.clone(), vec![]),
+        (ExecutionMode::Manual, true, both.clone(), vec![]),
+        (ExecutionMode::Auto, false, vec![], both),
     ] {
+        w.agent("helper", |s| s.allow_mutate(alone)).await;
         w.reset();
         let before = w.o.tasks().len();
         let chat = w.chat("ceo", mode);

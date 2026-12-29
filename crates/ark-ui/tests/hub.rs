@@ -790,13 +790,13 @@ async fn a_handoff_across_computers_ends_with_one_notice() {
     project_call(
         &laptop,
         "spawn_agent",
-        json!({ "spec": { "name": "lead", "title": "Lead" } }),
+        json!({ "spec": { "name": "lead", "title": "Lead", "allow_mutate": true } }),
     )
     .await;
     project_call(
         &desk,
         "spawn_agent",
-        json!({ "spec": { "name": "builder", "title": "Builder" } }),
+        json!({ "spec": { "name": "builder", "title": "Builder", "allow_mutate": true } }),
     )
     .await;
     for (dir, name) in [(dirs[1].path(), "laptop"), (dirs[2].path(), "desk")] {

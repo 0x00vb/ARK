@@ -19,12 +19,11 @@ Auto and they went on asking, because another of the three still said no. The ow
 | An agent asked to change it | `agents.permissions` shows one card with the agent's Permissions and each chat that goes with it, and Undo puts each back |
 | A chat set apart | A chat can still differ (`mode.set` when the person asks for it in the chat, Plan, a chat from before). The row then says it, "Auto in this chat", and a pick puts the agent and its chats in one |
 | New chats | A new chat of an agent starts in the agent's setting (`Inner::new_chat`) |
-| Work from other agents | It runs in Auto when the turn it came from does and the agent doing it is in Auto. Else it asks |
+| Work from other agents | It asks or not as the agent that does it is set, whatever the chat it came from. Two limits stay: work that reaches it only through a group from a turn that asks, and work handed on from another project or computer in Ask first, ask (0175) |
 | Apps | In work nobody watches, group turns included, an agent in Auto uses the Computer without a question, as it changes files and runs commands; in Ask first it asks. The setting is read at each call. `UnattendedComputerGrant`, its limits, records and window calls are gone |
 | What still stops | A sign-in, code, QR or captcha on the screen pauses the run and asks. A shortcut that quits or deletes, and a control or menu item that deletes, removes or logs out, are refused. A click on a place of a picture (`computer.point`) asks: it has no name to check. A password field is refused. What only the person may allow asks (`person_only`, `ask_each_time`). A button that pays, pressed in an app by its name, is not known as a payment |
 | A program outside ARK | Its work gets no apps unasked. Files and commands follow the agent's setting (0163) |
 | Another computer of the person | The runtime this computer joined may send `chats: true`: it may already set the agent's permission and give it work, so the chats add no reach. A teammate's computer may not change agents |
-| Who asks anyway | Work handed on by a turn in Ask first, group work of a turn that asks |
 
 ## What is lost
 

@@ -276,7 +276,12 @@ fn world() -> World {
 impl World {
     async fn agents(&self) {
         self.o
-            .spawn(AgentSpec::new("ceo").model(OPUS).delegates_to(["helper"]))
+            .spawn(
+                AgentSpec::new("ceo")
+                    .model(OPUS)
+                    .allow_mutate(true)
+                    .delegates_to(["helper"]),
+            )
             .await
             .unwrap();
         self.o

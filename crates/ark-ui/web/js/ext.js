@@ -51,11 +51,14 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      `lines(text)` parses it; `view({ path, text, location })` answers
 //                      `{ el, draw() }`, each line able to take a comment for the current chat;
 //                      `onNotes(fn)` says when a sent comment left, and answers its off().
-//   ark.action({ id, label, icon, danger?, where: "artifact" | "palette" | "project" | "agent", when(ctx), run(ctx, api) })
+//   ark.action({ id, label, icon, danger?, where: "artifact" | "palette" | "project" | "agent" | "team", when(ctx), run(ctx, api) })
 //                      `danger`: it destroys something; menus put it last, in the error colour.
 //                      `agent`: an item in an agent tile's menu (not ARK's); `ctx` is
 //                      `{ agent: { name, project, title } }`
 //                      `group`: an item in a group tile's menu; `ctx` is `{ group: { id, name } }`
+//                      `team`: an item for all agents of one project (two or more), in its sidebar
+//                      heading and in the project menu; `ctx` is `{ project: { id, name }, agents,
+//                      runtime }`, `agents` as `agents {all}` lists them
 //                      `project`: an item in the chat's Folder menu (its details); `ctx` is
 //                      `{ project }` (`id`, `name`, `workspace`, `current`)
 //   ark.newChat({ open({ project, location, createChat }) })
@@ -63,11 +66,14 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //   ark.view({ ..., groupConversation: true }) draws a group's chat (`{ id }`): the sidebar then
 //     lists the runtime's groups (`groups`) as tiles that open it.
 //     `row: true` marks a section or a plugin, listed in the rail while it is kept; `waits: true` marks that it waits for the person.
-//   ark.newAgent({ open({ location, anchor }), assistant })
+//   ark.newAgent({ open({ location, anchor }), start({ location, text, images }), assistant })
 //     What the sidebar's + does: make an agent and open its chat. Without it, + starts a chat.
 //     `location.folder`, when set, is the picked project's folder: the agent's own folder.
 //     `assistant: false` leaves the built-in assistant out of the sidebar: the window opens
-//     the latest agent, or offers New agent when there is none.
+//     the latest agent. With none, `start` gives the first screen (a message box): it makes an
+//     agent and sends the message, resolving true when taken and false when the person turned
+//     back, or throwing. `images` are `{ path, name, url }`, already in `location`'s project.
+//     Without `start`, one New agent button.
 //
 //   ark.chatView(el, { submit(text), stop(), call(key, id), placeholder, model, files })
 //                      a conversation the app draws from its own records with the chat's

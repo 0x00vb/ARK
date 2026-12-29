@@ -78,14 +78,16 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
 
   function draw() {
     const v = read();
-    const signature = JSON.stringify([v.asked.map((q) => [q.id, q.away]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.agent.name, w.agent.project, w.doing]), v.today.map((w) => [w.id, w.title, w.due]), v.news.map((n) => [n.runtime, n.id]), waiting.loaded, store.loaded]);
+    const signature = JSON.stringify([v.asked.map((q) => [q.id, q.away]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.agent.name, w.agent.project, w.doing]), v.today.map((w) => [w.id, w.title, w.due]), v.news.map((n) => [n.runtime, n.id]), waiting.loaded, store.loaded, !agents.length]);
     if (signature === painted) return;
     painted = signature;
     const focused = col.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null;
     const kept = new Map([...col.querySelectorAll(".now-ask")].map((row) => [row.dataset.id, row]));
     const quiet = !v.asked.length && !v.waits.length;
     col.querySelector(":scope > .now-calm")?.remove();
-    if (quiet && waiting.loaded) col.prepend(h("div.now-calm", emptyState({ pose: "friendly", line: "Nothing needs you" })));
+    if (quiet && waiting.loaded) col.prepend(h("div.now-calm", emptyState({ pose: "friendly", line: "Nothing needs you",
+      // With no agent yet there is nothing to wait for: the way on is to ask for something.
+      action: store.loaded && !agents.length ? { label: "Ask for something", run: () => void ark.showConversation() } : null })));
     // A question being read or answered is not drawn again under the person.
     section("ask", "Needs you", [
       ...v.asked.map((q) => (kept.get(q.id)?.dataset.away === (q.away ? "true" : undefined) && kept.get(q.id)) || questionRow(q)),

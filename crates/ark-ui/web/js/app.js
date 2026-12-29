@@ -11,6 +11,7 @@ import { projectPath } from "./reader.js";
 import { Composer } from "./composer.js";
 import { createChatSurface } from "./chat-surface.js";
 import { chatView, PLACED, writerAt } from "./chat-view.js";
+import { firstScreen } from "./first.js";
 import { acceptDrops, uploadFolder } from "./drop.js";
 import { besideViews, besideDrag } from "./beside.js";
 import { setChip, withContext } from "./context-chips.js";
@@ -192,6 +193,7 @@ const api = {
   send: (text) => submit(text),
   // Put text in the composer, unsent, with the conversation in view.
   compose: async (text, { append = false, images = [] } = {}) => {
+    leaveStart();
     const draft = append ? composer.input.value : "";
     if (!await showConversation()) return;
     composer.set(draft ? `${draft}\n\n${text}` : text);
@@ -253,7 +255,8 @@ const api = {
   openView: (id, params) => showView(id, params),
   contextMenu,
   present: directive => present(directive),
-  showConversation: () => showConversation(),
+  // A view closing itself, and Now's action: with nothing to go back to, the first screen.
+  showConversation: () => showConversation(true, true),
   currentView: () => state.view,
   switchProject: (name) => detachedWindow ? switchWindowProject(name) : change("switch_project", { name }),
   openProject: (id) => detachedWindow ? openWindowProject(id) : change("open_project", { id }),
@@ -1208,12 +1211,16 @@ const arkName = () => state.summary?.name || "ARK";
 /// Whether the sidebar lists the built-in assistant (an app may show only its agents).
 const assistant = () => registry.newAgent?.assistant !== false;
 
-/// With no built-in assistant: no agent yet is one New agent button in the window; at start,
-/// the latest agent opens instead of the assistant's chat.
+/// With no built-in assistant: no agent yet is the first screen (or one New agent button for an
+/// app that cannot take a first message); at start, the latest agent opens instead of the
+/// assistant's chat.
 let openedFirst = false;
 /// Settings, a search result or any view opened from the start state replaces it.
 let startLeft = false;
 let hadAgents = false;
+let noneNow = false;
+let first = null;
+const firstShows = () => appEl.dataset.noAgents === "true" && !state.view && first;
 function leaveStart() {
   if (appEl.dataset.noAgents !== "true") return;
   startLeft = true;
@@ -1226,6 +1233,12 @@ async function agentsSettled(entries) {
   if (!none) startLeft = false;
   if (none && hadAgents) startLeft = false;
   hadAgents = !none;
+  noneNow = none;
+  // No chat opens by itself over a message on its way (its agent is listed before it is taken)
+  // or over words and pictures not sent yet.
+  const held = !!first?.holds();
+  if (held && firstShows()) return;
+  const shownBefore = appEl.dataset.noAgents === "true";
   appEl.dataset.noAgents = String(none && !startLeft);
   // A chat with an agent or group that is gone gives way to the start; Settings stays.
   const shown = state.view && registry.views.get(state.view);
@@ -1233,12 +1246,15 @@ async function agentsSettled(entries) {
   if (none) {
     let start = $("#no-agents");
     if (!start) {
-      start = h("div.no-agents", { id: "no-agents" }, emptyState({ pose: "friendly", line: "Ready when you are.", action: { label: "New agent", run: (e) => void newAgent(e.currentTarget) } }));
+      const take = registry.newAgent.start;
+      if (take) first = firstScreen(api, { location: () => ({ ...(sidebar.scopeLocation() || currentLocation()) }), start: take });
+      start = h("div.no-agents", { id: "no-agents" }, first?.el || emptyState({ pose: "friendly", line: "Ready when you are.", action: { label: "New agent", run: (e) => void newAgent(e.currentTarget) } }));
       $(".main").append(start);
     }
+    if (!shownBefore && !startLeft) first?.focus();
     return;
   }
-  if (openedFirst || state.agent || (state.view && views.get(state.view)?.ctl?.identity?.()?.agent)) return;
+  if (openedFirst || held || state.agent || (state.view && views.get(state.view)?.ctl?.identity?.()?.agent)) return;
   openedFirst = true;
   await openEntry(entries[0]);
 }
@@ -1501,6 +1517,7 @@ function renameFolder(anchor, project) {
 }
 
 async function createGeneralSession(project) {
+  leaveStart();
   if (!await showConversation()) return;
   if (detachedWindow) return newWindowSession(project);
   return change("new_session", project ? { project } : undefined);
@@ -2038,14 +2055,20 @@ async function leaveCurrentView() {
   catch (error) { toast(error.message); return false; }
 }
 
-async function showConversation(focusComposer = true) {
+async function showConversation(focusComposer = true, closing = false) {
   const request = ++viewRequest;
   if (state.view && views.get(state.view)?.ctl?.beforeRemove && (!await leaveCurrentView() || request !== viewRequest)) return false;
   state.homeView = null;
   state.chatView = null;
   setAgent(null);
+  const covers = closing && !assistant() && (noneNow || !!first?.holds());
+  if (covers) {
+    startLeft = false;
+    appEl.dataset.noAgents = "true";
+  }
   if (!state.view) {
     pane?.syncConversation();
+    if (covers) first?.focus();
     return true;
   }
   pane?.restoreConversation();
@@ -2057,7 +2080,8 @@ async function showConversation(focusComposer = true) {
   sidebar.markView(null);
   topbar.mark(null);
   reportFocus();
-  if (focusComposer) composer.focus();
+  if (covers) first?.focus();
+  else if (focusComposer) composer.focus();
   pane?.syncConversation();
   return true;
 }
@@ -2803,7 +2827,7 @@ function registerWork() {
 function showChats() {
   if (appEl.dataset.compact !== "true" && appEl.dataset.sidebar === "closed") toggleSidebar();
   if (state.chatView && registry.views.has(state.chatView)) void showView(state.chatView);
-  else void showConversation();
+  else void showConversation(true, true);
 }
 
 /// Opens a view from the sidebar, which a small window draws over it.
@@ -2843,6 +2867,7 @@ async function start() {
   acceptDrops(api, captureDraft, $(".main"), {
     accepts: () => !state.view || !!views.get(state.view)?.ctl?.captureUploadOrigin,
     captureOrigin: () => {
+      if (firstShows()) return first.captureOrigin();
       if (state.view) return views.get(state.view)?.ctl?.captureUploadOrigin?.();
       const target = api.at(currentLocation());
       return { uploadApi: target, appendDraft: captureDraft(target.location), attachImages: true };

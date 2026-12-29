@@ -12,6 +12,22 @@
 
 - `per_agent::Owner` has a new field, `caller` (`Caller::Chat` for a chat; the default, `Elsewhere`, is lent nothing). `TaskRecord` has a new field, `from_computer`.
 
+## [0.76.2] - 2026-12-29
+
+### Added
+
+- An app can offer something for all agents of one project (`ark.action` with `where: "team"`): in the project's heading in the sidebar, which then opens a menu, and in the project menu.
+
+## [0.76.1] - 2026-12-29
+
+### Added
+
+- An app with only its agents and none yet shows a first screen: one question, the chat's message box and three examples. It needs `ark.newAgent({ start })`; without it the New agent button stays.
+
+### Changed
+
+- With no agent yet the project menu is hidden, and an empty Now offers "Ask for something".
+
 ## [0.76.0] - 2026-12-29
 
 ### Breaking

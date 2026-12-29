@@ -29,7 +29,6 @@
 - An agent's details no longer repeat its name: press the heading to rename.
 - The "my task" icon in a task, and the card that said there are no computers.
 
-
 ### Fixed
 
 - Now does not say nothing needs you while today has something.

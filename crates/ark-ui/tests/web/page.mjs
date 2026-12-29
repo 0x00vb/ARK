@@ -4912,6 +4912,7 @@ scenarios.vault = async (page) => {
   await rows.filter({ hasText: "Bank, personal" }).click();
   await form.getByText("shop · Store").waitFor();
   assert.match(await form.locator(".vault-used").innerText(), /2026/);
+  await page.waitForTimeout(300);
   await shot(page, "vault-allowed");
   await form.getByRole("button", { name: "Remove shop" }).click();
   await form.getByText("Every agent asks first").waitFor();

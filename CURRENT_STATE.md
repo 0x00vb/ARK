@@ -4,7 +4,7 @@
 |---|---|
 | Plan | `../board/evidence/vault-social-20261228/PLAN.md`. Branch `vault`, worktree `ark-vault` |
 | Change | Slice 1: `ark_connect::vault`, `vault.ask` and its card, Settings, Vault. Slice 2: `browser.sign_in` (`ark-browser` `sign_in.rs`, `typed.rs`), the yes per agent, who may use an item and when it was used |
-| Checks | See the last commit of the branch. Full `ci.sh` not run |
+| Checks | clippy `-D warnings` on the workspace, hygiene, tests of `ark-browser`, `ark-connect`, `ark-core`, `ark-runtime`, `ark-sdk`, `ark-interact`, `ark-orchestrate`, `ark-computer`, `ark-ui`, and the Vault page scenario pass. Nine protections were removed one at a time and each made its test fail. Node page tests: `icons-family` fails (icon count, nothing here touches it). Full `ci.sh` not run |
 | Not verified | A real site, a live model, the real keychain, Desktop's window, a real phone |
 | Next | Tokens (plan condition 2). An independent security review of the sign-in |
 

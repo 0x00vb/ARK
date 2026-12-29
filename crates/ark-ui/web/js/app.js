@@ -192,6 +192,7 @@ const api = {
   send: (text) => submit(text),
   // Put text in the composer, unsent, with the conversation in view.
   compose: async (text, { append = false, images = [] } = {}) => {
+    leaveStart();
     const draft = append ? composer.input.value : "";
     if (!await showConversation()) return;
     composer.set(draft ? `${draft}\n\n${text}` : text);
@@ -253,7 +254,8 @@ const api = {
   openView: (id, params) => showView(id, params),
   contextMenu,
   present: directive => present(directive),
-  showConversation: () => showConversation(),
+  // A view closing itself, and Now's action: with nothing to go back to, the first screen.
+  showConversation: () => showConversation(true, true),
   currentView: () => state.view,
   switchProject: (name) => detachedWindow ? switchWindowProject(name) : change("switch_project", { name }),
   openProject: (id) => detachedWindow ? openWindowProject(id) : change("open_project", { id }),
@@ -1231,8 +1233,10 @@ async function agentsSettled(entries) {
   if (none && hadAgents) startLeft = false;
   hadAgents = !none;
   noneNow = none;
-  // The agent a first message made is listed before the message is taken.
-  if (first?.holds() && !startLeft) return;
+  // No chat opens by itself over a message on its way (its agent is listed before it is taken)
+  // or over words and pictures not sent yet.
+  const held = !!first?.holds();
+  if (held && firstShows()) return;
   const shownBefore = appEl.dataset.noAgents === "true";
   appEl.dataset.noAgents = String(none && !startLeft);
   // A chat with an agent or group that is gone gives way to the start; Settings stays.
@@ -1249,7 +1253,7 @@ async function agentsSettled(entries) {
     if (!shownBefore && !startLeft) first?.focus();
     return;
   }
-  if (openedFirst || state.agent || (state.view && views.get(state.view)?.ctl?.identity?.()?.agent)) return;
+  if (openedFirst || held || state.agent || (state.view && views.get(state.view)?.ctl?.identity?.()?.agent)) return;
   openedFirst = true;
   await openEntry(entries[0]);
 }
@@ -1512,6 +1516,7 @@ function renameFolder(anchor, project) {
 }
 
 async function createGeneralSession(project) {
+  leaveStart();
   if (!await showConversation()) return;
   if (detachedWindow) return newWindowSession(project);
   return change("new_session", project ? { project } : undefined);
@@ -2049,14 +2054,20 @@ async function leaveCurrentView() {
   catch (error) { toast(error.message); return false; }
 }
 
-async function showConversation(focusComposer = true) {
+async function showConversation(focusComposer = true, closing = false) {
   const request = ++viewRequest;
   if (state.view && views.get(state.view)?.ctl?.beforeRemove && (!await leaveCurrentView() || request !== viewRequest)) return false;
   state.homeView = null;
   state.chatView = null;
   setAgent(null);
+  const covers = closing && !assistant() && (noneNow || !!first?.holds());
+  if (covers) {
+    startLeft = false;
+    appEl.dataset.noAgents = "true";
+  }
   if (!state.view) {
     pane?.syncConversation();
+    if (covers) first?.focus();
     return true;
   }
   pane?.restoreConversation();
@@ -2068,11 +2079,8 @@ async function showConversation(focusComposer = true) {
   sidebar.markView(null);
   topbar.mark(null);
   reportFocus();
-  if (focusComposer && noneNow && !assistant()) {
-    startLeft = false;
-    appEl.dataset.noAgents = "true";
-    first?.focus();
-  } else if (focusComposer) composer.focus();
+  if (covers) first?.focus();
+  else if (focusComposer) composer.focus();
   pane?.syncConversation();
   return true;
 }
@@ -2817,7 +2825,7 @@ function registerWork() {
 function showChats() {
   if (appEl.dataset.compact !== "true" && appEl.dataset.sidebar === "closed") toggleSidebar();
   if (state.chatView && registry.views.has(state.chatView)) void showView(state.chatView);
-  else void showConversation();
+  else void showConversation(true, true);
 }
 
 /// Opens a view from the sidebar, which a small window draws over it.

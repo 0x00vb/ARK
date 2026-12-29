@@ -69,7 +69,7 @@ export class Composer {
     this.input.addEventListener("paste", (e) => {
       const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith("image/"));
       // A clipboard with words as well (copied from a document) is a paste of words.
-      if (!files.length || e.clipboardData.getData("text/plain") || !elements.captureDraft || !this.attach) return;
+      if (!files.length || e.clipboardData.getData("text/plain") || !(elements.captureDraft || elements.captureOrigin) || !this.attach) return;
       e.preventDefault();
       addFiles(api, elements.captureDraft, files, this.fileOptions);
     });

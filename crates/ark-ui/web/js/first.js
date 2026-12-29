@@ -10,7 +10,7 @@ const EXAMPLES = ["Make a price list for my bakery", "Write a polite payment rem
 /// `start({ location, text, images })` resolves true when the message is taken and false when the
 /// person turned back; `location()` is where files go and where the agent is made.
 export function firstScreen(api, { location, start }) {
-  let busy = false, failed = false, uploading = 0;
+  let busy = false, uploading = 0;
   const host = h("div.first-chat");
   const alert = () => h("p.first-error", { role: "alert" }, "Could not start. Try again.");
   const view = chatView(host, api, {
@@ -21,12 +21,19 @@ export function firstScreen(api, { location, start }) {
   view.input.setAttribute("aria-label", "Message");
   const chips = EXAMPLES.map((words) => h("button.first-example", { type: "button", onclick: () => { view.set(words); view.focus(); } }, words));
   const examples = h("div.first-examples", chips);
-  const el = h("div.first", emptyState({ pose: "friendly", line: "What do you need?" }), host, examples);
+  const status = h("span.sr-only.first-status", { role: "status" });
+  const el = h("div.first", emptyState({ pose: "friendly", line: "What do you need?" }), host, status);
+  // The order read and tabbed is the order shown: a phone has the examples above the box.
+  const phone = matchMedia("(max-width: 600px)");
+  const arrange = () => (phone.matches ? host.before(examples) : host.after(examples));
+  phone.addEventListener("change", arrange);
+  arrange();
   // An example never replaces words the person wrote.
   view.input.addEventListener("input", () => { examples.dataset.hidden = String(!!view.input.value && !EXAMPLES.includes(view.input.value)); });
 
   function paint() {
     el.setAttribute("aria-busy", String(busy));
+    status.textContent = busy ? "Sending" : "";
     view.input.readOnly = busy;
     for (const chip of chips) chip.disabled = busy;
     view.setComposer({ submitDisabled: busy || uploading > 0 });
@@ -52,7 +59,6 @@ export function firstScreen(api, { location, start }) {
     view.set(named ? "" : text);
     view.addImages(images);
     busy = true;
-    failed = false;
     el.querySelector(".first-error")?.remove();
     paint();
     try {
@@ -62,13 +68,12 @@ export function firstScreen(api, { location, start }) {
       }
     } catch (error) {
       console.error("first message", error);
-      failed = true;
       host.after(alert());
     } finally {
       busy = false;
       paint();
       view.input.dispatchEvent(new Event("input"));
-      if (!el.parentElement?.hidden) view.focus();
+      view.focus();
     }
   }
 
@@ -76,7 +81,7 @@ export function firstScreen(api, { location, start }) {
     el,
     focus: () => view.focus(),
     captureOrigin,
-    /// A message on its way, or one that did not go: the screen stays with its words.
-    holds: () => busy || failed,
+    /// A message on its way, or words and pictures not sent yet: the screen keeps them.
+    holds: () => busy || uploading > 0 || host.querySelector("form").dataset.empty === "false",
   };
 }

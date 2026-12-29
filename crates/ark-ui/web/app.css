@@ -3151,9 +3151,7 @@ button.ticket-property:disabled { cursor: default; }
 @media (max-width: 600px) {
   .first { justify-content: flex-end; }
   .first .empty { flex: 1; }
-  .first-examples { order: 1; padding-bottom: 10px; }
-  .first-chat { order: 2; }
-  .first-error { order: 1; }
+  .first-examples { padding-bottom: 10px; }
 }
 
 /* The details pane's face is the pet picker when the agent has pets to pick from. */

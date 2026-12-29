@@ -2773,7 +2773,11 @@ function registerWork() {
     call: (method, params) => transport.call(method, params), runtime: () => state.runtime, loadAgents,
     hidden: () => window.ark.hiddenFolders(), scopeFilter, picked: () => sidebar.picked(), toast,
   });
-  const kept = new Kept({ runtime: () => state.runtime, standing: () => [...sections.list().map((s) => ({ kind: "section", id: s.section.id })), ...plugins.store.list().map((p) => ({ kind: "plugin", id: keyOf(p) }))], failed: () => toast("Could not save the sidebar preference") });
+  const kept = new Kept({ runtime: () => state.runtime, standing: () => {
+    // One offered a change shows until that is answered, a plugin's list too.
+    const owned = new Set(plugins.store.list().flatMap((p) => Object.values(p.links).map((link) => link.section)));
+    return [...sections.list().filter((s) => s.offer || !owned.has(s.section.id)).map((s) => ({ kind: "section", id: s.section.id })), ...plugins.store.list().map((p) => ({ kind: "plugin", id: keyOf(p) }))];
+  }, failed: () => toast("Could not save the sidebar preference") });
   const shared = { store, kept, side: new Side(window.ark), hasAgents: hasAgentView };
   registerNow(window.ark, { ...shared, waiting, loadAgents, approvals: () => [...state.approvals.values()], decide });
   registerPlan(window.ark, { ...shared, runtime: () => state.runtime, loadAgents, scopeFilter, agentAt: (element) => sidebar.agentAt(element),

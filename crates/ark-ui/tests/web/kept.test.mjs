@@ -1,4 +1,4 @@
-// The sidebar's own rows: what a plugin took to its page, and what the person hid themselves.
+// The sidebar's own rows: what stands there, and what the person showed or hid themselves.
 
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
@@ -21,14 +21,18 @@ test("a list hidden before it is read stays hidden, and the others keep their pl
   assert.deepEqual(ids(kept.order()), ["c", "a", "b", "new"]);
 });
 
-test("a plugin gives back only what it took", () => {
+test("a list a plugin works with is there only once the person shows it", () => {
   const kept = make();
-  kept.show(row("a"), false);
-  kept.show(row("b"), false, "p/desk");
-  kept.show(row("c"), false, "p/other");
-  assert.deepEqual(ids(kept.takenBy("p/desk")), ["b"]);
-  // The person shows it and hides it again: now it is theirs.
+  there = [row("a"), row("c")];
+  assert.equal(kept.shown(row("b")), false);
+  assert.equal(kept.item(row("b")).label, "Show in sidebar");
+  assert.ok(kept.move(row("c"), row("a")));
+  assert.equal(kept.shown(row("b")), false, "arranging the others stores nothing about it");
   kept.show(row("b"), true);
-  kept.show(row("b"), false);
-  assert.deepEqual(kept.takenBy("p/desk"), []);
+  assert.equal(kept.shown(row("b")), true);
+});
+
+test("what installing once hid is no choice of the person's", () => {
+  localStorage.setItem("ark-rows:r", JSON.stringify([{ kind: "section", id: "a", out: true, by: "p/desk" }]));
+  assert.equal(make().shown(row("a")), true);
 });

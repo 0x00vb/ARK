@@ -1147,6 +1147,19 @@ impl Orchestrator {
         self.schedule_within(agent, task, when, opts, usize::MAX)
     }
 
+    /// Whether the work of `task` is lent nothing of the person's (ADR 0179).
+    pub(crate) fn lends_nothing(&self, task: &str) -> bool {
+        from_elsewhere(&self.inner.state.lock().unwrap(), task)
+    }
+
+    /// Mark the runs of schedule `id` as lent nothing from now on.
+    pub(crate) fn lend_nothing(&self, id: &str) -> Result<ScheduleRecord, OrchError> {
+        self.inner.change(id, |s| {
+            s.task.from_computer = true;
+            Ok(())
+        })
+    }
+
     /// [`schedule_with`](Self::schedule_with), refused when the project already keeps `cap`
     /// schedules. The count is taken under the same lock as the insert, so two calls at once
     /// cannot both pass at `cap - 1`.
@@ -3563,12 +3576,30 @@ impl Inner {
                 .collect()
         };
         self.set_agent_state(agent, AgentState::Terminated);
+        self.forget_sign_ins(agent);
         for t in open {
             self.cancel_tree(&t, Stop::Cancel);
         }
         self.models.close(&self.lane(agent)).await;
         self.close_all_thread_models(agent).await;
         Ok(())
+    }
+
+    /// Take back what the person let `agent` sign in with: a later agent of its name asks.
+    fn forget_sign_ins(&self, agent: &str) {
+        let store = &self.engine.store;
+        let project = self.project.id.as_str();
+        let who = ark_runtime::per_agent::Caller::Agent(agent.into()).grant_who();
+        let Some(who) = who else { return };
+        for grant in ark_runtime::lasting_grants(store, project) {
+            let theirs = grant
+                .class
+                .strip_prefix(ark_runtime::per_agent::SIGN_IN_GRANT)
+                .is_some_and(|c| c.ends_with(&format!("@{who}")));
+            if theirs {
+                ark_runtime::remove_lasting_grant(store, project, &grant.class);
+            }
+        }
     }
 
     // ---- tasks -------------------------------------------------------------------
@@ -7260,6 +7291,7 @@ fn from_elsewhere(st: &State, task: &str) -> bool {
             return true;
         }
         next.extend(t.started_from().map(str::to_string));
+        next.extend(t.work.clone().filter(|_| t.later));
         next.extend(t.parent.clone());
         next.extend(t.continues.clone());
     }

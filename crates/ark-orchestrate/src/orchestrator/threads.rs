@@ -1595,8 +1595,12 @@ mod tests {
         spec.outside = "a program".into();
         let program = record("t-program", &spec);
         let own = record("t-own", &said());
-        let st = state(vec![remote, helper, next, program, own]);
-        for task in ["t-remote", "t-helper", "t-next", "t-program"] {
+        let mut background = said();
+        background.later = true;
+        background.work = Some("t-remote".into());
+        let background = record("t-later", &background);
+        let st = state(vec![remote, helper, next, program, own, background]);
+        for task in ["t-remote", "t-helper", "t-next", "t-program", "t-later"] {
             assert!(crate::orchestrator::from_elsewhere(&st, task), "{task}");
         }
         assert!(!crate::orchestrator::from_elsewhere(&st, "t-own"));

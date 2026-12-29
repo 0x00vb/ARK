@@ -5,12 +5,12 @@
 ### Added
 
 - The Vault (ADR 0179): the person keeps logins and tokens in Settings › Vault (with Import from a password manager's CSV), and an agent asks for one with `vault.ask`, answered on a card in the chat. The value stays in the secret store: no action returns it, and tokens are not used yet.
-- `browser.sign_in` (ADR 0179): an agent signs in on the open page with a kept login and never reads it. ARK types only on that login's exact https host, asks the person the first time (also in Auto) with "Always for this agent", and answers `signed in`, `wrong user or password` or `needs you`. Settings › Vault shows who may use an item and when it was last used. Chrome's password saving and autofill are off in ARK's profiles.
-- `ActionDescriptor::asks_first`, `per_agent::Caller`, `BrowserService::keep_logins`, `Browser::acting_for`, `TaskSpec::from_computer`.
+- `browser.sign_in` (ADR 0179): ARK types a kept password on the site's sign-in page and does not hand it to the agent. The site receives it, agents can then act while signed in, and an agent allowed to run programs or control this computer is not fully walled off from it. ARK types only on that login's exact https host, holds the page's requests while it does, tries a login at most 5 times a day and stops it after any ending but `signed in` until the person says, asks the person the first time (also in Auto) with "Always for this agent", and answers `signed in`, `wrong user or password` or `needs you`. Settings › Vault shows who may use an item and when it was last used. Chrome's password saving and autofill are off in ARK's profiles.
+- `ActionDescriptor::asks_first`, `per_agent::Caller`, `BrowserService::keep_logins`, `BrowserService::sign_in_gap`, `Browser::acting_for`, `TaskSpec::from_computer`.
 
 ### Breaking
 
-- `per_agent::Owner` has a new field, `caller` (`Caller::default()` for a chat). `TaskRecord` has a new field, `from_computer`.
+- `per_agent::Owner` has a new field, `caller` (`Caller::Chat` for a chat; the default, `Elsewhere`, is lent nothing). `TaskRecord` has a new field, `from_computer`.
 
 ## [0.76.0] - 2026-12-29
 

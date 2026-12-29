@@ -64,6 +64,7 @@ use ark_interact::trace::interpret;
 use ark_interact::{Effect, Interaction, Labels, PendingApproval, TurnControl};
 use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault, VaultError};
 use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
+use ark_sdk::prelude::ark_runtime::per_agent::SignInHeld;
 use ark_sdk::prelude::ark_runtime::{
     instructions, learn::Signal, Expect, Restored, STATE_DIGEST_ITEMS,
 };
@@ -5463,6 +5464,13 @@ impl Host {
                     .collect();
                 let mut shown = serde_json::to_value(&item)?;
                 shown["allowed"] = json!(allowed);
+                shown["held"] = json!(item.held(ark_sdk::prelude::ark_os::time::now_ms()).map(
+                    |held| match held {
+                        SignInHeld::Stopped(stop) => json!(stop),
+                        SignInHeld::TooMany => json!("too_many"),
+                        SignInHeld::TooSoon { .. } => Value::Null,
+                    }
+                ));
                 Ok(shown)
             })
             .collect()
@@ -6464,9 +6472,10 @@ impl Host {
                 .kept_vault()?
                 .replace(&s("id"), given_value(params)?)?)),
             "vault_delete" => Ok(json!(self.kept_vault()?.delete(&s("id"))?)),
+            "vault_try_again" => Ok(json!(self.kept_vault()?.try_again(&s("id"))?)),
             "vault_revoke" => {
                 self.kept_vault()?
-                    .revoke(&s("id"), &s("project"), &s("who"));
+                    .revoke(&s("id"), &s("project"), &s("who"))?;
                 Ok(Value::Null)
             }
             "vault_restore" => Ok(json!(self

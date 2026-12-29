@@ -316,11 +316,14 @@ Auto, and the value goes from the card to the secret store by its own call. The 
 `saved: <name>` or `the person did not give it`.
 
 With the browser on too, `browser.sign_in { account?, item? }` signs in on the open page with a
-kept login: the host types it, only on the login's exact https host, after the person's yes. An
-app that builds its own per-agent tools says whose work they do in `per_agent::Owner::caller`.
+kept login: ARK types the password on the site's sign-in page and does not hand it to the agent.
+The site receives it, agents can then act while signed in, and an agent allowed to run programs or
+control this computer is not fully walled off from it. It types only on the login's exact https
+host, after the person's yes. An app that builds its own per-agent tools says whose work they do
+in `per_agent::Owner::caller`; the default is lent nothing.
 Tokens are not used yet.
 The person manages items in Settings › Vault. Window calls: `vault_list`, `vault_save`,
-`vault_replace`, `vault_delete`, `vault_restore`. `vault_save` over an item answers
+`vault_replace`, `vault_delete`, `vault_restore`, `vault_revoke`, `vault_try_again`. `vault_save` over an item answers
 `{ replaces }` and writes nothing until the call says `replace: true`.
 
 ### Approvals that last

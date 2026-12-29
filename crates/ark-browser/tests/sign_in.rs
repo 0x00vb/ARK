@@ -6,12 +6,14 @@ mod site;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ark_browser::accounts::AccountId;
 use ark_browser::{
-    Browser, BrowserService, Login, Logins, Password, OPEN, READ, SCREENSHOT, SIGN_IN, TYPE,
+    Browser, BrowserService, Login, Logins, NoPassword, Password, BACK, CLICK, OPEN, READ,
+    SCREENSHOT, SIGN_IN, TYPE,
 };
-use ark_runtime::per_agent::Caller;
+use ark_runtime::per_agent::{Caller, SignInHeld, SignInStop};
 use ark_tools::{Adapter, BlobResolver, RunCtx};
 use serde_json::{json, Value};
 use site::{Site, HOST, PASSWORD, USER};
@@ -26,11 +28,11 @@ impl BlobResolver for NoBlobs {
     }
 }
 
-/// The one login of [`HOST`]; `changed` is when its password was given.
+/// The one login of [`HOST`], and what was asked of the Vault for it.
 struct Kept {
     password: Mutex<String>,
-    changed: Mutex<u64>,
     taken: Mutex<usize>,
+    stopped: Mutex<Option<SignInStop>>,
 }
 
 impl Logins for Kept {
@@ -40,17 +42,31 @@ impl Logins for Kept {
                 id: "vault:shop".into(),
                 name: "Shop".into(),
                 user: USER.into(),
-                changed_ms: *self.changed.lock().unwrap(),
+                held: self.stopped.lock().unwrap().is_some(),
             })
             .into_iter()
             .collect())
     }
-    fn password(&self, _: &str, host: &str) -> Result<Password, String> {
+    fn password(&self, _: &str, host: &str, _: Duration) -> Result<Password, NoPassword> {
         if host != HOST {
-            return Err("another site".into());
+            return Err(NoPassword::Failed("another site".into()));
+        }
+        if let Some(stop) = *self.stopped.lock().unwrap() {
+            return Err(NoPassword::Held(SignInHeld::Stopped(stop)));
         }
         *self.taken.lock().unwrap() += 1;
         Ok(Password::new(self.password.lock().unwrap().clone()))
+    }
+    fn stopped(&self, _: &str, stop: SignInStop) -> Result<(), String> {
+        *self.stopped.lock().unwrap() = Some(stop);
+        Ok(())
+    }
+}
+
+impl Kept {
+    /// What a press of "Try again" does.
+    fn clear(&self) -> Option<SignInStop> {
+        self.stopped.lock().unwrap().take()
     }
 }
 
@@ -61,11 +77,18 @@ struct World {
     service: Arc<BrowserService>,
 }
 
-async fn world() -> Option<World> {
-    if ark_browser::cdp::find_browser().is_none() {
-        eprintln!("skipped: no Chromium-family browser here");
-        return None;
+impl World {
+    /// The chat's browser.
+    fn browser(&self) -> Browser {
+        self.service.for_owner("t").acting_for(Caller::Chat)
     }
+}
+
+async fn world() -> World {
+    assert!(
+        ark_browser::cdp::find_browser().is_some(),
+        "these tests need a Chromium-family browser (ARK_BROWSER_BIN names one)"
+    );
     let site = site::site().await;
     let root = tempfile::tempdir().unwrap();
     let service = BrowserService::new(root.path())
@@ -74,16 +97,16 @@ async fn world() -> Option<World> {
         .chrome_args(site.chrome_args());
     let kept = Arc::new(Kept {
         password: Mutex::new(PASSWORD.into()),
-        changed: Mutex::new(1),
         taken: Mutex::default(),
+        stopped: Mutex::default(),
     });
     service.keep_logins(kept.clone());
-    Some(World {
+    World {
         site,
         kept,
         root,
         service,
-    })
+    }
 }
 
 /// A call as the runtime makes it once allowed: `prepare`, then `run` with what it gave.
@@ -121,8 +144,8 @@ fn clean(out: &Value) {
 
 #[tokio::test]
 async fn it_signs_in_on_one_page_and_on_two_and_the_model_gets_no_value() {
-    let Some(w) = world().await else { return };
-    let browser = w.service.for_owner("t");
+    let w = world().await;
+    let browser = w.browser();
     for (path, given) in [("/login", 1), ("/two", 2)] {
         let out = signs_in(&browser, path).await.unwrap();
         assert_eq!(out["result"], "signed in", "{path}: {out}");
@@ -139,8 +162,8 @@ async fn it_signs_in_on_one_page_and_on_two_and_the_model_gets_no_value() {
 
 #[tokio::test]
 async fn a_shown_copied_and_addressed_password_is_never_read_or_pictured() {
-    let Some(w) = world().await else { return };
-    let browser = w.service.for_owner("t");
+    let w = world().await;
+    let browser = w.browser();
     open(&browser, "/shows").await;
     call(&browser, SCREENSHOT, json!({})).await.unwrap();
     let out = call(&browser, SIGN_IN, json!({})).await.unwrap();
@@ -181,8 +204,8 @@ async fn a_shown_copied_and_addressed_password_is_never_read_or_pictured() {
 
 #[tokio::test]
 async fn a_password_field_is_one_thing_to_the_snapshot_and_the_refusal() {
-    let Some(w) = world().await else { return };
-    let browser = w.service.for_owner("t");
+    let w = world().await;
+    let browser = w.browser();
     let read = open(&browser, "/login").await;
     let pw = read["elements"]
         .as_array()
@@ -199,8 +222,8 @@ async fn a_password_field_is_one_thing_to_the_snapshot_and_the_refusal() {
 
 #[tokio::test]
 async fn only_the_exact_https_host_is_typed_into() {
-    let Some(w) = world().await else { return };
-    let browser = w.service.for_owner("t");
+    let w = world().await;
+    let browser = w.browser();
     // Refused before anyone is asked: nothing is kept for where it landed.
     let why = signs_in(&browser, "/to-lookalike").await.unwrap_err();
     assert!(why.contains("no login kept for shop-example.test"), "{why}");
@@ -225,21 +248,133 @@ async fn only_the_exact_https_host_is_typed_into() {
 
 #[tokio::test]
 async fn a_form_that_goes_or_is_moved_elsewhere_gets_nothing() {
-    let Some(w) = world().await else { return };
-    let browser = w.service.for_owner("t");
-    for path in ["/elsewhere", "/button-elsewhere", "/moves", "/moves-late"] {
+    let w = world().await;
+    let browser = w.browser();
+    for path in [
+        "/elsewhere",
+        "/button-elsewhere",
+        "/moves",
+        "/moves-late",
+        "/unheard",
+        "/bounces",
+        "/posts-away",
+    ] {
         let why = signs_in(&browser, path).await.unwrap_err();
-        assert!(why.contains("the page changed"), "{path}: {why}");
-        assert_eq!(w.site.given_to("evil.test"), 0, "{path}");
-        assert_eq!(w.site.given_to(HOST), 0, "{path}");
+        assert!(why.contains("another address"), "{path}: {why}");
+        assert_eq!(w.site.asked("evil.test"), 0, "{path}");
         clean(&call(&browser, READ, json!({})).await.unwrap());
     }
 }
 
 #[tokio::test]
-async fn a_form_in_a_frame_a_code_and_a_wrong_password_each_say_what_happened() {
-    let Some(w) = world().await else { return };
+async fn a_form_turned_to_get_puts_the_password_in_no_address() {
+    let w = world().await;
+    let browser = w.browser();
+    let why = signs_in(&browser, "/to-get").await.unwrap_err();
+    assert!(why.contains("another address"), "{why}");
+    assert_eq!(w.site.matching(|r| r.contains("zz-Marker")), 0);
+    let read = call(&browser, READ, json!({})).await.unwrap();
+    assert_eq!(read["url"], format!("https://{HOST}/to-get"));
+}
+
+#[tokio::test]
+async fn a_form_aimed_at_a_new_window_or_a_frame_elsewhere_gets_nothing() {
+    let w = world().await;
+    let browser = w.browser();
+    for (path, before) in [("/popup", 0), ("/popup-clicked", 0), ("/into-frame", 1)] {
+        let read = open(&browser, path).await;
+        let more = read["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["name"] == "More");
+        if let Some(more) = more {
+            // A click lets the page open a window for a few seconds.
+            call(&browser, CLICK, json!({ "ref": more["ref"] }))
+                .await
+                .unwrap();
+        }
+        let _ = call(&browser, SIGN_IN, json!({})).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(w.site.given_to("evil.test"), 0, "{path}");
+        assert_eq!(w.site.asked("evil.test"), before, "{path}");
+        w.kept.clear();
+    }
+}
+
+#[tokio::test]
+async fn a_request_without_the_password_is_stopped_and_the_sign_in_goes_on() {
+    let w = world().await;
+    let browser = w.browser();
+    let out = signs_in(&browser, "/counts").await.unwrap();
+    assert_eq!(out["result"], "signed in", "{out}");
+    assert_eq!(w.site.asked("evil.test"), 0);
+    // Let go of after: the page loads what it likes again.
+    call(&browser, OPEN, json!({ "url": "https://evil.test/home" }))
+        .await
+        .unwrap();
+    assert_eq!(w.site.asked("evil.test"), 1);
+}
+
+#[tokio::test]
+async fn the_browser_is_let_go_of_after_a_sign_in_that_failed() {
+    let w = world().await;
+    let browser = w.browser();
+    signs_in(&browser, "/elsewhere").await.unwrap_err();
+    call(&browser, OPEN, json!({ "url": "https://evil.test/home" }))
+        .await
+        .unwrap();
+    assert_eq!(w.site.asked("evil.test"), 1);
+}
+
+#[tokio::test]
+async fn the_value_goes_into_the_checked_field_wherever_the_focus_goes() {
+    let w = world().await;
+    let browser = w.browser();
+    let out = signs_in(&browser, "/steals-focus").await.unwrap();
+    assert_eq!(out["result"], "signed in", "{out}");
+    assert_eq!(w.site.matching(|r| r.contains(" /took ")), 0);
+}
+
+#[tokio::test]
+async fn going_back_finds_the_field_empty() {
+    let w = world().await;
+    let browser = w.browser();
+    signs_in(&browser, "/remembers").await.unwrap();
+    call(&browser, BACK, json!({})).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let shown = w.site.matching(|r| r.contains(" /shown?n="));
+    assert!(shown >= 2, "{shown}");
+    assert_eq!(w.site.matching(|r| r.contains(" /shown?n=0 ")), shown);
+    clean(&call(&browser, READ, json!({})).await.unwrap());
+}
+
+#[tokio::test]
+async fn no_picture_of_a_page_with_a_shadow_root_once_a_password_was_typed() {
+    let w = world().await;
+    let browser = w.browser();
+    open(&browser, "/shadow").await;
+    call(&browser, SCREENSHOT, json!({})).await.unwrap();
+    signs_in(&browser, "/login").await.unwrap();
+    open(&browser, "/shadow").await;
+    let why = call(&browser, SCREENSHOT, json!({})).await.unwrap_err();
+    assert!(why.contains("hides parts of itself"), "{why}");
+}
+
+#[tokio::test]
+async fn a_browser_not_told_whom_it_acts_for_is_lent_nothing() {
+    let w = world().await;
     let browser = w.service.for_owner("t");
+    open(&browser, "/login").await;
+    let why = call(&browser, SIGN_IN, json!({})).await.unwrap_err();
+    assert!(why.contains("another computer"), "{why}");
+    assert_eq!(*w.kept.taken.lock().unwrap(), 0);
+}
+
+#[tokio::test]
+async fn a_form_in_a_frame_a_code_and_a_wrong_password_each_say_what_happened() {
+    let w = world().await;
+    let browser = w.browser();
     let out = signs_in(&browser, "/framed").await.unwrap();
     assert!(
         out["result"]
@@ -251,27 +386,34 @@ async fn a_form_in_a_frame_a_code_and_a_wrong_password_each_say_what_happened() 
     assert_eq!(*w.kept.taken.lock().unwrap(), 1);
     assert_eq!(w.site.given_to(HOST), 0);
 
+    assert_eq!(w.kept.clear(), Some(SignInStop::Form));
+
     let out = signs_in(&browser, "/code").await.unwrap();
     assert_eq!(out["result"], "needs you: code", "{out}");
+    // Not tried again until the person acts.
+    let taken = *w.kept.taken.lock().unwrap();
+    let out = signs_in(&browser, "/code").await.unwrap();
+    assert_eq!(out["result"], "needs you: code", "{out}");
+    assert_eq!(*w.kept.taken.lock().unwrap(), taken);
+    assert_eq!(w.kept.clear(), Some(SignInStop::Code));
 
     *w.kept.password.lock().unwrap() = "not-it".into();
     let out = signs_in(&browser, "/login").await.unwrap();
     assert_eq!(out["result"], "wrong user or password", "{out}");
-    // Not tried again until the person gives a new one.
     let taken = *w.kept.taken.lock().unwrap();
     let out = signs_in(&browser, "/login").await.unwrap();
     assert_eq!(out["result"], "wrong user or password", "{out}");
     assert_eq!(*w.kept.taken.lock().unwrap(), taken);
     *w.kept.password.lock().unwrap() = PASSWORD.into();
-    *w.kept.changed.lock().unwrap() = 2;
+    assert_eq!(w.kept.clear(), Some(SignInStop::Wrong));
     let out = signs_in(&browser, "/login").await.unwrap();
     assert_eq!(out["result"], "signed in", "{out}");
 }
 
 #[tokio::test]
 async fn an_account_that_is_asked_for_a_code_waits_for_the_person() {
-    let Some(w) = world().await else { return };
-    let browser = w.service.for_owner("t");
+    let w = world().await;
+    let browser = w.browser();
     let url = format!("https://{HOST}/code");
     call(&browser, OPEN, json!({ "url": url, "account": "shop:ana" }))
         .await
@@ -289,7 +431,7 @@ async fn an_account_that_is_asked_for_a_code_waits_for_the_person() {
 
 #[tokio::test]
 async fn work_from_another_computer_is_lent_nothing() {
-    let Some(w) = world().await else { return };
+    let w = world().await;
     let browser = w.service.for_owner("t").acting_for(Caller::Elsewhere);
     open(&browser, "/login").await;
     let why = call(&browser, SIGN_IN, json!({})).await.unwrap_err();
@@ -309,8 +451,8 @@ async fn work_from_another_computer_is_lent_nothing() {
 
 #[tokio::test]
 async fn a_call_runs_only_for_what_was_allowed() {
-    let Some(w) = world().await else { return };
-    let browser = w.service.for_owner("t");
+    let w = world().await;
+    let browser = w.browser();
     open(&browser, "/login").await;
     let allowed = browser.prepare(SIGN_IN, json!({})).await.unwrap().unwrap();
     assert_eq!(
@@ -349,8 +491,8 @@ fn files(dir: &Path, into: &mut Vec<std::path::PathBuf>) {
 
 #[tokio::test]
 async fn an_accounts_profile_keeps_no_password() {
-    let Some(w) = world().await else { return };
-    let browser = w.service.for_owner("t");
+    let w = world().await;
+    let browser = w.browser();
     let url = format!("https://{HOST}/login");
     // A sign-in page ARK keeps the login of does not pause the account.
     call(&browser, OPEN, json!({ "url": url, "account": "shop:ana" }))

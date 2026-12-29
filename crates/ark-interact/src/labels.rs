@@ -280,7 +280,7 @@ fn sign_in_approval(action: &str, input: &Value) -> Option<String> {
             user => format!(" ({user})"),
         };
         format!(
-            "Sign in to {} with the login {}{user}",
+            "Sign in to {} with the login {}{user}\n  Agents can then act as you there, and on sites that use this sign-in, until it is signed out",
             text("site"),
             text("name")
         )

@@ -2,22 +2,29 @@
 //! at most which login; it gives no value and gets none back.
 //!
 //! Before anything is typed the address of the top page, as the browser itself reports it, is
-//! https on exactly the login's host. The same is asked again, with where the form would post, in
-//! the same script turn that sends it. The checks and the focus run in a world of their own,
-//! where the page's scripts cannot change what they read.
+//! https on exactly the login's host, and the value is set on the marked field by a script that
+//! asks again. That script runs in a world of its own, where the page's scripts cannot change
+//! what it reads. While the form is filled and sent, the browser holds every request until the
+//! host has looked at it: nothing with a body, and no address with the password, goes anywhere
+//! but that host.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ark_runtime::per_agent::SIGN_IN_GRANT;
+use ark_runtime::per_agent::{SignInHeld, SignInStop, SIGN_IN_GRANT, SIGN_IN_TRIES};
 use ark_tools::{ActionOutput, AdapterError, Prepared, Result};
 use serde_json::{json, Value};
 
 use crate::accounts::{AccountId, Effect};
+use crate::cdp::Chrome;
+use crate::typed::Typed;
 use crate::{challenge, tool, with_secret_field, Browser, Kind, Page, NEEDS_PERSON, SIGN_IN};
 
 /// How long a sent form may take to show how it went.
 const ANSWER_WAIT: Duration = Duration::from_secs(8);
+const PAUSED: &str = "Fetch.requestPaused";
+const ATTACHED: &str = "Target.attachedToTarget";
 
 /// A login the person keeps: everything but its password.
 #[derive(Clone, Debug)]
@@ -25,8 +32,8 @@ pub struct Login {
     pub id: String,
     pub name: String,
     pub user: String,
-    /// When the person last gave its password.
-    pub changed_ms: u64,
+    /// Not to be tried until the person acts.
+    pub held: bool,
 }
 
 /// A password on its way into a form. No `Debug`, `Display` or `Serialize`.
@@ -41,38 +48,61 @@ impl Password {
 /// Where kept logins come from. Each answer is for one exact host.
 pub trait Logins: Send + Sync {
     fn kept(&self, host: &str) -> std::result::Result<Vec<Login>, String>;
-    /// The password of `id`, refused for any other host than its own.
-    fn password(&self, id: &str, host: &str) -> std::result::Result<Password, String>;
+    /// The password of `id` for one try, refused for any other host than its own, within
+    /// `gap` of the last try, and while the item is held.
+    fn password(
+        &self,
+        id: &str,
+        host: &str,
+        gap: Duration,
+    ) -> std::result::Result<Password, NoPassword>;
+    /// Hold `id` until the person acts.
+    fn stopped(&self, id: &str, stop: SignInStop) -> std::result::Result<(), String>;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Need {
-    Code,
-    Captcha,
-    Checkpoint,
-    Blocked,
-    /// No form ARK can check and send.
-    Form,
+/// Why no password came for a try.
+#[derive(Debug)]
+pub enum NoPassword {
+    Held(SignInHeld),
+    Failed(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outcome {
     SignedIn,
-    Wrong,
-    Needs(Need),
+    Stopped(SignInStop),
 }
 
 impl Outcome {
     fn words(self) -> &'static str {
         match self {
             Outcome::SignedIn => "signed in",
-            Outcome::Wrong => "wrong user or password",
-            Outcome::Needs(Need::Code) => "needs you: code",
-            Outcome::Needs(Need::Captcha) => "needs you: captcha",
-            Outcome::Needs(Need::Checkpoint) => "needs you: checkpoint",
-            Outcome::Needs(Need::Blocked) => "needs you: the site refused",
-            Outcome::Needs(Need::Form) => "needs you: no sign-in form ARK can check on this page",
+            Outcome::Stopped(SignInStop::Wrong) => "wrong user or password",
+            Outcome::Stopped(SignInStop::Code) => "needs you: code",
+            Outcome::Stopped(SignInStop::Captcha) => "needs you: captcha",
+            Outcome::Stopped(SignInStop::Checkpoint) => "needs you: checkpoint",
+            Outcome::Stopped(SignInStop::Refused) => "needs you: the site refused",
+            Outcome::Stopped(SignInStop::Form) => {
+                "needs you: no sign-in form ARK can check on this page"
+            }
         }
+    }
+}
+
+/// What the model hears of a login that was not tried.
+fn held(held: SignInHeld) -> Value {
+    match held {
+        SignInHeld::Stopped(stop) => json!({
+            "result": Outcome::Stopped(stop).words(),
+            "note": "not tried again: the person clears it in Settings, Vault",
+        }),
+        SignInHeld::TooMany => json!({
+            "result": format!("needs you: this login was tried {SIGN_IN_TRIES} times today"),
+            "note": "not tried: the person clears it in Settings, Vault",
+        }),
+        SignInHeld::TooSoon { secs } => json!({
+            "result": format!("not tried: this login was just used, wait {secs} s"),
+        }),
     }
 }
 
@@ -94,33 +124,34 @@ const FIND_JS: &str = r#"(() => {
   return { password: !!password, user: !!user };
 })()"#;
 
-/// Check where the form goes and send it, in one turn of the page's scripts.
-const SEND_JS: &str = r#"((site) => {
+/// Set a marked field, on the right host alone. The page hears it as typed.
+const FILL_JS: &str = r#"((site, step, value) => {
+  if (location.protocol !== 'https:' || location.hostname !== site || location.port) return false;
+  const el = document.querySelector('[data-ark-step="' + step + '"]');
+  if (!el) return false;
+  if (step === 'password') el.setAttribute('data-ark-filled', '');
+  el.focus();
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, value);
+  el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  return el.value === value;
+})"#;
+
+/// Send the marked fields' form. Where it goes is judged on the request it makes.
+const SEND_JS: &str = r#"(() => {
   const fields = [...document.querySelectorAll('[data-ark-step]')];
   const field = fields.find((el) => el.getAttribute('data-ark-step') === 'password') || fields[0];
-  if (location.protocol !== 'https:' || location.hostname !== site || location.port) return 'changed';
   if (!field) return 'changed';
   const form = field.form;
   if (!form) return 'form';
   if (fields.some((el) => el.form !== form)) return 'changed';
   const button = [...form.elements].find((el) => (el.tagName === 'BUTTON' && (el.getAttribute('type') || 'submit').toLowerCase() === 'submit') || (el.tagName === 'INPUT' && ['submit', 'image'].includes((el.getAttribute('type') || '').toLowerCase()))) || null;
-  const attr = (name) => (button && button.getAttribute('form' + name)) ?? form.getAttribute(name);
-  const goes = () => {
-    const to = attr('action');
-    const url = new URL(to || location.href, to ? document.baseURI : location.href);
-    return url.protocol === 'https:' && url.hostname === site && !url.port;
-  };
-  const posts = () => (attr('method') || 'get').toLowerCase() === 'post';
-  if (!goes()) return 'changed';
   if (!HTMLFormElement.prototype.checkValidity.call(form)) return 'form';
-  let stopped = false;
-  // A form that would put its fields in the address is left to the page's own script.
-  if (!posts()) window.addEventListener('submit', (e) => e.preventDefault(), { capture: true, once: true });
-  // After the page's own handlers: one of them may have moved the form.
-  window.addEventListener('submit', (e) => { if (!goes()) { e.preventDefault(); stopped = true; } }, { once: true });
+  // Use up a recent click, or the form could open a window of its own, whose requests nothing holds.
+  window.open('about:blank')?.close();
   HTMLFormElement.prototype.requestSubmit.call(form, button);
-  return stopped ? 'changed' : 'sent';
-})"#;
+  return 'sent';
+})()"#;
 
 /// What shows after a form was sent.
 const AFTER_JS: &str = r#"(() => {
@@ -159,6 +190,8 @@ impl From<String> for NotChosen {
 }
 
 const CHANGED: &str = "the page changed while signing in: nothing more was sent";
+const ELSEWHERE: &str =
+    "the page tried to send the sign-in to another address: the request was stopped";
 
 struct TopPage {
     frame: String,
@@ -223,29 +256,161 @@ impl Page {
         }
     }
 
-    /// Type `value` into the field marked `step`, and see that it holds exactly that.
-    async fn fill(&self, step: &str, value: &str) -> std::result::Result<(), String> {
-        let field = format!("document.querySelector('[data-ark-step=\"{step}\"]')");
-        let focused = self
-            .apart(&format!(
-                "(() => {{ const el = {field}; if (!el) return false; el.scrollIntoView({{block: 'center'}}); el.focus(); el.select(); return document.activeElement === el; }})()"
-            ))
-            .await?;
-        if focused != json!(true) {
-            return Err(CHANGED.into());
-        }
-        self.chrome
-            .call(
-                Some(&self.session),
-                "Input.insertText",
-                json!({ "text": value }),
-            )
-            .await?;
-        let holds = self.apart(&format!("{field}?.value")).await?;
-        if holds.as_str() != Some(value) {
+    /// Put `value` into the field marked `step` of a page of `site`.
+    pub(crate) async fn fill(
+        &self,
+        site: &str,
+        step: &str,
+        value: &str,
+    ) -> std::result::Result<(), String> {
+        let args = json!([site, step, value]);
+        let set = self.apart(&format!("{FILL_JS}(...{args})")).await?;
+        if set != json!(true) {
             return Err(CHANGED.into());
         }
         Ok(())
+    }
+
+    /// Hold every request of `session`, and hear of each frame that runs apart from it.
+    async fn hold(&self, session: &str) -> std::result::Result<(), String> {
+        self.chrome.forget_events(session, PAUSED);
+        self.chrome.forget_events(session, ATTACHED);
+        self.chrome
+            .call(
+                Some(session),
+                "Fetch.enable",
+                json!({ "patterns": [{ "urlPattern": "*", "requestStage": "Request" }] }),
+            )
+            .await?;
+        self.chrome
+            .call(Some(session), "Target.setAutoAttach", attach(true))
+            .await?;
+        Ok(())
+    }
+
+    /// Judge what waits on the page and on its frames, and hold the frames new to `held`.
+    async fn judge_waiting(
+        &self,
+        held: &mut Intercept,
+        top: &str,
+        site: &str,
+        typed: &Typed,
+        leaked: &AtomicBool,
+    ) {
+        let mut at = 0;
+        while at < held.sessions.len() {
+            let session = held.sessions[at].clone();
+            while let Ok(frame) = self
+                .chrome
+                .next_event(&session, ATTACHED, Duration::ZERO)
+                .await
+            {
+                let Some(child) = frame["sessionId"].as_str() else {
+                    continue;
+                };
+                // A worker has no requests of its own to hold here, and waits all the same.
+                if let Err(error) = self.hold(child).await {
+                    tracing::debug!(%error, "a target of the page is not held");
+                }
+                let run = self
+                    .chrome
+                    .call(Some(child), "Runtime.runIfWaitingForDebugger", json!({}))
+                    .await;
+                if let Err(error) = run {
+                    tracing::debug!(%error, "a target of the page was not started");
+                }
+                held.sessions.push(child.to_string());
+            }
+            while let Ok(paused) = self
+                .chrome
+                .next_event(&session, PAUSED, Duration::ZERO)
+                .await
+            {
+                self.judge(&session, &paused, top, site, typed, leaked)
+                    .await;
+            }
+            at += 1;
+        }
+    }
+
+    /// Let a held request go, or stop it. Off `site` nothing goes that has a body or the
+    /// password, and nothing the top page asks for itself but what it draws with. A redirect
+    /// without a body may leave. `leaked` is set when what was stopped was the sign-in.
+    async fn judge(
+        &self,
+        session: &str,
+        paused: &Value,
+        top: &str,
+        site: &str,
+        typed: &Typed,
+        leaked: &AtomicBool,
+    ) {
+        let request = &paused["request"];
+        let url = request["url"].as_str().unwrap_or("");
+        let body = request["postData"].as_str().unwrap_or("");
+        let kind = paused["resourceType"].as_str().unwrap_or("");
+        let main = paused["frameId"] == json!(top);
+        let bare = matches!(request["method"].as_str(), Some("GET" | "HEAD"))
+            && request["hasPostData"] != json!(true)
+            && body.is_empty();
+        let drawn = matches!(kind, "Stylesheet" | "Image" | "Font" | "Script" | "Media");
+        let on_site = reqwest::Url::parse(url).is_ok_and(|u| {
+            u.scheme() == "https" && u.port().is_none() && u.host_str() == Some(site)
+        });
+        let redirected = paused["redirectedRequestId"].is_string();
+        let named = typed.in_text(url);
+        let pass = !named && (on_site || (bare && (redirected || !main || drawn)));
+        if !pass && (named || typed.in_text(body) || (main && kind == "Document")) {
+            leaked.store(true, Ordering::SeqCst);
+        }
+        let mut answer = json!({ "requestId": paused["requestId"] });
+        let method = if pass {
+            "Fetch.continueRequest"
+        } else {
+            // An aborted page load leaves the page where it is, with no address in its history.
+            answer["errorReason"] = json!("Aborted");
+            "Fetch.failRequest"
+        };
+        if let Err(error) = self.chrome.call(Some(session), method, answer).await {
+            tracing::debug!(%error, "a held request was not answered");
+        }
+    }
+
+    /// Run `work`, a sign-in on `site`, judging every request the page makes meanwhile. The
+    /// browser is let go of after, also when the work fails or is dropped.
+    async fn guarded<T>(
+        &self,
+        site: &str,
+        typed: &Typed,
+        work: impl std::future::Future<Output = std::result::Result<T, String>>,
+    ) -> std::result::Result<T, String> {
+        let top = self.top().await?.frame;
+        let mut held = Intercept {
+            chrome: self.chrome.clone(),
+            sessions: vec![self.session.clone()],
+            on: true,
+        };
+        self.hold(&self.session).await?;
+        let leaked = AtomicBool::new(false);
+        let judge = async {
+            loop {
+                self.judge_waiting(&mut held, &top, site, typed, &leaked)
+                    .await;
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let done = tokio::select! {
+            done = work => done,
+            () = judge => Err(CHANGED.into()),
+        };
+        // Letting go lets through what still waits, so that is judged first.
+        self.judge_waiting(&mut held, &top, site, typed, &leaked)
+            .await;
+        held.off().await;
+        match leaked.load(Ordering::SeqCst) {
+            true => Err(ELSEWHERE.into()),
+            false => done,
+        }
     }
 
     /// Take out of the page whatever ARK typed into a password field, or that a script moved.
@@ -258,6 +423,50 @@ impl Page {
             .await;
         if let Err(error) = done {
             tracing::debug!(%error, "the filled field could not be cleared");
+        }
+    }
+}
+
+/// Request interception on a page and its frames, on until [`Intercept::off`] or the drop.
+struct Intercept {
+    chrome: Arc<Chrome>,
+    /// The page's session first, then one for each target under it.
+    sessions: Vec<String>,
+    on: bool,
+}
+
+impl Intercept {
+    async fn off(mut self) {
+        self.on = false;
+        let_go(&self.chrome, &self.sessions).await;
+    }
+}
+
+impl Drop for Intercept {
+    fn drop(&mut self) {
+        if self.on {
+            let (chrome, sessions) = (self.chrome.clone(), std::mem::take(&mut self.sessions));
+            tokio::spawn(async move { let_go(&chrome, &sessions).await });
+        }
+    }
+}
+
+fn attach(on: bool) -> Value {
+    json!({ "autoAttach": on, "waitForDebuggerOnStart": on, "flatten": true })
+}
+
+async fn let_go(chrome: &Chrome, sessions: &[String]) {
+    // Frames first: the page's answer detaches them.
+    for (at, session) in sessions.iter().enumerate().rev() {
+        let off = chrome.call(Some(session), "Fetch.disable", json!({})).await;
+        if let (0, Err(error)) = (at, off) {
+            tracing::warn!(%error, "the browser still holds the page's requests");
+        }
+        let detach = chrome
+            .call(Some(session), "Target.setAutoAttach", attach(false))
+            .await;
+        if let Err(error) = detach {
+            tracing::debug!(%error, "a target of the page stays attached");
         }
     }
 }
@@ -382,30 +591,35 @@ impl Browser {
                 "the page is not the one that was allowed; call it again",
             ));
         }
-        let version = (login.id.clone(), login.changed_ms);
-        if self.svc.refused.lock().unwrap().contains(&version) {
-            return Ok(ActionOutput::json(json!({
-                "result": Outcome::Wrong.words(),
-                "note": "not tried again: the site refused this password. The person replaces it in Settings, Vault",
-            })));
-        }
         self.pace(&page, Effect::Action).await?;
-        let password = self.logins().map_err(tool)?.password(&login.id, &host);
-        let password = password.map_err(tool)?;
+        let logins = self.logins().map_err(tool)?;
+        let password = match logins.password(&login.id, &host, self.svc.sign_in_gap) {
+            Ok(password) => password,
+            Err(NoPassword::Held(why)) => return Ok(ActionOutput::json(held(why))),
+            Err(NoPassword::Failed(why)) => return Err(tool(why)),
+        };
         self.svc.typed.note(&password.0);
-        let outcome = self.send_login(&page, &host, &login, &password).await;
-        page.wipe(&password.0).await;
-        let outcome = outcome.map_err(tool)?;
-        if outcome == Outcome::Wrong {
-            self.svc.refused.lock().unwrap().insert(version);
+        let typed = Typed::default();
+        typed.note(&password.0);
+        let outcome = page
+            .guarded(&host, &typed, async {
+                let outcome = self.send_login(&page, &host, &login, &password).await;
+                // Before the requests are let go: no script reads the field after.
+                page.wipe(&password.0).await;
+                outcome
+            })
+            .await
+            .map_err(tool)?;
+        if let Outcome::Stopped(stop) = outcome {
+            logins.stopped(&login.id, stop).map_err(tool)?;
         }
         let mut result = outcome.words().to_string();
-        if let Outcome::Needs(need) = outcome {
-            if page.account.is_some() && need != Need::Form {
+        if let Outcome::Stopped(stop) = outcome {
+            if page.account.is_some() && !matches!(stop, SignInStop::Form | SignInStop::Wrong) {
                 let signal = challenge::Signal {
-                    kind: match need {
-                        Need::Captcha => challenge::Kind::Captcha,
-                        Need::Blocked => challenge::Kind::Blocked,
+                    kind: match stop {
+                        SignInStop::Captcha => challenge::Kind::Captcha,
+                        SignInStop::Refused => challenge::Kind::Blocked,
                         _ => challenge::Kind::Checkpoint,
                     },
                     reason: format!("signing in {result}"),
@@ -441,12 +655,12 @@ impl Browser {
             if !has_password && (!has_user || step > 0) {
                 return Ok(match step {
                     // It asks for the user again: it did not take it.
-                    1 if has_user => Outcome::Wrong,
-                    _ => Outcome::Needs(Need::Form),
+                    1 if has_user => Outcome::Stopped(SignInStop::Wrong),
+                    _ => Outcome::Stopped(SignInStop::Form),
                 });
             }
             if has_user && !login.user.is_empty() {
-                page.fill("user", &login.user).await?;
+                page.fill(host, "user", &login.user).await?;
             }
             if has_password {
                 let top = page.top().await?;
@@ -458,15 +672,12 @@ impl Browser {
                     .lock()
                     .unwrap()
                     .insert((page.session.clone(), top.loader));
-                page.apart("document.querySelector('[data-ark-step=\"password\"]')?.setAttribute('data-ark-filled', '')")
-                    .await?;
-                page.fill("password", &password.0).await?;
+                page.fill(host, "password", &password.0).await?;
             }
             let before = page.top().await?.loader;
-            let send = format!("{SEND_JS}({})", Value::from(host));
-            match page.apart(&send).await?.as_str() {
+            match page.apart(SEND_JS).await?.as_str() {
                 Some("sent") => {}
-                Some("form") => return Ok(Outcome::Needs(Need::Form)),
+                Some("form") => return Ok(Outcome::Stopped(SignInStop::Form)),
                 _ => return Err(CHANGED.into()),
             }
             let outcome = self.answer(page, &before, has_password).await?;
@@ -475,7 +686,7 @@ impl Browser {
                 None => continue,
             }
         }
-        Ok(Outcome::Needs(Need::Form))
+        Ok(Outcome::Stopped(SignInStop::Form))
     }
 
     /// How a sent form went. `None`: the user was taken and the password is asked next.
@@ -507,20 +718,20 @@ impl Browser {
         let signal = challenge::detect(&probe, &notes).map(|s| s.kind);
         let password = seen["password"] == json!(true);
         let need = match signal {
-            Some(challenge::Kind::Blocked) => Some(Need::Blocked),
-            _ if seen["code"] == json!(true) => Some(Need::Code),
-            Some(challenge::Kind::Captcha) => Some(Need::Captcha),
-            Some(challenge::Kind::Checkpoint) => Some(Need::Checkpoint),
+            Some(challenge::Kind::Blocked) => Some(SignInStop::Refused),
+            _ if seen["code"] == json!(true) => Some(SignInStop::Code),
+            Some(challenge::Kind::Captcha) => Some(SignInStop::Captcha),
+            Some(challenge::Kind::Checkpoint) => Some(SignInStop::Checkpoint),
             _ => None,
         };
         Ok(match need {
-            Some(need) => Some(Outcome::Needs(need)),
+            Some(need) => Some(Outcome::Stopped(need)),
             None if !sent_password => None,
-            None if password => Some(Outcome::Wrong),
+            None if password => Some(Outcome::Stopped(SignInStop::Wrong)),
             None => Some(Outcome::SignedIn),
         })
     }
 }
 
-/// The class of the yes: this login, for this agent.
-pub(crate) const GRANT: (&str, [&str; 2]) = (SIGN_IN_GRANT, ["item", "who"]);
+/// The class of the yes: this login, on this site, for this agent.
+pub(crate) const GRANT: (&str, [&str; 3]) = (SIGN_IN_GRANT, ["item", "site", "who"]);

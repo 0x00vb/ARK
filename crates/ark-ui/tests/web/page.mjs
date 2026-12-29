@@ -4998,15 +4998,20 @@ scenarios.vault = async (page) => {
   await shot(page, "vault-settings");
   // An item says who may use it and when it was last used; one Remove takes a yes back.
   const revoked = [];
+  const tried = [];
   await page.route("**/rpc", async (route) => {
     const sent = route.request().postDataJSON();
+    if (sent.method === "vault_try_again") {
+      tried.push(sent.params.id);
+      return route.fulfill({ json: { ok: true, result: null } });
+    }
     if (sent.method === "vault_revoke") {
       revoked.push(sent.params);
       return route.fulfill({ json: { ok: true, result: null } });
     }
     if (sent.method !== "vault_list") return route.continue();
     const got = await (await route.fetch()).json();
-    for (const item of got.result.items) Object.assign(item, { used_ms: Date.UTC(2026, 11, 29, 12), allowed: [{ project: "p1", who: "agent:shop", name: "shop", in: "Store" }] });
+    for (const item of got.result.items) Object.assign(item, { used_ms: Date.UTC(2026, 11, 29, 12), held: tried.length ? null : "code", allowed: [{ project: "p1", who: "agent:shop", name: "shop", in: "Store" }] });
     return route.fulfill({ json: got });
   });
   await page.evaluate(() => window.ark.openSettings("vault"));
@@ -5015,6 +5020,11 @@ scenarios.vault = async (page) => {
   assert.match(await form.locator(".vault-used").innerText(), /2026/);
   await page.waitForTimeout(300);
   await shot(page, "vault-allowed");
+  // What stopped it is one button, gone once pressed.
+  const again = form.getByRole("button", { name: "Asked for a code. Try again" });
+  await again.click();
+  await again.waitFor({ state: "detached" });
+  assert.equal(tried.length, 1);
   await form.getByRole("button", { name: "Remove shop" }).click();
   await form.getByText("Every agent asks first").waitFor();
   assert.deepEqual(revoked.map((r) => [r.project, r.who]), [["p1", "agent:shop"]]);

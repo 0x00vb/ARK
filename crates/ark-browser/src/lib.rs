@@ -37,7 +37,7 @@ mod sign_in;
 mod typed;
 pub mod upload;
 
-pub use sign_in::{Login, Logins, Password};
+pub use sign_in::{Login, Logins, NoPassword, Password};
 
 use accounts::{AccountId, Effect, Env, Locks, Pacing, Registry};
 use cdp::Chrome;
@@ -71,6 +71,8 @@ const SECRET_FIELD_JS: &str = include_str!("secret_field.js");
 const PAGE_TEXT: usize = 50_000;
 const ELEMENT_TEXT: usize = 80;
 /// Every string of a page a picture could draw.
+const SIGN_IN_GAP: Duration = Duration::from_secs(60);
+
 const DRAWN_JS: &str = "[location.href, document.title, document.body?.innerText || '', ...[...document.querySelectorAll('input, textarea')].map((el) => el.value), ...[...document.querySelectorAll('*')].flatMap((el) => [...el.attributes].map((a) => a.value))]";
 
 /// `script` with the one test of a password field put where it asks for it.
@@ -84,6 +86,14 @@ fn clip_to(value: &mut Value, max: usize) {
             s.truncate(end);
         }
     }
+}
+
+/// Whether a node of the DOM, or one under it, has a shadow root a page made.
+fn has_shadow_root(node: &Value) -> bool {
+    let list = |key: &str| node[key].as_array().into_iter().flatten();
+    list("shadowRoots").any(|root| root["shadowRootType"] != json!("user-agent"))
+        || list("children").any(has_shadow_root)
+        || node.get("contentDocument").is_some_and(has_shadow_root)
 }
 
 /// Long strings of a page are cut only after [`typed::Typed`] looked at them whole.
@@ -244,8 +254,8 @@ pub struct BrowserService {
     typed: typed::Typed,
     /// The documents (page session, loader) a password was typed into.
     filled: std::sync::Mutex<HashSet<(String, String)>>,
-    /// Logins (id, when its password was given) a site refused.
-    refused: std::sync::Mutex<HashSet<(String, u64)>>,
+    /// The least time between two tries of one kept login.
+    sign_in_gap: Duration,
     #[cfg(any(test, feature = "test-hooks"))]
     chrome_args: Vec<String>,
     env: Env,
@@ -285,7 +295,7 @@ impl BrowserService {
             logins: OnceLock::new(),
             typed: typed::Typed::default(),
             filled: Default::default(),
-            refused: Default::default(),
+            sign_in_gap: SIGN_IN_GAP,
             #[cfg(any(test, feature = "test-hooks"))]
             chrome_args: Vec::new(),
             registry: Registry::new(&root),
@@ -341,6 +351,13 @@ impl BrowserService {
     pub fn allow_private(self: Arc<Self>, yes: bool) -> Arc<Self> {
         let mut s = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("set before sharing"));
         s.private = yes;
+        Arc::new(s)
+    }
+
+    /// The least time between two tries of one kept login (tests).
+    pub fn sign_in_gap(self: Arc<Self>, gap: Duration) -> Arc<Self> {
+        let mut s = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("set before sharing"));
+        s.sign_in_gap = gap;
         Arc::new(s)
     }
 
@@ -1530,11 +1547,9 @@ impl Browser {
         ) else {
             return false;
         };
-        let refused = self.svc.refused.lock().unwrap().clone();
-        logins.kept(&host).is_ok_and(|all| {
-            all.iter()
-                .any(|l| !refused.contains(&(l.id.clone(), l.changed_ms)))
-        })
+        logins
+            .kept(&host)
+            .is_ok_and(|all| all.iter().any(|l| !l.held))
     }
 
     /// Pause the account of `page` for `signal`, give its lock back and tell the person. The
@@ -1784,6 +1799,21 @@ impl Browser {
         if typed_here || self.svc.typed.in_value(&drawn) {
             return Err(tool(
                 "no picture of this page: a kept password was typed into it. browser.read gives its text; a page opened after it can be pictured".into(),
+            ));
+        }
+        // What a shadow root holds is drawn and not searched, closed ones too.
+        let dom = page
+            .chrome
+            .call(
+                Some(&page.session),
+                "DOM.getDocument",
+                json!({ "depth": -1, "pierce": true }),
+            )
+            .await
+            .map_err(tool)?;
+        if has_shadow_root(&dom["root"]) {
+            return Err(tool(
+                "no picture of this page: it hides parts of itself from the check for a kept password. browser.read gives its text".into(),
             ));
         }
         Ok(())
@@ -2400,6 +2430,21 @@ mod tests {
         assert!(error.contains("was lost"), "{error}");
         service.unhold("ceo", &id).await;
         service.hold("ceo", &id).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_value_is_set_only_on_a_page_of_its_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = BrowserService::new(dir.path());
+        assert!(service.browser().is_some(), "this test needs a browser");
+        let page = service.page("t", &Kind::Fresh).await.unwrap();
+        page.eval("document.body.innerHTML = '<input data-ark-step=\"password\">'")
+            .await
+            .unwrap();
+        let refused = page.fill("shop.example.test", "password", "v").await;
+        assert!(refused.unwrap_err().contains("the page changed"));
+        let held = page.eval("document.querySelector('input').value").await;
+        assert_eq!(held.unwrap(), serde_json::json!(""));
     }
 
     #[tokio::test]

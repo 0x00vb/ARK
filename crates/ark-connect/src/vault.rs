@@ -5,10 +5,12 @@
 //! An agent asks with `vault.ask`. The person answers on a card ARK draws; what they type goes
 //! to the host by its own call, so the model hears only whether the item was saved.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use ark_core::{ActionDescriptor, RiskTier};
-use ark_runtime::per_agent::sign_in_class;
+use ark_runtime::per_agent::{sign_in_class, SignInHeld, SignInStop, SIGN_IN_TRIES};
 use ark_runtime::{lasting_grants, remove_lasting_grant};
 use ark_store::Store;
 use ark_tools::{ActionOutput, Adapter, AdapterError, Prepared, RunCtx};
@@ -30,6 +32,10 @@ const MAX_USER: usize = 200;
 const MAX_NOTE: usize = 500;
 const MAX_WHY: usize = 200;
 const MAX_VALUE: usize = 16 * 1024;
+/// How long [`SIGN_IN_TRIES`] tries are counted over.
+const TRIES_MS: u64 = 24 * 60 * 60 * 1000;
+/// How long after `vault.ask` for a site the same is not asked again, when nothing was saved.
+const ASK_AGAIN_MS: u64 = 10 * 60 * 1000;
 
 /// One for every [`Vault`]: a host makes one per call, and two windows write at once.
 static WRITES: Mutex<()> = Mutex::new(());
@@ -52,6 +58,8 @@ pub enum VaultError {
     Exists,
     #[error("that would replace {0}")]
     Replaces(String),
+    #[error("this login is not tried now")]
+    Held(SignInHeld),
     #[error(transparent)]
     Secrets(#[from] ConnectError),
     #[error(transparent)]
@@ -183,6 +191,31 @@ pub struct Item {
     /// When its value was last typed into a sign-in form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub used_ms: Option<u64>,
+    /// Its sign-ins since the person last gave its value or cleared them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tries: Option<Tries>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Tries {
+    /// Within the day that began at `since_ms`.
+    pub count: u32,
+    pub since_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<SignInStop>,
+}
+
+impl Item {
+    /// What keeps it from being tried until the person acts or a day passes. The least gap
+    /// between two tries is not counted here: it ends by itself.
+    pub fn held(&self, now_ms: u64) -> Option<SignInHeld> {
+        let tries = self.tries?;
+        if let Some(stop) = tries.stopped {
+            return Some(SignInHeld::Stopped(stop));
+        }
+        (tries.count >= SIGN_IN_TRIES && now_ms < tries.since_ms + TRIES_MS)
+            .then_some(SignInHeld::TooMany)
+    }
 }
 
 /// An agent the person said may always use an item in one project.
@@ -311,6 +344,7 @@ impl Vault {
             updated_ms: ark_os::time::now_ms(),
             needs_value: false,
             used_ms: old.as_ref().and_then(|i| i.used_ms),
+            tries: None,
         };
         if old.is_none() {
             // The record first: a value never exists without an item that can delete it.
@@ -359,6 +393,7 @@ impl Vault {
         self.secrets.set(&item.id, &value.0)?;
         item.updated_ms = ark_os::time::now_ms();
         item.needs_value = false;
+        item.tries = None;
         self.put(&item)?;
         Ok(item)
     }
@@ -373,22 +408,69 @@ impl Vault {
             .collect())
     }
 
-    /// The password of login `id`, only for its own host, and note that it was used.
-    pub fn password_for(&self, id: &str, host: &str) -> Result<SecretValue, VaultError> {
+    /// The password of login `id`, only for its own host, and note the try. Refused while
+    /// the item is held, or within `gap` of its last try.
+    pub fn password_for(
+        &self,
+        id: &str,
+        host: &str,
+        gap: Duration,
+    ) -> Result<SecretValue, VaultError> {
         let _held = writing();
         let mut item = self.get(id)?;
         if item.kind != Kind::Login || item.site.host() != host || item.site.shared() {
             return Err(VaultError::Site("this login is for another site"));
         }
+        let now = ark_os::time::now_ms();
+        if let Some(held) = item.held(now) {
+            return Err(VaultError::Held(held));
+        }
+        if let (Some(_), Some(last)) = (item.tries, item.used_ms) {
+            let left = (last + gap.as_millis() as u64).saturating_sub(now);
+            if left > 0 {
+                let secs = left.div_ceil(1000);
+                return Err(VaultError::Held(SignInHeld::TooSoon { secs }));
+            }
+        }
         let value = self.secrets.get(&item.id)?.ok_or(VaultError::Empty)?;
-        item.used_ms = Some(ark_os::time::now_ms());
+        let tries = item.tries.filter(|t| now < t.since_ms + TRIES_MS);
+        item.tries = Some(Tries {
+            count: tries.map_or(1, |t| t.count + 1),
+            since_ms: tries.map_or(now, |t| t.since_ms),
+            stopped: None,
+        });
+        item.used_ms = Some(now);
         self.put(&item)?;
         SecretValue::new(value)
     }
 
+    /// Keep what the last try of `id` ended on: no other is made until the person says so.
+    pub fn stopped(&self, id: &str, stop: SignInStop) -> Result<(), VaultError> {
+        let _held = writing();
+        let mut item = self.get(id)?;
+        let tries = item.tries.get_or_insert(Tries {
+            count: 1,
+            since_ms: ark_os::time::now_ms(),
+            stopped: None,
+        });
+        tries.stopped = Some(stop);
+        self.put(&item)
+    }
+
+    /// The person dealt with what held it.
+    pub fn try_again(&self, id: &str) -> Result<Item, VaultError> {
+        let _held = writing();
+        let mut item = self.get(id)?;
+        item.tries = None;
+        self.put(&item)?;
+        Ok(item)
+    }
+
     /// Who may always use item `id`.
     pub fn allowed(&self, id: &str) -> Result<Vec<Allowed>, VaultError> {
-        let class = sign_in_class(id, "");
+        let site = self.get(id)?.site;
+        let class = sign_in_class(id, site.host(), "");
+        let class = class.as_str();
         let mut all = Vec::new();
         for project in self.store.list_projects()? {
             let project = project.id.to_string();
@@ -397,7 +479,7 @@ impl Vault {
                     .into_iter()
                     .filter_map(|g| {
                         Some(Allowed {
-                            who: g.class.strip_prefix(&class)?.to_string(),
+                            who: g.class.strip_prefix(class)?.to_string(),
                             project: project.clone(),
                         })
                     }),
@@ -407,8 +489,10 @@ impl Vault {
     }
 
     /// Take that back: the agent asks again at its next use.
-    pub fn revoke(&self, id: &str, project: &str, who: &str) {
-        remove_lasting_grant(&self.store, project, &sign_in_class(id, who));
+    pub fn revoke(&self, id: &str, project: &str, who: &str) -> Result<(), VaultError> {
+        let class = sign_in_class(id, self.get(id)?.site.host(), who);
+        remove_lasting_grant(&self.store, project, &class);
+        Ok(())
     }
 
     /// Remove an item. Its value goes first and at once.
@@ -417,7 +501,7 @@ impl Vault {
         let item = self.get(id)?;
         self.secrets.delete(&item.id)?;
         for allowed in self.allowed(&item.id)? {
-            self.revoke(&item.id, &allowed.project, &allowed.who);
+            self.revoke(&item.id, &allowed.project, &allowed.who)?;
         }
         self.store.delete_record(RECORD, &item.id)?;
         Ok(item)
@@ -449,6 +533,7 @@ impl Vault {
             user: c.user,
             note: c.note,
             needs_value: true,
+            tries: None,
             ..item
         };
         // Whatever a delete that did not finish left behind.
@@ -460,6 +545,30 @@ impl Vault {
 
 /// `vault.ask`.
 pub struct VaultTool(pub Vault);
+
+/// When each site and kind was last asked for, by any [`VaultTool`].
+static ASKED: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+
+impl VaultTool {
+    /// One `vault.ask` a site: another within [`ASK_AGAIN_MS`] takes something saved since.
+    fn ask_once(&self, ask: &Ask) -> Result<u64, String> {
+        let now = ark_os::time::now_ms();
+        let store = self.0.store.root().display();
+        let key = format!("{store} {:?} {}", ask.kind, ask.site.host());
+        let mut asked = ASKED.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(&then) = asked.get(&key).filter(|&&then| now < then + ASK_AGAIN_MS) {
+            let saved = self.0.list().map_err(|e| e.to_string())?;
+            if !saved
+                .iter()
+                .any(|i| i.kind == ask.kind && i.site == ask.site && i.updated_ms >= then)
+            {
+                return Err(format!("{NOT_GIVEN}: do not ask again now"));
+            }
+        }
+        asked.insert(key, now);
+        Ok(now)
+    }
+}
 
 #[derive(Deserialize)]
 struct Ask {
@@ -502,12 +611,13 @@ impl Adapter for VaultTool {
 
     async fn prepare(&self, _action: &str, input: Value) -> Result<Option<Prepared>, String> {
         let ask: Ask = serde_json::from_value(input).map_err(|e| e.to_string())?;
+        let asked_ms = self.ask_once(&ask)?;
         Ok(Some(Prepared {
             input: json!({
                 "site": ask.site,
                 "kind": ask.kind,
                 "why": ark_os::text::clip(&ask.why.split_whitespace().collect::<Vec<_>>().join(" "), MAX_WHY),
-                "asked_ms": ark_os::time::now_ms(),
+                "asked_ms": asked_ms,
             }),
             items: Vec::new(),
         }))
@@ -618,15 +728,100 @@ mod tests {
             assert!(vault.logins_for(other).unwrap().is_empty(), "{other}");
             assert!(
                 matches!(
-                    vault.password_for(&item.id, other),
+                    vault.password_for(&item.id, other, Duration::ZERO),
                     Err(VaultError::Site(_))
                 ),
                 "{other}"
             );
         }
-        let password = vault.password_for(&item.id, "shop.example.com").unwrap();
+        let password = vault
+            .password_for(&item.id, "shop.example.com", Duration::ZERO)
+            .unwrap();
         assert_eq!(password.expose(), "first");
         assert!(vault.list().unwrap()[0].used_ms.is_some());
+    }
+
+    fn tried(vault: &Vault, id: &str, gap: Duration) -> Option<SignInHeld> {
+        match vault.password_for(id, "example.com", gap) {
+            Ok(_) => None,
+            Err(VaultError::Held(held)) => Some(held),
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    #[test]
+    fn a_login_is_tried_so_often_and_no_more_also_after_a_restart() {
+        let (dir, vault, secrets) = vault();
+        let item = vault
+            .save(login("example.com", "ana"), value("v"), false)
+            .unwrap();
+        let id = item.id.as_str();
+        let hour = Duration::from_secs(3600);
+        assert_eq!(tried(&vault, id, hour), None);
+        assert!(
+            matches!(tried(&vault, id, hour), Some(SignInHeld::TooSoon { secs }) if secs > 3500)
+        );
+        for _ in 1..SIGN_IN_TRIES {
+            assert_eq!(tried(&vault, id, Duration::ZERO), None);
+        }
+        let reopened = || {
+            let store = Arc::new(Store::open(dir.path()).unwrap());
+            Vault::new(store, secrets.clone())
+        };
+        let again = reopened();
+        assert_eq!(tried(&again, id, Duration::ZERO), Some(SignInHeld::TooMany));
+        // A day later it is tried again.
+        let mut item = again.get(id).unwrap();
+        item.tries.as_mut().unwrap().since_ms -= TRIES_MS;
+        again.put(&item).unwrap();
+        assert_eq!(tried(&again, id, Duration::ZERO), None);
+        assert_eq!(again.get(id).unwrap().tries.unwrap().count, 1);
+
+        again.stopped(id, SignInStop::Code).unwrap();
+        let held = Some(SignInHeld::Stopped(SignInStop::Code));
+        assert_eq!(tried(&reopened(), id, Duration::ZERO), held);
+        let fields = login("example.com", "ana");
+        again.edit(id, fields).unwrap();
+        assert_eq!(tried(&again, id, Duration::ZERO), held, "new words for it");
+        // The person says so: at once, no gap either.
+        again.try_again(id).unwrap();
+        assert_eq!(tried(&again, id, hour), None);
+        again.stopped(id, SignInStop::Wrong).unwrap();
+        again.replace(id, value("w")).unwrap();
+        assert_eq!(tried(&again, id, hour), None, "a new password");
+    }
+
+    #[test]
+    fn a_yes_is_for_the_site_the_item_had() {
+        let (_dir, vault, _) = vault();
+        let mut item = vault
+            .save(login("example.com", "ana"), value("v"), false)
+            .unwrap();
+        assert_ne!(
+            sign_in_class(&item.id, "example.com", "chat"),
+            sign_in_class(&item.id, "other.example", "chat")
+        );
+        item.site = Site::parse("other.example").unwrap();
+        vault.put(&item).unwrap();
+        assert!(vault.allowed(&item.id).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_same_is_not_asked_for_again_at_once() {
+        let (_dir, vault, _) = vault();
+        let tool = VaultTool(vault.clone());
+        let ask = |site: &str| {
+            let input = json!({ "site": site, "kind": "login", "why": "w" });
+            tool.prepare(ASK, input)
+        };
+        ask("example.com").await.unwrap();
+        let refused = ask("example.com").await.unwrap_err();
+        assert!(refused.contains("do not ask again"), "{refused}");
+        ask("other.example").await.unwrap();
+        vault
+            .save(login("example.com", "ana"), value("v"), false)
+            .unwrap();
+        ask("example.com").await.unwrap();
     }
 
     #[test]
@@ -649,7 +844,9 @@ mod tests {
         vault.put(&item).unwrap();
         secrets.set(&item.id, "v").unwrap();
         assert!(vault.logins_for("github.io").unwrap().is_empty());
-        assert!(vault.password_for(&item.id, "github.io").is_err());
+        assert!(vault
+            .password_for(&item.id, "github.io", Duration::ZERO)
+            .is_err());
         assert!(vault
             .save(login("ana.github.io", "ana"), value("v"), false)
             .is_ok());

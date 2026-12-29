@@ -1512,17 +1512,31 @@ impl ark_browser::Logins for VaultLogins {
         Ok(kept
             .into_iter()
             .map(|i| ark_browser::Login {
+                held: i.held(ark_os::time::now_ms()).is_some(),
                 id: i.id,
                 name: i.name,
                 user: i.user,
-                changed_ms: i.updated_ms,
             })
             .collect())
     }
 
-    fn password(&self, id: &str, host: &str) -> Result<ark_browser::Password, String> {
-        let value = self.0.password_for(id, host).map_err(|e| e.to_string())?;
+    fn password(
+        &self,
+        id: &str,
+        host: &str,
+        gap: std::time::Duration,
+    ) -> Result<ark_browser::Password, ark_browser::NoPassword> {
+        use ark_browser::NoPassword;
+        use ark_connect::vault::VaultError;
+        let value = self.0.password_for(id, host, gap).map_err(|e| match e {
+            VaultError::Held(held) => NoPassword::Held(held),
+            e => NoPassword::Failed(e.to_string()),
+        })?;
         Ok(ark_browser::Password::new(value.expose().to_string()))
+    }
+
+    fn stopped(&self, id: &str, stop: ark_runtime::per_agent::SignInStop) -> Result<(), String> {
+        self.0.stopped(id, stop).map_err(|e| e.to_string())
     }
 }
 

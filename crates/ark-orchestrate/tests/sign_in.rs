@@ -44,6 +44,7 @@ fn model() -> Arc<MockProvider> {
             .filter(|m| m.tool_call_id.is_some())
             .map(|m| m.content.as_str())
             .collect();
+        let said = |text: &str| req.messages.iter().any(|m| m.content.contains(text));
         let call = |name: &str, arguments| {
             vec![ToolCall {
                 id: format!("c{}", results.len()),
@@ -52,6 +53,26 @@ fn model() -> Arc<MockProvider> {
             }]
         };
         let (content, tool_calls) = match results.len() {
+            0 if said("have the helper") => (
+                String::new(),
+                call(
+                    "agents.delegate",
+                    json!({ "to": "helper", "objective": "sign in" }),
+                ),
+            ),
+            _ if said("have the helper") => ("done".into(), vec![]),
+            0 if said("every hour from now") => (
+                String::new(),
+                call("load_action", json!({ "name": "agents.schedule" })),
+            ),
+            1 if said("every hour from now") => (
+                String::new(),
+                call(
+                    "agents.schedule",
+                    json!({ "objective": "sign in", "every_minutes": 60 }),
+                ),
+            ),
+            _ if said("every hour from now") => (results[1].to_string(), vec![]),
             0 => (
                 String::new(),
                 call(
@@ -79,15 +100,16 @@ struct World {
     item: String,
 }
 
-async fn world(answer: Option<ApprovalDecision>) -> Option<World> {
-    if ark_sdk::prelude::ark_browser::cdp::find_browser().is_none() {
-        eprintln!("skipped: no Chromium-family browser here");
-        return None;
-    }
+async fn world(answer: Option<ApprovalDecision>) -> World {
+    assert!(
+        ark_sdk::prelude::ark_browser::cdp::find_browser().is_some(),
+        "these tests need a Chromium-family browser (ARK_BROWSER_BIN names one)"
+    );
     let site = site::site().await;
     let dir = tempfile::tempdir().unwrap();
     let browser = BrowserService::new(dir.path().join("browser"))
         .allow_private(true)
+        .sign_in_gap(Duration::ZERO)
         .chrome_args(site.chrome_args());
     let secrets = Arc::new(MemorySecrets::default());
     let model = model();
@@ -124,18 +146,19 @@ async fn world(answer: Option<ApprovalDecision>) -> Option<World> {
         .build()
         .unwrap();
     for name in ["a", "helper"] {
-        orch.spawn(AgentSpec::new(name).model("m").tools(["browser.*"]))
-            .await
-            .unwrap();
+        let spec = AgentSpec::new(name)
+            .model("m")
+            .tools(["browser.*", "agents.schedule"]);
+        orch.spawn(spec.delegates_to(["helper"])).await.unwrap();
     }
-    Some(World {
+    World {
         _dir: dir,
         site,
         orch,
         person,
         vault,
         item,
-    })
+    }
 }
 
 async fn run(w: &World, agent: &str, spec: TaskSpec) -> String {
@@ -145,29 +168,32 @@ async fn run(w: &World, agent: &str, spec: TaskSpec) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_yes_is_for_one_agent_one_login_until_it_is_taken_back() {
-    let Some(w) = world(Some(ApprovalDecision::AllowAlways)).await else {
-        return;
-    };
+    let w = world(Some(ApprovalDecision::AllowAlways)).await;
     let asked = || w.person.asked.lock().unwrap().len();
     let out = run(&w, "a", TaskSpec::new("sign in")).await;
     assert!(out.contains("signed in"), "{out}");
     let first = w.person.asked.lock().unwrap()[0].clone();
     assert_eq!(first.agent.as_deref(), Some("a"));
-    assert_eq!(first.class, format!("vault-sign-in:{}@agent:a", w.item));
+    assert_eq!(
+        first.class,
+        format!("vault-sign-in:{}@{HOST}@agent:a", w.item)
+    );
     assert_eq!(
         (&first.input["site"], &first.input["name"]),
         (&json!(HOST), &json!("Shop"))
     );
     run(&w, "a", TaskSpec::new("again")).await;
     assert_eq!(asked(), 1, "the lasting yes covers it");
-    // Another agent, as a helper is, asks for itself.
+    // Another agent asks for itself.
     run(&w, "helper", TaskSpec::new("sign in")).await;
     assert_eq!(asked(), 2);
     let allowed = w.vault.allowed(&w.item).unwrap();
     let mut who: Vec<&str> = allowed.iter().map(|a| a.who.as_str()).collect();
     who.sort();
     assert_eq!(who, ["agent:a", "agent:helper"]);
-    w.vault.revoke(&w.item, &allowed[0].project, "agent:a");
+    w.vault
+        .revoke(&w.item, &allowed[0].project, "agent:a")
+        .unwrap();
     run(&w, "a", TaskSpec::new("after")).await;
     assert_eq!(asked(), 3);
     assert_eq!(w.site.given_to(HOST), 4);
@@ -175,7 +201,7 @@ async fn a_yes_is_for_one_agent_one_login_until_it_is_taken_back() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_scheduled_run_with_nobody_there_waits_as_needs_you() {
-    let Some(w) = world(None).await else { return };
+    let w = world(None).await;
     let schedule = w
         .orch
         .schedule("a", TaskSpec::new("sign in"), When::every_minutes(10))
@@ -198,12 +224,58 @@ async fn a_scheduled_run_with_nobody_there_waits_as_needs_you() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn work_from_another_computer_is_neither_asked_about_nor_signed_in() {
-    let Some(w) = world(Some(ApprovalDecision::AllowAlways)).await else {
-        return;
-    };
+    let w = world(Some(ApprovalDecision::AllowAlways)).await;
     let mut spec = TaskSpec::new("sign in");
     spec.from_computer = true;
     let out = run(&w, "a", spec).await;
+    assert!(out.contains("another computer"), "{out}");
+    assert!(w.person.asked.lock().unwrap().is_empty());
+    assert_eq!(w.site.given_to(HOST), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_helper_is_asked_for_itself() {
+    let w = world(Some(ApprovalDecision::AllowAlways)).await;
+    run(&w, "a", TaskSpec::new("sign in")).await;
+    run(&w, "a", TaskSpec::new("have the helper do it")).await;
+    let asked = w.person.asked.lock().unwrap();
+    let who: Vec<_> = asked.iter().map(|r| r.agent.as_deref()).collect();
+    assert_eq!(who, [Some("a"), Some("helper")]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_goes_takes_its_yes_with_it() {
+    let w = world(Some(ApprovalDecision::AllowAlways)).await;
+    run(&w, "a", TaskSpec::new("sign in")).await;
+    run(&w, "helper", TaskSpec::new("sign in")).await;
+    w.orch.terminate("a").await.unwrap();
+    let allowed = w.vault.allowed(&w.item).unwrap();
+    let who: Vec<&str> = allowed.iter().map(|a| a.who.as_str()).collect();
+    assert_eq!(who, ["agent:helper"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schedule_set_by_work_from_another_computer_is_lent_nothing() {
+    let w = world(Some(ApprovalDecision::AllowAlways)).await;
+    // As the host marks a turn another computer handed on.
+    let mut spec = TaskSpec::new("check it every hour from now");
+    spec.from_computer = true;
+    spec.handed = Some(ark_core::ExecutionMode::Auto);
+    let told = run(&w, "a", spec).await;
+    let schedules = w.orch.schedules();
+    assert_eq!(schedules.len(), 1, "{told}");
+    // As it is kept: a restart reads the same.
+    let kept = serde_json::to_value(&schedules[0]).unwrap();
+    let kept: ark_orchestrate::ScheduleRecord = serde_json::from_value(kept).unwrap();
+    assert!(kept.task.from_computer);
+    let run = w.orch.run_schedule_now(&schedules[0].id).await.unwrap();
+    for _ in 0..600 {
+        if w.orch.task(&run).is_some_and(|t| t.state.is_final()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let out = w.orch.task(&run).unwrap().result.unwrap_or_default();
     assert!(out.contains("another computer"), "{out}");
     assert!(w.person.asked.lock().unwrap().is_empty());
     assert_eq!(w.site.given_to(HOST), 0);

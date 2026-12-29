@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ark_connect::MemorySecrets;
+use ark_interact::ark_orchestrate::Orchestrator;
 use ark_interact::App;
 use ark_model::{Completion, MockProvider, ToolCall, Usage};
 use ark_sdk::prelude::ark_browser::BrowserService;
@@ -53,12 +54,17 @@ fn model() -> Arc<MockProvider> {
                 arguments,
             }]
         };
+        let code = req
+            .messages
+            .iter()
+            .any(|m| m.content.contains("with a code"));
+        let path = if code { "code" } else { "login" };
         let (content, tool_calls) = match n % 3 {
             0 => (
                 String::new(),
                 call(
                     "browser.open",
-                    json!({ "url": format!("https://{HOST}/login") }),
+                    json!({ "url": format!("https://{HOST}/{path}") }),
                 ),
             ),
             1 => (String::new(), call("browser.sign_in", json!({}))),
@@ -138,12 +144,146 @@ async fn say(host: &Arc<Host>) {
         .unwrap();
 }
 
+/// A window over `dir` that keeps the login of the test site.
+async fn window(dir: &Path, site: &site::Site) -> (Arc<Host>, Arc<MockProvider>, Value) {
+    assert!(
+        ark_sdk::prelude::ark_browser::cdp::find_browser().is_some(),
+        "these tests need a Chromium-family browser (ARK_BROWSER_BIN names one)"
+    );
+    let browser = BrowserService::new(dir.join("browser"))
+        .allow_private(true)
+        .sign_in_gap(Duration::ZERO)
+        .chrome_args(site.chrome_args());
+    let model = model();
+    let ark = Ark::builder()
+        .store_root(dir.join("store"))
+        .provider(model.clone())
+        .connections(true)
+        .secrets(Arc::new(MemorySecrets::default()))
+        .browser_with(browser)
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let app = App::new("Vault")
+        .ark(ark)
+        .orchestrate(|ark, project, gate| {
+            Ok(Orchestrator::builder(ark, project)
+                .approvals(gate)
+                .build()?)
+        });
+    let (host, _served) = ArkUi::new(app)
+        .serve_background("127.0.0.1:0")
+        .await
+        .unwrap();
+    let saved =
+        json!({ "kind": "login", "site": HOST, "name": "Shop", "user": USER, "value": PASSWORD });
+    let item = host.call("vault_save", saved).await.unwrap();
+    (host, model, item["id"].clone())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_code_stops_the_login_until_the_person_says_try_again() {
+    let site = site::site().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (host, _model, id) = window(dir.path(), &site).await;
+    let seen = record(&host);
+    let ask_code = || async {
+        host.call("send", json!({ "text": "sign me in with a code" }))
+            .await
+            .unwrap();
+    };
+    ask_code().await;
+    let ask = until(&seen, "approval", 0).await;
+    host.call(
+        "approve",
+        json!({ "id": ask["id"], "decision": "allow_always" }),
+    )
+    .await
+    .unwrap();
+    until(&seen, "turn_finished", 0).await;
+    assert_eq!(site.given_to(HOST), 1);
+    let listed = host.call("vault_list", json!({})).await.unwrap();
+    assert_eq!(listed["items"][0]["held"], "code");
+
+    ask_code().await;
+    let done = until(&seen, "turn_finished", 1).await;
+    assert!(done.to_string().contains("needs you: code"), "{done}");
+    assert_eq!(site.given_to(HOST), 1, "no second code is asked for");
+
+    host.call("vault_try_again", json!({ "id": id }))
+        .await
+        .unwrap();
+    let listed = host.call("vault_list", json!({})).await.unwrap();
+    assert_eq!(listed["items"][0]["held"], Value::Null);
+    ask_code().await;
+    until(&seen, "turn_finished", 2).await;
+    assert_eq!(site.given_to(HOST), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_handed_on_by_another_computer_is_lent_nothing() {
+    let site = site::site().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (host, model, _) = window(dir.path(), &site).await;
+    let seen = record(&host);
+    let location = host.call("summary", json!({})).await.unwrap()["location"].clone();
+    let project = |kind: &'static str, input: Value| {
+        let (host, location) = (host.clone(), location.clone());
+        async move {
+            let reference = json!({ "location": location, "kind": "project", "id": "" });
+            let operation = json!({ "kind": kind, "input": input });
+            host.call(
+                "resource",
+                json!({ "ref": reference, "operation": operation }),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    project(
+        "spawn_agent",
+        json!({ "spec": { "name": "a", "tools": ["browser.*"] } }),
+    )
+    .await;
+    project(
+        "submit_task",
+        json!({
+            "agent": "a", "request_id": "r1", "task": { "objective": "sign in" },
+            "handed": true, "mode": "auto",
+        }),
+    )
+    .await;
+    for _ in 0..3000 {
+        let told = model.recorded().iter().any(|r| {
+            r.messages
+                .iter()
+                .any(|m| m.content.contains("another computer"))
+        });
+        if told {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let requests = model.recorded();
+    assert!(
+        requests.iter().any(|r| r
+            .messages
+            .iter()
+            .any(|m| m.content.contains("another computer"))),
+        "{:?}",
+        requests.last()
+    );
+    assert_eq!(count(&seen, "approval"), 0);
+    assert_eq!(site.given_to(HOST), 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_signs_in_after_a_yes_and_nothing_holds_the_password() {
-    if ark_sdk::prelude::ark_browser::cdp::find_browser().is_none() {
-        eprintln!("skipped: no Chromium-family browser here");
-        return;
-    }
+    assert!(
+        ark_sdk::prelude::ark_browser::cdp::find_browser().is_some(),
+        "these tests need a Chromium-family browser (ARK_BROWSER_BIN names one)"
+    );
     let log = Log::default();
     let writer = log.clone();
     tracing_subscriber::fmt()
@@ -157,6 +297,7 @@ async fn an_agent_signs_in_after_a_yes_and_nothing_holds_the_password() {
     let profiles = tempfile::tempdir().unwrap();
     let browser = BrowserService::new(profiles.path())
         .allow_private(true)
+        .sign_in_gap(Duration::ZERO)
         .chrome_args(site.chrome_args());
     let model = model();
     let ark = Ark::builder()
@@ -194,7 +335,9 @@ async fn an_agent_signs_in_after_a_yes_and_nothing_holds_the_password() {
     assert_eq!(ask["title"], "ARK wants to:", "{ask}");
     assert_eq!(
         ask["line"],
-        format!("Sign in to {HOST} with the login Shop ({USER})")
+        format!(
+            "Sign in to {HOST} with the login Shop ({USER})\n  Agents can then act as you there, and on sites that use this sign-in, until it is signed out"
+        )
     );
     let labels: Vec<&str> = ask["choices"]
         .as_array()
@@ -230,12 +373,17 @@ async fn an_agent_signs_in_after_a_yes_and_nothing_holds_the_password() {
     approve(ask, "deny").await;
     until(&seen, "turn_finished", 2).await;
     assert_eq!(site.given_to(HOST), 2, "a no types nothing");
+    say(&host).await;
+    until(&seen, "turn_finished", 3).await;
+    assert_eq!(count(&seen, "approval"), 2, "not asked again at once");
+    assert_eq!(site.given_to(HOST), 2);
+    host.call("new_session", json!({})).await.unwrap();
 
     // Deleting the item takes its lasting yes with it.
     say(&host).await;
     let ask = until(&seen, "approval", 2).await;
     approve(ask, "allow_always").await;
-    until(&seen, "turn_finished", 3).await;
+    until(&seen, "turn_finished", 4).await;
     let gone = host
         .call("vault_delete", json!({ "id": id }))
         .await

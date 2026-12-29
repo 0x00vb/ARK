@@ -9,6 +9,16 @@ import { emptyState } from "./empty.js";
 const KINDS = { login: "Login", token: "Token" };
 const SECRET = { login: "Password", token: "Token" };
 const MAX_FILE = 5 * 1024 * 1024;
+// Why a login is not tried, as its button says it.
+const HELD = {
+  wrong: "Wrong user or password",
+  code: "Asked for a code",
+  captcha: "Asked for a captcha",
+  checkpoint: "Asked to check it was you",
+  refused: "The site refused",
+  form: "No sign-in form ARK can use",
+  too_many: "Tried too often today",
+};
 
 function input(name, { type = "text", value = "", placeholder = "", max } = {}) {
   return h("input.sched-input", { type, name, value, placeholder, maxlength: max || null, autocomplete: "off", autocorrect: "off", autocapitalize: "off", spellcheck: "false", "aria-label": name });
@@ -348,6 +358,14 @@ function section(el, ark) {
       userField,
       field("Note", note),
       secretField,
+      item?.held ? h("button.btn.ghost.small.vault-again", { type: "button", onclick: async (e) => {
+        const button = e.currentTarget;
+        button.disabled = true;
+        if (!(await run(() => ark.call("vault_try_again", { id: item.id })))) return void (button.disabled = false);
+        item.held = null;
+        button.remove();
+        await load();
+      } }, `${HELD[item.held]}. Try again`) : null,
       item?.kind === "login" ? allowedRows(item) : null,
       item?.used_ms ? h("div.sect-field", h("span", "Last used"), h("span.vault-used", new Date(item.used_ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))) : null,
       over,

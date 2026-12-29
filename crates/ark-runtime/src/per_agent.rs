@@ -16,11 +16,12 @@ use crate::distill::Distiller;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Caller {
     /// The person's chat with ARK.
-    #[default]
     Chat,
     /// An agent of this computer.
     Agent(String),
-    /// Work an agent on another computer, or an outside program, asked for.
+    /// Work an agent on another computer, or an outside program, asked for. Also who a tool
+    /// acts for until it is told: a forgotten caller is lent nothing.
+    #[default]
     Elsewhere,
 }
 
@@ -38,9 +39,33 @@ impl Caller {
 /// The approval group of a sign-in with a kept login.
 pub const SIGN_IN_GRANT: &str = "vault-sign-in";
 
-/// The approval class [`ark_core::GrantKey`] makes of `item` and `who`.
-pub fn sign_in_class(item: &str, who: &str) -> String {
-    format!("{SIGN_IN_GRANT}:{item}@{who}")
+/// The approval class [`ark_core::GrantKey`] makes of `item`, `site` and `who`.
+pub fn sign_in_class(item: &str, site: &str, who: &str) -> String {
+    format!("{SIGN_IN_GRANT}:{item}@{site}@{who}")
+}
+
+/// What a sign-in with a kept login ended on: it is not tried again until the person says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInStop {
+    Wrong,
+    Code,
+    Captcha,
+    Checkpoint,
+    Refused,
+    /// No form ARK can check and send.
+    Form,
+}
+
+/// The tries of one kept login in a day, whatever they ended on.
+pub const SIGN_IN_TRIES: u32 = 5;
+
+/// Why a kept login is not tried now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignInHeld {
+    Stopped(SignInStop),
+    TooMany,
+    TooSoon { secs: u64 },
 }
 
 /// Who a turn's tools act for.

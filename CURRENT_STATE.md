@@ -6,7 +6,7 @@
 | Change | Slice 1: `ark_connect::vault`, `vault.ask` and its card, Settings, Vault. Slice 2: `browser.sign_in` (`ark-browser` `sign_in.rs`, `typed.rs`), the yes per agent, who may use an item and when it was used |
 | Checks | clippy `-D warnings` on the workspace, hygiene, tests of `ark-browser`, `ark-connect`, `ark-core`, `ark-runtime`, `ark-sdk`, `ark-interact`, `ark-orchestrate`, `ark-computer`, `ark-ui`, and the Vault page scenario pass. Nine protections were removed one at a time and each made its test fail. Node page tests: `icons-family` fails (icon count, nothing here touches it). Full `ci.sh` not run |
 | Not verified | A real site, a live model, the real keychain, Desktop's window, a real phone |
-| Next | Tokens (plan condition 2). An independent security review of the sign-in |
+| Next | Tokens (plan condition 2). The security review's points 1 to 10 are fixed (`../board/evidence/vault-social-20261228/REVIEW-SLICE2.md`); a second look at the interception before real accounts |
 
 # Core 0.76.0: a rail beside the list, one line for changed files, plugins anyone's agent can change (2026-12-29)
 

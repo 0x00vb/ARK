@@ -1579,6 +1579,26 @@ mod tests {
     }
 
     #[test]
+    fn what_work_from_another_computer_leads_to_is_lent_nothing() {
+        let mut spec = said();
+        spec.from_computer = true;
+        let remote = record("t-remote", &spec);
+        let mut helper = record("t-helper", &said());
+        helper.parent = Some("t-remote".into());
+        let mut next = record("t-next", &said());
+        next.continues = Some("t-helper".into());
+        let mut spec = said();
+        spec.outside = "a program".into();
+        let program = record("t-program", &spec);
+        let own = record("t-own", &said());
+        let st = state(vec![remote, helper, next, program, own]);
+        for task in ["t-remote", "t-helper", "t-next", "t-program"] {
+            assert!(crate::orchestrator::from_elsewhere(&st, task), "{task}");
+        }
+        assert!(!crate::orchestrator::from_elsewhere(&st, "t-own"));
+    }
+
+    #[test]
     fn work_handed_on_follows_its_chat_as_far_as_the_sender_did_and_a_continuation_with_it() {
         use ark_core::ExecutionMode::{Auto, Manual, Plan};
         let mut spec = said();

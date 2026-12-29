@@ -3747,6 +3747,9 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
 .vault-replaces:empty { display: none; }
 .vault-kinds { display: flex; gap: 16px; font-size: 14px; }
 .vault-kind { display: inline-flex; align-items: center; gap: 6px; }
+.vault-allowed { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.vault-who { display: flex; align-items: center; gap: 8px; }
+.vault-who-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .vault-replace { display: flex; justify-content: flex-end; margin-top: 8px; }
 .vault-right { display: inline-flex; gap: 8px; margin-left: auto; }
 .vault-picks { display: flex; flex-direction: column; max-height: 360px; overflow-y: auto; }

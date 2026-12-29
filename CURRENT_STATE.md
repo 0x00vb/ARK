@@ -1,12 +1,12 @@
-# On branch vault, not tagged: the Vault, slice 1 (ADR 0179) (2026-12-29)
+# On branch vault, not tagged: the Vault, slice 1 and the login half of slice 2 (ADR 0179) (2026-12-29)
 
 | Item | State |
 |---|---|
 | Plan | `../board/evidence/vault-social-20261228/PLAN.md`. Branch `vault`, worktree `ark-vault` |
-| Change | `ark_connect::vault`, `vault.ask` and its card, Settings, Vault with CSV import. No action uses a saved value |
-| Checks | After the security review's fixes (c22cb20e): clippy `-D warnings`, hygiene, page scenarios 79 of 79, node 75 of 75, WebKit 469 of 470 (1 skipped), `ark-ui` and `ark-connect` 629 of 630. The one, `places` `the_window_adds_a_computer`, fails with page tests on since 0.68.0. Full `ci.sh` not run |
-| Not verified | A live model calling `vault.ask`, the real keychain, Desktop's window, a real phone |
-| Next | Slice 2 (fill a login, use a token) with the plan's conditions 1, 2, 4, 5, 7. An independent security review |
+| Change | Slice 1: `ark_connect::vault`, `vault.ask` and its card, Settings, Vault. Slice 2: `browser.sign_in` (`ark-browser` `sign_in.rs`, `typed.rs`), the yes per agent, who may use an item and when it was used |
+| Checks | See the last commit of the branch. Full `ci.sh` not run |
+| Not verified | A real site, a live model, the real keychain, Desktop's window, a real phone |
+| Next | Tokens (plan condition 2). An independent security review of the sign-in |
 
 # Core 0.75.0: another computer reads like this one, Plan in the side pane (2026-12-28)
 

@@ -29,7 +29,7 @@ use ark_core::{
 };
 use ark_model::session::SubscriptionRuntime;
 use ark_model::Provider;
-use ark_runtime::per_agent::{Owner, PerAgent};
+use ark_runtime::per_agent::{Caller, Owner, PerAgent};
 use ark_runtime::router::CurrentModel;
 use ark_runtime::skills;
 use ark_runtime::{
@@ -852,6 +852,7 @@ impl Ark {
         all.extend(self.agent_tools(&Owner {
             name: owner,
             model: router.provider(Role::Plan),
+            caller: Caller::Chat,
         }));
         all
     }
@@ -883,6 +884,7 @@ impl Ark {
         let owner = Owner {
             name: owner,
             model: router.provider(Role::Plan),
+            caller: Caller::Chat,
         };
         if !self
             .per_agent
@@ -1440,6 +1442,10 @@ impl ArkBuilder {
             None => None,
         };
         if let Some(svc) = &browser {
+            if let Some(c) = &connections {
+                let vault = ark_connect::Vault::new(engine.store.clone(), c.secret_store());
+                svc.keep_logins(Arc::new(VaultLogins(vault)));
+            }
             // Agents open the pages their project's own processes serve (ADR 0046). A weak
             // handle: what runs still stops with the runtime.
             if let Some(p) = &processes {
@@ -1493,6 +1499,29 @@ impl ArkBuilder {
             browser,
             workers,
         })
+    }
+}
+
+/// The Vault as the Browser reads it (ADR 0179). Its errors say nothing of a value.
+struct VaultLogins(ark_connect::Vault);
+
+impl ark_browser::Logins for VaultLogins {
+    fn kept(&self, host: &str) -> Result<Vec<ark_browser::Login>, String> {
+        let kept = self.0.logins_for(host).map_err(|e| e.to_string())?;
+        Ok(kept
+            .into_iter()
+            .map(|i| ark_browser::Login {
+                id: i.id,
+                name: i.name,
+                user: i.user,
+                changed_ms: i.updated_ms,
+            })
+            .collect())
+    }
+
+    fn password(&self, id: &str, host: &str) -> Result<ark_browser::Password, String> {
+        let value = self.0.password_for(id, host).map_err(|e| e.to_string())?;
+        Ok(ark_browser::Password::new(value.expose().to_string()))
     }
 }
 

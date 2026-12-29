@@ -4670,7 +4670,8 @@ impl Host {
                     // An agent on another computer handed it on (ADR 0140): not the person's
                     // turn, in the stricter of the sending turn's mode and its chat's, and it
                     // reaches no further. A sender that names no mode asks.
-                    if input["handed"].as_bool() == Some(true) {
+                    task.from_computer = input["handed"].as_bool() == Some(true);
+                    if task.from_computer {
                         task.person = false;
                         task.group_turn = false;
                         task.handed = Some(match input["mode"].as_str() {
@@ -5425,6 +5426,33 @@ impl Host {
     fn kept_vault(&self) -> anyhow::Result<Vault> {
         self.vault()
             .ok_or_else(|| anyhow::anyhow!("this app keeps no logins"))
+    }
+
+    /// Every item, with the agents that may always use it and the project each was allowed in.
+    fn vault_items(&self, vault: &Vault) -> anyhow::Result<Vec<Value>> {
+        let projects = self.engine.store.list_projects()?;
+        vault
+            .list()?
+            .into_iter()
+            .map(|item| {
+                let allowed: Vec<Value> = vault
+                    .allowed(&item.id)?
+                    .into_iter()
+                    .map(|a| {
+                        let project = projects.iter().find(|p| p.id.as_str() == a.project);
+                        json!({
+                            "project": a.project,
+                            "who": a.who,
+                            "name": a.who.strip_prefix("agent:").unwrap_or("ARK"),
+                            "in": project.map(|p| p.name.as_str()),
+                        })
+                    })
+                    .collect();
+                let mut shown = serde_json::to_value(&item)?;
+                shown["allowed"] = json!(allowed);
+                Ok(shown)
+            })
+            .collect()
     }
 
     /// Keep an item: a new one, the one a `vault.ask` question wants, or (with `id` and no
@@ -6415,7 +6443,7 @@ impl Host {
             // The Vault (ADR 0179). A value comes in on `vault_save` or `vault_replace` and
             // goes to the secret store; no call gives one back, and nothing is emitted.
             "vault_list" => match self.vault() {
-                Some(vault) => Ok(json!({ "can_save": true, "items": vault.list()? })),
+                Some(vault) => Ok(json!({ "can_save": true, "items": self.vault_items(&vault)? })),
                 None => Ok(json!({ "can_save": false, "items": [] })),
             },
             "vault_save" => self.vault_save(params),
@@ -6423,6 +6451,11 @@ impl Host {
                 .kept_vault()?
                 .replace(&s("id"), given_value(params)?)?)),
             "vault_delete" => Ok(json!(self.kept_vault()?.delete(&s("id"))?)),
+            "vault_revoke" => {
+                self.kept_vault()?
+                    .revoke(&s("id"), &s("project"), &s("who"));
+                Ok(Value::Null)
+            }
             "vault_restore" => Ok(json!(self
                 .kept_vault()?
                 .restore(serde_json::from_value(params["item"].clone())?)?)),

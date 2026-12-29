@@ -202,6 +202,7 @@ impl Labels {
             .or_else(|| schedule_approval(&request.action, &request.input))
             .or_else(|| image_approval(&request.action, &request.input))
             .or_else(|| vault_approval(&request.action, &request.input))
+            .or_else(|| sign_in_approval(&request.action, &request.input))
             .or_else(|| browser_approval(&request.action, &request.input))
             .or_else(|| runtime_label(&request.action, &request.input))
             .unwrap_or_else(|| request.preview.clone())
@@ -267,6 +268,22 @@ fn agents_approval(request: &ApprovalRequest) -> Option<String> {
     Some(match after.as_slice() {
         [only] => format!("Put {who} in {only}"),
         _ => format!("Change {who}"),
+    })
+}
+
+/// Who asks is in the headline; this says which login, on which site.
+fn sign_in_approval(action: &str, input: &Value) -> Option<String> {
+    let text = |key: &str| clip(input.get(key).and_then(Value::as_str).unwrap_or(""), 100);
+    (action == "browser.sign_in").then(|| {
+        let user = match text("user") {
+            user if user.is_empty() => user,
+            user => format!(" ({user})"),
+        };
+        format!(
+            "Sign in to {} with the login {}{user}",
+            text("site"),
+            text("name")
+        )
     })
 }
 

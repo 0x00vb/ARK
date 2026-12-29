@@ -250,6 +250,32 @@ function section(el, ark) {
     if (!items.length && !work.firstChild) rest.append(emptyState({ kind: "quiet", line: "No logins or tokens yet", status: true }));
   };
 
+  /// Who may use a login without being asked, each with a way to take it back.
+  const allowedRows = (item) => {
+    const rows = h("div.vault-allowed");
+    const none = () => { if (!rows.firstChild) rows.append(h("span.vault-asks", "Every agent asks first")); };
+    for (const a of item.allowed || []) {
+      const row = h("div.vault-who",
+        h("span.vault-who-name", a.in ? `${a.name} · ${a.in}` : a.name),
+        h("button.btn.ghost.small", { type: "button", "aria-label": `Remove ${a.name}`, onclick: async (e) => {
+          const button = e.currentTarget;
+          button.disabled = true;
+          try {
+            await ark.call("vault_revoke", { id: item.id, project: a.project, who: a.who });
+          } catch (error) {
+            button.disabled = false;
+            return ark.toast(words(error));
+          }
+          row.remove();
+          item.allowed = item.allowed.filter((other) => other !== a);
+          none();
+        } }, "Remove"));
+      rows.append(row);
+    }
+    none();
+    return h("div.sect-field", h("span", "May use it"), rows);
+  };
+
   /// A new item, or one the person opened.
   const form = (item = null) => {
     let kind = item?.kind || "login";
@@ -322,6 +348,8 @@ function section(el, ark) {
       userField,
       field("Note", note),
       secretField,
+      item?.kind === "login" ? allowedRows(item) : null,
+      item?.used_ms ? h("div.sect-field", h("span", "Last used"), h("span.vault-used", new Date(item.used_ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }))) : null,
       over,
       why,
       h("div.sched-actions",

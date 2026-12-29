@@ -241,6 +241,7 @@ mod tests {
             "vault_replace",
             "vault_delete",
             "vault_restore",
+            "vault_revoke",
         ] {
             let params = json!({ "value": "x" });
             assert!(allowed(method, &params).is_err(), "member: {method}");

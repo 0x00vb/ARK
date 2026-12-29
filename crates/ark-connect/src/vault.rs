@@ -1,6 +1,6 @@
 //! The Vault (ADR 0179): logins and tokens the person keeps. A record says what an item is and
-//! where it is for; its value is only in [`Secrets`], under the item's id. Nothing here gives a
-//! value back: it goes in, and later slices use it inside the host.
+//! where it is for; its value is only in [`Secrets`], under the item's id. No page and no model
+//! gets a value back: the host takes one only to fill a sign-in form on the item's own site.
 //!
 //! An agent asks with `vault.ask`. The person answers on a card ARK draws; what they type goes
 //! to the host by its own call, so the model hears only whether the item was saved.
@@ -8,6 +8,8 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use ark_core::{ActionDescriptor, RiskTier};
+use ark_runtime::per_agent::sign_in_class;
+use ark_runtime::{lasting_grants, remove_lasting_grant};
 use ark_store::Store;
 use ark_tools::{ActionOutput, Adapter, AdapterError, Prepared, RunCtx};
 use serde::{Deserialize, Serialize};
@@ -111,6 +113,20 @@ impl Site {
     pub fn host(&self) -> &str {
         &self.0
     }
+
+    /// A public suffix (`co.uk`) or the root of a host that serves strangers' pages
+    /// (`github.io`, `pages.dev`): nothing is kept for it and nothing is typed there.
+    pub fn shared(&self) -> bool {
+        psl::suffix_str(&self.0) == Some(self.0.as_str())
+    }
+
+    fn own(text: &str) -> Result<Site, VaultError> {
+        let site = Site::parse(text)?;
+        match site.shared() {
+            true => Err(VaultError::Site("not a host that many people share")),
+            false => Ok(site),
+        }
+    }
 }
 
 impl TryFrom<String> for Site {
@@ -129,6 +145,13 @@ impl From<Site> for String {
 /// A password or a token on its way in. It has no `Debug`, `Display` or `Serialize`, and only
 /// this module reads it.
 pub struct SecretValue(String);
+
+impl SecretValue {
+    /// The value, on its way into the secret store or into a sign-in form.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
 
 impl SecretValue {
     pub fn new(text: String) -> Result<SecretValue, VaultError> {
@@ -157,6 +180,17 @@ pub struct Item {
     /// Deleted and brought back: the value went with the delete.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_value: bool,
+    /// When its value was last typed into a sign-in form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used_ms: Option<u64>,
+}
+
+/// An agent the person said may always use an item in one project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Allowed {
+    pub project: String,
+    /// `chat`, or `agent:<name>` ([`ark_runtime::per_agent::Caller::grant_who`]).
+    pub who: String,
 }
 
 /// What an item says about itself: everything but its value.
@@ -182,7 +216,7 @@ struct Checked {
 
 impl Fields {
     fn checked(self) -> Result<Checked, VaultError> {
-        let site = Site::parse(&self.site)?;
+        let site = Site::own(&self.site)?;
         let within = |text: String, max: usize, what: &'static str| {
             let text = text.trim().to_string();
             match text.chars().count() > max {
@@ -276,6 +310,7 @@ impl Vault {
             user: c.user,
             updated_ms: ark_os::time::now_ms(),
             needs_value: false,
+            used_ms: old.as_ref().and_then(|i| i.used_ms),
         };
         if old.is_none() {
             // The record first: a value never exists without an item that can delete it.
@@ -328,11 +363,62 @@ impl Vault {
         Ok(item)
     }
 
+    /// The logins with a value for exactly this host.
+    pub fn logins_for(&self, host: &str) -> Result<Vec<Item>, VaultError> {
+        Ok(self
+            .list()?
+            .into_iter()
+            .filter(|i| i.kind == Kind::Login && !i.needs_value)
+            .filter(|i| i.site.host() == host && !i.site.shared())
+            .collect())
+    }
+
+    /// The password of login `id`, only for its own host, and note that it was used.
+    pub fn password_for(&self, id: &str, host: &str) -> Result<SecretValue, VaultError> {
+        let _held = writing();
+        let mut item = self.get(id)?;
+        if item.kind != Kind::Login || item.site.host() != host || item.site.shared() {
+            return Err(VaultError::Site("this login is for another site"));
+        }
+        let value = self.secrets.get(&item.id)?.ok_or(VaultError::Empty)?;
+        item.used_ms = Some(ark_os::time::now_ms());
+        self.put(&item)?;
+        SecretValue::new(value)
+    }
+
+    /// Who may always use item `id`.
+    pub fn allowed(&self, id: &str) -> Result<Vec<Allowed>, VaultError> {
+        let class = sign_in_class(id, "");
+        let mut all = Vec::new();
+        for project in self.store.list_projects()? {
+            let project = project.id.to_string();
+            all.extend(
+                lasting_grants(&self.store, &project)
+                    .into_iter()
+                    .filter_map(|g| {
+                        Some(Allowed {
+                            who: g.class.strip_prefix(&class)?.to_string(),
+                            project: project.clone(),
+                        })
+                    }),
+            );
+        }
+        Ok(all)
+    }
+
+    /// Take that back: the agent asks again at its next use.
+    pub fn revoke(&self, id: &str, project: &str, who: &str) {
+        remove_lasting_grant(&self.store, project, &sign_in_class(id, who));
+    }
+
     /// Remove an item. Its value goes first and at once.
     pub fn delete(&self, id: &str) -> Result<Item, VaultError> {
         let _held = writing();
         let item = self.get(id)?;
         self.secrets.delete(&item.id)?;
+        for allowed in self.allowed(&item.id)? {
+            self.revoke(&item.id, &allowed.project, &allowed.who);
+        }
         self.store.delete_record(RECORD, &item.id)?;
         Ok(item)
     }
@@ -399,7 +485,7 @@ impl Adapter for VaultTool {
     fn actions(&self) -> Vec<ActionDescriptor> {
         vec![ActionDescriptor::new(
             ASK,
-            "ask the person to keep a login or a token in ARK's Vault. They answer on a card in this chat; you never see the value, and you must not ask for it in a message. No action can use a saved value yet",
+            "ask the person to keep a login or a token in ARK's Vault. They answer on a card in this chat; you never see the value, and you must not ask for it in a message. A kept login is used with browser.sign_in; no action can use a token yet",
             RiskTier::Mutate,
         )
         .person_only()
@@ -513,6 +599,60 @@ mod tests {
         );
         assert_eq!(secrets.get(&item.id).unwrap(), None);
         assert!(matches!(vault.restore(gone), Err(VaultError::Exists)));
+    }
+
+    #[test]
+    fn a_password_is_given_only_for_the_exact_host_of_its_login() {
+        let (_dir, vault, _) = vault();
+        let item = vault
+            .save(login("shop.example.com", "ana"), value("first"), false)
+            .unwrap();
+        assert_eq!(item.used_ms, None);
+        assert_eq!(vault.logins_for("shop.example.com").unwrap().len(), 1);
+        for other in [
+            "example.com",
+            "www.shop.example.com",
+            "shop.example.com.",
+            "shop.example.co",
+        ] {
+            assert!(vault.logins_for(other).unwrap().is_empty(), "{other}");
+            assert!(
+                matches!(
+                    vault.password_for(&item.id, other),
+                    Err(VaultError::Site(_))
+                ),
+                "{other}"
+            );
+        }
+        let password = vault.password_for(&item.id, "shop.example.com").unwrap();
+        assert_eq!(password.expose(), "first");
+        assert!(vault.list().unwrap()[0].used_ms.is_some());
+    }
+
+    #[test]
+    fn a_shared_host_is_neither_kept_nor_typed_into() {
+        let (_dir, vault, secrets) = vault();
+        for shared in ["github.io", "pages.dev", "co.uk"] {
+            assert!(
+                matches!(
+                    vault.save(login(shared, "ana"), value("v"), false),
+                    Err(VaultError::Site(_))
+                ),
+                "{shared}"
+            );
+        }
+        // One kept before the rule.
+        let mut item = vault
+            .save(login("example.com", "ana"), value("v"), false)
+            .unwrap();
+        item.site = Site::parse("github.io").unwrap();
+        vault.put(&item).unwrap();
+        secrets.set(&item.id, "v").unwrap();
+        assert!(vault.logins_for("github.io").unwrap().is_empty());
+        assert!(vault.password_for(&item.id, "github.io").is_err());
+        assert!(vault
+            .save(login("ana.github.io", "ana"), value("v"), false)
+            .is_ok());
     }
 
     #[test]

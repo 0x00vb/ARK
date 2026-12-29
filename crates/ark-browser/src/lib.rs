@@ -24,6 +24,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use ark_core::{ActionDescriptor, RiskTier};
+use ark_runtime::per_agent::Caller;
 use ark_tools::{ActionOutput, Adapter, AdapterError, Result, RunCtx};
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -32,7 +33,11 @@ pub mod accounts;
 pub mod cdp;
 pub mod challenge;
 pub mod get;
+mod sign_in;
+mod typed;
 pub mod upload;
+
+pub use sign_in::{Login, Logins, Password};
 
 use accounts::{AccountId, Effect, Env, Locks, Pacing, Registry};
 use cdp::Chrome;
@@ -46,6 +51,7 @@ pub const BACK: &str = "browser.back";
 pub const SCREENSHOT: &str = "browser.screenshot";
 pub const UPLOAD: &str = "browser.upload";
 pub const WAIT: &str = "browser.wait";
+pub const SIGN_IN: &str = "browser.sign_in";
 pub const ACTIONS: [&str; 6] = [OPEN, READ, CLICK, TYPE, BACK, UPLOAD];
 /// What an error starts with when only the person can go on (a sign-in, a checkpoint, a captcha).
 pub const NEEDS_PERSON: &str = "needs the person";
@@ -61,6 +67,39 @@ const GET_POLL: Duration = Duration::from_millis(250);
 /// How long an agent waits for the signed-in browser before giving up.
 const LEASE_WAIT: Duration = Duration::from_secs(600);
 const SNAPSHOT_JS: &str = include_str!("snapshot.js");
+const SECRET_FIELD_JS: &str = include_str!("secret_field.js");
+const PAGE_TEXT: usize = 50_000;
+const ELEMENT_TEXT: usize = 80;
+/// Every string of a page a picture could draw.
+const DRAWN_JS: &str = "[location.href, document.title, document.body?.innerText || '', ...[...document.querySelectorAll('input, textarea')].map((el) => el.value), ...[...document.querySelectorAll('*')].flatMap((el) => [...el.attributes].map((a) => a.value))]";
+
+/// `script` with the one test of a password field put where it asks for it.
+fn with_secret_field(script: &str) -> String {
+    script.replace("__SECRET_FIELD__", SECRET_FIELD_JS.trim_end())
+}
+
+fn clip_to(value: &mut Value, max: usize) {
+    if let Value::String(s) = value {
+        if let Some((end, _)) = s.char_indices().nth(max) {
+            s.truncate(end);
+        }
+    }
+}
+
+/// Long strings of a page are cut only after [`typed::Typed`] looked at them whole.
+fn clip_page(out: &mut Value) {
+    if let Some(text) = out.get_mut("text") {
+        clip_to(text, PAGE_TEXT);
+    }
+    let elements = out.get_mut("elements").and_then(Value::as_array_mut);
+    for e in elements.into_iter().flatten() {
+        for key in ["name", "value"] {
+            if let Some(v) = e.get_mut(key) {
+                clip_to(v, ELEMENT_TEXT);
+            }
+        }
+    }
+}
 const CARD_TEXT: usize = 800;
 const CARD_ELEMENTS: usize = 40;
 /// A rendered frame crosses runtime links as base64 JSON. Bound it so a malicious or broken
@@ -201,6 +240,14 @@ pub struct BrowserService {
     signed_headless: bool,
     idle: Duration,
     local_pages: OnceLock<LocalPages>,
+    logins: OnceLock<Arc<dyn Logins>>,
+    typed: typed::Typed,
+    /// The documents (page session, loader) a password was typed into.
+    filled: std::sync::Mutex<HashSet<(String, String)>>,
+    /// Logins (id, when its password was given) a site refused.
+    refused: std::sync::Mutex<HashSet<(String, u64)>>,
+    #[cfg(any(test, feature = "test-hooks"))]
+    chrome_args: Vec<String>,
     env: Env,
     registry: Registry,
     locks: Arc<Locks>,
@@ -235,6 +282,12 @@ impl BrowserService {
             signed_headless: std::env::var_os("ARK_BROWSER_HEADLESS").is_some(),
             idle: IDLE,
             local_pages: OnceLock::new(),
+            logins: OnceLock::new(),
+            typed: typed::Typed::default(),
+            filled: Default::default(),
+            refused: Default::default(),
+            #[cfg(any(test, feature = "test-hooks"))]
+            chrome_args: Vec::new(),
             registry: Registry::new(&root),
             locks: Arc::new(Locks::new(&root, env.clone())),
             env,
@@ -310,6 +363,20 @@ impl BrowserService {
     /// shared by two runtimes serves the first one's processes only).
     pub fn serve_local_pages(&self, pages: LocalPages) -> bool {
         self.local_pages.set(pages).is_ok()
+    }
+
+    /// The person's kept logins, for `browser.sign_in` (ADR 0179). The first call wins.
+    pub fn keep_logins(&self, logins: Arc<dyn Logins>) -> bool {
+        self.logins.set(logins).is_ok()
+    }
+
+    /// Extra arguments the browser starts with: a test site's name and certificate. Not in a
+    /// release build.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn chrome_args(self: Arc<Self>, args: Vec<String>) -> Arc<Self> {
+        let mut s = Arc::try_unwrap(self).unwrap_or_else(|_| panic!("set before sharing"));
+        s.chrome_args = args;
+        Arc::new(s)
     }
 
     /// Where ARK's own browser comes from, and its bounds (tests, a mirror).
@@ -396,6 +463,7 @@ impl BrowserService {
         Browser {
             svc: self.clone(),
             owner: owner.to_string(),
+            caller: Caller::default(),
         }
     }
 
@@ -451,7 +519,11 @@ impl BrowserService {
             }
         };
         let headless = !kind.is_signed() || self.signed_headless;
-        let c = Arc::new(Chrome::launch(&bin, &profile, headless).await?);
+        #[cfg(any(test, feature = "test-hooks"))]
+        let args = self.chrome_args.clone();
+        #[cfg(not(any(test, feature = "test-hooks")))]
+        let args: Vec<String> = Vec::new();
+        let c = Arc::new(Chrome::launch_with(&bin, &profile, headless, &args).await?);
         c.call(
             None,
             "Target.setDiscoverTargets",
@@ -1095,7 +1167,7 @@ impl Page {
     }
 
     async fn snapshot(&self) -> std::result::Result<Value, String> {
-        let mut v = self.eval(SNAPSHOT_JS).await?;
+        let mut v = self.eval(&with_secret_field(SNAPSHOT_JS)).await?;
         let lines = v["text"].as_str().map(|t| t.lines().count()).unwrap_or(0);
         v["lines"] = json!(lines);
         Ok(v)
@@ -1178,9 +1250,9 @@ impl Page {
 
     async fn is_password_field(&self, r: u64) -> std::result::Result<bool, String> {
         let v = self
-            .eval(&format!(
-                "(() => {{ const el = document.querySelector('[data-ark-ref=\"{r}\"]'); if (!el || el.tagName !== 'INPUT') return false; const kind = (el.getAttribute('type') || '').toLowerCase(); const auto = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/); return kind === 'password' || auto.includes('current-password') || auto.includes('new-password'); }})()"
-            ))
+            .eval(&with_secret_field(&format!(
+                "__SECRET_FIELD__(document.querySelector('[data-ark-ref=\"{r}\"]'))"
+            )))
             .await?;
         Ok(v == json!(true))
     }
@@ -1262,6 +1334,7 @@ impl Page {
 pub struct Browser {
     svc: Arc<BrowserService>,
     owner: String,
+    caller: Caller,
 }
 
 /// How long a pressed button may take to open a file chooser.
@@ -1273,7 +1346,7 @@ const FILE_INPUTS_JS: &str = r#"(() => {
     let ref = el.getAttribute('data-ark-ref');
     if (!ref) { ref = String(window.__arkNext++); el.setAttribute('data-ark-ref', ref); }
     const label = (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('aria-label') || el.getAttribute('name') || '';
-    return { ref: Number(ref), name: label.replace(/\s+/g, ' ').trim().slice(0, 60), accept: el.getAttribute('accept') || '', multiple: !!el.multiple };
+    return { ref: Number(ref), name: label.replace(/\s+/g, ' ').trim(), accept: el.getAttribute('accept') || '', multiple: !!el.multiple };
   });
 })()"#;
 
@@ -1335,6 +1408,12 @@ fn element_ref(action: &str, input: &Value) -> Result<u64> {
 }
 
 impl Browser {
+    /// Whose work these tools do (who a kept login may be lent to).
+    pub fn acting_for(mut self, caller: Caller) -> Self {
+        self.caller = caller;
+        self
+    }
+
     /// What an action answers while the computer has no browser to use: still getting its own
     /// (a result, not an error: the agent asks again) or none to be had (a tool error).
     /// `None` when there is one.
@@ -1412,13 +1491,61 @@ impl Browser {
     /// a captcha) or the site refused (403, 429), the action fails, the account rests, the
     /// lock goes back and the person is told. ARK types into none of those pages.
     async fn stop_on_challenge(&self, page: &Page) -> Result<()> {
-        let Some(id) = &page.account else {
+        if page.account.is_none() {
             return Ok(());
-        };
-        let probe = page.eval(challenge::PROBE_JS).await.map_err(tool)?;
+        }
+        let probe = page
+            .eval(&with_secret_field(challenge::PROBE_JS))
+            .await
+            .map_err(tool)?;
         let notes = page.chrome.take_responses(&page.session);
         let Some(signal) = challenge::detect(&probe, &notes) else {
             return Ok(());
+        };
+        // A sign-in page ARK keeps the login of is not yet the person's to deal with.
+        if signal.kind == challenge::Kind::Login && self.keeps_login(page).await {
+            return Ok(());
+        }
+        let block = signal.is_block();
+        let reason = signal.reason.clone();
+        let Some(id) = self.pause_account(page, signal).await? else {
+            return Ok(());
+        };
+        Err(tool(if block {
+            format!(
+                "stopped on {id}: {reason}. The account rests (24 hours, 72 after a repeat within a week); nothing more is done on it until then"
+            )
+        } else {
+            format!(
+                "{NEEDS_PERSON}: {id} stopped: {reason}. Nothing was typed. The person deals with it in the browser window and clears the pause; ARK does not confirm or solve a captcha"
+            )
+        }))
+    }
+
+    async fn keeps_login(&self, page: &Page) -> bool {
+        let (Some(logins), Some(host), true) = (
+            self.svc.logins.get(),
+            page.host().await,
+            self.caller.grant_who().is_some(),
+        ) else {
+            return false;
+        };
+        let refused = self.svc.refused.lock().unwrap().clone();
+        logins.kept(&host).is_ok_and(|all| {
+            all.iter()
+                .any(|l| !refused.contains(&(l.id.clone(), l.changed_ms)))
+        })
+    }
+
+    /// Pause the account of `page` for `signal`, give its lock back and tell the person. The
+    /// account paused; `None` for a page that is no account's.
+    async fn pause_account(
+        &self,
+        page: &Page,
+        signal: challenge::Signal,
+    ) -> Result<Option<AccountId>> {
+        let Some(id) = &page.account else {
+            return Ok(None);
         };
         let now = self.svc.env.clock.now_ms();
         let block = signal.is_block();
@@ -1434,21 +1561,11 @@ impl Browser {
         self.svc.attention.send_replace(Some(Attention {
             account: id.to_string(),
             owner: self.owner.clone(),
-            reason: signal.reason.clone(),
+            reason: signal.reason,
             needs_person: !block,
             at_ms: now,
         }));
-        Err(tool(if block {
-            format!(
-                "stopped on {id}: {}. The account rests (24 hours, 72 after a repeat within a week); nothing more is done on it until then",
-                signal.reason
-            )
-        } else {
-            format!(
-                "{NEEDS_PERSON}: {id} stopped: {}. Nothing was typed. The person deals with it in the browser window and clears the pause; ARK does not sign in, confirm or solve a captcha",
-                signal.reason
-            )
-        }))
+        Ok(Some(id.clone()))
     }
 
     /// Before a change on an account: wait out the gap since its last change (inside the
@@ -1613,6 +1730,7 @@ impl Browser {
         use base64::Engine;
         let signed = self.svc.kind_of(&self.owner).await.is_signed();
         let page = self.svc.current(&self.owner).await.map_err(tool)?;
+        self.no_password_drawn(&page).await?;
         let state = page
             .eval("({url: location.href, title: document.title})")
             .await
@@ -1634,10 +1752,54 @@ impl Browser {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(shot["data"].as_str().unwrap_or(""))
             .map_err(|e| tool(format!("the browser returned a bad picture: {e}")))?;
+        // A script may have shown it while the picture was taken.
+        self.no_password_drawn(&page).await?;
         Ok(
             ActionOutput::json(json!({ "url": url, "title": state["title"] }))
                 .with_image("image/jpeg", bytes),
         )
+    }
+
+    /// A picture cannot be searched: none of a document a password was typed into, nor of a
+    /// page whose strings hold one.
+    async fn no_password_drawn(&self, page: &Page) -> Result<()> {
+        if !self.svc.typed.any() {
+            return Ok(());
+        }
+        let tree = page
+            .chrome
+            .call(Some(&page.session), "Page.getFrameTree", json!({}))
+            .await
+            .map_err(tool)?;
+        let loader = tree["frameTree"]["frame"]["loaderId"]
+            .as_str()
+            .unwrap_or("");
+        let typed_here = self
+            .svc
+            .filled
+            .lock()
+            .unwrap()
+            .contains(&(page.session.clone(), loader.to_string()));
+        let drawn = page.apart(DRAWN_JS).await.map_err(tool)?;
+        if typed_here || self.svc.typed.in_value(&drawn) {
+            return Err(tool(
+                "no picture of this page: a kept password was typed into it. browser.read gives its text; a page opened after it can be pictured".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Everything a tool gives back, without any password ARK typed.
+    fn without_passwords(&self, out: Result<ActionOutput>) -> Result<ActionOutput> {
+        match out {
+            Ok(mut out) => {
+                self.svc.typed.hide(&mut out.output);
+                clip_page(&mut out.output);
+                Ok(out)
+            }
+            Err(e) if self.svc.typed.in_text(&e.to_string()) => Err(tool(typed::HIDDEN.into())),
+            Err(e) => Err(e),
+        }
     }
 
     /// `browser.upload`: files of the project into a page's file input, or the chooser a
@@ -1841,8 +2003,12 @@ impl Browser {
                 let text = input["text"].as_str().unwrap_or("");
                 let submit = input["submit"].as_bool().unwrap_or(false);
                 if page.is_password_field(r).await.map_err(tool)? {
+                    let how = match self.svc.logins.get() {
+                        Some(_) => "browser.sign_in fills one the person keeps in the Vault",
+                        None => "The person signs in",
+                    };
                     return Err(tool(format!(
-                        "[{r}] is a password field: ARK does not type passwords. The person signs in"
+                        "[{r}] is a password field: ARK does not type passwords you give. {how}"
                     )));
                 }
                 if submit {
@@ -1887,7 +2053,21 @@ impl Adapter for Browser {
 
     fn actions(&self) -> Vec<ActionDescriptor> {
         let el = |d: &str| json!({ "type": "integer", "description": d });
-        vec![
+        let (group, fields) = sign_in::GRANT;
+        let sign_in = self.svc.logins.get().map(|_| {
+            ActionDescriptor::new(SIGN_IN, "sign in on the open page with a login the person keeps in ARK's Vault, for that exact site. ARK types it; you give no user or password and never see one. Open the sign-in page first", RiskTier::Mutate)
+                .volatile()
+                .asks_first()
+                .grant_per(group, &fields)
+                .with_input_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "account": { "type": "string", "description": "the browser account whose page to sign in; default: the page you are on" },
+                        "item": { "type": "string", "description": "which login, by name or user, when the site has several" }
+                    }
+                }))
+        });
+        let mut all = vec![
             ActionDescriptor::new(
                 OPEN,
                 if self.svc.local_pages.get().is_some() {
@@ -1950,7 +2130,24 @@ impl Adapter for Browser {
                         "seconds": { "type": "number" }
                     }
                 })),
-        ]
+        ];
+        all.extend(sign_in);
+        all
+    }
+
+    async fn prepare(
+        &self,
+        action: &str,
+        input: Value,
+    ) -> std::result::Result<Option<ark_tools::Prepared>, String> {
+        if action != SIGN_IN {
+            return Ok(None);
+        }
+        match self.prepare_sign_in(&input).await {
+            Ok(prepared) => Ok(Some(prepared)),
+            Err(why) if self.svc.typed.in_text(&why) => Err(typed::HIDDEN.into()),
+            Err(why) => Err(why),
+        }
     }
 
     async fn run(&self, action: &str, input: Value, ctx: &RunCtx<'_>) -> Result<ActionOutput> {
@@ -1960,14 +2157,16 @@ impl Adapter for Browser {
                 return answer;
             }
         }
-        match action {
+        let out = match action {
             OPEN => self.open(&input, workspace).await,
             SCREENSHOT => self.screenshot(workspace).await,
             UPLOAD => self.upload(&input, workspace).await,
             WAIT => self.wait(&input).await,
             READ | BACK | CLICK | TYPE => self.act(action, &input, workspace).await,
+            SIGN_IN => self.sign_in(&input).await,
             other => Err(AdapterError::UnknownAction(other.into())),
-        }
+        };
+        self.without_passwords(out)
     }
 }
 
@@ -2091,7 +2290,11 @@ impl ark_runtime::per_agent::PerAgent for Browsers {
         Arc::new(self.0.for_owner(""))
     }
     fn for_owner(&self, owner: &ark_runtime::per_agent::Owner) -> Arc<dyn Adapter> {
-        Arc::new(self.0.for_owner(owner.name))
+        Arc::new(
+            self.0
+                .for_owner(owner.name)
+                .acting_for(owner.caller.clone()),
+        )
     }
     fn distiller(&self) -> Option<ark_runtime::Distiller> {
         Some(Arc::new(distill))
@@ -2138,6 +2341,7 @@ mod tests {
         let browser = Browser {
             svc: BrowserService::new(dir.path()),
             owner: "p/w".into(),
+            caller: Default::default(),
         };
         for d in browser.actions() {
             assert!(

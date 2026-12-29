@@ -421,6 +421,11 @@ pub struct TaskSpec {
     /// not the person's own: it runs in the stricter of this mode and its chat's.
     #[serde(skip)]
     pub handed: Option<ark_core::ExecutionMode>,
+    /// An agent on another computer handed it on. `handed` is also set for another project of
+    /// this one, which the Vault serves and another computer's agent never does (ADR 0179).
+    /// Set only by the host.
+    #[serde(skip)]
+    pub from_computer: bool,
     /// Pictures the person attached (project files, at most 8, 3.5 MB each). Admitted only
     /// from the person's own message (ADR 0121): every other path refuses them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -5,7 +5,7 @@
     .filter((d) => { const r = d.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
     .map((d) => (d.innerText || "").replace(/\s+/g, " ").trim().slice(0, 1500));
   const frames = [...document.querySelectorAll('iframe')].map((f) => f.src || "").filter(Boolean);
-  const password = [...document.querySelectorAll('input[type=password]')].some((i) => {
+  const password = [...document.querySelectorAll('input')].filter(__SECRET_FIELD__).some((i) => {
     const r = i.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   });

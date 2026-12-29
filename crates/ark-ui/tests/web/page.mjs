@@ -4895,6 +4895,29 @@ scenarios.vault = async (page) => {
   assert.equal(await rows.count(), 3);
   await nowhere();
   await shot(page, "vault-settings");
+  // An item says who may use it and when it was last used; one Remove takes a yes back.
+  const revoked = [];
+  await page.route("**/rpc", async (route) => {
+    const sent = route.request().postDataJSON();
+    if (sent.method === "vault_revoke") {
+      revoked.push(sent.params);
+      return route.fulfill({ json: { ok: true, result: null } });
+    }
+    if (sent.method !== "vault_list") return route.continue();
+    const got = await (await route.fetch()).json();
+    for (const item of got.result.items) Object.assign(item, { used_ms: Date.UTC(2026, 11, 29, 12), allowed: [{ project: "p1", who: "agent:shop", name: "shop", in: "Store" }] });
+    return route.fulfill({ json: got });
+  });
+  await page.evaluate(() => window.ark.openSettings("vault"));
+  await rows.filter({ hasText: "Bank, personal" }).click();
+  await form.getByText("shop · Store").waitFor();
+  assert.match(await form.locator(".vault-used").innerText(), /2026/);
+  await shot(page, "vault-allowed");
+  await form.getByRole("button", { name: "Remove shop" }).click();
+  await form.getByText("Every agent asks first").waitFor();
+  assert.deepEqual(revoked.map((r) => [r.project, r.who]), [["p1", "agent:shop"]]);
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await page.unroute("**/rpc");
   await page.emulateMedia({ colorScheme: "dark" });
   await page.setViewportSize({ width: 390, height: 780 });
   await rows.first().click();

@@ -13,15 +13,37 @@ sent to the model. ADR 0155 says ARK never types a password, so there is nowhere
 
 | Question | Decision |
 |---|---|
-| What is kept | One record kind `vault_item`: id, kind (`login` or `token`), name, site, user, note, time, and whether it needs its value again |
+| What is kept | One record kind `vault_item`: id, kind (`login` or `token`), name, site, user, note, time, whether it needs its value again, and when it was last used |
 | Where the value is | Only in `Secrets` (ADR 0028), under the item's id (`vault:<uuid>`). Vault items now share that store with account tokens and API keys |
-| Reading it | No call, to a page or a model, returns a value. Its type has no `Debug` or `Serialize` |
-| Site | One exact https host, parsed where it enters |
+| Reading it | No call, to a page or a model, returns a value. Its type has no `Debug` or `Serialize`. The host takes one only to fill a sign-in form |
+| Site | One exact https host, parsed where it enters. A public suffix or the root of a shared host (`co.uk`, `github.io`, `pages.dev`, the public suffix list) is refused |
 | In a chat | `vault.ask { site, kind, why }` waits as a question, also in Auto. ARK draws a card from the question and sends back the site and kind it shows; the host refuses another. The value goes from the card to the host by `vault_save`, apart from the answer. The answer only says the person is done with the card (Cancel is the same answer with nothing saved). The model hears `saved: <name>` or `the person did not give it`. A phone or a terminal can still answer Deny, which the model hears as a refusal |
 | Saving over an item | Refused unless the person said to replace it. An empty name or note keeps the old one |
 | Delete | The value goes at once. Undo brings back the item without it |
 | Clients | The window manages it. A phone browser lists it. A teammate's computer, a hub, a connected program and the iPhone app have no call for it |
-| 0155 | The model never types a password. The host may fill one, only from the Vault. Filling is not built yet: no action uses a saved value |
+| 0155 | The model never types a password. The host fills one, only from the Vault (below). Tokens are kept and not used yet |
+
+## Signing in
+
+`browser.sign_in { account?, item? }`. The model names at most which login.
+
+| Question | Decision |
+|---|---|
+| Which login | Those of the open page's host, exactly. `item` (name or user) picks among several |
+| Where it types | The top page, at `https` on exactly that host and no port, as the browser reports it. No frame |
+| Check again at sending | In one script turn: the host, that the marked fields are in one form, that the form and its button post to that host, then `requestSubmit`. A listener after the page's own handlers stops a form they moved. A form with no `method="post"` is never sent by the browser, only by the page's script |
+| Where the checks run | A world of their own, where the page's scripts cannot change what is read |
+| Two pages | User, then password: each page is checked again |
+| After it | The password field is emptied. Answer: `signed in`, `wrong user or password`, `needs you: code` (or captcha, checkpoint, the site refused, no form ARK can check), or `no login kept for <host>` |
+| A refused password | Not tried again until the person replaces it, or ARK restarts |
+| An account (ADR 0155) | A sign-in page ARK keeps the login of does not pause it. A code, a captcha or a checkpoint after sending does |
+| What is a password field | One function (`secret_field.js`) for the snapshot, the refusal of `browser.type`, the sign-in detection and the fill. A field ARK filled stays one after "show password" |
+| Text that leaves | Everything a browser tool returns, errors too, is compared in the host with each password typed since ARK started, setting aside spaces, case and percent escapes. A string that holds one is replaced whole, and long strings are cut only after |
+| Pictures | None of a document a password was typed into, nor of a page whose text, field values or attributes hold one |
+| Logs | The CDP socket's two tasks log nothing: the socket library writes whole frames at trace |
+| Chrome | Password saving and autofill are off in every profile ARK starts |
+| Asking | `asks_first`: also in Auto and where a run may change things alone. "Always for this agent" is a lasting grant of its project, `vault-sign-in:<item>@<who>` (`chat` or `agent:<name>`), shown and removed in the item, removed with it. A helper is another agent. A scheduled run waits on the question as needs you |
+| Who is lent nothing | Work an agent on another computer handed on, work of an outside program, and what either led to (`Caller::Elsewhere`). Another project on this computer is served |
 
 ## What the Vault does not protect from
 
@@ -33,6 +55,13 @@ It protects from copies of the store, from other people and from what the model 
 | An agent that drives the person's screen or a browser window while a value is being typed or revealed | The card is on that screen |
 | An agent that drives the person's screen can press the buttons too | It can press Delete, Replace or Save. It cannot read a value back |
 | A phone's browser signed in to the server | "A phone only lists" is a rule of the page, not a wall: its session can make the same calls as the window |
+| The signed-in site's own scripts | They receive what is typed and can send or show it. ARK checks the form and the address, not what the page's script requests |
+| A page that rewrites the value | Reversed, re-encoded, broken up with other characters, drawn on a canvas or in CSS, or shown in a frame from another site: the comparison and the picture rule do not see it |
+| A page that shows the password after ARK restarts | The list of typed passwords is in memory only |
+| A login with no form, in a frame, or with two password fields | Not typed: needs you |
+| A host where strangers publish under paths | Only the public suffix list is refused |
+| An app that collects `log` records without `tracing` | The socket library's frames are silenced for `tracing` only |
+| A password of a few characters | It is still hidden everywhere, which hides much of an ordinary page |
 | A secret typed anywhere else | A password pasted into a message, a note, a site or a file is an ordinary word |
 | The connection to a server the person opens in a browser | The value crosses it once, as protected as that connection is |
 | The name, site, user and note | They are not secrets and are stored in plain text. A CSV import leaves notes and one-time codes behind |

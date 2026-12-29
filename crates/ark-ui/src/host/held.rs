@@ -1107,6 +1107,7 @@ impl Host {
             | "vault_replace"
             | "vault_delete"
             | "vault_restore"
+            | "vault_revoke"
             | "capabilities"
             | "capability_connect"
             | "capability_turn"

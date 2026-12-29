@@ -4823,11 +4823,17 @@ impl Inner {
         }
         // What it can ask to turn on mid-task (the Computer), as far as its `tools` allow.
         let mut turn_on: Vec<Arc<dyn ark_runtime::AcquisitionProvider>> = Vec::new();
+        let caller = if from_elsewhere(&self.state.lock().unwrap(), id) {
+            ark_runtime::per_agent::Caller::Elsewhere
+        } else {
+            ark_runtime::per_agent::Caller::Agent(owner.to_string())
+        };
         for p in &self.per_agent {
             let model = models.router.provider(ark_runtime::Role::Plan);
             let who = ark_runtime::per_agent::Owner {
                 name: &owner_name,
                 model,
+                caller: caller.clone(),
             };
             if let Some(acq) = p.acquisition(&who) {
                 let may = p
@@ -7234,6 +7240,28 @@ impl Approver for OnBehalf {
         self.orch.decided(&self.task, &r, decision);
         decision
     }
+}
+
+/// Whether an agent on another computer or an outside program asked for `task`, itself or
+/// through the work that led to it (ADR 0179).
+fn from_elsewhere(st: &State, task: &str) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut next = vec![task.to_string()];
+    while let Some(id) = next.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let Some(t) = st.tasks.get(&id).map(|t| &t.record) else {
+            continue;
+        };
+        if t.from_computer || !t.outside.is_empty() {
+            return true;
+        }
+        next.extend(t.started_from().map(str::to_string));
+        next.extend(t.parent.clone());
+        next.extend(t.continues.clone());
+    }
+    false
 }
 
 /// The board a hand-off without an item goes on, and who adds it (ADR 0134): work an agent

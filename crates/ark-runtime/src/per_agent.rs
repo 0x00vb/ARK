@@ -11,6 +11,38 @@ use ark_tools::Adapter;
 use crate::acquire::AcquisitionProvider;
 use crate::distill::Distiller;
 
+/// Who asked for the work a turn's tools do: what the person lets one of them use (a kept
+/// login) is not let to another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Caller {
+    /// The person's chat with ARK.
+    #[default]
+    Chat,
+    /// An agent of this computer.
+    Agent(String),
+    /// Work an agent on another computer, or an outside program, asked for.
+    Elsewhere,
+}
+
+impl Caller {
+    /// Its name in a grant. `None`: nothing of the person's is lent to it.
+    pub fn grant_who(&self) -> Option<String> {
+        match self {
+            Caller::Chat => Some("chat".into()),
+            Caller::Agent(name) => Some(format!("agent:{name}")),
+            Caller::Elsewhere => None,
+        }
+    }
+}
+
+/// The approval group of a sign-in with a kept login.
+pub const SIGN_IN_GRANT: &str = "vault-sign-in";
+
+/// The approval class [`ark_core::GrantKey`] makes of `item` and `who`.
+pub fn sign_in_class(item: &str, who: &str) -> String {
+    format!("{SIGN_IN_GRANT}:{item}@{who}")
+}
+
 /// Who a turn's tools act for.
 pub struct Owner<'a> {
     /// Stable for the conversation (`session:<id>`) or the agent (`<project>/<agent>`), so an
@@ -18,6 +50,7 @@ pub struct Owner<'a> {
     pub name: &'a str,
     /// The model it reasons with.
     pub model: &'a Arc<dyn Provider>,
+    pub caller: Caller,
 }
 
 /// [`PerAgent::release`] at work.

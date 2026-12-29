@@ -26,6 +26,7 @@ sha2 = "0.10"
 base64 = "0.22"
 ring = "0.17"
 keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
+psl = "2.1.284"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -226,4 +226,4 @@ Local integration decisions:
 - [0179-the-vault-keeps-logins-and-tokens-nothing-returns](0179-the-vault-keeps-logins-and-tokens-nothing-returns.md)
 - [0180-a-rail-of-places-beside-the-list](0180-a-rail-of-places-beside-the-list.md)
 - [0181-one-permission-per-agent](0181-one-permission-per-agent.md)
-- [0181-an-html-file-is-drawn-in-a-frame-that-reaches-nothing](0181-an-html-file-is-drawn-in-a-frame-that-reaches-nothing.md)
+- [0182-an-html-file-is-drawn-in-a-frame-that-reaches-nothing](0182-an-html-file-is-drawn-in-a-frame-that-reaches-nothing.md)

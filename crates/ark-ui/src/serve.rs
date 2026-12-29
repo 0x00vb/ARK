@@ -193,7 +193,7 @@ Referrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n";
 // 'none' (seen with ARK Desktop's IFC worker). Consumers stub `Worker` inside the worker.
 const WASM_WORKER_HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'none'; worker-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n";
 
-/// What an HTML file of the person's is drawn in (`web/preview.html`, ADR 0181): its own inline
+/// What an HTML file of the person's is drawn in (`web/preview.html`, ADR 0182): its own inline
 /// scripts and styles, an origin of its own, and no way out. The page carries the same policy as
 /// `<meta>` for the native window, which has no headers; a test holds the two together.
 const PREVIEW_HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'; sandbox allow-scripts; frame-ancestors 'self'\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n";

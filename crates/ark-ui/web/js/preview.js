@@ -1,4 +1,4 @@
-// An HTML file drawn as the page it makes, where it can reach nothing (ADR 0181): a frame with an
+// An HTML file drawn as the page it makes, where it can reach nothing (ADR 0182): a frame with an
 // origin of its own, no network, and nothing of ARK's in it.
 
 import { h } from "./dom.js";

@@ -18,7 +18,7 @@
 - A question from an agent shows its picture in the system notification on a Mac (`ArkUi::agent_picture`).
 - `ark_interact::agent_commands`, the resource operation `agent_command` and `hello`'s `agent_commands`. `ark_interact::skills::agent_report`.
 - `Command::works_held` and `CommandInfo::remote`: which commands of ARK's own chat work while it is on another computer. The page no longer keeps that list.
-- An HTML file opens as the page it makes, at a phone's, a tablet's or the full width, with Source for its code. It is drawn again when the file changes. The page runs apart and reaches nothing: no network, no storage, nothing of ARK (ADR 0181).
+- An HTML file opens as the page it makes, at a phone's, a tablet's or the full width, with Source for its code. It is drawn again when the file changes. The page runs apart and reaches nothing: no network, no storage, nothing of ARK (ADR 0182).
 - `documents` takes `designs: true`: only the HTML files in a folder named `designs`.
 - An app's view can be kept in the sidebar and taken out of it: `ark.keepView(id)`, `ark.keepsView(id)`. `ark.previewFrame` draws a page small, `ark.ask(text)` puts words in the message box where the person is.
 - A plugin's screen has a side column whose foot stays in sight, a button with an amount, and buttons that go back or stay quiet. On a narrow window what was picked is a bar at the bottom (ADR 0174, amendment).

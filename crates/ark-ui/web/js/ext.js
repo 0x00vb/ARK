@@ -53,7 +53,7 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      `{ el, draw() }`, each line able to take a comment for the current chat;
 //                      `onNotes(fn)` says when a sent comment left, and answers its off().
 //   ark.previewFrame(title, { scripts })
-//                      an HTML page drawn where it reaches nothing (ADR 0181): `{ element, put(page),
+//                      an HTML page drawn where it reaches nothing (ADR 0182): `{ element, put(page),
 //                      dispose() }`. `scripts: false` for a small one that is only looked at.
 //   ark.ask(text)      words in the message box, unsent: the one under a `workspace` view, so the
 //                      person stays in it, else as `ark.compose`.

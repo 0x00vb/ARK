@@ -1,4 +1,4 @@
-# 0181. An HTML file is drawn in a frame that reaches nothing
+# 0182. An HTML file is drawn in a frame that reaches nothing
 
 Status: Proposed. Date: 2026-12-29. Extends 0176 (documents are looked for, not kept).
 

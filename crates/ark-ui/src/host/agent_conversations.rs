@@ -578,7 +578,7 @@ impl Host {
                     "updated_ms": agent.updated_ms,
                     "preview": preview,
                     "program": agent.on_program(),
-                    "model": agent.model,
+                    "model": agent.runs_on(),
                     "description": agent.spec.description,
                     "folder": own_folder.as_ref().or(entry.project.workspace.as_ref()),
                     "own_folder": own_folder.is_some(),

@@ -454,6 +454,12 @@ impl AgentRecord {
         self.kind.is_colleague()
     }
 
+    /// The model it runs on: the one chosen for it, else the one it follows. A chosen one names its
+    /// provider (`ollama:tiny:1b`); `model` may hold only the provider's own name for it.
+    pub fn runs_on(&self) -> &str {
+        self.spec.model.as_deref().unwrap_or(&self.model)
+    }
+
     /// It runs on an agent program (`agent:<name>`), which holds one conversation.
     pub fn on_program(&self) -> bool {
         self.spec

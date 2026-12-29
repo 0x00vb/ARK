@@ -62,7 +62,7 @@ write it, and each sees the other's changes.
 
 | | |
 |---|---|
-| Open | A file card in the conversation, the Files panel, the agent's `present {view: "file", path}`, or a stored copy of the file (an artifact with a `path`). Each file is a tab; the view follows the kind the host reports (`text`, `markdown`, `sheet`, `document`, `pdf`, `image`; [ADR 0021](adr/0021-an-output-is-a-file-with-a-kind.md)) |
+| Open | A file card in the conversation, "Open file" in an answer's changed files, the Files panel, the agent's `present {view: "file", path}`, or a stored copy of the file (an artifact with a `path`). Each file is a tab; the view follows the kind the host reports (`text`, `markdown`, `sheet`, `document`, `pdf`, `image`; [ADR 0021](adr/0021-an-output-is-a-file-with-a-kind.md)) |
 | Spreadsheet | Click selects, typing replaces, Enter or a double click edits, the bar above shows the cell's formula. Arrows, Tab, Shift for a range, Delete clears, copy and paste as tab-separated text, sheets at the bottom. Each change saves at once as `{cell, value}`; formulas are computed again |
 | Document | Type to change a block; Enter starts the next; `# `, `## `, `- `, `1. ` at the start of a line make a heading or a list; ⌘B and ⌘I; Tab indents a list item. Saves itself a moment after typing stops, as block edits |
 | Text | The editor, saved with ⌘S |

@@ -23,7 +23,7 @@ async function fixture(run, { chatFiles = true } = {}) {
   let pending = 0;
   const rpc = async (method, params) => {
     calls.push({ method, params });
-    if (method === "hello") return { summary: summary(), ui: {}, commands: [], seq: 0, working: [], approvals: [], runtime: "fixture", file_kinds: { png: "image", md: "text", xlsx: "sheet" }, kind_nouns: { image: "Image", text: "Text", sheet: "Spreadsheet" }, ...(chatFiles ? { agent_chat_files: true } : {}) };
+    if (method === "hello") return { summary: summary(), ui: {}, commands: [], seq: 0, working: [], approvals: [], runtime: "fixture", file_kinds: { png: "image", md: "markdown", xlsx: "sheet" }, kind_nouns: { image: "Image", markdown: "Markdown document", sheet: "Spreadsheet" }, ...(chatFiles ? { agent_chat_files: true } : {}) };
     if (method === "summary") return summary();
     if (method === "execution_mode" || method === "chat_execution_mode") return { ...summary(), execution_mode: params.mode, execution_mode_revision: 1 };
     if (method === "projects") return [{ ...project, current: true }];

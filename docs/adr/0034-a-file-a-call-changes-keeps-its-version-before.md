@@ -79,3 +79,12 @@ sequenceDiagram
 - `ark-files` (`a_save_over_a_file_keeps_the_version_before`).
 - `ark-sdk` (`a_file_put_back_can_be_put_back_again`).
 - Page test `restore`.
+
+## Amendment 2026-12-29: changed files are one line
+
+A file made to open or send keeps its card and its Restore. Every other file the turn changed or
+removed is listed behind one line under the answer. It opens the turn's diffs in the side pane,
+with Restore on each file and for all of them. A file the turn wrote new has nothing to put back,
+so the button for all says "Restore all but new". The page reads both versions when the diff is
+opened: the version before from `before`, the version written from the artifacts the turn's calls
+produced. Page test `turn-changes`.

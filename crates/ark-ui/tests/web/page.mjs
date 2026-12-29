@@ -1618,8 +1618,8 @@ async function imageFailure(page) {
 }
 scenarios["image-failure"] = imageFailure;
 
-// ADR 0034: a run changes one file and removes another. Each card of that turn puts the file
-// back as it was before the turn, and the changed one can take the turn's version back.
+// ADR 0034: a run changes one file and removes another. The answer's changed files open beside
+// it, each puts its file back as it was before the turn, and can take the turn's version back.
 async function restore(page) {
   await manual(page);
   const run = async (text) => {
@@ -1631,16 +1631,17 @@ async function restore(page) {
     await page.waitForTimeout(150);
   };
   const read = (path) => page.evaluate((p) => window.ark.call("file_read", { path: p }).then((f) => f.text, (e) => `error: ${e.message}`), path);
+  const rows = page.locator(".turn-diff section");
   await run("Write the notes.");
-  // A new file has nothing to put back.
-  assert.equal(await page.locator(".turn").last().locator(".file-restore").count(), 0);
-
   await run("Rewrite the notes and drop the old file.");
-  const turn = page.locator(".turn").last();
-  const notes = turn.locator(".file-item", { has: page.locator(".file-card[title$=\"notes.md\"]") });
-  const old = turn.locator(".file-item", { has: page.locator(".file-card[title$=\"old.md\"]") });
-  assert.equal(await old.locator(".file-card-sub").innerText(), "Removed");
-  assert.equal(await old.locator(".file-card").isDisabled(), true);
+  const line = page.locator(".turn").last().locator(".turn-changes");
+  assert.equal(await line.innerText(), "2 files changed");
+  await line.click();
+  const notes = rows.filter({ has: page.locator('.turn-diff-name[title$="notes.md"]') });
+  const old = rows.filter({ has: page.locator('.turn-diff-name[title$="old.md"]') });
+  await old.locator(".turn-diff-tag", { hasText: "Removed" }).waitFor();
+  assert.deepEqual(await notes.locator(".git-ln .git-code").allTextContents(), ["one", "two"], "the diff of this answer");
+  assert.deepEqual(await old.locator(".git-ln .git-code").allTextContents(), ["old"]);
   assert.equal(await read("notes.md"), "two\n");
 
   await notes.locator(".file-restore").click();
@@ -1650,18 +1651,18 @@ async function restore(page) {
   await notes.locator(".file-restore", { hasText: "Restore" }).waitFor();
   assert.equal(await read("notes.md"), "two\n");
 
-  // The removed file comes back and opens; there was nothing to undo.
+  // The removed file comes back; there was nothing to undo.
   await old.locator(".file-restore").click();
   await old.locator(".file-restore").waitFor({ state: "hidden" });
   assert.equal(await read("old.md"), "old\n");
-  await old.locator(".file-card").click();
-  await page.locator(".reader .md-page").waitFor();
-  await page.locator(".reader .reader-close").click();
 
   // A view of the file open beside the conversation follows a restore.
   await page.evaluate(() => window.ark.openFile("notes.md"));
   await page.locator(".md-page h1, .md-page p", { hasText: "two" }).first().waitFor();
+  await page.locator(".pane-tab", { hasText: "Changed files" }).click();
   await notes.locator(".file-restore").click();
+  await notes.locator(".file-restore", { hasText: "Undo" }).waitFor();
+  await page.locator(".pane-tab", { hasText: "notes.md" }).click();
   await page.locator(".md-page p", { hasText: "one" }).first().waitFor();
 }
 scenarios.restore = restore;

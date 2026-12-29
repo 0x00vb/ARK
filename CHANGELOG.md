@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Under an answer, the project files it changed are one line ("3 files changed") instead of a card each. It opens that answer's changes beside the chat, file by file, with Restore and Restore all. Spreadsheets, documents, PDFs, images and other files made to open or send stay cards.
+
+### Added
+
+- `ark.diff` (`lines`, `view`, `onNotes`): one unified diff view, with comments on lines, for an app's own diffs.
+
 ## [0.75.0] - 2026-12-28
 
 ### Breaking

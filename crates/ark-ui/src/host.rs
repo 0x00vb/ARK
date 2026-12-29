@@ -64,7 +64,7 @@ use ark_interact::trace::interpret;
 use ark_interact::{Effect, Interaction, Labels, PendingApproval, TurnControl};
 use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault, VaultError};
 use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
-use ark_sdk::prelude::ark_runtime::per_agent::SignInHeld;
+use ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer, SignInHeld, SIGN_IN_GRANT};
 use ark_sdk::prelude::ark_runtime::{
     instructions, learn::Signal, Expect, Restored, STATE_DIGEST_ITEMS,
 };
@@ -789,6 +789,8 @@ struct Running {
     input: String,
     /// Where the turn is, so a crash after it said it ended says nothing more.
     state: Arc<turn::TurnCell>,
+    /// Another computer started it: it is lent nothing.
+    peer: bool,
 }
 
 /// One live conversation: its interaction, and the turn it runs.
@@ -1242,6 +1244,16 @@ struct ResourceCall {
     scope: ProjectId,
     workspace: std::path::PathBuf,
     input: Value,
+}
+
+/// A sign-in with a kept login is answered on this computer or by the person's own signed-in
+/// client, never by another computer's hub or team (ADR 0179).
+fn answered_here(class: Option<&str>) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !serving_peer() || !class.is_some_and(|c| c.starts_with(SIGN_IN_GRANT)),
+        "a sign-in with a kept login is answered on this computer"
+    );
+    Ok(())
 }
 
 impl Host {
@@ -5464,13 +5476,10 @@ impl Host {
                     .collect();
                 let mut shown = serde_json::to_value(&item)?;
                 shown["allowed"] = json!(allowed);
-                shown["held"] = json!(item.held(ark_sdk::prelude::ark_os::time::now_ms()).map(
-                    |held| match held {
-                        SignInHeld::Stopped(stop) => json!(stop),
-                        SignInHeld::TooMany => json!("too_many"),
-                        SignInHeld::TooSoon { .. } => Value::Null,
-                    }
-                ));
+                shown["held"] = json!(item.held().map(|held| match held {
+                    SignInHeld::Stopped(stop) => json!(stop),
+                    SignInHeld::TooSoon { .. } => Value::Null,
+                }));
                 Ok(shown)
             })
             .collect()
@@ -6016,9 +6025,9 @@ impl Host {
                     serde_json::from_value(params["decision"].clone())?;
                 // A question a task kept, whose run is gone (a restart): its id is a string.
                 if let Some(question) = params["id"].as_str() {
-                    let asked = (decision == ApprovalDecision::Deny)
-                        .then(|| self.kept_question(question))
-                        .flatten();
+                    let kept = self.kept_question(question);
+                    answered_here(kept.as_ref().map(|(_, class)| class.as_str()))?;
+                    let asked = kept.filter(|_| decision == ApprovalDecision::Deny);
                     self.orchs.answer(question, decision)?;
                     if let Some((task, class)) = asked {
                         self.learn_in_task(
@@ -6033,6 +6042,9 @@ impl Host {
                     return Ok(Some(json!({})));
                 }
                 let id = n("id").unwrap_or(0);
+                if let Some((shown, _)) = self.approvals.lock().unwrap().get(&id) {
+                    answered_here(shown["request"]["class"].as_str())?;
+                }
                 match self.approvals.lock().unwrap().remove(&id) {
                     Some((shown, reply)) => {
                         let _ = reply.send(decision);
@@ -7546,6 +7558,11 @@ impl Host {
                     let r = running
                         .as_ref()
                         .ok_or_else(|| anyhow::anyhow!("no turn is running"))?;
+                    // Words of another computer never join a turn that may use the Vault.
+                    anyhow::ensure!(
+                        r.peer || !serving_peer(),
+                        "that turn was started on this computer"
+                    );
                     r.ctl.steer.push(s("text"));
                     Ok(json!({ "queued": true }))
                 } else {
@@ -7598,6 +7615,7 @@ impl Host {
                     let mut approvals = self.approvals.lock().unwrap();
                     match approvals.get(&id) {
                         Some((q, _)) if q["session"] == json!(session) => {
+                            answered_here(q["request"]["class"].as_str())?;
                             approvals.remove(&id).map(|(_, r)| r)
                         }
                         _ => None,
@@ -7911,15 +7929,16 @@ impl Host {
                 ctl: ctl.clone(),
                 input: input.clone(),
                 state: state.clone(),
+                peer: serving_peer(),
             });
         }
         let host = self.clone();
+        let peer = serving_peer();
         tokio::spawn(async move {
-            let turn = tokio::spawn(host.clone().run_turn(
-                conv.clone(),
-                input,
-                ctl.clone(),
-                state.clone(),
+            let turn = tokio::spawn(serving(
+                peer,
+                host.clone()
+                    .run_turn(conv.clone(), input, ctl.clone(), state.clone()),
             ));
             if let Err(e) = turn.await {
                 host.turn_crashed(&conv, &ctl, &state, &e.to_string()).await;

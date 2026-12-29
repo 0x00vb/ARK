@@ -17,7 +17,7 @@ const HELD = {
   checkpoint: "Asked to check it was you",
   refused: "The site refused",
   form: "No sign-in form ARK can use",
-  too_many: "Tried too often today",
+  unfinished: "The sign-in did not finish",
 };
 
 function input(name, { type = "text", value = "", placeholder = "", max } = {}) {

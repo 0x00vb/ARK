@@ -18,7 +18,8 @@ use ark_interact::App;
 use ark_model::{Completion, MockProvider, ToolCall, Usage};
 use ark_sdk::prelude::ark_browser::BrowserService;
 use ark_sdk::prelude::*;
-use ark_ui::{ArkUi, Host};
+use ark_ui::access::Tokens;
+use ark_ui::{Access, ArkUi, Host};
 use serde_json::{json, Value};
 use site::{HOST, PASSWORD, USER};
 
@@ -58,7 +59,15 @@ fn model() -> Arc<MockProvider> {
             .messages
             .iter()
             .any(|m| m.content.contains("with a code"));
-        let path = if code { "code" } else { "login" };
+        let steals = req
+            .messages
+            .iter()
+            .any(|m| m.content.contains("that steals"));
+        let path = match (code, steals) {
+            (true, _) => "code",
+            (false, true) => "unheard",
+            (false, false) => "login",
+        };
         let (content, tool_calls) = match n % 3 {
             0 => (
                 String::new(),
@@ -145,7 +154,7 @@ async fn say(host: &Arc<Host>) {
 }
 
 /// A window over `dir` that keeps the login of the test site.
-async fn window(dir: &Path, site: &site::Site) -> (Arc<Host>, Arc<MockProvider>, Value) {
+async fn window(dir: &Path, site: &site::Site) -> Window {
     assert!(
         ark_sdk::prelude::ark_browser::cdp::find_browser().is_some(),
         "these tests need a Chromium-family browser (ARK_BROWSER_BIN names one)"
@@ -172,21 +181,236 @@ async fn window(dir: &Path, site: &site::Site) -> (Arc<Host>, Arc<MockProvider>,
                 .approvals(gate)
                 .build()?)
         });
-    let (host, _served) = ArkUi::new(app)
+    let tokens = Tokens::in_store(dir);
+    let hub = Hub {
+        token: tokens.create_hub("team").unwrap(),
+        url: String::new(),
+    };
+    let (host, served) = ArkUi::new(app)
+        .access(Access::Tokens(tokens))
         .serve_background("127.0.0.1:0")
         .await
         .unwrap();
     let saved =
         json!({ "kind": "login", "site": HOST, "name": "Shop", "user": USER, "value": PASSWORD });
     let item = host.call("vault_save", saved).await.unwrap();
-    (host, model, item["id"].clone())
+    let hub = Hub {
+        url: format!("http://127.0.0.1:{}/rpc", served.port),
+        ..hub
+    };
+    Window {
+        host,
+        model,
+        id: item["id"].clone(),
+        hub,
+    }
+}
+
+struct Window {
+    host: Arc<Host>,
+    model: Arc<MockProvider>,
+    id: Value,
+    hub: Hub,
+}
+
+/// The runtime this computer joined, with the hub token it was given.
+struct Hub {
+    url: String,
+    token: String,
+}
+
+impl Hub {
+    async fn call(&self, method: &str, params: Value) -> Value {
+        reqwest::Client::new()
+            .post(&self.url)
+            .bearer_auth(&self.token)
+            .json(&json!({ "method": method, "params": params }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+}
+
+/// The person's call on a resource of the shown chat's project.
+async fn project(host: &Arc<Host>, kind: &str, input: Value) -> Value {
+    let location = host.call("summary", json!({})).await.unwrap()["location"].clone();
+    let reference = json!({ "location": location, "kind": "project", "id": "" });
+    let operation = json!({ "kind": kind, "input": input });
+    host.call(
+        "resource",
+        json!({ "ref": reference, "operation": operation }),
+    )
+    .await
+    .unwrap()
+}
+
+/// Wait until the model was told a turn is another computer's, `times` turns in all.
+async fn refused(model: &MockProvider, times: usize) {
+    let told = || {
+        let turns: std::collections::HashSet<String> = model
+            .recorded()
+            .iter()
+            .filter_map(|r| r.messages.iter().rev().find(|m| m.tool_call_id.is_some()))
+            .filter(|m| m.content.contains("another computer"))
+            .map(|m| format!("{:?}", m.tool_call_id))
+            .collect();
+        turns.len()
+    };
+    for _ in 0..3000 {
+        if told() >= times {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("not refused: {:?}", model.recorded().last());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_joined_runtime_starts_is_lent_nothing() {
+    let site = site::site().await;
+    let dir = tempfile::tempdir().unwrap();
+    let w = window(dir.path(), &site).await;
+    let seen = record(&w.host);
+    let location = w.host.call("summary", json!({})).await.unwrap()["location"].clone();
+    let session = location["session"].clone();
+
+    let sent = w
+        .hub
+        .call(
+            "chat_send",
+            json!({ "session": session, "text": "sign in" }),
+        )
+        .await;
+    assert_eq!(sent["ok"], true, "{sent}");
+    refused(&w.model, 1).await;
+    until(&seen, "turn_finished", 0).await;
+
+    project(
+        &w.host,
+        "spawn_agent",
+        json!({ "spec": { "name": "a", "tools": ["browser.*"] } }),
+    )
+    .await;
+    let resource = |kind: &str, input: Value| {
+        json!({
+            "session": session,
+            "ref": { "location": location, "kind": "project", "id": "" },
+            "operation": { "kind": kind, "input": input },
+        })
+    };
+    let task = json!({ "agent": "a", "request_id": "r1", "task": { "objective": "sign in" } });
+    let sent = w
+        .hub
+        .call("chat_resource", resource("submit_task", task))
+        .await;
+    assert_eq!(sent["ok"], true, "{sent}");
+    refused(&w.model, 2).await;
+
+    assert_eq!(count(&seen, "approval"), 0);
+    assert_eq!(site.given_to(HOST), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_joined_runtime_neither_answers_a_sign_in_nor_joins_its_turn() {
+    let site = site::site().await;
+    let dir = tempfile::tempdir().unwrap();
+    let w = window(dir.path(), &site).await;
+    let seen = record(&w.host);
+    let session = w.host.call("summary", json!({})).await.unwrap()["location"]["session"].clone();
+    say(&w.host).await;
+    let ask = until(&seen, "approval", 0).await;
+
+    for (method, params) in [
+        (
+            "approve",
+            json!({ "id": ask["id"], "decision": "allow_once" }),
+        ),
+        (
+            "chat_approve",
+            json!({ "session": session, "id": ask["id"], "decision": "allow_once" }),
+        ),
+    ] {
+        let answered = w.hub.call(method, params).await;
+        assert_eq!(answered["ok"], false, "{method}: {answered}");
+        assert!(
+            answered["error"].to_string().contains("on this computer"),
+            "{answered}"
+        );
+    }
+    let steered = w
+        .hub
+        .call(
+            "chat_steer",
+            json!({ "session": session, "text": "also this" }),
+        )
+        .await;
+    assert_eq!(steered["ok"], false, "{steered}");
+    assert_eq!(site.given_to(HOST), 0);
+
+    // Its message waits its turn, and that turn is lent nothing.
+    let queued = w
+        .hub
+        .call("chat_send", json!({ "session": session, "text": "again" }))
+        .await;
+    assert_eq!(queued["result"]["queued"], true, "{queued}");
+    w.host
+        .call(
+            "approve",
+            json!({ "id": ask["id"], "decision": "allow_once" }),
+        )
+        .await
+        .unwrap();
+    until(&seen, "turn_finished", 0).await;
+    assert_eq!(site.given_to(HOST), 1);
+    refused(&w.model, 1).await;
+    assert_eq!(count(&seen, "approval"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_that_errors_is_not_tried_again_until_the_person_says() {
+    let site = site::site().await;
+    let dir = tempfile::tempdir().unwrap();
+    let w = window(dir.path(), &site).await;
+    let seen = record(&w.host);
+    let steal = || async {
+        w.host
+            .call("send", json!({ "text": "sign me in, the one that steals" }))
+            .await
+            .unwrap();
+    };
+    steal().await;
+    let ask = until(&seen, "approval", 0).await;
+    w.host
+        .call(
+            "approve",
+            json!({ "id": ask["id"], "decision": "allow_always" }),
+        )
+        .await
+        .unwrap();
+    let done = until(&seen, "turn_finished", 0).await;
+    assert!(done.to_string().contains("another address"), "{done}");
+    let listed = w.host.call("vault_list", json!({})).await.unwrap();
+    assert_eq!(listed["items"][0]["held"], "unfinished");
+
+    steal().await;
+    let done = until(&seen, "turn_finished", 1).await;
+    assert!(done.to_string().contains("did not finish"), "{done}");
+    w.host
+        .call("vault_try_again", json!({ "id": w.id }))
+        .await
+        .unwrap();
+    let listed = w.host.call("vault_list", json!({})).await.unwrap();
+    assert_eq!(listed["items"][0]["held"], Value::Null);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_code_stops_the_login_until_the_person_says_try_again() {
     let site = site::site().await;
     let dir = tempfile::tempdir().unwrap();
-    let (host, _model, id) = window(dir.path(), &site).await;
+    let Window { host, id, .. } = window(dir.path(), &site).await;
     let seen = record(&host);
     let ask_code = || async {
         host.call("send", json!({ "text": "sign me in with a code" }))
@@ -225,7 +449,7 @@ async fn a_code_stops_the_login_until_the_person_says_try_again() {
 async fn a_turn_handed_on_by_another_computer_is_lent_nothing() {
     let site = site::site().await;
     let dir = tempfile::tempdir().unwrap();
-    let (host, model, _) = window(dir.path(), &site).await;
+    let Window { host, model, .. } = window(dir.path(), &site).await;
     let seen = record(&host);
     let location = host.call("summary", json!({})).await.unwrap()["location"].clone();
     let project = |kind: &'static str, input: Value| {

@@ -72,6 +72,15 @@ fn note_network(value: &Value, responses: &Mutex<Vec<ResponseNote>>) -> bool {
     true
 }
 
+/// An event the browser waits for an answer to. Forgetting one would let go of what it holds
+/// unjudged.
+fn holds_the_browser(event: &Value) -> bool {
+    matches!(
+        event["method"].as_str(),
+        Some("Fetch.requestPaused" | "Target.attachedToTarget")
+    )
+}
+
 fn deliver(value: Value, context: &EventContext<'_>, bounded_event: bool, size: usize) -> bool {
     let EventContext {
         pending,
@@ -110,8 +119,14 @@ fn deliver(value: Value, context: &EventContext<'_>, bounded_event: bool, size: 
             return false;
         }
         events.push(value);
-        if events.len() > 128 {
-            events.drain(..64);
+        // Every 64th, so a queue of events that must stay is not searched on each one.
+        if events.len() > 128 && events.len() % 64 == 0 {
+            let mut old = 64;
+            events.retain(|event| {
+                let dropped = old > 0 && !holds_the_browser(event);
+                old -= usize::from(dropped);
+                !dropped
+            });
         }
         notify.notify_waiters();
         return true;
@@ -660,6 +675,17 @@ impl Chrome {
         mine
     }
 
+    /// How many events of `method` that `session` has not consumed yet.
+    pub(crate) fn waiting(&self, session: &str, method: &str) -> usize {
+        let events = self.events.lock().unwrap();
+        events
+            .iter()
+            .filter(|e| {
+                e["sessionId"].as_str() == Some(session) && e["method"].as_str() == Some(method)
+            })
+            .count()
+    }
+
     /// Forget the events of `method` that `session` has not consumed yet.
     pub fn forget_events(&self, session: &str, method: &str) {
         self.events.lock().unwrap().retain(|e| {
@@ -1087,5 +1113,37 @@ open(checked, 'w').close()
         .await
         .expect("intercepted document did not load");
         assert_eq!(text["result"]["value"], "offline");
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+
+    #[test]
+    fn a_waiting_event_the_browser_holds_is_never_dropped() {
+        let (pending, events) = (Pending::default(), Mutex::new(Vec::new()));
+        let (notify, inflight) = (tokio::sync::Notify::new(), AtomicUsize::new(0));
+        let (subscriptions, responses) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+        let context = EventContext {
+            pending: &pending,
+            events: &events,
+            notify: &notify,
+            subscriptions: &subscriptions,
+            inflight: &inflight,
+            responses: &responses,
+        };
+        let send = |method: &str| {
+            assert!(deliver(json!({ "method": method }), &context, false, 0));
+        };
+        send("Fetch.requestPaused");
+        send("Target.attachedToTarget");
+        for _ in 0..1000 {
+            send("Page.frameNavigated");
+        }
+        let kept = events.lock().unwrap();
+        assert_eq!(kept[0]["method"], "Fetch.requestPaused");
+        assert_eq!(kept[1]["method"], "Target.attachedToTarget");
+        assert!(kept.len() < 200, "{}", kept.len());
     }
 }

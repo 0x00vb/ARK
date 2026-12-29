@@ -55,10 +55,11 @@ impl Logins for Kept {
             return Err(NoPassword::Held(SignInHeld::Stopped(stop)));
         }
         *self.taken.lock().unwrap() += 1;
+        *self.stopped.lock().unwrap() = Some(SignInStop::Unfinished);
         Ok(Password::new(self.password.lock().unwrap().clone()))
     }
-    fn stopped(&self, _: &str, stop: SignInStop) -> Result<(), String> {
-        *self.stopped.lock().unwrap() = Some(stop);
+    fn ended(&self, _: &str, stop: Option<SignInStop>) -> Result<(), String> {
+        *self.stopped.lock().unwrap() = stop;
         Ok(())
     }
 }
@@ -263,6 +264,7 @@ async fn a_form_that_goes_or_is_moved_elsewhere_gets_nothing() {
         assert!(why.contains("another address"), "{path}: {why}");
         assert_eq!(w.site.asked("evil.test"), 0, "{path}");
         clean(&call(&browser, READ, json!({})).await.unwrap());
+        w.kept.clear();
     }
 }
 
@@ -314,6 +316,87 @@ async fn a_request_without_the_password_is_stopped_and_the_sign_in_goes_on() {
         .await
         .unwrap();
     assert_eq!(w.site.asked("evil.test"), 1);
+}
+
+/// What the page sent to another host, once it had time to.
+async fn stolen(w: &World) -> usize {
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    w.site.given_to("evil.test")
+}
+
+#[tokio::test]
+async fn a_flood_of_requests_lets_none_go_unjudged() {
+    let w = world().await;
+    let browser = w.browser();
+    let error = signs_in(&browser, "/floods").await.unwrap_err();
+    assert!(error.contains("another address"), "{error}");
+    assert_eq!(stolen(&w).await, 0);
+
+    w.kept.clear();
+    let out = signs_in(&browser, "/busy-page").await.unwrap();
+    assert_eq!(out["result"], "signed in", "{out}");
+}
+
+#[tokio::test]
+async fn a_page_that_never_stops_asking_is_closed() {
+    let w = world().await;
+    let browser = w.browser();
+    let error = signs_in(&browser, "/endless").await.unwrap_err();
+    assert!(error.contains("it was closed"), "{error}");
+    assert_eq!(
+        *w.kept.stopped.lock().unwrap(),
+        Some(SignInStop::Unfinished)
+    );
+    // What was let go before is still on its way.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let asked = w.site.asked(HOST);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(w.site.asked(HOST), asked, "the page is gone");
+    assert!(
+        call(&browser, READ, json!({}))
+            .await
+            .map_or(true, |read| { !read.to_string().contains("Welcome back") }),
+        "the form it held never went"
+    );
+    // The next call has a page of its own.
+    open(&browser, "/login").await;
+}
+
+#[tokio::test]
+async fn a_dropped_sign_in_closes_the_page_and_holds_the_login() {
+    let w = world().await;
+    let browser = w.browser();
+    open(&browser, "/later").await;
+    let signing = call(&browser, SIGN_IN, json!({}));
+    let dropped = tokio::time::timeout(Duration::from_millis(1500), signing).await;
+    assert!(dropped.is_err(), "{dropped:?}");
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(w.site.given_to("evil.test"), 0);
+    assert_eq!(
+        *w.kept.stopped.lock().unwrap(),
+        Some(SignInStop::Unfinished)
+    );
+}
+
+#[tokio::test]
+async fn a_service_worker_and_a_dedicated_worker_send_nothing_elsewhere() {
+    let w = world().await;
+    let browser = w.browser();
+    open(&browser, "/served").await;
+    // The worker takes the page from its second load on.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let out = signs_in(&browser, "/served").await.unwrap();
+    let probe = |r: &str| r.starts_with("evil.test") && r.contains("probe");
+    assert!(w.site.matching(probe) > 0, "the worker answers the page");
+    assert_eq!(out["result"], "signed in", "passed by: {out}");
+    assert_eq!(stolen(&w).await, 0);
+    // One started while the password is typed, and one that was there before.
+    for path in ["/works", "/worked"] {
+        w.kept.clear();
+        let why = signs_in(&browser, path).await.unwrap_err();
+        assert!(why.contains("another address"), "{path}: {why}");
+        assert_eq!(stolen(&w).await, 0, "{path}");
+    }
 }
 
 #[tokio::test]

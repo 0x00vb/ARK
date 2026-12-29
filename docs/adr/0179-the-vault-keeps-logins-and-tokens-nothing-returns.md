@@ -37,11 +37,11 @@ programs or control this computer is not fully walled off from it."
 | Where it types | The top page, at `https` on exactly that host and no port, as the browser reports it. No frame |
 | Filling | A script of a world of its own checks the host again and sets the value on the marked field itself, so the focus does not matter |
 | Sending | The marked fields are in one form and it is valid, then `requestSubmit`. Where it goes is judged on the request, not on the form |
-| Requests while it is filled and sent | Held by CDP `Fetch` and judged one by one. No address with the password goes anywhere. Anything goes to `https` on exactly that host. Elsewhere only a `GET` or `HEAD` with no body, and only a redirect, a frame, or a stylesheet, image, font, script or media. A stopped request that carried the password, or a stopped page load, fails the sign-in. Frames that run in their own process are held too. A recent click is used up before sending, so the form cannot open a window that nothing holds. Interception is always taken off after, also on error |
+| Requests while it is filled and sent | Held by CDP `Fetch` and judged one by one; service workers are passed by. No address with the password goes anywhere. Anything goes to `https` on exactly that host. Elsewhere only a `GET` or `HEAD` with no body, and only a redirect, a frame, or a stylesheet, image, font, script or media. A stopped request that carried the password, or a stopped page load, fails the sign-in. Frames that run in their own process and the site's service worker are held too; a dedicated worker's requests are held with the page's. A recent click is used up before sending, so the form cannot open a window that nothing holds. The browser's waiting events are never dropped from the queue. Interception is taken off only after what waits is judged. The page is closed instead when something of it cannot be held, when it makes more than 2000 requests, or when the sign-in is dropped |
 | Where the checks run | A world of their own, where the page's scripts cannot change what is read |
 | Two pages | User, then password: each page is checked again |
 | After it | The password field is emptied. Answer: `signed in`, `wrong user or password`, `needs you: code` (or captcha, checkpoint, the site refused, no form ARK can check), or `no login kept for <host>` |
-| Tries | Kept on the item, across restarts: at most 5 a day and 60 s apart, whatever they end on and whichever browser. Any ending but `signed in` stops the login until the person presses its button in the item ("Asked for a code. Try again") or gives a new password |
+| Tries | The item is held from before the value is read, across restarts, and only `signed in` frees it: a wrong password, a need, an error, a stop or a crash hold it until the person presses its button in the item ("Asked for a code. Try again") or gives a new password. Tries are 60 s apart. There is no count per day: a good sign-in does not count, and every other one already waits for the person |
 | An account (ADR 0155) | A sign-in page ARK keeps the login of does not pause it. A code, a captcha or a checkpoint after sending does |
 | What is a password field | One function (`secret_field.js`) for the snapshot, the refusal of `browser.type`, the sign-in detection and the fill. A field ARK filled stays one after "show password" |
 | Text that leaves | Everything a browser tool returns, errors too, is compared in the host with each password typed since ARK started, setting aside spaces, case and percent escapes. A string that holds one is replaced whole, and long strings are cut only after |
@@ -49,7 +49,8 @@ programs or control this computer is not fully walled off from it."
 | Logs | The CDP socket's two tasks log nothing: the socket library writes whole frames at trace |
 | Chrome | Password saving and autofill are off in every profile ARK starts |
 | Asking | `asks_first`: also in Auto and where a run may change things alone. The question says the agent can then act there, also on sites that use that sign-in. "Always for this agent" is a lasting grant of its project, `vault-sign-in:<item>@<site>@<who>` (`chat` or `agent:<name>`), shown and removed in the item, removed with the item and with the agent. After a no it is not asked again for 10 minutes; `vault.ask` for the same site likewise. A helper is another agent. A scheduled run waits on the question as needs you |
-| Who is lent nothing | Work an agent on another computer handed on, work of an outside program, and what either led to, also `work.later` and a schedule it set or changed (`Caller::Elsewhere`, also the default of a browser nobody told). Another project on this computer is served |
+| Who is lent nothing | Work an agent on another computer handed on, work of an outside program, whatever a joined runtime or a team computer sends here (messages, tasks, schedules it sets or changes), and what any of these led to, also `work.later` (`Caller::Elsewhere`, also the default of a browser nobody told). Such a caller cannot answer a sign-in question or add words to a turn started here. Another project on this computer is served |
+| Through a hub | A phone or web app that reaches this computer through your hub cannot be told from the hub: its work here cannot use kept logins and it cannot answer a sign-in question.<br>To do either, pair the device with this computer, or act on this computer |
 
 ## What the Vault does not protect from
 
@@ -61,14 +62,16 @@ It protects from copies of the store, from other people and from what the model 
 | An agent that drives the person's screen or a browser window while a value is being typed or revealed | The card is on that screen |
 | An agent that drives the person's screen can press the buttons too | It can press Delete, Replace or Save. It cannot read a value back |
 | A phone's browser signed in to the server | "A phone only lists" is a rule of the page, not a wall: its session can make the same calls as the window |
-| The signed-in site's own scripts | They receive what is typed and can send or show it, for example encoded, over a WebSocket, a service worker or an image address |
+| The signed-in site's own scripts | They receive what is typed. Interception lasts about 8 s: a script can keep the value and send it later |
+| What is not a held request | A WebSocket, WebRTC, a window the page opened before, or a shared worker is not held |
+| An encoded value | A frame, an image or a `GET` redirect to another host can carry it |
 | A sign-in that is shared | A yes for a host such as `accounts.google.com` opens what that account signs in to |
 | The session | It stays after the sign-in, in that browser profile. Agents act signed in until the site signs it out |
 | A page that rewrites the value | Reversed, re-encoded, broken up with other characters, drawn on a canvas or in CSS, or shown in a frame from another site: the comparison and the picture rule do not see it |
 | Pictures of the Computer tool | `computer.look` shows the screen as it is: no comparison, no holding back |
 | A page that shows the password after ARK restarts | The list of typed passwords is in memory only |
 | A login with no form, in a frame, or with two password fields | Not typed: needs you |
-| A login that posts to another host, or whose next page loads only from another host | Stopped. A redirect without a body is followed |
+| A login that posts to another host, or whose next page loads only from another host | Stopped, also a post to a captcha or sign-in service on another host: some real sites will not sign in. A redirect without a body is followed |
 | The person's own calls from another computer | A schedule or a task they make there through the window's calls is theirs, not handed on |
 | A host where strangers publish under paths | Only the public suffix list is refused |
 | An app that collects `log` records without `tracing` | The socket library's frames are silenced for `tracing` only |

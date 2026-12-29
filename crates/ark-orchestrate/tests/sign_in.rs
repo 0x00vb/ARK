@@ -11,8 +11,9 @@ use std::time::Duration;
 use ark_connect::vault::{Fields, Kind, SecretValue, Vault};
 use ark_connect::MemorySecrets;
 use ark_model::{Completion, MockProvider, Provider, ToolCall, Usage};
-use ark_orchestrate::{AgentSpec, Orchestrator, TaskSpec, TaskState, When};
+use ark_orchestrate::{AgentSpec, Orchestrator, ScheduleChange, TaskSpec, TaskState, When};
 use ark_sdk::prelude::ark_browser::BrowserService;
+use ark_sdk::prelude::ark_runtime::per_agent::serving;
 use ark_sdk::prelude::ark_runtime::{ApprovalDecision, ApprovalGate, ApprovalRequest, Approver};
 use ark_sdk::Ark;
 use serde_json::json;
@@ -279,4 +280,38 @@ async fn a_schedule_set_by_work_from_another_computer_is_lent_nothing() {
     assert!(out.contains("another computer"), "{out}");
     assert!(w.person.asked.lock().unwrap().is_empty());
     assert_eq!(w.site.given_to(HOST), 0);
+}
+
+/// A joined runtime's call marks what it makes and changes: the schedule of the person's own
+/// words too (ADR 0179).
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_joined_runtime_sets_or_changes_is_lent_nothing() {
+    let w = world(Some(ApprovalDecision::AllowAlways)).await;
+    let every = When::every_minutes(10);
+    let theirs = serving(true, async {
+        w.orch
+            .schedule("a", TaskSpec::new("sign in"), every.clone())
+    })
+    .await
+    .unwrap();
+    assert!(theirs.task.from_computer);
+
+    let mine = w
+        .orch
+        .schedule("a", TaskSpec::new("sign in"), every)
+        .unwrap();
+    assert!(!mine.task.from_computer);
+    let change = ScheduleChange {
+        objective: Some("sign in there".into()),
+        ..Default::default()
+    };
+    let changed = serving(true, async { w.orch.change_schedule(&mine.id, change) })
+        .await
+        .unwrap();
+    assert!(changed.task.from_computer);
+
+    let task = serving(true, async { w.orch.submit("a", TaskSpec::new("sign in")) })
+        .await
+        .unwrap();
+    assert!(w.orch.task(&task).unwrap().from_computer);
 }

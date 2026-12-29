@@ -853,7 +853,7 @@ impl Ark {
         all.extend(self.agent_tools(&Owner {
             name: owner,
             model: router.provider(Role::Plan),
-            caller: Caller::Chat,
+            caller: Caller::chat(),
         }));
         all
     }
@@ -885,7 +885,7 @@ impl Ark {
         let owner = Owner {
             name: owner,
             model: router.provider(Role::Plan),
-            caller: Caller::Chat,
+            caller: Caller::chat(),
         };
         if !self
             .per_agent
@@ -1512,7 +1512,7 @@ impl ark_browser::Logins for VaultLogins {
         Ok(kept
             .into_iter()
             .map(|i| ark_browser::Login {
-                held: i.held(ark_os::time::now_ms()).is_some(),
+                held: i.held().is_some(),
                 id: i.id,
                 name: i.name,
                 user: i.user,
@@ -1535,8 +1535,12 @@ impl ark_browser::Logins for VaultLogins {
         Ok(ark_browser::Password::new(value.expose().to_string()))
     }
 
-    fn stopped(&self, id: &str, stop: ark_runtime::per_agent::SignInStop) -> Result<(), String> {
-        self.0.stopped(id, stop).map_err(|e| e.to_string())
+    fn ended(
+        &self,
+        id: &str,
+        stop: Option<ark_runtime::per_agent::SignInStop>,
+    ) -> Result<(), String> {
+        self.0.ended(id, stop).map_err(|e| e.to_string())
     }
 }
 

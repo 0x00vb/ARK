@@ -26,6 +26,14 @@ pub enum Caller {
 }
 
 impl Caller {
+    /// Who a turn of a plain chat acts for.
+    pub fn chat() -> Self {
+        match serving_peer() {
+            true => Caller::Elsewhere,
+            false => Caller::Chat,
+        }
+    }
+
     /// Its name in a grant. `None`: nothing of the person's is lent to it.
     pub fn grant_who(&self) -> Option<String> {
         match self {
@@ -55,17 +63,30 @@ pub enum SignInStop {
     Refused,
     /// No form ARK can check and send.
     Form,
+    /// It ended in an error, was stopped, or is still going.
+    Unfinished,
 }
-
-/// The tries of one kept login in a day, whatever they ended on.
-pub const SIGN_IN_TRIES: u32 = 5;
 
 /// Why a kept login is not tried now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SignInHeld {
     Stopped(SignInStop),
-    TooMany,
     TooSoon { secs: u64 },
+}
+
+tokio::task_local! {
+    static PEER: bool;
+}
+
+/// Run `call` as one another computer's hub or team made (`peer`), not the person's own client:
+/// what it starts is lent nothing (ADR 0179). The mark does not cross a `tokio::spawn`.
+pub async fn serving<F: std::future::Future>(peer: bool, call: F) -> F::Output {
+    PEER.scope(peer, call).await
+}
+
+/// Whether the running call is another computer's ([`serving`]).
+pub fn serving_peer() -> bool {
+    PEER.try_with(|peer| *peer).unwrap_or(false)
 }
 
 /// Who a turn's tools act for.

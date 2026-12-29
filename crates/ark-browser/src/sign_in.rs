@@ -12,17 +12,22 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ark_runtime::per_agent::{SignInHeld, SignInStop, SIGN_IN_GRANT, SIGN_IN_TRIES};
+use ark_runtime::per_agent::{SignInHeld, SignInStop, SIGN_IN_GRANT};
 use ark_tools::{ActionOutput, AdapterError, Prepared, Result};
 use serde_json::{json, Value};
 
 use crate::accounts::{AccountId, Effect};
 use crate::cdp::Chrome;
 use crate::typed::Typed;
-use crate::{challenge, tool, with_secret_field, Browser, Kind, Page, NEEDS_PERSON, SIGN_IN};
+use crate::{
+    challenge, tool, with_secret_field, Browser, BrowserService, Kind, Page, NEEDS_PERSON, SIGN_IN,
+};
 
 /// How long a sent form may take to show how it went.
 const ANSWER_WAIT: Duration = Duration::from_secs(8);
+/// The most requests of one sign-in, judged and waiting. A page that makes more is closed: the
+/// judge would not keep up.
+const MOST_HELD: usize = 2000;
 const PAUSED: &str = "Fetch.requestPaused";
 const ATTACHED: &str = "Target.attachedToTarget";
 
@@ -49,15 +54,16 @@ impl Password {
 pub trait Logins: Send + Sync {
     fn kept(&self, host: &str) -> std::result::Result<Vec<Login>, String>;
     /// The password of `id` for one try, refused for any other host than its own, within
-    /// `gap` of the last try, and while the item is held.
+    /// `gap` of the last try, and while the item is held. The item is held from then until
+    /// [`Logins::ended`] says it signed in.
     fn password(
         &self,
         id: &str,
         host: &str,
         gap: Duration,
     ) -> std::result::Result<Password, NoPassword>;
-    /// Hold `id` until the person acts.
-    fn stopped(&self, id: &str, stop: SignInStop) -> std::result::Result<(), String>;
+    /// What the try of `id` ended on. `None`: signed in, and it is not held.
+    fn ended(&self, id: &str, stop: Option<SignInStop>) -> std::result::Result<(), String>;
 }
 
 /// Why no password came for a try.
@@ -85,6 +91,7 @@ impl Outcome {
             Outcome::Stopped(SignInStop::Form) => {
                 "needs you: no sign-in form ARK can check on this page"
             }
+            Outcome::Stopped(SignInStop::Unfinished) => "needs you: the sign-in did not finish",
         }
     }
 }
@@ -95,10 +102,6 @@ fn held(held: SignInHeld) -> Value {
         SignInHeld::Stopped(stop) => json!({
             "result": Outcome::Stopped(stop).words(),
             "note": "not tried again: the person clears it in Settings, Vault",
-        }),
-        SignInHeld::TooMany => json!({
-            "result": format!("needs you: this login was tried {SIGN_IN_TRIES} times today"),
-            "note": "not tried: the person clears it in Settings, Vault",
         }),
         SignInHeld::TooSoon { secs } => json!({
             "result": format!("not tried: this login was just used, wait {secs} s"),
@@ -190,6 +193,7 @@ impl From<String> for NotChosen {
 }
 
 const CHANGED: &str = "the page changed while signing in: nothing more was sent";
+const UNJUDGED: &str = "the page could not be held while signing in: it was closed";
 const ELSEWHERE: &str =
     "the page tried to send the sign-in to another address: the request was stopped";
 
@@ -273,8 +277,6 @@ impl Page {
 
     /// Hold every request of `session`, and hear of each frame that runs apart from it.
     async fn hold(&self, session: &str) -> std::result::Result<(), String> {
-        self.chrome.forget_events(session, PAUSED);
-        self.chrome.forget_events(session, ATTACHED);
         self.chrome
             .call(
                 Some(session),
@@ -285,10 +287,23 @@ impl Page {
         self.chrome
             .call(Some(session), "Target.setAutoAttach", attach(true))
             .await?;
+        // A service worker would answer the page's own requests and send them on. The browser
+        // passes one by only with `Network` on.
+        self.chrome
+            .call(Some(session), "Network.enable", json!({}))
+            .await?;
+        self.chrome
+            .call(
+                Some(session),
+                "Network.setBypassServiceWorker",
+                bypass(true),
+            )
+            .await?;
         Ok(())
     }
 
     /// Judge what waits on the page and on its frames, and hold the frames new to `held`.
+    /// `Err`: something cannot be held or judged, and the page must be closed.
     async fn judge_waiting(
         &self,
         held: &mut Intercept,
@@ -296,7 +311,7 @@ impl Page {
         site: &str,
         typed: &Typed,
         leaked: &AtomicBool,
-    ) {
+    ) -> std::result::Result<(), String> {
         let mut at = 0;
         while at < held.sessions.len() {
             let session = held.sessions[at].clone();
@@ -308,9 +323,15 @@ impl Page {
                 let Some(child) = frame["sessionId"].as_str() else {
                     continue;
                 };
-                // A worker has no requests of its own to hold here, and waits all the same.
-                if let Err(error) = self.hold(child).await {
-                    tracing::debug!(%error, "a target of the page is not held");
+                // A dedicated worker takes no hold of its own: its requests are the page's, held
+                // and judged with them. Anything else that cannot be held stays waiting, and
+                // the page is closed.
+                let worker = frame["targetInfo"]["type"] == "worker";
+                if !worker {
+                    self.hold(child).await.map_err(|error| {
+                        tracing::debug!(%error, "a target of the page is not held");
+                        UNJUDGED
+                    })?;
                 }
                 let run = self
                     .chrome
@@ -319,18 +340,25 @@ impl Page {
                 if let Err(error) = run {
                     tracing::debug!(%error, "a target of the page was not started");
                 }
-                held.sessions.push(child.to_string());
+                if !worker {
+                    held.sessions.push(child.to_string());
+                }
             }
             while let Ok(paused) = self
                 .chrome
                 .next_event(&session, PAUSED, Duration::ZERO)
                 .await
             {
+                held.judged += 1;
+                if held.judged + self.chrome.waiting(&session, PAUSED) > MOST_HELD {
+                    return Err(UNJUDGED.into());
+                }
                 self.judge(&session, &paused, top, site, typed, leaked)
                     .await;
             }
             at += 1;
         }
+        Ok(())
     }
 
     /// Let a held request go, or stop it. Off `site` nothing goes that has a body or the
@@ -377,36 +405,60 @@ impl Page {
     }
 
     /// Run `work`, a sign-in on `site`, judging every request the page makes meanwhile. The
-    /// browser is let go of after, also when the work fails or is dropped.
+    /// browser is let go of after, also when the work fails. A page whose requests cannot all
+    /// be judged, or whose sign-in is dropped, is closed with what it holds.
     async fn guarded<T>(
         &self,
+        svc: &Arc<BrowserService>,
+        owner: &str,
         site: &str,
         typed: &Typed,
         work: impl std::future::Future<Output = std::result::Result<T, String>>,
     ) -> std::result::Result<T, String> {
         let top = self.top().await?.frame;
         let mut held = Intercept {
-            chrome: self.chrome.clone(),
+            svc: svc.clone(),
+            owner: owner.to_string(),
+            page: self.clone(),
             sessions: vec![self.session.clone()],
+            judged: 0,
             on: true,
         };
         self.hold(&self.session).await?;
         let leaked = AtomicBool::new(false);
         let judge = async {
             loop {
-                self.judge_waiting(&mut held, &top, site, typed, &leaked)
-                    .await;
+                if let Err(why) = self
+                    .judge_waiting(&mut held, &top, site, typed, &leaked)
+                    .await
+                {
+                    break why;
+                }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         };
         let done = tokio::select! {
-            done = work => done,
-            () = judge => Err(CHANGED.into()),
+            done = work => Ok(done),
+            why = judge => Err(why),
         };
         // Letting go lets through what still waits, so that is judged first.
-        self.judge_waiting(&mut held, &top, site, typed, &leaked)
-            .await;
-        held.off().await;
+        let judged = match done {
+            Ok(done) => self
+                .judge_waiting(&mut held, &top, site, typed, &leaked)
+                .await
+                .map(|()| done),
+            Err(why) => Err(why),
+        };
+        let done = match judged {
+            Ok(done) => {
+                held.off().await;
+                done
+            }
+            Err(why) => {
+                held.close().await;
+                Err(why)
+            }
+        };
         match leaked.load(Ordering::SeqCst) {
             true => Err(ELSEWHERE.into()),
             false => done,
@@ -427,32 +479,65 @@ impl Page {
     }
 }
 
-/// Request interception on a page and its frames, on until [`Intercept::off`] or the drop.
+/// Request interception on a page and its frames, on until [`Intercept::off`]. Dropped while
+/// on, the page is closed: disabling would send what nothing judged.
 struct Intercept {
-    chrome: Arc<Chrome>,
+    svc: Arc<BrowserService>,
+    owner: String,
+    page: Page,
     /// The page's session first, then one for each target under it.
     sessions: Vec<String>,
+    judged: usize,
     on: bool,
 }
 
 impl Intercept {
     async fn off(mut self) {
         self.on = false;
-        let_go(&self.chrome, &self.sessions).await;
+        let_go(&self.page.chrome, &self.sessions).await;
+        // An account's page had it on before.
+        if self.page.account.is_none() {
+            let off = self
+                .page
+                .chrome
+                .call(Some(&self.page.session), "Network.disable", json!({}))
+                .await;
+            if let Err(error) = off {
+                tracing::debug!(%error, "the page still reports its responses");
+            }
+        }
+    }
+
+    async fn close(mut self) {
+        self.on = false;
+        self.svc.drop_page(&self.owner, &self.page).await;
+        forget(&self.page.chrome, &self.sessions);
     }
 }
 
 impl Drop for Intercept {
     fn drop(&mut self) {
         if self.on {
-            let (chrome, sessions) = (self.chrome.clone(), std::mem::take(&mut self.sessions));
-            tokio::spawn(async move { let_go(&chrome, &sessions).await });
+            let (svc, owner, page) = (self.svc.clone(), self.owner.clone(), self.page.clone());
+            tokio::spawn(async move { svc.drop_page(&owner, &page).await });
         }
     }
 }
 
+fn bypass(on: bool) -> Value {
+    json!({ "bypass": on })
+}
+
 fn attach(on: bool) -> Value {
     json!({ "autoAttach": on, "waitForDebuggerOnStart": on, "flatten": true })
+}
+
+/// Drop what was not consumed of sessions nothing is held on any more.
+fn forget(chrome: &Chrome, sessions: &[String]) {
+    for session in sessions {
+        chrome.forget_events(session, PAUSED);
+        chrome.forget_events(session, ATTACHED);
+    }
 }
 
 async fn let_go(chrome: &Chrome, sessions: &[String]) {
@@ -462,6 +547,16 @@ async fn let_go(chrome: &Chrome, sessions: &[String]) {
         if let (0, Err(error)) = (at, off) {
             tracing::warn!(%error, "the browser still holds the page's requests");
         }
+        let bypassed = chrome
+            .call(
+                Some(session),
+                "Network.setBypassServiceWorker",
+                bypass(false),
+            )
+            .await;
+        if let Err(error) = bypassed {
+            tracing::debug!(%error, "a target of the page still passes its service worker by");
+        }
         let detach = chrome
             .call(Some(session), "Target.setAutoAttach", attach(false))
             .await;
@@ -469,6 +564,7 @@ async fn let_go(chrome: &Chrome, sessions: &[String]) {
             tracing::debug!(%error, "a target of the page stays attached");
         }
     }
+    forget(chrome, sessions);
 }
 
 impl Browser {
@@ -602,7 +698,7 @@ impl Browser {
         let typed = Typed::default();
         typed.note(&password.0);
         let outcome = page
-            .guarded(&host, &typed, async {
+            .guarded(&self.svc, &self.owner, &host, &typed, async {
                 let outcome = self.send_login(&page, &host, &login, &password).await;
                 // Before the requests are let go: no script reads the field after.
                 page.wipe(&password.0).await;
@@ -610,9 +706,11 @@ impl Browser {
             })
             .await
             .map_err(tool)?;
-        if let Outcome::Stopped(stop) = outcome {
-            logins.stopped(&login.id, stop).map_err(tool)?;
-        }
+        let stop = match outcome {
+            Outcome::SignedIn => None,
+            Outcome::Stopped(stop) => Some(stop),
+        };
+        logins.ended(&login.id, stop).map_err(tool)?;
         let mut result = outcome.words().to_string();
         if let Outcome::Stopped(stop) = outcome {
             if page.account.is_some() && !matches!(stop, SignInStop::Form | SignInStop::Wrong) {

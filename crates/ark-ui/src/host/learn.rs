@@ -3,25 +3,21 @@
 
 use ark_interact::ark_sdk::prelude::ark_core::ProjectId;
 use ark_interact::ark_sdk::prelude::ark_runtime::learn::{self, Signal};
+use ark_interact::ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer};
 
 use super::Host;
 
-tokio::task_local! {
-    /// Set while a call of another computer is served: a hub's call on a computer it joined, or
-    /// a joined computer's call on its hub. Such a call is never what the person did here.
-    static PEER: ();
-}
-
-/// Run `call` as a call of another computer: it records no signal.
+/// Run `call` as a call of another computer: a hub's call on a computer it joined, or a joined
+/// computer's call on its hub. It records no signal and is lent nothing of the person's.
 pub(super) async fn as_peer<F: std::future::Future>(call: F) -> F::Output {
-    PEER.scope((), call).await
+    serving(true, call).await
 }
 
 impl Host {
     /// Keep `signal` for the agent whose own project is `scope`, unless a peer computer asked
     /// for what it records: only the person's own window and paired phone teach an agent.
     pub(super) fn learn_in(&self, scope: &str, signal: Signal) {
-        if PEER.try_with(|_| ()).is_ok() {
+        if serving_peer() {
             return;
         }
         if let Err(error) = learn::record(&self.engine.store, &ProjectId(scope.to_string()), signal)

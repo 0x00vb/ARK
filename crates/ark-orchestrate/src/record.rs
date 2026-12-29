@@ -820,7 +820,7 @@ impl TaskRecord {
             outside: spec.outside.clone(),
             group_turn: spec.group_turn,
             handed: spec.handed,
-            from_computer: spec.from_computer,
+            from_computer: spec.from_computer || ark_runtime::per_agent::serving_peer(),
             images: Vec::new(),
             parent: None,
             children: Vec::new(),

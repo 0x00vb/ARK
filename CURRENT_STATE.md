@@ -4,9 +4,9 @@
 |---|---|
 | Plan | `../board/evidence/vault-social-20261228/PLAN.md`. Branch `vault`, worktree `ark-vault` |
 | Change | Slice 1: `ark_connect::vault`, `vault.ask` and its card, Settings, Vault. Slice 2: `browser.sign_in` (`ark-browser` `sign_in.rs`, `typed.rs`), the yes per agent, who may use an item and when it was used |
-| Checks | clippy `-D warnings` on the workspace, hygiene, tests of `ark-browser`, `ark-connect`, `ark-core`, `ark-runtime`, `ark-sdk`, `ark-interact`, `ark-orchestrate`, `ark-computer`, `ark-ui`, and the Vault page scenario pass. Nine protections were removed one at a time and each made its test fail. Node page tests: `icons-family` fails (icon count, nothing here touches it). Full `ci.sh` not run |
+| Checks | After the second security review and the merge of v0.76.2: clippy `-D warnings` on the workspace, hygiene, tests of `ark-browser`, `ark-connect`, `ark-runtime`, `ark-sdk`, `ark-interact`, `ark-orchestrate`, `ark-ui` pass. Each new protection was removed once and a test failed, except one: a frame or service worker that cannot be held closes the page, and the test browser never fails that hold. Page and Node scenarios and full `ci.sh` not run again |
 | Not verified | A real site, a live model, the real keychain, Desktop's window, a real phone |
-| Next | Tokens (plan condition 2). The security review's points 1 to 10 are fixed (`../board/evidence/vault-social-20261228/REVIEW-SLICE2.md`); a second look at the interception before real accounts |
+| Next | Tokens (plan condition 2). The second security review (`../board/evidence/vault-social-20261228/REVIEW-SLICE2-B.md`): rows 1 to 6 are fixed. Open: a signed-in page that still shows a password field is read as a wrong password. Not verified by anyone: a real site, a live model, the keychain |
 
 # Core 0.76.0: a rail beside the list, one line for changed files, plugins anyone's agent can change (2026-12-29)
 

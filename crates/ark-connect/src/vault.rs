@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use ark_core::{ActionDescriptor, RiskTier};
-use ark_runtime::per_agent::{sign_in_class, SignInHeld, SignInStop, SIGN_IN_TRIES};
+use ark_runtime::per_agent::{sign_in_class, SignInHeld, SignInStop};
 use ark_runtime::{lasting_grants, remove_lasting_grant};
 use ark_store::Store;
 use ark_tools::{ActionOutput, Adapter, AdapterError, Prepared, RunCtx};
@@ -32,8 +32,6 @@ const MAX_USER: usize = 200;
 const MAX_NOTE: usize = 500;
 const MAX_WHY: usize = 200;
 const MAX_VALUE: usize = 16 * 1024;
-/// How long [`SIGN_IN_TRIES`] tries are counted over.
-const TRIES_MS: u64 = 24 * 60 * 60 * 1000;
 /// How long after `vault.ask` for a site the same is not asked again, when nothing was saved.
 const ASK_AGAIN_MS: u64 = 10 * 60 * 1000;
 
@@ -191,30 +189,22 @@ pub struct Item {
     /// When its value was last typed into a sign-in form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub used_ms: Option<u64>,
-    /// Its sign-ins since the person last gave its value or cleared them.
+    /// Its last sign-in since the person last gave its value or cleared it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tries: Option<Tries>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Tries {
-    /// Within the day that began at `since_ms`.
-    pub count: u32,
-    pub since_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<SignInStop>,
 }
 
 impl Item {
-    /// What keeps it from being tried until the person acts or a day passes. The least gap
-    /// between two tries is not counted here: it ends by itself.
-    pub fn held(&self, now_ms: u64) -> Option<SignInHeld> {
-        let tries = self.tries?;
-        if let Some(stop) = tries.stopped {
-            return Some(SignInHeld::Stopped(stop));
-        }
-        (tries.count >= SIGN_IN_TRIES && now_ms < tries.since_ms + TRIES_MS)
-            .then_some(SignInHeld::TooMany)
+    /// What keeps it from being tried until the person acts. The least gap between two tries is
+    /// not counted here: it ends by itself.
+    pub fn held(&self) -> Option<SignInHeld> {
+        self.tries?.stopped.map(SignInHeld::Stopped)
     }
 }
 
@@ -422,7 +412,7 @@ impl Vault {
             return Err(VaultError::Site("this login is for another site"));
         }
         let now = ark_os::time::now_ms();
-        if let Some(held) = item.held(now) {
+        if let Some(held) = item.held() {
             return Err(VaultError::Held(held));
         }
         if let (Some(_), Some(last)) = (item.tries, item.used_ms) {
@@ -433,27 +423,24 @@ impl Vault {
             }
         }
         let value = self.secrets.get(&item.id)?.ok_or(VaultError::Empty)?;
-        let tries = item.tries.filter(|t| now < t.since_ms + TRIES_MS);
+        // Held from before the value leaves here: only `ended` says it went well, so no error,
+        // cancel or crash can leave it free.
         item.tries = Some(Tries {
-            count: tries.map_or(1, |t| t.count + 1),
-            since_ms: tries.map_or(now, |t| t.since_ms),
-            stopped: None,
+            stopped: Some(SignInStop::Unfinished),
         });
         item.used_ms = Some(now);
         self.put(&item)?;
         SecretValue::new(value)
     }
 
-    /// Keep what the last try of `id` ended on: no other is made until the person says so.
-    pub fn stopped(&self, id: &str, stop: SignInStop) -> Result<(), VaultError> {
+    /// What the try of `id` ended on. `None`, signed in: it is not held. A new password given
+    /// meanwhile is not held for the old one.
+    pub fn ended(&self, id: &str, stop: Option<SignInStop>) -> Result<(), VaultError> {
         let _held = writing();
         let mut item = self.get(id)?;
-        let tries = item.tries.get_or_insert(Tries {
-            count: 1,
-            since_ms: ark_os::time::now_ms(),
-            stopped: None,
-        });
-        tries.stopped = Some(stop);
+        if let Some(tries) = item.tries.as_mut() {
+            tries.stopped = stop;
+        }
         self.put(&item)
     }
 
@@ -750,45 +737,44 @@ mod tests {
     }
 
     #[test]
-    fn a_login_is_tried_so_often_and_no_more_also_after_a_restart() {
+    fn a_try_holds_the_login_until_it_signed_in_or_the_person_acts() {
         let (dir, vault, secrets) = vault();
         let item = vault
             .save(login("example.com", "ana"), value("v"), false)
             .unwrap();
         let id = item.id.as_str();
         let hour = Duration::from_secs(3600);
-        assert_eq!(tried(&vault, id, hour), None);
-        assert!(
-            matches!(tried(&vault, id, hour), Some(SignInHeld::TooSoon { secs }) if secs > 3500)
-        );
-        for _ in 1..SIGN_IN_TRIES {
-            assert_eq!(tried(&vault, id, Duration::ZERO), None);
-        }
+        let unfinished = Some(SignInHeld::Stopped(SignInStop::Unfinished));
         let reopened = || {
             let store = Arc::new(Store::open(dir.path()).unwrap());
             Vault::new(store, secrets.clone())
         };
-        let again = reopened();
-        assert_eq!(tried(&again, id, Duration::ZERO), Some(SignInHeld::TooMany));
-        // A day later it is tried again.
-        let mut item = again.get(id).unwrap();
-        item.tries.as_mut().unwrap().since_ms -= TRIES_MS;
-        again.put(&item).unwrap();
-        assert_eq!(tried(&again, id, Duration::ZERO), None);
-        assert_eq!(again.get(id).unwrap().tries.unwrap().count, 1);
+        // Nothing says how it went: held, also after a restart.
+        assert_eq!(tried(&vault, id, Duration::ZERO), None);
+        assert_eq!(tried(&reopened(), id, Duration::ZERO), unfinished);
+        // Good sign-ins never add up, and the gap still holds between two.
+        for _ in 0..8 {
+            vault.ended(id, None).unwrap();
+            assert_eq!(tried(&vault, id, Duration::ZERO), None);
+        }
+        vault.ended(id, None).unwrap();
+        assert!(
+            matches!(tried(&vault, id, hour), Some(SignInHeld::TooSoon { secs }) if secs > 3500)
+        );
 
-        again.stopped(id, SignInStop::Code).unwrap();
+        vault.ended(id, Some(SignInStop::Code)).unwrap();
         let held = Some(SignInHeld::Stopped(SignInStop::Code));
         assert_eq!(tried(&reopened(), id, Duration::ZERO), held);
         let fields = login("example.com", "ana");
-        again.edit(id, fields).unwrap();
-        assert_eq!(tried(&again, id, Duration::ZERO), held, "new words for it");
+        vault.edit(id, fields).unwrap();
+        assert_eq!(tried(&vault, id, Duration::ZERO), held, "new words for it");
         // The person says so: at once, no gap either.
-        again.try_again(id).unwrap();
-        assert_eq!(tried(&again, id, hour), None);
-        again.stopped(id, SignInStop::Wrong).unwrap();
-        again.replace(id, value("w")).unwrap();
-        assert_eq!(tried(&again, id, hour), None, "a new password");
+        vault.try_again(id).unwrap();
+        assert_eq!(tried(&vault, id, hour), None);
+        // A new password given while the old one is tried is not held for it.
+        vault.replace(id, value("w")).unwrap();
+        vault.ended(id, Some(SignInStop::Wrong)).unwrap();
+        assert_eq!(tried(&vault, id, hour), None, "a new password");
     }
 
     #[test]

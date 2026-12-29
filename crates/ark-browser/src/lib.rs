@@ -133,6 +133,21 @@ struct Page {
     account: Option<AccountId>,
 }
 
+impl Page {
+    /// Close the tab, or the whole context of a page that has one of its own.
+    async fn close(&self) -> std::result::Result<(), String> {
+        let (method, params) = match &self.context {
+            Some(context) => (
+                "Target.disposeBrowserContext",
+                json!({ "browserContextId": context }),
+            ),
+            None => ("Target.closeTarget", json!({ "targetId": self.target })),
+        };
+        self.chrome.call(None, method, params).await?;
+        Ok(())
+    }
+}
+
 /// Which browser a page belongs to.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 enum Kind {
@@ -175,6 +190,14 @@ impl OwnerPages {
                 self.accounts.insert(id.clone(), page);
             }
         }
+    }
+
+    /// Forget the page of `session`: the next call makes a new one.
+    fn forget(&mut self, session: &str) {
+        let is = |page: &mut Page| page.session == session;
+        self.fresh.take_if(is);
+        self.signed.take_if(is);
+        self.accounts.retain(|_, page| page.session != session);
     }
 
     fn all(self) -> Vec<Page> {
@@ -668,6 +691,16 @@ impl BrowserService {
 
     /// The page `owner` drives in browser `kind`: its fresh one, or (holding the lease or the
     /// account) its signed-in one.
+    /// Close `page` of `owner`, with whatever it holds.
+    pub(crate) async fn drop_page(&self, owner: &str, page: &Page) {
+        if let Some(pages) = self.state.lock().await.owners.get_mut(owner) {
+            pages.forget(&page.session);
+        }
+        if let Err(error) = page.close().await {
+            tracing::warn!(%error, "a page that could not be held did not close");
+        }
+    }
+
     async fn page(&self, owner: &str, kind: &Kind) -> std::result::Result<Page, String> {
         match kind {
             Kind::Fresh => {}
@@ -793,26 +826,7 @@ impl BrowserService {
         }
         let Some(pages) = pages else { return Ok(()) };
         for page in pages.all() {
-            match &page.context {
-                Some(context) => {
-                    page.chrome
-                        .call(
-                            None,
-                            "Target.disposeBrowserContext",
-                            json!({ "browserContextId": context }),
-                        )
-                        .await?
-                }
-                None => {
-                    page.chrome
-                        .call(
-                            None,
-                            "Target.closeTarget",
-                            json!({ "targetId": page.target }),
-                        )
-                        .await?
-                }
-            };
+            page.close().await?;
         }
         Ok(())
     }

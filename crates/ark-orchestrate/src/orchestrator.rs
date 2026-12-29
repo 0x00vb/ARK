@@ -1195,6 +1195,7 @@ impl Orchestrator {
             task.expect = expect.clone();
         }
         task.expect = self.inner.admit_schedule_expect(agent, &task.expect)?;
+        task.from_computer |= ark_runtime::per_agent::serving_peer();
         let mut rec = ScheduleRecord::new(self.inner.project.id.as_str(), agent, task, when);
         if rec.next_ms().is_none() {
             return Err(OrchError::NotAllowed(format!(
@@ -1386,6 +1387,7 @@ impl Orchestrator {
             None => None,
         };
         self.inner.change(id, |s| {
+            s.task.from_computer |= ark_runtime::per_agent::serving_peer();
             if let Some(patterns) = &expect {
                 s.task.expect = patterns.clone();
             }

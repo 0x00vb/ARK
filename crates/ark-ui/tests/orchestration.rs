@@ -2546,9 +2546,8 @@ async fn every_person_op_records_and_no_agent_path_does() {
     std::fs::write(&file, "before").unwrap();
     let kept = engine.keep_before(&project, "plan.txt").unwrap().unwrap();
     std::fs::write(&file, "after").unwrap();
-    host.call("file_restore", json!({ "artifact": kept.as_str() }))
-        .await
-        .unwrap();
+    let restore = json!({ "artifact": kept.as_str(), "force": true });
+    host.call("file_restore", restore).await.unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "before");
     assert_eq!(learned(dir.path()), ["denied", "stopped", "said", "undone"]);
 

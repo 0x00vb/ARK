@@ -2,9 +2,13 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `Engine::restore_file` takes what it expects the file to be (`Expect`) and answers `Restored::Done` or `Restored::Changed`. The window's `file_restore` needs `expect` or `force`.
+
 ### Changed
 
-- Under an answer, the project files it changed are one line ("3 files changed") instead of a card each. It opens that answer's changes beside the chat, file by file, with Restore and Restore all. Spreadsheets, documents, PDFs, images and other files made to open or send stay cards.
+- Under an answer, the project files it changed are one line ("3 files changed") instead of a card each. It opens that answer's changes beside the chat, file by file, with Restore and Restore all. A file changed since that answer is not written over without a second step. Spreadsheets, documents, PDFs, images and other files made to open or send stay cards.
 
 ### Added
 

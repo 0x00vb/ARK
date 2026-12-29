@@ -189,21 +189,21 @@ test("files expose an open action and preserve removed state across light, dark 
     const { Thread } = await import("./js/conversation.js");
     const api = { openFile: path => { window.openedFile = path; }, call: async method => { if (method !== "file_restore") throw Error(method); return {}; }, toast() {} };
     const thread = new Thread(document.querySelector("#thread"), document.querySelector("#thread").parentElement, api, { inspect: false });
-    thread.renderStored([{ input: "Compare the quotes", index: 0, answer: "The comparison is ready.", activity: [{ kind: "result", files: ["Supplier comparison.pptx"], before: [{ path: "Removed.pptx", artifact: "old" }] }] }]);
+    thread.renderStored([{ input: "Compare the quotes", index: 0, answer: "The comparison is ready.", activity: [{ kind: "result", files: ["Supplier comparison.md"], before: [{ path: "Removed.txt", artifact: "old" }] }] }]);
   });
-  const file = page.getByRole("button", { name: "Open Supplier comparison.pptx", exact: true });
-  const removed = page.getByRole("button", { name: "Removed.pptx, removed", exact: true });
+  const file = page.getByRole("button", { name: "Open Supplier comparison.md", exact: true });
+  const removed = page.getByRole("button", { name: "Removed.txt, removed", exact: true });
   assert.equal(await removed.isDisabled(), true);
-  assert.equal(await page.getByRole("button", { name: "Restore", exact: true }).count(), 1);
-  await page.getByRole("button", { name: "Restore", exact: true }).click();
-  const restored = page.getByRole("button", { name: "Open Removed.pptx", exact: true });
+  assert.equal(await page.getByRole("button", { name: "Restore Removed.txt", exact: true }).count(), 1);
+  await page.getByRole("button", { name: "Restore Removed.txt", exact: true }).click();
+  const restored = page.getByRole("button", { name: "Open Removed.txt", exact: true });
   assert.equal(await restored.isEnabled(), true);
   assert.equal(await restored.locator(".file-card-name").textContent(), "Removed", "the name without its extension");
   for (const [theme, width] of [["light", 1180], ["dark", 1180], ["light", 390]]) {
     await page.setViewportSize({ width, height: 800 });
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     await file.click();
-    assert.equal(await page.evaluate(() => window.openedFile), "Supplier comparison.pptx");
+    assert.equal(await page.evaluate(() => window.openedFile), "Supplier comparison.md");
     const box = await file.boundingBox();
     assert.ok(box.height >= 28 && box.x >= 0 && box.x + box.width <= width, JSON.stringify(box));
     await file.focus();
@@ -340,14 +340,14 @@ test("mixed scene files keep accurate labels and compact cards", () => fixture(a
   await page.evaluate(async () => {
     const { Thread } = await import("./js/conversation.js");
     const { setFileKinds } = await import("./js/file.js");
-    setFileKinds({ png: "image", glb: "model" }, { image: "image", model: "3D model" });
+    setFileKinds({ png: "image", glb: "model", txt: "text" }, { image: "image", model: "3D model", text: "text file" });
     const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><rect width="96" height="96" fill="blue"/></svg>';
     const api = { openFile: path => { window.openedFile = path; }, call: async method => {
       if (method === "file_media") return { data: btoa(svg), media_type: "image/svg+xml" };
       throw Error(method);
     }, toast() {} };
     const thread = new Thread(document.querySelector("#thread"), document.querySelector("#thread").parentElement, api, { inspect: false });
-    thread.renderStored([{ input: "Build a scene", index: 0, answer: "Saved the scene.", activity: [{ kind: "result", files: ["render.png", "scene.glb", "editable.blend", "site.zip", "deck.pptx"] }] }]);
+    thread.renderStored([{ input: "Build a scene", index: 0, answer: "Saved the scene.", activity: [{ kind: "result", files: ["render.png", "scene.glb", "editable.blend", "notes.txt", "archive.unknown"] }] }]);
   });
   await page.waitForFunction(() => document.querySelector(".file-card-image")?.naturalWidth > 0);
   for (const [theme, width] of [["light", 1180], ["dark", 1180], ["light", 390]]) {
@@ -357,7 +357,7 @@ test("mixed scene files keep accurate labels and compact cards", () => fixture(a
       await mkdir(process.env.ARK_UI_SHOTS, { recursive: true });
       await page.screenshot({ path: resolve(process.env.ARK_UI_SHOTS, `scene-files-${theme}-${width}.png`), animations: "disabled" });
     }
-    for (const [name, label] of [["editable.blend", "BLEND"], ["site.zip", "ZIP"], ["scene.glb", "3D model"]]) {
+    for (const [name, label] of [["editable.blend", "BLEND"], ["archive.unknown", "File"], ["notes.txt", "Text file"], ["scene.glb", "3D model"]]) {
       const card = page.getByRole("button", { name: `Open ${name}`, exact: true });
       assert.equal(await card.locator(".file-card-sub").innerText(), label);
       const box = await card.boundingBox();

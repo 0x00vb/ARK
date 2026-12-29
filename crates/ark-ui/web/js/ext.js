@@ -47,6 +47,10 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      `api.confirm(label)`: one local opening choice beside Cancel,
 //                      abort-safe, no saved grant.
 //   ark.toolRenderer({ match(action), render(el, call, api) })
+//   ark.diff           one file's unified diff, drawn as ARK draws an answer's changes:
+//                      `lines(text)` parses it; `view({ path, text, location })` answers
+//                      `{ el, draw() }`, each line able to take a comment for the current chat;
+//                      `onNotes(fn)` says when a sent comment left, and answers its off().
 //   ark.action({ id, label, icon, danger?, where: "artifact" | "palette" | "project" | "agent", when(ctx), run(ctx, api) })
 //                      `danger`: it destroys something; menus put it last, in the error colour.
 //                      `agent`: an item in an agent tile's menu (not ARK's); `ctx` is

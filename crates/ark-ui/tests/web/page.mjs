@@ -1633,6 +1633,8 @@ async function restore(page) {
   const read = (path) => page.evaluate((p) => window.ark.call("file_read", { path: p }).then((f) => f.text, (e) => `error: ${e.message}`), path);
   const rows = page.locator(".turn-diff section");
   await run("Write the notes.");
+  // A new file has nothing to put back.
+  assert.equal(await page.locator(".turn").last().locator(".file-restore").count(), 0);
   await run("Rewrite the notes and drop the old file.");
   const line = page.locator(".turn").last().locator(".turn-changes");
   assert.equal(await line.innerText(), "2 files changed");
@@ -1651,16 +1653,42 @@ async function restore(page) {
   await notes.locator(".file-restore", { hasText: "Restore" }).waitFor();
   assert.equal(await read("notes.md"), "two\n");
 
-  // The removed file comes back; there was nothing to undo.
+  // The removed file comes back and opens; there was nothing to undo.
+  assert.equal(await old.locator(".turn-diff-open").isHidden(), true);
   await old.locator(".file-restore").click();
   await old.locator(".file-restore").waitFor({ state: "hidden" });
   assert.equal(await read("old.md"), "old\n");
+  await old.locator(".turn-diff-open").click();
+  await page.locator(".md-page", { hasText: "old" }).first().waitFor();
+  await page.locator(".pane-tab", { hasText: "Changed files" }).click();
+
+  // A file changed since the answer is not written over; the second step does it.
+  await page.evaluate(() => window.ark.call("file_write", { path: "notes.md", text: "mine\n" }));
+  await notes.locator(".file-restore").click();
+  await notes.locator("..").getByText("This file changed since this answer.").first().waitFor();
+  assert.equal(await read("notes.md"), "mine\n");
+  await notes.getByRole("button", { name: "Restore notes.md anyway" }).click();
+  await notes.locator(".file-restore", { hasText: "Undo" }).waitFor();
+  assert.equal(await read("notes.md"), "one\n");
+
+  // Undo is still there once the pane was closed and opened again.
+  await page.getByRole("button", { name: "Close Changed files" }).click();
+  await rows.first().waitFor({ state: "detached" });
+  await page.locator(".turn").last().locator(".turn-changes").click();
+  await notes.locator(".file-restore", { hasText: "Undo" }).click();
+  await notes.locator(".file-restore", { hasText: "Restore" }).waitFor();
+  assert.equal(await read("notes.md"), "mine\n");
+  await notes.locator(".file-restore").click();
+  await notes.getByRole("button", { name: "Restore notes.md anyway" }).click();
+  await notes.locator(".file-restore", { hasText: "Undo" }).click();
+  await notes.locator(".file-restore", { hasText: "Restore" }).waitFor();
 
   // A view of the file open beside the conversation follows a restore.
   await page.evaluate(() => window.ark.openFile("notes.md"));
-  await page.locator(".md-page h1, .md-page p", { hasText: "two" }).first().waitFor();
+  await page.locator(".md-page h1, .md-page p", { hasText: "mine" }).first().waitFor();
   await page.locator(".pane-tab", { hasText: "Changed files" }).click();
   await notes.locator(".file-restore").click();
+  await notes.getByRole("button", { name: "Restore notes.md anyway" }).click();
   await notes.locator(".file-restore", { hasText: "Undo" }).waitFor();
   await page.locator(".pane-tab", { hasText: "notes.md" }).click();
   await page.locator(".md-page p", { hasText: "one" }).first().waitFor();

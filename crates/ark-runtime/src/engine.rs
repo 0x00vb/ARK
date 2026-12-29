@@ -962,23 +962,33 @@ impl Engine {
     }
 
     /// Put a file of the project folder back as artifact `id` holds it: a version kept before a
-    /// call changed or removed the file (ADR 0034). The file as it is now is kept first, the same
-    /// way, so `undo` puts it back in turn. `undo` is `None` when there was no file.
+    /// call changed or removed the file (ADR 0034). Only when the file is still as `expect` says,
+    /// else [`Restored::Changed`] and nothing is written. The file as it is now is kept first,
+    /// the same way, so `undo` puts it back in turn. `undo` is `None` when there was no file.
     pub fn restore_file(
         &self,
         project: &ProjectId,
         id: &ArtifactId,
+        expect: &Expect,
     ) -> Result<Restored, AgentError> {
-        let art = self
-            .store
-            .get_artifact(project, id)?
-            .ok_or_else(|| AgentError::ArtifactNotFound(id.to_string()))?;
-        let rel = art.meta["path"]
-            .as_str()
-            .ok_or_else(|| invalid(format!("{} is not a file of the project", art.name)))?
-            .to_string();
+        let (art, rel, file) = self.kept_file(project, id)?;
+        let now = file_id(&file)?;
+        // Already as asked: nothing to write, and what it replaced then is still the undo.
+        if now.as_ref() == Some(&art.id) {
+            let undo = self
+                .restored(project, id)?
+                .and_then(|restored| restored.undo);
+            return Ok(Restored::Done { path: rel, undo });
+        }
+        let as_expected = match expect {
+            Expect::Version(version) => now.as_ref() == Some(version),
+            Expect::Gone => now.is_none(),
+            Expect::Anything => true,
+        };
+        if !as_expected {
+            return Ok(Restored::Changed { path: rel });
+        }
         let bytes = self.store.read_blob(&art.id)?;
-        let file = project_file(&self.workspace_dir(project)?, &rel)?;
         let undo = self.keep_before(project, &rel)?;
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
@@ -994,7 +1004,46 @@ impl Engine {
             let _ = std::fs::remove_file(&tmp);
             return Err(e.into());
         }
-        Ok(Restored { path: rel, undo })
+        let record = serde_json::json!({ "to": art.id, "undo": undo });
+        let key = format!("{}:{rel}", project.as_str());
+        self.store
+            .put_record(FILE_RESTORE, &key, project.as_str(), &record)?;
+        Ok(Restored::Done { path: rel, undo })
+    }
+
+    /// The last restore of the file `id` is a version of, when it put back `id` and the file is
+    /// still that. A front-end asks it to offer Undo again after it was closed.
+    pub fn restored(
+        &self,
+        project: &ProjectId,
+        id: &ArtifactId,
+    ) -> Result<Option<LastRestore>, AgentError> {
+        let (art, rel, file) = self.kept_file(project, id)?;
+        let key = format!("{}:{rel}", project.as_str());
+        let Some(record) = self.store.get_record(FILE_RESTORE, &key)? else {
+            return Ok(None);
+        };
+        let record: LastRestore = serde_json::from_value(record)?;
+        let still = record.to == art.id && file_id(&file)?.as_ref() == Some(&art.id);
+        Ok(still.then_some(record))
+    }
+
+    /// An artifact that is a version of a project file, the file's path, and where it is.
+    fn kept_file(
+        &self,
+        project: &ProjectId,
+        id: &ArtifactId,
+    ) -> Result<(Artifact, String, std::path::PathBuf), AgentError> {
+        let art = self
+            .store
+            .get_artifact(project, id)?
+            .ok_or_else(|| AgentError::ArtifactNotFound(id.to_string()))?;
+        let rel = art.meta["path"]
+            .as_str()
+            .ok_or_else(|| invalid(format!("{} is not a file of the project", art.name)))?
+            .to_string();
+        let file = project_file(&self.workspace_dir(project)?, &rel)?;
+        Ok((art, rel, file))
     }
 
     // ---- run actions ------------------------------------------------------
@@ -1475,11 +1524,46 @@ impl Engine {
     }
 }
 
-/// What [`Engine::restore_file`] did: the file it put back, and the version it replaced.
+/// What a restore expects the file to be before it writes over it.
+#[derive(Clone, Debug)]
+pub enum Expect {
+    /// Still this version, as the answer being taken back left it.
+    Version(ArtifactId),
+    /// Still not there, as the answer left it.
+    Gone,
+    /// Whatever it is: the person was told it changed and said to restore anyway.
+    Anything,
+}
+
+/// What [`Engine::restore_file`] did.
 #[derive(Clone, Debug, serde::Serialize)]
-pub struct Restored {
-    pub path: String,
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum Restored {
+    /// The file was put back; `undo` is the version it replaced.
+    Done {
+        path: String,
+        undo: Option<ArtifactId>,
+    },
+    /// The file is not as expected: it changed since, and was left alone.
+    Changed { path: String },
+}
+
+/// A restore that was made, kept so it can be undone later.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct LastRestore {
+    pub to: ArtifactId,
     pub undo: Option<ArtifactId>,
+}
+
+const FILE_RESTORE: &str = "file_restore";
+
+/// The content id of the file at `path`, `None` when there is none.
+fn file_id(path: &std::path::Path) -> Result<Option<ArtifactId>, AgentError> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(ArtifactId::of_bytes(&bytes))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// `rel` in the project folder `root`, or an error: no `..`, no absolute path, no link that

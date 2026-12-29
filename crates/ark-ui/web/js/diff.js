@@ -171,8 +171,10 @@ export function diffView({ path, text, location }) {
 }
 
 const CONTEXT = 3;
-/// Past this many changed lines the whole file shows as removed and added.
-const EDITS = 4000;
+/// Past this many changed lines, or lines compared while looking for them, the whole changed
+/// part shows as removed and added: the page stays responsive on the largest file read.
+const EDITS = 1000;
+const STEPS = 4_000_000;
 
 /// The hunks that turn `before` into `after` (null: there is no such file), as `git diff` words
 /// them. Empty when nothing differs.
@@ -204,7 +206,8 @@ export function unified(before, after) {
     const hunk = ops.slice(from, Math.min(ops.length, end + CONTEXT + 1));
     const was = hunk.filter(([sign]) => sign !== "+").length, is = hunk.filter(([sign]) => sign !== "-").length;
     const oldAt = old - (i - from), nextAt = next - (i - from);
-    out.push(`@@ -${was ? oldAt : oldAt - 1},${was} +${is ? nextAt : nextAt - 1},${is} @@`, ...hunk.map(([sign, line]) => sign + line));
+    out.push(`@@ -${was ? oldAt : oldAt - 1},${was} +${is ? nextAt : nextAt - 1},${is} @@`);
+    for (const [sign, line] of hunk) out.push(sign + line);
     i = from + hunk.length;
     old = oldAt + was;
     next = nextAt + is;
@@ -219,12 +222,16 @@ function edits(a, b) {
   const max = Math.min(a.length + b.length, EDITS);
   const v = new Int32Array(2 * max + 3), zero = max + 1;
   const trace = [];
+  let steps = 0;
   for (let d = 0; d <= max; d++) {
     trace.push(v.slice(zero - d, zero + d + 1));
     for (let k = -d; k <= d; k += 2) {
       let x = k === -d || (k !== d && v[zero + k - 1] < v[zero + k + 1]) ? v[zero + k + 1] : v[zero + k - 1] + 1;
       let y = x - k;
+      const from = x;
       while (x < a.length && y < b.length && a[x] === b[y]) x++, y++;
+      steps += x - from + 1;
+      if (steps > STEPS) return whole();
       v[zero + k] = x;
       if (x >= a.length && y >= b.length) return walk(a, b, trace, d);
     }

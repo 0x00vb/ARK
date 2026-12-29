@@ -13,7 +13,7 @@ import { kindOf, kindNoun, KIND_ICON, shownName } from "./file.js";
 import { greetingFor } from "./greeting.js";
 import { plainFailure } from "./failure.js";
 import { thumb, baseName } from "./thumbs.js";
-import { changesView, deliverable, restorer } from "./turn-changes.js";
+import { changesView, deliverable, leftAt, restorer } from "./turn-changes.js";
 import { Reader, readable } from "./reader.js";
 import { setFileLinkMark } from "./md.js";
 
@@ -714,28 +714,39 @@ class TurnView {
     this.agent.querySelector(".turn-files")?.remove();
     this.agent.querySelector(".turn-changes")?.remove();
     const all = [...new Set([...this.files, ...this.before.keys()])];
-    const made = all.filter((path) => deliverable(path, !this.before.has(path)));
+    // Where there is no side pane to show a diff, every file is a card that opens it.
+    const made = this.api.openSide ? all.filter((path) => deliverable(path, !this.before.has(path))) : all;
     // A few files are links, as in the answer; one the answer links to already is not repeated.
     const few = made.filter((path) => kindOf(path) !== "image").length <= FEW_FILES;
     const said = few ? this.linkFiles(all) : new Set();
     const paths = made.filter((path) => !said.has(path) || kindOf(path) === "image" || this.before.has(path));
-    if (paths.length) this.agent.append(h(`div.turn-files${few ? ".few" : ""}`, paths.map((path) => fileCard(this.api, path, this.files.has(path), this.before.get(path), (card) => this.thread.openFile(path, card)))));
+    if (paths.length) this.agent.append(h(`div.turn-files${few ? ".few" : ""}`, paths.map((path) => fileCard(this.api, path, this.files.has(path), this.before.get(path), (card) => this.thread.openFile(path, card), () => leftAt(this.api, path, this.changesOf([path]), this.details())))));
     const changed = all.filter((path) => !made.includes(path));
-    if (!changed.length || !this.api.openSide) return;
+    if (!changed.length) return;
     this.agent.append(h("button.link.turn-changes", { type: "button", onclick: () => this.openChanges(changed) },
       `${changed.length} file${changed.length > 1 ? "s" : ""} changed`, icon("chevron-right")));
   }
 
-  openChanges(paths) {
-    const location = this.location && { ...this.location };
-    const calls = this.changes.map((c) => ({ ...c, files: c.files.filter((p) => paths.includes(p)), before: c.before.filter((b) => paths.includes(b.path)) }))
+  /// The calls that wrote or removed any of `paths`, each with only those.
+  changesOf(paths) {
+    return this.changes.map((c) => ({ ...c, files: c.files.filter((p) => paths.includes(p)), before: c.before.filter((b) => paths.includes(b.path)) }))
       .filter((c) => c.files.length || c.before.length);
+  }
+
+  /// Reads a call's record, from where this turn is.
+  details() {
+    const location = this.location && { ...this.location };
+    return (c) => (typeof this.thread.inspect === "function" ? this.thread.inspect(this, c.row)
+      : (location && this.api.at ? this.api.at(location) : this.api).call("call", { index: this.index, n: Number(c.row.dataset.n) }));
+  }
+
+  openChanges(paths) {
+    const calls = this.changesOf(paths);
     const turn = {
       key: this.key ?? `${this.index}:${calls.map((c) => c.row.dataset.n).join(",")}:${paths.join("\n")}`,
       files: paths.map((path) => ({ path, before: this.before.get(path), removed: !this.files.has(path) })),
       calls,
-      detail: (c) => (typeof this.thread.inspect === "function" ? this.thread.inspect(this, c.row)
-        : (location && this.api.at ? this.api.at(location) : this.api).call("call", { index: this.index, n: Number(c.row.dataset.n) })),
+      detail: this.details(),
     };
     this.api.openSide("turn-changes", "Changed files", changesView, turn);
   }
@@ -818,7 +829,7 @@ class TurnView {
 /// `before`: the artifact with the file as it was before the turn, which Restore puts back; the
 /// file as it was then is kept in turn, so Undo puts the turn's version back. `show(card)`
 /// opens the file, through the thread the turn is in.
-function fileCard(api, path, here, before, show) {
+function fileCard(api, path, here, before, show, left) {
   const kind = kindOf(path);
   const name = path.split("/").pop();
   const sub = h("span.file-card-sub", here ? kindNoun(kind, path) : "Removed");
@@ -844,13 +855,13 @@ function fileCard(api, path, here, before, show) {
     }).catch(() => {});
   }
   if (!before) return card;
-  const { btn } = restorer(api, name, before, () => {
+  const { btn, note } = restorer(api, { name, before, left, after: () => {
     card.disabled = false;
     card.setAttribute("aria-label", `Open ${name}`);
     open.hidden = false;
     sub.textContent = kindNoun(kind, path);
-  });
-  return h("div.file-item", card, btn);
+  } });
+  return h("div.file-item", card, btn, note);
 }
 
 /// The agent's newest picture of the app, with a ring where it wants to click. Nothing when

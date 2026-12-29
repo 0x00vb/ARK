@@ -2128,6 +2128,11 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .turn-diff-name { display: flex; flex: 1; min-width: 0; min-height: 32px; align-items: center; gap: 6px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
 .turn-diff-name > .ico { flex: none; width: 14px; height: 14px; color: var(--text-3); transition: rotate 150ms var(--ease); }
 .turn-diff-name[aria-expanded="true"] > .ico { rotate: 90deg; }
+@media (prefers-reduced-motion: reduce) { .turn-diff-name > .ico { transition: none; } }
+.turn-diff-open { flex: none; }
+.turn-diff-note[hidden], .turn-diff-open[hidden], .file-note[hidden] { display: none; }
+.file-note { flex-basis: 100%; color: var(--text-3); font-size: 13px; }
+.turn-diff section > .file-note { display: block; padding: 4px 0 8px; }
 .turn-diff-file { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .turn-diff-dir { overflow: hidden; text-overflow: ellipsis; color: var(--text-3); font-size: 12px; }
 .turn-diff-tag { flex: none; color: var(--text-3); font-size: 12px; }
@@ -2191,7 +2196,7 @@ button.git-ln:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent
 .file-card.image-preview :is(.file-card-ico, .file-card-text) { display: none; }
 .file-card-image { display: block; width: 100%; height: auto; max-height: 360px; object-fit: cover; background: var(--well); }
 /* A file the turn changed or removed, with Restore beside it (ADR 0034). */
-.file-item { display: inline-flex; align-items: stretch; min-width: 0; animation: rise 220ms var(--ease) both; }
+.file-item { display: inline-flex; flex-wrap: wrap; align-items: stretch; min-width: 0; animation: rise 220ms var(--ease) both; }
 .file-item .file-card { border-radius: 16px 0 0 16px; animation: none; }
 .file-card:disabled { cursor: default; scale: 1; background: var(--hover); }
 .file-card:disabled .file-card-name { color: var(--text-2); text-decoration: line-through; text-decoration-color: var(--text-3); }

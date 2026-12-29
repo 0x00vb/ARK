@@ -60,11 +60,11 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   if (location) Object.defineProperty(api, "location", {get: () => own(location)});
   // Where this chat's files are (an agent's chat names its folder): they are read, listed,
   // uploaded and opened there, not at the window's location. Other calls keep the window's.
-  const fileCall = (method) => method === "files" || method.startsWith("file_") || method.startsWith("upload_");
+  const fileCall = (method) => method === "files" || method === "artifact" || method.startsWith("file_") || method.startsWith("upload_");
   if (fileLocation) {
     api.call = (method, params) => (fileCall(method) ? base.at(own(fileLocation)) : base).call(method, params);
     api.openFile = (path, params) => base.at(own(fileLocation)).openFile(path, params);
-    api.openSide = (...tab) => base.at(own(fileLocation)).openSide(...tab);
+    if (base.openSide) api.openSide = (...tab) => base.at(own(fileLocation)).openSide(...tab);
     // A base without it (an older page) leaves the chat's documents to the side pane.
     if (base.mountFile) api.mountFile = (el, path, params) => base.at(own(fileLocation)).mountFile(el, path, params);
   }

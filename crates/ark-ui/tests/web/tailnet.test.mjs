@@ -46,6 +46,7 @@ async function fixture(nets, run) {
 test("missing: a link to get it, and nothing is run", () => fixture([{ state: "missing" }], async (page) => {
   const get = page.getByRole("link", { name: "Get Tailscale" });
   await get.waitFor();
+  assert.doesNotMatch(await page.locator("#settings").innerText(), /null|undefined/);
   assert.equal(await get.getAttribute("href"), "https://tailscale.com/download");
   assert.equal(await page.evaluate(() => window.calls.includes("computer_tailnet_on")), false);
 }));

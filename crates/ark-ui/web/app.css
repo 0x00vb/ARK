@@ -2772,6 +2772,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .program-hint { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 /* Settings › Computers: adding one, step by step. */
 .computer-add { margin-top: 12px; }
+a.computer-host { text-decoration: none; }
 .computer-hosts { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 14px; }
 .computer-host { display: inline-flex; align-items: center; gap: 6px; }
 .computer-host svg { width: 13px; height: 13px; color: var(--text-3); }

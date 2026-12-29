@@ -212,13 +212,13 @@ function section(el, ark) {
     const byCommand = joinCommand
       ? h("button.btn.small", { type: "button", onclick: (e) => openInvite(e.currentTarget) }, "Add with a command")
       : null;
-    add.append(settingRow("Add a computer", null, field, code, go, byCommand), invite, known);
+    add.append(settingRow("Add a computer", null, field, code, go, byCommand), invite, ...(known ? [known] : []));
     // Tailscale may take a few seconds to answer: its computers join the row when it does.
     // Missing or off is one button that fixes it: ARK does not install a network (ADR 0178).
     ark.call("computer_tailnet").then((net) => {
       if (!field.isConnected) return;
       if (net.state === "missing") {
-        return add.append(h("div.computer-hosts", h("a.btn.small", { href: "https://tailscale.com/download" }, "Get Tailscale")));
+        return add.append(h("div.computer-hosts", h("a.btn.small.computer-host", { href: "https://tailscale.com/download" }, "Get Tailscale")));
       }
       if (net.state === "off") {
         const on = h("button.btn.small", { type: "button", onclick: async () => {

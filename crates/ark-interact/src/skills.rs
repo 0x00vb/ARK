@@ -93,6 +93,27 @@ pub fn report(list: &[SkillView], engine: &Engine, project: &ProjectId) -> Repor
     ))
 }
 
+/// What `/skills` says in an agent's chat: the skills it was given, which are all its turns
+/// read. `project` is the top one, where an agent's turn looks for them.
+pub fn agent_report(engine: &Engine, project: &ProjectId, given: &[String]) -> Report {
+    let list = list_for(engine, project, given);
+    let mut t = Table::plain(2);
+    for s in list.iter().filter(|s| s.chat) {
+        t.push(Row {
+            cells: vec![
+                Cell::new(s.name.clone(), Tone::Normal),
+                Cell::new(s.description.clone(), Tone::Muted),
+            ],
+            tone: Tone::Normal,
+            command: None,
+        });
+    }
+    if t.rows.is_empty() {
+        return Report::new().note("No skills yet.");
+    }
+    Report::new().table(t)
+}
+
 pub fn packages(engine: &Engine) -> anyhow::Result<Vec<skills::packages::PackageView>> {
     Ok(skills::packages::list(engine)?)
 }

@@ -141,6 +141,8 @@ pub enum ResourceOperationKind {
     MessageAgent,
     AgentConversations,
     AgentConversationStart,
+    /// A command typed in an agent's chat (`ark_interact::agent_commands`).
+    AgentCommand,
     AgentFolder,
     /// One call of a move of an agent to this computer or from it (ADR 0114).
     AgentCarry,
@@ -271,6 +273,7 @@ impl ResourceOperationKind {
             | O::MessageAgent
             | O::AgentConversations
             | O::AgentConversationStart
+            | O::AgentCommand
             | O::AgentFolder
             | O::AgentCarry
             | O::LowerAgents

@@ -1462,7 +1462,8 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 @container view (max-width: 620px) { .marketplace { padding: 16px; } .market-top { flex-wrap: wrap; justify-content: flex-start; } .market-search { width: 100%; } .market-heading { padding: 0 8px; } .market-row { padding: 0 8px; } .market-facts { grid-template-columns: 1fr; gap: 12px; } .market-detail-actions { flex-direction: column; } }
 .skill-scope { margin-left: 8px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 500; color: var(--text-2); background: var(--hover); }
 .skill-desc { font-size: 13px; line-height: 1.45; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.skill-add { display: flex; gap: 8px; }
+.skill-add { display: flex; flex-wrap: wrap; gap: 8px; }
+.skill-add .plugin-input { flex: 1 1 200px; min-width: 0; }
 .skill-add .plugin-input { min-height: 0; height: 36px; resize: none; padding: 0 11px; }
 .skill-add .btn { flex: none; height: 36px; white-space: nowrap; }
 
@@ -2859,6 +2860,7 @@ a.computer-host { text-decoration: none; }
 .computer-command.ended { color: var(--text-3); user-select: none; -webkit-user-select: none; }
 @container (max-width: 480px) {
   .computer-add .setting-row, .computer-add .settings-row { flex-wrap: wrap; }
+  .computer-add .plugin-actions { flex: 1 1 100%; flex-wrap: wrap; gap: 8px; }
   .computer-invite .computer-actions .btn { flex: 1 1 100%; min-height: 44px; }
 }
 

@@ -14,13 +14,16 @@ const whole = new Intl.NumberFormat(NUMBERS, { useGrouping: true });
 export const label = (field) => field.label;
 /// The paths a file field holds, in order. One is kept as a text, several as a list.
 export const filesOf = (held) => (held ? [].concat(held) : []);
+/// The most files one field of a row holds (`ark_core::section::MAX_FILES`).
+export const MOST = 10;
+export const tooMany = (over) => `${MOST} at most. ${over} ${over === 1 ? "was" : "were"} not added`;
 /// Two windows changed the files of one row, both from `was`: what either added stays, what
 /// either took out goes. The other window's order wins when it changed the order, else this one's.
-export function mergedFiles(was, mine, theirs, most = 10) {
+export function mergedFiles(was, mine, theirs) {
   const moved = theirs.filter((path) => was.includes(path)).join("\n") !== was.filter((path) => theirs.includes(path)).join("\n");
   const [order, other] = moved ? [theirs, mine] : [mine, theirs];
   const stays = (path) => (mine.includes(path) || !was.includes(path)) && (theirs.includes(path) || !was.includes(path));
-  return [...order.filter(stays), ...other.filter((path) => stays(path) && !order.includes(path))].slice(0, most);
+  return [...order.filter(stays), ...other.filter((path) => stays(path) && !order.includes(path))];
 }
 export const shownFields = (section) => section.fields.filter((f) => !f.removed);
 export const isAmount = (field) => field.kind === "money" || field.kind === "number";

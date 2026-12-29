@@ -7,8 +7,8 @@ import { draggable } from "./drag.js";
 import { bindContextMenu } from "./context-menu.js";
 import { isVideo, lazyFile, typeOf } from "./lazy-file.js";
 import { baseName } from "./thumbs.js";
+import { MOST, tooMany } from "./section-values.js";
 
-export const MOST = 10;
 const MB = 1024 * 1024;
 /// What a plugin's picker takes, and the most of each.
 const TAKES = [[/\.(jpe?g|png|webp)$/i, "picture", 25 * MB], [/\.(mp4|mov)$/i, "video", 650 * MB]];
@@ -157,7 +157,7 @@ export function fileSquares({ ark, files, label, media = false, change, busy = (
     const fit = media ? picked.filter((f) => !refused(f)) : picked;
     const taken = fit.slice(0, Math.max(0, MOST - paths.length - adding.length));
     const over = fit.length - taken.length;
-    says.textContent = over ? `${MOST} at most. ${over} ${over === 1 ? "was" : "were"} not added` : wrong || "";
+    says.textContent = over ? tooMany(over) : wrong || "";
     if (!taken.length) return;
     const mine = taken.map((file) => ({ file, part: 0, url: /^image\//.test(file.type) ? URL.createObjectURL(file) : null }));
     const total = taken.reduce((n, f) => n + f.size, 0);
@@ -202,8 +202,10 @@ export function fileSquares({ ark, files, label, media = false, change, busy = (
     element,
     stop,
     /// What the row holds now. `edit`: the person may change it here; `away`: its computer does
-    /// not answer; `why`: what to do before they can.
+    /// not answer; `why`: what to do before they can; `api`: the calls on the files, when there
+    /// were none.
     set(next, how = {}) {
+      if (how.api && !files) { files = how.api; for (const el of made.values()) el.remove(); made.clear(); }
       paths = [...next];
       ({ edit = false, away = false, why = "" } = how);
       draw();

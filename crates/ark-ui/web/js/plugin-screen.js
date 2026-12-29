@@ -9,7 +9,7 @@ import { h, icon } from "./dom.js";
 import { lazyFile, queued, watch } from "./lazy-file.js";
 import { fileSquares } from "./section-files.js";
 import { inputs } from "./section-inputs.js";
-import { drawnAt, mergedFiles, parse, show, showWhole } from "./section-values.js";
+import { MOST, drawnAt, mergedFiles, parse, show, showWhole, tooMany } from "./section-values.js";
 
 /// How long after a key the code hears of it.
 const TYPING = 120;
@@ -17,6 +17,9 @@ const TYPING = 120;
 const BUSY = 5000;
 /// How long after the last move of a file its order is saved.
 const SETTLED = 600;
+/// How long until what a computer did not answer is asked again, and until a move the code never
+/// showed is forgotten.
+const AGAIN = 3000, FORGET = 10000;
 const NODES = 2000, DEEP = 6, LONG = 4000, SHORT = 80;
 /// What can be on paper: nothing to press or fill in.
 const PAPER = ["column", "row", "text", "list", "total"];
@@ -24,6 +27,8 @@ const PAPER = ["column", "row", "text", "list", "total"];
 const LEAST = { text: 96, number: 56, money: 88, date: 80, file: 44 };
 const ROOMS = [432, 560, 920];
 const TONES = ["neutral", "good", "waiting", "bad"];
+/// A tone said, for one who does not see it.
+const TONE_WORDS = { good: "Good", waiting: "Waiting", bad: "Bad" };
 const CHARTS = { columns: ["column", 60], bars: ["bar", 60], line: ["line", 400] };
 const AS = { title: "h2", plain: "p", quiet: "p" };
 
@@ -195,6 +200,8 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
   const by = { decimals };
   /// What shows files reads them again when rows may be others.
   const reads = new Set();
+  /// The month each calendar shows, kept while the code draws something else.
+  const months = new Map();
   let parts = new Map(), sender = null;
   /// What the person did last goes back to the field that waits, unless they went elsewhere.
   const send = (what, back) => { if (back) sender = document.activeElement; event(what); };
@@ -248,7 +255,10 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
     const nav = h("div"), box = h("div");
     const element = h("div.pl-calendar", { role: "group", "aria-label": n.label }, h("header", nav), box);
     const ark = files?.ark;
-    let items = new Map(), moved = null, list = null;
+    // A move the code has not shown yet, and an Undo that waits for the month of its item. The
+    // code may never do either, so both are forgotten.
+    let items = new Map(), moved = null, undoing = null, span = null, list = null;
+    const waits = (what) => (what && Date.now() - what.at < FORGET ? what : null);
     const words = (day) => new Intl.DateTimeFormat(undefined, { timeZone: "UTC", weekday: "short", day: "numeric", month: "short" }).format(new Date(`${day}T00:00:00Z`));
     const data = (all) => ({ title: n.label, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, generated_ms: 0, events: all.map(({ id, title, tone, date }) => ({ id, title, tone, date, all_day: true, start: date, end: shiftDate(date, 1), start_ms: Date.parse(date), end_ms: Date.parse(shiftDate(date, 1)), end_known: true, state: "planned", delivery: "event" })) });
     const dot = (tone) => h("span.sect-dot", { "data-tone": tone, "aria-hidden": "true" });
@@ -257,17 +267,27 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
     const move = (id, to, back = false) => {
       const item = items.get(id);
       if (!item || item.date === to) return;
-      moved = { id, from: item.date, to, back };
+      moved = { id, from: item.date, to, back, at: Date.now() };
       event({ on: "move", key: n.key, row: id, value: { date: to } });
+    };
+    /// The code writes a row it has read: the month of the item is shown first.
+    const undo = (id, from, to) => {
+      undoing = { id, from, to, at: Date.now() };
+      if (items.has(id)) undoNow(); else view.go(to);
+    };
+    const undoNow = () => {
+      const { id, from, to } = undoing;
+      undoing = null;
+      if (items.get(id).date === to) move(id, from, true); else ark?.toast("Not undone: it was moved again");
     };
     const press = (id) => send({ on: "press", key: n.key, row: id }, true);
     const actions = (id) => () => [
       n.press ? { label: "Open", run: () => { list?.close(); press(id); } } : null,
       n.move ? { label: "Move to a day", run: () => { list?.close(); ask(id); } } : null,
     ].filter(Boolean);
-    const bind = (button, { id }) => {
+    const bind = (button, { id }, under) => {
       button.dataset.item = id;
-      if (n.press || n.move) bindContextMenu(button, actions(id));
+      if (n.press || n.move) bindContextMenu(button, actions(id), under);
     };
     function ask(id) {
       const item = items.get(id);
@@ -284,7 +304,7 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
     /// The whole of one day, over it.
     function day(at, from) {
       const all = [...items.values()].filter((i) => i.date === at);
-      const rows = all.map((i) => { const button = h("button.cal-event", { type: "button", onclick: () => { if (n.press) { list?.close(); press(i.id); } } }, dot(i.tone), h("span.cal-event-title", i.title)); bind(button, i); return button; });
+      const rows = all.map((i) => { const button = h("button.cal-event", { type: "button", onclick: () => { if (n.press) { list?.close(); press(i.id); } } }, dot(i.tone), h("span.cal-event-title", i.title)); bind(button, i, from); return button; });
       list = ark?.popover(from, [h("h3", words(at)), ...rows]);
       if (!list) return;
       list.classList.add("cal-day-list");
@@ -296,7 +316,14 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
       head: nav,
       face: ({ tone }) => dot(tone),
       select: ({ id }) => { if (n.press) press(id); },
-      range: (from, to) => event({ on: "range", key: n.key, from, to: shiftDate(to, -1) }),
+      date: months.get(n.key),
+      words: ({ tone }) => TONE_WORDS[tone] || "",
+      range: (from, to) => {
+        span = [from, shiftDate(to, -1)];
+        // The seventh day of the grid is always of the month shown.
+        months.set(n.key, shiftDate(from, 7));
+        event({ on: "range", key: n.key, from, to: span[1] });
+      },
       drag: n.move ? ({ id }) => ({
         target: (under) => { const on = under.closest?.(".cal-date-group[data-date]"); return on && element.contains(on) ? { element: on, value: on.dataset.date } : null; },
         drop: (to) => move(id, to),
@@ -311,12 +338,18 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
       view.update({ data: data(now.items) });
       // What went leaves the focus on the one that was after it.
       if (held && !items.has(held)) shown(before.slice(before.indexOf(held) + 1).find((id) => items.has(id)) ?? before.slice(0, before.indexOf(held)).reverse().find((id) => items.has(id)))?.focus();
-      if (moved && items.get(moved.id)?.date === moved.to) {
-        const { id, from, to, back } = moved;
-        moved = null;
-        shown(id)?.focus();
-        if (!back) ark?.toast(`Moved to ${words(to)}`, { action: { label: "Undo", run: () => move(id, from, true) } });
-      }
+      undoing = waits(undoing);
+      if (undoing && items.has(undoing.id)) undoNow();
+      moved = waits(moved);
+      if (!moved) return;
+      const { id, from, to, back } = moved, item = items.get(id);
+      if (item && item.date !== to) return;
+      // Gone from this month, or there on a day out of sight: the month it went to is shown.
+      if (to < span[0] || to > span[1]) return view.go(to);
+      if (!item) return;
+      moved = null;
+      shown(id)?.focus();
+      if (!back) ark?.toast(`Moved to ${words(to)}`, { action: { label: "Undo", run: () => undo(id, from, to) } });
     } };
   }
 
@@ -324,12 +357,13 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
   function rowFiles(n) {
     const holder = h("div"), why = h("p.sched-why", { role: "alert" });
     const element = h("div.sect-field.pl-field", { "data-kind": "file" }, h("span.sect-label", { "aria-hidden": "true" }, n.label), holder, why);
-    let squares = null, held = null, shown = [], pending = null, later = 0, saving = false, turn = 0;
+    let squares = null, held = null, shown = [], pending = null, later = 0, saving = false, turn = 0, again = 0;
     const draw = (how) => squares?.set(pending || shown, { edit: n.edit && !!held?.edit, why: n.edit && held?.trial ? "Add the plugin to add photos" : "", ...how });
     const read = async () => {
       const mine = ++turn;
       const got = await files?.held(n.row, n.name).catch(() => null);
       if (mine !== turn) return;
+      if (!got?.api) later_();
       // What was known stays, dimmed.
       if (!got) return draw({ away: true });
       // What the person is changing stays until it is saved.
@@ -339,14 +373,17 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
         squares = fileSquares({ ark: files.ark, files: got.api, label: n.label, media: true, change: (paths) => { pending = paths; clearTimeout(later); later = setTimeout(save, SETTLED); } });
         holder.append(squares.element);
       }
-      draw({ away: !got.api });
+      draw({ away: !got.api, api: got.api });
     };
+    /// Nothing to show yet, or no way to read it: asked again, quietly.
+    const later_ = () => { clearTimeout(again); again = setTimeout(() => { if (element.isConnected) void read(); }, AGAIN); };
     /// One save for all the moves before it, over what someone else changed meanwhile.
     const save = async () => {
       if (saving || !pending) return;
       saving = true;
       why.textContent = "";
       const mine = pending, from = held;
+      let failed = false, over = 0;
       try {
         let list = mine;
         for (let at = from, again = 0; ; again++) {
@@ -354,39 +391,50 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
           catch (error) {
             if (error.refused?.code !== "stale" || again) throw error;
             at = await files.held(n.row, n.name);
-            list = mergedFiles(from.files, mine, at.files);
+            const all = mergedFiles(from.files, mine, at.files);
+            over = Math.max(0, all.length - MOST);
+            list = all.slice(0, MOST);
           }
         }
         if (pending === mine) pending = null;
         held = { ...held, files: list };
         shown = list;
-      } catch {
-        pending = null;
-        why.textContent = "Not saved. Try again.";
+        if (over) why.textContent = tooMany(over);
+      } catch (error) {
+        // No answer, or changed again under us: what the person did is kept and sent again.
+        failed = [undefined, "away", "stale"].includes(error.refused?.code);
+        if (failed) { clearTimeout(later); later = setTimeout(() => { if (element.isConnected) void save(); }, AGAIN); }
+        else pending = null;
+        why.textContent = failed ? "Not saved yet. Trying again." : "Not saved.";
       }
       saving = false;
       await read();
-      if (pending) void save();
+      if (pending && !failed) void save();
     };
-    return { element, put: () => { reads.add({ element, read }); void read(); } };
+    reads.add({ element, read });
+    return { element, put: () => void read() };
   }
 
   /// The first picture of a row's files, read once it is in sight.
   function firstPicture(cell) {
-    let of = null, path, near = false, turn = 0;
+    let of = null, path, near = false, old = true, turn = 0;
+    /// One out of sight is read when it is seen.
     const read = () => {
+      old = true;
       const mine = ++turn, wanted = of;
       if (!near || !wanted || !files) return;
       queued(async () => {
         const got = await files.held(wanted.row, wanted.field).catch(() => null);
-        if (mine !== turn || !got || got.files[0] === path) return;
+        if (mine !== turn || !got) return;
+        old = false;
+        if (got.files[0] === path) return;
         path = got.files[0];
         const next = h("span.pl-first");
         cell.replaceChildren(next);
         if (path) lazyFile(next, got.api, path);
       });
     };
-    watch(cell, (seen) => { near = seen; if (seen && path === undefined) read(); });
+    watch(cell, (seen) => { near = seen; if (seen && old) read(); });
     reads.add({ element: cell, read });
     return (value) => {
       const next = value?.file || null;

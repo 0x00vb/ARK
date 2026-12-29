@@ -54,16 +54,19 @@ export function lazyFile(box, files, path, { large = false } = {}) {
         const got = await fileUrl(files, path);
         if (!inSight) return URL.revokeObjectURL(got);
         url = got;
-        if (type === "picture") put(h("img", { src: url, alt: large ? name : "", draggable: "false", class: large ? "media-image" : null }));
-        else if (large) put(h("video.media-image", { src: url, controls: true, playsinline: true, "aria-label": name }));
-        else put(h("video", { src: `${url}#t=0.1`, preload: "metadata", muted: true, playsinline: true, tabindex: "-1", "aria-hidden": "true" }), icon("play"));
+        // Bytes that are not what the name says. They are not read again while the box is in sight.
+        const onerror = () => mark("");
+        if (type === "picture") put(h("img", { src: url, alt: large ? name : "", draggable: "false", class: large ? "media-image" : null, onerror }));
+        else if (large) put(h("video.media-image", { src: url, controls: true, playsinline: true, "aria-label": name, onerror }));
+        else put(h("video", { src: `${url}#t=0.1`, preload: "metadata", muted: true, playsinline: true, tabindex: "-1", "aria-hidden": "true", onerror }), icon("play"));
         return;
       } catch { /* What the folder holds says why, below. */ }
     }
     await ask();
   }
 
-  /// Gone, too large to show, or its computer does not answer: then it is asked again.
+  /// Gone, too large to show, not readable, or its computer does not answer: then it is asked
+  /// again.
   async function ask() {
     const cut = path.lastIndexOf("/");
     let got;
@@ -71,8 +74,7 @@ export function lazyFile(box, files, path, { large = false } = {}) {
     catch { again = setTimeout(want, RETRY); return; }
     const entry = got.entries.find((e) => e.name === name);
     if (!entry && !got.more) { mark("Not in the folder any more"); box.dataset.gone = ""; }
-    else if (type && entry && entry.size <= SHOWN) again = setTimeout(want, RETRY);
-    else mark(type && entry ? `${Math.round(entry.size / 1048576)} MB` : "");
+    else mark(type && entry && entry.size > SHOWN ? `${Math.round(entry.size / 1048576)} MB` : "");
   }
 
   const want = () => { if (asked || url || !inSight || !box.isConnected) return; asked = true; queued(read); };

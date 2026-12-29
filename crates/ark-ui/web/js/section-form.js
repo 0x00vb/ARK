@@ -3,7 +3,7 @@
 import { h, clear, icon } from "./dom.js";
 import { fileSquares, filesAt } from "./section-files.js";
 import { inputs } from "./section-inputs.js";
-import { filesOf, isAmount, mergedFiles, parse, refusal, show, showNamed, showWhole, shownFields } from "./section-values.js";
+import { MOST, filesOf, isAmount, mergedFiles, parse, refusal, show, showNamed, showWhole, shownFields, tooMany } from "./section-values.js";
 import { Refused } from "./section-store.js";
 
 const FOUND = 8;
@@ -22,7 +22,8 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
   const id = row?.id || `new:${section.id}`;
   const kept = store.draft(id) || {};
   const first = row?.values || start;
-  const typed = Object.fromEntries(fields.map((f) => [f.id, kept.words?.[f.id] ?? typedOf(f, first[f.id], by)]));
+  // A draft kept by the version before may hold one file as text.
+  const typed = Object.fromEntries(fields.map((f) => { const word = kept.words?.[f.id] ?? typedOf(f, first[f.id], by); return [f.id, f.kind === "file" ? filesOf(word) : word]; }));
   const parts = new Map();
   let base = row, saving = false, gone = false, sent = kept.sent || null, sending = 0;
   const uploads = [];
@@ -122,7 +123,13 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
       clear(theirs);
       if (!mine.includes(f)) { typed[f.id] = other; put(); continue; }
       // Files merge: nobody has to choose between an order and a new photo.
-      if (f.kind === "file") { typed[f.id] = mergedFiles(filesOf(was[f.id]?.file), typed[f.id], other); put(); continue; }
+      if (f.kind === "file") {
+        const all = mergedFiles(filesOf(was[f.id]?.file), typed[f.id], other);
+        typed[f.id] = all.slice(0, MOST);
+        put();
+        if (all.length > MOST) say(f, tooMany(all.length - MOST));
+        continue;
+      }
       if (typed[f.id] === other) continue;
       const use = h("button.btn.ghost.small", { type: "button", onclick: () => { typed[f.id] = other; put(); clear(theirs); keep(); } }, "Use this");
       theirs.append(h("span.sect-found-name", showWhole(f, now.values[f.id], by) || "Empty"), use);

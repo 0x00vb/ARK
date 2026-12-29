@@ -44,10 +44,11 @@ const clock = minutes => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:$
 /// picked. `face(event)`: the mark before an event's words. `drag(event)`: what dragging it does
 /// (drag.js), or null. `bind(button, event)`: each event as it is drawn. `more(day, button)`:
 /// the month is all there is, and a date or "3 more" lists its day here instead of its hours.
+/// `date`: a day of the period to start on. `words(event)`: what is read after its title.
 export function calendarView(el, file, sourceLabel = 'Source', options = {}) {
   const root = h('section.cal', { 'aria-label': 'Calendar', 'data-embedded': options.head ? 'true' : null });
   el.append(root);
-  let data, date, mode = options.mode || 'month', selected = null, scroll = null, narrow = false, lastRange = '';
+  let data, date = options.date, mode = options.mode || 'month', selected = null, scroll = null, narrow = false, lastRange = '';
   const eventButtons = new Map();
   const time = (ms, zone = true) => new Intl.DateTimeFormat(undefined, { timeZone: data.timezone, hour: 'numeric', minute: '2-digit', ...(zone ? { timeZoneName: 'short' } : {}) }).format(ms);
   const today = () => dateInZone(Date.now(), data.timezone);
@@ -98,9 +99,9 @@ export function calendarView(el, file, sourceLabel = 'Source', options = {}) {
   }
 
   function eventButton(event, extra = {}) {
-    const words = [event.count ? `${event.count} times` : event.all_day ? 'All day' : time(event.start_ms, false), event.state === 'planned' ? '' : STATES[event.state]].filter(Boolean).join(', ');
+    const words = options.words ? options.words(event) : [event.count ? `${event.count} times` : event.all_day ? 'All day' : time(event.start_ms, false), event.state === 'planned' ? '' : STATES[event.state]].filter(Boolean).join(', ');
     const button = h('button.cal-event', {
-      type: 'button', 'data-state': event.state, 'data-delivery': event.delivery, 'data-count': event.count, 'aria-label': `${event.title}, ${words}`, title: event.title, ...extra,
+      type: 'button', 'data-state': event.state, 'data-delivery': event.delivery, 'data-count': event.count, 'aria-label': [event.title, words].filter(Boolean).join(', '), title: event.title, ...extra,
       onclick: () => { if (options.select) options.select(event, button); else { selected = event; draw(); } },
     }, options.face?.(event) || h('span.cal-dot', { 'aria-hidden': 'true' }),
       h('span.cal-event-title', event.title),
@@ -240,7 +241,7 @@ export function calendarView(el, file, sourceLabel = 'Source', options = {}) {
   sized.observe(root);
   update(file);
   return {
-    update, setMode: value => { if (value !== mode) show(value); }, when,
+    update, setMode: value => { if (value !== mode) show(value); }, when, go: day => show(mode, day),
     date: () => date,
     focus: () => ({ surface: { kind_tag: 'calendar', title: data?.title || 'Calendar' } }),
     dispose() { sized.disconnect(); root.remove(); },

@@ -110,3 +110,21 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 | The plugin's own page, in frames | Measured above. The open ways are the browser's, not ours to close |
 | A web view of its own on Desktop | A second wall to keep, and none for the web |
 | A code sandbox compiled to WebAssembly | A dependency and slower code for a wall the worker already gives. It stays possible: the plugin sees only the port |
+
+## Amendment: tabs and changed versions (2026-12-29)
+
+People could not come back from a list, and asked that any agent change a plugin for them.
+
+| Part | Decision |
+|---|---|
+| Tabs | The page has the plugin's screen and a tab for each table that is not `hidden`, drawn by the section view inside the same frame. `home` names the first tab. Opening a list from the screen goes to its tab. The code keeps running meanwhile |
+| Screen | `as: "tiles"` (list, choice), `step` (number column), `new` (button that opens a list), `side` also on a column alone. Same closed set, same checks, same wall |
+| A changed one | `Plugin::from { source, version }` names the original. It has its own `source`, so no one still offers a version of another's: it is another author's plugin that keeps the id |
+| What may replace what | Same id and same origin (`from.source`, else `source`). Only the person installs, and the sheet says it changes theirs |
+| Going back | The version kept to go back to is the original, also after several changes. The original's next version may replace a changed one |
+| Reading | `plugins.guide` gives an agent the code and tables of any plugin of the project, marked as data. It is read only on the person's own turn |
+| Who writes `from` | ARK, from what is installed. An agent names the plugin, never the origin |
+
+Not taken: a new id for each changed one (links, kept work, the sidebar row and links in chats would
+all need to move and move back). Publishing changed versions is a proposal only
+(`board/evidence/unattended-20261228/MARKETPLACE.md`).

@@ -49,13 +49,16 @@ const valueOf = ({ kind }, value) => {
   return { [kind]: VALUES[kind](kind === "number" && typeof bare === "number" ? String(+bare.toFixed(4)) : bare) };
 };
 
+/// The one other look a list or a choice has: large buttons.
+const lookOf = (n) => (n.as == null ? null : n.as === "tiles" ? "tiles" : no("a look"));
+
 const NODE = {
   column: (n, read) => ({ of: listOf(n.of, NODES).map(read) }),
   row: (n, read) => ({ of: listOf(n.of, 4).map(read) }),
   text: (n) => ({ text: text(n.text, LONG), as: Object.hasOwn(AS, n.as ?? "plain") ? n.as ?? "plain" : no("a look") }),
-  button: (n, _, paper) => ({ text: text(n.text), main: flag(n.main), off: flag(n.off), open: n.open == null ? null : text(n.open), print: n.print == null ? null : { name: text(n.print.name), body: paper(n.print.body) } }),
+  button: (n, _, paper) => ({ text: text(n.text), main: flag(n.main), off: flag(n.off), open: n.open == null ? null : text(n.open), new: flag(n.new), print: n.print == null ? null : { name: text(n.print.name), body: paper(n.print.body) } }),
   field: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), inside: flag(n.inside) }; },
-  choice: (n) => ({ field: { id: "value", kind: "choice", label: text(n.label), options: listOf(n.options, 50).map((o) => ({ id: text(o.id), label: text(o.label), tone: TONES.includes(o.tone) ? o.tone : null })) }, value: n.value == null ? "" : text(typeof n.value === "object" ? n.value.choice : n.value) }),
+  choice: (n) => ({ field: { id: "value", kind: "choice", label: text(n.label), options: listOf(n.options, 50).map((o) => ({ id: text(o.id), label: text(o.label), tone: TONES.includes(o.tone) ? o.tone : null })) }, value: n.value == null ? "" : text(typeof n.value === "object" ? n.value.choice : n.value), as: lookOf(n) }),
   total: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), quiet: flag(n.quiet) }; },
   chart: (n) => {
     const field = kindOf({ ...n, kind: n.kind ?? "number" });
@@ -67,7 +70,7 @@ const NODE = {
     return { field, as, points, series: series.length ? series : no("a series"), press: flag(n.press) };
   },
   list: (n) => {
-    const columns = listOf(n.columns, 8).map((c) => ({ ...kindOf(c), id: text(c.key), edit: flag(c.edit) }));
+    const columns = listOf(n.columns, 8).map((c) => ({ ...kindOf(c), id: text(c.key), edit: flag(c.edit), step: flag(c.step) }));
     const seen = new Set();
     const rows = listOf(n.rows, 500).map((r) => {
       const id = text(r.id);
@@ -75,7 +78,7 @@ const NODE = {
       seen.add(id);
       return { id, wrong: text(r.wrong ?? "", 200), values: Object.fromEntries(columns.map((c) => [c.id, valueOf(c, r.values?.[c.id])])) };
     });
-    return { label: text(n.label ?? ""), columns, rows, press: flag(n.press), remove: flag(n.remove), empty: text(n.empty ?? "", 200) };
+    return { label: text(n.label ?? ""), columns, rows, press: flag(n.press), remove: flag(n.remove), empty: text(n.empty ?? "", 200), as: lookOf(n) };
   },
 };
 
@@ -161,7 +164,7 @@ async function print({ name, body }, by) {
 }
 
 /// The screen of a plugin in `el`. `event` gets what the person did: `{ on, key, row, value }`.
-/// `open(role)` shows the list a table of the plugin is.
+/// `open(role, fresh)` shows the list a table of the plugin is, with a new row when `fresh`.
 export function pluginScreen(el, { decimals = {}, event, open }) {
   const by = { decimals };
   let parts = new Map(), sender = null;
@@ -173,10 +176,10 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
     row: () => { const element = h("div.pl-row"); return { element, put: (n) => place(element, n.of.map((c) => { const child = draw(c); child.toggleAttribute("data-side", c.side); return child; })) }; },
     text: (n) => { const element = h(`${AS[n.as]}.pl-text`, { "data-as": n.as }); return { element, put: (now) => { if (element.textContent !== now.text) element.textContent = now.text; } }; },
     button: (n) => {
-      let busy = 0, off = false, paper = null, list = null;
-      const element = h("button.btn", { type: "button", class: n.main ? "primary" : "", onclick: () => { if (paper) return void print(paper, by); if (list) return void open(list); element.disabled = true; clearTimeout(busy); busy = setTimeout(() => { element.disabled = off; }, BUSY); send({ on: "press", key: n.key }, true); } });
+      let busy = 0, off = false, paper = null, list = null, fresh = false;
+      const element = h("button.btn", { type: "button", class: n.main ? "primary" : "", onclick: () => { if (paper) return void print(paper, by); if (list) return void open(list, fresh); element.disabled = true; clearTimeout(busy); busy = setTimeout(() => { element.disabled = off; }, BUSY); send({ on: "press", key: n.key }, true); } });
       // Words drawn again under a pressed pointer lose the click in WebKit.
-      return { element, put: (now) => { clearTimeout(busy); if (element.textContent !== now.text) element.textContent = now.text; element.disabled = off = now.off; paper = now.print; list = now.open; } };
+      return { element, put: (now) => { clearTimeout(busy); if (element.textContent !== now.text) element.textContent = now.text; element.disabled = off = now.off; paper = now.print; list = now.open; fresh = now.new; } };
     },
     field: (n) => {
       let now = n;
@@ -193,7 +196,7 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
     },
     choice: (n) => {
       const held = control(n.field, by, (value) => send({ on: "change", key: n.key, value }));
-      return { element: h("div.sect-field.pl-field", h("span.sect-label", { "aria-hidden": "true" }, n.field.label), held.element), put: (now) => held.take(now.value) };
+      return { element: h("div.sect-field.pl-field", { "data-as": n.as }, h("span.sect-label", { "aria-hidden": "true" }, n.field.label), held.element), put: (now) => held.take(now.value) };
     },
     total: (n) => { const label = h("span.pl-label"), value = h("output.pl-value"); return { element: h("div.pl-total", { "data-quiet": n.quiet ? "" : null }, label, value), put: (now) => { label.textContent = now.field.label; value.textContent = showWhole(now.field, now.value, { ...by, short: false }); value.setAttribute("aria-label", `${now.field.label} ${value.textContent}`); } }; },
     chart: (n) => {
@@ -207,8 +210,30 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
         now.press ? (i) => send({ on: "press", key: n.key, row: now.points[i].id }) : null);
       } };
     },
-    list,
+    list: (n) => (n.as === "tiles" ? tiles(n) : list(n)),
   };
+
+  /// Each row a large button: its first column, then the others under it.
+  function tiles(n) {
+    const element = h("div.pl-tiles", { role: "group", "aria-label": n.label });
+    const empty = h("p.pl-empty");
+    let rows = new Map();
+    const tileOf = (r) => {
+      const cells = n.columns.map((c, i) => h(i ? "span.pl-tile-more" : "span.pl-tile-name", { "data-kind": c.kind }));
+      const wrong = h("span.pl-tile-wrong");
+      const button = h("button.pl-tile", { type: "button", "data-row": r.id, onclick: () => send({ on: "press", key: n.key, row: r.id }, true) }, cells, wrong);
+      return { element: button, put: (now) => {
+        n.columns.forEach((c, i) => { const words = show(c, now.values[c.id], by); if (cells[i].textContent !== words) cells[i].textContent = words; });
+        wrong.textContent = now.wrong;
+      } };
+    };
+    return { element, put: (now) => {
+      rows = new Map(now.rows.map((r) => [r.id, rows.get(r.id) || tileOf(r)]));
+      for (const r of now.rows) rows.get(r.id).put(r);
+      empty.textContent = now.empty;
+      place(element, now.rows.length ? [...rows.values()].map((r) => r.element) : now.empty ? [empty] : []);
+    } };
+  }
 
   function list(n) {
     const cols = [...n.columns.map((c) => `var(--w-${c.kind})`), ...(n.remove ? ["32px"] : [])].join(" ");
@@ -216,17 +241,21 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
     const need = n.columns.reduce((sum, c) => sum + LEAST[c.kind] + 12, n.remove ? 56 : 12);
     const under = n.columns.length === 5 ? 2 : Math.min(n.columns.length - 1, 3);
     const empty = h("p.pl-empty");
-    const table = h("div.pl-list", { role: "grid", "aria-label": n.label, "data-room": n.columns.length > 2 ? ROOMS.find((room) => room >= need) : null, "data-remove": n.remove ? "" : null, "data-pairs": under === 2 ? "" : null, style: { "--cols": cols, "--under": under } });
+    const table = h("div.pl-list", { role: "grid", "aria-label": n.label, "data-room": n.columns.length > 2 ? ROOMS.find((room) => room >= need) : null, "data-remove": n.remove ? "" : null, "data-step": n.columns.some((c) => c.step) ? "" : null, "data-pairs": under === 2 ? "" : null, style: { "--cols": cols, "--under": under } });
     let rows = new Map();
     const rowOf = (r) => {
       const cells = new Map();
       const wrong = h("p.sched-why.pl-why", { role: "alert" });
       const element = h("div.sect-row", { role: "row", "data-row": r.id, tabindex: n.press ? "0" : null, "data-still": n.press ? null : "" }, n.columns.map((c) => {
         if (!c.edit) { const cell = h("span.sect-cell", { role: "gridcell", "data-kind": c.kind, "data-name": c.label || null }); cells.set(c.id, (v) => { cell.textContent = show(c, v, by); }); return cell; }
-        const held = control(c, by, (value, how) => send({ on: "change", key: n.key, row: r.id, column: c.id, value }, how === "enter"));
+        const change = (value, how) => send({ on: "change", key: n.key, row: r.id, column: c.id, value }, how === "enter");
+        const held = control(c, by, change);
         held.element.dataset.column = c.id;
-        cells.set(c.id, (v) => held.take(v));
-        return h("span.pl-edit", { role: "gridcell", "data-kind": c.kind, "data-name": c.label || null }, held.element);
+        let now = null;
+        // Minus and plus say what typing the number would.
+        const step = c.step && c.kind === "number" ? [-1, 1].map((by_) => h("button.pl-step", { type: "button", "data-step": String(by_), onclick: () => { held.clear(); change({ number: String(+(Number(now?.number ?? 0) + by_).toFixed(4)) }); } }, by_ < 0 ? "\u2212" : "+")) : null;
+        cells.set(c.id, (v) => { now = v; held.take(v); });
+        return h("span.pl-edit", { role: "gridcell", "data-kind": c.kind, "data-name": c.label || null, "data-step": step ? "" : null }, step?.[0], held.element, step?.[1]);
       }), n.remove ? h("button.icon-btn.pl-remove", { type: "button", onclick: () => send({ on: "remove", key: n.key, row: r.id }, true) }, icon("x")) : null, wrong);
       if (n.press) {
         const press = () => send({ on: "press", key: n.key, row: r.id }, true);
@@ -238,6 +267,7 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
         wrong.textContent = now.wrong;
         const name = show(n.columns[0], now.values[n.columns[0]?.id], by);
         element.querySelector(".pl-remove")?.setAttribute("aria-label", `Remove ${name}`);
+        for (const button of element.querySelectorAll(".pl-step")) button.setAttribute("aria-label", `${button.dataset.step < 0 ? "One less" : "One more"} ${name}`);
       } };
     };
     // Up and Down keep to the column.
@@ -260,7 +290,7 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
   }
 
   /// What cannot change in a part: another of these is another part.
-  const shape = ({ is, field, as, main, inside, quiet, columns, press, remove }) => JSON.stringify([is, field && { ...field, label: is === "total" ? "" : field.label }, as, main, inside, quiet, columns, press, remove]);
+  const shape = ({ is, field, as, main, inside, quiet, columns, press, remove }) => JSON.stringify([is, field && { ...field, label: is === "total" || is === "button" ? "" : field.label }, as, main, inside, quiet, columns, press, remove]);
   let next = null;
   function draw(node) {
     const key = `${node.key}\n${shape(node)}`;
@@ -273,7 +303,7 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
   const put = (body) => {
     const first = !parts.size, active = document.activeElement;
     next = new Map();
-    const made = body.map(draw);
+    const made = body.map((n) => { const part = draw(n); part.toggleAttribute("data-side", n.side); return part; });
     place(el, made);
     parts = next;
     const flat = (nodes) => nodes.flatMap((n) => [n, ...flat(n.of || [])]);

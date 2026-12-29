@@ -1,3 +1,13 @@
+# POS frame: tabs in a plugin, changed versions, one Plugins list (2026-12-29)
+
+| Item | State |
+|---|---|
+| Where | Branch `pos`, worktree `ark-pos`, not merged, not tagged. Desktop's half is its branch `pos` |
+| Change | ADR 0174 amendment: a plugin's lists are tabs of its page, `from` for a changed one, `as: tiles`, `step`, `new`; Plugins is one list, installed first |
+| Tests | `ark-core`, `ark-store`, `ark-orchestrate` 700 pass; page scenarios 78 of 78; clippy, hygiene. Node: `browser-route`, `transport-*` and `icons-family` fail the same without this branch |
+| Not verified | A live model changing a plugin, the Desktop window, a real phone, a real printer |
+| Pictures | `../board/evidence/pos-20261229/` |
+
 # Core 0.75.0: another computer reads like this one, Plan in the side pane (2026-12-28)
 
 | Item | State |

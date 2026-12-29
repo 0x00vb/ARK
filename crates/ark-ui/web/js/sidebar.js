@@ -509,9 +509,10 @@ export class Sidebar {
   }
 
   paintScope() {
-    this.scopeButton.hidden = !this.agentView;
+    const picked = this.agentView ? this.picked() : null;
+    // With only agents and none yet, the project menu has nothing to choose between.
+    this.scopeButton.hidden = !this.agentView || registry.newAgent?.assistant === false && !this.agents?.length && !picked;
     if (!this.agentView) return;
-    const picked = this.picked();
     const name = picked?.name || "All";
     this.scopeButton.replaceChildren(h("span.agents-scope-name", name), ...(picked?.detail ? [h("span.agents-scope-detail", picked.detail)] : []), icon("chevron-down"));
     this.scopeButton.setAttribute("aria-label", `Project: ${name}${picked?.detail ? `, ${picked.detail}` : ""}`);

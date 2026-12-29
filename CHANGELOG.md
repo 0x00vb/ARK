@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- An app with only its agents and none yet shows a first screen: one question, the chat's message box and three examples. It needs `ark.newAgent({ start })`; without it the New agent button stays.
+
+### Changed
+
+- With no agent yet the project menu is hidden, and an empty Now offers "Ask for something".
+
 ## [0.76.0] - 2026-12-29
 
 ### Breaking

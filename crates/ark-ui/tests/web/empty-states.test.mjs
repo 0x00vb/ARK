@@ -10,6 +10,8 @@ import { createHash } from "node:crypto";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { resolve, sep } from "node:path";
+// The gate names this file: the first screen runs with it, and a gate script change is not a page change.
+import "./first-screen.test.mjs";
 
 const { webkit } = createRequire(import.meta.url)("playwright-core");
 const root = resolve(import.meta.dirname, "../../web");

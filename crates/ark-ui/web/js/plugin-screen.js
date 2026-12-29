@@ -321,6 +321,8 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
       words: ({ tone }) => TONE_WORDS[tone] || "",
       range: (from, to) => {
         span = [from, shiftDate(to, -1)];
+        // The person went to another month: a move not shown yet no longer takes them to its own.
+        if (moved && (moved.to < span[0] || moved.to > span[1])) moved = null;
         // The seventh day of the grid is always of the month shown.
         months.set(n.key, shiftDate(from, 7));
         event({ on: "range", key: n.key, from, to: span[1] });
@@ -358,13 +360,13 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
   function rowFiles(n) {
     const holder = h("div"), why = h("p.sched-why", { role: "alert" });
     const element = h("div.sect-field.pl-field", { "data-kind": "file" }, h("span.sect-label", { "aria-hidden": "true" }, n.label), holder, why);
-    let squares = null, held = null, shown = [], pending = null, later = 0, saving = false, turn = 0, again = 0;
+    let squares = null, held = null, shown = [], pending = null, later = 0, saving = false, turn = 0;
     const draw = (how) => squares?.set(pending || shown, { edit: n.edit && !!held?.edit, why: n.edit && held?.trial ? "Add the plugin to add photos" : "", ...how });
     const read = async () => {
       const mine = ++turn;
       const got = await files?.held(n.row, n.name).catch(() => null);
       if (mine !== turn) return;
-      if (!got?.api) later_();
+      if (!got?.api) retry();
       // What was known stays, dimmed.
       if (!got) return draw({ away: true });
       // What the person is changing stays until it is saved.
@@ -376,8 +378,7 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
       }
       draw({ away: !got.api, api: got.api });
     };
-    /// Nothing to show yet, or no way to read it: asked again, quietly.
-    const later_ = () => { clearTimeout(again); again = setTimeout(() => { if (element.isConnected) void read(); }, AGAIN); };
+    const retry = again(element, () => read());
     /// One save for all the moves before it, over what someone else changed meanwhile.
     const save = async () => {
       if (saving || !pending) return;
@@ -404,7 +405,7 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
       } catch (error) {
         // No answer, or changed again under us: what the person did is kept and sent again.
         failed = [undefined, "away", "stale"].includes(error.refused?.code);
-        if (failed) { clearTimeout(later); later = setTimeout(() => { if (element.isConnected) void save(); }, AGAIN); }
+        if (failed) { clearTimeout(later); later = setTimeout(save, AGAIN); }
         else pending = null;
         why.textContent = failed ? "Not saved yet. Trying again." : "Not saved.";
       }
@@ -414,6 +415,12 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
     };
     reads.add({ element, read });
     return { element, put: () => void read() };
+  }
+
+  /// Nothing to show yet, or no way to read it: asked again, quietly, while `element` is shown.
+  function again(element, read) {
+    let timer = 0;
+    return () => { clearTimeout(timer); timer = setTimeout(() => { if (element.isConnected) void read(); }, AGAIN); };
   }
 
   /// The first picture of a row's files, read once it is in sight.
@@ -426,7 +433,8 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
       if (!near || !wanted || !files) return;
       queued(async () => {
         const got = await files.held(wanted.row, wanted.field).catch(() => null);
-        if (mine !== turn || !got) return;
+        if (mine !== turn) return;
+        if (!got?.api) return retry();
         old = false;
         if (got.files[0] === path) return;
         path = got.files[0];
@@ -435,6 +443,7 @@ export function pluginScreen(el, { decimals = {}, event, open, files }) {
         if (path) lazyFile(next, got.api, path);
       });
     };
+    const retry = again(cell, read);
     watch(cell, (seen) => { near = seen; if (seen && old) read(); });
     reads.add({ element: cell, read });
     return (value) => {

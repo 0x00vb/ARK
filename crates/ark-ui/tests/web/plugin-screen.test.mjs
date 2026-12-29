@@ -683,3 +683,32 @@ test("a draft the version before kept, with one file as text, stays one file", a
   });
   assert.deepEqual(await squares(), ["shop/one.png"]);
 });
+
+test("a month the person changes is not pulled back to a move the code has not shown", async () => {
+  const [ten, later] = [await dayOf(10), await toMonth(3)];
+  await monthCode([ten]);
+  // The write is slow, or refused: the item stays.
+  await page.evaluate(() => { const answer = window.answer; window.answer = (e) => (e.on === "move" ? null : answer(e)); });
+  await moveBySheet(later.day);
+  await soon();
+  await page.getByRole("button", { name: "Next period" }).click();
+  await soon();
+  assert.equal(await title(), (await toMonth(1)).name);
+});
+
+test("a save that failed is sent again after the person leaves the screen", async () => {
+  await page.evaluate(() => { kept.held.r1 = ["a.png", "b.png"]; window.putFails = 1; });
+  await draw(row("r1"));
+  await page.locator('[data-path="a.png"]').focus();
+  await page.keyboard.press("Alt+ArrowRight");
+  await page.waitForTimeout(900);
+  await draw([{ is: "button", key: "back", text: "Back" }]);
+  await page.waitForFunction(() => kept.puts.length === 1, null, { timeout: 6000 });
+  assert.deepEqual(await page.evaluate(() => kept.held.r1), ["b.png", "a.png"]);
+});
+
+test("a tile whose first read fails is read again", async () => {
+  await page.evaluate(() => { kept.held.r1 = ["a.png"]; window.heldFails = 1; });
+  await draw([{ is: "list", key: "all", label: "Posts", as: "tiles", columns: [{ key: "name", kind: "text" }, { key: "photo", kind: "file" }], rows: [{ id: "r1", values: { name: { text: "Post" }, photo: { file: { row: "r1", field: "photos" } } } }] }]);
+  await page.locator(".pl-first img").waitFor({ timeout: 6000 });
+});

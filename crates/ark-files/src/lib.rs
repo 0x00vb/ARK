@@ -277,12 +277,13 @@ pub fn version_of(bytes: &[u8]) -> String {
 }
 
 /// `rel` inside `root`, or an error. `rel` may be empty (the root itself). A path that leaves
-/// the folder (`..`, an absolute path, a link pointing out) is refused.
+/// the folder (`..`, an absolute path, `~/`, a link pointing out) is refused.
 pub fn inside(root: &Path, rel: &str) -> Result<PathBuf, Error> {
     let rel = Path::new(rel.trim().trim_start_matches("./"));
-    if rel
-        .components()
-        .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+    if rel.starts_with("~")
+        || rel
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
     {
         return Err(Error::Path(format!(
             "`{}` is outside the project folder; use a path relative to it",
@@ -809,6 +810,18 @@ mod tests {
         assert_eq!(
             shown(),
             "Markdown documents (md, markdown), spreadsheets (xlsx, xlsm, csv, tsv), documents (docx), PDFs (pdf), images (png, jpg, jpeg, gif, webp, svg), maps (geojson), 3D models (ifc, glb, stl), other text files"
+        );
+    }
+
+    #[test]
+    fn a_path_in_the_home_folder_is_outside_the_project_not_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let refused = open(dir.path(), "~/notes/new.txt").unwrap_err().to_string();
+        assert!(refused.contains("outside the project folder"), "{refused}");
+        std::fs::write(dir.path().join("~draft.md"), "# hi").unwrap();
+        assert!(
+            open(dir.path(), "~draft.md").is_ok(),
+            "a name may start with ~"
         );
     }
 

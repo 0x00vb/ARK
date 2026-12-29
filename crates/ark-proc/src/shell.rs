@@ -153,15 +153,17 @@ fn bytes_os(b: &[u8]) -> OsString {
 
 /// The program a command line starts, when it can be told without running it: the first word
 /// after `NAME=value` settings. `None` for a shell word (`cd`, `export`, `(`), which the shell
-/// itself runs.
+/// itself runs, and after a setting only the shell can read (`tmp=$(mktemp x)`, `A="b c"`).
 pub fn program_of(command: &str) -> Option<String> {
     const SHELL_WORDS: &[&str] = &[
         "cd", "export", "source", ".", "exec", "env", "set", "unset", "eval", "if", "for", "while",
         "case", "{", "(", "!", "time", "nohup", "sudo",
     ];
-    let word = command
+    let is_setting = |w: &&str| w.contains('=') && !w.starts_with(['=', '-']);
+    let mut words = command
         .split_whitespace()
-        .find(|w| !(w.contains('=') && !w.starts_with('=') && !w.starts_with('-')))?;
+        .skip_while(|w| is_setting(w) && !w.contains(['$', '`', '"', '\'', '\\', ';', '&', '|']));
+    let word = words.next().filter(|w| !is_setting(w))?;
     let word = word.trim_matches(|c| c == '"' || c == '\'');
     if word.is_empty() || SHELL_WORDS.contains(&word) || word.contains(['$', '`', ';', '&', '|']) {
         return None;
@@ -200,6 +202,15 @@ mod tests {
         );
         assert_eq!(program_of("cd web && npm run dev"), None);
         assert_eq!(program_of("$HOME/bin/x"), None);
+        for the_shell_decides in [
+            "tmp=$(mktemp /tmp/audit.XXXXXX.db) && sqlite3 a.db",
+            "NAME=\"two words\" npm run dev",
+            "NAME='two words' npm run dev",
+            "A=1; npm run dev",
+            "A=1",
+        ] {
+            assert_eq!(program_of(the_shell_decides), None, "{the_shell_decides}");
+        }
         assert_eq!(program_of("   "), None);
     }
 

@@ -31,6 +31,8 @@
 
 ### Fixed
 
+- A command that starts with a setting the shell reads (`tmp=$(mktemp …)`) is run, not refused as a missing program.
+- A file in the home folder (`~/…`) is said to be outside the project, not missing.
 - An agent or a chat set to Ask first asks from its next change, also in work under way.
 - Now does not say nothing needs you while today has something.
 - A long name in the message box ends in an ellipsis. Settings rows wrap on a phone, and the chosen Settings page is in view.

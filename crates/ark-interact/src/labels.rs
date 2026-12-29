@@ -894,8 +894,8 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
             s("app")
         ),
         PROCESS_START => format!(
-            "Starting `{}`{}",
-            clip(&one_line(s("command")), 60),
+            "Running {}{}",
+            command_name(s("command")),
             match folder(input) {
                 "" => String::new(),
                 f => format!(" in {f}"),
@@ -931,6 +931,42 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
         ark_files::EDIT => format!("Editing {}", s("path")),
         _ => return None,
     })
+}
+
+/// A command by its program and, for a program of many commands, which one: `git show`,
+/// `npm run dev`, `ls`. The command as written stays in the call's details and its approval.
+fn command_name(command: &str) -> String {
+    let line = one_line(command);
+    // What runs after getting to its folder.
+    let line = match line.split_once("&&") {
+        Some((cd, rest)) if cd.trim_start().starts_with("cd ") => rest,
+        _ => &line,
+    };
+    let mut words = line
+        .split_whitespace()
+        .skip_while(|w| w.contains('=') && !w.starts_with('-'));
+    let Some(program) = words.next() else {
+        return "a command".into();
+    };
+    let program = program.rsplit('/').next().unwrap_or(program);
+    let mut name = vec![program];
+    if matches!(
+        program,
+        "git" | "npm" | "pnpm" | "yarn" | "bun" | "cargo" | "docker" | "gh" | "kubectl" | "go"
+    ) {
+        while let Some(word) = words.next() {
+            // `-C folder` says where, not what.
+            if word == "-C" {
+                words.next();
+            } else if !word.starts_with('-') {
+                name.push(word);
+                if word != "run" {
+                    break;
+                }
+            }
+        }
+    }
+    clip(&name.join(" "), 60)
 }
 
 /// A turn's error as both front-ends show it. A reply the model could not fix (ADR 0050)
@@ -1191,6 +1227,19 @@ mod tests {
     }
 
     #[test]
+    fn a_command_is_named_by_what_it_does() {
+        for (command, name) in [
+            ("git -C ark show --stat HEAD; git status", "git show"),
+            ("cd web && npm run dev", "npm run dev"),
+            ("RUST_LOG=debug cargo test -p x", "cargo test"),
+            ("/bin/ls -la /tmp", "ls"),
+            ("", "a command"),
+        ] {
+            assert_eq!(super::command_name(command), name, "{command}");
+        }
+    }
+
+    #[test]
     fn a_process_start_asks_with_its_command_and_folder() {
         let l = Labels::new(vec![]);
         let input = json!({ "command": "npm  run dev", "folder": "./web/", "open": "/home" });
@@ -1215,7 +1264,7 @@ mod tests {
         );
         assert_eq!(
             l.call_label("process.start", &input),
-            "Starting `npm run dev` in web"
+            "Running npm run dev in web"
         );
         assert_eq!(
             l.result_detail(

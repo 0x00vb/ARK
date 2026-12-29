@@ -2,8 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- While a turn runs, the chat shows its last steps as they end, folds the older ones into one line, and says "Thinking" between them (ADR 0131, amendment). A step says its own time from 3 s on; it showed the whole turn's.
+- A process start reads "Running git show", not "Starting `...`".
+
 ### Fixed
 
+- A turn that answered shows only "Worked for" and the answer. A step it got past, or a restart it went on after, is inside the steps.
 - A notification about an agent is titled with it ("Engineer is waiting for you", "Engineer finished", "Engineer did not finish"), not with its place or the app's name.
 - A click on a board task whose work has a chat opens that chat; "Open task" in its menu opens the task. "Conversation", "Open chat" in Plan and Now, and a working agent's row open the chat the work is in, not a new or the default one.
 - A run's time reads in minutes, hours and days (`45s`, `2m 31s`, `1h 5m`, `2d 3h`) in the chat, the step details, reports and the terminal. `ark_interact::fmt::millis` is now `fmt::duration`, and `workedFor` and `secs` of the page are `duration`.

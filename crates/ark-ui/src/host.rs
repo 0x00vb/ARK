@@ -8102,7 +8102,8 @@ impl Host {
                     HarnessEvent::TextDelta { text } => {
                         json!({ "kind": "text", "text": text, "session": sid })
                     }
-                    _ => json!({ "kind": "event", "event": ev, "activity": a, "session": sid }),
+                    // `at`: when a step began, also for a window that reads the turn later.
+                    _ => json!({ "kind": "event", "event": ev, "activity": a, "session": sid, "at": ark_os::time::now_ms() }),
                 };
                 feed.send(v);
             })

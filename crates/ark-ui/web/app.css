@@ -955,7 +955,20 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 /* Work blocks: the working line says what runs; after the turn a block shows only a step that
    went wrong (closeBlocks), and that line opens the rows. */
 .work { display: flex; flex-direction: column; }
-.work:not([data-summary]):not([data-open="true"]) { display: none; }
+.work:not([data-summary]):not([data-open="true"]):not([data-live]) { display: none; }
+/* While the turn runs its last steps stay, quiet: the answer comes when it ends (ADR 0131). */
+.work[data-live] > .work-head { display: none; }
+.work[data-live] > .disclose { grid-template-rows: 1fr; opacity: 1; }
+.work[data-live] .act[data-status="ok"] .act-detail { display: none; }
+.work[data-live] .work-rows { padding: 2px 0; }
+.act[hidden] { display: none; }
+.work-earlier { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 3px 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--text-3); cursor: pointer; }
+.work-earlier:hover { color: var(--text-2); }
+.work-earlier:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; border-radius: 6px; }
+.work-earlier .chev { width: 13px; height: 13px; transition: rotate 220ms var(--ease); }
+.work-earlier[aria-expanded="true"] .chev { rotate: 90deg; }
+.working-line[hidden] { display: none; }
+.turn.stored .act { animation: none; }
 .work[data-summary] > .work-head { color: var(--warn); }
 .work-head {
   display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;

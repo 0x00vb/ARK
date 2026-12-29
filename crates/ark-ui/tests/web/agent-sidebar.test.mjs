@@ -2220,7 +2220,7 @@ test("an agent's chats show while they matter, at most three, the newest first, 
   assert.equal(await chats.nth(2).getAttribute("aria-label"), "Old but new to me, Writer, new");
   await page.evaluate(() => window.ark.modelPicker({ label: (d) => d, render() {}, mark: (spec) => window.ark.h("b", spec) }));
   await page.evaluate(() => window.ark.refreshSidebar());
-  await page.waitForFunction(() => [...document.querySelectorAll(".agent-live-model")].some((m) => m.textContent === "codex:gpt"));
+  await page.waitForFunction(() => [...document.querySelectorAll(".agent-live-model")].some((m) => m.textContent === "codex gpt"));
   await shot(page, "chats-that-matter");
 }, { conversations: manyChats() }));
 
@@ -3137,3 +3137,11 @@ test("a question before a change is the window's dialog, and starts on Cancel", 
   await page.getByRole("button", { name: "Copy", exact: true }).click();
   await page.waitForFunction(() => window.answer === true);
 }));
+
+test("a click on work that has a chat opens that chat, and none of the details", () => fixture(async (page) => {
+  await page.evaluate(() => window.ark.openPanel("board", { board: "bd" }));
+  await page.locator(".bd-card", { hasText: "Write the post" }).click();
+  await page.waitForFunction(() => window.opened.at(-1)?.conversation === "chat-post");
+  assert.equal(await page.evaluate(() => window.opened.at(-1).name), "Writer");
+  assert.equal(await page.locator(".bd-detail .bd-panel").count(), 0);
+}, { agents: agentRows(8), board: { boards: [{ id: "bd", goal: "Launch" }], items: [{ id: "w1", board: "bd", project: "a", title: "Write the post", state: "doing", owner: "Writer", tasks: ["t1"], conversation: "own", log: [] }], tasks: { t1: { id: "t1", owner: "Writer", state: "running", thread: "chat-post" } }, agents: [{ name: "Writer", role: "writing" }] } }));

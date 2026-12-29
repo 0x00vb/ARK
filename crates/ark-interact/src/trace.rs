@@ -12,7 +12,7 @@ use std::time::Instant;
 use ark_sdk::prelude::{ApprovalDecision, ContextReport, HarnessEvent};
 use serde::{Deserialize, Serialize};
 
-use crate::fmt::{clip, millis, tokens};
+use crate::fmt::{clip, duration, tokens};
 use crate::report::Tone;
 
 /// One event and when it happened, in milliseconds since the turn began.
@@ -358,7 +358,7 @@ pub fn entry(ev: &HarnessEvent) -> Option<(EntryKind, String, Option<String>, To
                     String::new()
                 },
                 if usage.measured { "" } else { " (est.)" },
-                millis(*elapsed_ms)
+                duration(*elapsed_ms)
             ),
             None,
             Tone::Muted,
@@ -481,7 +481,7 @@ pub fn entry(ev: &HarnessEvent) -> Option<(EntryKind, String, Option<String>, To
             if *repair {
                 format!("repair {role} #{attempt}: the reply could not be used")
             } else {
-                format!("retry {role} #{attempt} after {}", millis(*delay_ms))
+                format!("retry {role} #{attempt} after {}", duration(*delay_ms))
             },
             Some(clip(error, 160)),
             Tone::Warning,

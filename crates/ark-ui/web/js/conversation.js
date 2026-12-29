@@ -5,7 +5,8 @@
 // works and folds into one line when the turn ends. A tool row opens on click to show the
 // call: arguments, result, duration, approval, and what it added to the model's context.
 
-import { h, icon, clear, clip, secs, tokens, esc, touch, agentFace } from "./dom.js";
+import { h, icon, clear, clip, duration, tokens, esc, touch, agentFace } from "./dom.js";
+import { turnStart, turnNext, turnPhase } from "./turn-state.js";
 import { vaultCard } from "./vault.js";
 import { markdown } from "./md.js";
 import { renderReport } from "./report.js";
@@ -28,14 +29,16 @@ const FEW_FILES = 3;
 const greeted = new Set();
 
 
-const TOOLISH = new Set(["tool", "retrieval", "reuse", "capability", "present", "plan", "state", "note", "steered", "warning"]);
+const TOOLISH = new Set(["tool", "retrieval", "reuse", "capability", "present", "plan", "state", "note", "steered", "warning", "stopped"]);
 
 /// A block's one line: the first step that failed, was denied or was refused, else a step an app
 /// shows for the person to review (its `toolRenderer`), at once while the turn runs and after
-/// it. Work that went right has no line.
-function problemLine(block) {
+/// it. Work that went right has no line, and a turn that ended with an answer got past what
+/// failed: only what was denied or refused keeps a line then.
+function problemLine(block, answered = false) {
   if (!block) return;
-  const problem = block.querySelector('.act[data-status="failed"], .act[data-status="denied"], .act[data-status="refused"]')
+  const failed = answered ? "" : '.act[data-status="failed"], ';
+  const problem = block.querySelector(`${failed}.act[data-status="denied"], .act[data-status="refused"]`)
     || block.querySelector(".act[data-review]");
   block.querySelector(".work-summary").textContent = problem ? clip(problem.dataset.label || "", 60) : "";
   if (problem) block.dataset.summary = "";
@@ -251,6 +254,7 @@ export class Thread {
     // Work still going keeps its block open, as a live turn does.
     if (t.working) turn.since(t.working.label, t.working.since);
     else {
+      turn.state = turnNext(turn.state, { type: "done", answered: !!t.answer && !t.cancelled && !t.unfinished });
       turn.closeBlocks();
       turn.worked(t.elapsed_ms);
     }
@@ -286,7 +290,7 @@ export class Thread {
     for (const b of this.root.querySelectorAll(".resume")) b.remove();
     this.live = new TurnView(this, input, null, undefined, images);
     this.live.live = true;
-    this.live.working("Thinking");
+    this.live.paintLive();
     this.root.append(this.live.el);
     this.scroll(true);
     return this.live;
@@ -307,7 +311,8 @@ export class Thread {
       } else if (ev.type === "steered") {
         t.userLine(ev.text, true);
       } else if (msg.activity) {
-        t.activity(msg.activity, ev);
+        // `at` is when the host saw it: a step read back after a reload keeps its start.
+        t.activity(msg.at ? { ...msg.activity, at: msg.at } : msg.activity, ev);
       }
     }
     this.scroll();
@@ -323,6 +328,7 @@ export class Thread {
   /// Answered anywhere: every card of the question goes (it may show in a conversation and in
   /// the tray at once).
   approvalClosed(id) {
+    this.live?.apply({ type: "answered", id });
     for (const card of document.querySelectorAll(`.approval[data-id="${id}"]`)) {
       // A card that saved to the Vault stays, with Replace.
       if (card.dataset.saved != null) continue;
@@ -372,14 +378,10 @@ function messageView(p) {
     : h("div.notice.tone-error", p.text || "Did not finish."));
 }
 
-/// How long a turn worked, as a person says it: "12s", "1m 12s", "1h 3m".
-export function workedFor(ms) {
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
-  return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 60)}h`;
-}
+/// While a turn runs, its last steps stay in sight; a step this far back is folded.
+const SHOWN_STEPS = 4;
+/// A step says its own time from here on.
+const STEP_TIMED_MS = 3000;
 
 class TurnView {
   /// `images`: what the person attached, `{ path, url? }`, drawn above the message.
@@ -402,6 +404,7 @@ class TurnView {
     /// Files the turn changed or removed: the version from before its first change (ADR 0034).
     this.before = new Map();
     this.changes = [];
+    this.state = turnStart();
     this.started = performance.now();
     // A picture sent alone has its file name for text: the pictures say it already.
     const said = input === images.map((i) => baseName(i.path)).join(", ") ? null : input;
@@ -426,31 +429,70 @@ class TurnView {
     this.textEl = null;
   }
 
-  working(label) {
+  apply(event) {
+    this.state = turnNext(this.state, event);
+    this.paintLive();
+  }
+
+  /// The live line and the running steps, from the state: "Thinking" and "Writing" say the
+  /// turn's time; a running step says its own, in its row; a question says itself.
+  paintLive() {
     if (!this.live) return;
     if (!this.workEl) {
       this.workEl = h("div.working-line", h("span.shimmer"), h("span.elapsed"));
       this.agent.append(this.workEl);
-      this.timer = setInterval(() => {
-        const s = Math.floor((performance.now() - this.started) / 1000);
-        this.workEl.querySelector(".elapsed").textContent = s >= 1 ? (touch() || this.unstoppable ? `${s}s` : `${s}s · esc to stop`) : "";
-      }, 500);
+      this.timer = setInterval(() => this.tick(), 500);
     }
-    this.workEl.querySelector(".shimmer").textContent = label;
+    const phase = turnPhase(this.state);
+    this.workEl.hidden = phase !== "thinking" && phase !== "writing";
+    // An app's own words ("Signing in…") stand until the turn takes its first step.
+    this.workEl.querySelector(".shimmer").textContent = phase === "writing" ? "Writing" : (!this.calls && this.note) || "Thinking";
+    this.tick();
+  }
+
+  tick() {
+    const s = Math.floor((performance.now() - this.started) / 1000);
+    const stop = touch() || this.unstoppable ? "" : " · esc to stop";
+    if (this.workEl) this.workEl.querySelector(".elapsed").textContent = s >= 1 ? `${duration(s * 1000)}${stop}` : "";
+    for (const row of this.agent.querySelectorAll('.act[data-status="running"][data-since]')) {
+      const ms = Date.now() - Number(row.dataset.since);
+      row.querySelector(".act-meta").textContent = ms >= STEP_TIMED_MS ? duration(ms) : "";
+    }
   }
 
   /// Work an app runs, going since `at` (ms since the epoch). Esc does not stop it.
   since(label, at) {
     this.live = true;
     this.unstoppable = true;
+    this.note = label;
     if (Number.isFinite(at)) this.started = performance.now() - Math.max(0, Date.now() - at);
-    this.working(label || "Working");
-    const s = Math.floor((performance.now() - this.started) / 1000);
-    this.workEl.querySelector(".elapsed").textContent = s >= 1 ? `${s}s` : "";
+    for (const block of this.agent.querySelectorAll(".work")) block.dataset.live = "";
+    this.foldSteps();
+    this.paintLive();
   }
 
   stop() {
     clearInterval(this.timer);
+  }
+
+  /// Older steps of a running turn fold into one line that opens them. A step that went wrong
+  /// or waits for a review stays.
+  foldSteps() {
+    this.agent.querySelector(".work-earlier")?.remove();
+    const rows = [...this.agent.querySelectorAll(".work .act")];
+    const old = this.live && rows.length > SHOWN_STEPS + 1
+      ? rows.slice(0, -SHOWN_STEPS).filter((row) => !/^(running|failed|denied|refused|cut)$/.test(row.dataset.status) && row.dataset.review == null)
+      : [];
+    for (const row of rows) row.hidden = !this.unfolded && old.includes(row);
+    if (old.length < 2) {
+      for (const row of old) row.hidden = false;
+      return;
+    }
+    old[0].before(h("button.work-earlier", { type: "button", "aria-expanded": String(!!this.unfolded), onclick: () => {
+      this.unfolded = !this.unfolded;
+      this.foldSteps();
+      this.agent.querySelector(".work-earlier")?.focus({ preventScroll: true });
+    } }, h("span", `${old.length} earlier steps`), icon("chevron-right", "chev")));
   }
 
   keepWorkingLast() {
@@ -463,7 +505,7 @@ class TurnView {
     if (this.block) return this.block;
     const rows = h("div.work-rows");
     const head = h("button.work-head", { type: "button" }, icon("chevron-right", "chev"), h("span.work-summary"));
-    const b = h("div.work", { "data-open": "false" }, head, h("div.disclose", h("div.disclose-inner", rows)));
+    const b = h("div.work", { "data-open": "false", "data-live": this.live ? "" : null }, head, h("div.disclose", h("div.disclose-inner", rows)));
     head.addEventListener("click", () => (b.dataset.open = b.dataset.open === "true" ? "false" : "true"));
     this.block = { el: b, rows };
     this.agent.append(b);
@@ -479,7 +521,7 @@ class TurnView {
     // A block with a step to review stays open by itself (ADR 0131): it needs no line.
     const blocks = [...this.agent.querySelectorAll(".work")].filter((b) => b.querySelector(".act") && !b.querySelector(".act[data-review]"));
     if (!blocks.length) return;
-    const words = Number.isFinite(ms) && ms >= 1000 ? `Worked for ${workedFor(ms)}` : "Steps";
+    const words = Number.isFinite(ms) && ms >= 1000 ? `Worked for ${duration(ms)}` : "Steps";
     const line = h("button.worked", { type: "button", "aria-expanded": "false" }, h("span", words), icon("chevron-right", "chev"));
     line.addEventListener("click", () => {
       const open = line.getAttribute("aria-expanded") !== "true";
@@ -490,10 +532,21 @@ class TurnView {
   }
 
   /// A finished turn shows its answer, not its steps. A block keeps one line only when a step
-  /// went wrong: that step's words open the rows.
+  /// went wrong: that step's words open the rows. How the turn ended is in `state`: with an
+  /// answer, a stop it went on after stays a step; without one, it is the turn's notice.
   closeBlocks() {
+    const answered = this.state.ended === "answered";
+    for (const row of answered ? [] : this.agent.querySelectorAll('.act[data-kind="stopped"]')) {
+      const block = row.closest(".work");
+      this.notice(row.dataset.label, "muted");
+      row.remove();
+      if (!block.querySelector(".act")) block.remove();
+    }
+    this.agent.querySelector(".work-earlier")?.remove();
+    for (const row of this.agent.querySelectorAll(".work .act[hidden]")) row.hidden = false;
     for (const b of this.agent.querySelectorAll(".work")) {
-      problemLine(b);
+      delete b.dataset.live;
+      problemLine(b, answered);
       // A step the person reviews stays open: its review is there to act on.
       b.dataset.open = b.querySelector(".act[data-review]") ? "true" : "false";
     }
@@ -510,8 +563,9 @@ class TurnView {
     if (kind === "reuse") return this.attach(a, ev, (row) => (row.dataset.status = "reused"), "reused an earlier result");
     if (kind === "warning" && /needs approval/.test(a.label)) return this.attach(a, ev, (row) => (row.dataset.status = "refused"), "needs approval; not run");
     if (kind === "stopped") {
-      this.closeBlocks();
-      return this.notice(a.label || "Stopped.", "muted");
+      this.apply({ type: "stopped" });
+      for (const row of this.agent.querySelectorAll('.act[data-status="running"]')) row.dataset.status = "cut";
+      a = { ...a, label: a.label || "Stopped." };
     }
     const blk = this.currentBlock();
     if (!TOOLISH.has(kind)) return;
@@ -523,7 +577,7 @@ class TurnView {
       last.querySelector(".act-count").textContent = `×${n}`;
       return;
     }
-    const row = h("div.act", { "data-kind": kind, "data-label": a.label, "data-status": kind === "tool" ? "running" : "done" },
+    const row = h("div.act", { "data-kind": kind, "data-label": a.label, "data-status": kind === "tool" ? "running" : kind === "stopped" ? "cut" : "done" },
       h("div.act-line", h("span.act-glyph"), h("span.act-label", a.label), h("span.act-count"), h("span.act-meta")),
       a.detail && kind !== "retrieval" ? h("div.act-detail", clip(a.detail, 240)) : null,
       a.items?.length ? h("ol.act-items", a.items.map((i) => h("li", i))) : null,
@@ -543,9 +597,13 @@ class TurnView {
         row.dataset.review = "";
         blk.el.dataset.open = "true";
       }
-      this.working(clip(a.label, 80));
+      // Unknown for a step read back without its start: it shows no time.
+      const since = Number(a.at);
+      if (since > 0) row.dataset.since = since;
     }
     blk.rows.append(row);
+    if (kind === "tool") this.apply({ type: "step", call: a.call });
+    this.foldSteps();
     if (row.dataset.review != null) problemLine(blk.el);
   }
 
@@ -581,7 +639,9 @@ class TurnView {
     if (row.dataset.status === "running") row.dataset.status = !ev && a.tone === "warning" ? "cut" : ok ? "ok" : "failed";
     if (a.label) this.detail(row, a.label, ok ? "muted" : "error");
     problemLine(row.closest(".work"));
-    if (ev?.duration_ms != null) row.querySelector(".act-meta").textContent = secs(ev.duration_ms);
+    row.querySelector(".act-meta").textContent = ev?.duration_ms != null ? duration(ev.duration_ms) : "";
+    this.apply({ type: "end", call: a.call });
+    this.foldSteps();
     const renderer = ok && registry.toolRenderers.find(renderer => typeof renderer.renderInline === "function" && renderer.match(row.dataset.action, a));
     if (renderer && !row.dataset.inlineResult) {
       row.dataset.inlineResult = "loading";
@@ -650,7 +710,7 @@ class TurnView {
       this.keepWorkingLast();
     }
     this.textBuf += text;
-    this.working("Writing");
+    this.apply({ type: "write" });
     // Draw on the next frame, into the element this text belongs to: a tool row may close
     // the element before the frame, and its last chunk must still land.
     const el = (this.lastStream = this.textEl);
@@ -791,11 +851,13 @@ class TurnView {
     this.textEl = null;
     this.agent.append(card);
     this.keepWorkingLast();
+    this.apply({ type: "ask", id: msg.id });
     if (focus) requestAnimationFrame(() => takeKeys(card));
     return card;
   }
 
   done(msg) {
+    this.state = turnNext(this.state, { type: "done", answered: !!msg.ok && !msg.cancelled && !msg.error });
     this.live = false;
     this.index = msg.index ?? this.index;
     clearInterval(this.timer);
@@ -1026,7 +1088,7 @@ export function callDetail(r, api, index) {
   const fields = h("dl.kv",
     h("dt", "Action"), h("dd.mono", c.action),
     h("dt", "Status"), h(`dd.status-${c.status}`, status),
-    c.duration_ms != null ? [h("dt", "Duration"), h("dd", secs(c.duration_ms))] : null,
+    c.duration_ms != null ? [h("dt", "Duration"), h("dd", duration(c.duration_ms))] : null,
     c.approval ? [h("dt", "Approval"), h("dd", `${c.approval.decision.replace(/_/g, " ")}${c.approval.remembered ? " (remembered)" : ""} · ${c.approval.class}`)] : null,
     c.context_tokens != null
       ? [h("dt", "Context"), h("dd", `+${tokens(c.context_tokens)} tokens (distilled) · carried by ${c.seen_by_requests} later request${c.seen_by_requests === 1 ? "" : "s"}${c.left_window_at ? ` · left the window at step ${c.left_window_at}` : ""}`)]

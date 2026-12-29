@@ -4,6 +4,7 @@
 import { h, clear, icon, agentFace } from "./dom.js";
 import { dayFrom, dueWords, isLate, readDue, writeDue } from "./due.js";
 import { draggable } from "./drag.js";
+import { destination } from "./destination.js";
 import { PERSON } from "./plan-store.js";
 import { pick } from "./pick.js";
 
@@ -212,9 +213,13 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
   return box;
 }
 
-export const openChat = (ark, agent, task) => ark.openAgentChat(agent.name, {
-  project: agent.project, ...(task?.conversation ? { conversation: task.conversation } : {}), ...(agent.place ? { session: agent.session } : {}),
-});
+/// "Open chat" of a task an agent has: the chat its run is in, else the agent's default one.
+export const openChat = (ark, agent, task) => {
+  const { conversation, fallback } = task ? destination(task, task.run) : {};
+  return ark.openAgentChat(agent.name, {
+    project: agent.project, ...(conversation ? { conversation } : {}), ...(fallback ? { fallback } : {}), ...(agent.place ? { session: agent.session } : {}),
+  });
+};
 
 export function removeTask(store, ark, task) {
   // A row that stands for several runs goes with all of them.

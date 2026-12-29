@@ -8,6 +8,26 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// How long something took, as a person says it: `340ms`, `45s`, `1m`, `2m 31s`, `1h 5m`,
+/// `2d 3h`. The page's `duration` (`web/js/dom.js`) writes the same.
+pub fn duration(ms: u64) -> String {
+    if ms < 1000 {
+        return format!("{ms}ms");
+    }
+    let s = (ms + 500) / 1000;
+    let (big, rest, unit, small) = match s {
+        0..=59 => return format!("{s}s"),
+        60..=3599 => (s / 60, s % 60, "m", "s"),
+        3600..=86_399 => (s / 3600, s % 3600 / 60, "h", "m"),
+        _ => (s / 86_400, s % 86_400 / 3600, "d", "h"),
+    };
+    if rest == 0 {
+        format!("{big}{unit}")
+    } else {
+        format!("{big}{unit} {rest}{small}")
+    }
+}
+
 /// Seconds east of UTC in local time at Unix time `secs`, daylight saving included. `0` when
 /// the system cannot say.
 pub fn local_offset(secs: i64) -> i64 {
@@ -74,5 +94,25 @@ mod tests {
         let o = super::local_offset(now);
         assert!(o.abs() <= 14 * 3600, "{o}");
         assert_eq!(o % 60, 0, "{o}");
+    }
+}
+
+#[cfg(test)]
+mod duration_tests {
+    use super::duration;
+
+    #[test]
+    fn reads_as_a_person_says_it() {
+        for (ms, words) in [
+            (340, "340ms"),
+            (45_000, "45s"),
+            (60_000, "1m"),
+            (151_000, "2m 31s"),
+            (3_600_000, "1h"),
+            (3_900_000, "1h 5m"),
+            (183_600_000, "2d 3h"),
+        ] {
+            assert_eq!(duration(ms), words);
+        }
     }
 }

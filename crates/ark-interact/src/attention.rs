@@ -60,6 +60,9 @@ pub struct Item {
     /// The agent whose work it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// That agent as the person knows it (its title), for a notification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
     /// What: the action asked about, or the work's objective.
     pub title: String,
     /// Where: the project, then the chat or the agent.
@@ -142,6 +145,27 @@ impl<'a> Names<'a> {
             (None, Some(a)) => format!("{p} · {a}"),
             (None, None) => p,
         })
+    }
+}
+
+/// `agent` of `project` by the name the person sees.
+fn shown_agent(engine: &Engine, project: &str, agent: &str) -> String {
+    engine
+        .store
+        .get_record("orch_agent", &format!("{project}/{agent}"))
+        .ok()
+        .flatten()
+        .and_then(|v| serde_json::from_value::<ark_orchestrate::AgentRecord>(v).ok())
+        .map(|r| r.spec.shown().to_string())
+        .unwrap_or_else(|| agent.to_string())
+}
+
+/// A notification's title when an agent is behind it: the agent, and what happened.
+pub fn headline(kind: Kind, who: &str) -> String {
+    match kind {
+        Kind::Question => format!("{who} is waiting for you"),
+        Kind::Failed => format!("{who} did not finish"),
+        Kind::Finished => format!("{who} finished"),
     }
 }
 
@@ -229,6 +253,7 @@ fn list_at(engine: &Engine, labels: &Labels, now: u64) -> Vec<Item> {
                 chat: None,
                 task: None,
                 agent: None,
+                who: None,
                 title: "Could not load pending work".into(),
                 place: "This computer".into(),
                 line: error.to_string(),
@@ -264,7 +289,7 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
         let Some(place) = names.place(&t.project, None, Some(&t.owner)) else {
             continue;
         };
-        items.push(question(
+        let mut item = question(
             labels,
             q.id.clone(),
             &q.request,
@@ -273,7 +298,12 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
             Some(t.id.clone()),
             place,
             q.asked_ms,
-        ));
+        );
+        item.who = item
+            .agent
+            .as_deref()
+            .map(|a| shown_agent(engine, &t.project, a));
+        items.push(item);
     }
 
     // A schedule's failure stays only while it is that schedule's latest run.
@@ -377,6 +407,7 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64) -> anyhow::Result<Vec
             chat,
             task: Some(t.id.clone()),
             agent: Some(t.owner.clone()),
+            who: Some(shown_agent(engine, &t.project, &t.owner)),
             title,
             place,
             line,
@@ -413,6 +444,7 @@ fn question(
         chat,
         task,
         agent: request.agent.clone(),
+        who: request.agent.clone(),
         title,
         place,
         at_ms,
@@ -512,7 +544,7 @@ pub const NOTIFIED: &str = "attention_notified";
 pub struct Notice {
     /// The item: a tap opens it (`#item=<id>` on the page).
     pub id: String,
-    /// Where: the project, then the chat or the agent.
+    /// Who and what happened; without an agent, where: the project, then the chat.
     pub title: String,
     /// What, as one sentence.
     pub body: String,
@@ -528,7 +560,10 @@ pub struct Notice {
 pub fn notice(item: &Item) -> Notice {
     Notice {
         id: item.id.clone(),
-        title: item.place.clone(),
+        title: match item.who.as_deref().or(item.agent.as_deref()) {
+            Some(who) => headline(item.kind, who),
+            None => item.place.clone(),
+        },
         body: clip(&item.line, 140),
         tag: match item.kind {
             Kind::Question => format!("question/{}", item.id),
@@ -648,4 +683,38 @@ pub fn text(engine: &Engine, item: &Item) -> Option<String> {
 
 fn short(id: &str) -> &str {
     &id[..id.len().min(8)]
+}
+
+#[cfg(test)]
+mod notice_tests {
+    use super::*;
+
+    #[test]
+    fn a_notice_names_the_agent_behind_it_and_else_the_place() {
+        let mut item = Item {
+            runtime: None,
+            id: "q".into(),
+            kind: Kind::Question,
+            project: "p".into(),
+            chat: None,
+            task: None,
+            agent: Some("eng".into()),
+            who: Some("Engineer".into()),
+            title: "t".into(),
+            place: "Shop · eng".into(),
+            line: "Engineer wants to: run a command".into(),
+            at_ms: 1,
+            choices: vec![],
+        };
+        for (kind, title) in [
+            (Kind::Question, "Engineer is waiting for you"),
+            (Kind::Failed, "Engineer did not finish"),
+            (Kind::Finished, "Engineer finished"),
+        ] {
+            item.kind = kind;
+            assert_eq!(notice(&item).title, title);
+        }
+        (item.agent, item.who) = (None, None);
+        assert_eq!(notice(&item).title, "Shop · eng");
+    }
 }

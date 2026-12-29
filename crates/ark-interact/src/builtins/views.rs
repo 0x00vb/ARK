@@ -3,7 +3,7 @@
 use ark_sdk::prelude::ark_core::{Invocation, RiskTier};
 
 use crate::command::{Command, Reply};
-use crate::fmt::{clip, count, millis, tokens};
+use crate::fmt::{clip, count, duration, tokens};
 use crate::interaction::Interaction;
 use crate::report::{Cell, Report, Row, Table, Tone};
 use crate::trace::{decision_word, CallStatus, CallView, EntryKind, Trace};
@@ -666,7 +666,7 @@ pub fn trace_report(t: &Trace) -> Report {
         );
         table.push(Row {
             cells: vec![
-                Cell::new(format!("{:.2}s", e.at_ms as f64 / 1000.0), Tone::Muted),
+                Cell::new(duration(e.at_ms), Tone::Muted),
                 Cell::new(if indent { format!("  {text}") } else { text }, e.tone),
                 Cell::new(e.detail.clone().unwrap_or_default(), Tone::Muted),
             ],
@@ -684,7 +684,7 @@ pub fn trace_report(t: &Trace) -> Report {
     let approx = if t.measured { "" } else { "~" };
     r.note(format!(
         "{} total · {} · {approx}{} in / {approx}{} out · /trace <n> for a call's input and output",
-        millis(t.elapsed_ms),
+        duration(t.elapsed_ms),
         count(t.model_calls as u64, "model call"),
         tokens(t.prompt_tokens),
         tokens(t.completion_tokens)
@@ -711,7 +711,7 @@ pub fn call_report(c: &CallView, inv: Option<&Invocation>) -> Report {
         .field_toned("status", word, tone)
         .field("step", c.step.to_string());
     if let Some(d) = c.duration_ms {
-        r = r.field("duration", millis(d.max(0) as u64));
+        r = r.field("duration", duration(d.max(0) as u64));
     }
     if let Some(a) = &c.approval {
         let how = if a.remembered {

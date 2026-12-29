@@ -75,12 +75,16 @@ export function tokens(n) {
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
   return String(n);
 }
-export function secs(ms) {
+/// How long something took, as a person says it: "340ms", "45s", "1m", "2m 31s", "1h 5m",
+/// "2d 3h". The one formatter of a duration; `ark_os::time::duration` writes the same.
+export function duration(ms) {
   ms = Number(ms || 0);
   if (ms < 1000) return `${ms}ms`;
-  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
-  const m = Math.floor(ms / 60000);
-  return `${m}m ${Math.round((ms % 60000) / 1000)}s`;
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const [big, small, unit, part] = s < 3600 ? [60, 1, "m", "s"] : s < 86400 ? [3600, 60, "h", "m"] : [86400, 3600, "d", "h"];
+  const rest = Math.floor((s % big) / small);
+  return rest ? `${Math.floor(s / big)}${unit} ${rest}${part}` : `${Math.floor(s / big)}${unit}`;
 }
 export function ago(iso) {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -143,4 +147,14 @@ export function chatAvatar(participants = []) {
   }
   if (names.length > 3) mark.append(h("span.chat-overflow", `+${names.length - 3}`));
   return mark;
+}
+
+/// Call after `control` went away: the keys it had go to the nearest button beside it.
+export function handOn(control, had = document.activeElement === control) {
+  if (!had) return;
+  const row = [...(control.parentElement?.querySelectorAll("button") || [])];
+  const at = row.indexOf(control);
+  const near = row.filter((b) => b !== control && b.getClientRects().length)
+    .sort((a, b) => Math.abs(row.indexOf(a) - at) - Math.abs(row.indexOf(b) - at))[0];
+  near?.focus({ preventScroll: true });
 }

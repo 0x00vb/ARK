@@ -22,12 +22,8 @@
 - Search lists what you look for, with no type words, and no keys on a touch screen.
 - Choices such as Repeat and a list's choice fields use the window's menu, not the system's control. A new list's amounts start in your region's currency.
 - `ark.empty` draws an app's empty state as the window draws its own.
-
-### Removed
-
-- "Use apps on its own" in an agent's details, and the menu on a project's heading.
-- An agent's details no longer repeat its name: press the heading to rename.
-- The "my task" icon in a task, and the card that said there are no computers.
+- While a turn runs, the chat shows its last steps as they end, folds the older ones into one line, and says "Thinking" between them (ADR 0131, amendment). A step says its own time from 3 s on; it showed the whole turn's.
+- A process start reads "Running git show", not "Starting `...`".
 
 ### Fixed
 
@@ -37,6 +33,20 @@
 - Now does not say nothing needs you while today has something.
 - A long name in the message box ends in an ellipsis. Settings rows wrap on a phone, and the chosen Settings page is in view.
 - Plan's month leaves daily schedules to Week and Day.
+- Side pane tabs are capsules, as the other controls are.
+- The side pane has one Details tab, which follows the chat on screen. Each chat opened another.
+- The side panel toggle no longer shows before the pane has a tab. When it or "Open another chat beside" goes away with the keys on it, they move to the button beside it.
+- A turn that answered shows only "Worked for" and the answer. A step it got past, or a restart it went on after, is inside the steps.
+- A notification about an agent is titled with it ("Engineer is waiting for you", "Engineer finished", "Engineer did not finish"), not with its place or the app's name.
+- A click on a board task whose work has a chat opens that chat; "Open task" in its menu opens the task. "Conversation", "Open chat" in Plan and Now, and a working agent's row open the chat the work is in, not a new or the default one.
+- A run's time reads in minutes, hours and days (`45s`, `2m 31s`, `1h 5m`, `2d 3h`) in the chat, the step details, reports and the terminal. `ark_interact::fmt::millis` is now `fmt::duration`, and `workedFor` and `secs` of the page are `duration`.
+- A chat row in the sidebar shows the maker of the model it runs on. It showed this computer's default model's maker for a chat of an agent on another model, and nothing for an agent that follows the default. Without a known maker there is no icon.
+
+### Removed
+
+- "Use apps on its own" in an agent's details, and the menu on a project's heading.
+- An agent's details no longer repeat its name: press the heading to rename.
+- The "my task" icon in a task, and the card that said there are no computers.
 
 ## [0.80.0] - 2026-12-29
 

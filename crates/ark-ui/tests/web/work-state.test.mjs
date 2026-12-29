@@ -49,6 +49,7 @@ async function fixture(run, { detached = false, empty = false, coarse = false, r
     if (method === "agents") return [];
     if (method === "rename_session") return null;
     if (method === "summary") return summary;
+    if (method === "open_session") return null;
     if (method === "models") return [{ provider: "claude", label: "Claude", kind: "subscription", ready: true, detail: "signed in", fix: null, models: ["sonnet"], model_options: [{ id: "sonnet", label: "Sonnet", efforts: ["low", "high"], default_effort: "high", chat: true }, { id: "vector-small", label: "Vector small", efforts: [], chat: false }] }];
     if (method === "model") { modelCalls.push(params); return summary; }
     if (method === "api_keys") return [];
@@ -104,7 +105,7 @@ async function fixture(run, { detached = false, empty = false, coarse = false, r
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html${detached ? "?detached=chat-b" : ""}`);
     await page.locator(ARK_WORKING).waitFor();
-    await run(page, { modeCalls, sendCalls, modelCalls, emit, request, snapshot: items => { approvals = items; }, assign: (id, names) => { sessions.find(session => session.id === id).participants = names; }, hold: () => { holdRead = true; }, reading, release: () => releaseRead() });
+    await run(page, { modeCalls, sendCalls, modelCalls, emit, show: id => { summary = { ...summary, session: sessions.find(s => s.id === id), location: { ...summary.location, session: id } }; emit({ kind: "summary", summary }); }, request, snapshot: items => { approvals = items; }, assign: (id, names) => { sessions.find(session => session.id === id).participants = names; }, hold: () => { holdRead = true; }, reading, release: () => releaseRead() });
     assert.deepEqual(errors, []);
   } finally {
     await context.close(); stream?.end(); server.closeAllConnections();
@@ -508,4 +509,31 @@ test("clicking a model with levels applies it, and only chat models are offered"
   await menu.getByRole("button", { name: "High", exact: true }).click();
   await page.waitForFunction(() => !document.querySelector(".models-pop.open"));
   assert.deepEqual(modelCalls.at(-1), { spec: "claude:sonnet@high" });
+}));
+
+test("the side pane has one Details tab, which follows the chat on screen", () => fixture(async (page, { emit, show }) => {
+  const chip = page.locator("#session-title .identity-title-btn");
+  await chip.click();
+  const panel = page.locator("#pane .identity-panel");
+  await panel.waitFor();
+  await page.evaluate(() => window.ark.openSession("chat-b"));
+  show("chat-b");
+  await page.waitForFunction(() => document.querySelector("#session-title .identity-title-btn")?.getAttribute("aria-expanded") === "true");
+  await page.evaluate(() => window.ark.openPanel("chat-details"));
+  assert.equal(await page.locator("#pane .pane-tab-item").count(), 1, "one tab, not one of each chat");
+  assert.equal(await panel.count(), 1);
+  await panel.locator('.identity-row[data-row="name"]').getByText("Supplier comparison").waitFor();
+}));
+
+test("the side panel toggle shows only while the pane has a tab, and hands its keys on when it goes", () => fixture(async page => {
+  const toggle = page.locator("#toggle-pane");
+  await page.locator("#session-title .identity-title-btn").waitFor();
+  assert.equal(await toggle.isVisible(), false, "nothing to show or hide yet");
+  await page.evaluate(() => window.ark.openPanel("chat-details"));
+  await toggle.click();
+  assert.equal(await toggle.isVisible(), true, "a collapsed pane keeps its toggle");
+  await toggle.focus();
+  await page.evaluate(() => window.ark.closePanel("chat-details"));
+  assert.equal(await toggle.isVisible(), false);
+  assert.equal(await page.evaluate(() => !!document.activeElement?.closest(".top-actions")), true, "the keys stay in the title bar");
 }));

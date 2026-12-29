@@ -225,8 +225,8 @@ pub fn describe(
         } => Activity::new(
             K::Warning,
             format!(
-                "Model call failed; retrying ({attempt}) in {:.1}s",
-                *delay_ms as f64 / 1000.0
+                "Model call failed; retrying ({attempt}) in {}",
+                crate::fmt::duration(*delay_ms)
             ),
         )
         .tone(Tone::Warning),

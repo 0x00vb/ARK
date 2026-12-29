@@ -264,13 +264,13 @@ impl<'a> TurnView<'a> {
         }
         self.frame = (self.frame + 1) % self.theme.glyphs.spinner.len().max(1);
         let spin = self.theme.accented(&self.theme.glyphs.spinner[self.frame]);
-        let secs = self.started.elapsed().as_secs();
+        let elapsed = self.started.elapsed().as_secs() * 1000;
         let what = if self.cancelling {
             "Stopping"
         } else {
             "Working"
         };
-        let mut parts = vec![format!("{secs}s")];
+        let mut parts = vec![ark_interact::fmt::duration(elapsed)];
         if self.step > 0 {
             parts.push(format!("step {}", self.step));
         }

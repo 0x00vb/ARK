@@ -83,7 +83,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
-test("a finished turn shows no step line; a failed step keeps one that opens the steps; a running turn names its step", async () => {
+test("a finished turn shows no step line; a failed step keeps one that opens the steps; its steps in sight while it runs", async () => {
   const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
   const page = await context.newPage();
   const errors = [];
@@ -96,15 +96,15 @@ test("a finished turn shows no step line; a failed step keeps one that opens the
   assert.equal(await page.getByText(/more step/).count(), 0);
   assert.equal(await turn("ok").locator(".prose.answer").innerText(), "Written.");
 
-  const head = turn("bad").locator(".work-head");
-  assert.equal(await head.isVisible(), true, "a failed step keeps its line");
-  assert.equal(await head.innerText(), "Moving out/demo.mp4");
-  await head.click();
+  assert.equal(await turn("bad").locator(".work").isVisible(), false, "it answered, so what failed on the way is a step");
+  await turn("bad").locator(".worked").click();
   await turn("bad").locator('.work[data-open="true"] .act[data-status="failed"]').waitFor();
-  assert.equal(await turn("bad").locator(".act").count(), 2, "the line opens every step of the block");
+  assert.equal(await turn("bad").locator(".act").count(), 2, "every step is in its place");
 
-  assert.equal(await turn("live").locator(".working-line .shimmer").innerText(), "Rendering the video");
-  assert.equal(await turn("live").locator(".act").first().isVisible(), false, "a running turn shows one line, not a stack of rows");
+  assert.equal(await turn("live").locator(".act-label").innerText(), "Rendering the video");
+  assert.equal(await turn("live").locator(".act").isVisible(), true, "the step that runs is in sight");
+  assert.equal(await turn("live").locator(".working-line").isVisible(), false, "no second line says the step again");
+  assert.equal(await turn("live").locator(".act-meta").innerText(), "", "a step with no known start shows no time, not the turn's");
   assert.deepEqual(errors, []);
   await context.close();
 });
@@ -119,15 +119,17 @@ test("while a turn runs, a failed step shows its line at once and a picture the 
   await page.evaluate(() => { window.live().id = "live-box"; });
   const box = page.locator("#live-box");
   const head = box.locator(".work-head");
-  await head.waitFor();
-  assert.equal(await head.innerText(), "Writing notes.md", "the failed step, before the turn ends");
-  assert.equal(await box.locator(".working-line .shimmer").innerText(), "Reading plan.md");
+  const failed = box.locator('.act[data-status="failed"]');
+  await failed.waitFor();
+  assert.equal(await failed.locator(".act-detail").innerText(), "Permission denied", "the failed step, before the turn ends");
+  assert.equal(await box.locator('.act[data-status="running"] .act-label').innerText(), "Reading plan.md");
   const shot = box.locator(".act-shot");
   await shot.waitFor();
   assert.equal(await shot.evaluate((el) => !!el.closest(".work")), false, "the picture is not inside the hidden steps");
   assert.equal(await shot.isVisible(), true);
   await page.evaluate(() => window.liveTurn.closeBlocks());
   assert.equal(await shot.isVisible(), true, "and stays after the turn");
+  await head.waitFor();
   assert.equal(await head.innerText(), "Writing notes.md");
   assert.deepEqual(errors, []);
   await context.close();
@@ -175,7 +177,7 @@ test("a finished turn that took steps says how long it worked, and that line ope
     const turn = new Thread(box, box, window.view.api || {}).storedTurnView({ input: "Hi", index: 3, answer: "Hello.", elapsed_ms: 3000 });
     return turn.el.querySelectorAll(".worked").length;
   }), 0, "a turn with no step says nothing");
-  assert.equal(await page.evaluate(async () => (await import("/js/conversation.js")).workedFor(3725000)), "1h 2m");
+  assert.equal(await page.evaluate(async () => (await import("/js/dom.js")).duration(3725000)), "1h 2m");
   await page.evaluate(() => window.review());
   assert.equal(await page.locator("#review-box .worked").count(), 0, "a step to review stays open by itself: no line that opens nothing");
   assert.deepEqual(errors, []);
@@ -191,5 +193,133 @@ test("a section an agent offered opens from its turn, once, also when the answer
   assert.equal(await links(2).getAttribute("data-place"), "section/s-1");
   assert.deepEqual(await links(3).allInnerTexts(), ["Goods"], "the answer's own link is enough");
   assert.equal(await page.locator(".turn").nth(3).locator(".turn-links").count(), 0);
+  await page.close();
+});
+
+test("a turn's state moves only through turnNext, and its phase is read from it", async () => {
+  const { turnStart, turnNext, turnPhase } = await import(resolve(root, "js/turn-state.js"));
+  let state = turnStart();
+  const seen = [turnPhase(state)];
+  for (const event of [
+    { type: "step", call: "a" }, { type: "step", call: "b" }, { type: "ask", id: "q" }, { type: "answered", id: "q" },
+    { type: "end", call: "a" }, { type: "end", call: "b" }, { type: "write" }, { type: "step", call: "c" },
+    { type: "end", call: "c" }, { type: "done" }, { type: "step", call: "late" },
+  ]) seen.push(turnPhase((state = turnNext(state, event))));
+  assert.deepEqual(seen, ["thinking", "step", "step", "waiting", "step", "step", "thinking", "writing", "step", "thinking", "ended", "ended"]);
+  // A stop is not the end: the turn may go on. The end says whether it answered.
+  const cut = turnNext(turnNext(turnStart(), { type: "step", call: "a" }), { type: "stopped" });
+  assert.equal(turnPhase(cut), "thinking");
+  assert.equal(turnPhase(turnNext(cut, { type: "step", call: "b" })), "step");
+  assert.deepEqual([true, false].map((answered) => turnNext(cut, { type: "done", answered }).ended), ["answered", "unanswered"]);
+});
+
+test("while a turn runs its last steps stay, older ones fold, the current one says its own time, and between steps it is Thinking", async () => {
+  const context = await browser.newContext({ viewport: { width: 900, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.clock.install();
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  await page.evaluate(async () => {
+    const { Thread } = await import("/js/conversation.js");
+    const box = document.createElement("div");
+    box.id = "long";
+    document.body.append(box);
+    const thread = new Thread(box, box, { call: async () => ({}), on: () => () => {}, popover() {} });
+    thread.begin("Look into it");
+    const send = (type, activity, extra) => thread.event({ kind: "event", event: { type, ok: true }, activity, ...extra });
+    window.step = (n, at) => send("tool_call", { kind: "tool", label: `Reading file ${n}`, call: `c${n}`, action: "files.read" }, { at: at ?? Date.now() });
+    window.done = (n) => send("tool_result", { kind: "result", call: `c${n}`, label: "12 lines" });
+    window.say = (text) => thread.event({ kind: "text", text });
+    window.end = () => thread.live.done({ ok: true, answer: "Found it.", elapsed_ms: 130000 });
+  });
+  const box = page.locator("#long");
+  const line = box.locator(".working-line");
+  await page.clock.runFor(70000);
+  assert.equal(await line.locator(".shimmer").innerText(), "Thinking");
+  assert.match(await line.locator(".elapsed").innerText(), /^1m 10s · esc to stop$/);
+  await page.evaluate(() => { window.say("Let me look."); for (let n = 1; n <= 12; n++) { window.step(n); window.done(n); } window.step(13); });
+  assert.equal(await line.isVisible(), false);
+  assert.equal(await box.locator(".act:visible").count(), 4);
+  assert.equal(await box.locator(".work-earlier").innerText(), "9 earlier steps");
+  const now = box.locator('.act[data-status="running"] .act-meta');
+  await page.clock.runFor(2000);
+  assert.equal(await now.innerText(), "", "no time before 3 s");
+  assert.equal(await box.locator(".prose").innerText(), "Let me look.", "what the agent said between calls stays");
+  await page.clock.runFor(2000);
+  assert.match(await now.innerText(), /^[34]s$/, "its own time, not the turn's");
+  await box.locator(".work-earlier").click();
+  assert.equal(await box.locator(".act:visible").count(), 13);
+  await page.evaluate(() => window.done(13));
+  assert.equal(await line.locator(".shimmer").innerText(), "Thinking", "never the last step");
+  await page.evaluate(() => window.end());
+  assert.equal(await box.locator(".act:visible, .work-earlier").count(), 0, "a finished turn keeps its answer");
+  assert.equal(await box.locator(".worked").innerText(), "Worked for 2m 10s");
+  await box.locator(".worked").click();
+  await page.waitForFunction(() => [...document.querySelectorAll("#long .act")].every((row) => !row.hidden));
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+// A stored turn drawn again and a live one that ends must say the same.
+const INTERRUPTED = "Interrupted before it finished.";
+const CUT = [
+  { kind: "tool", label: "Reading notes.md", call: "a", action: "files.read" },
+  { kind: "stopped", label: INTERRUPTED, tone: "warning" },
+  { kind: "tool", label: "Reading new.txt", call: "b", action: "files.read" },
+  { kind: "result", call: "b", label: "12 lines" },
+];
+const FAILED = [
+  { kind: "tool", label: "Reading new.txt", call: "a", action: "files.read" },
+  { kind: "result", call: "a", label: "No such file", tone: "error" },
+  { kind: "tool", label: "Reading old.txt", call: "b", action: "files.read" },
+  { kind: "result", call: "b", label: "3 lines" },
+];
+const DENIED = [
+  { kind: "tool", label: "Writing notes.md", call: "a", action: "files.write" },
+  { kind: "approval", label: "denied", call: "a", action: "files.write" },
+  { kind: "result", call: "a", label: "Permission denied", tone: "error" },
+];
+for (const [name, activity, answered, notices, line] of [
+  ["interrupted and then done shows its answer, the stop a step", CUT, true, [], ""],
+  ["with a failed step and an answer shows its answer, the failure a step", FAILED, true, [], ""],
+  ["interrupted and never resumed keeps its notice", CUT.slice(0, 2), false, [INTERRUPTED], ""],
+  ["with a step the person denied keeps its line", DENIED, true, [], "Writing notes.md"],
+]) test(`a turn ${name}, stored and live`, async () => {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  await page.evaluate(async ({ activity, answered, interrupted }) => {
+    const { Thread } = await import("/js/conversation.js");
+    const make = (id) => {
+      const box = document.createElement("div");
+      box.id = id;
+      document.body.append(box);
+      return [box, new Thread(box, box, { call: async () => ({}), on: () => () => {}, popover() {}, send() {} })];
+    };
+    const [box, stored] = make("stored");
+    box.append(stored.storedTurn({ input: "Go", index: 0, activity, ...(answered ? { answer: "Done." } : { unfinished: interrupted, interrupted: true }) }));
+    const [, live] = make("live");
+    live.begin("Go");
+    for (const a of activity) live.event({ kind: "event", event: { type: a.kind === "result" ? "tool_result" : "tool_call", ok: a.tone !== "error", action: a.action }, activity: a });
+    live.finish(answered ? { ok: true, answer: "Done.", index: 0 } : { ok: false, error: interrupted, index: 0 });
+  }, { activity, answered, interrupted: INTERRUPTED });
+  for (const id of ["stored", "live"]) {
+    const box = page.locator(`#${id}`);
+    const said = await box.locator(".notice").allInnerTexts();
+    assert.deepEqual([...new Set(said)], notices, `${id}: what stays outside the steps`);
+    assert.equal(await box.locator(".work-head:visible").allInnerTexts().then((t) => t.join()), line, `${id}: the problem line`);
+    if (answered && !line) {
+      assert.equal(await box.locator(".act:visible").count(), 0, `${id}: the steps stay folded`);
+      await box.locator(".worked").click();
+      await box.locator(`.act[data-status="${activity === CUT ? "cut" : "failed"}"]`).first().waitFor({ state: "visible" });
+      const order = await box.locator(".act-label").allInnerTexts();
+      assert.deepEqual(order, activity.filter((a) => a.kind === "tool" || a.kind === "stopped").map((a) => a.label), `${id}: each in its place`);
+    }
+  }
+  assert.deepEqual(errors, []);
   await page.close();
 });

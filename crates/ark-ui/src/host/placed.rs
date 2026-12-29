@@ -428,7 +428,7 @@ impl Host {
                 "updated_ms": agent.updated_ms,
                 "preview": placed.preview,
                 "program": agent.on_program(),
-                "model": agent.spec.model,
+                "model": agent.model,
                 "description": agent.spec.description,
                 "folder": placed.folder,
                 "own_folder": placed.own_folder,

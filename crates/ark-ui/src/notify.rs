@@ -537,7 +537,7 @@ mod host_tests {
         assert_eq!(sent.len(), 1, "{sent:?}");
         let (device, title, body, tag) = &sent[0];
         assert_eq!(device, "phone");
-        assert!(title.ends_with("· helper"), "{title}");
+        assert_eq!(title, "helper did not finish");
         assert!(body.contains("file the notes"), "{body}");
         assert_eq!(tag, &format!("work/{project}"));
     }

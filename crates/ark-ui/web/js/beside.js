@@ -2,7 +2,7 @@
 // app's `agentConversation` view once per column, each with its own scoped api. The focused
 // column answers for the window: title capsule, side pane, keyboard, uploads and Stop.
 
-import { h, icon, agentFace } from "./dom.js";
+import { h, icon, agentFace, handOn } from "./dom.js";
 
 const MAX = 3;
 /// A column is never narrower than this; when they do not fit, only the focused one shows.
@@ -155,7 +155,9 @@ export function besideViews(view, el, params, deps) {
         h("button.icon-btn.beside-close", { type: "button", title: "Close", "aria-label": `Close ${name}`, onclick: () => close(col) }, icon("x")),
       ] : []));
     }
+    const had = document.activeElement === split;
     split.hidden = !room();
+    if (split.hidden) handOn(split, had);
   }
 
   function menu() {

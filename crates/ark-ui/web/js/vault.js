@@ -247,7 +247,8 @@ function section(el, ark) {
         h("button.btn.primary.small", { type: "button", onclick: () => form() }, "New"),
         h("button.btn.ghost.small", { type: "button", onclick: () => file.click() }, "Import"));
     }
-    clear(list).append(...items.map((item) => {
+    const open = work.firstChild?.dataset.id;
+    clear(list).append(...items.filter((item) => item.id !== open).map((item) => {
       const sub = [item.site, item.user].filter(Boolean).join(" · ");
       const main = h("div.plugin-main",
         h("div.plugin-name", item.name),
@@ -399,6 +400,7 @@ function section(el, ark) {
       await load();
     });
     clear(work).append(box);
+    if (item) box.dataset.id = item.id;
     draw();
     if (item) {
       clear(secretField).append(h("div.sect-field", h("span", SECRET[item.kind]), h("button.btn.ghost.small.vault-change", { type: "button", onclick: replace }, "Replace")));

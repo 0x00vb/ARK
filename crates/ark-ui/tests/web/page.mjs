@@ -4969,8 +4969,10 @@ scenarios.vault = async (page) => {
   await rows.first().focus();
   await page.keyboard.press("Enter");
   await form.waitFor();
+  assert.equal(await rows.count(), 1, "the open item is not in the list too");
   await page.keyboard.press("Escape");
   await form.waitFor({ state: "detached" });
+  assert.equal(await rows.count(), 2);
   await rows.filter({ hasText: "shop.example" }).click();
   await form.getByRole("button", { name: "Delete" }).click();
   await page.getByRole("button", { name: "Undo" }).click();

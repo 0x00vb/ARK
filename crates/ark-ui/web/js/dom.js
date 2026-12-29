@@ -148,3 +148,13 @@ export function chatAvatar(participants = []) {
   if (names.length > 3) mark.append(h("span.chat-overflow", `+${names.length - 3}`));
   return mark;
 }
+
+/// Call after `control` went away: the keys it had go to the nearest button beside it.
+export function handOn(control, had = document.activeElement === control) {
+  if (!had) return;
+  const row = [...(control.parentElement?.querySelectorAll("button") || [])];
+  const at = row.indexOf(control);
+  const near = row.filter((b) => b !== control && b.getClientRects().length)
+    .sort((a, b) => Math.abs(row.indexOf(a) - at) - Math.abs(row.indexOf(b) - at))[0];
+  near?.focus({ preventScroll: true });
+}

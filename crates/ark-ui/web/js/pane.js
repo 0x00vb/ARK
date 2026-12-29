@@ -8,7 +8,7 @@
 // while the tab is visible; closing the pane clears it. A `wide` tab gets a wider pane, and
 // the person can drag the pane's edge to any width.
 
-import { h, icon, clear, bytes } from "./dom.js";
+import { h, icon, clear, bytes, handOn } from "./dom.js";
 import { registry } from "./ext.js";
 import { markdown } from "./md.js";
 
@@ -102,7 +102,11 @@ export class Pane {
     this.expandButton.setAttribute("title", label);
     this.expandButton.setAttribute("aria-pressed", String(this.expanded));
     const shown = [...this.tabs.values()].filter(tab => !tab.suspended);
+    // The toggle shows only while the pane has a tab.
+    const toggle = this.app.querySelector("#toggle-pane");
+    const had = !!toggle && document.activeElement === toggle;
     this.app.dataset.tabs = String(shown.length);
+    if (!shown.length && toggle) handOn(toggle, had);
     // One tab alone needs no tab: its own content says what it is (the details say who).
     this.app.dataset.paneSingle = shown.length === 1 ? shown[0].key.split(":").pop() : "";
     clear(this.tabsEl);

@@ -1601,7 +1601,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .chip[data-missing="true"] { color: var(--accent); font-weight: 500; background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .chip[data-missing="true"]:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 #toggle-pane { display: none; }
-.app:not([data-tabs="0"]) #toggle-pane { display: inline-grid; }
+.app[data-tabs]:not([data-tabs="0"]) #toggle-pane { display: inline-grid; }
 .ctx-meter {
   border: 0; background: transparent;
   padding: 4px 8px; border-radius: 8px;

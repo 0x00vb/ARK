@@ -1,4 +1,4 @@
-// The title bar names the current work. The sidebar's foot holds the app's views. On the right, a
+// The title bar names the current work. The sidebar's rail holds the app's views. On the right, a
 // layers button opens panels marked `nav` (Terminal, Browser, Files, then the app's) in the side
 // pane. Not a +: it opens what exists, it creates nothing; not the pane glyph, which hides the pane.
 

@@ -7,6 +7,19 @@
 - Work that names a file and is answered in one line with no call made is sent back once, also when a program, a schedule or another agent gave it. A model that said it could not read the file ended the task as done.
 - Settings, Computers: no "null" in Add a computer.
 
+### Breaking
+
+- `ark_orchestrate::AgentThread` has a new field, `model`: a struct literal needs it (`None`).
+
+### Changed
+
+- A rail of icons beside the sidebar's list holds Chats, Now, Plan, Notes, your sections and plugins, the app's views and your account. Hiding the list keeps the rail (ADR 0180).
+- Documents is no longer listed in the sidebar. Search (⌘K) and links open it.
+- With every project shown, the agents under the faces are grouped under their project's name.
+- An agent's chats show under it only while they matter: working, waiting for you, finished and not seen, or used in the last 3 hours, at most 3, each with its model's mark. The arrow that opened them is gone.
+- Send is always in the message box, off while there is nothing to send.
+- A page stylesheet that styles `.sidebar`, `.sidebar-foot-row` or `.profile` needs a look: the list is `.side-panel`, the rail is `.rail`, and `--rail-bg` and `--panel-bg` paint them.
+
 ## [0.75.0] - 2026-12-28
 
 ### Breaking

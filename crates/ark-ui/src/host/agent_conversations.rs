@@ -646,6 +646,7 @@ impl Host {
             .filter_map(|w| w["session"].as_str().map(str::to_string))
             .collect();
         let mut rows = Vec::new();
+        let mut models = HashMap::new();
         for project in self
             .engine
             .store
@@ -657,7 +658,11 @@ impl Host {
                 Session::list(&self.engine, Some(&project.id))?
                     .into_iter()
                     .filter(general)
-                    .map(|r| r.id.as_str().to_string())
+                    .map(|r| {
+                        let id = r.id.as_str().to_string();
+                        models.extend(r.model.map(|model| (id.clone(), model)));
+                        id
+                    })
                     .collect();
             rows.extend(
                 project_sessions(&self.engine, project.id.as_str(), &current)?
@@ -668,6 +673,9 @@ impl Host {
         rows.sort_by_key(|row| std::cmp::Reverse(row.updated_at));
         let mut v = serde_json::to_value(rows)?;
         for row in v.as_array_mut().into_iter().flatten() {
+            if let Some(model) = row["id"].as_str().and_then(|id| models.get(id)) {
+                row["model"] = json!(model);
+            }
             if row["id"]
                 .as_str()
                 .is_some_and(|id| working.iter().any(|w| w == id))

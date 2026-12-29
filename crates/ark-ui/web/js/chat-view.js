@@ -138,7 +138,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   const label = () => {
     const stopping = running && !input.value.trim() && !composer.hasChips();
     send.setAttribute("aria-label", stopping ? "Stop" : "Send");
-    send.disabled = unavailable || (!stopping && submitDisabled);
+    send.disabled = unavailable || (!stopping && (submitDisabled || form.dataset.empty !== "false"));
   };
   new MutationObserver(label).observe(form, { attributes: true, attributeFilter: ["data-empty"] });
   send.addEventListener("click", (e) => {

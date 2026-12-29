@@ -7,7 +7,7 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      create a conversation or bind the resource to an agent.
 //   ark.view({ id, title, icon, nav, command, render(el, params, api) })
 //                      a view of the current project in the main column, in place of the
-//                      conversation; `nav` makes it a button in the sidebar's foot.
+//                      conversation; `nav` makes it a button of the sidebar's rail.
 //                      `command` optionally opens the view from an exact slash command.
 //                      resourceScoped views receive a captured opening API and are disposed on
 //                      project or runtime changes. projectScoped views keep the live API and update. Controllers may provide title(), menu(), rename(),
@@ -58,7 +58,7 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //     One consumer handler for explicit New chat actions. createChat keeps the captured origin.
 //   ark.view({ ..., groupConversation: true }) draws a group's chat (`{ id }`): the sidebar then
 //     lists the runtime's groups (`groups`) as tiles that open it.
-//     `row: true` puts it with Now, Plan and Notes; `waits: true` marks that it waits for the person.
+//     `row: true` marks a section or a plugin, listed in the rail while it is kept; `waits: true` marks that it waits for the person.
 //   ark.newAgent({ open({ location, anchor }), assistant })
 //     What the sidebar's + does: make an agent and open its chat. Without it, + starts a chat.
 //     `location.folder`, when set, is the picked project's folder: the agent's own folder.

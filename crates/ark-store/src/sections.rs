@@ -106,6 +106,9 @@ pub struct Linking {
 pub struct Found {
     pub rows: Vec<Row>,
     pub more: bool,
+    /// How many files each row has in each field, for a plugin, which is told nothing else.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub files: BTreeMap<String, BTreeMap<String, usize>>,
     /// The names of the rows these link to, by id.
     pub names: BTreeMap<String, String>,
     pub count: usize,

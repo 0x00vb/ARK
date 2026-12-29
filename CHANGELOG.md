@@ -5,11 +5,13 @@
 ### Breaking
 
 - `ark_orchestrate::WorkItem` has a new field, `outside`.
+- `ark_core::plugin::NeedKind` has a `File` kind and `ark_store::sections::Found` a `files` map.
 - `ark_core::section::Value::File` holds `Files`, up to 10 paths, not one `String`. A row with one file is stored as before. An older ARK cannot read a list with a row with several files.
 
 ### Added
 
 - A section's file field holds up to 10 files, in order: pictures and videos show in squares, can be moved, taken out and put back, and open large.
+- A plugin can have a file field. Its page shows a row's photos (part `files`, a list column of kind `file` for pictures in tiles), where the person adds and orders them. The code hears only how many there are: it cannot read, search, sort or write them.
 
 ### Fixed
 

@@ -114,7 +114,7 @@ pub struct Need {
     pub kind: NeedKind,
 }
 
-/// The kinds of a section's field but `file`: a plugin reaches no files.
+/// The kinds of a section's field. A `file` one is only counted for the code: ARK shows the files.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NeedKind {
@@ -131,6 +131,7 @@ pub enum NeedKind {
         total: bool,
     },
     Date,
+    File,
     Choice {
         options: Vec<Named>,
     },
@@ -317,7 +318,8 @@ impl Need {
             (NeedKind::Text, FieldKind::Text)
             | (NeedKind::Number { .. }, FieldKind::Number { .. })
             | (NeedKind::Money { .. }, FieldKind::Money { .. })
-            | (NeedKind::Date, FieldKind::Date) => Some(field.kind.clone()),
+            | (NeedKind::Date, FieldKind::Date)
+            | (NeedKind::File, FieldKind::File) => Some(field.kind.clone()),
             (NeedKind::Link { role }, FieldKind::Link { section }) => {
                 (links.get(role)?.section == *section).then(|| FieldKind::Link {
                     section: role.clone(),
@@ -359,6 +361,7 @@ impl NeedKind {
             },
             Self::Text => FieldKind::Text,
             Self::Date => FieldKind::Date,
+            Self::File => FieldKind::File,
             Self::Link { role } => FieldKind::Link {
                 section: role.clone(),
             },
@@ -387,7 +390,8 @@ pub struct Opened<'a> {
 }
 
 impl Opened<'_> {
-    /// A row in the plugin's words. An option it did not name is left out.
+    /// A row in the plugin's words. An option it did not name is left out, and files always: see
+    /// [`Self::file_counts`].
     pub fn show(&self, row: &Row) -> Row {
         let mut values = BTreeMap::new();
         for (name, id) in &self.bound.fields {
@@ -396,6 +400,7 @@ impl Opened<'_> {
                 continue;
             };
             let value = match value {
+                Value::File(_) => continue,
                 Value::Choice(option) => {
                     let mut named = self.bound.options.get(name).into_iter().flatten();
                     match named.find(|(_, id)| *id == option) {
@@ -416,6 +421,21 @@ impl Opened<'_> {
             by: String::new(),
             wrote: None,
         }
+    }
+
+    /// How many files each file field of a row holds, by the plugin's names.
+    pub fn file_counts(&self, row: &Row) -> BTreeMap<String, usize> {
+        let held = |(name, id): (&String, &String)| match row.values.get(id) {
+            Some(Value::File(files)) if self.is_file(name) => Some((name.clone(), files.0.len())),
+            _ => None,
+        };
+        self.bound.fields.iter().filter_map(held).collect()
+    }
+
+    /// Whether `name` is a field of files: the code neither reads it, looks by it, nor writes it.
+    pub fn is_file(&self, name: &str) -> bool {
+        let mut fields = self.shape.fields.iter();
+        fields.any(|f| f.id == name && f.kind == FieldKind::File)
     }
 
     pub fn may_write(&self) -> Result<()> {
@@ -443,6 +463,9 @@ impl Opened<'_> {
     pub fn values(&self, values: BTreeMap<String, Option<Value>>) -> Result<Values> {
         let mut out = Values::new();
         for (name, value) in values {
+            if self.is_file(&name) {
+                return Err(PluginError::ReadOnly(name));
+            }
             let id = self.field_to_write(&name)?.to_string();
             if let Some(value) = &value {
                 self.shape.field(&name)?.check(value)?;
@@ -672,6 +695,7 @@ fn alike<'a>(table: &'a Table, section: &'a Section) -> Vec<(&'a Need, &'a Field
                 | (NeedKind::Number { .. }, FieldKind::Number { .. })
                 | (NeedKind::Money { .. }, FieldKind::Money { .. })
                 | (NeedKind::Date, FieldKind::Date)
+                | (NeedKind::File, FieldKind::File)
                 | (NeedKind::Choice { .. }, FieldKind::Choice { .. })
                 | (NeedKind::Link { .. }, FieldKind::Link { .. })
         )

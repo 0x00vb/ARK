@@ -3712,7 +3712,7 @@ dialog.sect-open[open] { display: flex; flex-direction: column; }
 
 /* What a plugin describes (ADR 0174), in the pieces of a section. */
 .pl { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.pl-screen, .pl-paper { --w-text: minmax(96px, 1fr); --w-number: minmax(56px, 88px); --w-money: minmax(88px, 112px); --w-date: minmax(80px, 96px); }
+.pl-screen, .pl-paper { --w-text: minmax(96px, 1fr); --w-number: minmax(56px, 88px); --w-money: minmax(88px, 112px); --w-date: minmax(80px, 96px); --w-file: 44px; }
 .pl-screen { transition: opacity 150ms var(--ease); }
 .pl-screen[inert] { opacity: 0.5; transition-delay: 200ms; }
 .pl-over { display: flex; align-items: center; gap: 12px; margin: 0 24px 20px; padding: 8px 8px 8px 16px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow-menu); font-size: 13px; color: var(--text); }
@@ -3775,6 +3775,19 @@ dialog.sect-open[open] { display: flex; flex-direction: column; }
 .pl-tile-more { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .pl-tile-wrong { font-size: 12px; color: var(--err); }
 .pl-tile-wrong:empty { display: none; }
+.pl-screen .sect-files { grid-template-columns: repeat(auto-fill, minmax(76px, 96px)); }
+@container plugin (max-width: 560px) { .pl-screen .sect-files { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.pl-tiles[data-pictures] { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.pl-tile[data-picture] { justify-content: flex-start; gap: 2px; padding: 0 0 12px; overflow: hidden; }
+.pl-tile[data-picture] > :not(.pl-tile-picture) { padding-inline: 12px; }
+.pl-tile-picture { align-self: stretch; aspect-ratio: 4 / 3; margin-bottom: 8px; background: var(--hover); overflow: hidden; }
+.pl-first { position: relative; display: grid; place-items: center; width: 100%; height: 100%; color: var(--text-2); }
+.pl-first > :is(img, video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.pl-first > .ico { position: relative; width: 24px; height: 24px; }
+.pl-first > video + .ico { padding: 5px; box-sizing: border-box; border-radius: 50%; background: rgb(0 0 0 / 0.55); color: #fff; }
+.pl-first[data-gone] { opacity: 0.55; }
+.pl-list .sect-cell[data-kind="file"] { display: grid; width: 44px; height: 44px; border-radius: 8px; overflow: hidden; background: var(--hover); }
+.pl-list .sect-cell[data-kind="file"] .sect-mark-file > span { display: none; }
 .pl-screen .pl-field[data-as="tiles"][data-as] { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .pl-field[data-as="tiles"] > .sched-why { grid-column: 1; }
 .pl-field[data-as="tiles"] .sched-agents { min-height: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
@@ -3870,6 +3883,7 @@ dialog.sect-open[open] { display: flex; flex-direction: column; }
 .pl-what { overflow-wrap: anywhere; }
 .pl-inner > .pl-what { padding-inline-start: 16px; color: var(--text-2); }
 .pl-does { font-size: 13px; color: var(--text-2); }
+.pl-line > .pl-does:only-child { grid-column: 2 / -1; }
 .pl-new { margin-inline-end: 8px; padding: 2px 6px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--text); font-size: 12px; }
 .pl-sheet > .sched-why:empty { display: none; }
 .pl-sheet[data-trying] { width: min(960px, calc(100vw - 32px)); height: min(720px, calc(100dvh - 48px)); }
@@ -3897,7 +3911,7 @@ dialog.sect-open[open] { display: flex; flex-direction: column; }
 @media print {
   html:has(.pl-paper), body:has(> .pl-paper) { display: block; height: auto; overflow: visible; background: #fff; }
   body:has(> .pl-paper) > :not(.pl-paper) { display: none !important; }
-  .pl-paper { container: plugin / inline-size; --bg: #fff; --text: #000; --text-2: #333; --text-3: #555; --hair: #ccc; --w-text: minmax(0, 2fr); --w-number: minmax(0, 0.7fr); --w-money: minmax(0, 1.2fr); --w-date: minmax(0, 1fr); display: flex; flex-direction: column; gap: 16px; color: #000; }
+  .pl-paper { container: plugin / inline-size; --bg: #fff; --text: #000; --text-2: #333; --text-3: #555; --hair: #ccc; --w-text: minmax(0, 2fr); --w-number: minmax(0, 0.7fr); --w-money: minmax(0, 1.2fr); --w-date: minmax(0, 1fr); --w-file: 44px; display: flex; flex-direction: column; gap: 16px; color: #000; }
   .pl-paper .pl-row > [data-side] { position: static; }
   .pl-paper .sect-heads, .pl-paper .sect-row { column-gap: 8px; padding: 0; }
   .pl-paper .sect-row { min-height: 0; padding-block: 6px; border-radius: 0; font-size: 13px; box-shadow: 0 1px 0 var(--hair); break-inside: avoid; }

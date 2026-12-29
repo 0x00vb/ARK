@@ -3,18 +3,22 @@
 
 import { figure } from "./chart.js";
 import { h, icon } from "./dom.js";
+import { lazyFile, queued, watch } from "./lazy-file.js";
+import { fileSquares } from "./section-files.js";
 import { inputs } from "./section-inputs.js";
-import { drawnAt, parse, show, showWhole } from "./section-values.js";
+import { drawnAt, mergedFiles, parse, show, showWhole } from "./section-values.js";
 
 /// How long after a key the code hears of it.
 const TYPING = 120;
 /// The most a pressed button waits for the code to draw.
 const BUSY = 5000;
+/// How long after the last move of a file its order is saved.
+const SETTLED = 600;
 const NODES = 2000, DEEP = 6, LONG = 4000, SHORT = 80;
 /// What can be on paper: nothing to press or fill in.
 const PAPER = ["column", "row", "text", "list", "total"];
 // The least each `--w-*` of app.css takes, and the widths under which a list folds there.
-const LEAST = { text: 96, number: 56, money: 88, date: 80 };
+const LEAST = { text: 96, number: 56, money: 88, date: 80, file: 44 };
 const ROOMS = [432, 560, 920];
 const TONES = ["neutral", "good", "waiting", "bad"];
 const CHARTS = { columns: ["column", 60], bars: ["bar", 60], line: ["line", 400] };
@@ -33,7 +37,11 @@ const VALUES = {
   number: (v) => (typeof v === "string" && /^-?\d{1,14}(\.\d{1,4})?$/.test(v) ? v : no("a number")),
   money: (v) => (Number.isSafeInteger(v) ? v : no("an amount")),
   date: (v) => (typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : no("a date")),
+  // Whose files: ARK reads them, and the code never has them.
+  file: (v) => ({ row: text(v?.row), field: text(v?.field) }),
 };
+/// One value the person could type or ARK could add up.
+const typedKind = (field) => (field.kind === "file" ? no("a kind") : field);
 
 /// What is common to a field, a column and a total: what kind of value it holds.
 function kindOf(from) {
@@ -57,9 +65,9 @@ const NODE = {
   row: (n, read) => ({ of: listOf(n.of, 4).map(read) }),
   text: (n) => ({ text: text(n.text, LONG), as: Object.hasOwn(AS, n.as ?? "plain") ? n.as ?? "plain" : no("a look") }),
   button: (n, _, paper) => ({ text: text(n.text), main: flag(n.main), off: flag(n.off), open: n.open == null ? null : text(n.open), new: flag(n.new), print: n.print == null ? null : { name: text(n.print.name), body: paper(n.print.body) } }),
-  field: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), inside: flag(n.inside) }; },
+  field: (n) => { const field = typedKind(kindOf(n)); return { field, value: valueOf(field, n.value), wrong: text(n.wrong ?? "", 200), focus: flag(n.focus), empties: flag(n.empties), inside: flag(n.inside) }; },
   choice: (n) => ({ field: { id: "value", kind: "choice", label: text(n.label), options: listOf(n.options, 50).map((o) => ({ id: text(o.id), label: text(o.label), tone: TONES.includes(o.tone) ? o.tone : null })) }, value: n.value == null ? "" : text(typeof n.value === "object" ? n.value.choice : n.value), as: lookOf(n) }),
-  total: (n) => { const field = kindOf(n); return { field, value: valueOf(field, n.value), quiet: flag(n.quiet) }; },
+  total: (n) => { const field = typedKind(kindOf(n)); return { field, value: valueOf(field, n.value), quiet: flag(n.quiet) }; },
   chart: (n) => {
     const field = kindOf({ ...n, kind: n.kind ?? "number" });
     if (field.kind !== "number" && field.kind !== "money") no("an amount");
@@ -69,8 +77,9 @@ const NODE = {
     const series = listOf(n.series, 4).map((s) => { const values = listOf(s.values, most).map((v) => valueOf(field, v)); return { label: text(s.label ?? ""), values: values.length === points.length ? values : no("a value for each point") }; });
     return { field, as, points, series: series.length ? series : no("a series"), press: flag(n.press) };
   },
+  files: (n) => ({ label: text(n.label), row: text(n.row), name: text(n.field), edit: flag(n.edit) }),
   list: (n) => {
-    const columns = listOf(n.columns, 8).map((c) => ({ ...kindOf(c), id: text(c.key), edit: flag(c.edit), step: flag(c.step) }));
+    const columns = listOf(n.columns, 8).map((c) => { const kind = kindOf(c), file = kind.kind === "file"; return { ...kind, id: text(c.key), edit: !file && flag(c.edit), step: !file && flag(c.step) }; });
     const seen = new Set();
     const rows = listOf(n.rows, 500).map((r) => {
       const id = text(r.id);
@@ -165,8 +174,12 @@ async function print({ name, body }, by) {
 
 /// The screen of a plugin in `el`. `event` gets what the person did: `{ on, key, row, value }`.
 /// `open(role, fresh)` shows the list a table of the plugin is, with a new row when `fresh`.
-export function pluginScreen(el, { decimals = {}, event, open }) {
+/// `files` shows and changes the files of a row: `held(row, field)` answers them with `api`, the
+/// runtime's calls at their project, and `put(row, rev, field, paths)` is the person's change.
+export function pluginScreen(el, { decimals = {}, event, open, files }) {
   const by = { decimals };
+  /// What shows files reads them again when rows may be others.
+  const reads = new Set();
   let parts = new Map(), sender = null;
   /// What the person did last goes back to the field that waits, unless they went elsewhere.
   const send = (what, back) => { if (back) sender = document.activeElement; event(what); };
@@ -210,8 +223,87 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
         now.press ? (i) => send({ on: "press", key: n.key, row: now.points[i].id }) : null);
       } };
     },
+    files: (n) => rowFiles(n),
     list: (n) => (n.as === "tiles" ? tiles(n) : list(n)),
   };
+
+  /// The `files` part: the squares of one field of a row.
+  function rowFiles(n) {
+    const holder = h("div"), why = h("p.sched-why", { role: "alert" });
+    const element = h("div.sect-field.pl-field", { "data-kind": "file" }, h("span.sect-label", { "aria-hidden": "true" }, n.label), holder, why);
+    let squares = null, held = null, shown = [], pending = null, later = 0, saving = false, turn = 0;
+    const draw = (how) => squares?.set(pending || shown, { edit: n.edit && !!held?.edit, why: n.edit && held?.trial ? "Add the plugin to add photos" : "", ...how });
+    const read = async () => {
+      const mine = ++turn;
+      const got = await files?.held(n.row, n.name).catch(() => null);
+      if (mine !== turn) return;
+      // What was known stays, dimmed.
+      if (!got) return draw({ away: true });
+      // What the person is changing stays until it is saved.
+      if (pending && held) shown = got.files;
+      else { held = got; shown = got.files; }
+      if (!squares) {
+        squares = fileSquares({ ark: files.ark, files: got.api, label: n.label, media: true, change: (paths) => { pending = paths; clearTimeout(later); later = setTimeout(save, SETTLED); } });
+        holder.append(squares.element);
+      }
+      draw({ away: !got.api });
+    };
+    /// One save for all the moves before it, over what someone else changed meanwhile.
+    const save = async () => {
+      if (saving || !pending) return;
+      saving = true;
+      why.textContent = "";
+      const mine = pending, from = held;
+      try {
+        let list = mine;
+        for (let at = from, again = 0; ; again++) {
+          try { await files.put(n.row, at.rev, n.name, list); break; }
+          catch (error) {
+            if (error.refused?.code !== "stale" || again) throw error;
+            at = await files.held(n.row, n.name);
+            list = mergedFiles(from.files, mine, at.files);
+          }
+        }
+        if (pending === mine) pending = null;
+        held = { ...held, files: list };
+        shown = list;
+      } catch {
+        pending = null;
+        why.textContent = "Not saved. Try again.";
+      }
+      saving = false;
+      await read();
+      if (pending) void save();
+    };
+    return { element, put: () => { reads.add({ element, read }); void read(); } };
+  }
+
+  /// The first picture of a row's files, read once it is in sight.
+  function firstPicture(cell) {
+    let of = null, path, near = false, turn = 0;
+    const read = () => {
+      const mine = ++turn, wanted = of;
+      if (!near || !wanted || !files) return;
+      queued(async () => {
+        const got = await files.held(wanted.row, wanted.field).catch(() => null);
+        if (mine !== turn || !got || got.files[0] === path) return;
+        path = got.files[0];
+        const next = h("span.pl-first");
+        cell.replaceChildren(next);
+        if (path) lazyFile(next, got.api, path);
+      });
+    };
+    watch(cell, (seen) => { near = seen; if (seen && path === undefined) read(); });
+    reads.add({ element: cell, read });
+    return (value) => {
+      const next = value?.file || null;
+      if (next?.row === of?.row && next?.field === of?.field) return;
+      of = next;
+      path = undefined;
+      cell.replaceChildren();
+      read();
+    };
+  }
 
   /// A part for each row, the one it had when it was drawn before: what is typed or focused stays.
   function keyed(make_) {
@@ -225,17 +317,21 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
 
   /// Each row a large button: its first column, then the others under it.
   function tiles(n) {
-    const element = h("div.pl-tiles", { role: "group", "aria-label": n.label });
+    const pictured = n.columns.some((c) => c.kind === "file"), named = n.columns.find((c) => c.kind !== "file");
+    const element = h("div.pl-tiles", { role: "group", "aria-label": n.label, "data-pictures": pictured ? "" : null });
     const empty = h("p.pl-empty");
     const tiles_ = keyed((r) => {
-      const cells = n.columns.map((c, i) => h(i ? "span.pl-tile-more" : "span.pl-tile-name", { "data-kind": c.kind }));
+      const cells = n.columns.map((c) => h(c.kind === "file" ? "span.pl-tile-picture" : c === named ? "span.pl-tile-name" : "span.pl-tile-more", { "data-kind": c.kind }));
+      const first = n.columns.map((c, i) => c.kind === "file" && firstPicture(cells[i]));
+      // The pictures above the words, whatever order the columns come in.
+      const inOrder = [...cells.filter((_, i) => first[i]), ...cells.filter((_, i) => !first[i])];
       const wrong = h("span.pl-tile-wrong");
       // As in a list, one that cannot be chosen says nothing when pressed.
       const tile = n.press
-        ? h("button.pl-tile", { type: "button", "data-row": r.id, onclick: () => send({ on: "press", key: n.key, row: r.id }, true) }, cells, wrong)
-        : h("div.pl-tile", { "data-row": r.id, "data-still": "" }, cells, wrong);
+        ? h("button.pl-tile", { type: "button", "data-row": r.id, "data-picture": pictured ? "" : null, onclick: () => send({ on: "press", key: n.key, row: r.id }, true) }, inOrder, wrong)
+        : h("div.pl-tile", { "data-row": r.id, "data-still": "", "data-picture": pictured ? "" : null }, inOrder, wrong);
       return { element: tile, put: (now) => {
-        n.columns.forEach((c, i) => { const words = show(c, now.values[c.id], by); if (cells[i].textContent !== words) cells[i].textContent = words; });
+        n.columns.forEach((c, i) => { if (first[i]) return first[i](now.values[c.id]); const words = show(c, now.values[c.id], by); if (cells[i].textContent !== words) cells[i].textContent = words; });
         wrong.textContent = now.wrong;
       } };
     });
@@ -257,7 +353,7 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
       const cells = new Map();
       const wrong = h("p.sched-why.pl-why", { role: "alert" });
       const element = h("div.sect-row", { role: "row", "data-row": r.id, tabindex: n.press ? "0" : null, "data-still": n.press ? null : "" }, n.columns.map((c) => {
-        if (!c.edit) { const cell = h("span.sect-cell", { role: "gridcell", "data-kind": c.kind, "data-name": c.label || null }); cells.set(c.id, (v) => { cell.textContent = show(c, v, by); }); return cell; }
+        if (!c.edit) { const cell = h("span.sect-cell", { role: "gridcell", "data-kind": c.kind, "data-name": c.label || null }); cells.set(c.id, c.kind === "file" ? firstPicture(cell) : (v) => { cell.textContent = show(c, v, by); }); return cell; }
         const change = (value, how) => send({ on: "change", key: n.key, row: r.id, column: c.id, value }, how === "enter");
         const held = control(c, by, change);
         held.element.dataset.column = c.id;
@@ -275,7 +371,8 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
       return { element, put: (now) => {
         for (const c of n.columns) cells.get(c.id)(now.values[c.id]);
         wrong.textContent = now.wrong;
-        const name = show(n.columns[0], now.values[n.columns[0]?.id], by);
+        const first = n.columns.find((c) => c.kind !== "file") || { kind: "text" };
+        const name = show(first, now.values[first.id], by);
         element.querySelector(".pl-remove")?.setAttribute("aria-label", `Remove ${name}`);
         for (const button of element.querySelectorAll(".pl-step")) button.setAttribute("aria-label", `${button.dataset.step < 0 ? "One less" : "One more"} ${name}`);
       } };
@@ -299,7 +396,7 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
   }
 
   /// What cannot change in a part: another of these is another part.
-  const shape = ({ is, field, as, main, inside, quiet, columns, press, remove }) => JSON.stringify([is, field && { ...field, label: is === "total" || is === "button" ? "" : field.label }, as, main, inside, quiet, columns, press, remove]);
+  const shape = ({ is, field, as, main, inside, quiet, columns, press, remove, row, name, edit, label }) => JSON.stringify([is, field && { ...field, label: is === "total" || is === "button" ? "" : field.label }, as, main, inside, quiet, columns, press, remove, row, name, edit, is === "files" && label]);
   let next = null;
   function draw(node) {
     const key = `${node.key}\n${shape(node)}`;
@@ -329,5 +426,7 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
     draw: (screen) => put(read(screen)),
     /// Draws one that was read.
     show: put,
+    /// Rows may be others: what shows their files reads them again.
+    refresh: () => { for (const r of reads) if (r.element.isConnected) r.read(); else reads.delete(r); },
   };
 }

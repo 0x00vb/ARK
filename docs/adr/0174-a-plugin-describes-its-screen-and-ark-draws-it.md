@@ -65,7 +65,7 @@ struct Bound { section: SectionId, fields: BTreeMap<Name, FieldId>, options: BTr
 | Who decides | The host, on every call. `plugin_open` answers with a handle bound to project, plugin, version, and real or trial. It ends after an hour without a call, an update, a removal or another link. The links are checked again at every call, so a field that goes stops it there. The page then opens it again |
 | Undo | What a plugin's write replaced is kept at least 30 days, apart from the person's last 200. At most 5,000 writes a day and 64 MB kept: past either it stops writing, it loses nothing. A row someone changed later is never undone over that change: the later one goes back first, whoever made it. "Changes" in its menu lists them, each with Undo, and one for all since a moment |
 | Limits | 256 KB of code, 2,000 components, 100 operations a write, 20 writes and 60 reads in 10 s |
-| Author | The row says which plugin wrote it (`Wrote::plugin`), a type apart from the name. Row ids and keys are made by the host. An agent reads its text as data from outside. A `file` field is refused |
+| Author | The row says which plugin wrote it (`Wrote::plugin`), a type apart from the name. Row ids and keys are made by the host. An agent reads its text as data from outside. A write to a `file` field is refused (amendment of 2026-12-29) |
 | `keep` | Up to 64 KB for this window, given back when it starts again: a sale half done survives a reload. It is not storage |
 | `print` | Only right after the person pressed something, one at a time. ARK prints that description alone, on the paper the person picks |
 
@@ -131,3 +131,12 @@ People could not come back from a list, and asked that any agent change a plugin
 Not taken: a new id for each changed one (links, kept work, the sidebar row and links in chats would
 all need to move and move back). Publishing changed versions is a proposal only
 (`board/evidence/unattended-20261228/MARKETPLACE.md`).
+
+## Amendment: files (2026-12-29)
+
+| Part | Decision |
+|---|---|
+| What the code gets | A count for each file field of a row. Never a name, a path or bytes. `Opened::show` takes the values out before any search, sort or filter, and those are refused on a file field |
+| Writing | The code cannot write a file field, not even empty it |
+| Who shows and changes them | ARK draws them (`files` part, list column of kind `file`) from calls the page makes with the handle. The person's change is their own batch, in their undo. In a trial they are only shown |
+| Old versions | As in ADR 0173: an older ARK cannot read a list with a row with several files |

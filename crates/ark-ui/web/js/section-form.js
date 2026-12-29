@@ -1,7 +1,7 @@
 // One row of a section: its fields, and what links to it. The same form makes a row and changes it.
 
 import { h, clear, icon } from "./dom.js";
-import { fileSquares } from "./section-files.js";
+import { fileSquares, filesAt } from "./section-files.js";
 import { inputs } from "./section-inputs.js";
 import { filesOf, isAmount, mergedFiles, parse, refusal, show, showNamed, showWhole, shownFields } from "./section-values.js";
 import { Refused } from "./section-store.js";
@@ -90,12 +90,10 @@ export function rowForm({ store, ark, at, row = null, names = {}, start = {}, sa
   }
 
   function file(f) {
-    const files = ark.at({ ...(at.location || { ...ark.summary().location, project: at.project }), session: at.chat || "" });
-    // Without a chat of that project no file can be opened; and while its computer has not said
-    // where its files are, nothing is put on this one instead. The list asks again by itself.
-    const nowhere = !at.chat || !!at.place && !at.location;
-    const squares = fileSquares({ ark, files: nowhere ? null : files, label: f.label, change: (paths) => set(f, paths), busy: (on) => { sending += on ? 1 : -1; ready(); } });
-    const put = () => squares.set(typed[f.id], { edit: true, away: nowhere || away() });
+    // Without them the list asks again by itself.
+    const files = filesAt(ark, at);
+    const squares = fileSquares({ ark, files, label: f.label, change: (paths) => set(f, paths), busy: (on) => { sending += on ? 1 : -1; ready(); } });
+    const put = () => squares.set(typed[f.id], { edit: true, away: !files || away() });
     uploads.push({ stop: squares.stop, put });
     put();
     return { control: squares.element, put };

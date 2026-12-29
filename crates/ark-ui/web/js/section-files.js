@@ -23,6 +23,11 @@ function refused(file) {
   return file.size > most ? `${file.name} is ${Math.round(file.size / MB)} MB. A ${kind} can be up to ${most / MB} MB` : "";
 }
 
+/// The runtime's calls on the files of the project `at` a section is in. Null without a chat of
+/// that project, and while its computer has not said where its files are: nothing is put on this
+/// one instead.
+export const filesAt = (ark, at) => (!at?.chat || (!!at.place && !at.location) ? null : ark.at({ ...(at.location || { ...ark.summary().location, project: at.project }), session: at.chat }));
+
 /// `files`: the runtime's calls at the project, null where nothing can be read or added (`why`
 /// then says it, when the person can do something). `media`: only pictures and videos come in.
 /// `change(paths)` when the person adds, orders or takes out; `busy(on)` while files are sent.

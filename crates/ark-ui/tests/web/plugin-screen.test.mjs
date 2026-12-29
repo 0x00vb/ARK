@@ -30,7 +30,19 @@ beforeEach(async () => {
   await page.evaluate(async () => {
     const { pluginScreen } = await import("/js/plugin-screen.js");
     window.events = [];
-    window.screen_ = pluginScreen(document.querySelector(".pl-screen"), { decimals: { USD: 2 }, event: (e) => { events.push(e); window.answer?.(e); }, open: (role) => events.push({ open: role }) });
+    // The files of the rows, as the runtime would answer them.
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    window.kept = { held: {}, asked: [], puts: [], rev: 1 };
+    const api = { openFile: (path) => events.push({ file: path }), call: async (method, input) => (method === "file_media" ? { media_type: "image/png", data: png } : { entries: [], path: input?.path }) };
+    const files = {
+      ark: { toast: () => {} },
+      held: async (row) => { kept.asked.push(row); return { files: [...(kept.held[row] || [])], rev: kept.rev, edit: true, api }; },
+      put: async (row, rev, field, list) => {
+        if (rev !== kept.rev) throw Object.assign(new Error("stale"), { refused: { code: "stale" } });
+        kept.puts.push([row, field, list]); kept.held[row] = list; kept.rev++;
+      },
+    };
+    window.screen_ = pluginScreen(document.querySelector(".pl-screen"), { files, decimals: { USD: 2 }, event: (e) => { events.push(e); window.answer?.(e); }, open: (role) => events.push({ open: role }) });
     window.draw = (body) => { try { screen_.draw({ body }); return "drawn"; } catch (e) { return e.constructor.name; } };
   });
 });
@@ -376,4 +388,43 @@ test("large buttons of a list that cannot be chosen say nothing", async () => {
   assert.equal(await page.getByRole("button").filter({ hasText: "Lamp" }).count(), 0);
   await page.locator(".pl-tile").click();
   assert.deepEqual(await events(), []);
+});
+
+const photos = [{ is: "files", key: "photos", label: "Photos", row: "r1", field: "photos", edit: true }];
+const names = () => page.locator(".sect-square[data-path]").evaluateAll((all) => all.map((s) => s.dataset.path));
+
+test("an order is saved once, after the last move, and over what changed meanwhile", async () => {
+  await page.evaluate(() => { kept.held.r1 = ["a.png", "b.png", "c.png"]; });
+  await draw(photos);
+  await page.locator(".sect-square[data-path]").nth(2).focus();
+  await page.keyboard.press("Alt+ArrowLeft");
+  await page.keyboard.press("Alt+ArrowLeft");
+  // Someone else adds one before it is saved.
+  await page.evaluate(() => { kept.held.r1 = ["a.png", "b.png", "c.png", "d.png"]; kept.rev++; });
+  await page.waitForFunction(() => kept.puts.length);
+  await page.waitForTimeout(800);
+  assert.deepEqual(await page.evaluate(() => kept.puts), [["r1", "photos", ["c.png", "a.png", "b.png", "d.png"]]]);
+  assert.deepEqual(await names(), ["c.png", "a.png", "b.png", "d.png"]);
+  assert.deepEqual(await events(), [], "the code hears nothing of it");
+});
+
+test("tiles read only the files of rows in sight", async () => {
+  await page.setViewportSize({ width: 900, height: 600 });
+  await page.evaluate(() => {
+    for (let i = 0; i < 200; i++) kept.held[`r${i}`] = [`p${i}.png`];
+    draw([{ is: "list", key: "all", label: "All", as: "tiles", columns: [{ key: "name" }, { key: "photo", kind: "file" }], rows: Array.from({ length: 200 }, (_, i) => ({ id: `r${i}`, values: { name: { text: `Post ${i}` }, photo: { file: { row: `r${i}`, field: "photos" } } } })) }]);
+  });
+  await page.waitForFunction(() => document.querySelector(".pl-tile-picture img"));
+  await page.waitForTimeout(300);
+  const seen = await page.evaluate(() => ({ asked: new Set(kept.asked).size, images: document.querySelectorAll(".pl-tile-picture img").length }));
+  assert.ok(seen.asked < 80 && seen.images < 80, JSON.stringify(seen));
+  await page.locator(".pl-tile").last().scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => document.querySelector(".pl-tile:last-child .pl-tile-picture img"));
+  await page.waitForFunction(() => !document.querySelector(".pl-tile:first-child .pl-tile-picture img"));
+});
+
+test("a file is not a value to type, to add up or to fill in", async () => {
+  for (const node of [{ is: "field", key: "f", label: "F", kind: "file" }, { is: "total", key: "t", label: "T", kind: "file" }, { is: "list", key: "l", columns: [{ key: "p", kind: "file" }], rows: [{ id: "r", values: { p: { file: "keys/id_rsa" } } }] }]) {
+    assert.equal(await draw([node]), "Unreadable", node.is);
+  }
 });

@@ -4,7 +4,8 @@ A plugin is a page of its own over the person's lists: a form that writes in sev
 What it reads and writes. The person picks which of their lists each one is, and what is missing is made for it.
 - `role`, and each field's `name`: short words the code uses. `title` and `label`: what the person reads, in their language. `lists` is what they have: when one fits, copy its title and its field names letter by letter, and do not ask for another.
 - `access`: "read" or "write". Ask for "write" only where the code writes.
-- The first field is text and names the row. Kinds: text, number, money, date, choice (`options`: [{ "name", "label" }]), link (`role` of another table).
+- The first field is text and names the row. Kinds: text, number, money, date, choice (`options`: [{ "name", "label" }]), link (`role` of another table), file (up to 10 photos or videos).
+- Of a file field you hear only how many there are, never a name or a path: `rows` answers `files: { "<row id>": { field: 3 } }` beside `names`, and the value is left out. You cannot write, search or sort by it. Add the row first, then show the `files` part for it.
 - `"fixed": true` on a field it only reads in a table it writes.
 - The person gets a tab for each table beside your screen, called by its `title`, where they add and edit its rows. `"hidden": true` on a table that is only your own records (the lines of an order). `home` (with `name`) is what your screen's tab is called.
 
@@ -32,7 +33,8 @@ Each part has `is` and a `key` that stays the same.
 - field: `label`, `kind`, `currency` for money, `value`, `wrong` (why it cannot be), `focus`, `empties` (after Enter).
 - choice: `label`, `options` [{ id, label }] at most 50, `value` an id. `as: "tiles"` for a few large ones.
 - button: `text`, `main` (one a screen), `off`. `open: "<role>"` shows that list, with `new: true` a new row of it to fill in. `print: { name, body }` prints, with column, row, text, list and total.
-- list: `columns` [{ key, label, kind, currency, edit }] at most 8, `rows` [{ id, values: { column: value }, wrong }], `empty`, `press: true` when a row can be chosen (without it a press on a row says nothing), `remove: true`. `as: "tiles"` draws each row as a large button, for picking by touch. A number column with `edit` and `step: true` has minus and plus.
+- files: `label`, `row` (id), `field` (name), `edit: true`. ARK draws that row's photos, where the person adds, orders and takes out. Without `edit`, or on a `fixed` field, only the pictures. Do not say anywhere that a photo was added.
+- list: `columns` [{ key, label, kind, currency, edit }] at most 8, `rows` [{ id, values: { column: value }, wrong }], `empty`, `press: true` when a row can be chosen (without it a press on a row says nothing), `remove: true`. `as: "tiles"` draws each row as a large button, for picking by touch. A number column with `edit` and `step: true` has minus and plus. A column of `kind: "file"` with value `{ file: { row, field } }` shows the first photo of that row.
 - chart: `label`, `as` "columns", "bars" (names that are not dates) or "line", `kind` number or money, `currency`, `points` [{ id, label }], `series` [{ label, values: [one value or null for each point] }] at most 4, `press` (`row` is the point's id). At most 60 points, a line 400.
 - total: `label`, `kind`, `currency`, `value`.
 Text of a label, option or button: at most 80 characters. A field, column or total is text, number, money or date.

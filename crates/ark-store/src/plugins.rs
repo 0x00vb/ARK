@@ -92,6 +92,18 @@ pub struct PluginWrite {
     pub ops: Vec<PluginOp>,
 }
 
+/// A field of files of one row, as the person sees it.
+#[derive(Clone, Debug)]
+pub struct PluginFiles {
+    /// The ids of the section and its field.
+    pub section: String,
+    pub field: String,
+    pub rev: u64,
+    pub files: Vec<String>,
+    /// The plugin was allowed to change them.
+    pub edit: bool,
+}
+
 /// One write of a plugin. `key` undoes it, like any other batch.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PluginChange {
@@ -278,9 +290,57 @@ impl Store {
         self.transact_records(scope, |tx| {
             let version = tx.plugin(id)?.now;
             let (open, section) = tx.open(&version, role)?;
-            let rows = tx.all_rows(&section.id)?;
-            let rows = rows.iter().map(|row| open.show(row)).collect();
-            Ok(tx.find(&open.shape, rows, by, limit)?)
+            let looked = by.equals.keys().map(String::as_str);
+            let looked = looked.chain(by.part.iter().map(|within| within.field.as_str()));
+            let mut looked = looked.chain(by.sort.iter().map(|sort| sort.field.as_str()));
+            if let Some(field) = looked.find(|field| open.is_file(field)) {
+                let (field, wants) = (field.to_string(), "files, which cannot be looked by");
+                return Err(PluginError::from(SectionError::WrongKind { field, wants }).into());
+            }
+            let kept = tx.all_rows(&section.id)?;
+            let rows = kept.iter().map(|row| open.show(row)).collect();
+            let mut found = tx.find(&open.shape, rows, by, limit)?;
+            let given: BTreeSet<&str> = found.rows.iter().map(|row| row.id.as_str()).collect();
+            found.files = kept
+                .iter()
+                .filter(|row| given.contains(row.id.as_str()))
+                .map(|row| (row.id.clone(), open.file_counts(row)))
+                .filter(|(_, counts)| !counts.is_empty())
+                .collect();
+            Ok(found)
+        })
+    }
+
+    /// The files of one field of a row, for the page that draws them. Never for the code.
+    pub fn plugin_files(
+        &self,
+        scope: &str,
+        id: &str,
+        row: &str,
+        field: &str,
+    ) -> Result<PluginFiles> {
+        self.transact_records(scope, |tx| {
+            let version = tx.plugin(id)?.now;
+            let (open, section) = tx.open_row(&version, row)?;
+            if !open.is_file(field) {
+                let (field, wants) = (field.to_string(), "something other than files");
+                return Err(PluginError::from(SectionError::WrongKind { field, wants }).into());
+            }
+            let held = open.field(field)?.to_string();
+            let found: Row = tx
+                .one(ROW, row)?
+                .ok_or_else(|| PluginsError::from(SectionError::UnknownRow(row.to_string())))?;
+            let files = match found.values.get(&held) {
+                Some(Value::File(files)) => files.0.clone(),
+                _ => Vec::new(),
+            };
+            Ok(PluginFiles {
+                section: section.id,
+                rev: found.rev,
+                files,
+                edit: open.may_write().is_ok() && open.field_to_write(field).is_ok(),
+                field: held,
+            })
         })
     }
 

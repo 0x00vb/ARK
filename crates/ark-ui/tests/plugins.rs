@@ -254,3 +254,120 @@ async fn a_trial_is_seen_in_the_plugin_and_nowhere_else() {
     assert_eq!(w.code(&first["handle"], "rows", ask.clone()).await, ended);
     assert_eq!(w.code(kept, "rows", ask).await["count"], 0);
 }
+
+fn social() -> Value {
+    json!({ "id": "social", "name": "Social", "version": "1", "source": "here", "code": "ark.on(() => {})",
+        "tables": [{ "role": "posts", "title": "Posts", "access": "write", "fields": [
+            { "name": "caption", "label": "Name", "kind": "text" },
+            { "name": "photos", "label": "Photos", "kind": "file" }] }] })
+}
+
+/// A list of posts, one with two photos, and the plugin installed over it. Answers the handle,
+/// the section and the row.
+async fn posts(w: &Window) -> (Value, String, String) {
+    let shape = json!({ "id": "p", "title": "Posts", "fields": [
+        { "id": "name", "label": "Name", "kind": "text" },
+        { "id": "photos", "label": "Photos", "kind": "file" }] });
+    let offer = json!({ "proposal": "new", "shape": shape });
+    let offered = w.ask("folder_sections", "offer", offer).await;
+    let save = json!({ "offer": offered["offer"]["id"] });
+    let saved = w.ask("folder_sections", "save", save).await;
+    let section = saved["section"]["id"].as_str().unwrap().to_string();
+    let row = "first-0".to_string();
+    let values = json!({ "name": { "text": "Launch" },
+        "photos": { "file": ["shop/zebra.jpg", "shop/yak.mp4"] } });
+    let add = json!({ "key": "first", "ops": [
+        { "op": "add", "section": section, "row": row, "values": values }] });
+    w.ask("folder_sections", "write", add).await;
+    w.install(&social()).await;
+    let open = w.person("open", json!({ "plugin": "social" })).await;
+    assert!(!open.to_string().contains("zebra"), "{open}");
+    (open["handle"].clone(), section, row)
+}
+
+#[tokio::test]
+async fn a_plugin_hears_how_many_files_and_nothing_else() {
+    let w = Window::open().await;
+    let (handle, _, row) = posts(&w).await;
+    let all = w.code(&handle, "rows", json!({ "role": "posts" })).await;
+    assert_eq!(all["files"], json!({ &row: { "photos": 2 } }));
+    assert_eq!(all["rows"][0]["values"].get("photos"), None);
+    assert!(!all.to_string().contains("zebra"), "{all}");
+    for text in ["zebra", "shop", "jpg"] {
+        let by = json!({ "role": "posts", "search": text });
+        assert_eq!(w.code(&handle, "rows", by).await["count"], 0, "{text}");
+    }
+    let file = json!({ "file": ["shop/zebra.jpg", "shop/yak.mp4"] });
+    for by in [
+        json!({ "role": "posts", "equals": { "photos": file } }),
+        json!({ "role": "posts", "part": { "field": "photos", "part": "none" } }),
+        json!({ "role": "posts", "sort": { "field": "photos" } }),
+    ] {
+        let got = w.code(&handle, "rows", by.clone()).await;
+        assert_eq!(got["refused"]["code"], "wrong_kind", "{by} {got}");
+    }
+}
+
+#[tokio::test]
+async fn a_plugin_never_writes_a_file_field() {
+    let w = Window::open().await;
+    let (handle, section, row) = posts(&w).await;
+    let rev = w.code(&handle, "rows", json!({ "role": "posts" })).await["rows"][0]["rev"].clone();
+    let file = json!({ "is": { "file": "keys/id_rsa" } });
+    for (at, op) in [
+        json!({ "op": "add", "role": "posts", "values": { "photos": file } }),
+        json!({ "op": "set", "row": row, "rev": rev, "values": { "photos": file } }),
+        json!({ "op": "set", "row": row, "rev": rev, "values": { "photos": null } }),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let write = json!({ "key": format!("w{at}"), "ops": [op] });
+        let refused = w.code(&handle, "write", write).await;
+        let wanted = json!({ "code": "read_only", "about": "photos" });
+        assert_eq!(refused["refused"], wanted, "{at}");
+    }
+    let kept = w
+        .ask("folder_sections", "rows", json!({ "section": section }))
+        .await;
+    assert_eq!(kept["count"], 1);
+    assert_eq!(
+        kept["rows"][0]["values"]["photos"],
+        json!({ "file": ["shop/zebra.jpg", "shop/yak.mp4"] })
+    );
+}
+
+#[tokio::test]
+async fn files_of_a_row_it_is_not_linked_to_are_unknown() {
+    let w = Window::open().await;
+    let (handle, _, _) = posts(&w).await;
+    let add = json!({ "key": "other", "ops": [{ "op": "add", "section": w.section,
+        "row": "other-0", "values": { "name": { "text": "Scene" } } }] });
+    w.ask("folder_sections", "write", add).await;
+    let input = json!({ "handle": handle, "row": "other-0", "field": "photos" });
+    let got = w.person("files", input).await;
+    assert_eq!(got["refused"]["code"], "unknown_row", "{got}");
+}
+
+#[tokio::test]
+async fn the_person_changes_the_files_from_the_plugins_page_and_undoes_it() {
+    let w = Window::open().await;
+    let (handle, section, row) = posts(&w).await;
+    let ask = json!({ "handle": handle, "row": row, "field": "photos" });
+    let held = w.person("files", ask.clone()).await;
+    assert_eq!(held["files"], json!(["shop/zebra.jpg", "shop/yak.mp4"]));
+    assert_eq!(held["edit"], true);
+    let order = json!(["shop/yak.mp4", "shop/zebra.jpg"]);
+    let mut put = ask.clone();
+    put["rev"] = held["rev"].clone();
+    put["key"] = json!("moved");
+    put["files"] = order.clone();
+    assert_eq!(w.person("put_files", put.clone()).await["section"], section);
+    assert_eq!(w.person("files", ask.clone()).await["files"], order);
+    // What it was read from is old now.
+    put["key"] = json!("late");
+    assert_eq!(w.person("put_files", put).await["refused"]["code"], "stale");
+    w.ask("folder_sections", "undo_write", json!({ "key": "moved" }))
+        .await;
+    assert_eq!(w.person("files", ask).await["files"], held["files"]);
+}

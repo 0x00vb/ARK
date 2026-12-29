@@ -13,7 +13,7 @@ export const isVideo = (path) => /\.(mp4|mov|webm)$/i.test(path);
 export const typeOf = (path) => (isVideo(path) ? "video" : /\.(png|jpe?g|gif|webp|svg)$/i.test(path) ? "picture" : null);
 
 const waiting = [];
-let reading = 0, eye = null;
+let reading = 0, near = null;
 const watched = new WeakMap();
 
 function pump() {
@@ -23,18 +23,31 @@ function pump() {
   }
 }
 
+/// `task()` when its turn comes: a few run at once.
+export function queued(task) { waiting.push(task); pump(); }
+
+/// `seen(true)` when `box` comes near the screen and `seen(false)` when it leaves. A box has one
+/// watcher: the one before is told it left.
+export function watch(box, seen) {
+  near ||= new IntersectionObserver((entries) => { for (const e of entries) watched.get(e.target)?.(e.isIntersecting); }, { rootMargin: "200px" });
+  watched.get(box)?.(false);
+  near.unobserve(box);
+  watched.set(box, seen);
+  near.observe(box);
+}
+
 /// `files`: the runtime's calls at the project, null when nothing can be read. `large`: a video
 /// plays, else it is a still.
 export function lazyFile(box, files, path, { large = false } = {}) {
   const name = baseName(path), type = typeOf(path);
-  let url = null, inSight = false, queued = false, again = 0;
+  let url = null, inSight = false, asked = false, again = 0;
   const clear = () => { for (const el of box.querySelectorAll(":scope > [data-of-file]")) el.remove(); delete box.dataset.gone; };
   const put = (...els) => { clear(); for (const el of els) el.dataset.ofFile = ""; box.prepend(...els); };
   const free = () => { clearTimeout(again); if (url) { URL.revokeObjectURL(url); url = null; clear(); } };
   const mark = (words) => put(h("span.sect-mark-file", icon(type === "video" ? "play" : "file"), h("span", name), words ? h("span", words) : null));
 
   async function read() {
-    queued = false;
+    asked = false;
     if (!inSight || url) return;
     if (type) {
       try {
@@ -62,10 +75,8 @@ export function lazyFile(box, files, path, { large = false } = {}) {
     else mark(type && entry ? `${Math.round(entry.size / 1048576)} MB` : "");
   }
 
-  const want = () => { if (queued || url || !inSight || !box.isConnected) return; queued = true; waiting.push(read); pump(); };
+  const want = () => { if (asked || url || !inSight || !box.isConnected) return; asked = true; queued(read); };
 
   if (!files) return mark("");
-  eye ||= new IntersectionObserver((entries) => { for (const e of entries) watched.get(e.target)?.(e.isIntersecting); }, { rootMargin: "200px" });
-  watched.set(box, (seen) => { inSight = seen; if (seen) want(); else free(); });
-  eye.observe(box);
+  watch(box, (seen) => { inSight = seen; if (seen) want(); else free(); });
 }

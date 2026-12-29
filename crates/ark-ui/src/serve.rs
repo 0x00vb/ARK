@@ -196,7 +196,7 @@ const WASM_WORKER_HEADERS: &str = "Content-Security-Policy: default-src 'none'; 
 /// What an HTML file of the person's is drawn in (`web/preview.html`, ADR 0182): its own inline
 /// scripts and styles, an origin of its own, and no way out. The page carries the same policy as
 /// `<meta>` for the native window, which has no headers; a test holds the two together.
-const PREVIEW_HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; webrtc 'block'; sandbox allow-scripts; frame-ancestors 'self'\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n";
+const PREVIEW_HEADERS: &str = "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-scripts; frame-ancestors 'self'\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n";
 
 /// How long a typed device code is good for, and how long the session it becomes lasts: a
 /// phone stays signed in for a season; revoking its name ends it (ADR 0047).

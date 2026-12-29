@@ -43,8 +43,9 @@ policy without change.
 
 - A page that loads a library, a font or a picture by address shows without them. The `design` skill
   tells agents to write everything into the file.
-- Not covered by a policy in every engine: a name lookup (`dns-prefetch`) and WebRTC. Chromium gets
-  `webrtc 'block'`; WebKit does not know it. A page has nothing of ARK's to send.
+- Not covered: a name lookup (`dns-prefetch`) and WebRTC. No policy stops WebRTC: Chrome and WebKit
+  do not know `webrtc 'block'` (measured 2026-12-29). A page that runs can send out what it holds
+  itself. It holds nothing of ARK, the project or the person. A small one runs no script.
 - A page can loop forever. It then holds its own frame, and in some engines the window. Closing the
   file ends it.
 - The iPhone app shows the source until it has the same view.

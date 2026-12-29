@@ -103,7 +103,7 @@ for (const [name, on] of [["both", [true, true]], ["the header alone", [true, fa
     await Promise.all(Object.entries(WAYS_OUT).map(async ([way, page_]) => {
       const { page } = await draw(page_(`${here}hit-${way}`));
       await page.waitForTimeout(700);
-      assert.deepEqual(hits, [], way);
+      assert.deepEqual(hits.filter((hit) => hit.includes(`hit-${way}`)), [], way);
       assert.equal(page.url(), here);
       await page.close();
     }));
@@ -143,8 +143,11 @@ test("a small one does not run, and the keyboard passes by it", async () => {
   const { page, inside } = await draw(`<h1>Shown</h1><button>in</button><script>document.body.dataset.ran = "yes"</script>`, { scripts: false });
   await inside.getByText("Shown").waitFor();
   assert.equal(await inside.locator("body").getAttribute("data-ran"), null);
-await page.evaluate(() => { const after = document.createElement("button"); after.id = "after"; document.body.append(after); });
-  for (let i = 0; i < 3; i++) { await page.keyboard.press("Alt+Tab"); assert.notEqual(await page.evaluate(() => document.activeElement.tagName), "IFRAME"); }
+  await page.evaluate(() => { const after = document.createElement("button"); after.id = "after"; document.body.append(after); });
+  // WebKit reaches buttons with Alt+Tab, Chromium with Tab.
+  const tab = browser.browserType().name() === "webkit" ? "Alt+Tab" : "Tab", met = [];
+  for (let i = 0; i < 3 && met.at(-1) !== "after"; i++) { await page.keyboard.press(tab); met.push(await page.evaluate(() => document.activeElement.id || document.activeElement.tagName)); }
+  assert.deepEqual(met, ["after"], "the keys go past the page to what follows it");
   await page.close();
 });
 

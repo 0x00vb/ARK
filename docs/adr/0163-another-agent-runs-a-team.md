@@ -51,9 +51,13 @@ questions, changes modes and holds accounts, so it cannot be given to a program.
 | Call `groups.set` from outside | It acts for an agent's own task. Its writing part is now `Orchestrator::set_group`, used by both |
 | A second runtime for the MCP server | Two runtimes on one store run its schedules twice |
 
-## Amendment, 2026-12-29: an item keeps who made it
+## Amendment, 2026-12-29: an item keeps the program it comes from
 
-A program's item is work from outside whoever starts it: at its time, after the person changes
-it, or when the person gives it to an agent. The mark comes from the item's maker (`WorkItem::by`),
-so nothing new is stored. Before this, a change by the person made its schedule again without the
-mark. An item whose maker is no longer known counts as outside, so it asks.
+`WorkItem::outside` names the program, also on an item an agent adds while it works for one. Any
+task or schedule made for that item is work from outside, whoever starts it: at its time, after
+the person changes it, given to an agent, delegated, or asked for in its ticket. The orchestrator
+puts the mark in one place (`outside_as_its_item`). It is stored because it cannot be worked out:
+a program and an agent may share a name.
+
+Before this, a change by the person made the item's schedule again without the mark. A program
+can no longer be called by a name that stands for the person (`user`, `you`, `person`, `chat`).

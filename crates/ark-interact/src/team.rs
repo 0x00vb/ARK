@@ -819,7 +819,8 @@ pub async fn apply(
             a if names_the_person(a) => "you".into(),
             a => a.to_string(),
         };
-        let item = o.add_work(
+        let item = o.add_work_from(
+            program,
             program,
             &t.title,
             WorkChange {

@@ -426,6 +426,7 @@ impl Inner {
             }
             return Ok(Some(submission.receipt));
         }
+        let spec = self.outside_as_its_item(spec);
         if spec.objective.trim().is_empty() {
             return Err(OrchError::NotAllowed("a task needs an objective".into()));
         }

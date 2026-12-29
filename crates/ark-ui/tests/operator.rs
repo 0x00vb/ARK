@@ -637,7 +637,11 @@ async fn an_item_of_a_program_the_person_changes_is_still_from_outside() {
     .await;
     set(
         &mine,
-        json!({ "tasks": [{ "title": "SAVE", "details": "x", "agent": "auto", "due": "2030-01-02T09:00[UTC]" }] }),
+        // An agent of the program's own name does not make its items the project's.
+        json!({
+            "agents": [{ "name": "claude-code" }],
+            "tasks": [{ "title": "SAVE", "details": "x", "agent": "auto", "due": "2030-01-02T09:00[UTC]" }],
+        }),
     )
     .await
     .unwrap();
@@ -691,6 +695,34 @@ async fn an_item_of_a_program_the_person_changes_is_still_from_outside() {
     let ask = next(&mut events, "approval").await;
     assert_eq!(ask["request"]["agent"], "auto", "{ask}");
     assert_eq!(saves(dir.path()), 0, "given by the person, it ran unasked");
+    host.call("approve", json!({ "id": ask["id"], "decision": "deny" }))
+        .await
+        .unwrap();
+
+    let receipt = window(
+        &host,
+        "work_admit",
+        json!({
+            "request_id": "ticket",
+            "target": { "kind": "agent", "name": "auto" },
+            "task": { "objective": "SAVE", "item": item },
+        }),
+    )
+    .await;
+    window(&host, "work_execute", json!({ "receipt": receipt["id"] })).await;
+    let ask = next(&mut events, "approval").await;
+    assert_eq!(ask["request"]["agent"], "auto", "{ask}");
+    assert_eq!(saves(dir.path()), 0, "asked in its ticket, it ran unasked");
+}
+
+#[test]
+fn a_program_cannot_take_a_name_that_stands_for_the_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let tokens = Tokens::in_store(dir.path());
+    for name in ["user", "You", " chat "] {
+        assert!(tokens.create_operator(name).is_err(), "{name}");
+    }
+    tokens.create_operator("codex").unwrap();
 }
 
 #[tokio::test]

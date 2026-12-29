@@ -266,49 +266,43 @@ pub fn set_schedule(
     Ok(schedule_view(o, &rec))
 }
 
-/// The program outside ARK that made `work` (ADR 0163), if one did: whoever adds an item is the
-/// person, their chat, an agent of the project, or a program. An agent that took a program's
-/// name does not make that program's items its own.
-fn program_of(o: &ark_orchestrate::Orchestrator, work: &WorkItem) -> Option<String> {
-    let by = work.by.as_str();
-    let of_a_program = !by.is_empty()
-        && ![PERSON, ark_orchestrate::CHAT].contains(&by)
-        && (o.agent(by).is_none()
-            || o.tasks().iter().any(|t| t.outside == by)
-            || o.schedules().iter().any(|s| s.task.outside == by));
-    of_a_program.then(|| by.to_string())
-}
-
-/// The task `agent` runs for `work`. A program's item stays work from outside whoever gives it
-/// or changes it, with all its words and in the chat kept for that program.
+/// The task `agent` runs for `work`. A program's item goes with all its words and an unattended
+/// run's limits.
 fn task_of(
     o: &ark_orchestrate::Orchestrator,
     work: &WorkItem,
     agent: &str,
-) -> anyhow::Result<ark_orchestrate::TaskSpec> {
-    let task = ark_orchestrate::TaskSpec::new(work.title.clone()).item(work.id.clone());
-    let Some(program) = program_of(o, work) else {
-        return Ok(task);
+) -> ark_orchestrate::TaskSpec {
+    let task = match work.outside.as_str() {
+        "" => ark_orchestrate::TaskSpec::new(work.title.clone()),
+        program => {
+            let words = crate::team::words_of(&work.title, &work.note);
+            crate::team::work_of(o, program, agent, words)
+        }
     };
-    anyhow::ensure!(
-        !o.agent(agent).is_some_and(|a| a.on_program()),
-        "`{agent}` runs on an agent program and takes no work from outside ARK"
-    );
-    let mut task = crate::team::work_of(
-        o,
-        &program,
-        agent,
-        crate::team::words_of(&work.title, &work.note),
-    )
-    .item(work.id.clone());
-    task.report_to = Some(o.outside_thread(agent, &program)?);
-    Ok(task)
+    task.item(work.id.clone())
+}
+
+/// The start still ahead of an item. Read before the item changes: a change of its time or owner
+/// drops it.
+fn start_of(
+    o: &ark_orchestrate::Orchestrator,
+    item: &str,
+) -> Option<ark_orchestrate::ScheduleRecord> {
+    o.schedules()
+        .into_iter()
+        .find(|s| s.task.item.as_deref() == Some(item) && s.next_ms().is_some())
 }
 
 /// An item an agent owns starts at its time: one schedule per item, made, moved and removed with
 /// the item. An item with only a day, or one that is the person's, starts nothing.
 /// Work under way keeps the run it has and loses the start still ahead.
-fn start_on_time(o: &ark_orchestrate::Orchestrator, work: &WorkItem) -> anyhow::Result<()> {
+/// `kept` is the start it had: its replacement waits for the same work.
+fn start_on_time(
+    o: &ark_orchestrate::Orchestrator,
+    work: &WorkItem,
+    kept: Option<ark_orchestrate::ScheduleRecord>,
+) -> anyhow::Result<()> {
     if work.state() == WorkState::Doing {
         // The runtime dropped the start with the change; a run that made it Doing is kept.
         return Ok(());
@@ -329,17 +323,10 @@ fn start_on_time(o: &ark_orchestrate::Orchestrator, work: &WorkItem) -> anyhow::
     }
     .normalized()
     .map_err(anyhow::Error::msg)?;
-    let mut task = task_of(o, work, agent)?;
-    let kept = o
-        .schedules()
-        .into_iter()
-        .find(|s| s.task.item == task.item && s.next_ms().is_some());
-    if kept.as_ref().is_some_and(|s| {
-        s.agent == agent
-            && s.when == when
-            && s.task.objective == task.objective
-            && s.task.outside == task.outside
-    }) {
+    let mut task = task_of(o, work, agent);
+    if start_of(o, &work.id)
+        .is_some_and(|s| s.agent == agent && s.when == when && s.task.objective == task.objective)
+    {
         return Ok(());
     }
     drop_start(o, &work.id)?;
@@ -347,9 +334,10 @@ fn start_on_time(o: &ark_orchestrate::Orchestrator, work: &WorkItem) -> anyhow::
         task.after = kept.task.after;
         task.from_computer |= kept.task.from_computer;
     }
-    if task.report_to.is_none() {
-        task.report_to = Some(o.default_thread(agent)?);
-    }
+    task.report_to = Some(match work.outside.as_str() {
+        "" => o.default_thread(agent)?,
+        program => o.outside_thread(agent, program)?,
+    });
     task.reply = true;
     o.schedule_within(agent, task, when, Default::default(), PERSON_SCHEDULES)?;
     Ok(())
@@ -1417,7 +1405,7 @@ pub async fn control(
         },
         Control::AddWork { title, change } => {
             let work = o.add_work(PERSON, &title, change)?;
-            if let Err(error) = start_on_time(o, &work) {
+            if let Err(error) = start_on_time(o, &work, None) {
                 o.remove_work(&work.id)?;
                 return Err(error);
             }
@@ -1425,8 +1413,9 @@ pub async fn control(
         }
         Control::ChangeWork { item, change } => {
             let before = o.work_item(&item);
+            let start = start_of(o, &item);
             let work = o.change_work(PERSON, &item, change)?;
-            if let Err(error) = start_on_time(o, &work) {
+            if let Err(error) = start_on_time(o, &work, start.clone()) {
                 // It cannot start then: the whole change is taken back, not half of it.
                 if let Some(before) = before {
                     let state = (before.state() != work.state()).then_some(before.state());
@@ -1441,7 +1430,7 @@ pub async fn control(
                         board: (before.board != work.board).then_some(before.board),
                     };
                     let restored = o.change_work(PERSON, &item, back)?;
-                    start_on_time(o, &restored)
+                    start_on_time(o, &restored, start)
                         .with_context(|| format!("{error}, and its earlier start was lost"))?;
                 }
                 return Err(error);
@@ -1487,10 +1476,7 @@ pub async fn control(
             let w = o
                 .work_item(&item)
                 .ok_or_else(|| anyhow::anyhow!("no board item `{item}`"))?;
-            let mut task = task_of(o, &w, &agent)?;
-            // Its result is read in the chat it runs in.
-            task.report_to = None;
-            let task = o.submit(&agent, task)?;
+            let task = o.submit(&agent, task_of(o, &w, &agent))?;
             drop_start(o, &w.id)?;
             ControlOutcome::Submitted { task }
         }

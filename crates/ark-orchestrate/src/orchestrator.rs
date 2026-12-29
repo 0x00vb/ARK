@@ -629,6 +629,7 @@ impl Orchestrator {
             adapter: Arc::new(tools::BoardTools {
                 orch: Arc::downgrade(&self.inner),
                 writer: tools::BoardWriter::Chat,
+                outside: String::new(),
             }),
             distiller: Some(tools::board_distiller()),
             on_demand: false,
@@ -1172,7 +1173,11 @@ impl Orchestrator {
         cap: usize,
     ) -> Result<ScheduleRecord, OrchError> {
         let when = when.normalized().map_err(OrchError::NotAllowed)?;
+        let task = self.inner.outside_as_its_item(task);
         match self.agent(agent) {
+            Some(a) if a.on_program() && !task.outside.is_empty() => {
+                return Err(no_outside_work(&a.name));
+            }
             None => return Err(OrchError::UnknownAgent(agent.into())),
             Some(a) if a.state == AgentState::Terminated => {
                 return Err(OrchError::Terminated(agent.into()));
@@ -1640,7 +1645,19 @@ impl Orchestrator {
         title: &str,
         change: WorkChange,
     ) -> Result<WorkItem, OrchError> {
-        self.inner.add_work(by, title, change)
+        self.inner.add_work(by, "", title, change)
+    }
+
+    /// [`add_work`](Self::add_work) by a program outside ARK, or by an agent working for one:
+    /// whatever is run for the item is work from outside (ADR 0163).
+    pub fn add_work_from(
+        &self,
+        program: &str,
+        by: &str,
+        title: &str,
+        change: WorkChange,
+    ) -> Result<WorkItem, OrchError> {
+        self.inner.add_work(by, program, title, change)
     }
 
     /// Change an item: its words, column, place, owner or what blocks it. An item an agent works
@@ -1967,6 +1984,12 @@ pub fn valid_name(n: &str) -> bool {
         && n.len() <= 64
         && n.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+fn no_outside_work(agent: &str) -> OrchError {
+    OrchError::NotAllowed(format!(
+        "`{agent}` runs on an agent program and takes no work from outside ARK"
+    ))
 }
 
 impl Inner {
@@ -3755,7 +3778,7 @@ impl Inner {
                             self.project.id.as_str(),
                             (goal, by),
                             owner,
-                            &id,
+                            &record,
                             &card_title(&spec.objective),
                         )?;
                         record.item = Some(w.id.clone());
@@ -4808,6 +4831,7 @@ impl Inner {
             board.register(Arc::new(tools::BoardTools {
                 orch: self.me.clone(),
                 writer: tools::BoardWriter::Agent(owner.to_string()),
+                outside: task.outside.clone(),
             }));
             board.register(Arc::new(crate::section_tools::SectionTools {
                 orch: self.me.clone(),
@@ -6246,15 +6270,28 @@ impl Inner {
             .is_some_and(|t| !t.record.outside.is_empty())
     }
 
-    /// `spec` as work from outside ARK when it, or the task that delegates it, is: marked,
+    /// `spec` marked as the board item it is for: a program's item is work from outside whoever
+    /// starts it, and however (ADR 0163).
+    fn outside_as_its_item(&self, mut spec: TaskSpec) -> TaskSpec {
+        if spec.outside.is_empty() {
+            let st = self.state.lock().unwrap();
+            if let Some(item) = spec.item.as_ref().and_then(|id| st.work.get(id)) {
+                spec.outside = item.outside.clone();
+            }
+        }
+        spec
+    }
+
+    /// `spec` as work from outside ARK when it, its item, or the task that delegates it, is: marked,
     /// named in its objective when a program asked for it directly, and never run in a chat
     /// the person has with the agent (ADR 0163).
     fn mark_outside(
         &self,
         agent: &AgentRecord,
-        mut spec: TaskSpec,
+        spec: TaskSpec,
         origin: &Origin,
     ) -> Result<TaskSpec, OrchError> {
+        let mut spec = self.outside_as_its_item(spec);
         if let Origin::Agent { task, .. } = origin {
             if let Some(t) = self.state.lock().unwrap().tasks.get(task) {
                 if !t.record.outside.is_empty() {
@@ -6267,10 +6304,7 @@ impl Inner {
         }
         // It keeps one conversation, the person's, so it takes no work from outside.
         if agent.on_program() {
-            return Err(OrchError::NotAllowed(format!(
-                "`{}` runs on an agent program and takes no work from outside ARK",
-                agent.name
-            )));
+            return Err(no_outside_work(&agent.name));
         }
         if matches!(origin, Origin::External) {
             let mark = format!("From {}: ", spec.outside);
@@ -6724,7 +6758,7 @@ impl Inner {
                             self.project.id.as_str(),
                             (goal, by),
                             &owner,
-                            &id,
+                            &record,
                             &card_title(&spec.objective),
                         )?;
                         record.item = Some(w.id.clone());

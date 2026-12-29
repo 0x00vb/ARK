@@ -379,6 +379,9 @@ impl Tokens {
         if name.is_empty() {
             anyhow::bail!("a token needs a name");
         }
+        if ark_interact::ark_orchestrate::board::names_the_person(name) {
+            anyhow::bail!("`{name}` stands for the person; give the program its own name");
+        }
         self.update(|file| {
             file.operator_tokens.retain(|t| t.info.name != name);
             if file.named(name) {

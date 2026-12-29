@@ -219,7 +219,8 @@ test("the list fits light, dark, wide and phone", async () => {
         const box = await page.locator("#agent .palette.slash").boundingBox();
         const input = await page.locator("#agent form.composer").boundingBox();
         assert.ok(box.x >= 0 && box.x + box.width <= width, `${scheme} ${width}: ${box.x} ${box.width}`);
-        assert.ok(box.y >= 0 && box.y < input.y, `${scheme} ${width}: over the composer`);
+        assert.ok(box.y >= 0 && box.y + box.height <= input.y, `${scheme} ${width}: clear of the message box`);
+        assert.ok(Math.abs(box.x - input.x) <= 1 && Math.abs(box.width - input.width) <= 2, `${scheme} ${width}: as wide as the message box`);
         if (!process.env.ARK_UI_SHOTS) return;
         await mkdir(process.env.ARK_UI_SHOTS, { recursive: true });
         await page.screenshot({ path: join(process.env.ARK_UI_SHOTS, `slash-${width}-${scheme}.png`) });

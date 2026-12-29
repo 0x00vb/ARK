@@ -2221,8 +2221,9 @@ test("an agent's chats show while they matter, at most three, the newest first, 
   await page.evaluate(() => window.ark.modelPicker({ label: (d) => d, render() {}, mark: (spec) => window.ark.h("b", spec) }));
   await page.evaluate(() => window.ark.refreshSidebar());
   await page.waitForFunction(() => [...document.querySelectorAll(".agent-live-model")].some((m) => m.textContent === "codex gpt"));
+  assert.deepEqual(await chats.locator(".agent-live-model").allTextContents(), ["claude sonnet", "codex gpt", "claude sonnet"], "a chat's own model, else its agent's");
   await shot(page, "chats-that-matter");
-}, { conversations: manyChats() }));
+}, { conversations: manyChats(), agents: liveRows().map((row) => (row.name === "Writer" ? { ...row, model: "claude:sonnet" } : row)) }));
 
 test("no chat row comes or goes under the pointer or the focus, and the left arrow goes back to its agent", () => fixture(async (page, { control, emit }) => {
   const chats = chatsOf(page, "b/Writer");

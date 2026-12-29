@@ -58,6 +58,8 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      `group`: an item in a group tile's menu; `ctx` is `{ group: { id, name } }`
 //                      `project`: an item in the chat's Folder menu (its details); `ctx` is
 //                      `{ project }` (`id`, `name`, `workspace`, `current`)
+//   ark.empty({ kind: "stage" | "quiet", pose, title, line, detail, status, children }) -> Node
+//                      the window's one empty state (`js/empty.js`).
 //   ark.newChat({ open({ project, location, createChat }) })
 //     One consumer handler for explicit New chat actions. createChat keeps the captured origin.
 //   ark.view({ ..., groupConversation: true }) draws a group's chat (`{ id }`): the sidebar then

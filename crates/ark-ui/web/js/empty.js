@@ -1,7 +1,7 @@
 import { h } from "./dom.js";
 
-// One empty state: a pet only where a whole view is empty, one line, one action. Internal to the
-// page: it is not on `window.ark`. Poses are the reviewed exports of the brand (ark-site
+// One empty state: a pet only where a whole view is empty, one line, one action. Apps draw theirs
+// with it too (`ark.empty`). Poses are the reviewed exports of the brand (ark-site
 // assets/mascot); the page shows each at no more than half its pixel width.
 
 const POSES = {

@@ -329,6 +329,7 @@ const api = {
   },
   toast,
   popover,
+  empty: emptyState,
   contextMenu,
   refreshSidebar: () => sidebar.refresh(state.sessionId),
   refreshNavigation: () => { topbar?.render(); sidebar?.paintProfile(); },

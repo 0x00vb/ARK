@@ -225,6 +225,8 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     new_session: (params) => { switchTo(params?.project || summary.project.id, `new-${calls.filter((c) => c.method === "new_session").length}`); return null; },
     rename_session: () => null,
     computer_unattended_get: () => ({ grant: null, apps: [], computer: null }),
+    agent_move: (params) => { control.moved = params; for (const row of agents) if (row.name === params.agent) delete row.move; return { agent: params.agent, place: null, session: null }; },
+    agent_end: ({ agent }) => { agents.splice(agents.findIndex((row) => row.name === agent), 1); return {}; },
   };
   page.on("pageerror", (error) => errors.push(error.message));
   // WebKit reports a request cut off by a reload as a page error.
@@ -2975,3 +2977,71 @@ test("in a short window More takes the sections first, and the app's views and t
   await page.setViewportSize({ width: 1180, height: 1400 });
   await page.locator("#rail-more").waitFor({ state: "hidden" });
 }, { scheds: {} }));
+
+const waiting = (action, ago = 10_000) => {
+  const agents = agentRows(4, { twin: false });
+  agents[1].move = { on: "vps", action, since_ms: Date.now() - ago };
+  return agents;
+};
+
+test("a move is said only after a few seconds, with Cancel on the agent's row", async () => {
+  const agents = waiting("cancel", 1500);
+  await fixture(async (page, { control }) => {
+    await agent(page, "b", "Writer").waitFor();
+    assert.equal(await page.getByText("Waiting for vps").count(), 0, "not at once");
+    await page.getByText("Waiting for vps").waitFor();
+    assert.match(await agent(page, "b", "Writer").getAttribute("aria-label"), /Waiting for vps/);
+    await page.getByRole("button", { name: "Cancel", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await page.getByText("Waiting for vps").waitFor({ state: "detached" });
+    assert.deepEqual(control.moved, { agent: "Writer", project: "b", cancel: true });
+  }, { agents });
+});
+
+test("Use it here says what it risks and is not sent by Escape", async () => {
+  await fixture(async (page, { control }) => {
+    const use = page.getByRole("button", { name: "Use it here", exact: true });
+    await use.press("Enter");
+    await page.getByText("It may also run on vps").waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByRole("menu").waitFor({ state: "detached" });
+    assert.equal(control.moved, undefined);
+    await use.click();
+    await page.getByRole("menuitem", { name: "Use it here", exact: true }).click();
+    await page.getByText("Waiting for vps").waitFor({ state: "detached" });
+    assert.deepEqual(control.moved, { agent: "Writer", project: "b", use_here: true });
+  }, { agents: waiting("use_here") });
+});
+
+test("a computer that may still run it, and one that had moved on, are said", async () => {
+  const agents = agentRows(4, { twin: false });
+  agents[1].also_on = "vps";
+  agents[2].moved_on = "nas";
+  await fixture(async (page) => {
+    await page.getByText("May also run on vps").waitFor();
+    await page.getByText("Editor had moved on from nas. Nothing there changed.").waitFor();
+  }, { agents });
+});
+
+for (const [theme, width] of [["light", 1180], ["dark", 1180], ["light", 390], ["dark", 390]]) test(`pictures of a move that waits (${theme}, ${width})`, async () => {
+  await fixture(async (page) => {
+    if (width < 700) await page.locator("#reveal-sidebar").click();
+    await page.getByText("Waiting for vps").waitFor();
+    await page.waitForTimeout(400);
+    await shot(page, width < 700 ? `move-wait-390-${theme}` : `move-wait-${theme}`);
+  }, { agents: waiting("cancel"), theme, width });
+});
+
+test("an agent on a computer that does not answer can be taken off the list", async () => {
+  const agents = agentRows(4, { twin: false });
+  agents[1].place = "vps";
+  agents[1].online = false;
+  await fixture(async (page, { calls }) => {
+    await agent(page, "b", "Writer").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Remove from list" }).click();
+    await page.getByText("It stays on vps").waitFor();
+    await page.getByRole("menuitem", { name: "Remove from list" }).click();
+    await page.waitForTimeout(100);
+    assert.deepEqual(calls.filter((call) => call.method === "agent_end").map((call) => call.params), [{ agent: "Writer", project: "b", forget: true }]);
+  }, { agents });
+});

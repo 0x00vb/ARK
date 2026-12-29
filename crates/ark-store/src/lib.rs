@@ -37,7 +37,9 @@ pub mod sections;
 mod writer;
 pub use error::StoreError;
 pub use index::Hit;
-pub use memory::{LessonNote, MemoryReview, LESSONS_PER_SCOPE, LESSON_STALE_DAYS};
+pub use memory::{
+    Belongings, LessonNote, MemoryReview, LESSONS_PER_SCOPE, LESSON_STALE_DAYS, MEMORY_MAX,
+};
 pub use power::grants_power;
 pub use records::RecordTransaction;
 pub use scrub::scrub as scrub_text;
@@ -355,6 +357,40 @@ impl StoreLocation {
         }
         Ok(())
     }
+}
+
+/// Refused while the agent whose own project is `project` moves or has moved (ADR 0114): a
+/// change made now would not reach where it goes.
+fn not_moving(db: &Connection, project: &ProjectId) -> Result<()> {
+    let away: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM records WHERE kind='agent_away' AND id=?1)",
+        [project.as_str()],
+        |row| row.get(0),
+    )?;
+    if away {
+        return Err(std::io::Error::other(
+            "this agent is being moved: cancel the move or use it here first",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn write_note(db: &Connection, project: &ProjectId, n: &Note) -> Result<()> {
+    let mut note_json = serde_json::to_value(n)?;
+    scrub::scrub_all(&mut note_json);
+    db.execute(
+        "INSERT OR REPLACE INTO notes(project_id, id, kind, created_at, json)
+         VALUES(?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![
+            project.as_str(),
+            n.id.as_str(),
+            serde_json::to_string(&n.kind)?.trim_matches('"'),
+            rfc(n.created_at),
+            note_json.to_string()
+        ],
+    )?;
+    Ok(())
 }
 
 impl Store {
@@ -1310,22 +1346,9 @@ impl Store {
     // ---- notes ------------------------------------------------------------
 
     pub fn put_note(&self, project: &ProjectId, n: &Note) -> Result<()> {
-        let mut note_json = serde_json::to_value(n)?;
-        scrub::scrub_all(&mut note_json);
-        let note_json = note_json.to_string();
         let db = self.db.lock().unwrap();
-        db.execute(
-            "INSERT OR REPLACE INTO notes(project_id, id, kind, created_at, json)
-             VALUES(?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![
-                project.as_str(),
-                n.id.as_str(),
-                serde_json::to_string(&n.kind)?.trim_matches('"'),
-                rfc(n.created_at),
-                note_json
-            ],
-        )?;
-        Ok(())
+        not_moving(&db, project)?;
+        write_note(&db, project, n)
     }
 
     pub fn list_notes(&self, project: &ProjectId) -> Result<Vec<Note>> {

@@ -60,6 +60,7 @@ mod elsewhere;
 mod exchange;
 mod general;
 mod groups;
+mod moving;
 pub use admission::{WorkReceipt, WorkTarget};
 pub use general::{GeneralWorkResult, GeneralWorkStart, GeneralWorkState};
 pub use groups::GroupChange;
@@ -76,6 +77,7 @@ pub use threads::{
 };
 mod work;
 mod work_snapshot;
+pub use moving::{Away, Bundle, Carry, MoveRefusal, Reply, Stay};
 pub use work_snapshot::{WorkEntry, WorkPage, WorkTemplate};
 
 pub(crate) const AGENT: &str = "orch_agent";
@@ -1159,6 +1161,7 @@ impl Orchestrator {
         cap: usize,
     ) -> Result<ScheduleRecord, OrchError> {
         let when = when.normalized().map_err(OrchError::NotAllowed)?;
+        self.inner.named_may_start(agent)?;
         match self.agent(agent) {
             None => return Err(OrchError::UnknownAgent(agent.into())),
             Some(a) if a.state == AgentState::Terminated => {
@@ -1282,6 +1285,7 @@ impl Orchestrator {
     pub fn unschedule(&self, id: &str) -> Result<ScheduleRecord, OrchError> {
         let rec = {
             let _one = self.inner.ticks.lock().unwrap();
+            self.inner.schedule_may_start(id)?;
             let gone = self.inner.drop_schedule(id)?;
             gone.ok_or_else(|| self.inner.no_schedule(id))?
         };
@@ -1457,6 +1461,7 @@ impl Orchestrator {
             }
         }
         let mut record = durable.ok_or_else(|| self.inner.no_schedule(id))?;
+        self.inner.named_may_start(&record.agent)?;
         let open = self.inner.open_runs(id);
         if (open > 0 && !record.overlap) || open >= MAX_OPEN_RUNS {
             return Err(OrchError::NotAllowed(
@@ -1954,6 +1959,18 @@ pub fn valid_name(n: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
+/// What a spawn makes: its kind, and what a move brought with it.
+struct Which {
+    kind: AgentKind,
+    taking: Option<moving::Taking>,
+}
+
+impl From<AgentKind> for Which {
+    fn from(kind: AgentKind) -> Self {
+        Which { kind, taking: None }
+    }
+}
+
 impl Inner {
     fn arc(&self) -> Arc<Inner> {
         self.me
@@ -2032,6 +2049,7 @@ impl Inner {
     /// that already runs keeps its prompt.
     pub(crate) fn set_standing(&self, name: &str, text: &str) -> Result<String, OrchError> {
         let text = text.trim();
+        self.named_may_start(name)?;
         if text.chars().count() > crate::spec::STANDING_MAX_CHARS {
             return Err(OrchError::NotAllowed(format!(
                 "the role is at most {} characters",
@@ -2142,6 +2160,17 @@ impl Inner {
         Ok(record)
     }
 
+    fn schedule_may_start(&self, id: &str) -> Result<(), OrchError> {
+        let agent = self
+            .state
+            .lock()
+            .unwrap()
+            .schedules
+            .get(id)
+            .map(|s| s.agent.clone());
+        agent.map_or(Ok(()), |agent| self.named_may_start(&agent))
+    }
+
     fn no_schedule(&self, id: &str) -> OrchError {
         let known: Vec<String> = self
             .state
@@ -2166,6 +2195,7 @@ impl Inner {
         f: impl FnOnce(&mut ScheduleRecord) -> Result<(), OrchError>,
     ) -> Result<ScheduleRecord, OrchError> {
         let _one = self.ticks.lock().unwrap();
+        self.schedule_may_start(id)?;
         let unavailable = self.no_schedule(id);
         let mut state = self.state.lock().unwrap();
         let s = self
@@ -2731,6 +2761,12 @@ impl Inner {
             st.schedules
                 .values()
                 .filter(|s| s.due(now))
+                // Moving: not looked at, so nothing is counted against it.
+                .filter(|s| {
+                    st.agents
+                        .get(&s.agent)
+                        .is_none_or(|a| self.may_start(&a.record).is_ok())
+                })
                 .cloned()
                 .collect()
         };
@@ -3249,7 +3285,7 @@ impl Inner {
             creation_request,
             model_request,
             chat_creation,
-            kind,
+            kind.into(),
         )
         .await
     }
@@ -3263,7 +3299,7 @@ impl Inner {
         creation_request: Option<&str>,
         model_request: Option<&str>,
         chat_creation: Option<&serde_json::Value>,
-        kind: AgentKind,
+        Which { kind, taking }: Which,
     ) -> Result<AgentRecord, OrchError> {
         self.require_agent_control(&spec.name)?;
         if spec.title.chars().count() > 120
@@ -3329,15 +3365,28 @@ impl Inner {
             .agents
             .get(&spec.name)
             .map(|a| a.record.clone());
-        let record = match existing {
+        // What a move brings replaces the agent here, which is sealed or ended.
+        if let Some(r) = &existing {
+            if taking.is_none() && r.state != AgentState::Terminated {
+                self.may_start(r)?;
+            }
+        }
+        let remade = taking.is_none()
+            && existing
+                .as_ref()
+                .is_some_and(|r| r.state == AgentState::Terminated);
+        let mut record = match existing {
             Some(mut r) => {
+                if remade {
+                    r.moves.clear();
+                }
                 let standing = std::mem::take(&mut r.spec.standing);
                 let groups = std::mem::take(&mut r.spec.groups);
                 r.spec = spec.clone();
-                if r.spec.standing.is_empty() {
+                if r.spec.standing.is_empty() && taking.is_none() {
                     r.spec.standing = standing;
                 }
-                if r.spec.groups.is_empty() {
+                if r.spec.groups.is_empty() && taking.is_none() {
                     r.spec.groups = groups;
                 }
                 r.model = models.model.clone();
@@ -3377,6 +3426,7 @@ impl Inner {
                     updated_ms: now_ms(),
                     unattended_day: String::new(),
                     unattended_tokens: 0,
+                    moves: Vec::new(),
                 }
             }
         };
@@ -3408,9 +3458,23 @@ impl Inner {
                     ));
                 }
             }
-            let saved_record = serde_json::to_value(&record)?;
             let id = format!("{}/{}", self.project.id, record.name);
-            if let Some(request) = model_request {
+            if let Some(taking) = &taking {
+                drop(st);
+                let schedules = self.save_taken(&mut record, taking)?;
+                st = self.state.lock().unwrap();
+                st.schedules
+                    .extend(schedules.into_iter().map(|s| (s.id.clone(), s)));
+            }
+            let saved_record = serde_json::to_value(&record)?;
+            // Made again under the name of one that moved away: it lives here again.
+            if remade {
+                self.engine
+                    .store
+                    .delete_record("agent_away", &record.scope)?;
+            }
+            if taking.is_some() {
+            } else if let Some(request) = model_request {
                 let effect = serde_json::json!({ "agent": spec.name, "project": self.project.id, "model": spec.model });
                 self.engine.store.put_records(&[
                     (AGENT, &id, self.project.id.as_str(), &saved_record),
@@ -3552,17 +3616,33 @@ impl Inner {
 
     async fn terminate(&self, agent: &str) -> Result<(), OrchError> {
         let open: Vec<String> = {
-            let st = self.state.lock().unwrap();
-            if !st.agents.contains_key(agent) {
-                return Err(OrchError::UnknownAgent(agent.into()));
+            // A move looks and holds under the same lock.
+            let _one = self.ticks.lock().unwrap();
+            // Ending one that already ended changes nothing, wherever it went.
+            if self
+                .state
+                .lock()
+                .unwrap()
+                .agents
+                .get(agent)
+                .is_some_and(|a| a.record.state != AgentState::Terminated)
+            {
+                self.named_may_start(agent)?;
             }
-            st.tasks
-                .values()
-                .filter(|t| t.record.owner == agent && !t.record.state.is_final())
-                .map(|t| t.record.id.clone())
-                .collect()
+            let open = {
+                let st = self.state.lock().unwrap();
+                if !st.agents.contains_key(agent) {
+                    return Err(OrchError::UnknownAgent(agent.into()));
+                }
+                st.tasks
+                    .values()
+                    .filter(|t| t.record.owner == agent && !t.record.state.is_final())
+                    .map(|t| t.record.id.clone())
+                    .collect()
+            };
+            self.set_agent_state(agent, AgentState::Terminated);
+            open
         };
-        self.set_agent_state(agent, AgentState::Terminated);
         for t in open {
             self.cancel_tree(&t, Stop::Cancel);
         }
@@ -3638,6 +3718,7 @@ impl Inner {
         if agent.state == AgentState::Terminated {
             return Err(OrchError::Terminated(owner.into()));
         }
+        self.may_start(&agent)?;
         if let Some(thread) = &spec.thread {
             self.check_thread(&agent, thread)?;
         }
@@ -3679,6 +3760,10 @@ impl Inner {
         record.expect = expect;
         {
             let mut st = self.state.lock().unwrap();
+            // Under the lock a move holds with: nothing is admitted for a held agent.
+            if let Some(a) = st.agents.get(owner) {
+                self.may_start(&a.record)?;
+            }
             let card = card_goal(&st, &spec, &origin, owner);
             if let (Some(_), Origin::Agent { agent, task }) = (handoff_key, &origin) {
                 let active = st.tasks.get(task).is_some_and(|t| {
@@ -6451,7 +6536,7 @@ impl Inner {
             None,
             None,
             None,
-            AgentKind::Colleague,
+            AgentKind::Colleague.into(),
         )
         .await
     }
@@ -7088,6 +7173,7 @@ impl Inner {
                 "message context exceeds its size limit".into(),
             ));
         }
+        self.named_may_start(to)?;
         let (delivered, went) = {
             let mut st = self.state.lock().unwrap();
             let st = &mut *st;

@@ -24,6 +24,9 @@ const FACE = { tile: 64, row: 40 };
 const WIDTH_KEY = "ark-sidebar-width";
 export const WIDTH = { min: 200, max: 400, close: 150 };
 
+// A move that ends in a moment is not said (ADR 0114).
+const MOVE_SAID_AFTER = 3000;
+
 export const agentKey = (project, name) => `${project}/${name}`;
 export const pinStorageKey = (runtime) => `ark-pins:${runtime}`;
 
@@ -414,6 +417,7 @@ export class Sidebar {
     this.failed = false;
     this.agents = Array.isArray(rows) ? rows.filter((row) => row && typeof row.name === "string" && typeof row.project === "string") : [];
     if (first || reorder) this.order = null;
+    for (const row of this.agents) if (row.moved_on) this.api.toast(`${row.title || row.name} had moved on from ${cap(row.moved_on, 40)}. Nothing there changed.`);
     this.draw();
     this.nav.settled?.(this.arrange(this.entries()));
   }
@@ -790,13 +794,64 @@ export class Sidebar {
         h("span.agent-text", h("span.agent-name", label), when ? h("span.agent-when", when) : null,
           sub ? h("span.agent-sub", { "data-ask": mark === "asking" && !said && !entry.twin ? "" : null }, sub) : null));
     }
+    const move = this.paintMove(item, entry);
     // An agent whose computer is not answering (ADR 0139) is dimmed; its label says so.
     const away = Boolean(entry.place) && entry.online === false;
     item.toggleAttribute("data-away", away);
-    const words = [label, entry.twin ? (given ? cap(where, 60) : where) : null, mark === "asking" ? "needs you" : mark === "working" ? "working" : null, away ? `${entry.place} is not answering` : null];
+    const words = [label, move, entry.twin ? (given ? cap(where, 60) : where) : null, mark === "asking" ? "needs you" : mark === "working" ? "working" : null, away ? `${entry.place} is not answering` : null];
     button.setAttribute("aria-label", words.filter(Boolean).join(", "));
     button.title = entry.twin ? `${label}\n${given ? cap(where, 60) : where}` : label;
     button.setAttribute("aria-disabled", String(!this.online));
+  }
+
+  /// A move that waits for another computer (ADR 0114): one line under the agent with its one
+  /// way out. Returns the line.
+  paintMove(item, entry) {
+    const move = entry.move;
+    const wait = move ? move.since_ms + MOVE_SAID_AFTER - Date.now() : 0;
+    if (wait > 0 && !this.moveTimer) this.moveTimer = setTimeout(() => { this.moveTimer = null; this.draw(); }, wait);
+    const words = move && wait <= 0 ? `Waiting for ${cap(move.on, 40)}`
+      : !move && entry.also_on ? `May also run on ${cap(entry.also_on, 40)}` : "";
+    const signature = words && JSON.stringify([words, move?.action]);
+    if ((item.dataset.move || "") === signature) return words || null;
+    item.querySelector(".agent-move")?.remove();
+    if (!words) return void delete item.dataset.move;
+    item.dataset.move = signature;
+    const other = cap(move?.on || "", 40);
+    const action = !move ? null : move.action === "cancel"
+      ? h("button.btn.small", { type: "button", onclick: () => void this.moveCall(entry, { cancel: true }) }, "Cancel")
+      : h("button.btn.small", { type: "button", "aria-haspopup": "menu", onclick: (event) => contextMenu(event, event.currentTarget, [
+        { heading: `It may also run on ${other}` },
+        { label: "Use it here", run: () => void this.moveCall(entry, { use_here: true }) },
+      ], { handled: true }) }, "Use it here");
+    item.append(h("div.agent-move", h("span.agent-move-words", words), action));
+    return words;
+  }
+
+  /// `agent_move` on one agent, then list again.
+  async moveCall(entry, params) {
+    try {
+      await this.api.call("agent_move", { agent: entry.name, project: entry.project, ...params });
+    } catch (error) {
+      this.api.toast(error.message || String(error));
+    }
+    await this.refresh({ reorder: true });
+  }
+
+  /// An agent on a computer that may be gone for good cannot be deleted there, only taken off
+  /// this list.
+  removeFromList(entry) {
+    return { label: "Remove from list", items: [
+      { heading: `It stays on ${cap(entry.place, 40)}` },
+      { label: "Remove from list", danger: true, run: async () => {
+        try {
+          await this.api.call("agent_end", { agent: entry.name, project: entry.project, forget: true });
+        } catch (error) {
+          this.api.toast(error.message || String(error));
+        }
+        await this.refresh({ reorder: true });
+      } },
+    ] };
   }
 
   /// A chat under its agent: the agent's small face when the agent is a tile (its row is not
@@ -917,6 +972,7 @@ export class Sidebar {
     }
     const pinned = !entry.ark && this.pins().some(([project, name]) => project === entry.project && name === entry.name);
     return [
+      entry.place && entry.online === false && !entry.mirror && this.removeFromList(entry),
       !entry.program && { label: "New chat", run: () => this.nav.newChatWith(entry) },
       { label: "All chats", run: () => this.nav.history(entry) },
       !entry.ark && { label: pinned ? "Unpin" : "Pin", run: () => this.pin(entry, !pinned) },

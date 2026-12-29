@@ -6197,3 +6197,6 @@ async fn the_computer_that_holds_the_agents_applies_an_operation_once_and_only_l
         "{done}"
     );
 }
+
+#[path = "places/moving.rs"]
+mod moving;

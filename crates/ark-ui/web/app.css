@@ -627,6 +627,12 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .agent-item .agent-face-box, .agent-item .agent-name { transition: opacity 200ms var(--ease), color 200ms var(--ease); }
 .agent-item[data-away] .agent-face-box { opacity: 0.5; }
 .agent-item[data-away] .agent-name, .agent-item[data-away] .agent-sub { color: var(--text-3); }
+/* A move that waits (ADR 0114): the whole width, the line and its one way out. */
+.agent-item[data-move] { flex-basis: 100%; flex-direction: column; }
+.agent-move { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 0 10px 8px; }
+.agent-move-words { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 18px; color: var(--text-2); }
+.agent-move .btn { min-height: 32px; border-radius: 999px; }
+@media (pointer: coarse) { .agent-move .btn { min-height: 44px; } }
 .agent-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 16px; color: inherit; }
 .agent-item[data-kind="row"] .agent-name { font-size: 14px; line-height: 19px; }
 .agent-item[data-kind="tile"] .agent-name { font-size: 14px; line-height: 18px; }

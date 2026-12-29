@@ -52,3 +52,28 @@ sets it to an existing absolute folder on that computer, or gives the project's 
 changes the project's own folder, files or other agents. Over a link it arrives as
 `chat_resource` for a held chat on a computer the person linked. Tests:
 `the_agent_folder_operation_stays_within_its_chats_project`, `an_agents_folder_is_a_full_path_or_null`.
+
+## Amendment (2026-12-29): a move carries the agent, and it arrives asleep
+
+| Ten lines | |
+|---|---|
+| On the computer that has it | `agent_away/{scope}` `{id, agent, to, stay: held \| sealed}`: nothing of it starts or changes |
+| On the one it goes to | `agent_arrival/{id}` `asleep(bundle) \| awake(agent) \| never`: asleep is one record, not an agent |
+| On the computer the person uses | `agent_move/{project:agent}` `{id, place, session, way: out \| back, step: taking \| starting}`; `agent_owed/{id}` a call still to deliver |
+| On the agent | `AgentRecord.moves`: the ids of the moves it went through |
+| The three calls | `take(id, bundle) -> done`, `start(id) -> started(agent)`, `stop(id, agent) -> done \| moved_on` |
+| Hole 1 | The link is one way, so to bring back, the holder cannot call. The computer the person uses drives both sides |
+| Fix | The holder's local steps are typed calls too: `ready`, `hold(id) -> bundle`, `seal(id)`, `release(id)`. Deleting the sealed copy is `stop` |
+| Hole 2 | "Asleep there: dropped" must hold for the holder's copy too: `stop` deletes a copy held or sealed for this move; `release` adds the id to `moves`, so a later `stop` pauses it instead |
+| May it start | One place, `may_start`: awake (no record), held, sealed. Asleep is no agent, so nothing can start it |
+| Open | If the computer the person uses is gone for good between steps 2 and 3, the copy that arrived stays asleep |
+
+| Item | Decision |
+|---|---|
+| Order | `take` while held; then one write "it lives there" and the seal; then `start`; only after its answer is the sealed copy (schedules, memory, notes) deleted, by a `stop` kept until it is answered |
+| Lost answer | The same call again, on start, on a link change and after growing pauses |
+| Cancel (before the seal) | The holder's copy wakes, the sleeping one is dropped at the next contact |
+| Use it here (after the seal) | This computer's copy runs; the other is told `stop` when it answers. If it ran, its schedules are paused and it stays an agent of its own |
+| What travels | Spec, instructions, mode (the strictest of its chats), schedules, every memory, notes, undelivered messages. Not chats, not the agent's own folder or files |
+| Notes and memory | Joined by id on arrival. Deleted only by `stop`, after the other said it started |
+| Refused before anything changes | The computer does not answer or runs an older ARK; the agent works or asks; a schedule has a limit that cannot travel; the name is taken or there is no room there |

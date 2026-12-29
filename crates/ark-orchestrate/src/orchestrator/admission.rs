@@ -451,6 +451,7 @@ impl Inner {
                         "this agent program cannot yet open an isolated work conversation".into(),
                     ));
                 }
+                self.may_start(&agent)?;
                 Some(agent)
             }
         };
@@ -521,6 +522,9 @@ impl Inner {
             self.check_result_chat(chat)?;
         }
         let mut state = self.state.lock().unwrap();
+        if let Some(a) = &agent {
+            self.may_start(a)?;
+        }
         let (submission, created, item, board, task) =
             self.engine.store.transact_records(project, |tx| {
                 if let Some(value) = tx.get_record(SUBMISSION, &id)? {

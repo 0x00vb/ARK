@@ -83,6 +83,7 @@ mod held;
 mod hub;
 mod lend;
 mod lower;
+mod moving;
 mod persons;
 pub(crate) mod placed;
 mod plugins;
@@ -407,6 +408,29 @@ async fn forward_computer_news(
                 host.emit(json!({ "kind": "sessions", "linked": true }));
             }
             Err(broadcast::error::RecvError::Closed) => return,
+        }
+    }
+}
+
+/// Moves of agents not ended go on at start, when a link changes, and after growing pauses
+/// while one waits.
+async fn resume_moves(
+    host: std::sync::Weak<Host>,
+    mut rx: broadcast::Receiver<()>,
+    waits: Arc<tokio::sync::Notify>,
+) {
+    let mut pause = moving::RETRY.0;
+    loop {
+        let Some(live) = host.upgrade() else { return };
+        let again = live.resume_moves().await;
+        drop(live);
+        tokio::select! {
+            changed = rx.recv() => match changed {
+                Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => pause = moving::RETRY.0,
+                Err(broadcast::error::RecvError::Closed) => return,
+            },
+            () = waits.notified() => pause = moving::RETRY.0,
+            () = tokio::time::sleep(pause), if again => pause = (pause * 2).min(moving::RETRY.1),
         }
     }
 }
@@ -912,6 +936,10 @@ pub struct Host {
     read_places: Mutex<std::collections::HashSet<String>>,
     /// One listing at a time decides which computers to read; none waits for them under it.
     planning: tokio::sync::Mutex<()>,
+    /// One at a time per agent for its moves.
+    moving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// A move was left waiting: it is tried again soon.
+    move_waits: Arc<tokio::sync::Notify>,
     /// One team change at a time (`team.rs`), so two calls never make the same thing twice.
     team_lock: tokio::sync::Mutex<()>,
     /// Chats currently allowed to operate each worker setup terminal. Several windows may
@@ -1545,6 +1573,8 @@ impl Host {
             reading: Mutex::new(Default::default()),
             read_places: Mutex::new(Default::default()),
             planning: tokio::sync::Mutex::new(()),
+            moving: Mutex::new(Default::default()),
+            move_waits: Arc::default(),
             worker_setup_owners: Mutex::new(Default::default()),
             copy_locks: Mutex::new(Default::default()),
             computers: Default::default(),
@@ -1584,6 +1614,11 @@ impl Host {
         host.notify_soon();
         // A linked runtime's list changed: windows read it again.
         tokio::spawn(forward_links(Arc::downgrade(&host), host.links.subscribe()));
+        tokio::spawn(resume_moves(
+            Arc::downgrade(&host),
+            host.links.subscribe(),
+            host.move_waits.clone(),
+        ));
         // A joined computer's chat changed: phones following its agents read it again.
         tokio::spawn(forward_computer_news(
             Arc::downgrade(&host),
@@ -4268,6 +4303,12 @@ impl Host {
                 let change = Self::folder_change(input.get("path"), false)?;
                 self.agent_folder_of(&o, &s("agent"), change)
             }
+            O::AgentCarry => {
+                let o = self.resource_orchestrator(&r).await?;
+                Ok(serde_json::to_value(
+                    o.carry(serde_json::from_value(input)?).await,
+                )?)
+            }
             O::LowerAgents => {
                 let o = self.resource_orchestrator(&r).await?;
                 self.lower_agents(&o, &project, input).await
@@ -6031,7 +6072,8 @@ impl Host {
             "agent_end" | "agent_restore" => {
                 let project = s("project");
                 let agent = s("agent");
-                if method == "agent_end" && self.placed_end(&project, &agent).await? {
+                let forget = params["forget"] == true;
+                if method == "agent_end" && self.placed_end(&project, &agent, forget).await? {
                     return Ok(Some(json!({})));
                 }
                 if method == "agent_restore" && self.placed_restore(&project, &agent).await? {

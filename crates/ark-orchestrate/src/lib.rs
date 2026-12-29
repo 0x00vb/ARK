@@ -116,8 +116,11 @@ pub enum OrchError {
     Provider(#[from] ark_model::ProviderError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Move(#[from] MoveRefusal),
 }
 
+pub use orchestrator::{Away, Bundle, Carry, MoveRefusal, Reply, Stay};
 pub use plugin_tools::{PLUGINS_GUIDE, PLUGINS_OFFER};
 pub use schedule::ScheduleRunReceipt;
 pub use section_tools::{

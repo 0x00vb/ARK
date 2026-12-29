@@ -6,6 +6,8 @@ use crate::{Result, Store, StoreError};
 
 const KIND: &str = "project_memory";
 const MAX_RECORDS: usize = 512;
+/// The most memory records one project keeps.
+pub const MEMORY_MAX: usize = MAX_RECORDS;
 /// Active lessons one project keeps for each of the three scopes (ADR 0166).
 pub const LESSONS_PER_SCOPE: usize = 24;
 /// A lesson nobody confirmed for this long is retired when the next one is written.
@@ -66,6 +68,7 @@ fn read(db: &Connection, project: &ProjectId, id: &str) -> Result<ProjectMemory>
 }
 
 fn write(db: &Connection, memory: &ProjectMemory) -> Result<()> {
+    crate::not_moving(db, &memory.project)?;
     db.execute(
         "INSERT OR REPLACE INTO records(kind,id,scope,updated_at,json) VALUES(?1,?2,?3,?4,?5)",
         params![
@@ -132,10 +135,94 @@ fn activate(
     Ok(())
 }
 
+/// What an agent move does with the chat, memory and notes of the agent's project.
+pub enum Belongings<'a> {
+    Keep,
+    /// Delete its memory and notes: the other computer has them.
+    Purge,
+    /// Join what arrived to what is here, by id.
+    Arrive {
+        session: (&'a str, &'a serde_json::Value),
+        memories: &'a [ProjectMemory],
+        notes: &'a [ark_core::Note],
+    },
+}
+
 impl Store {
     /// Active and pending memory only. Retired records remain addressable by exact id.
     pub fn project_memories(&self, project: &ProjectId) -> Result<Vec<ProjectMemory>> {
         scoped(&self.db.lock().unwrap(), project)
+    }
+
+    /// Every memory of `project`, the rejected, superseded and forgotten ones too.
+    pub fn all_memories(&self, project: &ProjectId) -> Result<Vec<ProjectMemory>> {
+        let db = self.db.lock().unwrap();
+        let mut stmt =
+            db.prepare("SELECT json FROM records WHERE kind=?1 AND scope=?2 ORDER BY rowid")?;
+        let rows = stmt.query_map(params![KIND, project.as_str()], |row| {
+            row.get::<_, String>(0)
+        })?;
+        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+    }
+
+    /// The one write of an agent move (ADR 0114): `put` and `delete` records and what the
+    /// agent knows in its own project `scope`, all or nothing.
+    pub fn move_agent(
+        &self,
+        scope: &ProjectId,
+        put: &[(&str, &str, &str, &serde_json::Value)],
+        delete: &[(&str, &str)],
+        belongings: Belongings,
+    ) -> Result<()> {
+        let mut db = self.db.lock().unwrap();
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = crate::rfc(OffsetDateTime::now_utc());
+        for (kind, id) in delete {
+            tx.execute(
+                "DELETE FROM records WHERE kind=?1 AND id=?2",
+                params![kind, id],
+            )?;
+        }
+        for (kind, id, owner, value) in put {
+            tx.execute(
+                "INSERT OR REPLACE INTO records(kind,id,scope,updated_at,json) VALUES(?1,?2,?3,?4,?5)",
+                params![kind, id, owner, now, serde_json::to_string(value)?],
+            )?;
+        }
+        match belongings {
+            Belongings::Keep => {}
+            Belongings::Purge => {
+                tx.execute(
+                    "DELETE FROM records WHERE kind=?1 AND scope=?2",
+                    params![KIND, scope.as_str()],
+                )?;
+                tx.execute("DELETE FROM notes WHERE project_id=?1", [scope.as_str()])?;
+            }
+            Belongings::Arrive {
+                session: (chat, record),
+                memories,
+                notes,
+            } => {
+                tx.execute(
+                    "INSERT OR REPLACE INTO sessions(id, project_id, updated_at, json) VALUES(?1, ?2, ?3, ?4)",
+                    params![chat, scope.as_str(), now, serde_json::to_string(record)?],
+                )?;
+                for memory in memories {
+                    // A forgotten memory has no topic and no words left to check.
+                    if memory.state != MemoryState::Forgotten {
+                        checked_text(&memory.topic, &memory.body)?;
+                    }
+                    let mut memory = memory.clone();
+                    memory.project = scope.clone();
+                    write(&tx, &memory)?;
+                }
+                for note in notes {
+                    crate::write_note(&tx, scope, note)?;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn project_memory(&self, project: &ProjectId, id: &str) -> Result<ProjectMemory> {

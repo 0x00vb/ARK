@@ -36,6 +36,10 @@ pub(crate) fn allowed(method: &str, params: &Value) -> Result<(), String> {
         ));
     }
     match method {
+        // Moving an agent is for the person's own computers, never another person's.
+        "chat_resource" if params["operation"]["kind"] == "agent_carry" => {
+            Err("A member does not move agents".into())
+        }
         "chat_resource" => crate::hub_scope::resource_allowed(params).map_err(|why| {
             why.replace("the runtime this computer joined", "a computer that joined")
         }),

@@ -142,6 +142,8 @@ pub enum ResourceOperationKind {
     AgentConversations,
     AgentConversationStart,
     AgentFolder,
+    /// One call of a move of an agent to this computer or from it (ADR 0114).
+    AgentCarry,
     /// Chats of agents of this computer go from Auto to Ask first, for the person's agent on
     /// another computer that they asked (ADR 0175). Only lowering.
     LowerAgents,
@@ -270,6 +272,7 @@ impl ResourceOperationKind {
             | O::AgentConversations
             | O::AgentConversationStart
             | O::AgentFolder
+            | O::AgentCarry
             | O::LowerAgents
             | O::Profiles
             | O::Grants

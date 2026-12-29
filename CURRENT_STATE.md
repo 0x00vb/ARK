@@ -1,3 +1,13 @@
+# Branch move: moving an agent carries it, and it arrives asleep (2026-12-29)
+
+| Item | State |
+|---|---|
+| Change | ADR 0114 amendment. `ark-orchestrate/src/orchestrator/moving.rs`, `ark-ui/src/host/moving.rs`, resource operation `agent_carry` |
+| Tests | `crates/ark-ui/tests/places/moving.rs` cuts every write and call of a move, by error and by killing the process: 208 rows pass. `ark-store`, `ark-orchestrate`, `ark-interact`, `ark-ui` 1404 pass, clippy, hygiene, sidebar page tests |
+| Not run | `scripts/ci.sh`, the benchmark, the whole page suite |
+| Open | The destination holds a sleeping copy for good when this computer is lost between "it lives there" and "start" |
+| Not verified | Two real computers, a slow link, a phone |
+
 # Core 0.76.2: a project's heading acts on all its agents (2026-12-29)
 
 | Item | State |

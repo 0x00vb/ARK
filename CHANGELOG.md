@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `ark_orchestrate::AgentRecord` has a new field, `moves`, and `OrchError` a new variant, `Move`: a struct literal and an exhaustive match need them.
+
+### Changed
+
+- Moving an agent to another computer, or back, takes its schedules, memory, notes and mode with it. It arrives asleep and starts only after the first computer let go of it, so it cannot run twice by accident (ADR 0114, amendment). The agent's row says when a move waits, with Cancel or Use it here. An agent on a computer that does not answer can be taken off the list. A computer on an older ARK refuses before anything changes.
+
 ## [0.76.2] - 2026-12-29
 
 ### Added

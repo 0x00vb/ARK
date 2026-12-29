@@ -1,7 +1,6 @@
 //! Agents that run on another computer the person picked (ADR 0114).
 //!
-//! An agent has one home. Moving it spawns its spec on the target computer, keeps a record of
-//! where it went, and ends it here (its old chats stay readable here). Operations on it then
+//! An agent has one home; moving it is in `moving.rs`. Operations on a moved one
 //! cross the link as resource operations of a chat held there: the chat only anchors the
 //! project replica, so no new route exists.
 
@@ -15,7 +14,7 @@ use ark_interact::held::HeldChat;
 use ark_interact::links::State;
 use ark_sdk::prelude::ark_runtime::worker::WorkerState;
 
-const PLACED: &str = "placed_agent";
+pub(super) const PLACED: &str = "placed_agent";
 
 /// A placed agent that was deleted, kept so that Undo can bring it back on its computer.
 const ENDED: &str = "placed_agent_ended";
@@ -82,7 +81,7 @@ impl Placed {
 }
 
 impl Host {
-    fn placed_get(&self, project: &str, agent: &str) -> Option<Placed> {
+    pub(super) fn placed_get(&self, project: &str, agent: &str) -> Option<Placed> {
         placed_read(&self.engine.store, project, agent)
     }
 
@@ -106,7 +105,7 @@ impl Host {
         })
     }
 
-    fn placed_keep(&self, placed: &Placed) -> anyhow::Result<()> {
+    pub(super) fn placed_keep(&self, placed: &Placed) -> anyhow::Result<()> {
         self.placed_reads_drop(&Placed::key(&placed.project, &placed.record.name));
         let _held = placed_lock();
         placed_write(&self.engine.store, placed)
@@ -196,7 +195,7 @@ impl Host {
     }
 
     /// An agent's folder on the computer that holds it: `change` as in `agent_folder_of`.
-    async fn place_folder(
+    pub(super) async fn place_folder(
         &self,
         chat: &HeldChat,
         agent: &str,
@@ -354,7 +353,7 @@ impl Host {
 
     /// Whether the computer offers the model an agent runs with. When it does not answer in
     /// time the model stays: the move is not the place to guess.
-    async fn place_offers(&self, chat: &HeldChat, model: Option<&str>) -> bool {
+    pub(super) async fn place_offers(&self, chat: &HeldChat, model: Option<&str>) -> bool {
         let Some(spec) = model.filter(|m| !m.is_empty()) else {
             return true;
         };
@@ -379,7 +378,7 @@ impl Host {
 
     /// The chat held on `place` that names `project`'s replica there: one that exists, else a
     /// new one. A project too large to send without asking stops the move.
-    async fn place_anchor(
+    pub(super) async fn place_anchor(
         self: &Arc<Self>,
         place: &str,
         project: &Project,
@@ -467,6 +466,7 @@ impl Host {
                 }),
             }));
         }
+        self.show_moves(list);
         list.sort_by_key(|row| std::cmp::Reverse(row["updated_ms"].as_u64().unwrap_or(0)));
         Ok(rows)
     }
@@ -702,39 +702,11 @@ impl Host {
         remember_in(&self.engine.store, seen, record, folder)
     }
 
-    /// `agent_move {agent, project, place}`: `place` is a link's name, or null for this
-    /// computer. Asking for where the agent already is changes nothing.
-    pub(super) async fn agent_move(self: &Arc<Self>, params: &Value) -> anyhow::Result<Value> {
-        let agent = params["agent"].as_str().unwrap_or("").to_string();
-        let project = self.top_project(params["project"].as_str().unwrap_or(""))?;
-        let to = params["place"].as_str().filter(|p| !p.is_empty());
-        let from = self.placed_get(project.id.as_str(), &agent);
-        if let Some(at) = from.as_ref().filter(|p| p.mirror) {
-            anyhow::ensure!(
-                to == Some(at.place.as_str()),
-                "`{agent}` lives on {}: move it there",
-                at.place
-            );
-            return Ok(json!({ "agent": agent, "place": to, "session": at.session }));
-        }
-        let mut session = None;
-        match (from, to) {
-            (Some(at), Some(to)) if at.place == to => {
-                self.settle_away(&project, &agent).await?;
-                session = Some(at.session);
-            }
-            (Some(at), Some(to)) => {
-                self.bring_back(&project, at).await?;
-                session = Some(self.send_away(&project, &agent, to).await?);
-            }
-            (Some(at), None) => self.bring_back(&project, at).await?,
-            (None, Some(to)) => session = Some(self.send_away(&project, &agent, to).await?),
-            (None, None) => {}
-        }
-        Ok(json!({ "agent": agent, "place": to, "session": session }))
-    }
-
-    async fn local_agent(&self, project: &Project, agent: &str) -> anyhow::Result<AgentRecord> {
+    pub(super) async fn local_agent(
+        &self,
+        project: &Project,
+        agent: &str,
+    ) -> anyhow::Result<AgentRecord> {
         self.siblings
             .project_orchestrator(&project.id)?
             .agents()
@@ -743,8 +715,9 @@ impl Host {
             .ok_or_else(|| anyhow::anyhow!("no agent `{agent}` in `{}`", project.id))
     }
 
-    /// End the agent here once a computer holds it (also finishes a move that stopped there).
-    async fn settle_away(&self, project: &Project, agent: &str) -> anyhow::Result<()> {
+    /// End the agent here once a computer holds it (finishes a move ARK 0.76.2 or earlier
+    /// stopped half way).
+    pub(super) async fn settle_away(&self, project: &Project, agent: &str) -> anyhow::Result<()> {
         let o = self.siblings.project_orchestrator(&project.id)?;
         if self.local_agent(project, agent).await?.state != AgentState::Terminated {
             self.control_on(
@@ -758,97 +731,23 @@ impl Host {
         Ok(())
     }
 
-    async fn send_away(
-        self: &Arc<Self>,
-        project: &Project,
-        agent: &str,
-        place: &str,
-    ) -> anyhow::Result<String> {
-        let local = self.local_agent(project, agent).await?;
-        anyhow::ensure!(
-            local.state != AgentState::Terminated,
-            "no agent `{agent}` in `{}`",
-            project.id
-        );
-        let chat = self.place_anchor(place, project).await?;
-        let mut there = self.place_agents(&chat).await?;
-        if !there
-            .iter()
-            .any(|a| a.name == agent && a.state != AgentState::Terminated)
-        {
-            let mut spec = local.spec.clone();
-            if !self.place_offers(&chat, spec.model.as_deref()).await {
-                spec.model = None;
-            }
-            let spawned = self
-                .place_op(
-                    &chat,
-                    ResourceOperationKind::SpawnAgent,
-                    json!({ "spec": spec }),
-                )
-                .await?;
-            there = vec![serde_json::from_value(spawned)?];
-        }
-        let record = there
-            .into_iter()
-            .find(|a| a.name == agent)
-            .ok_or_else(|| anyhow::anyhow!("{place} did not start `{agent}`"))?;
-        let folder = match self.place_folder(&chat, agent, None).await {
-            Ok(folder) => Some(folder),
-            Err(error) => {
-                tracing::warn!(%error, %place, "could not read a moved agent's folder");
-                None
-            }
-        };
-        self.placed_keep(&Placed {
-            project: project.id.as_str().to_string(),
-            place: place.to_string(),
-            session: chat.session.clone(),
-            record,
-            own_folder: folder.as_ref().is_some_and(|f| f.1),
-            folder: folder.map(|f| f.0),
-            mirror: false,
-            preview: String::new(),
-        })?;
-        self.settle_away(project, agent).await?;
-        Ok(chat.session)
-    }
-
-    async fn bring_back(&self, project: &Project, placed: Placed) -> anyhow::Result<()> {
-        let agent = placed.record.name.clone();
-        let chat = self
-            .held_chat(&placed.session)
-            .ok_or_else(|| anyhow::anyhow!("{} no longer holds `{agent}`", placed.place))?;
-        let there = self
-            .place_agents(&chat)
-            .await?
-            .into_iter()
-            .find(|a| a.name == agent && a.state != AgentState::Terminated);
-        let spec = there
-            .as_ref()
-            .map_or(placed.record.spec.clone(), |a| a.spec.clone());
-        let o = self.siblings.project_orchestrator(&project.id)?;
-        let here = self.local_agent(project, &agent).await;
-        if here.map_or(true, |a| a.state == AgentState::Terminated) {
-            self.control_on(&o, Control::Spawn(Box::new(spec))).await?;
-        }
-        if there.is_some() {
-            self.place_op(
-                &chat,
-                ResourceOperationKind::TerminateAgent,
-                json!({ "agent": agent }),
-            )
-            .await?;
-        }
-        self.placed_forget(project.id.as_str(), &agent)?;
-        Ok(())
-    }
-
     /// Delete an agent that runs on another computer: it ends there and is forgotten here.
-    pub(super) async fn placed_end(&self, project: &str, agent: &str) -> anyhow::Result<bool> {
+    pub(super) async fn placed_end(
+        &self,
+        project: &str,
+        agent: &str,
+        forget: bool,
+    ) -> anyhow::Result<bool> {
+        self.not_moving(project, agent)?;
         let Some(placed) = self.placed_get(project, agent) else {
             return Ok(false);
         };
+        // Its computer may be gone for good: taken off this list, it stays there.
+        if forget {
+            ended_keep(&self.engine.store, &placed)?;
+            self.placed_forget(project, agent)?;
+            return Ok(true);
+        }
         let chat = self
             .held_chat(&placed.session)
             .ok_or_else(|| anyhow::anyhow!("{} no longer holds `{agent}`", placed.place))?;
@@ -1344,10 +1243,22 @@ fn refreshed(
 
 /// A computer on an older version does not know an operation, or does not take it from another
 /// computer: say the one thing that helps.
+/// A computer whose ARK does not know what it was asked.
+#[derive(Debug)]
+pub(super) struct Older(String);
+
+impl std::fmt::Display for Older {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Update ARK on {} to do this from here", self.0)
+    }
+}
+
+impl std::error::Error for Older {}
+
 fn older(place: &str, error: anyhow::Error) -> anyhow::Error {
     let words = error.to_string();
     if words.contains("unknown variant") || words.starts_with("That operation is not open to") {
-        anyhow::anyhow!("Update ARK on {place} to do this from here")
+        Older(place.into()).into()
     } else {
         error
     }

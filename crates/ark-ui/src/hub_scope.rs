@@ -110,6 +110,7 @@ pub(crate) fn crosses(operation: ResourceOperationKind) -> bool {
         | O::AgentConversations
         | O::AgentConversationStart
         | O::AgentFolder
+        | O::AgentCarry
         | O::SubmitTask
         | O::CancelTask
         | O::Schedules

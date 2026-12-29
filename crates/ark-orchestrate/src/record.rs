@@ -443,6 +443,9 @@ pub struct AgentRecord {
     pub unattended_day: String,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub unattended_tokens: u64,
+    /// The moves this agent went through, oldest first (ADR 0114).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<String>,
 }
 
 impl AgentRecord {

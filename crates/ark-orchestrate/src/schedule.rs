@@ -849,6 +849,15 @@ impl ScheduleRecord {
         self.next_ms.map(|n| self.when.label(n))
     }
 
+    pub(crate) fn continuing(&self) -> bool {
+        self.continue_next
+    }
+
+    /// Its runs here are counted again from the next one.
+    pub(crate) fn forget_counted(&mut self) {
+        self.counted = None;
+    }
+
     pub fn paused(&self) -> bool {
         self.paused
     }

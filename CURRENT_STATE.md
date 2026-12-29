@@ -1,8 +1,16 @@
+# Core 0.76.1: a new person writes at once (2026-12-29)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.76.1 (2026-12-29), over v0.76.0. Page code only |
+| Change | With no agent: a question and the message box (`first.js`); a pasted picture reaches the box in every chat |
+| Not verified | The signed-in web app with every computer away; a real phone; a live model |
+
 # Core 0.76.0: a rail beside the list, one line for changed files, plugins anyone's agent can change (2026-12-29)
 
 | Item | State |
 |---|---|
-| Latest tag | v0.76.0 (2026-12-29), over v0.75.0 |
+| Tag | v0.76.0 (2026-12-29), over v0.75.0 |
 | Asked | The owner (2026-12-29): double sidebar, bots by project, a bot's chats only while they matter, Send always there, no file cards, POS that is easy and any agent can change |
 | Change | ADR 0180 (rail), 0034 amended (`ark.diff`, Restore compares first), 0174 amended (tabs, changed versions), `names_a_file` in the harness |
 | Found by ARK's own agents | A task was done with no call made (cto, codex, one step) |

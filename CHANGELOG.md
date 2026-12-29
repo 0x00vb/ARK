@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.76.1] - 2026-12-29
+
 ### Added
 
 - An app with only its agents and none yet shows a first screen: one question, the chat's message box and three examples. It needs `ark.newAgent({ start })`; without it the New agent button stays.

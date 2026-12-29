@@ -2,11 +2,11 @@
 
 | Item | State |
 |---|---|
-| Change | ADR 0114 amendment. `ark-orchestrate/src/orchestrator/moving.rs`, `ark-ui/src/host/moving.rs`, resource operation `agent_carry` |
-| Tests | `crates/ark-ui/tests/places/moving.rs` cuts every write and call of a move, by error and by killing the process: 208 rows pass. `ark-store`, `ark-orchestrate`, `ark-interact`, `ark-ui` 1404 pass, clippy, hygiene, sidebar page tests |
+| Change | ADR 0114 amendment. `ark-orchestrate/src/orchestrator/moving.rs`, `ark-ui/src/host/moving.rs`, resource operation `agent_carry`, `agent_move` in `hello`. Fifth review's B1 to B5 and S1 to S10 fixed |
+| Tests | `crates/ark-ui/tests/places/moving.rs` cuts every write and call of a move, by error and by killing the process; one test for each review finding. `crates/ark-ui/tests/hub.rs`, sidebar page tests |
 | Not run | `scripts/ci.sh`, the benchmark, the whole page suite |
-| Open | The destination holds a sleeping copy for good when this computer is lost between "it lives there" and "start" |
 | Not verified | Two real computers, a slow link, a phone |
+| Open | S11 of the review: no "Waiting for" screen in `design/ARK.html`; the iPhone app does not know `move` or `use_here` |
 
 # Core 0.77.0: the Vault (ADR 0179) (2026-12-29)
 

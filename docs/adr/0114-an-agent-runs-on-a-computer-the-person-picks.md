@@ -58,15 +58,15 @@ changes the project's own folder, files or other agents. Over a link it arrives 
 | Ten lines | |
 |---|---|
 | On the computer that has it | `agent_away/{scope}` `{id, agent, to, stay: held \| sealed}`: nothing of it starts or changes |
-| On the one it goes to | `agent_arrival/{id}` `asleep(bundle) \| awake(agent) \| never`: asleep is one record, not an agent |
-| On the computer the person uses | `agent_move/{project:agent}` `{id, place, session, way: out \| back, step: taking \| starting}`; `agent_owed/{id}` a call still to deliver |
+| On the one it goes to | `agent_arrival/{id}` `asleep(bundle, from, since) \| awake(agent) \| never`: asleep is one record, not an agent. It is listed as "Waiting for" the first computer, with "Use it here" |
+| On the computer the person uses | `agent_move/{project:agent}` `{id, place, runtime, session, way: out \| back, step: taking \| starting, refused}`; `agent_owed/{id}` a call still to deliver |
 | On the agent | `AgentRecord.moves`: the ids of the moves it went through |
-| The three calls | `take(id, bundle) -> done`, `start(id) -> started(agent)`, `stop(id, agent) -> done \| moved_on` |
+| The three calls | `take(id, from, bundle) -> done`, `start(id) -> started(agent)`, `stop(id, agent) -> done` |
 | Hole 1 | The link is one way, so to bring back, the holder cannot call. The computer the person uses drives both sides |
-| Fix | The holder's local steps are typed calls too: `ready`, `hold(id) -> bundle`, `seal(id)`, `release(id)`. Deleting the sealed copy is `stop` |
-| Hole 2 | "Asleep there: dropped" must hold for the holder's copy too: `stop` deletes a copy held or sealed for this move; `release` adds the id to `moves`, so a later `stop` pauses it instead |
+| Fix | The holder's local steps are typed calls too: `hold(id) -> bundle`, `seal(id)`, `release(id)`. Deleting the sealed copy is `stop` |
+| Hole 2 | "Asleep there: dropped" must hold for the holder's copy too: `stop` deletes a copy held or sealed for this move; `release` adds the id to `moves`, so a later `stop` pauses it instead. It also notes the id as `never`, so a `hold` that arrives late is refused |
 | May it start | One place, `may_start`: awake (no record), held, sealed. Asleep is no agent, so nothing can start it |
-| Open | If the computer the person uses is gone for good between steps 2 and 3, the copy that arrived stays asleep |
+| First computer gone | The copy that arrived is started by the person where it is. A later `start` answers that it is awake, a later `stop` pauses it |
 
 | Item | Decision |
 |---|---|
@@ -74,6 +74,15 @@ changes the project's own folder, files or other agents. Over a link it arrives 
 | Lost answer | The same call again, on start, on a link change and after growing pauses |
 | Cancel (before the seal) | The holder's copy wakes, the sleeping one is dropped at the next contact |
 | Use it here (after the seal) | This computer's copy runs; the other is told `stop` when it answers. If it ran, its schedules are paused and it stays an agent of its own |
+| The way out | Needs no chat on the other computer, so it works when that computer was removed |
+| May also run on X | Said after "Use it here" until the person dismisses it or removes that computer. A copy that moved further refuses `stop`, which stays owed |
+| Checked by `take` | All that `start` needs: profile, program, model, name and limits. A model the computer does not offer is dropped, both ways. A refusal is before the seal |
+| A start refused | The row says why, in place of "Waiting for" |
+| One computer to another | Refused: bring it here first |
+| A sealed copy of the same name | Replaced only by the agent it became (its `moves` holds the sealed move). Ids of schedules and memory kept there for another agent refuse the move |
+| Sign-ins | "Always for this agent" is dropped when an agent is made again under the name, or arrives and is not the one that left |
+| A runtime this computer joined | Refused `agent_carry`, as `lower_agents` is: what a move brings counts as the person's. Such a computer is not offered as a destination |
 | What travels | Spec, instructions, mode (the strictest of its chats), schedules, every memory, notes, undelivered messages. Not chats, not the agent's own folder or files |
 | Notes and memory | Joined by id on arrival. Deleted only by `stop`, after the other said it started |
-| Refused before anything changes | The computer does not answer or runs an older ARK; the agent works or asks; a schedule has a limit that cannot travel; the name is taken or there is no room there |
+| Refused before anything is copied | The computer does not answer or runs an older ARK (its `hello` has no `agent_move`) |
+| Refused with nothing changed, after the project may have been copied | The agent works or asks; a schedule has files, tasks to wait for, rules or a board item; the name is taken, there is no room, or an id is taken there. Token, time and step limits travel |

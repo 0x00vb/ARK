@@ -203,6 +203,26 @@ impl Up {
         })
     }
 
+    /// A with B as a computer it keeps, which the person can remove.
+    fn a_keeping(dir: std::path::PathBuf, port: u16, token: String) -> Up {
+        Up::new(move || {
+            Box::pin(async move {
+                let (a, _) = ArkUi::new(app(&dir, "A", Arc::default()))
+                    .computers(ark_ui::computers::ComputerSetup {
+                        contract: Arc::new(NoProgram),
+                        build: Arc::new(|_| anyhow::bail!("no build")),
+                        secrets: Arc::new(ark_sdk::prelude::ark_connect::MemorySecrets::default()),
+                        ssh_config: None,
+                    })
+                    .keep_computer("vps", &format!("http://127.0.0.1:{port}"), &token)
+                    .open()
+                    .await
+                    .unwrap();
+                (a, 0)
+            })
+        })
+    }
+
     fn a(dir: std::path::PathBuf, link: &'static str, port: u16, token: String) -> Up {
         Up::new(move || Box::pin(async move { (open_a(&dir, link, port, &token).await, 0) }))
     }
@@ -727,9 +747,9 @@ fn cuts(back: bool) -> Vec<At> {
     write(A, false, "records", "kind='agent_owed'");
     write(A, true, "records", "kind='agent_owed'");
     let calls: &[&str] = if back {
-        &["ready", "hold", "seal", "stop"]
+        &["hold", "seal", "stop"]
     } else {
-        &["ready", "take", "start"]
+        &["take", "start"]
     };
     for name in calls {
         for lose in [false, true] {
@@ -1115,7 +1135,7 @@ async fn a_move_that_is_refused_changes_nothing() {
     let schedule = furnished(&world).await;
     for (call, answer, words) in [
         (
-            "ready",
+            "take",
             json!({"ok": false, "error": "unknown variant `agent_carry`"}),
             "Update ARK on vps",
         ),
@@ -1135,11 +1155,11 @@ async fn a_move_that_is_refused_changes_nothing() {
         untouched(&world, &schedule).await;
     }
 
-    // A schedule with a limit of its own cannot travel.
+    // A schedule tied to something here cannot travel.
     let store = ark_store::Store::open(world.dirs[0].path()).unwrap();
     let (id, mut row) = world.records(0, "orch_schedule").remove(0);
     let whole = row.clone();
-    row["task"]["budget"] = json!({"max_tokens": 1000});
+    row["task"]["after"] = json!(["t-1"]);
     let project = world.scope_of(0, "orch_schedule", &id);
     store
         .put_record("orch_schedule", &id, &project, &row)
@@ -1148,7 +1168,7 @@ async fn a_move_that_is_refused_changes_nothing() {
     world.open_a("vps").await;
     let said = world.to(Some("vps")).await.unwrap_err();
     assert!(
-        said.contains("\"report\"") && said.contains("limit"),
+        said.contains("\"report\"") && said.contains("wait for"),
         "{said}"
     );
     assert!(world.quiet());
@@ -1247,7 +1267,7 @@ async fn use_it_here_is_said_until_the_other_computer_hears_it_even_under_a_new_
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_copy_that_moved_on_before_it_heard_is_said_once() {
+async fn a_copy_that_moved_on_before_it_heard_is_said_until_dismissed() {
     let world = World::new().await;
     furnished(&world).await;
     world.proxy.always(&["start"], Fate::Lose);
@@ -1280,17 +1300,15 @@ async fn a_copy_that_moved_on_before_it_heard_is_said_once() {
     world.open_b();
     world.proxy.heal();
     link_up(world.a(), "vps").await;
-    until("B to answer", async || {
-        world
-            .records(0, "agent_owed")
-            .iter()
-            .any(|(_, o)| o["moved_on"] == true)
-    })
-    .await;
+    // B answers that it cannot say: the line stays, however often it is listed.
+    for _ in 0..2 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let rows = World::rows(world.a()).await;
+        assert!(rows.iter().any(|r| r["also_on"] == "vps"), "{rows:?}");
+    }
+    world.ask("scout", json!({"dismiss": true})).await.unwrap();
     let rows = World::rows(world.a()).await;
-    assert!(rows.iter().any(|r| r["moved_on"] == "vps"), "{rows:?}");
-    let rows = World::rows(world.a()).await;
-    assert!(rows.iter().all(|r| r["moved_on"].is_null()), "{rows:?}");
+    assert!(rows.iter().all(|r| r["also_on"].is_null()), "{rows:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1435,4 +1453,369 @@ async fn a_move_to_a_full_computer_is_refused() {
     assert!(world.records(0, "agent_move").is_empty());
     assert!(!world.has(0, "scout").unwrap().away);
     assert_eq!(world.runners(&schedule), [0]);
+}
+
+/// Changes a stored record of computer `i` and starts that computer again.
+async fn rewrite(
+    world: &mut World,
+    i: usize,
+    kind: &str,
+    agent: &str,
+    change: impl Fn(&mut Value),
+) {
+    let (id, mut row) = world
+        .records(i, kind)
+        .into_iter()
+        .find(|(_, r)| r["name"] == agent || r["agent"] == agent)
+        .unwrap();
+    let scope = world.scope_of(i, kind, &id);
+    change(&mut row);
+    if i == 0 {
+        world.a = None;
+    } else {
+        world.b = None;
+    }
+    ark_store::Store::open(world.dirs[i].path())
+        .unwrap()
+        .put_record(kind, &id, &scope, &row)
+        .unwrap();
+    if i == 0 {
+        world.open_a("vps").await;
+    } else {
+        world.open_b();
+        link_up(world.a(), "vps").await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_arrived_from_a_computer_that_is_gone_can_be_used_where_it_is() {
+    let mut world = World::new().await;
+    let schedule = furnished(&world).await;
+    // B saves it; A seals its copy and is lost before B hears `start`.
+    world.proxy.always(&["start"], Fate::Cut);
+    assert_eq!(world.to(Some("vps")).await.unwrap()["waiting"], "vps");
+    world.a = None;
+    let rows = World::rows(world.b()).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["move"]["action"], "use_here", "{rows:?}");
+    assert!(rows[0]["move"]["on"]
+        .as_str()
+        .is_some_and(|n| !n.is_empty()));
+    let project = rows[0]["project"].as_str().unwrap();
+    world
+        .b()
+        .call(
+            "agent_move",
+            json!({"agent":"scout","project":project,"use_here":true}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(world.runners(&schedule), [1]);
+    assert!(world.has(1, "scout").unwrap().complete(&schedule));
+    assert_eq!(World::run_on(world.b()).await, 1);
+    let rows = World::rows(world.b()).await;
+    assert!(rows.len() == 1 && rows[0]["move"].is_null(), "{rows:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_way_out_stays_when_the_computer_is_removed() {
+    for (cut, ask) in [
+        ("start", json!({"use_here": true})),
+        ("take", json!({"cancel": true})),
+    ] {
+        let mut world = World::new().await;
+        let schedule = furnished(&world).await;
+        world.a = None;
+        let dir = world.dirs[0].path().into();
+        world.a = Some(Up::a_keeping(dir, world.proxy.port, world.token.clone()));
+        link_up(world.a(), "vps").await;
+        world.proxy.rule(move |body| match is_call(body, cut) {
+            true => Fate::Cut,
+            false => Fate::Pass,
+        });
+        assert_eq!(world.to(Some("vps")).await.unwrap()["waiting"], "vps");
+        world
+            .a()
+            .call("computer_remove", json!({"name":"vps","here_only":true}))
+            .await
+            .unwrap();
+        world.ask("scout", ask).await.expect(cut);
+        assert_eq!(world.runners(&schedule), [0], "{cut}");
+        assert_eq!(World::run_on(world.a()).await, 1, "{cut}");
+        // The line about that computer goes with it.
+        let rows = World::rows(world.a()).await;
+        assert!(rows.len() == 1 && rows[0]["also_on"].is_null(), "{rows:?}");
+        assert!(rows[0]["move"].is_null(), "{rows:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_the_other_computer_lacks_is_dropped_before_anything_is_sealed() {
+    let mut world = World::new().await;
+    let schedule = furnished(&world).await;
+    let lacking = |r: &mut Value| r["spec"]["model"] = json!("nowhere:big");
+    rewrite(&mut world, 0, "orch_agent", "scout", lacking).await;
+    let said = world.to(Some("vps")).await.unwrap();
+    assert!(said["waiting"].is_null(), "{said}");
+    assert_eq!(world.runners(&schedule), [1]);
+    rewrite(&mut world, 1, "orch_agent", "scout", lacking).await;
+    let said = world.to(None).await.unwrap();
+    assert!(said["waiting"].is_null(), "{said}");
+    assert_eq!(world.runners(&schedule), [0]);
+    assert!(world.quiet());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_profile_the_other_computer_lacks_refuses_the_move_back() {
+    let mut world = World::new().await;
+    let schedule = furnished(&world).await;
+    world.to(Some("vps")).await.unwrap();
+    rewrite(&mut world, 1, "orch_agent", "scout", |r| {
+        r["spec"]["profile_name"] = json!("only-there")
+    })
+    .await;
+    let said = world.to(None).await.unwrap_err();
+    assert!(said.contains("no profile"), "{said}");
+    assert!(world.quiet(), "{:?}", world.records(0, "agent_move"));
+    assert_eq!(world.runners(&schedule), [1]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sign_in_allowed_for_an_agent_is_not_given_to_another_of_its_name() {
+    let world = World::new().await;
+    furnished(&world).await;
+    let project = project_of(world.a()).await;
+    let allow = |world: &World, i: usize, project: &str| {
+        let class = "vault-sign-in:example.com@agent:scout";
+        ark_store::Store::open(world.dirs[i].path())
+            .unwrap()
+            .put_record(
+                "approval_grant",
+                &format!("{project}/{class}"),
+                project,
+                &json!({"class":class,"action":"sign in","preview":"","granted_at":"2026-12-29T00:00:00Z"}),
+            )
+            .unwrap();
+    };
+    let granted = |world: &World, i: usize| world.records(i, "approval_grant").len();
+    allow(&world, 0, &project);
+    world.to(Some("vps")).await.unwrap();
+    // The same agent coming back keeps what it was allowed.
+    world.to(None).await.unwrap();
+    assert_eq!(granted(&world, 0), 1);
+    world.to(Some("vps")).await.unwrap();
+    // Taken off the list here, and a new one of its name is made.
+    world
+        .a()
+        .call(
+            "agent_end",
+            json!({"agent":"scout","project":project,"forget":true}),
+        )
+        .await
+        .unwrap();
+    resource_call(
+        world.a(),
+        "project",
+        "spawn_agent",
+        "",
+        json!({"spec":{"name":"scout"}}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(granted(&world, 0), 0, "asked again");
+
+    // Another computer's scout arrives where one of that name was allowed.
+    let world = World::new().await;
+    furnished(&world).await;
+    let (_, there) = spawn_there(&world, "scout").await;
+    let there = there["project"].as_str().unwrap().to_string();
+    let location = row_of(
+        &world.a().call("agents", json!({"all":true})).await.unwrap(),
+        "other",
+    )
+    .unwrap()["location"]
+        .clone();
+    world
+        .a()
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": location, "kind": "project", "id": "" },
+                "operation": { "kind": "terminate_agent", "input": {"agent": "scout"} },
+            }),
+        )
+        .await
+        .unwrap();
+    allow(&world, 1, &there);
+    world.to(Some("vps")).await.unwrap();
+    assert_eq!(granted(&world, 1), 0, "asked again there");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sealed_copy_is_replaced_only_by_the_agent_it_became() {
+    let mut world = World::new().await;
+    furnished(&world).await;
+    spawn_there(&world, "scout").await;
+    // B's own scout went on to a third computer and is not deleted yet.
+    let (_, record) = world
+        .records(1, "orch_agent")
+        .into_iter()
+        .find(|(_, r)| r["name"] == "scout")
+        .unwrap();
+    let project = record["project"].as_str().unwrap().to_string();
+    world.b = None;
+    ark_store::Store::open(world.dirs[1].path())
+        .unwrap()
+        .put_record(
+            "agent_away",
+            record["scope"].as_str().unwrap(),
+            &project,
+            &json!({"id":"onward","agent":"scout","project":project,"to":"nas","stay":"sealed"}),
+        )
+        .unwrap();
+    world.open_b();
+    link_up(world.a(), "vps").await;
+    let said = world.to(Some("vps")).await.unwrap_err();
+    assert!(said.contains("another agent"), "{said}");
+    assert!(world.quiet() && !world.records(1, "agent_away").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_id_kept_there_for_another_agent_is_not_overwritten() {
+    for kind in ["orch_schedule", "project_memory"] {
+        let mut world = World::new().await;
+        let schedule = furnished(&world).await;
+        spawn_there(&world, "keeper").await;
+        let (_, keeper) = world
+            .records(1, "orch_agent")
+            .into_iter()
+            .find(|(_, r)| r["name"] == "keeper")
+            .unwrap();
+        let (id, mut row) = world.records(0, kind).remove(0);
+        let scope = if kind == "orch_schedule" {
+            row["agent"] = json!("keeper");
+            row["project"] = keeper["project"].clone();
+            keeper["project"].clone()
+        } else {
+            row["project"] = keeper["scope"].clone();
+            keeper["scope"].clone()
+        };
+        world.b = None;
+        ark_store::Store::open(world.dirs[1].path())
+            .unwrap()
+            .put_record(kind, &id, scope.as_str().unwrap(), &row)
+            .unwrap();
+        world.open_b();
+        link_up(world.a(), "vps").await;
+        let said = world.to(Some("vps")).await.unwrap_err();
+        assert!(said.contains("On vps"), "{kind}: {said}");
+        assert!(world.quiet());
+        assert_eq!(world.runners(&schedule), [0]);
+        let kept = world.records(1, kind).into_iter().find(|(k, _)| *k == id);
+        assert_eq!(kept.unwrap().1, row, "{kind}");
+    }
+}
+
+/// Makes one call of a move on B, through a chat A holds there.
+async fn carried(world: &World, location: &Value, call: Value) -> Value {
+    world
+        .a()
+        .call(
+            "resource",
+            json!({
+                "ref": { "location": location, "kind": "project", "id": "" },
+                "operation": { "kind": "agent_carry", "input": call },
+            }),
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hold_that_arrives_after_its_release_is_refused() {
+    let world = World::new().await;
+    let schedule = furnished(&world).await;
+    world.to(Some("vps")).await.unwrap();
+    let location = World::rows(world.a()).await[0]["location"].clone();
+    carried(
+        &world,
+        &location,
+        json!({"call":"release","id":"late","agent":"scout"}),
+    )
+    .await;
+    let said = carried(
+        &world,
+        &location,
+        json!({"call":"hold","id":"late","agent":"scout","to":"laptop"}),
+    )
+    .await;
+    assert_eq!(said["is"], "refused", "{said}");
+    assert_eq!(world.runners(&schedule), [1]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_ark_is_refused_before_anything_is_copied() {
+    let world = World::new().await;
+    let schedule = furnished(&world).await;
+    let before = world.b().call("projects", json!({})).await.unwrap();
+    world.proxy.rule(|body| match body.contains(r#""hello""#) {
+        true => Fate::Answer(json!({"ok": true, "result": {}})),
+        false => Fate::Pass,
+    });
+    let said = world.to(Some("vps")).await.unwrap_err();
+    assert!(said.contains("Update ARK on vps"), "{said}");
+    assert!(world.proxy.met.load(Ordering::SeqCst) > 0);
+    assert_eq!(world.b().call("projects", json!({})).await.unwrap(), before);
+    assert!(world.quiet());
+    assert_eq!(world.runners(&schedule), [0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_from_one_computer_to_another_goes_through_this_one() {
+    let world = World::new().await;
+    let schedule = furnished(&world).await;
+    world.to(Some("vps")).await.unwrap();
+    let said = world.to(Some("lab")).await.unwrap_err();
+    assert!(said.contains("bring it here first"), "{said}");
+    assert!(world.quiet());
+    assert_eq!(world.runners(&schedule), [1]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_start_is_said_on_the_row() {
+    let world = World::new().await;
+    furnished(&world).await;
+    world.proxy.always(
+        &["start"],
+        Fate::Answer(
+            json!({"ok": true, "result": {"is": "refused", "why": "the disk there is full"}}),
+        ),
+    );
+    let said = world.to(Some("vps")).await.unwrap_err();
+    assert!(said.contains("the disk there is full"), "{said}");
+    let rows = World::rows(world.a()).await;
+    assert_eq!(
+        rows[0]["move"]["why"], "On vps: the disk there is full",
+        "{rows:?}"
+    );
+    assert_eq!(rows[0]["move"]["action"], "use_here", "{rows:?}");
+    // It stops answering: nothing is known of a reason any more.
+    world.proxy.always(&["start"], Fate::Cut);
+    assert_eq!(world.to(Some("vps")).await.unwrap()["waiting"], "vps");
+    let rows = World::rows(world.a()).await;
+    assert!(rows[0]["move"]["why"].is_null(), "{rows:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_with_a_budgeted_schedule_moves_the_budget_too() {
+    let mut world = World::new().await;
+    let schedule = furnished(&world).await;
+    rewrite(&mut world, 0, "orch_schedule", "scout", |s| {
+        s["task"]["budget"] = json!({"max_tokens": 1000, "timeout_secs": 60})
+    })
+    .await;
+    world.to(Some("vps")).await.unwrap();
+    assert_eq!(world.runners(&schedule), [1]);
+    let there = world.records(1, "orch_schedule").remove(0).1;
+    assert_eq!(there["task"]["budget"]["max_tokens"], 1000, "{there}");
 }

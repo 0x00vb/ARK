@@ -2563,6 +2563,26 @@ async fn a_hub_cannot_lower_the_chats_of_this_computers_agents() {
     );
 }
 
+/// What a move brings counts as the person's own (ADR 0114): the hub makes no call of one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hub_cannot_move_an_agent_to_or_from_this_computer() {
+    let a = anchored().await;
+    let error = a
+        .resource(
+            "project",
+            "",
+            "agent_carry",
+            json!({ "call": "hold", "id": "one", "agent": "lead", "to": "hub" }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("not open to the runtime this computer joined"),
+        "{error}"
+    );
+}
+
 /// The hub subscribes to Terminal, process and file events of its anchor, then a Terminal of a
 /// project the hub does not anchor prints: the hub hears none of it. What the hub opened on its
 /// anchor reaches the hub.

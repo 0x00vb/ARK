@@ -110,7 +110,6 @@ pub(crate) fn crosses(operation: ResourceOperationKind) -> bool {
         | O::AgentConversations
         | O::AgentConversationStart
         | O::AgentFolder
-        | O::AgentCarry
         | O::SubmitTask
         | O::CancelTask
         | O::Schedules
@@ -166,6 +165,7 @@ pub(crate) fn crosses(operation: ResourceOperationKind) -> bool {
         | O::Invocation
         // Changes what an agent may do here: only the person's own link, never a hub's (ADR 0175).
         | O::LowerAgents
+        | O::AgentCarry
         // Sends that carry no request id a repeat could be told by.
         | O::MessageAgent
         | O::RetryTask

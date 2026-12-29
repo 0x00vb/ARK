@@ -428,16 +428,16 @@ impl Links {
             .is_ok_and(|f| *f.agent_change.lock().unwrap())
     }
 
-    /// Read the `hello` of the linked runtime `name` again, and keep only whether it applies a
-    /// lowering of its agents' chats: a computer updated while linked says so without the link
-    /// starting over.
-    pub async fn rehello(&self, name: &str) -> anyhow::Result<()> {
+    /// Read the `hello` of the linked runtime `name` again, and keep of it only whether it
+    /// applies a lowering of its agents' chats: a computer updated while linked says so without
+    /// the link starting over.
+    pub async fn rehello(&self, name: &str) -> anyhow::Result<Value> {
         let f = self.get(name)?;
         let v = tokio::time::timeout(CALL, f.client.hello())
             .await
             .map_err(|_| TimedOut)??;
         *f.agent_change.lock().unwrap() = v["agent_change"] == true;
-        Ok(())
+        Ok(v)
     }
 
     /// The client of the link `name`, for its port route. The token stays inside it.

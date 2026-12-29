@@ -41,9 +41,12 @@ pub struct Away {
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
-enum Arrival {
+pub enum Arrival {
     Asleep {
         bundle: Box<Bundle>,
+        /// Here, from the computer `to` names, since `since_ms`.
+        away: Away,
+        since_ms: u64,
     },
     Awake {
         agent: String,
@@ -73,7 +76,7 @@ pub enum MoveRefusal {
     Working(String),
     #[error("`{0}` is waiting for your answer: answer it, then move it")]
     Asking(String),
-    #[error("the schedule \"{schedule}\" of `{agent}` has {has} of its own, which a move does not carry: delete that schedule, then move it")]
+    #[error("the schedule \"{schedule}\" of `{agent}` has {has}, which a move does not carry: delete that schedule, then move it")]
     Tied {
         agent: String,
         schedule: String,
@@ -87,6 +90,8 @@ pub enum MoveRefusal {
     TooLarge(String),
     #[error("there is no room for `{0}` there: delete some schedules or memory there first")]
     Full(String),
+    #[error("something there already has the id of a schedule or memory of `{0}`, so it stays where it is")]
+    Clash(String),
     #[error("that move was cancelled")]
     Cancelled,
 }
@@ -96,8 +101,6 @@ pub enum MoveRefusal {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "call", rename_all = "snake_case")]
 pub enum Carry {
-    /// Of either: that it answers, and with a name, that an agent of it can arrive.
-    Ready { agent: Option<String> },
     /// Of the computer that has the agent: stop it and say all it is.
     Hold {
         id: String,
@@ -109,7 +112,12 @@ pub enum Carry {
     /// Of the computer that has it: it works here again.
     Release { id: String, agent: String },
     /// Of the computer it goes to: save all of it, asleep.
-    Take { id: String, bundle: Box<Bundle> },
+    Take {
+        id: String,
+        /// The computer that has it, as the person reads it there.
+        from: String,
+        bundle: Box<Bundle>,
+    },
     /// Of the computer it goes to: wake it.
     Start { id: String },
     /// The agent runs elsewhere now: delete a copy held or sealed for this move, drop one
@@ -127,8 +135,6 @@ pub enum Reply {
     Started {
         agent: Box<AgentRecord>,
     },
-    /// The copy went on to another computer: nothing was passed on.
-    MovedOn,
     /// Nothing changed.
     Refused {
         why: String,
@@ -154,22 +160,13 @@ fn strictest(a: ExecutionMode, b: ExecutionMode) -> ExecutionMode {
 fn admit(agent: &str, bundle: &Bundle) -> Result<(), OrchError> {
     for s in &bundle.schedules {
         let task = &s.task;
-        let budget = task.budget.clone().unwrap_or_default();
-        let has = if !task.artifacts.is_empty() || !task.expect.is_empty() {
-            "files"
-        } else if !task.after.is_empty() {
-            "tasks to wait for"
-        } else if !task.rules.is_empty() {
-            "rules"
-        } else if budget.max_tokens.is_some() {
-            "a token limit"
-        } else if budget.timeout_secs.is_some() {
-            "a time limit"
-        } else if budget != crate::Budget::default() {
-            "a step limit"
-        } else if task.item.is_some() || task.work.is_some() {
-            "a board item"
-        } else {
+        let tied = [
+            (!task.artifacts.is_empty(), "files"),
+            (!task.after.is_empty(), "tasks to wait for"),
+            (!task.rules.is_empty(), "rules"),
+            (task.item.is_some() || task.work.is_some(), "a board item"),
+        ];
+        let Some((_, has)) = tied.into_iter().find(|(is, _)| *is) else {
             continue;
         };
         return Err(MoveRefusal::Tied {
@@ -187,7 +184,7 @@ fn admit(agent: &str, bundle: &Bundle) -> Result<(), OrchError> {
 }
 
 impl Inner {
-    fn away(&self, scope: &str) -> Result<Option<Away>, OrchError> {
+    pub(super) fn away(&self, scope: &str) -> Result<Option<Away>, OrchError> {
         Ok(self
             .engine
             .store
@@ -266,6 +263,11 @@ impl Inner {
                 None,
             )
         });
+        // Another agent of this name: what the person allowed the one before is not its.
+        let left = self.away(&record.scope)?;
+        if !left.is_some_and(|away| bundle.moves.contains(&away.id)) {
+            self.forget_sign_ins(&record.name);
+        }
         let chat = session.id.to_string();
         record.session = Some(chat.clone());
         if let Some(mode) = bundle.mode {
@@ -332,23 +334,9 @@ impl Orchestrator {
         })
     }
 
-    /// End the agent here and keep its schedules for the one that arrives under its name.
-    pub async fn set_aside(&self, agent: &str) -> Result<(), OrchError> {
-        if self
-            .agent(agent)
-            .is_none_or(|a| a.state == AgentState::Terminated)
-        {
-            return Ok(());
-        }
-        self.inner.terminate(agent).await
-    }
-
     /// Make one call of a move on this computer.
     pub async fn carry(&self, call: Carry) -> Reply {
         let done = match call {
-            Carry::Ready { agent } => agent
-                .map_or(Ok(()), |a| self.ready(&a))
-                .map(|()| Reply::Done),
             Carry::Hold { id, agent, to } => {
                 self.hold(&id, &agent, &to).map(|bundle| Reply::Held {
                     bundle: Box::new(bundle),
@@ -356,7 +344,9 @@ impl Orchestrator {
             }
             Carry::Seal { id, agent } => self.seal(&id, &agent, &[]).map(|()| Reply::Done),
             Carry::Release { id, agent } => self.release(&id, &agent).map(|()| Reply::Done),
-            Carry::Take { id, bundle } => self.take(&id, bundle).await.map(|()| Reply::Done),
+            Carry::Take { id, from, bundle } => {
+                self.take(&id, from, bundle).await.map(|()| Reply::Done)
+            }
             Carry::Start { id } => self.start(id).await.map(|agent| Reply::Started {
                 agent: Box::new(agent),
             }),
@@ -365,8 +355,9 @@ impl Orchestrator {
         done.unwrap_or_else(|e| Reply::Refused { why: e.to_string() })
     }
 
-    /// An agent of the name `agent` can arrive: none is live here, or it is one sealed away.
-    fn ready(&self, agent: &str) -> Result<(), OrchError> {
+    /// An agent of the name `agent` can arrive: none is live here, or it is sealed by one of
+    /// the `moves` what arrives went through.
+    fn ready(&self, agent: &str, moves: &[String]) -> Result<(), OrchError> {
         let Some(record) = self
             .agent(agent)
             .filter(|a| a.state != AgentState::Terminated)
@@ -374,7 +365,7 @@ impl Orchestrator {
             return Ok(());
         };
         match self.inner.away(&record.scope)? {
-            Some(away) if away.stay == Stay::Sealed => Ok(()),
+            Some(away) if away.stay == Stay::Sealed && moves.contains(&away.id) => Ok(()),
             _ => Err(MoveRefusal::Another(agent.into()).into()),
         }
     }
@@ -382,6 +373,9 @@ impl Orchestrator {
     fn hold(&self, id: &str, agent: &str, to: &str) -> Result<Bundle, OrchError> {
         let inner = &self.inner;
         let _one = inner.ticks.lock().unwrap();
+        if matches!(inner.arrival(id)?, Some(Arrival::Never)) {
+            return Err(MoveRefusal::Cancelled.into());
+        }
         let record = self
             .agent(agent)
             .filter(|a| a.state != AgentState::Terminated)
@@ -548,6 +542,10 @@ impl Orchestrator {
     /// pauses this copy rather than dropping it.
     fn release(&self, id: &str, agent: &str) -> Result<(), OrchError> {
         let _one = self.inner.ticks.lock().unwrap();
+        // Noted first: a `hold` of this move that arrives late is refused.
+        if self.inner.arrival(id)?.is_none() {
+            self.inner.put_arrival(id, &Arrival::Never)?;
+        }
         let Some(mut record) = self.agent(agent) else {
             return Ok(());
         };
@@ -578,40 +576,82 @@ impl Orchestrator {
         Ok(())
     }
 
-    async fn take(&self, id: &str, bundle: Box<Bundle>) -> Result<(), OrchError> {
+    /// Checked here is all that `start` needs: after the seal there is no other place for it.
+    async fn take(&self, id: &str, from: String, mut bundle: Box<Bundle>) -> Result<(), OrchError> {
         let _guard = self.inner.conversations.lock().await;
         match self.inner.arrival(id)? {
             Some(Arrival::Never) => return Err(MoveRefusal::Cancelled.into()),
             Some(_) => return Ok(()),
             None => {}
         }
-        let name = &bundle.spec.name;
-        self.ready(name)?;
-        admit(name, &bundle)?;
-        let others = self.schedules().iter().filter(|s| &s.agent != name).count();
-        let memories = match self.agent(name) {
-            Some(record) => self
-                .inner
-                .engine
-                .store
-                .all_memories(&ProjectId(record.scope))?
-                .into_iter()
-                .filter(|m| bundle.memories.iter().all(|b| b.id != m.id))
-                .count(),
-            None => 0,
+        let name = bundle.spec.name.clone();
+        self.ready(&name, &bundle.moves)?;
+        if let Some(model) = bundle.spec.model.clone() {
+            let models = &self.inner.models;
+            let listed = !model.contains(':')
+                || ark_runtime::worker::parse_spec(&model).is_some()
+                || models.validate_selection(&model).await.is_ok()
+                || models
+                    .validate_selection(&format!("{model}:latest"))
+                    .await
+                    .is_ok();
+            if !listed || self.inner.prepared(&bundle.spec).await.is_err() {
+                bundle.spec.model = None;
+            }
+        }
+        self.inner.prepared(&bundle.spec).await?;
+        admit(&name, &bundle)?;
+        // Both are written by id: one kept here for another agent stays as it is.
+        let store = &self.inner.engine.store;
+        let project = self.inner.project.id.as_str();
+        let mine = match self.agent(&name) {
+            Some(record) => store.all_memories(&ProjectId(record.scope))?,
+            None => Vec::new(),
         };
+        let schedules = self.schedules();
+        for s in &bundle.schedules {
+            let own = schedules.iter().any(|k| k.id == s.id && k.agent == name);
+            if !own && store.record_exists(SCHEDULE, &s.id)? {
+                return Err(MoveRefusal::Clash(name).into());
+            }
+        }
+        for m in &bundle.memories {
+            let own = mine.iter().any(|k| k.id == m.id);
+            if !own && store.record_exists("project_memory", m.id.as_str())? {
+                return Err(MoveRefusal::Clash(name).into());
+            }
+        }
+        let others = schedules.iter().filter(|s| s.agent != name).count();
+        let memories = mine
+            .iter()
+            .filter(|m| bundle.memories.iter().all(|b| b.id != m.id));
+        let memories = memories.count();
         if others + bundle.schedules.len() > CARRIED_SCHEDULES
             || memories + bundle.memories.len() > ark_store::MEMORY_MAX
         {
-            return Err(MoveRefusal::Full(name.clone()).into());
+            return Err(MoveRefusal::Full(name).into());
         }
-        self.inner.put_arrival(id, &Arrival::Asleep { bundle })
+        let away = Away {
+            id: id.into(),
+            agent: name,
+            project: project.into(),
+            to: from,
+            stay: Stay::Sealed,
+        };
+        self.inner.put_arrival(
+            id,
+            &Arrival::Asleep {
+                bundle,
+                away,
+                since_ms: now_ms(),
+            },
+        )
     }
 
     async fn start(&self, id: String) -> Result<AgentRecord, OrchError> {
         let _guard = self.inner.conversations.lock().await;
         let bundle = match self.inner.arrival(&id)? {
-            Some(Arrival::Asleep { bundle }) => bundle,
+            Some(Arrival::Asleep { bundle, .. }) => bundle,
             Some(Arrival::Awake { agent }) => {
                 return self
                     .agent(&agent)
@@ -619,7 +659,7 @@ impl Orchestrator {
             }
             Some(Arrival::Never) | None => return Err(MoveRefusal::Cancelled.into()),
         };
-        self.ready(&bundle.spec.name)?;
+        self.ready(&bundle.spec.name, &bundle.moves)?;
         let spec = bundle.spec.clone();
         self.inner
             .spawn_record_of(
@@ -628,10 +668,7 @@ impl Orchestrator {
                 None,
                 None,
                 None,
-                Which {
-                    kind: AgentKind::Colleague,
-                    taking: Some(Taking { id, bundle }),
-                },
+                (AgentKind::Colleague, Some(Taking { id, bundle })),
             )
             .await
     }
@@ -642,7 +679,7 @@ impl Orchestrator {
             self.inner.put_arrival(id, &Arrival::Never)?;
         }
         {
-            let _one = self.inner.ticks.lock().unwrap();
+            let one = self.inner.ticks.lock().unwrap();
             let Some(record) = self.agent(agent) else {
                 return Ok(Reply::Done);
             };
@@ -650,20 +687,19 @@ impl Orchestrator {
             let away = self.inner.away(&record.scope)?;
             let moved = record.moves.iter().any(|m| m == id);
             match away {
-                Some(away) if away.id == id => {
-                    if !live {
-                        return Ok(Reply::Done);
-                    }
-                    self.remove(record)?;
-                }
-                Some(away) if moved && away.stay == Stay::Sealed => return Ok(Reply::MovedOn),
-                // Being moved on right now: asked again once that ended.
-                Some(_) if moved => {
+                Some(away) if away.id == id && live => self.remove(record)?,
+                // Gone on from here, or going: refused, and asked again, until it is back.
+                Some(away) if moved && away.id != id => {
                     self.inner.may_start(&record)?;
                     return Ok(Reply::Done);
                 }
                 None if moved && live => {
-                    self.pause_all(agent)?;
+                    drop(one);
+                    for s in self.schedules() {
+                        if s.agent == agent && !s.paused() && s.kept() {
+                            self.pause_schedule(&s.id)?;
+                        }
+                    }
                     return Ok(Reply::Done);
                 }
                 _ => return Ok(Reply::Done),
@@ -677,36 +713,6 @@ impl Orchestrator {
         inner.models.close(&inner.lane(agent)).await;
         inner.close_all_thread_models(agent).await;
         Ok(Reply::Done)
-    }
-
-    fn pause_all(&self, agent: &str) -> Result<(), OrchError> {
-        let mut schedules: Vec<ScheduleRecord> = self
-            .schedules()
-            .into_iter()
-            .filter(|s| s.agent == agent && !s.paused() && s.kept())
-            .collect();
-        for s in &mut schedules {
-            s.apply(ScheduleEvent::Pause)?;
-            s.admission_slot_ms = None;
-        }
-        let project = self.inner.project.id.as_str();
-        let values = schedules
-            .iter()
-            .map(serde_json::to_value)
-            .collect::<Result<Vec<_>, _>>()?;
-        let records: Vec<_> = schedules
-            .iter()
-            .zip(&values)
-            .map(|(s, v)| (SCHEDULE, s.id.as_str(), project, v))
-            .collect();
-        self.inner.engine.store.put_records(&records)?;
-        self.inner
-            .state
-            .lock()
-            .unwrap()
-            .schedules
-            .extend(schedules.into_iter().map(|s| (s.id.clone(), s)));
-        Ok(())
     }
 }
 

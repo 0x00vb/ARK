@@ -12,7 +12,6 @@ use crate::resource::{
 use ark_interact::ark_orchestrate::{AgentRecord, AgentState};
 use ark_interact::held::HeldChat;
 use ark_interact::links::State;
-use ark_sdk::prelude::ark_runtime::worker::WorkerState;
 
 pub(super) const PLACED: &str = "placed_agent";
 
@@ -349,24 +348,6 @@ impl Host {
             (None, Some(Some(why))) => anyhow::bail!(why),
             (None, _) => anyhow::bail!("{} did not answer in time", placed.place),
         }
-    }
-
-    /// Whether the computer offers the model an agent runs with. When it does not answer in
-    /// time the model stays: the move is not the place to guess.
-    pub(super) async fn place_offers(&self, chat: &HeldChat, model: Option<&str>) -> bool {
-        let Some(spec) = model.filter(|m| !m.is_empty()) else {
-            return true;
-        };
-        let call = if spec.starts_with("agent:") {
-            "chat_worker_offers"
-        } else {
-            "chat_models"
-        };
-        let Ok(Ok(list)) = tokio::time::timeout(READ, self.on_place(chat, call, json!({}))).await
-        else {
-            return true;
-        };
-        spec_offered(spec, &list)
     }
 
     async fn place_agents(&self, chat: &HeldChat) -> anyhow::Result<Vec<AgentRecord>> {
@@ -1241,11 +1222,9 @@ fn refreshed(
     Some(next)
 }
 
-/// A computer on an older version does not know an operation, or does not take it from another
-/// computer: say the one thing that helps.
 /// A computer whose ARK does not know what it was asked.
 #[derive(Debug)]
-pub(super) struct Older(String);
+pub(super) struct Older(pub(super) String);
 
 impl std::fmt::Display for Older {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1255,6 +1234,8 @@ impl std::fmt::Display for Older {
 
 impl std::error::Error for Older {}
 
+/// A computer on an older version does not know an operation, or does not take it from another
+/// computer: say the one thing that helps.
 fn older(place: &str, error: anyhow::Error) -> anyhow::Error {
     let words = error.to_string();
     if words.contains("unknown variant") || words.starts_with("That operation is not open to") {
@@ -1264,41 +1245,9 @@ fn older(place: &str, error: anyhow::Error) -> anyhow::Error {
     }
 }
 
-/// Whether `list`, a computer's answer to `chat_models` (for `provider:model`) or
-/// `chat_worker_offers` (for `agent:` programs), offers `spec`. A model's effort (`@medium`)
-/// is not part of the name.
-fn spec_offered(spec: &str, list: &Value) -> bool {
-    let Some(rows) = list.as_array() else {
-        return true;
-    };
-    if spec.starts_with("agent:") {
-        return rows.iter().any(|offer| {
-            serde_json::from_value::<WorkerState>(offer["state"].clone())
-                .is_ok_and(|state| state == WorkerState::Ready)
-                && (offer["spec"] == spec
-                    || offer["models"]
-                        .as_array()
-                        .is_some_and(|m| m.iter().any(|m| m["spec"] == spec)))
-        });
-    }
-    let spec = spec.split('@').next().unwrap_or(spec);
-    let (provider, model) = spec.split_once(':').unwrap_or((spec, ""));
-    rows.iter().any(|backend| {
-        backend["provider"] == provider
-            && backend["ready"] == true
-            && (model.is_empty()
-                || backend["models"].as_array().is_some_and(|models| {
-                    models
-                        .iter()
-                        .filter_map(|m| m.as_str())
-                        .any(|m| m == model || m.strip_suffix(":latest") == Some(model))
-                }))
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{older, refreshed, spec_offered, Placed};
+    use super::{older, refreshed, Placed};
     use ark_interact::ark_orchestrate::{AgentRecord, AgentSpec, AgentState};
     use serde_json::json;
 
@@ -1381,44 +1330,5 @@ mod tests {
             super::placed_read(&store, "p", "scout").is_none(),
             "not re-inserted"
         );
-    }
-
-    #[test]
-    fn a_worker_is_offered_only_when_its_state_is_ready() {
-        let offers = json!([
-            {"spec":"agent:codex","state":"ready","models":[]},
-            {"spec":"agent:claude","state":"signed_out","models":[]},
-            {"spec":"agent:gemini","state":"ready","models":[{"spec":"agent:gemini:pro"}]},
-        ]);
-        assert!(spec_offered("agent:codex", &offers));
-        assert!(!spec_offered("agent:claude", &offers));
-        assert!(spec_offered("agent:gemini:pro", &offers));
-    }
-
-    #[test]
-    fn a_model_is_offered_only_when_its_backend_is_ready_and_lists_it() {
-        let models = json!([
-            {"provider":"codex","ready":true,"models":["gpt-6-luna"]},
-            {"provider":"ollama","ready":true,"models":["qwen3:4b-instruct:latest"]},
-            {"provider":"claude","ready":false,"models":["sonnet"]},
-        ]);
-        assert!(spec_offered("codex:gpt-6-luna@medium", &models));
-        assert!(spec_offered("codex", &models));
-        assert!(spec_offered("ollama:qwen3:4b-instruct", &models));
-        assert!(!spec_offered("codex:gpt-9", &models));
-        assert!(!spec_offered("claude:sonnet", &models));
-        assert!(!spec_offered("openai:gpt-5", &models));
-        assert!(spec_offered("codex:anything", &json!({"not": "a list"})));
-    }
-
-    #[test]
-    fn a_program_is_offered_when_ready() {
-        let offers = json!([
-            {"spec":"agent:test","state":"ready","models":[{"spec":"agent:test:big"}]},
-            {"spec":"agent:other","state":"missing","models":[]},
-        ]);
-        assert!(spec_offered("agent:test", &offers));
-        assert!(spec_offered("agent:test:big", &offers));
-        assert!(!spec_offered("agent:other", &offers));
     }
 }

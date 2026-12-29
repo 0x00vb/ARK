@@ -77,7 +77,7 @@ pub use threads::{
 };
 mod work;
 mod work_snapshot;
-pub use moving::{Away, Bundle, Carry, MoveRefusal, Reply, Stay};
+pub use moving::{Arrival, Away, Bundle, Carry, MoveRefusal, Reply, Stay};
 pub use work_snapshot::{WorkEntry, WorkPage, WorkTemplate};
 
 pub(crate) const AGENT: &str = "orch_agent";
@@ -1974,18 +1974,6 @@ pub fn valid_name(n: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// What a spawn makes: its kind, and what a move brought with it.
-struct Which {
-    kind: AgentKind,
-    taking: Option<moving::Taking>,
-}
-
-impl From<AgentKind> for Which {
-    fn from(kind: AgentKind) -> Self {
-        Which { kind, taking: None }
-    }
-}
-
 impl Inner {
     fn arc(&self) -> Arc<Inner> {
         self.me
@@ -3300,22 +3288,22 @@ impl Inner {
             creation_request,
             model_request,
             chat_creation,
-            kind.into(),
+            (kind, None),
         )
         .await
     }
 
-    /// `creation.checked_here` is whether the creating turn runs in this orchestrator and is
-    /// checked again here; an agent another project's turn makes is checked where that turn runs.
-    async fn spawn_record_of(
+    /// All that making an agent of `spec` needs here.
+    async fn prepared(
         &self,
-        spec: AgentSpec,
-        creation: Option<Creation<'_>>,
-        creation_request: Option<&str>,
-        model_request: Option<&str>,
-        chat_creation: Option<&serde_json::Value>,
-        Which { kind, taking }: Which,
-    ) -> Result<AgentRecord, OrchError> {
+        spec: &AgentSpec,
+    ) -> Result<
+        (
+            Option<Arc<dyn ark_runtime::worker::Worker>>,
+            Arc<AgentModels>,
+        ),
+        OrchError,
+    > {
         self.require_agent_control(&spec.name)?;
         if spec.title.chars().count() > 120
             || spec.description.chars().count() > 500
@@ -3347,7 +3335,6 @@ impl Inner {
                 )));
             }
         }
-        let default_version = self.models.default_version();
         let worker = self.worker_for(spec.model.as_deref())?;
         let models = match &worker {
             Some(w) => Arc::new(elsewhere::models(
@@ -3361,6 +3348,23 @@ impl Inner {
                     .await?,
             ),
         };
+        Ok((worker, models))
+    }
+
+    /// `creation.checked_here` is whether the creating turn runs in this orchestrator and is
+    /// checked again here; an agent another project's turn makes is checked where that turn runs.
+    async fn spawn_record_of(
+        &self,
+        spec: AgentSpec,
+        creation: Option<Creation<'_>>,
+        creation_request: Option<&str>,
+        model_request: Option<&str>,
+        chat_creation: Option<&serde_json::Value>,
+        // Its kind, and what a move brought with it.
+        (kind, taking): (AgentKind, Option<moving::Taking>),
+    ) -> Result<AgentRecord, OrchError> {
+        let default_version = self.models.default_version();
+        let (worker, models) = self.prepared(&spec).await?;
         if let Some(s) = &models.session {
             let weak = self.me.clone();
             let agent = spec.name.clone();
@@ -3484,6 +3488,7 @@ impl Inner {
             let saved_record = serde_json::to_value(&record)?;
             // Made again under the name of one that moved away: it lives here again.
             if remade {
+                self.forget_sign_ins(&spec.name);
                 self.engine
                     .store
                     .delete_record("agent_away", &record.scope)?;
@@ -6575,7 +6580,7 @@ impl Inner {
             None,
             None,
             None,
-            AgentKind::Colleague.into(),
+            (AgentKind::Colleague, None),
         )
         .await
     }

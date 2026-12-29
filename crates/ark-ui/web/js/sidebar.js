@@ -417,7 +417,6 @@ export class Sidebar {
     this.failed = false;
     this.agents = Array.isArray(rows) ? rows.filter((row) => row && typeof row.name === "string" && typeof row.project === "string") : [];
     if (first || reorder) this.order = null;
-    for (const row of this.agents) if (row.moved_on) this.api.toast(`${row.title || row.name} had moved on from ${cap(row.moved_on, 40)}. Nothing there changed.`);
     this.draw();
     this.nav.settled?.(this.arrange(this.entries()));
   }
@@ -805,12 +804,12 @@ export class Sidebar {
   }
 
   /// A move that waits for another computer (ADR 0114): one line under the agent with its one
-  /// way out. Returns the line.
+  /// way out, or the computer that may run it too until dismissed. Returns the line.
   paintMove(item, entry) {
     const move = entry.move;
-    const wait = move ? move.since_ms + MOVE_SAID_AFTER - Date.now() : 0;
+    const wait = move && !move.why ? move.since_ms + MOVE_SAID_AFTER - Date.now() : 0;
     if (wait > 0 && !this.moveTimer) this.moveTimer = setTimeout(() => { this.moveTimer = null; this.draw(); }, wait);
-    const words = move && wait <= 0 ? `Waiting for ${cap(move.on, 40)}`
+    const words = move && wait <= 0 ? move.why || `Waiting for ${cap(move.on, 40)}`
       : !move && entry.also_on ? `May also run on ${cap(entry.also_on, 40)}` : "";
     const signature = words && JSON.stringify([words, move?.action]);
     if ((item.dataset.move || "") === signature) return words || null;
@@ -818,7 +817,9 @@ export class Sidebar {
     if (!words) return void delete item.dataset.move;
     item.dataset.move = signature;
     const other = cap(move?.on || "", 40);
-    const action = !move ? null : move.action === "cancel"
+    const action = !move
+      ? h("button.btn.small", { type: "button", onclick: () => void this.moveCall(entry, { dismiss: true }) }, "Dismiss")
+      : move.action === "cancel"
       ? h("button.btn.small", { type: "button", onclick: () => void this.moveCall(entry, { cancel: true }) }, "Cancel")
       : h("button.btn.small", { type: "button", "aria-haspopup": "menu", onclick: (event) => contextMenu(event, event.currentTarget, [
         { heading: `It may also run on ${other}` },
@@ -939,7 +940,8 @@ export class Sidebar {
   async open(key) {
     if (!this.online) return;
     const entry = this.find(key);
-    if (!entry) return;
+    // What arrived asleep has no chat yet.
+    if (!entry || entry.asleep) return;
     const gen = ++this.clickGen;
     this.pending = key;
     this.paintCurrent();
@@ -964,7 +966,7 @@ export class Sidebar {
   menu(key) {
     const entry = this.find(key);
     if (entry?.chat) return this.menu(entry.agent.key);
-    if (!entry || !this.online) return [];
+    if (!entry || entry.asleep || !this.online) return [];
     if (entry.group) {
       const ctx = { group: { id: entry.id, name: entry.label } };
       return registry.actions.filter((action) => action.where === "group" && (!action.when || action.when(ctx)))

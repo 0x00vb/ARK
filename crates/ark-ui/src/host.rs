@@ -5667,6 +5667,7 @@ impl Host {
                     "project_terminal": true,
                     // `lower_agents` (ADR 0175): a computer without this key refuses it.
                     "agent_change": true,
+                    "agent_move": true,
                     // `GET /ports/v1/<port>` carries a loopback port of this computer
                     // (ADR 0164).
                     "ports": true,

@@ -225,7 +225,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     new_session: (params) => { switchTo(params?.project || summary.project.id, `new-${calls.filter((c) => c.method === "new_session").length}`); return null; },
     rename_session: () => null,
     computer_unattended_get: () => ({ grant: null, apps: [], computer: null }),
-    agent_move: (params) => { control.moved = params; for (const row of agents) if (row.name === params.agent) delete row.move; return { agent: params.agent, place: null, session: null }; },
+    agent_move: (params) => { control.moved = params; for (const row of agents) if (row.name === params.agent) { delete row.move; delete row.also_on; } return { agent: params.agent, place: null, session: null }; },
     agent_end: ({ agent }) => { agents.splice(agents.findIndex((row) => row.name === agent), 1); return {}; },
   };
   page.on("pageerror", (error) => errors.push(error.message));
@@ -3013,13 +3013,24 @@ test("Use it here says what it risks and is not sent by Escape", async () => {
   }, { agents: waiting("use_here") });
 });
 
-test("a computer that may still run it, and one that had moved on, are said", async () => {
+test("a computer that may still run it is said until it is dismissed", async () => {
   const agents = agentRows(4, { twin: false });
   agents[1].also_on = "vps";
-  agents[2].moved_on = "nas";
-  await fixture(async (page) => {
+  await fixture(async (page, { control }) => {
     await page.getByText("May also run on vps").waitFor();
-    await page.getByText("Editor had moved on from nas. Nothing there changed.").waitFor();
+    await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+    await page.getByText("May also run on vps").waitFor({ state: "detached" });
+    assert.deepEqual(control.moved, { agent: "Writer", project: "b", dismiss: true });
+  }, { agents });
+});
+
+test("why a move cannot start is said at once, in place of what it waits for", async () => {
+  const agents = waiting("use_here", 0);
+  agents[1].move.why = "On vps: the disk there is full";
+  await fixture(async (page) => {
+    await page.getByText("On vps: the disk there is full").waitFor({ timeout: 2000 });
+    assert.equal(await page.getByText("Waiting for vps").count(), 0);
+    await page.getByRole("button", { name: "Use it here", exact: true }).waitFor();
   }, { agents });
 });
 

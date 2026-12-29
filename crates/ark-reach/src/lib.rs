@@ -10,7 +10,7 @@
 //! | [`target`] | a checked `host` or `user@host` ([`Target`]); the one quoting function |
 //! | [`ssh`] | the `ssh` program and one connection per setup ([`Session`]) |
 //! | [`setup`] | the steps: connect, look, install, start, pair; [`setup()`](setup::setup) and [`remove`] |
-//! | [`tailnet`] | the computers on the person's Tailscale network, read only |
+//! | [`tailnet`] | the computers on the person's Tailscale network, and turning it on when asked |
 //! | [`tunnel`] | a local socket (or port) forwarded to the computer's socket, kept up ([`Tunnel`]) |
 //!
 //! What ARK installs there is the app's: it gives a [`ServeContract`] (the program's name, how

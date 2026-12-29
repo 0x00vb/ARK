@@ -1,3 +1,12 @@
+# Core 0.75.0: another computer reads like this one, Plan in the side pane (2026-12-28)
+
+| Item | State |
+|---|---|
+| Asked | The owner (2026-12-28): any computer feels like localhost with no labels; Plan showed one schedule's runs as many tasks, opened a card in the list, and the check was off centre |
+| Change | ADR 0178. `side.js` (one item in the side pane, for Plan and Notes), `PlanStore.once()`, `tailnet::read` and `turn_on`, `work_follows` ends a task a schedule made for one run |
+| Cause of the repeats | Each run makes its own task; a failed or stopped run left it `doing` with `blocked` for good |
+| Not verified | Two real computers; Turn on Tailscale on a computer where it is off |
+
 # Core 0.74.0: sections, plugins, agents that manage agents, updates and a browser of its own (2026-12-28)
 
 | Item | State |

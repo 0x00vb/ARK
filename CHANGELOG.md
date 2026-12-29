@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [0.75.0] - 2026-12-28
+
+### Breaking
+
+- `ark_reach::tailnet::computers()` is `ark_reach::tailnet::read()` and answers `Tailnet` (`Missing`, `Off`, `On { computers }`); `turn_on()` is new.
+
+### Changed
+
+- Work on another computer reads like work here: its name no longer shows in the title, on the composer, in the side pane, in Search or in results. It shows where it matters: a question from there, an agent's details, Settings, and when it does not answer (ADR 0178).
+- Plan: a task or a schedule opens in the side pane, as an agent's details do. A schedule is one row, its earlier runs are in its details.
+- Settings, Computers: Get Tailscale or Turn on Tailscale when it is missing or off. `computer_tailnet` answers `{ state, computers }`.
+
+### Fixed
+
+- A task a schedule made for one run ends with that run when it fails or is stopped. It stayed "Working" for good. One left like that by an older version reads "Did not finish".
+- The check of a done task is centred in its ring.
+
 ## [0.74.0] - 2026-12-28
 
 ### Breaking

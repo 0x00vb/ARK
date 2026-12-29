@@ -33,6 +33,7 @@ import { registerPlan } from "./plan.js";
 import { registerDocuments } from "./documents.js";
 import { Kept, keptItems } from "./kept.js";
 import { registerNotes } from "./notes.js";
+import { Side } from "./side.js";
 import { registerNow } from "./now.js";
 import "./agent-change.js";
 import { registerSections, SECTION } from "./sections.js";
@@ -300,8 +301,7 @@ const api = {
     const location = p.projectScoped ? { ...current, session: "" } : current;
     if (p.projectScoped) params = { ...(params || {}), project, place, ...(row ? { agent: row.name } : {}) };
     const ark = scopedApi(location);
-    const where = place || api.hereName() || "This computer";
-    const title = p.projectScoped ? `${p.title} · ${project?.name || "Project"} · ${where}` : p.title;
+    const title = p.projectScoped ? `${p.title} · ${project?.name || "Project"}` : p.title;
     pane.openTab(panelKey(p, location, id), title, p.icon || "box", (el, prm) => p.render(el, prm, ark) || {}, params, {
       wide: !!p.wide, fill: !!p.fill, expandable: !!p.expandable, api: ark, projectScoped: !!p.projectScoped, closesWithProject: !!p.closesWithProject, project: project?.id,
     });
@@ -2147,9 +2147,6 @@ function showTitle() {
   // The face and name of who the chat is with replace the plain title and open its details.
   const chip = identity?.draw(chatIdentity());
   if (chip) el.replaceChildren(chip);
-  // A chat that runs on another computer says where.
-  const place = !v && state.summary?.place;
-  if (place) el.append(h("span.place-mark", { title: `Runs on ${place.name}` }, icon("server"), place.name));
   const workspace = state.view && registry.views.get(state.view)?.workspace && views.get(state.view);
   pane?.setWorkspace(workspace ? workspace.el : null, workspace ? () => workspace.ctl?.focus?.() || null : null);
   pane?.syncConversation();
@@ -2440,7 +2437,7 @@ async function searchChats({ scope = null, words = "" } = {}) {
         let chats;
         try { chats = await agentChats(entry); } catch { failedProjects++; return []; }
         return chats.filter(row => row.turns > 0 || row.mark).map(row => ({
-          title: row.title, description: entry.place ? `${entry.label} · ${entry.place}` : entry.label, updated_at: row.updated_at, mark: row.mark, face: (size) => sidebar.face(entry, size),
+          title: row.title, description: entry.twin && entry.project_name ? `${entry.label} · ${entry.project_name}` : entry.label, updated_at: row.updated_at, mark: row.mark, face: (size) => sidebar.face(entry, size),
           open: () => entry.program ? api.openAgentChat(entry.name, { project: entry.project }) : openAgentRow(entry, row),
         }));
       };
@@ -2743,7 +2740,7 @@ function registerWork() {
     hidden: () => window.ark.hiddenFolders(), scopeFilter, picked: () => sidebar.picked(), toast,
   });
   const kept = new Kept({ runtime: () => state.runtime, standing: () => [...sections.list().map((s) => ({ kind: "section", id: s.section.id })), ...plugins.store.list().map((p) => ({ kind: "plugin", id: keyOf(p) }))], failed: () => toast("Could not save the sidebar preference") });
-  const shared = { store, kept, hasAgents: hasAgentView };
+  const shared = { store, kept, side: new Side(window.ark), hasAgents: hasAgentView };
   registerNow(window.ark, { ...shared, waiting, loadAgents, approvals: () => [...state.approvals.values()], decide });
   registerPlan(window.ark, { ...shared, runtime: () => state.runtime, loadAgents, scopeFilter, agentAt: (element) => sidebar.agentAt(element),
     folder: (project, op, input, place) => transport.call("folder_schedule", { project, op, input, ...(place ? { place } : {}) }) });

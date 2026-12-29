@@ -214,9 +214,30 @@ function section(el, ark) {
       : null;
     add.append(settingRow("Add a computer", null, field, code, go, byCommand), invite, known);
     // Tailscale may take a few seconds to answer: its computers join the row when it does.
-    ark.call("computer_tailnet").then((peers) => {
-      if (!peers?.length || !field.isConnected) return;
-      add.append(h("div.computer-hosts", ...peers.map((p) =>
+    // Missing or off is one button that fixes it: ARK does not install a network (ADR 0178).
+    ark.call("computer_tailnet").then((net) => {
+      if (!field.isConnected) return;
+      if (net.state === "missing") {
+        return add.append(h("div.computer-hosts", h("a.btn.small", { href: "https://tailscale.com/download" }, "Get Tailscale")));
+      }
+      if (net.state === "off") {
+        const on = h("button.btn.small", { type: "button", onclick: async () => {
+          on.disabled = true;
+          on.textContent = "Turning on…";
+          why.textContent = "";
+          try {
+            await ark.call("computer_tailnet_on");
+            drawAdd();
+          } catch (e) {
+            why.textContent = e.message || String(e);
+            on.disabled = false;
+            on.textContent = "Turn on Tailscale";
+          }
+        } }, "Turn on Tailscale");
+        return add.append(h("div.computer-hosts", on));
+      }
+      if (!net.computers?.length) return;
+      add.append(h("div.computer-hosts", ...net.computers.map((p) =>
         h("button.btn.small.computer-host", {
           type: "button",
           title: p.address,

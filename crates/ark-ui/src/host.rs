@@ -5649,8 +5649,17 @@ impl Host {
             }
             // The computers on this one's tailnet that are on, for Add a computer.
             "computer_tailnet" => match self.computers.get() {
-                Some(_) => Ok(json!(ark_reach::tailnet::computers().await)),
-                None => Ok(json!([])),
+                Some(_) => Ok(json!(ark_reach::tailnet::read().await)),
+                None => Ok(json!(ark_reach::tailnet::Tailnet::On {
+                    computers: Vec::new()
+                })),
+            },
+            "computer_tailnet_on" => match self.computers.get() {
+                Some(_) => match ark_reach::tailnet::turn_on().await {
+                    Ok(()) => Ok(json!({})),
+                    Err(why) => Err(anyhow::anyhow!(why)),
+                },
+                None => Err(anyhow::anyhow!("this app does not add computers")),
             },
             "computer_hosts" => match self.computers.get() {
                 Some(c) => Ok(json!(c.hosts().await)),

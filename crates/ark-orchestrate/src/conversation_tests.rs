@@ -3482,6 +3482,42 @@ async fn run_of(o: &Orchestrator, schedule: &str, end: Final) -> String {
 }
 
 #[tokio::test]
+async fn a_task_a_schedule_made_for_one_run_ends_with_it_and_the_persons_own_waits() {
+    let (_dir, o, id) = schedule_fixture().await;
+    let own = o.add_work("person", "work", Default::default()).unwrap();
+    for (item, made_by_run) in [(None, true), (Some(own.id.clone()), false)] {
+        o.inner
+            .change(&id, |s| {
+                s.task.item = item.clone();
+                Ok(())
+            })
+            .unwrap();
+        let work = match &item {
+            Some(id) => id.clone(),
+            None => o.add_work("person", "work", Default::default()).unwrap().id,
+        };
+        let run = o
+            .inner
+            .create_task(
+                "first",
+                TaskSpec::new("work").item(work.clone()),
+                Origin::External,
+                None,
+            )
+            .unwrap();
+        o.inner.update_task(&run, |t| t.schedule = Some(id.clone()));
+        o.inner.finish(&run, Final::failed("stopped")).await;
+        let after = o.work_item(&work).unwrap();
+        assert_eq!(
+            (after.state() == WorkState::Done, after.blocked.is_none()),
+            (made_by_run, made_by_run),
+            "{after:?}"
+        );
+        assert!(after.log.iter().any(|step| step.text.contains("stopped")));
+    }
+}
+
+#[tokio::test]
 async fn a_pause_keeps_the_schedule_without_a_next_time_and_a_resume_runs_it_again() {
     let (_dir, o, id) = schedule_fixture().await;
     o.inner

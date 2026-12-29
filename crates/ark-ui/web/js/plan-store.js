@@ -139,7 +139,22 @@ export class PlanStore {
   items() {
     return [...this.parts.values()].flatMap((part) => part.items
       .filter((w) => !this.removing.has(w.id) && this.shows(part, w.owner))
-      .map((w) => ({ ...w, project: part.project, place: part.place, away: !!part.away, note: noteOf(part, w), status: status(w, part.tasks), question: question(w, part.tasks) })));
+      .map((w) => ({ ...w, project: part.project, place: part.place, away: !!part.away, note: noteOf(part, w), status: status(w, part.tasks), question: question(w, part.tasks), stopped: stopped(w, part.tasks) })));
+  }
+
+  /// The tasks as a person counts them: work an agent does again and again in the same words is
+  /// one, the run that is on or the newest, with all of them in `runs`, newest first.
+  once() {
+    const groups = new Map();
+    for (const w of this.items()) {
+      const key = w.owner && w.owner !== PERSON && w.tasks?.length ? source(w.project, w.place) + `\n${w.owner}\n${w.title}` : w.id;
+      groups.set(key, [...(groups.get(key) || []), w]);
+    }
+    return [...groups.values()].map((all) => {
+      const runs = all.sort((a, b) => (b.created_ms || 0) - (a.created_ms || 0));
+      const now = runs.find((w) => w.status === "ask") || runs.find((w) => w.status === "doing") || runs[0];
+      return runs.length > 1 ? { ...now, runs } : now;
+    });
   }
 
   notes() {
@@ -344,7 +359,12 @@ const question = (w, tasks) => live(w, tasks).find((t) => t.question && !t.quest
 function status(w, tasks) {
   if (w.state === "done") return "done";
   if (question(w, tasks) || (w.blocked && w.owner === PERSON)) return "ask";
-  return w.state;
+  return stopped(w, tasks) ? "todo" : w.state;
+}
+
+/// Its run ended without finishing it, and nothing works on it now.
+function stopped(w, tasks) {
+  return w.state === "doing" && !!w.blocked && w.owner !== PERSON && !!w.tasks?.length && !live(w, tasks).length;
 }
 
 /// The host's own refusals are plain sentences; anything else did not reach it.

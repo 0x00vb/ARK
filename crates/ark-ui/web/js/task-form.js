@@ -66,6 +66,28 @@ export function timeFields(t, { kinds, wholeDay = false, changed }) {
   return h("div.sched-time", parts);
 }
 
+/// One thing's details, as an agent's: who, the words as the title, a card of rows, then what
+/// can be done. `rows` are `[label, control]`; a control that is a button is the whole row.
+export function detailsForm({ label, face, before, words, rows, why, actions, after = [] }) {
+  return h("div.sched-form.identity-panel", { role: "group", "aria-label": label },
+    h("div.identity-face", face), before, words,
+    h("div.identity-card", rows.filter(Boolean).map(([name, control]) => control.matches?.("button.identity-row") ? control
+      : h("div.task-line", h("span.identity-row-label", name), control))),
+    why, actions, ...after.filter(Boolean));
+}
+
+/// Earlier runs of the same work, newest first: when, how it ended, and its chat on a click.
+export function runsList(runs, open) {
+  if (!runs?.length) return null;
+  const when = (w) => new Date(w.created_ms).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return h("section.task-runs", { "aria-label": "Runs" }, h("h3.plan-group", "Runs"), h("div.identity-card", runs.slice(0, RUNS_SHOWN).map((w) =>
+    h("button.identity-row", { type: "button", onclick: () => open(w) }, h("span.identity-row-label", when(w)),
+      h("span.identity-row-value", h("span", w.status === "doing" ? "Working" : w.status === "ask" ? "Needs you" : w.stopped || unfinished(w) ? "Did not finish" : "Done"))))));
+}
+const RUNS_SHOWN = 10;
+/// A run that was closed without finishing says it in its last step, not `finished …`.
+const unfinished = (w) => w.state === "done" && !!w.log?.length && !w.log.some((step) => /^(finished |moved it to Done)/.test(step.text));
+
 /// The fields of `task`, or of a new one when it is null. `start`: `{ words, agent, time }`.
 /// `store` keeps it. `repeat(agent, words, time)` saves one that repeats. `leave(made)` closes.
 export function taskForm({ store, ark, task = null, start = {}, repeat = null, note = null, leave }) {
@@ -78,40 +100,41 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
     saving: false,
   };
   const far = !!task?.away;
-  const box = h("div.sched-form.task-form", { role: "group", "aria-label": task ? task.title : "New task" });
   const why = h("p.sched-why", { role: "status" });
   const words = h("textarea.sched-words", { rows: 2, placeholder: "What needs doing?", "aria-label": "Task", readOnly: far });
   words.value = f.words;
   words.oninput = () => { f.words = words.value; ready(); };
-  const who = h("div.sched-agents", { role: "radiogroup", "aria-label": "Who" });
+  const face = h("span.task-face-big");
+  const who = h("button.identity-row.task-who", { type: "button", "aria-haspopup": "menu", disabled: far, onclick: () => pickWho() });
   const when = h("div.task-when");
   const save = h("button.btn.primary.small", { type: "button", onclick: () => void submit() });
   const repeats = () => ["daily", "every"].includes(f.time.kind);
   const ready = () => { save.disabled = f.saving || !f.words.trim() || (repeats() && !f.agent); };
 
-  function draw() {
-    const people = [null, ...(task ? store.agents.filter((a) => a.project === task.project && (far || a.online !== false || a.name === task.owner) && (!task.note || (a.place || "") === (task.place || ""))) : store.mine().filter((a) => !note || (a.project === note.project && (a.place || "") === (note.place || ""))))];
-    clear(who);
-    who.append(...people.map((a) => {
+  let people = [];
+  function pickWho() {
+    const menu = ark.popover(who, people.map((a) => {
       const label = a ? a.title || a.name : "Me";
       const twin = a && people.some((b) => b && b !== a && (b.title || b.name) === label);
-      return h("button.sched-agent", {
-        type: "button", role: "radio", "aria-checked": String(f.agent === a), disabled: far || (!a && repeats()), title: twin ? `${label}, ${a.project_name || ""}` : label,
+      return h("button.menu-item.sched-agent", {
+        type: "button", "aria-current": f.agent === a ? "true" : null, disabled: !a && repeats(),
         onclick: () => {
+          menu.close();
           f.agent = a;
           // An agent starts at an hour; a day alone is enough for a person.
           if (a && f.time.kind === "once") f.time.at ||= firstHour(f.time.date);
-          draw(); who.querySelector('[aria-checked="true"]')?.focus();
+          draw(); who.focus();
         },
-      }, a ? agentFace(a.name, 28, a.look) : h("span.task-me", icon("person")), h("span", label), twin && a.project_name ? h("span.sched-folder", a.project_name) : null);
-    }));
-    who.onkeydown = (e) => {
-      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-      const list = [...who.querySelectorAll("button:not(:disabled)")], at = list.indexOf(document.activeElement);
-      if (!step || at < 0) return;
-      e.preventDefault();
-      list[(at + step + list.length) % list.length].click();
-    };
+      }, a ? agentFace(a.name, 20, a.look) : icon("person"), h("span", label), twin && a.project_name ? h("span.menu-sub", a.project_name) : null);
+    }), { end: true });
+  }
+
+  function draw() {
+    people = [null, ...(task ? store.agents.filter((a) => a.project === task.project && (far || a.online !== false || a.name === task.owner) && (!task.note || (a.place || "") === (task.place || ""))) : store.mine().filter((a) => !note || (a.project === note.project && (a.place || "") === (note.place || ""))))];
+    const name = f.agent ? f.agent.title || f.agent.name : "Me";
+    clear(face).append(f.agent ? agentFace(f.agent.name, 72, f.agent.look) : h("span.task-me", icon("person")));
+    clear(who).append(h("span.identity-row-label", "Who"), h("span.identity-row-value", h("span", name), far ? null : icon("chevron-down")));
+    who.setAttribute("aria-label", `Who: ${name}`);
     clear(when);
     when.append(far ? h("p.sched-says", dueWords(task.due)) : timeFields(f.time, {
       kinds: [["none", f.agent && !task ? "Now" : "Any time"], ["once", "On a day"], ...(!task && repeat ? [["daily", "Every day"], ["every", "Every"]] : [])],
@@ -167,9 +190,16 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
     if (!far && task.status === "todo") left.push(h("button.btn.ghost.small", { type: "button", onclick: async () => { if (await store.give({ ...task, due: null }, a)) leave(task); } }, "Start now"));
   }
   if (task && !far) left.push(h("button.btn.ghost.small.sched-delete", { type: "button", onclick: () => { removeTask(store, ark, task); leave(null); } }, "Delete"));
-  if (task?.status === "ask") box.append(h("p.task-ask", task.question?.title || task.question?.request?.line || task.blocked || "Needs you"));
-  box.append(words, ...(states ? [states] : []), who, when, why, h("div.sched-actions", h("div.sched-left", left), h("div.sched-right",
-    h("button.btn.ghost.small", { type: "button", onclick: () => leave(null) }, far ? "Close" : "Cancel"), far ? null : save)));
+  const ask = task?.status === "ask" ? h("p.task-ask", task.question?.title || task.question?.request?.line || task.blocked || "Needs you")
+    : task?.stopped ? h("p.task-ask", task.blocked) : null;
+  const box = detailsForm({
+    label: task ? task.title : "New task", face, before: ask, words,
+    rows: [states && ["State", states], ["Who", who], ["When", when]],
+    why, after: [runsList(task?.runs, (run) => { const a = store.agent(run.project, run.owner); if (a) void openChat(ark, a, run); })],
+    actions: h("div.sched-actions", h("div.sched-left", left), h("div.sched-right",
+      h("button.btn.ghost.small", { type: "button", onclick: () => leave(null) }, far ? "Close" : "Cancel"), far ? null : save)),
+  });
+  box.classList.add("task-form");
   box.onkeydown = (e) => {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); leave(null); }
     // Return saves a task's line, as in a list; Shift adds one.
@@ -199,7 +229,7 @@ export function tick(store, ark, task) {
 export function taskRow({ store, ark, task, open, drop }) {
   const done = task.state === "done";
   const agent = task.owner && task.owner !== PERSON ? store.agent(task.project, task.owner) : null;
-  const meta = task.status === "ask" ? "Needs you" : done ? "" : dueWords(task.due) || (task.status === "doing" ? "Working" : "");
+  const meta = task.status === "ask" ? "Needs you" : done ? "" : dueWords(task.due) || (task.stopped ? "Did not finish" : task.status === "doing" ? "Working" : "");
   const row = h("div.task-row", { role: "listitem", "data-id": task.id, "data-status": task.status },
     h("button.task-tick", { type: "button", role: "checkbox", "aria-checked": String(done), "aria-label": `Done: ${task.title}`, disabled: !!task.away, "data-no-drag": "", onclick: () => tick(store, ark, task) }, icon("check")),
     h("button.task-open", { type: "button", onclick: () => open(task), onkeydown: (e) => {

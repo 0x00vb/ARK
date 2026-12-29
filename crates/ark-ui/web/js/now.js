@@ -7,6 +7,7 @@ import { approvalCard } from "./conversation.js";
 import { emptyState } from "./empty.js";
 import { dayFrom, readDue } from "./due.js";
 import { viewOf } from "./state.js";
+import { whereOf } from "./waiting.js";
 
 export function registerNow(ark, deps) {
   ark.view({ id: "now", title: "Now", icon: "bell", nav: "Now", when: () => deps.hasAgents(), render: (el) => now(el, ark, deps) });
@@ -96,7 +97,7 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
     })));
     section("today", "Today", v.today.map((w) => line({ id: w.id, mark: h("span.now-time", readDue(w.due).day < dayFrom(0) ? icon("alert") : readDue(w.due).at || icon("schedule")), title: w.title, end: w.owner && w.owner !== "user" ? face(w.project, w.owner, 24) : null, open: () => ark.openView("plan", { task: w.id }) })));
     section("news", "Done", v.news.map((n) => h("div.now-news", { "data-id": n.id, "data-kind": n.kind },
-      line({ id: n.id, mark: n.agent ? face(null, n.agent) : h("span.now-face", icon(n.kind === "failed" ? "alert" : "check")), title: clip(n.title, 90), sub: n.kind === "failed" ? `Did not finish · ${n.place}` : n.place, open: () => void waiting.go(n) }),
+      line({ id: n.id, mark: n.agent ? face(null, n.agent) : h("span.now-face", icon(n.kind === "failed" ? "alert" : "check")), title: clip(n.title, 90), sub: n.kind === "failed" ? `Did not finish · ${whereOf(n)}` : whereOf(n), open: () => void waiting.go(n) }),
       h("button.icon-btn.small", { type: "button", title: "Clear", "aria-label": `Clear: ${n.title}`, onclick: () => void waiting.clear(n) }, icon("x")))));
     if (focused) (col.querySelector(`[data-id="${CSS.escape(focused)}"] button, button[data-id="${CSS.escape(focused)}"]`) || col.querySelector("button"))?.focus({ preventScroll: true });
   }

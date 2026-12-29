@@ -16,6 +16,10 @@ const SHOWN = 3;
 /// An item's key: its id is its runtime's.
 const key = (it) => (it.runtime ? `${it.runtime}:${it.id}` : it.id);
 
+/// Where a result is, in the words of its project and chat. The computer is left out: work on
+/// another one reads like work here.
+export const whereOf = (it) => it.runtime && it.place?.startsWith(`${it.runtime} · `) ? it.place.slice(it.runtime.length + 3) : it.place;
+
 export class Waiting {
   /// `chat` says which chat the window shows; `popover(anchor, children, options)` opens a menu.
   constructor(api, transport, chat, popover) {
@@ -181,12 +185,12 @@ export class Waiting {
     const row = h("div.wait-row", {
       role: "listitem", tabindex: away ? null : "0", "data-id": k, "data-kind": it.kind,
       "aria-disabled": away ? "true" : null,
-      title: `${it.title}\n${it.place}`, "aria-expanded": opened ? "true" : null,
+      title: `${it.title}\n${whereOf(it)}`, "aria-expanded": opened ? "true" : null,
     },
       h("span.wait-mark", icon(it.kind === "failed" ? "alert" : "check")),
       h("span.wait-text",
         h("span.wait-title", clip(it.title, 90)),
-        h("span.wait-place", away ? `${it.runtime} is not answering` : it.place)),
+        h("span.wait-place", away ? `${it.runtime} is not answering` : whereOf(it))),
       away ? h("span") : h("button.icon-btn.small.wait-clear", {
         type: "button", title: "Clear", "aria-label": `Clear: ${it.title}`,
         onclick: (e) => { e.stopPropagation(); this.clear(it); },

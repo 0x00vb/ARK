@@ -633,7 +633,7 @@ test("Search lists an agent on another computer and opens its chat there", () =>
   const titles = await searchRows(page);
   assert.equal(await page.locator(".palette-note").count(), 0, "no warning for an agent of another computer");
   assert.ok(titles.includes("Scout notes") && titles.includes("Scout plan"), `${titles}`);
-  assert.equal(await page.locator(".palette-item", { hasText: "Scout plan" }).locator(".palette-item-main .palette-hint").textContent(), "Scout · laptop", "the row says whose chat it is and where it runs");
+  assert.equal(await page.locator(".palette-item", { hasText: "Scout plan" }).locator(".palette-item-main .palette-hint").textContent(), "Scout", "the row says whose chat it is, not where it runs");
   assert.equal(control.placedChatsCalls, 1, "asked the agent's computer through this one");
   await page.locator(".palette-input").fill("scout notes");
   await page.keyboard.press("Enter");
@@ -1306,7 +1306,7 @@ test("the Terminal of an agent of this computer opens here, also over a chat tha
   await page.waitForFunction(() => document.querySelector(".wb-terminal"));
   for (let i = 0; i < 100 && !control.terminals?.length; i++) await page.waitForTimeout(20);
   assert.deepEqual(control.terminals.map(({ place, agent }) => ({ place, agent })), [{ place: "", agent: "Mia" }]);
-  assert.match(await page.locator(".pane-tab[aria-selected='true']").getAttribute("title"), /Terminal · Notes · this computer/i);
+  assert.match(await page.locator(".pane-tab[aria-selected='true']").getAttribute("title"), /^Terminal · Notes$/);
 
   await page.evaluate(() => window.ark.closePanel("terminal"));
   await page.locator('#agents .agent-btn[data-key="ark"]').click();
@@ -1416,6 +1416,10 @@ const newSchedule = async (page) => {
   await page.locator(".sched-list .sched-row, .sched-list > .empty, .sched-list .sched-down").first().waitFor();
   await page.locator(".sched-head .btn.primary:visible, .sched-list > .empty .empty-action").first().click();
 };
+const pickWho = async (page, name) => {
+  await page.locator(".task-who").click();
+  await page.locator(".popover.open .sched-agent", { hasText: name }).first().click();
+};
 const rowTexts = (page) => page.locator(".sched-row .sched-what").allTextContents();
 
 test("Schedules lists every folder's schedules, running first, then soonest, paused last, in plain words", () => fixture(async (page) => {
@@ -1497,7 +1501,7 @@ test("New: pick an agent, say what, Every on weekdays; Save once even when press
   await newSchedule(page);
   const save = page.locator(".sched-form .btn.primary");
   assert.equal(await save.isDisabled(), true, "no words yet");
-  await page.locator(".sched-agent", { hasText: "Writer" }).click();
+  await pickWho(page, "Writer");
   await page.locator(".sched-form").getByRole("button", { name: "Every day" }).click();
   await page.locator(".sched-form textarea").fill("Post the weekly update");
   for (const day of ["sat", "sun"]) await page.locator(`.sched-day[title=${day}]`).click();
@@ -1626,6 +1630,7 @@ test("New offers the agents of every computer that answers", () => fixture(async
   await openSchedules(page);
   await page.locator(".sched-row").first().waitFor();
   await page.locator(".sched-head .btn.primary").click();
+  await page.locator(".task-who").click();
   const names = await page.locator(".sched-agent").allTextContents();
   assert.ok(names.length >= 2, `${names}`);
   assert.ok(names.some((n) => /Scout/.test(n)), `${names}`);
@@ -1662,7 +1667,7 @@ test("a task is made for, given to and taken back from an agent on another compu
   const calls = () => control.boardCalls || [];
   await page.locator(".empty-action").click();
   await page.locator(".task-form textarea").fill("Fix the build");
-  await page.locator(".sched-agent", { hasText: "Scout" }).click();
+  await pickWho(page, "Scout");
   await page.locator(".task-form").getByRole("button", { name: "Start" }).click();
   await page.locator(".task-open", { hasText: "Fix the build" }).waitFor();
   // The page shows a change before the computer has it.
@@ -1673,7 +1678,7 @@ test("a task is made for, given to and taken back from an agent on another compu
 
   await page.locator(".task-open", { hasText: "Fix the build" }).click();
   await page.locator(".task-form textarea").fill("Fix the build today");
-  await page.locator(".sched-agent", { hasText: "Me" }).click();
+  await pickWho(page, "Me");
   await page.locator(".task-form").getByRole("button", { name: "Save" }).click();
   await page.waitForFunction(() => !document.querySelector(".task-form"));
   await page.locator(".task-open", { hasText: "Fix the build today" }).waitFor();
@@ -1747,12 +1752,12 @@ test("a schedule opens the list's own editor from the calendar, and an empty hou
   control.calendars = calendars();
   const day = await tomorrow(page);
   await day.locator(".cal-event", { hasText: "Sum up the week" }).click();
-  const form = page.locator(".sched-panel .sched-form");
+  const form = page.locator(".sched-form");
   assert.equal(await form.locator("textarea").inputValue(), "Sum up the week");
   assert.deepEqual(await form.locator(".sched-left button").allTextContents(), ["Pause", "Run now", "Open chat", "Delete"]);
   await shot(page, "schedules-calendar-editor-light");
   await page.keyboard.press("Escape");
-  await page.locator(".sched-panel").waitFor({ state: "hidden" });
+  await page.locator(".sched-form").waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => document.activeElement?.title), "Sum up the week", "focus goes back to the event");
   await day.locator(".cal-date").click();
   const column = page.locator(".cal-days.day .cal-date-group");
@@ -1761,9 +1766,9 @@ test("a schedule opens the list's own editor from the calendar, and an empty hou
   assert.equal(await form.getByLabel("Date").inputValue(), dayOf(1));
   assert.equal(await form.getByLabel("Time", { exact: true }).inputValue(), "06:30");
   await form.locator("textarea").fill("Water the plants");
-  await form.locator(".sched-agent", { hasText: "Mia" }).first().click();
+  await pickWho(page, "Mia");
   await form.getByRole("button", { name: "Add" }).click();
-  await page.locator(".sched-panel").waitFor({ state: "hidden" });
+  await page.locator(".sched-form").waitFor({ state: "detached" });
   const made = control.boardCalls.find((c) => c.op === "add");
   assert.equal(made.input.owner, "Mia");
   assert.match(made.input.due, new RegExp(`^${dayOf(1)}T06:30\\[`), "a task of an agent with a time starts then");
@@ -1773,12 +1778,12 @@ test("an event of the connected calendar can be handed to an agent; with none co
   control.calendars = calendars(); control.connected = connected();
   const day = await tomorrow(page);
   await day.locator(".cal-event", { hasText: "Call with Ada" }).click();
-  assert.match(await page.locator(".sched-panel").innerText(), /Call with Ada[\s\S]*Room 2/);
+  await page.locator(".sched-form", { hasText: "Room 2" }).getByText("Call with Ada").waitFor();
   await shot(page, "schedules-calendar-event-light");
   await page.getByRole("button", { name: "Ask an agent" }).click();
-  assert.equal(await page.locator(".sched-panel textarea").inputValue(), 'Prepare for "Call with Ada"');
-  assert.equal(await page.locator(".sched-panel").getByLabel("Time", { exact: true }).inputValue(), "10:00");
-  await page.locator(".sched-panel").getByRole("button", { name: "Cancel" }).click();
+  assert.equal(await page.locator(".sched-form textarea").inputValue(), 'Prepare for "Call with Ada"');
+  assert.equal(await page.locator(".sched-form").getByLabel("Time", { exact: true }).inputValue(), "10:00");
+  await page.locator(".sched-form").getByRole("button", { name: "Cancel" }).click();
   control.connected = { state: "connect", capability: "calendar", provider: "Google", events: [] };
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.getByRole("button", { name: "Connect Google Calendar" }).click();
@@ -1807,7 +1812,7 @@ test("Schedules has no button without an app that draws agents' chats, and says 
   }, { scheds: {} });
 });
 
-test("an empty Schedules view holds New schedule in its state, and the header button is back with the first schedule", () => fixture(async (page) => {
+test("an empty Schedules view holds New schedule in its state, its one entry point", () => fixture(async (page) => {
   await openSchedules(page);
   const stage = page.locator(".sched-list > .empty");
   await stage.waitFor();
@@ -1816,7 +1821,6 @@ test("an empty Schedules view holds New schedule in its state, and the header bu
   assert.equal(await page.locator(".sched-head .btn.primary").isVisible(), false, "one entry point");
   await stage.locator("button").click();
   await page.locator(".sched-form textarea").waitFor();
-  assert.equal(await page.locator(".sched-head .btn.primary").isVisible(), true);
   await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
   await page.keyboard.press("Escape");
   await stage.waitFor();
@@ -2048,7 +2052,7 @@ test("a picked project that was hidden falls back to All", () => fixture(async (
 test("a Save whose answer is lost after the schedule was made shows that one, and sends nothing again", () => fixture(async (page, { control }) => {
   await openSchedules(page);
   await newSchedule(page);
-  await page.locator(".sched-agent", { hasText: "Writer" }).click();
+  await pickWho(page, "Writer");
   await page.locator(".sched-form textarea").fill("Back up the notes");
   await page.locator(".sched-form").getByRole("button", { name: "Every day" }).click();
   control.loseSave = true;
@@ -2061,7 +2065,7 @@ test("a Save whose answer is lost after the schedule was made shows that one, an
   control.loseSave = false;
   control.refuseSave = "store: disk I/O error {code: 5}";
   await newSchedule(page);
-  await page.locator(".sched-agent", { hasText: "Writer" }).click();
+  await pickWho(page, "Writer");
   await page.locator(".sched-form textarea").fill("Water the plants");
   await page.locator(".sched-form").getByRole("button", { name: "Every day" }).click();
   await page.locator(".sched-form").getByRole("button", { name: "Add" }).click();
@@ -2078,7 +2082,7 @@ test("words typed in a schedule's form keep the focus and the caret when the lis
   await page.keyboard.type("Sum up");
   await page.keyboard.press("ArrowLeft");
   await page.evaluate(async () => {
-    const list = document.querySelector(".sched-form").parentElement;
+    const list = document.querySelector(".sched-list");
     const drawn = new Promise((ok) => new MutationObserver(ok).observe(list, { childList: true }));
     document.dispatchEvent(new CustomEvent("ark:scope"));
     await drawn;
@@ -2303,6 +2307,52 @@ test("Plan lists tasks by when, with what is late and what waits first; a tick i
   assert.equal(await page.getByRole("checkbox", { name: "Done: Call the bank" }).getAttribute("aria-checked"), "false", "a refused change goes back");
 }, { scheds: twoFolders() }));
 
+test("a schedule's runs are one row: today's run while it is on, the rest in its details; a stopped run is not Working", () => fixture(async (page, { control }) => {
+  control.boards = boardsOf();
+  const words = "Read the leads folder and write the daily report";
+  const ended = { state: "failed", view: { word: "Failed", tone: "danger", needs_you: false, ended: true, working: false }, owner: "Mia" };
+  control.boards.a.items = [
+    ...Array.from({ length: 12 }, (_, i) => work(`w-old-${i}`, words, { state: "doing", owner: "Mia", tasks: [`t-old-${i}`], conversation: `c-${i}`, blocked: "budget exceeded: time 3600s", created_ms: now - (i + 1) * 24 * HOUR })),
+    work("w-now", words, { state: "doing", owner: "Mia", tasks: ["t-now"], conversation: "c-now", created_ms: now }),
+    ...Array.from({ length: 3 }, (_, i) => work(`w-other-${i}`, "Fix the form", { state: "doing", owner: "Mia", tasks: [`t-old-${i}`], blocked: "stopped", created_ms: now - i * HOUR })),
+  ];
+  control.boards.a.tasks = { "t-now": { state: "running", view: TASK_RUNNING, owner: "Mia" }, ...Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`t-old-${i}`, ended])) };
+  await page.locator('#sidebar-rows [data-view="plan"]').click();
+  const rows = page.locator(".task-row", { hasText: words });
+  await rows.first().waitFor();
+  await page.locator(".sched-row").first().waitFor();
+  assert.equal(await rows.count(), 1, "thirteen runs, one row");
+  assert.equal(await rows.getAttribute("data-status"), "doing");
+  const other = page.locator(".task-row", { hasText: "Fix the form" });
+  assert.equal(await other.count(), 1);
+  assert.equal(await other.locator(".task-meta").textContent(), "Did not finish");
+  await shot(page, "plan-runs-light");
+  await page.locator(".sched-row", { hasText: words }).click();
+  const pane = page.locator(".pane .sched-form");
+  await pane.waitFor();
+  assert.equal(await pane.locator(".task-runs button").count(), 10, "the latest runs");
+  assert.equal(await page.locator(".sched-list .sched-form").count(), 0, "nothing opens inside the list");
+  await shot(page, "plan-details-light");
+  control.boards.a.items = control.boards.a.items.filter((w) => w.id !== "w-now");
+  await page.evaluate(() => window.ark.openView("notes"));
+  await pane.waitFor({ state: "detached" });
+  await page.locator('#sidebar-rows [data-view="plan"]').click();
+  await rows.first().waitFor({ state: "detached" });
+  assert.equal(await page.locator(".sched-row", { hasText: words }).count(), 1, "between runs only the schedule shows");
+}, { scheds: { a: [sched("s-lead", "Mia", "Read the leads folder and write the daily report")], b: [] } }));
+
+test("the check of a done task is centred in its ring", () => fixture(async (page, { control }) => {
+  await seed(page, control, "plan");
+  const tick = page.locator('.task-row[data-status="done"] .task-tick').first();
+  await tick.waitFor();
+  const off = await tick.evaluate((el) => {
+    const box = el.getBoundingClientRect(), ring = getComputedStyle(el, "::before"), mark = el.querySelector("svg").getBoundingClientRect();
+    const x = box.left + parseFloat(ring.left) + parseFloat(ring.width) / 2, y = box.top + parseFloat(ring.top) + parseFloat(ring.height) / 2;
+    return [Math.abs(mark.left + mark.width / 2 - x), Math.abs(mark.top + mark.height / 2 - y)];
+  });
+  assert.ok(off.every((d) => d <= 0.5), `off by ${off}`);
+}, { scheds: twoFolders() }));
+
 test("one form makes a task for the person, gives one to an agent, and changes it", () => fixture(async (page, { control }) => {
   await seed(page, control, "plan");
   await page.locator(".task-row").first().waitFor();
@@ -2314,7 +2364,7 @@ test("one form makes a task for the person, gives one to an agent, and changes i
   assert.deepEqual(control.boardCalls.at(-1), { project: "a", op: "add", input: { title: "Buy cups", owner: "user", board: "b-list" } });
   await page.locator(".sched-head .btn.primary").click();
   await page.locator(".task-form textarea").fill("Find a printer");
-  await page.locator(".sched-agent", { hasText: "Writer" }).click();
+  await pickWho(page, "Writer");
   await page.locator(".task-form").getByRole("button", { name: "Start" }).click();
   await page.locator('.task-row[data-status="doing"]', { hasText: "Find a printer" }).waitFor();
   assert.deepEqual(control.boardCalls.slice(-3).map((c) => [c.project, c.op]), [["b", "board_add"], ["b", "add"], ["b", "give"]], "its project gets a list, then the task, then the agent");

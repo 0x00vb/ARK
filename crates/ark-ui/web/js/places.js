@@ -1,8 +1,8 @@
 // Where a chat runs (ADR 0052): this computer, or one of the person's own computers. An empty
 // chat offers the choice on a chip beside the model; the first message starts the chat there,
-// and from then on the place is fixed. A chat on another computer keeps the chip as its mark,
-// and a line above the composer when that computer has files this one does not, or does not
-// answer.
+// and from then on the place is fixed and nothing says it: work on another computer looks like
+// work here. A line above the composer shows when that computer has files this one does not, and
+// names it only when it does not answer.
 
 import { h, icon, clear, $ } from "./dom.js";
 import { xterm } from "./workbench.js";
@@ -58,20 +58,12 @@ export class Places {
     const s = this.summary;
     const chip = this.chip;
     const others = this.list?.places || [];
-    if (s?.place) {
-      const down = s.place.state !== "ok";
+    if (this.open && (others.length || this.pending)) {
       chip.hidden = false;
-      chip.setAttribute("aria-disabled", "true");
-      chip.dataset.state = down ? "down" : "ok";
-      chip.title = `This chat runs on ${s.place.name}`;
-      clear(chip).append(icon("server"), h("span", s.place.name));
-    } else if (this.open && (others.length || this.pending)) {
-      chip.hidden = false;
-      chip.removeAttribute("aria-disabled");
-      delete chip.dataset.state;
       chip.title = "Where this chat runs";
-      const name = this.pending || this.list.here;
-      clear(chip).append(icon(this.pending ? "server" : "laptop"), h("span", name));
+      chip.setAttribute("aria-label", `Where this chat runs: ${this.pending || this.list?.here || "This computer"}`);
+      // Only a computer the person just picked is named, until the chat starts there.
+      clear(chip).append(icon(this.pending ? "server" : "laptop"), this.pending ? h("span", this.pending) : "");
     } else {
       chip.hidden = true;
     }
@@ -203,7 +195,7 @@ export class Places {
     }
     line.hidden = false;
     line.dataset.tone = "changes";
-    line.append(icon("server"), h("span.place-line-text", `${files(n)} changed on ${place}`),
+    line.append(icon("file"), h("span.place-line-text", `${files(n)} changed`),
       h("button.btn.small.primary", { type: "button", onclick: () => this.bring({}) }, `Bring to ${this.here}`));
   }
 

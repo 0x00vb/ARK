@@ -1070,6 +1070,7 @@ impl Host {
             | "computers"
             | "computer_hosts"
             | "computer_tailnet"
+            | "computer_tailnet_on"
             | "computer_invite"
             | "port_open"
             | "hub_leave"

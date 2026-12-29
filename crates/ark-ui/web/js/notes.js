@@ -17,18 +17,18 @@ const CLOSED = "ark.notes.closed";
 const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
 
 export function registerNotes(ark, deps) {
-  ark.view({ id: "notes", title: "Notes", icon: "file", nav: "Notes", when: () => deps.hasAgents(), render: (el, params) => notes(el, ark, deps.store, deps.kept, params) });
+  ark.view({ id: "notes", title: "Notes", icon: "file", nav: "Notes", when: () => deps.hasAgents(), render: (el, params) => notes(el, ark, deps, params) });
 }
 
-function notes(el, ark, store, kept, params) {
+function notes(el, ark, deps, params) {
+  const { store, kept } = deps;
   el.classList.add("notes");
   const list = h("nav.note-list", { "aria-label": "Notes" });
   const page = h("article.note-page");
-  const panel = h("div.sched-panel", { hidden: true });
   const find = h("input.note-find", { type: "search", placeholder: "Search", "aria-label": "Search notes", spellcheck: "false", oninput: () => drawList(store.notes()) });
   const rows = h("div.note-rows");
   list.append(h("div.note-list-head", find, h("button.btn.primary.small", { type: "button", onclick: () => void create() }, "New")), rows);
-  el.append(list, page, panel);
+  el.append(list, page);
   let closed = new Set();
   try { closed = new Set(JSON.parse(localStorage.getItem(CLOSED)) || []); } catch { /* nothing kept that can be read: every folder is open */ }
   let shown = null, open = null, editor = null, parts = null, alive = true;
@@ -46,7 +46,7 @@ function notes(el, ark, store, kept, params) {
   function close() {
     editor?.dispose();
     editor = null; parts = null; open = null;
-    panel.hidden = true; clear(panel); clear(page);
+    if (open) { open = null; deps.side.hide(); } clear(page);
   }
 
   /// A new note, in the folder it was asked from, else beside the note in view.
@@ -270,13 +270,11 @@ function notes(el, ark, store, kept, params) {
 
   function openTask(task) {
     open = task;
-    clear(panel);
-    panel.append(taskForm({ store, ark, task, note: current(), leave: (kept) => {
-      open = null; panel.hidden = true; clear(panel);
+    deps.side.show(taskForm({ store, ark, task, note: current(), leave: (kept) => {
+      open = null; deps.side.hide();
       parts?.tasks.querySelector(`[data-id="${CSS.escape(kept?.id || task.id)}"] .task-open`)?.focus();
-    } }));
-    panel.hidden = false;
-    panel.querySelector("textarea")?.focus();
+    } }), () => { open = null; });
+    deps.side.element.querySelector("textarea")?.focus();
   }
 
   function draw() {
@@ -326,7 +324,7 @@ function notes(el, ark, store, kept, params) {
     refresh: () => { draw(); parts?.retry(); void store.refresh(); },
     show: draw,
     update: take,
-    hide: () => editor?.flush(),
+    hide() { editor?.flush(); if (open) { open = null; deps.side.hide(); } },
     dispose() { alive = false; off(); document.removeEventListener("ark:scope", onScope); close(); },
   };
 }

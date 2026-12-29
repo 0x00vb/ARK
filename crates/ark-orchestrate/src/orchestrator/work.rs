@@ -355,13 +355,29 @@ impl Inner {
                 .filter(|id| *id != &task.id)
                 .filter_map(|id| data.tasks.get(id))
                 .any(|task| !task.state.is_final());
+            // An item a schedule made for this run alone ends with the run, however it went: the
+            // next run makes its own, and the schedule says how the last one ended.
+            let ends_with_run = !others_open
+                && match &task.schedule {
+                    Some(schedule) => tx
+                        .get_record(SCHEDULE, schedule)?
+                        .map(serde_json::from_value::<ScheduleRecord>)
+                        .transpose()?
+                        .is_some_and(|s| s.task.item.is_none()),
+                    None => false,
+                };
+            let stop = |item: &mut WorkItem, why: String| {
+                item.step(&task.owner, why.clone());
+                if ends_with_run {
+                    item.move_to(WorkState::Done, Some(now_ms()));
+                    item.blocked = None;
+                } else if item.state() != WorkState::Done {
+                    item.blocked = Some(why);
+                }
+            };
             match task.state {
                 TaskState::Done if task.stopped_early().is_some() => {
-                    let why = task.stopped_early().unwrap_or_default().to_string();
-                    item.step(&task.owner, why.clone());
-                    if item.state() != WorkState::Done {
-                        item.blocked = Some(why);
-                    }
+                    stop(item, task.stopped_early().unwrap_or_default().to_string());
                 }
                 TaskState::Done => {
                     let said = clip(task.result.as_deref().unwrap_or(""), 200);
@@ -380,17 +396,14 @@ impl Inner {
                             clip(task.error.as_deref().unwrap_or("no reason given"), 200)
                         ),
                     };
-                    item.step(&task.owner, why.clone());
-                    if item.state() != WorkState::Done {
-                        item.blocked = Some(why);
-                    }
+                    stop(item, why);
                 }
                 TaskState::Cancelled => {
                     item.step(&task.owner, format!("{} was cancelled", task.id));
                     // A card made for that hand-off ends with it (ADR 0134); a planned item
                     // goes back to do.
                     if !others_open && item.state() == WorkState::Doing {
-                        if item.handed {
+                        if item.handed || ends_with_run {
                             item.move_to(WorkState::Done, Some(now_ms()));
                         } else {
                             item.move_to(WorkState::Todo, None);

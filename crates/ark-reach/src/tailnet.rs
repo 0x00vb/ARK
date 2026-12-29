@@ -1,5 +1,5 @@
 //! The computers on the person's Tailscale network that are on (ADR 0164). One
-//! `tailscale status --json` on this computer, read and dropped; nothing there is changed.
+//! `tailscale status --json` on this computer, read and dropped. Only a person's click turns it on.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -41,36 +41,75 @@ fn installed(os: &str, var: impl Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     }
 }
 
-/// The other computers of the tailnet that are on. Empty without Tailscale, or when it does
-/// not answer within five seconds.
-pub async fn computers() -> Vec<Peer> {
-    let program = ark_os::find::program("tailscale").or_else(|| {
+/// Tailscale on this computer. ARK does not install it (ADR 0178): the person gets it or turns
+/// it on, and its computers show in Add a computer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Tailnet {
+    Missing,
+    Off,
+    On { computers: Vec<Peer> },
+}
+
+fn program() -> Option<PathBuf> {
+    ark_os::find::program("tailscale").or_else(|| {
         installed(std::env::consts::OS, |k| std::env::var(k).ok())
             .into_iter()
             .find(|p| p.is_file())
-    });
-    let Some(program) = program else {
-        return Vec::new();
-    };
-    let mut command = ark_os::process::command(&program);
+    })
+}
+
+/// Runs the program with `args`: whether it worked, and what it wrote. `None` past `limit`.
+async fn run(
+    program: &std::path::Path,
+    args: &[&str],
+    limit: Duration,
+) -> Option<std::process::Output> {
+    let mut command = ark_os::process::command(program);
     command
-        .args(["status", "--json"])
+        .args(args)
         // The macOS app's own binary is the app unless told otherwise.
         .env("TAILSCALE_BE_CLI", "1")
         .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
-    match tokio::time::timeout(Duration::from_secs(5), command.output()).await {
-        Ok(Ok(out)) if out.status.success() => peers(&out.stdout),
-        _ => Vec::new(),
+    tokio::time::timeout(limit, command.output())
+        .await
+        .ok()?
+        .ok()
+}
+
+/// Whether Tailscale is here and on, and its other computers that are on. A Tailscale that does
+/// not answer within five seconds is off.
+pub async fn read() -> Tailnet {
+    let Some(program) = program() else {
+        return Tailnet::Missing;
+    };
+    match run(&program, &["status", "--json"], Duration::from_secs(5)).await {
+        Some(out) => state(&out.stdout),
+        None => Tailnet::Off,
     }
 }
 
-fn peers(status: &[u8]) -> Vec<Peer> {
+/// Turns Tailscale on as the person left it. One that was never signed in needs its own app.
+pub async fn turn_on() -> Result<(), String> {
+    let program = program().ok_or("Tailscale is not on this computer")?;
+    match run(&program, &["up"], Duration::from_secs(10)).await {
+        Some(out) if out.status.success() => Ok(()),
+        _ => Err("Open Tailscale and sign in, then try again".into()),
+    }
+}
+
+fn state(status: &[u8]) -> Tailnet {
     let status: Value = serde_json::from_slice(status).unwrap_or_default();
     if status["BackendState"] != "Running" {
-        return Vec::new();
+        return Tailnet::Off;
     }
+    Tailnet::On {
+        computers: peers(&status),
+    }
+}
+
+fn peers(status: &Value) -> Vec<Peer> {
     let mut out: Vec<Peer> = status["Peer"]
         .as_object()
         .into_iter()
@@ -124,7 +163,7 @@ mod tests {
                 "e": { "DNSName": "-oProxyCommand=x", "Online": true, "OS": "linux" },
             }
         });
-        let found = peers(status.to_string().as_bytes());
+        let found = peers(&status);
         let shown: Vec<(&str, &str, &str)> = found
             .iter()
             .map(|p| (p.name.as_str(), p.address.as_str(), p.system.as_str()))
@@ -136,8 +175,19 @@ mod tests {
                 ("pc", "100.64.0.7", "windows")
             ]
         );
-        assert!(peers(br#"{"BackendState":"Stopped","Peer":{}}"#).is_empty());
-        assert!(peers(b"not json").is_empty());
+        assert_eq!(
+            state(status.to_string().as_bytes()),
+            Tailnet::On { computers: found }
+        );
+        assert_eq!(
+            state(br#"{"BackendState":"Stopped","Peer":{}}"#),
+            Tailnet::Off
+        );
+        assert_eq!(state(b"not json"), Tailnet::Off);
+        assert_eq!(
+            serde_json::json!(Tailnet::Missing),
+            serde_json::json!({ "state": "missing" })
+        );
     }
 
     #[test]

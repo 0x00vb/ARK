@@ -3518,12 +3518,13 @@ async function linked(page) {
 scenarios.linked = linked;
 
 // Where a chat runs (ADR 0052): the chip of an empty chat offers the server; the first message
-// starts the chat there; the header, the sidebar and the chip say where it runs; a file it wrote
+// starts the chat there, and nothing names the computer from then on; a file it wrote
 // comes back with one button.
 scenarios.places = async (page) => {
   const chip = page.locator("#place-chip");
   await chip.waitFor();
-  assert.match(await chip.innerText(), /This (Mac|computer)/);
+  assert.equal((await chip.innerText()).trim(), "", "this computer is not named");
+  assert.match(await chip.getAttribute("aria-label"), /This (Mac|computer)/);
   await chip.click();
   const vps = page.locator(".places-pop .place-item", { hasText: "vps" });
   await vps.waitFor();
@@ -3561,11 +3562,11 @@ scenarios.places = async (page) => {
   await page.locator(".turn .answer", { hasText: "Hello from B." }).waitFor();
   await finished(page, () => page.locator("#input").fill("jot it down").then(() => page.keyboard.press("Enter")));
   await page.locator(".turn .answer", { hasText: "Done." }).waitFor();
-  assert.equal(await chip.getAttribute("aria-disabled"), "true", "fixed after the first message");
-  await page.locator("#session-title .place-mark", { hasText: "vps" }).waitFor({ state: "attached" });
+  await chip.waitFor({ state: "hidden" });
+  assert.doesNotMatch(await page.locator("#session-title").innerText(), /vps/, "work there reads like work here");
 
   const line = page.locator("#place-line");
-  await line.getByText("1 file changed on vps").waitFor();
+  await line.getByText("1 file changed", { exact: true }).waitFor();
   await shot(page, "places-light");
   await page.emulateMedia({ colorScheme: "dark" });
   await shot(page, "places-dark");
@@ -3601,7 +3602,6 @@ scenarios.places_away = async (page) => {
   await line.getByText("vps is not answering").waitFor();
   await line.getByRole("button", { name: "Try again" }).waitFor();
   assert.equal(await page.locator("#composer").getAttribute("data-away"), "true");
-  await page.locator("#session-title .place-mark").waitFor({ state: "attached" });
   assert.equal(await page.locator(".welcome").count(), 0, "not shown as an empty chat");
   await page.waitForTimeout(400);
   await shot(page, "places-away");

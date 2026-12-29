@@ -1236,7 +1236,6 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 @starting-style { .sched-form { opacity: 0; translate: 0 -4px; } }
 .sched-form { transition: opacity 180ms var(--ease), translate 180ms var(--ease); }
 @media (prefers-reduced-motion: reduce) { .sched-form { transition: opacity 120ms var(--ease); translate: none; } }
-.sched-who { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); }
 .sched-agents { display: flex; flex-wrap: wrap; gap: 6px; }
 .sched-agent > :first-child { flex: none; }
 .sched-agent > span:not(:first-child) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1753,7 +1752,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .pane-head { height: var(--header-h); flex: none; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 14px; }
 .pane-tabs { box-sizing: border-box; padding-block: calc((var(--header-h) - var(--rail-tab-height)) / 2); flex: 1; display: flex; align-items: center; gap: var(--rail-tab-gap); overflow-x: auto; scrollbar-width: none; min-width: 0; }
 .pane-tabs::-webkit-scrollbar { display: none; }
-.app[data-pane-single="chat-details"] .pane-tab-item { visibility: hidden; }
+:is(.app[data-pane-single="chat-details"], .app[data-pane-single="item-details"]) .pane-tab-item { visibility: hidden; }
 .pane-tab-item {
   min-width: 120px; max-width: 200px; height: var(--rail-tab-height); flex: 0 0 auto;
   display: inline-flex; align-items: center; border-radius: var(--rail-tab-radius);
@@ -2723,9 +2722,6 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .place-chip svg { width: 13px; height: 13px; flex: none; }
 .place-chip span { overflow: hidden; text-overflow: ellipsis; }
 /* A chat placed elsewhere: the chip says where and does not open. */
-.place-chip[aria-disabled="true"] { cursor: default; color: var(--text-2); }
-.place-chip[aria-disabled="true"]:hover { background: transparent; }
-.place-chip[data-state="down"] { color: var(--text-3); }
 .place-chip[data-busy="true"] { color: var(--accent); pointer-events: none; }
 .place-chip[data-busy="true"] svg { animation: breathe 1.2s var(--ease) infinite; }
 @keyframes breathe { 50% { opacity: 0.35; } }
@@ -2763,8 +2759,6 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .chat-view-actions:empty { display: none; }
 .chat-view-actions:not(:empty) + .send { display: none; }
 
-.place-mark { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; font-size: 12px; font-weight: 400; color: var(--text-3); vertical-align: 1px; }
-.place-mark svg { width: 12px; height: 12px; }
 /* A program's install or sign-in on another computer. */
 .program-overlay { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 40%, transparent); animation: fade 160ms var(--ease) both; }
 .program-sheet { width: min(720px, calc(100vw - 32px)); height: min(440px, calc(100vh - 64px)); display: flex; flex-direction: column; border-radius: 16px; background: var(--card); box-shadow: var(--shadow-float); overflow: hidden; animation: rise 220ms var(--ease) both; }
@@ -3206,22 +3200,20 @@ button.ticket-property:disabled { cursor: default; }
 /* Plan. */
 .plan-view { display: flex; flex-direction: column; }
 .plan-view > .sched-head, .plan-body > .sched-list { width: 100%; }
-.task-form > .segs { align-self: flex-start; }
 .plan-view[data-shows="board"] .sched-head, .plan-view[data-shows="calendar"] .sched-head { max-width: none; width: 100%; }
 .plan-body { --above: 64px; flex: 1; min-height: 0; position: relative; }
 .plan-view[data-shows="calendar"] .plan-body { display: flex; }
 .plan-view[data-shows="calendar"] .sched-calendar { flex: 1; min-width: 0; }
-.plan-body > .sched-panel { position: absolute; z-index: 5; top: 8px; right: 24px; width: min(380px, calc(100% - 32px)); max-height: calc(100% - 16px); overflow: auto; border-radius: 14px; background: var(--card); box-shadow: var(--shadow-float); }
-.plan-body > .sched-panel[hidden] { display: none; }
-.plan-body > .sched-panel > .sched-form { margin: 0; box-shadow: none; }
 .plan-group { margin: 18px 12px 4px; font-size: 12px; font-weight: 600; color: var(--text-3); }
 .plan-group:first-child { margin-top: 4px; }
 
 .task-row { display: flex; align-items: center; border-radius: 12px; }
-.task-tick { position: relative; flex: none; display: grid; place-items: center; width: 32px; height: 40px; margin: 0; padding: 0; border: 0; border-radius: 12px; background: transparent; color: transparent; cursor: pointer; }
+.task-tick { position: relative; flex: none; display: grid; place-items: center; width: 32px; height: 40px; margin: 0; padding: 0 3px 0 11px; box-sizing: border-box; border: 0; border-radius: 12px; background: transparent; color: transparent; cursor: pointer; }
+/* The ring and the check share one box, so the check is centred whatever the row's size. */
 .task-tick::before { content: ""; position: absolute; inset: 11px 3px 11px 11px; box-sizing: border-box; border: 1.5px solid var(--text-3); border-radius: 50%; transition: background-color 150ms var(--ease), border-color 150ms var(--ease), scale 150ms var(--ease); }
 .task-tick:active::before { scale: 0.88; }
-.task-tick svg { position: relative; left: 4px; width: 11px; height: 11px; }
+.task-tick > .ico { position: relative; display: grid; place-items: center; width: 11px; height: 11px; }
+.task-tick svg { display: block; width: 11px; height: 11px; }
 .task-tick[aria-checked="true"]::before { background: var(--accent); border-color: var(--accent); }
 .task-tick[aria-checked="true"] { color: var(--accent-fg); }
 .task-tick:disabled { cursor: default; opacity: 0.6; }
@@ -3243,6 +3235,24 @@ button.ticket-property:disabled { cursor: default; }
 .task-me { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--hover); }
 .task-me svg { width: 15px; height: 15px; }
 .task-ask { margin: 0; font-size: 13px; color: var(--warn); }
+/* One task or schedule in the side pane, drawn as an agent's details are. */
+.sched-form.identity-panel { margin: 0; padding: 22px 0 16px; gap: 10px; border-radius: 0; background: transparent; box-shadow: none; transition: none; }
+.sched-form.identity-panel .sched-words { text-align: center; font-size: 16px; font-weight: 600; line-height: 1.35; background: transparent; text-wrap: pretty; }
+.sched-form.identity-panel .sched-words:focus { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+.sched-form.identity-panel .sched-words:is(:hover, :focus):not(:read-only) { background: var(--hover); }
+.sched-form.identity-panel .identity-card { margin-top: 8px; text-align: left; }
+.task-face-big { display: grid; place-items: center; }
+.task-face-big .task-me { width: 72px; height: 72px; }
+.task-face-big .task-me :is(.ico, svg) { width: 32px; height: 32px; }
+.task-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 12px; min-height: 48px; padding: 9px 16px; box-sizing: border-box; font-size: 14px; }
+.task-line .sched-time { justify-content: flex-end; }
+.task-line .segs { max-width: 100%; }
+.identity-card > * + .task-line, .task-line + .identity-row { box-shadow: inset 0 1px 0 var(--hair); }
+.task-line + .identity-row::before { display: none; }
+.task-runs { width: 100%; text-align: left; }
+.task-runs .plan-group { margin: 10px 0 0 16px; }
+.task-runs .identity-card { margin-top: 6px; }
+.sched-form.identity-panel .sched-actions { width: 100%; margin-top: 8px; }
 
 .plan-lanes { display: grid; grid-template-columns: repeat(4, minmax(200px, 1fr)); gap: 12px; height: 100%; box-sizing: border-box; padding: 0 24px 20px; overflow-x: auto; }
 .plan-lanes[hidden] { display: none; }
@@ -3359,9 +3369,6 @@ button.ticket-property:disabled { cursor: default; }
 .note-decision { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; font-size: 14px; }
 .note-decision-text { min-width: 0; display: flex; flex-direction: column; }
 .note-answer { color: var(--text-2); }
-.notes > .sched-panel { position: absolute; z-index: 5; top: 16px; right: 24px; width: min(380px, calc(100% - 32px)); border-radius: 14px; background: var(--card); box-shadow: var(--shadow-float); }
-.notes > .sched-panel[hidden] { display: none; }
-.notes > .sched-panel > .sched-form { margin: 0; box-shadow: none; }
 
 @media (hover: hover) and (pointer: fine) {
   .side-row:hover, .task-row:hover, .now-row:hover, .note-item:hover { background: var(--hover); }
@@ -3370,8 +3377,7 @@ button.ticket-property:disabled { cursor: default; }
 }
 @media (pointer: coarse) {
   .side-row, .task-open, .note-item { min-height: 44px; }
-  .task-tick svg { left: 0; }
-  .task-tick { width: 44px; height: 44px; }
+  .task-tick { width: 44px; height: 44px; padding: 0; }
   .task-tick::before { inset: 13px; }
   .note-add { font-size: 16px; }
 }
@@ -3381,7 +3387,6 @@ button.ticket-property:disabled { cursor: default; }
   .plan-tray { display: none; }
   .plan-lanes { grid-template-columns: repeat(4, 78cqw); scroll-snap-type: x proximity; padding: 0 16px 16px; }
   .plan-lane { scroll-snap-align: center; }
-  .plan-body > .sched-panel, .notes > .sched-panel { right: 16px; }
   .notes { grid-template-columns: 1fr; }
   .notes[data-reading="true"] .note-list, .notes[data-reading="false"]:not([data-bare="true"]) .note-page { display: none; }
   .note-back { display: grid; margin-left: -12px; }

@@ -222,3 +222,4 @@ Local integration decisions:
 - [0175-an-agent-manages-the-persons-other-agents-on-the-persons-turn](0175-an-agent-manages-the-persons-other-agents-on-the-persons-turn.md)
 - [0176-documents-are-looked-for-not-kept](0176-documents-are-looked-for-not-kept.md)
 - [0177-ark-fetches-its-own-browser-when-none-is-installed](0177-ark-fetches-its-own-browser-when-none-is-installed.md)
+- [0178-another-computer-reads-like-this-one-and-tailscale-is-offered](0178-another-computer-reads-like-this-one-and-tailscale-is-offered.md)

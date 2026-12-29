@@ -241,13 +241,14 @@ mod tests {
     async fn a_message_waiting_in_a_chat_queue_blocks() {
         let dir = tempfile::tempdir().unwrap();
         let host = host(dir.path(), 1).await;
+        // It names no session, so `resume_chat_queues`, which runs as the host opens, leaves it.
         host.engine
             .store
             .transact_records::<_, anyhow::Error>("", |tx| {
                 tx.put_record(
                     "chat_queue",
                     "s",
-                    &json!({ "session": "s", "items": [{ "text": "hello" }] }),
+                    &json!({ "items": [{ "text": "hello" }] }),
                 )?;
                 Ok(())
             })

@@ -139,7 +139,11 @@ struct Fake {
     name: &'static str,
     actions: Vec<ActionDescriptor>,
     ran: Arc<Mutex<Vec<String>>>,
+    after: After,
 }
+
+/// What the person does while the first action of a run is under way.
+type After = Arc<Mutex<Option<futures::future::BoxFuture<'static, ()>>>>;
 
 #[async_trait::async_trait]
 impl Adapter for Fake {
@@ -151,6 +155,10 @@ impl Adapter for Fake {
     }
     async fn run(&self, action: &str, _: Value, _: &RunCtx<'_>) -> ark_tools::Result<ActionOutput> {
         self.ran.lock().unwrap().push(action.to_string());
+        let after = self.after.lock().unwrap().take();
+        if let Some(act) = after {
+            act.await;
+        }
         Ok(ActionOutput::json(json!({ "ok": true })))
     }
 }
@@ -180,6 +188,7 @@ struct World {
     m: Arc<Model>,
     ran: Arc<Mutex<Vec<String>>>,
     asked: Arc<Mutex<Vec<String>>>,
+    after: After,
 }
 
 fn world(hold: bool) -> World {
@@ -189,6 +198,7 @@ fn world(hold: bool) -> World {
 fn world_with(hold: bool, wait: bool) -> World {
     let ran = Arc::new(Mutex::new(Vec::new()));
     let asked = Arc::new(Mutex::new(Vec::new()));
+    let after = After::default();
     let m = Arc::new(Model {
         block: Notify::new(),
         hold_turn: hold,
@@ -231,6 +241,7 @@ fn world_with(hold: bool, wait: bool) -> World {
             name,
             actions,
             ran: ran.clone(),
+            after: after.clone(),
         }));
     }
     let ark = builder.build().unwrap();
@@ -252,6 +263,7 @@ fn world_with(hold: bool, wait: bool) -> World {
         m,
         ran,
         asked,
+        after,
     }
 }
 
@@ -484,6 +496,39 @@ async fn work_handed_on_from_another_computer_runs_in_the_stricter_of_its_mode_a
         assert_eq!(w.ran(), ran, "sent in {sent:?} to a {chat_mode:?} chat");
         assert_eq!(w.asked(), asked, "sent in {sent:?} to a {chat_mode:?} chat");
     }
+}
+
+/// The person sets Ask first while a run in Auto goes: its next change asks, whether the agent
+/// or, in a chat, only that chat was set (ADR 0181).
+#[tokio::test]
+async fn a_run_in_auto_set_to_ask_first_asks_from_its_next_change() {
+    let w = world(false);
+    w.agent("ceo", |s| s.allow_mutate(true)).await;
+    let o = w.o.clone();
+    *w.after.lock().unwrap() = Some(Box::pin(async move {
+        let spec = o.agent("ceo").unwrap().spec.allow_mutate(false);
+        o.spawn(spec).await.unwrap();
+    }));
+    w.o.run("ceo", TaskSpec::new("zzreplay")).await.unwrap();
+    assert_eq!(w.ran(), strs(&REPLAY[..1]), "the agent");
+    assert_eq!(w.asked(), strs(&REPLAY[1..]), "the agent");
+
+    let w = world(false);
+    w.agent("ceo", |s| s.allow_mutate(true)).await;
+    let chat = w.chat("ceo", ExecutionMode::Auto);
+    let (engine, id) = (w.ark.engine().clone(), chat.clone());
+    *w.after.lock().unwrap() = Some(Box::pin(async move {
+        let mut s = Session::open(&engine, &id).unwrap().unwrap();
+        s.set_execution_mode(&engine, s.execution_mode_revision(), ExecutionMode::Manual)
+            .unwrap();
+    }));
+    w.o.run("ceo", said("zzreplay").thread(&chat))
+        .await
+        .unwrap();
+    assert_eq!(w.ran(), strs(&REPLAY[..1]), "its chat");
+    assert_eq!(w.asked(), strs(&REPLAY[1..]), "its chat");
+    let after = Session::open(w.ark.engine(), &chat).unwrap().unwrap();
+    assert_eq!(after.execution_mode(), ExecutionMode::Manual, "it stays");
 }
 
 /// Work handed on in Ask first asks of an agent that acts alone too (ADR 0175): started in

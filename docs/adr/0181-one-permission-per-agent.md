@@ -20,6 +20,7 @@ Auto and they went on asking, because another of the three still said no. The ow
 | A chat set apart | A chat can still differ (`mode.set` when the person asks for it in the chat, Plan, a chat from before). The row then says it, "Auto in this chat", and a pick puts the agent and its chats in one |
 | New chats | A new chat of an agent starts in the agent's setting (`Inner::new_chat`) |
 | Work from other agents | It asks or not as the agent that does it is set, whatever the chat it came from. Two limits stay: work that reaches it only through a group from a turn that asks, and work handed on from another project or computer in Ask first, ask (0175) |
+| Set while a run goes | Read before each change (`Harness::still_auto`): a run that began in Auto asks from its next change once its chat, or the agent when no chat decides, is in Ask first. A call that already runs goes on |
 | Apps | In work nobody watches, group turns included, an agent in Auto uses the Computer without a question, as it changes files and runs commands; in Ask first it asks. The setting is read at each call. `UnattendedComputerGrant`, its limits, records and window calls are gone |
 | What still stops | A sign-in, code, QR or captcha on the screen pauses the run and asks. A shortcut that quits or deletes, and a control or menu item that deletes, removes or logs out, are refused. A click on a place of a picture (`computer.point`) asks: it has no name to check. A password field is refused. What only the person may allow asks (`person_only`, `ask_each_time`). A button that pays, pressed in an app by its name, is not known as a payment |
 | A program outside ARK | Its work gets no apps unasked. Files and commands follow the agent's setting (0163) |
@@ -56,6 +57,7 @@ agent already in Ask first keep the mode they had, and the row says so, until th
   however the path is written; a click on a place asks.
 - `crates/ark-orchestrate/tests/chat_mode.rs`:
   `the_screen_runs_unasked_in_auto_work_and_in_a_scheduled_run_of_an_agent_in_auto`, and
+  `a_run_in_auto_set_to_ask_first_asks_from_its_next_change`,
   `the_persons_turn_and_what_it_hands_on_follow_the_chat_a_group_turn_asks` (Ask first receives).
 - `crates/ark-ui/tests/orchestration.rs`:
   `an_agents_chats_follow_its_permission_when_the_person_sets_it`.

@@ -481,6 +481,7 @@ dependencies = [
  "ark-tools",
  "async-trait",
  "blake3",
+ "futures",
  "jiff",
  "rcgen",
  "rusqlite",

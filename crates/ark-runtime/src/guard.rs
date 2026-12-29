@@ -22,6 +22,9 @@ pub enum Standing {
     Refuse(String),
 }
 
+/// Whether the person still lets a run that began without asking go on so. Read at every change.
+pub type StillAuto = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// A person's lasting, bounded permission for actions that otherwise ask once a turn. It speaks
 /// only for actions flagged `once_a_turn`; every other call is decided as without it.
 pub trait StandingGrant: Send + Sync {

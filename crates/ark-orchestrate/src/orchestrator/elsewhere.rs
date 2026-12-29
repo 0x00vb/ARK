@@ -135,7 +135,7 @@ impl Inner {
                 gate: gate.clone(),
                 outside: self.outside(id),
                 // In Auto a program still asks for what is outside its folder.
-                follows_auto: false,
+                follows_auto: None,
             })))
         });
         let store = self.engine.store.clone();

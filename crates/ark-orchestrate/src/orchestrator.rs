@@ -5256,6 +5256,8 @@ impl Inner {
             && !agent.on_program()
             && self.follows_its_chat(&task)
             && mode != ark_core::ExecutionMode::Auto;
+        let still_auto = self.still_auto(&task, &agent, session.id().as_str());
+        let follows_auto = !agent.on_program() && !chat_asks && self.may_act_alone(&task, owner);
         let approvals = self.approvals.as_ref().map(|gate| {
             Arc::new(ApprovalGate::new(Arc::new(OnBehalf {
                 orch: self.clone(),
@@ -5263,7 +5265,7 @@ impl Inner {
                 task: id.to_string(),
                 gate: gate.clone(),
                 outside: !task.outside.is_empty(),
-                follows_auto: !agent.on_program() && !chat_asks && self.may_act_alone(&task, owner),
+                follows_auto: follows_auto.then(|| still_auto.clone()),
             })))
         });
         let pictures = match self
@@ -5288,6 +5290,7 @@ impl Inner {
             .critic(spec.critic.unwrap_or(self.critic))
             .allow_mutate(allow_mutate)
             .execution_mode(mode)
+            .still_auto(still_auto)
             .approvals(approvals.clone())
             .cancel(Some(attempt_cancel.clone()))
             .stopping(Some(self.engine.stopping()))
@@ -6327,6 +6330,34 @@ impl Inner {
         task.handed
             .is_none_or(|mode| mode == ark_core::ExecutionMode::Auto)
             && !self.sent_through_group(&task.origin, owner)
+    }
+
+    /// Whether `task`, which may have begun in Auto, is still let act without asking: by its chat
+    /// when the chat decides, else by the agent's own setting.
+    fn still_auto(
+        self: &Arc<Self>,
+        task: &TaskRecord,
+        agent: &AgentRecord,
+        chat: &str,
+    ) -> ark_runtime::guard::StillAuto {
+        let (orch, task, agent) = (self.clone(), task.clone(), agent.clone());
+        let chat = self.follows_its_chat(&task).then(|| chat.to_string());
+        Arc::new(move || {
+            let Some(chat) = &chat else {
+                return orch.acts_alone(&agent.spec.name);
+            };
+            match Session::open(&orch.engine, chat) {
+                Ok(Some(now)) => {
+                    orch.task_mode(&task, &agent, &now) == ark_core::ExecutionMode::Auto
+                }
+                // Not stored yet: nobody can have changed it.
+                Ok(None) => true,
+                Err(error) => {
+                    tracing::warn!(%chat, %error, "could not read the chat's mode; its work asks");
+                    false
+                }
+            }
+        })
     }
 
     /// Whether any hop of the chain that led to this task went only through a group (no
@@ -7434,16 +7465,17 @@ struct OnBehalf {
     gate: Arc<ApprovalGate>,
     /// An outside program asked for the work: no earlier "always" answers for the person.
     outside: bool,
-    /// The agent set to Auto while this run goes stops asking, as a run that starts then would.
-    follows_auto: bool,
+    /// The agent set to Auto while this run goes stops asking, as a run that starts then would,
+    /// unless its chat was set to Ask first meanwhile. `None`: the run asks whatever is set.
+    follows_auto: Option<ark_runtime::guard::StillAuto>,
 }
 
 impl OnBehalf {
     fn in_auto(&self, request: &ApprovalRequest) -> bool {
-        self.follows_auto
-            && !request.ask_each_time
+        !request.ask_each_time
             && !request.person_only
             && self.orch.acts_alone(&self.agent)
+            && self.follows_auto.as_ref().is_some_and(|still| still())
     }
 
     /// Returns when the person sets the agent to Auto while `request` waits.

@@ -31,6 +31,7 @@
 
 ### Fixed
 
+- An agent or a chat set to Ask first asks from its next change, also in work under way.
 - Now does not say nothing needs you while today has something.
 - A long name in the message box ends in an ellipsis. Settings rows wrap on a phone, and the chosen Settings page is in view.
 - Plan's month leaves daily schedules to Week and Day.

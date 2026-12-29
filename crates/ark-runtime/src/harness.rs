@@ -281,6 +281,7 @@ pub struct Harness {
     approvals: Option<Arc<ApprovalGate>>,
     guard: Option<Arc<dyn crate::guard::CallGuard>>,
     standing: Option<Arc<dyn crate::guard::StandingGrant>>,
+    still_auto: Option<crate::guard::StillAuto>,
     cancel: Option<CancelToken>,
     /// The process is stopping ([`Engine::stop_soon`]): like a cancel, except that a batch with
     /// a state-changing call runs to its end.
@@ -400,6 +401,7 @@ impl Harness {
             approvals: None,
             guard: None,
             standing: None,
+            still_auto: None,
             cancel: None,
             stopping: None,
             steer: None,
@@ -627,6 +629,15 @@ impl Harness {
     pub fn guard(mut self, guard: Arc<dyn crate::guard::CallGuard>) -> Self {
         self.guard = Some(guard);
         self
+    }
+    /// Read at every change: once it is false, the run asks as one that began in Ask first.
+    pub fn still_auto(mut self, read: crate::guard::StillAuto) -> Self {
+        self.still_auto = Some(read);
+        self
+    }
+    /// Whether the person took back the Auto this run began with.
+    fn asks_now(&self) -> bool {
+        self.still_auto.as_ref().is_some_and(|still| !still())
     }
     /// Let a person's standing grant decide the calls that ask once a turn.
     pub fn standing(mut self, grant: Arc<dyn crate::guard::StandingGrant>) -> Self {
@@ -1485,7 +1496,9 @@ impl Harness {
                 // with what it knows now: neither the mode the run began in nor a guard does.
                 let grant_decides =
                     self.standing.is_some() && desc.risk == RiskTier::Mutate && desc.once_a_turn;
+                let asks_now = desc.risk == RiskTier::Mutate && self.asks_now();
                 let auto = self.execution_mode == ExecutionMode::Auto
+                    && !asks_now
                     && !grant_decides
                     && !desc.ask_each_time
                     && (self.approvals.is_some() || desc.auto_eligible);
@@ -1509,7 +1522,8 @@ impl Harness {
                     }
                     None => {
                         let asks = desc.ask_each_time || desc.once_a_turn;
-                        let alone = self.allow_mutate && !(asks && self.approvals.is_some());
+                        let alone =
+                            self.allow_mutate && !asks_now && !(asks && self.approvals.is_some());
                         (alone || auto || allowed_before) && !again && !desc.person_only
                     }
                 };
@@ -2806,7 +2820,9 @@ impl Harness {
                             _ => {
                                 // A switch the person turns on waits for them, whatever
                                 // the agent may do without asking.
-                                let approved = (self.allow_mutate && !acq.asks_a_person(&need))
+                                let approved = (self.allow_mutate
+                                    && !self.asks_now()
+                                    && !acq.asks_a_person(&need))
                                     || self.approve_acquisition(profile, &need, on_event).await;
                                 let got = acq.acquire(&need, approved).await;
                                 added.extend(got.tools);

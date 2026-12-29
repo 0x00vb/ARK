@@ -1781,3 +1781,10 @@ async fn a_login_is_given_on_a_card_and_managed_in_settings() {
     ];
     drive("vault", script, Duration::ZERO).await;
 }
+
+/// A plugin's month and the files of a row: the menus of a popover, a move to another month, a
+/// save that was not answered.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_plugins_month_and_files_work_on_a_real_host() {
+    drive_app("plugin-month", vec![], Duration::ZERO, true).await;
+}

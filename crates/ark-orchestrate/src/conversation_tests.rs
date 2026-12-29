@@ -2740,6 +2740,7 @@ async fn an_agent_does_not_see_a_schedule_the_person_made_that_reports_into_its_
         zone: None,
         by: Some("ceo"),
         auto: true,
+        turn: None,
     };
     assert!(!view.sees(&person));
 }

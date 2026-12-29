@@ -241,7 +241,7 @@ async fn drive_app(scenario: &str, script: Vec<Completion>, chunk: Duration, age
         .critic(false);
     if matches!(
         scenario,
-        "capabilities" | "connect-mid-task" | "marketplace"
+        "capabilities" | "connect-mid-task" | "marketplace" | "vault"
     ) {
         // Sign-in against a provider on loopback that approves at once; tokens in memory.
         let provider = fake_provider().await;
@@ -1768,4 +1768,16 @@ async fn consumer_agent_creation_handoff_search_and_followup_use_real_host_recor
 #[tokio::test(flavor = "multi_thread")]
 async fn new_chat_uses_general_without_creating_agents_and_keeps_work_conversations_private() {
     drive_app("named-agent-chat", vec![], Duration::ZERO, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_is_given_on_a_card_and_managed_in_settings() {
+    let script = vec![
+        call(
+            "vault.ask",
+            json!({ "site": "example.com", "kind": "login", "why": "To check your orders" }),
+        ),
+        say("Thanks, it is kept.", false),
+    ];
+    drive("vault", script, Duration::ZERO).await;
 }

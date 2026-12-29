@@ -62,7 +62,9 @@ use ark_interact::interaction::load_trace;
 use ark_interact::orchestration::{event_line, Control, ControlOutcome};
 use ark_interact::trace::interpret;
 use ark_interact::{Effect, Interaction, Labels, PendingApproval, TurnControl};
+use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault, VaultError};
 use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
+use ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer, SignInHeld, SIGN_IN_GRANT};
 use ark_sdk::prelude::ark_runtime::{
     instructions, learn::Signal, Expect, Restored, STATE_DIGEST_ITEMS,
 };
@@ -787,6 +789,8 @@ struct Running {
     input: String,
     /// Where the turn is, so a crash after it said it ended says nothing more.
     state: Arc<turn::TurnCell>,
+    /// Another computer started it: it is lent nothing.
+    peer: bool,
 }
 
 /// One live conversation: its interaction, and the turn it runs.
@@ -1240,6 +1244,16 @@ struct ResourceCall {
     scope: ProjectId,
     workspace: std::path::PathBuf,
     input: Value,
+}
+
+/// A sign-in with a kept login is answered on this computer or by the person's own signed-in
+/// client, never by another computer's hub or team (ADR 0179).
+fn answered_here(class: Option<&str>) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !serving_peer() || !class.is_some_and(|c| c.starts_with(SIGN_IN_GRANT)),
+        "a sign-in with a kept login is answered on this computer"
+    );
+    Ok(())
 }
 
 impl Host {
@@ -4682,7 +4696,8 @@ impl Host {
                     // An agent on another computer handed it on (ADR 0140): not the person's
                     // turn, in the stricter of the sending turn's mode and its chat's, and it
                     // reaches no further. A sender that names no mode asks.
-                    if input["handed"].as_bool() == Some(true) {
+                    task.from_computer = input["handed"].as_bool() == Some(true);
+                    if task.from_computer {
                         task.person = false;
                         task.group_turn = false;
                         task.handed = Some(match input["mode"].as_str() {
@@ -5426,6 +5441,106 @@ impl Host {
         }
     }
 
+    fn vault(&self) -> Option<Vault> {
+        let connections = self.caps.connections.as_ref()?;
+        Some(Vault::new(
+            self.engine.store.clone(),
+            connections.secret_store(),
+        ))
+    }
+
+    fn kept_vault(&self) -> anyhow::Result<Vault> {
+        self.vault()
+            .ok_or_else(|| anyhow::anyhow!("this app keeps no logins"))
+    }
+
+    /// Every item, with the agents that may always use it and the project each was allowed in.
+    fn vault_items(&self, vault: &Vault) -> anyhow::Result<Vec<Value>> {
+        let projects = self.engine.store.list_projects()?;
+        vault
+            .list()?
+            .into_iter()
+            .map(|item| {
+                let allowed: Vec<Value> = vault
+                    .allowed(&item.id)?
+                    .into_iter()
+                    .map(|a| {
+                        let project = projects.iter().find(|p| p.id.as_str() == a.project);
+                        json!({
+                            "project": a.project,
+                            "who": a.who,
+                            "name": a.who.strip_prefix("agent:").unwrap_or("ARK"),
+                            "in": project.map(|p| p.name.as_str()),
+                        })
+                    })
+                    .collect();
+                let mut shown = serde_json::to_value(&item)?;
+                shown["allowed"] = json!(allowed);
+                shown["held"] = json!(item.held().map(|held| match held {
+                    SignInHeld::Stopped(stop) => json!(stop),
+                    SignInHeld::TooSoon { .. } => Value::Null,
+                }));
+                Ok(shown)
+            })
+            .collect()
+    }
+
+    /// Keep an item: a new one, the one a `vault.ask` question wants, or (with `id` and no
+    /// value) new words for one. A card sends the site and kind it shows, and they must be the
+    /// question's: ids start again after a restart. Over an item that has a value the answer
+    /// is `{replaces}` and nothing is written, until the person says `replace`.
+    fn vault_save(&self, params: &Value) -> anyhow::Result<Value> {
+        let vault = self.kept_vault()?;
+        if !params["ask"].is_null() {
+            let request = self.vault_question(&params["ask"])?;
+            for shown in ["site", "kind"] {
+                if params[shown] != request["input"][shown] {
+                    anyhow::bail!("that question changed: open the chat again");
+                }
+            }
+        }
+        let fields = params;
+        // Read by hand, so an error never echoes what the request held.
+        let text = |k: &str| fields[k].as_str().unwrap_or("").to_string();
+        let fields = Fields {
+            kind: serde_json::from_value(fields["kind"].clone())
+                .map_err(|_| anyhow::anyhow!("a login or a token"))?,
+            site: text("site"),
+            name: text("name"),
+            user: text("user"),
+            note: text("note"),
+        };
+        if let Some(id) = params["id"].as_str() {
+            return Ok(json!(vault.edit(id, fields)?));
+        }
+        let replace = params["replace"].as_bool() == Some(true);
+        match vault.save(fields, given_value(params)?, replace) {
+            Ok(item) => Ok(json!(item)),
+            Err(VaultError::Replaces(name)) => Ok(json!({ "replaces": name })),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The request of the waiting `vault.ask` question `id`.
+    fn vault_question(&self, id: &Value) -> anyhow::Result<Value> {
+        let request = match id.as_u64() {
+            Some(n) => self
+                .approvals
+                .lock()
+                .unwrap()
+                .get(&n)
+                .map(|(shown, _)| shown["request"].clone()),
+            None => self
+                .kept_questions(&[])
+                .into_iter()
+                .find(|q| q["id"] == *id)
+                .map(|q| q["request"].clone()),
+        };
+        request
+            .filter(|r| r["action"] == json!(vault::ASK))
+            .ok_or_else(|| anyhow::anyhow!("that question is not waiting on this computer"))
+    }
+
     /// The calls this runtime answers itself, apart from `call` so that a chat call does not keep
     /// this large frame on the stack. `None`: not one of them.
     async fn own_call(
@@ -5524,6 +5639,8 @@ impl Host {
                     // A file location may name an agent's chat, and the files are then in
                     // that agent's folder (ADR 0124). A runtime without this key refuses it.
                     "agent_chat_files": true,
+                    // Settings, Vault: only where the app keeps secrets.
+                    "vault": self.caps.connections.is_some(),
                     // This runtime's store id: another runtime knows it by this (ADR 0052).
                     "runtime": ark_interact::held::runtime_id(&self.engine),
                 }))
@@ -5908,9 +6025,9 @@ impl Host {
                     serde_json::from_value(params["decision"].clone())?;
                 // A question a task kept, whose run is gone (a restart): its id is a string.
                 if let Some(question) = params["id"].as_str() {
-                    let asked = (decision == ApprovalDecision::Deny)
-                        .then(|| self.kept_question(question))
-                        .flatten();
+                    let kept = self.kept_question(question);
+                    answered_here(kept.as_ref().map(|(_, class)| class.as_str()))?;
+                    let asked = kept.filter(|_| decision == ApprovalDecision::Deny);
                     self.orchs.answer(question, decision)?;
                     if let Some((task, class)) = asked {
                         self.learn_in_task(
@@ -5925,6 +6042,9 @@ impl Host {
                     return Ok(Some(json!({})));
                 }
                 let id = n("id").unwrap_or(0);
+                if let Some((shown, _)) = self.approvals.lock().unwrap().get(&id) {
+                    answered_here(shown["request"]["class"].as_str())?;
+                }
                 match self.approvals.lock().unwrap().remove(&id) {
                     Some((shown, reply)) => {
                         let _ = reply.send(decision);
@@ -6353,6 +6473,26 @@ impl Host {
                 keys.forget(&s("provider"))?;
                 Ok(json!({ "saved": keys.saved() }))
             }
+            // The Vault (ADR 0179). A value comes in on `vault_save` or `vault_replace` and
+            // goes to the secret store; no call gives one back, and nothing is emitted.
+            "vault_list" => match self.vault() {
+                Some(vault) => Ok(json!({ "can_save": true, "items": self.vault_items(&vault)? })),
+                None => Ok(json!({ "can_save": false, "items": [] })),
+            },
+            "vault_save" => self.vault_save(params),
+            "vault_replace" => Ok(json!(self
+                .kept_vault()?
+                .replace(&s("id"), given_value(params)?)?)),
+            "vault_delete" => Ok(json!(self.kept_vault()?.delete(&s("id"))?)),
+            "vault_try_again" => Ok(json!(self.kept_vault()?.try_again(&s("id"))?)),
+            "vault_revoke" => {
+                self.kept_vault()?
+                    .revoke(&s("id"), &s("project"), &s("who"))?;
+                Ok(Value::Null)
+            }
+            "vault_restore" => Ok(json!(self
+                .kept_vault()?
+                .restore(serde_json::from_value(params["item"].clone())?)?)),
             // What the subscription CLIs last reported about their accounts' usage limits.
             "subscription_usage" => Ok(serde_json::to_value(
                 ark_interact::ark_sdk::prelude::ark_model::subscription_usage(),
@@ -7418,6 +7558,11 @@ impl Host {
                     let r = running
                         .as_ref()
                         .ok_or_else(|| anyhow::anyhow!("no turn is running"))?;
+                    // Words of another computer never join a turn that may use the Vault.
+                    anyhow::ensure!(
+                        r.peer || !serving_peer(),
+                        "that turn was started on this computer"
+                    );
                     r.ctl.steer.push(s("text"));
                     Ok(json!({ "queued": true }))
                 } else {
@@ -7470,6 +7615,7 @@ impl Host {
                     let mut approvals = self.approvals.lock().unwrap();
                     match approvals.get(&id) {
                         Some((q, _)) if q["session"] == json!(session) => {
+                            answered_here(q["request"]["class"].as_str())?;
                             approvals.remove(&id).map(|(_, r)| r)
                         }
                         _ => None,
@@ -7783,15 +7929,16 @@ impl Host {
                 ctl: ctl.clone(),
                 input: input.clone(),
                 state: state.clone(),
+                peer: serving_peer(),
             });
         }
         let host = self.clone();
+        let peer = serving_peer();
         tokio::spawn(async move {
-            let turn = tokio::spawn(host.clone().run_turn(
-                conv.clone(),
-                input,
-                ctl.clone(),
-                state.clone(),
+            let turn = tokio::spawn(serving(
+                peer,
+                host.clone()
+                    .run_turn(conv.clone(), input, ctl.clone(), state.clone()),
             ));
             if let Err(e) = turn.await {
                 host.turn_crashed(&conv, &ctl, &state, &e.to_string()).await;
@@ -8050,6 +8197,13 @@ fn proc_project(ev: &ark_sdk::prelude::ark_proc::Event) -> Option<&str> {
         Event::Started { process } | Event::Changed { process, .. } => Some(&process.project),
         Event::Output { .. } => None,
     }
+}
+
+/// The value of a Vault request. The one place the host reads it, on its way to the secret store.
+fn given_value(params: &Value) -> anyhow::Result<SecretValue> {
+    Ok(SecretValue::new(
+        params["value"].as_str().unwrap_or("").to_string(),
+    )?)
 }
 
 fn proc_id(ev: &ark_sdk::prelude::ark_proc::Event) -> Option<&str> {

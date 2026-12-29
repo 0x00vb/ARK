@@ -195,6 +195,7 @@ mod tests {
         TaskRecord {
             handoff_key: None,
             elsewhere: None,
+            from_computer: false,
             submission: None,
             run: None,
             execution_scope: None,

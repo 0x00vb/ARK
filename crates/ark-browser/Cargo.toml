@@ -6,6 +6,11 @@ license.workspace = true
 rust-version.workspace = true
 description = "ARK's Browser capability: drives an installed Chromium-family browser (Chrome, Edge, Brave) over the DevTools protocol, or a pinned Chrome for Testing it fetches when none is installed."
 
+[features]
+# Extra browser arguments, for the sign-in tests' own https site. Only dev-dependencies turn it
+# on, so no release build has it.
+test-hooks = []
+
 [dependencies]
 ark-core.workspace = true
 ark-os.workspace = true
@@ -31,3 +36,7 @@ libc = "0.2"
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 tempfile.workspace = true
+ark-browser = { path = ".", features = ["test-hooks"] }
+rcgen = "0.14"
+rusqlite.workspace = true
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }

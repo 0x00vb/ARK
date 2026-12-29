@@ -11,6 +11,84 @@ use ark_tools::Adapter;
 use crate::acquire::AcquisitionProvider;
 use crate::distill::Distiller;
 
+/// Who asked for the work a turn's tools do: what the person lets one of them use (a kept
+/// login) is not let to another.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Caller {
+    /// The person's chat with ARK.
+    Chat,
+    /// An agent of this computer.
+    Agent(String),
+    /// Work an agent on another computer, or an outside program, asked for. Also who a tool
+    /// acts for until it is told: a forgotten caller is lent nothing.
+    #[default]
+    Elsewhere,
+}
+
+impl Caller {
+    /// Who a turn of a plain chat acts for.
+    pub fn chat() -> Self {
+        match serving_peer() {
+            true => Caller::Elsewhere,
+            false => Caller::Chat,
+        }
+    }
+
+    /// Its name in a grant. `None`: nothing of the person's is lent to it.
+    pub fn grant_who(&self) -> Option<String> {
+        match self {
+            Caller::Chat => Some("chat".into()),
+            Caller::Agent(name) => Some(format!("agent:{name}")),
+            Caller::Elsewhere => None,
+        }
+    }
+}
+
+/// The approval group of a sign-in with a kept login.
+pub const SIGN_IN_GRANT: &str = "vault-sign-in";
+
+/// The approval class [`ark_core::GrantKey`] makes of `item`, `site` and `who`.
+pub fn sign_in_class(item: &str, site: &str, who: &str) -> String {
+    format!("{SIGN_IN_GRANT}:{item}@{site}@{who}")
+}
+
+/// What a sign-in with a kept login ended on: it is not tried again until the person says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInStop {
+    Wrong,
+    Code,
+    Captcha,
+    Checkpoint,
+    Refused,
+    /// No form ARK can check and send.
+    Form,
+    /// It ended in an error, was stopped, or is still going.
+    Unfinished,
+}
+
+/// Why a kept login is not tried now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignInHeld {
+    Stopped(SignInStop),
+    TooSoon { secs: u64 },
+}
+
+tokio::task_local! {
+    static PEER: bool;
+}
+
+/// Run `call` as one another computer's hub or team made (`peer`), not the person's own client:
+/// what it starts is lent nothing (ADR 0179). The mark does not cross a `tokio::spawn`.
+pub async fn serving<F: std::future::Future>(peer: bool, call: F) -> F::Output {
+    PEER.scope(peer, call).await
+}
+
+/// Whether the running call is another computer's ([`serving`]).
+pub fn serving_peer() -> bool {
+    PEER.try_with(|peer| *peer).unwrap_or(false)
+}
+
 /// Who a turn's tools act for.
 pub struct Owner<'a> {
     /// Stable for the conversation (`session:<id>`) or the agent (`<project>/<agent>`), so an
@@ -18,6 +96,7 @@ pub struct Owner<'a> {
     pub name: &'a str,
     /// The model it reasons with.
     pub model: &'a Arc<dyn Provider>,
+    pub caller: Caller,
 }
 
 /// [`PerAgent::release`] at work.

@@ -334,6 +334,13 @@ impl ActionDescriptor {
         self
     }
 
+    /// Only a person's yes runs it, also in Auto and where a run may change things alone, and
+    /// a lasting yes covers later calls of the same approval class ([`GrantKey`]).
+    pub fn asks_first(mut self) -> Self {
+        self.person_only = true;
+        self
+    }
+
     pub fn person_only(mut self) -> Self {
         self.person_only = true;
         self.ask_each_time = true;

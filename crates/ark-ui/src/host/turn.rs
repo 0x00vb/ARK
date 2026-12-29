@@ -213,6 +213,7 @@ mod tests {
             ctl: TurnControl::new(),
             input: "hi".into(),
             state: cell.clone(),
+            peer: false,
         }
     }
 

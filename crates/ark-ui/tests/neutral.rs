@@ -55,7 +55,8 @@ fn scan(dir: &Path, code_only: bool, hits: &mut Vec<String>) {
             let line = line
                 .replace("ipaddr", "")
                 .replace("content-security-policy", "")
-                .replace("securityerror", "");
+                .replace("securityerror", "")
+                .replace("text-security", "");
             for w in WORDS {
                 if line.contains(w) {
                     hits.push(format!("{}:{}: `{w}`", p.display(), n + 1));

@@ -29,7 +29,7 @@ use ark_core::{
 };
 use ark_model::session::SubscriptionRuntime;
 use ark_model::Provider;
-use ark_runtime::per_agent::{Owner, PerAgent};
+use ark_runtime::per_agent::{Caller, Owner, PerAgent};
 use ark_runtime::router::CurrentModel;
 use ark_runtime::skills;
 use ark_runtime::{
@@ -853,6 +853,7 @@ impl Ark {
         all.extend(self.agent_tools(&Owner {
             name: owner,
             model: router.provider(Role::Plan),
+            caller: Caller::chat(),
         }));
         all
     }
@@ -884,6 +885,7 @@ impl Ark {
         let owner = Owner {
             name: owner,
             model: router.provider(Role::Plan),
+            caller: Caller::chat(),
         };
         if !self
             .per_agent
@@ -1405,6 +1407,10 @@ impl ArkBuilder {
             // Saved API keys reach the model APIs; the environment still comes first.
             ark_model::keys::set_source(Arc::new(c.api_keys().clone()));
             engine.add_source(Arc::new(c.clone()));
+            engine.try_register(Arc::new(ark_connect::VaultTool(ark_connect::Vault::new(
+                engine.store.clone(),
+                c.secret_store(),
+            ))))?;
             profile
                 .distillers
                 .push(Arc::new(ark_connect::services::distill));
@@ -1437,6 +1443,10 @@ impl ArkBuilder {
             None => None,
         };
         if let Some(svc) = &browser {
+            if let Some(c) = &connections {
+                let vault = ark_connect::Vault::new(engine.store.clone(), c.secret_store());
+                svc.keep_logins(Arc::new(VaultLogins(vault)));
+            }
             // Agents open the pages their project's own processes serve (ADR 0046). A weak
             // handle: what runs still stops with the runtime.
             if let Some(p) = &processes {
@@ -1490,6 +1500,47 @@ impl ArkBuilder {
             browser,
             workers,
         })
+    }
+}
+
+/// The Vault as the Browser reads it (ADR 0179). Its errors say nothing of a value.
+struct VaultLogins(ark_connect::Vault);
+
+impl ark_browser::Logins for VaultLogins {
+    fn kept(&self, host: &str) -> Result<Vec<ark_browser::Login>, String> {
+        let kept = self.0.logins_for(host).map_err(|e| e.to_string())?;
+        Ok(kept
+            .into_iter()
+            .map(|i| ark_browser::Login {
+                held: i.held().is_some(),
+                id: i.id,
+                name: i.name,
+                user: i.user,
+            })
+            .collect())
+    }
+
+    fn password(
+        &self,
+        id: &str,
+        host: &str,
+        gap: std::time::Duration,
+    ) -> Result<ark_browser::Password, ark_browser::NoPassword> {
+        use ark_browser::NoPassword;
+        use ark_connect::vault::VaultError;
+        let value = self.0.password_for(id, host, gap).map_err(|e| match e {
+            VaultError::Held(held) => NoPassword::Held(held),
+            e => NoPassword::Failed(e.to_string()),
+        })?;
+        Ok(ark_browser::Password::new(value.expose().to_string()))
+    }
+
+    fn ended(
+        &self,
+        id: &str,
+        stop: Option<ark_runtime::per_agent::SignInStop>,
+    ) -> Result<(), String> {
+        self.0.ended(id, stop).map_err(|e| e.to_string())
     }
 }
 

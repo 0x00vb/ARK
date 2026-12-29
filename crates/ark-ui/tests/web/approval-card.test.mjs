@@ -473,3 +473,34 @@ test("a change that could not be kept says it cannot be put back, and has no Und
   assert.deepEqual(errors, []);
   await context.close();
 });
+
+test("a Vault card sends what it shows, asks before it replaces, and Cancel only ends the question", async () => {
+  const { context, page, errors } = await open();
+  await page.evaluate(() => {
+    window.ark = { call: async (method, params) => {
+      window.calls.push({ method, params });
+      if (method === "vault_save") return params.replace ? { id: "vault:1", name: "Shop" } : { replaces: "Shop" };
+      return {};
+    } };
+    const msg = (id) => ({ id, request: { action: "vault.ask", input: { site: "example.com", kind: "login", why: "To post", asked_ms: 1 } } });
+    window.vault = async (id) => {
+      const { approvalCard } = await import("/js/conversation.js");
+      document.getElementById("app").prepend(approvalCard(msg(id), (i, d) => window.decided.push([i, d])));
+    };
+  });
+  await page.evaluate(() => window.vault("v1"));
+  const card = page.locator('.vault-card[data-id="v1"]');
+  await card.locator('input[aria-label="Password"]').fill("sample");
+  await card.getByRole("button", { name: "Save to Vault" }).click();
+  await card.getByText("Replaces Shop").waitFor();
+  assert.deepEqual(await page.evaluate(() => window.decided), [], "nothing was saved, the question waits");
+  await card.getByRole("button", { name: "Replace", exact: true }).click();
+  await card.getByText("Saved Shop").waitFor();
+  const sent = await page.evaluate(() => window.calls.filter((c) => c.method === "vault_save").map((c) => [c.params.site, c.params.kind, c.params.replace]));
+  assert.deepEqual(sent, [["example.com", "login", false], ["example.com", "login", true]]);
+  await page.evaluate(() => window.vault("v2"));
+  await page.locator('.vault-card[data-id="v2"]').getByRole("button", { name: "Cancel" }).click();
+  assert.deepEqual(await page.evaluate(() => window.decided), [["v1", "allow_once"], ["v2", "allow_once"]]);
+  assert.deepEqual(errors, []);
+  await context.close();
+});

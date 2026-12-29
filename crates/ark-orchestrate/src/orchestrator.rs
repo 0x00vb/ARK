@@ -1147,6 +1147,19 @@ impl Orchestrator {
         self.schedule_within(agent, task, when, opts, usize::MAX)
     }
 
+    /// Whether the work of `task` is lent nothing of the person's (ADR 0179).
+    pub(crate) fn lends_nothing(&self, task: &str) -> bool {
+        from_elsewhere(&self.inner.state.lock().unwrap(), task)
+    }
+
+    /// Mark the runs of schedule `id` as lent nothing from now on.
+    pub(crate) fn lend_nothing(&self, id: &str) -> Result<ScheduleRecord, OrchError> {
+        self.inner.change(id, |s| {
+            s.task.from_computer = true;
+            Ok(())
+        })
+    }
+
     /// [`schedule_with`](Self::schedule_with), refused when the project already keeps `cap`
     /// schedules. The count is taken under the same lock as the insert, so two calls at once
     /// cannot both pass at `cap - 1`.
@@ -1182,6 +1195,7 @@ impl Orchestrator {
             task.expect = expect.clone();
         }
         task.expect = self.inner.admit_schedule_expect(agent, &task.expect)?;
+        task.from_computer |= ark_runtime::per_agent::serving_peer();
         let mut rec = ScheduleRecord::new(self.inner.project.id.as_str(), agent, task, when);
         if rec.next_ms().is_none() {
             return Err(OrchError::NotAllowed(format!(
@@ -1373,6 +1387,7 @@ impl Orchestrator {
             None => None,
         };
         self.inner.change(id, |s| {
+            s.task.from_computer |= ark_runtime::per_agent::serving_peer();
             if let Some(patterns) = &expect {
                 s.task.expect = patterns.clone();
             }
@@ -3563,12 +3578,30 @@ impl Inner {
                 .collect()
         };
         self.set_agent_state(agent, AgentState::Terminated);
+        self.forget_sign_ins(agent);
         for t in open {
             self.cancel_tree(&t, Stop::Cancel);
         }
         self.models.close(&self.lane(agent)).await;
         self.close_all_thread_models(agent).await;
         Ok(())
+    }
+
+    /// Take back what the person let `agent` sign in with: a later agent of its name asks.
+    fn forget_sign_ins(&self, agent: &str) {
+        let store = &self.engine.store;
+        let project = self.project.id.as_str();
+        let who = ark_runtime::per_agent::Caller::Agent(agent.into()).grant_who();
+        let Some(who) = who else { return };
+        for grant in ark_runtime::lasting_grants(store, project) {
+            let theirs = grant
+                .class
+                .strip_prefix(ark_runtime::per_agent::SIGN_IN_GRANT)
+                .is_some_and(|c| c.ends_with(&format!("@{who}")));
+            if theirs {
+                ark_runtime::remove_lasting_grant(store, project, &grant.class);
+            }
+        }
     }
 
     // ---- tasks -------------------------------------------------------------------
@@ -4825,11 +4858,17 @@ impl Inner {
         }
         // What it can ask to turn on mid-task (the Computer), as far as its `tools` allow.
         let mut turn_on: Vec<Arc<dyn ark_runtime::AcquisitionProvider>> = Vec::new();
+        let caller = if from_elsewhere(&self.state.lock().unwrap(), id) {
+            ark_runtime::per_agent::Caller::Elsewhere
+        } else {
+            ark_runtime::per_agent::Caller::Agent(owner.to_string())
+        };
         for p in &self.per_agent {
             let model = models.router.provider(ark_runtime::Role::Plan);
             let who = ark_runtime::per_agent::Owner {
                 name: &owner_name,
                 model,
+                caller: caller.clone(),
             };
             if let Some(acq) = p.acquisition(&who) {
                 let may = p
@@ -7236,6 +7275,29 @@ impl Approver for OnBehalf {
         self.orch.decided(&self.task, &r, decision);
         decision
     }
+}
+
+/// Whether an agent on another computer or an outside program asked for `task`, itself or
+/// through the work that led to it (ADR 0179).
+fn from_elsewhere(st: &State, task: &str) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut next = vec![task.to_string()];
+    while let Some(id) = next.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let Some(t) = st.tasks.get(&id).map(|t| &t.record) else {
+            continue;
+        };
+        if t.from_computer || !t.outside.is_empty() {
+            return true;
+        }
+        next.extend(t.started_from().map(str::to_string));
+        next.extend(t.work.clone().filter(|_| t.later));
+        next.extend(t.parent.clone());
+        next.extend(t.continues.clone());
+    }
+    false
 }
 
 /// The board a hand-off without an item goes on, and who adds it (ADR 0134): work an agent

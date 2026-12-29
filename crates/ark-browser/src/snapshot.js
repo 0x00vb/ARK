@@ -1,6 +1,7 @@
 // What an agent sees of a page: its title, address, text, and the elements it can act on,
 // each tagged with a number (data-ark-ref) that stays the same while the page lives.
 (() => {
+  const secret = __SECRET_FIELD__;
   const SEL = 'a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=checkbox], [role=radio], [role=tab], [role=menuitem], [role=option], [role=combobox], [role=textbox], [role=switch], [onclick], [contenteditable=""], [contenteditable=true]';
   const visible = (el) => {
     const r = el.getBoundingClientRect();
@@ -16,7 +17,7 @@
     if (parent && parent !== el) labels.push(parent);
     return labels.find(visible) || null;
   };
-  const clean = (s) => (s || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
   const roleOf = (el) => {
     const r = el.getAttribute("role");
     if (r) return r;
@@ -67,7 +68,7 @@
     if (el.tagName === "A") e.href = el.href;
     if (e.role === "textbox" || e.role === "select" || e.role === "combobox") {
       const v = el.isContentEditable ? el.innerText : el.value;
-      e.value = (el.getAttribute("type") || "").toLowerCase() === "password" ? (v ? "••••" : "") : clean(v);
+      e.value = secret(el) ? (v ? "••••" : "") : clean(v);
     }
     if (e.role === "checkbox" || e.role === "radio") e.checked = !!el.checked;
     if (isFile(el)) {
@@ -76,6 +77,6 @@
     }
     elements.push(e);
   }
-  const text = (document.body ? document.body.innerText : "").replace(/\n{3,}/g, "\n\n").slice(0, 50000);
+  const text = (document.body ? document.body.innerText : "").replace(/\n{3,}/g, "\n\n");
   return { url: location.href, title: document.title, text, elements };
 })()

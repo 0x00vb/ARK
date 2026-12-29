@@ -540,6 +540,7 @@ impl AgentTools {
             zone: None,
             by: Some(&self.agent),
             auto: offer.auto,
+            turn: Some(&self.task),
         };
         Some(f(&view, offer))
     }
@@ -803,6 +804,7 @@ impl Adapter for AgentTools {
                     zone: None,
                     by: Some(&self.agent),
                     auto: offer.is_some_and(|o| o.auto),
+                    turn: Some(&self.task),
                 }
                 .run(action, input)
                 .await
@@ -1281,6 +1283,7 @@ impl ChatTools {
             zone: self.zone.as_deref(),
             by: None,
             auto: false,
+            turn: None,
         }
     }
 
@@ -1308,6 +1311,8 @@ pub(crate) struct Scheduling<'a> {
     pub by: Option<&'a str>,
     /// An agent's chat in Auto: making a schedule asks nothing (the chat's own mode).
     pub auto: bool,
+    /// The agent's turn that asks.
+    pub turn: Option<&'a str>,
 }
 
 impl Scheduling<'_> {
@@ -1553,6 +1558,9 @@ impl Scheduling<'_> {
                     let mut rec = self.orch.change_schedule(id, opts).map_err(|e| {
                         AdapterError::bad_input(action, format!("{e}. {}", self.scheduled()))
                     })?;
+                    if self.turn.is_some_and(|t| self.orch.lends_nothing(t)) {
+                        rec = self.orch.lend_nothing(id).map_err(bad)?;
+                    }
                     if flag("resume") == Some(true) && rec.paused() {
                         rec = self.orch.resume_schedule(id).map_err(bad)?;
                     }
@@ -1648,6 +1656,8 @@ impl Scheduling<'_> {
                 }
                 let (budget, clamped) = budget_of(&input);
                 task.budget = budget;
+                // Its runs are lent no more than the turn that set it (ADR 0179).
+                task.from_computer = self.turn.is_some_and(|t| self.orch.lends_nothing(t));
                 let own = s("to").is_empty();
                 let mut rec = match self.orch.schedule_with(&to, task, when, opts) {
                     Ok(rec) => rec,

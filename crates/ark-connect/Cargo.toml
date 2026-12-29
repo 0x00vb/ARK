@@ -11,6 +11,7 @@ ark-os.workspace = true
 ark-core.workspace = true
 ark-tools.workspace = true
 ark-runtime.workspace = true
+ark-store.workspace = true
 ark-model.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -25,6 +26,7 @@ sha2 = "0.10"
 base64 = "0.22"
 ring = "0.17"
 keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
+psl = "2.1.284"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

@@ -6197,3 +6197,44 @@ async fn the_computer_that_holds_the_agents_applies_an_operation_once_and_only_l
         "{done}"
     );
 }
+
+/// The Vault is this computer's whichever chat the window shows (ADR 0179), and a question of
+/// the other computer's chat takes no value here.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_vault_stays_here_and_a_far_question_takes_no_value() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let ark = Ark::builder()
+        .store_root(dir_a.path())
+        .provider(model("A"))
+        .connections(true)
+        .secrets(Arc::new(ark_connect::MemorySecrets::default()))
+        .planner(false)
+        .critic(false)
+        .build()
+        .unwrap();
+    let (a, _) = ArkUi::new(App::new("Test").ark(ark))
+        .link("vps", &format!("http://127.0.0.1:{port}"), &token)
+        .open()
+        .await
+        .unwrap();
+    until("the link to answer", async || {
+        a.links().state("vps") == Some(ark_interact::links::State::Ok)
+    })
+    .await;
+    a.call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+
+    let list = a.call("vault_list", json!({})).await.unwrap();
+    assert_eq!(list, json!({ "can_save": true, "items": [] }));
+    let said = a
+        .call(
+            "vault_save",
+            json!({ "ask": "far:1", "site": "example.com", "kind": "login", "value": "x" }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(said.contains("not waiting on this computer"), "{said}");
+}

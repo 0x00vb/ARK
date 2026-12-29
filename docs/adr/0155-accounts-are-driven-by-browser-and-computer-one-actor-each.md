@@ -2,6 +2,8 @@
 
 Status: Accepted (browser half). Date: 2026-12-17. Amends 0015 (the signed-in browser). The Computer half (WhatsApp desktop) follows in its own change.
 
+Amended by 0179: the model never types a password; the host fills one, only from the Vault (`browser.sign_in`). A sign-in page whose login the Vault keeps does not pause the account.
+
 ## Context
 
 A person's Instagram or WhatsApp account has no official integration ARK can use today. The route
@@ -16,7 +18,7 @@ and nothing stops an agent that hits a login wall, a checkpoint or a block from 
 |---|---|
 | Name | `browser.open {url, account}`. `account` is a name such as `ig:redagro.ar` or `wa:+549...`: letters, digits and `. _ - : + @`, at most 64. `account` wins over `signed_in` |
 | Profile | `<store>/browser/accounts/<id>/` (folder 0700, `:` and other marks written `%XX`). A visible browser, one process per active account. Cookies never cross accounts |
-| Sign-in | Always the person's, in that window. ARK never types a password, a code or a captcha |
+| Sign-in | The person's, in that window, or `browser.sign_in` with a login they keep (ADR 0179). The model never types a password; ARK never types a code or a captcha |
 | Registry | `<store>/browser/accounts.json`, no credentials. Per account: `agents` (who may use it; empty means any), `owner_system` (anything but `ark` and ARK refuses it), `daily {actions 30, sends 6}`, `min_gap_secs 240`, `max_gap_secs 900`, `window {from, to}` local, and the state: counts for the local day, last action, the gap drawn, the cooldown. A first open creates the account with the defaults |
 | One actor | `<store>/browser/locks/<id>.lock`: JSON `{owner, pid, host, heartbeat_ms}`, made with `create_new`. Taken at the first action, kept until the owner's task ends or it closes the browser (`release`), refreshed every 60 s and during every wait, stale after 5 minutes without a refresh. Idle time never frees it (the 60 s lease of the signed-in browser is unchanged). Another owner waits up to 10 minutes, then fails naming the holder. Another system may write the same file to hold the account |
 | Pace | Before `click`, `type` with `submit` and `upload` on an account the runtime waits until a gap drawn once in `[min, max]` has passed since the last such action (lock kept; the clock and the random source are injectable). `browser.wait {account?, seconds?}` (Observe) waits the next gap or 1 to 900 seconds |

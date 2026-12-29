@@ -231,4 +231,25 @@ mod tests {
             assert_eq!(heard(&json!({ "kind": kind })), None, "{kind}");
         }
     }
+
+    /// The Vault is its person's: no other computer and no program has a call for it.
+    #[test]
+    fn no_member_hub_or_program_reaches_the_vault() {
+        for method in [
+            "vault_list",
+            "vault_save",
+            "vault_replace",
+            "vault_delete",
+            "vault_restore",
+            "vault_revoke",
+        ] {
+            let params = json!({ "value": "x" });
+            assert!(allowed(method, &params).is_err(), "member: {method}");
+            assert!(
+                crate::hub_scope::allowed(method, &params).is_err(),
+                "hub: {method}"
+            );
+            assert!(!crate::operator_scope::allowed(method), "program: {method}");
+        }
+    }
 }

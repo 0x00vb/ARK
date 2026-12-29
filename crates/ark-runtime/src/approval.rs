@@ -11,7 +11,10 @@
 //! A lasting grant is a record in the store, per project; the person lists and removes it
 //! ([`lasting_grants`], [`remove_lasting_grant`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::time::{Duration, Instant};
+
+use crate::per_agent::SIGN_IN_GRANT;
 use std::sync::{Arc, Mutex};
 
 use ark_core::{InvocationId, ProjectId, RiskTier};
@@ -87,8 +90,12 @@ pub trait Approver: Send + Sync {
 /// Maps a call to its approval class. Supplied by the profile; the default is the action name.
 pub type ApprovalClassifier = Arc<dyn Fn(&str, &serde_json::Value) -> String + Send + Sync>;
 
+/// How long a no to a kept login stands before it is asked about again.
+const ASK_AGAIN: Duration = Duration::from_secs(600);
+
 /// The approval policy for one working session: who to ask, and what has been granted.
 pub struct ApprovalGate {
+    declined: Mutex<HashMap<String, Instant>>,
     approver: Arc<dyn Approver>,
     grants: Mutex<BTreeSet<String>>,
     /// Where lasting grants are kept, and for which project.
@@ -136,6 +143,7 @@ impl ApprovalGate {
         ApprovalGate {
             approver,
             grants: Mutex::new(BTreeSet::new()),
+            declined: Default::default(),
             lasting: Mutex::new(None),
         }
     }
@@ -170,6 +178,7 @@ impl ApprovalGate {
     /// Forget every grant (a new session starts clean).
     pub fn revoke_all(&self) {
         self.grants.lock().unwrap().clear();
+        self.declined.lock().unwrap().clear();
     }
 
     /// Resolve a request: a granted class passes without asking; otherwise the approver
@@ -188,7 +197,23 @@ impl ApprovalGate {
         if self.lasting_has(&request.class) {
             return ApprovalDecision::AllowAlways;
         }
+        // A kept login the person just said no to is not asked about again at once.
+        let sign_in = request.class.starts_with(SIGN_IN_GRANT);
+        let just_declined = sign_in
+            && self
+                .declined
+                .lock()
+                .unwrap()
+                .get(&request.class)
+                .is_some_and(|at| at.elapsed() < ASK_AGAIN);
+        if just_declined {
+            return ApprovalDecision::Deny;
+        }
         let decision = self.approver.decide(request).await;
+        if sign_in && decision == ApprovalDecision::Deny {
+            let mut declined = self.declined.lock().unwrap();
+            declined.insert(request.class.clone(), Instant::now());
+        }
         self.remember(request, decision);
         decision
     }

@@ -655,6 +655,7 @@ impl Orchestrator {
                 by: tools::CHAT.to_string(),
                 source: tools::CHAT.to_string(),
                 task: None,
+                read: Default::default(),
             }),
             distiller: Some(crate::section_tools::distiller()),
             on_demand: true,
@@ -4785,6 +4786,7 @@ impl Inner {
                     by: owner.to_string(),
                     source: agent.scope.clone(),
                     task: Some(id.to_string()),
+                    read: Default::default(),
                 }));
             }
         }

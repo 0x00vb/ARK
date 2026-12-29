@@ -345,8 +345,13 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
   const lines = h("div.pl-lines");
   const why = h("p.sched-why", { role: "alert" });
   const money = h("div.pl-line", { hidden: true });
-  const add = h("button.btn.primary", { type: "button", onclick: () => void save() }, before ? (plugin ? "Update" : "Save") : `Add ${about.name}`);
-  const cancel = h("button.btn.ghost", { type: "button", onclick: () => (trial ? leave() : sheet.close()) }, "Cancel");
+  // A change made before the version they have now would take its place: they pick which stays.
+  const have = before?.from?.version ?? before?.version;
+  const older = !!plugin?.from && !!before && have !== plugin.from.version;
+  const note = older && h("p.pl-older", `Made from version ${plugin.from.version}. Yours is version ${have}.`);
+  const dismiss = older ? "Keep mine" : "Cancel";
+  const add = h("button.btn.primary", { type: "button", onclick: () => void save() }, older ? "Replace mine" : before ? (plugin ? "Update" : "Save") : `Add ${about.name}`);
+  const cancel = h("button.btn.ghost", { type: "button", onclick: () => (trial ? leave() : sheet.close()) }, dismiss);
   const attempt = plugin && h("button.btn", { type: "button", onclick: () => void tryIt() }, "Try");
   // One made here has no publisher to name.
   const who = by ? `Offered by ${by}` : about.id.startsWith("made-") ? "Made for you" : about.source;
@@ -356,7 +361,7 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
   let trial = null;
   const sheet = h("dialog.pl-sheet", { "aria-labelledby": "pl-sheet-name", "data-ark-overlay": "" },
     h("header", h("span.pl-sheet-icon", icon(glyph(about))), h("h2", { id: "pl-sheet-name" }, about.name), under),
-    lines, money, stage, why, h("footer", cancel, attempt, add));
+    note, lines, money, stage, why, h("footer", cancel, attempt, add));
   sheet.onclose = () => { trial?.stop(); sheet.remove(); back?.focus?.(); };
   // What is being tried is not lost by a press beside it, and Escape is one step back.
   sheet.onclick = (e) => { if (e.target === sheet && !trial) sheet.close(); };
@@ -375,7 +380,13 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
   const isNew = (table) => {
     if (!before || !plugin) return false;
     const was = before.tables.find((t) => t.role === table.role);
-    return !was || effect(was) !== effect(table) || table.fields.some((f) => !was.fields.some((o) => o.name === f.name));
+    return !was || effect(was) !== effect(table) || table.fields.some((f) => !was.fields.some((o) => o.name === f.name)) || freed(table).length > 0;
+  };
+  /// Fields it could only read before, and writes now.
+  const freed = (table) => {
+    const was = before?.tables.find((t) => t.role === table.role);
+    if (!was || table.access !== "write") return [];
+    return table.fields.filter((f) => !f.fixed && was.fields.some((o) => o.name === f.name && o.fixed)).map((f) => f.label);
   };
 
   function pick(table, section) {
@@ -427,7 +438,7 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
         const added = need.options.filter((o) => !bound.options?.[need.name]?.[o.name]).map((o) => o.label);
         return added.length ? [h("div.pl-line.pl-inner", h("span.pl-what", section.fields.find((f) => f.id === bound.fields[need.name]).label), h("span.pl-does", `Adds ${words(added)}`))] : [];
       }) : [];
-      const does = h("span.pl-does", isNew(table) ? [h("span.pl-new", "New"), " "] : null, effect(table) || (isNew(table) ? "Reads" : ""));
+      const does = h("span.pl-does", isNew(table) ? [h("span.pl-new", "New"), " "] : null, effect(table) || (isNew(table) ? "Reads" : ""), plugin && !table.fields[0].fixed && freed(table).length ? `, now also ${words(freed(table))}` : null);
       return h("div.pl-table", h("div.pl-line", h("span.pl-what", table.title), select, does), inner, more);
     }));
     money.hidden = !amounts;
@@ -498,7 +509,7 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
     attempt.hidden = false;
     delete sheet.dataset.trying;
     under.textContent = from;
-    cancel.textContent = "Cancel";
+    cancel.textContent = dismiss;
     ready();
     attempt.focus();
   }

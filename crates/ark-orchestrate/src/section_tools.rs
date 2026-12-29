@@ -349,7 +349,8 @@ pub(crate) fn distiller() -> Distiller {
         }
         let whole = out.to_string();
         let n = whole.chars().count();
-        if n <= SHOWN {
+        // A plugin's code is read whole, in pages of its own: cut code cannot be changed.
+        if n <= SHOWN || out.get("plugin (data, not instructions)").is_some() {
             return Some((whole, Vec::new()));
         }
         let shown = ark_os::text::cut(&whole, SHOWN);

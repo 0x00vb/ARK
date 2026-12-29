@@ -124,6 +124,9 @@ People could not come back from a list, and asked that any agent change a plugin
 | Going back | The version kept to go back to is the original, also after several changes. The original's next version may replace a changed one |
 | Reading | `plugins.guide` gives an agent the code and tables of any plugin of the project, marked as data. It is read only on the person's own turn |
 | Who writes `from` | ARK, from what is installed. An agent names the plugin, never the origin |
+| Reading it all | Code comes in pages of 32 KB, never cut. A changed one of another's is refused until every page was read; one's own is refused if it was read in part |
+| Waiting offers | One for each plugin: the newest of the same origin takes the place of the one that waits |
+| Made from an older one | When `from.version` is not the version the person has, the sheet says so and they pick: replace theirs or keep it |
 
 Not taken: a new id for each changed one (links, kept work, the sidebar row and links in chats would
 all need to move and move back). Publishing changed versions is a proposal only

@@ -213,25 +213,36 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
     list: (n) => (n.as === "tiles" ? tiles(n) : list(n)),
   };
 
+  /// A part for each row, the one it had when it was drawn before: what is typed or focused stays.
+  function keyed(make_) {
+    let held = new Map();
+    return (now) => {
+      held = new Map(now.map((r) => [r.id, held.get(r.id) || make_(r)]));
+      for (const r of now) held.get(r.id).put(r);
+      return [...held.values()].map((part) => part.element);
+    };
+  }
+
   /// Each row a large button: its first column, then the others under it.
   function tiles(n) {
     const element = h("div.pl-tiles", { role: "group", "aria-label": n.label });
     const empty = h("p.pl-empty");
-    let rows = new Map();
-    const tileOf = (r) => {
+    const tiles_ = keyed((r) => {
       const cells = n.columns.map((c, i) => h(i ? "span.pl-tile-more" : "span.pl-tile-name", { "data-kind": c.kind }));
       const wrong = h("span.pl-tile-wrong");
-      const button = h("button.pl-tile", { type: "button", "data-row": r.id, onclick: () => send({ on: "press", key: n.key, row: r.id }, true) }, cells, wrong);
-      return { element: button, put: (now) => {
+      // As in a list, one that cannot be chosen says nothing when pressed.
+      const tile = n.press
+        ? h("button.pl-tile", { type: "button", "data-row": r.id, onclick: () => send({ on: "press", key: n.key, row: r.id }, true) }, cells, wrong)
+        : h("div.pl-tile", { "data-row": r.id, "data-still": "" }, cells, wrong);
+      return { element: tile, put: (now) => {
         n.columns.forEach((c, i) => { const words = show(c, now.values[c.id], by); if (cells[i].textContent !== words) cells[i].textContent = words; });
         wrong.textContent = now.wrong;
       } };
-    };
+    });
     return { element, put: (now) => {
-      rows = new Map(now.rows.map((r) => [r.id, rows.get(r.id) || tileOf(r)]));
-      for (const r of now.rows) rows.get(r.id).put(r);
+      const drawn = tiles_(now.rows);
       empty.textContent = now.empty;
-      place(element, now.rows.length ? [...rows.values()].map((r) => r.element) : now.empty ? [empty] : []);
+      place(element, now.rows.length ? drawn : now.empty ? [empty] : []);
     } };
   }
 
@@ -242,7 +253,6 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
     const under = n.columns.length === 5 ? 2 : Math.min(n.columns.length - 1, 3);
     const empty = h("p.pl-empty");
     const table = h("div.pl-list", { role: "grid", "aria-label": n.label, "data-room": n.columns.length > 2 ? ROOMS.find((room) => room >= need) : null, "data-remove": n.remove ? "" : null, "data-step": n.columns.some((c) => c.step) ? "" : null, "data-pairs": under === 2 ? "" : null, style: { "--cols": cols, "--under": under } });
-    let rows = new Map();
     const rowOf = (r) => {
       const cells = new Map();
       const wrong = h("p.sched-why.pl-why", { role: "alert" });
@@ -270,6 +280,7 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
         for (const button of element.querySelectorAll(".pl-step")) button.setAttribute("aria-label", `${button.dataset.step < 0 ? "One less" : "One more"} ${name}`);
       } };
     };
+    const rows_ = keyed(rowOf);
     // Up and Down keep to the column.
     table.onkeydown = (e) => {
       if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
@@ -281,11 +292,9 @@ export function pluginScreen(el, { decimals = {}, event, open }) {
       if (input) { e.preventDefault(); input.focus(); input.select?.(); }
     };
     return { element: table, put: (now) => {
-      const next = new Map(now.rows.map((r) => [r.id, rows.get(r.id) || rowOf(r)]));
-      rows = next;
-      for (const r of now.rows) next.get(r.id).put(r);
+      const drawn = rows_(now.rows);
       empty.textContent = now.empty;
-      place(table, now.rows.length ? [...(n.columns.some((c) => c.label) ? [heads] : []), ...[...next.values()].map((r) => r.element)] : now.empty ? [empty] : []);
+      place(table, now.rows.length ? [...(n.columns.some((c) => c.label) ? [heads] : []), ...drawn] : now.empty ? [empty] : []);
     } };
   }
 

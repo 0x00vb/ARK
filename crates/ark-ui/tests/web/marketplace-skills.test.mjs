@@ -154,3 +154,13 @@ test('private file preview is inert, shows all files as text, cancels and instal
   await page.getByLabel('Skill package file').setInputFiles({name:'large.json',mimeType:'application/json',buffer:Buffer.alloc(1048577)});
   await page.getByText('Skill package exceeds the 1 MiB import limit',{exact:true}).waitFor();
 }));
+
+test("an app plugin that cannot say what the person has is not taken for installed", async () => fixture(async page => {
+  await page.evaluate(async () => {
+    const { registry } = await import("/js/ext.js");
+    for (const [id, state] of [["broken", async () => { throw Error("no answer"); }], ["whole", undefined]]) registry.plugins.set(id, { id, name: id, summary: id, category: "Create", icon: "/logo.svg", state, render() {} });
+    await window.control.refresh();
+  });
+  const group = (title) => page.locator(".market-catalog section", { has: page.getByRole("heading", { name: title }) }).locator(".market-copy strong").allInnerTexts();
+  assert.deepEqual([await group("Installed"), await group("Available")], [["whole"], ["broken"]]);
+}, true));

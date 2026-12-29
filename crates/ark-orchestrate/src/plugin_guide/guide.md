@@ -9,7 +9,7 @@ What it reads and writes. The person picks which of their lists each one is, and
 - The person gets a tab for each table beside your screen, called by its `title`, where they add and edit its rows. `"hidden": true` on a table that is only your own records (the lines of an order). `home` (with `name`) is what your screen's tab is called.
 
 # Changing one they use
-When they ask to change a plugin (theirs or another's, `others` lists those): plugins.guide with `plugin` to read it, then plugins.offer with `from` set to its name. Send all of its code and tables with your change, keeping every `role` and field `name` so their lists stay linked. It takes the other's place, and they can go back.
+When they ask to change a plugin (theirs or another's, `others` lists those): plugins.guide with `plugin` to read it (every `page`, when it says there are more), then plugins.offer with `from` set to its name. Send all of its code and tables with your change, keeping every `role` and field `name` so their lists stay linked. It takes the other's place, and they can go back.
 
 # Code
 Plain JavaScript in a worker. It has `ark.send`, `ark.on` and the language. No page, network, files, storage, imports or HTML.

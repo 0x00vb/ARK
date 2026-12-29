@@ -589,6 +589,44 @@ fn a_changed_version_takes_the_place_of_the_original_which_stays_to_go_back_to()
 }
 
 #[test]
+fn the_newest_offer_of_a_change_takes_the_place_of_the_one_that_waits() {
+    let store = library();
+    let changed = |source: &str, origin: &str| {
+        let mut offer = offered("desk", "1", source);
+        offer.plugin.from = Some(Origin {
+            source: origin.into(),
+            version: "1".into(),
+        });
+        offer
+    };
+    store.offer_plugin(SCOPE, &changed("ann", "here")).unwrap();
+    store.offer_plugin(SCOPE, &changed("ben", "here")).unwrap();
+    let waiting = store.plugin_offers(SCOPE).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].plugin.source, "ben");
+    let other = store.offer_plugin(SCOPE, &changed("eve", "elsewhere"));
+    assert_eq!(refused(other), PluginError::OtherSource("desk".into()));
+}
+
+#[test]
+fn what_is_removed_and_put_back_keeps_the_version_to_go_back_to() {
+    let store = installed();
+    let links = store.plugins(SCOPE).unwrap()[0].now.links.clone();
+    let next = Plugin {
+        version: "2".into(),
+        ..desk()
+    };
+    let install = |plugin: Plugin| store.install_plugin(SCOPE, plugin, links.clone(), None);
+    install(next.clone()).unwrap();
+    store.remove_plugin(SCOPE, "desk").unwrap();
+    let back = install(next.clone()).unwrap();
+    assert_eq!(back.before.unwrap().plugin, desk());
+    // Another version added after a removal has nothing behind it.
+    store.remove_plugin(SCOPE, "desk").unwrap();
+    assert_eq!(install(desk()).unwrap().before, None);
+}
+
+#[test]
 fn an_offered_plugin_does_nothing_until_the_person_installs_what_they_saw() {
     let store = library();
     let sections = store.sections(SCOPE).unwrap();

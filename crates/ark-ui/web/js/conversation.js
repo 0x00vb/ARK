@@ -6,7 +6,7 @@
 // call: arguments, result, duration, approval, and what it added to the model's context.
 
 import { h, icon, clear, clip, duration, tokens, esc, touch, agentFace } from "./dom.js";
-import { turnStart, turnNext, turnPhase } from "./turn-state.js";
+import { turnStart, turnNext, turnPhase, isAnswered } from "./turn-state.js";
 import { vaultCard } from "./vault.js";
 import { markdown } from "./md.js";
 import { renderReport } from "./report.js";
@@ -254,7 +254,7 @@ export class Thread {
     // Work still going keeps its block open, as a live turn does.
     if (t.working) turn.since(t.working.label, t.working.since);
     else {
-      turn.state = turnNext(turn.state, { type: "done", answered: !!t.answer && !t.cancelled && !t.unfinished });
+      turn.state = turnNext(turn.state, { type: "done", answered: isAnswered(t) });
       turn.closeBlocks();
       turn.worked(t.elapsed_ms);
     }
@@ -857,7 +857,7 @@ class TurnView {
   }
 
   done(msg) {
-    this.state = turnNext(this.state, { type: "done", answered: !!msg.ok && !msg.cancelled && !msg.error });
+    this.state = turnNext(this.state, { type: "done", answered: isAnswered(msg) });
     this.live = false;
     this.index = msg.index ?? this.index;
     clearInterval(this.timer);

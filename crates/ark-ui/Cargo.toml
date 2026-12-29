@@ -14,7 +14,7 @@ required-features = ["desktop-updater"]
 [features]
 default = ["desktop"]
 # The native window. Without it, ark-ui still serves the workspace to a local browser.
-desktop = ["dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-notification", "dep:tauri-plugin-single-instance"]
+desktop = ["dep:mac-notification-sys", "dep:tauri", "dep:tauri-plugin-dialog", "dep:tauri-plugin-notification", "dep:tauri-plugin-single-instance"]
 # Signed background updates for a packaged native app. A consumer opts in and supplies the
 # endpoint and public key in its Tauri config; browser and server builds stay unchanged.
 desktop-updater = ["desktop", "dep:tauri-plugin-updater", "dep:minisign-verify"]
@@ -58,6 +58,10 @@ tauri-plugin-notification = { version = "2", optional = true }
 tauri-plugin-single-instance = { version = "2", optional = true }
 tauri-plugin-updater = { version = "2.13", optional = true }
 minisign-verify = { version = ">=0.2, <0.4", optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# The picture in a notification; the plugin above already brings this version.
+mac-notification-sys = { version = "0.6", optional = true }
 
 [dev-dependencies]
 rusqlite.workspace = true

@@ -522,7 +522,7 @@ test("the side pane has one Details tab, which follows the chat on screen", () =
   await page.evaluate(() => window.ark.openPanel("chat-details"));
   assert.equal(await page.locator("#pane .pane-tab-item").count(), 1, "one tab, not one of each chat");
   assert.equal(await panel.count(), 1);
-  await panel.locator('.identity-row[data-row="name"]').getByText("Supplier comparison").waitFor();
+  await panel.locator('[data-row="name"]').getByText("Supplier comparison").waitFor();
 }));
 
 test("the side panel toggle shows only while the pane has a tab, and hands its keys on when it goes", () => fixture(async page => {

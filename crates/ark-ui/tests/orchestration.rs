@@ -535,8 +535,6 @@ async fn each_project_has_its_own_agents() {
     assert_eq!(names, vec!["a"]);
 }
 
-/// The agent a schedule made for itself runs the schedule; it is not one of the person's
-/// agents, so the sidebar's list leaves it out.
 #[tokio::test]
 async fn a_listed_agent_without_a_model_of_its_own_names_the_one_it_runs_on() {
     let dir = tempfile::tempdir().unwrap();
@@ -553,6 +551,8 @@ async fn a_listed_agent_without_a_model_of_its_own_names_the_one_it_runs_on() {
     assert_eq!(all[0]["model"], graph["agents"][0]["model"], "{all}");
 }
 
+/// The agent a schedule made for itself runs the schedule; it is not one of the person's
+/// agents, so the sidebar's list leaves it out.
 #[tokio::test]
 async fn an_agent_made_for_a_schedule_is_not_listed_as_an_agent() {
     let dir = tempfile::tempdir().unwrap();

@@ -150,14 +150,21 @@ impl<'a> Names<'a> {
 
 /// `agent` of `project` by the name the person sees.
 fn shown_agent(engine: &Engine, project: &str, agent: &str) -> String {
-    engine
+    let record = engine
         .store
         .get_record("orch_agent", &format!("{project}/{agent}"))
-        .ok()
-        .flatten()
-        .and_then(|v| serde_json::from_value::<ark_orchestrate::AgentRecord>(v).ok())
-        .map(|r| r.spec.shown().to_string())
-        .unwrap_or_else(|| agent.to_string())
+        .and_then(|v| {
+            v.map(serde_json::from_value::<ark_orchestrate::AgentRecord>)
+                .transpose()
+                .map_err(Into::into)
+        });
+    match record {
+        Ok(r) => r.map_or_else(|| agent.to_string(), |r| r.spec.shown().to_string()),
+        Err(error) => {
+            tracing::warn!(agent, %error, "an agent's title could not be read");
+            agent.to_string()
+        }
+    }
 }
 
 /// A notification's title when an agent is behind it: the agent, and what happened.

@@ -80,6 +80,9 @@ pub use serve::{Access, AccountPairing, ClientListener, ClientServer, Served};
 /// The ARK build whose native page contract this crate provides.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// An agent's name and look to the path of its picture ([`ArkUi::agent_picture`]).
+pub type AgentPicture = fn(&str, &str) -> Option<String>;
+
 /// Builds the workspace for an app. See the crate docs.
 pub struct ArkUi {
     app: App,
@@ -100,6 +103,7 @@ pub struct ArkUi {
     operator: bool,
     pick_default_model: bool,
     work_root: Option<std::path::PathBuf>,
+    agent_picture: Option<AgentPicture>,
     links: Vec<ark_interact::links::Link>,
     computers: Option<computers::ComputerSetup>,
     keep_computers: Vec<(String, String, String)>,
@@ -180,6 +184,7 @@ impl ArkUi {
             operator: false,
             pick_default_model: false,
             work_root: None,
+            agent_picture: None,
             links: Vec::new(),
             computers: None,
             keep_computers: Vec::new(),
@@ -401,6 +406,14 @@ impl ArkUi {
         self
     }
 
+    /// The picture of an agent, by its name and look, among the app's assets
+    /// (`mascot/blue.webp`). A system notification about the agent shows it; without one it has
+    /// the app's icon only.
+    pub fn agent_picture(mut self, picture: AgentPicture) -> Self {
+        self.agent_picture = Some(picture);
+        self
+    }
+
     /// Let a kept native window offer a compact presentation of its current page from the
     /// menu-bar item. This changes only the window frame and a `data-ambient` page attribute;
     /// the consumer remains responsible for the compact page presentation. Default: off.
@@ -577,6 +590,7 @@ impl ArkUi {
         let ambient_window = self.ambient_window;
         let start_hidden = self.start_hidden;
         let overlay_accent = self.info.accent.clone();
+        let agent_picture = self.agent_picture;
         #[cfg(feature = "desktop-updater")]
         let page_updates = self.page_updates.clone();
         #[cfg(not(feature = "desktop-updater"))]
@@ -624,6 +638,7 @@ impl ArkUi {
                     ambient_window,
                 },
                 overlay_accent,
+                agent_picture,
                 page_updates,
             ),
             Err(e) => {

@@ -54,7 +54,7 @@ is unchanged.
 
 | While it runs | What the chat shows |
 |---|---|
-| Steps | The last 4, newest last, each settled as it ends. Older ones fold into "9 earlier steps" (from 6 steps). A step that failed or waits for a review stays |
+| Steps | The last 4, newest last, each settled as it ends. From 6 steps on, the older ones fold into one line ("2 earlier steps"). A step that failed or waits for a review stays |
 | The current step | Its own row shimmers. Its own time from 3 s on; none when its start is not known |
 | Between steps | "Thinking" and the turn's time, never the last step's words |
 | The answer streams | "Writing" and the turn's time |

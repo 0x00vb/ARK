@@ -668,6 +668,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "futures",
+ "mac-notification-sys",
  "minisign-verify",
  "portable-pty",
  "rcgen",

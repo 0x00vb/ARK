@@ -2903,22 +2903,25 @@ impl Host {
 
     /// The headline of a question: an agent asks under the title the person gave it.
     fn approval_headline(&self, request: &ApprovalRequest) -> String {
-        ark_interact::approval_title_as(request, self.asker(request).as_deref())
+        ark_interact::approval_title_as(request, self.asker(request).map(|a| a.shown).as_deref())
     }
 
-    /// The agent behind a question, by the title the person gave it; its name when no open
-    /// project holds the task (a question kept from before a restart).
-    fn asker(&self, request: &ApprovalRequest) -> Option<String> {
+    /// The agent behind a question. Only its name is known when no open project holds the task
+    /// (a question kept from before a restart).
+    fn asker(&self, request: &ApprovalRequest) -> Option<Asker> {
         let agent = request.agent.as_deref()?;
-        let shown = request.task.as_deref().and_then(|task| {
+        let known = request.task.as_deref().and_then(|task| {
             self.orchs
                 .list()
                 .into_iter()
                 .find(|o| o.task(task).is_some())
                 .and_then(|o| o.agent(agent))
-                .map(|a| a.spec.shown().to_string())
         });
-        Some(shown.unwrap_or_else(|| agent.to_string()))
+        Some(Asker {
+            name: agent.to_string(),
+            shown: known.as_ref().map_or(agent, |a| a.spec.shown()).to_string(),
+            look: known.map(|a| a.spec.look).unwrap_or_default(),
+        })
     }
 
     /// Questions tasks keep whose run is not waiting live in this process (it restarted), in
@@ -8309,6 +8312,13 @@ async fn forward_computer_hazard(
     }
 }
 
+/// The agent that asks a question: its name, how the person knows it, and its look.
+struct Asker {
+    name: String,
+    shown: String,
+    look: String,
+}
+
 /// Move each approval question of one conversation to the windows, and each answer back. A
 /// question says which chat asks (`session`, `chat`: its title), so a window shows another
 /// chat's question apart from the one it shows.
@@ -8334,7 +8344,9 @@ async fn forward_approvals(
         };
         let project = host.task_project(pending.request.task.as_deref());
         // The agent that asks, as the person knows it: the window's notification names it.
-        let who = host.asker(&pending.request);
+        let asker = host.asker(&pending.request);
+        let who = asker.as_ref().map(|a| a.shown.clone());
+        let face = asker.map(|a| json!({ "name": a.name, "look": a.look }));
         let shown = json!({ "who": who, "request": pending.request, "line": line, "title": title, "choices": choices, "session": session, "chat": chat, "project": project, "asked_ms": crate::notify::now_ms() });
         host.approvals
             .lock()
@@ -8342,7 +8354,7 @@ async fn forward_approvals(
             .insert(id, (shown.clone(), reply));
         host.notify_soon();
         host.emit(
-            json!({ "kind": "approval", "id": id, "who": shown["who"], "request": shown["request"], "line": line, "title": shown["title"], "choices": shown["choices"], "session": session, "chat": chat, "project": shown["project"] }),
+            json!({ "kind": "approval", "id": id, "who": shown["who"], "face": face, "request": shown["request"], "line": line, "title": shown["title"], "choices": shown["choices"], "session": session, "chat": chat, "project": shown["project"] }),
         );
         let h = host.clone();
         tokio::spawn(async move {

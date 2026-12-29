@@ -957,6 +957,7 @@ pub(crate) fn run(
     mut context: tauri::Context<Wry>,
     behavior: WindowBehavior,
     overlay_accent: Option<String>,
+    agent_picture: Option<crate::AgentPicture>,
     #[cfg(feature = "desktop-updater")] page_update_config: Option<crate::page_updates::Config>,
     #[cfg(not(feature = "desktop-updater"))] page_update_config: Option<()>,
 ) -> std::process::ExitCode {
@@ -1005,6 +1006,7 @@ pub(crate) fn run(
         fallback,
     }));
     let events = host.subscribe();
+    let faces = assets.clone();
     let computer_events = host.uses_computer().then(|| host.subscribe());
     let builder = tauri::Builder::default()
         // A second launch brings this window forward instead of starting a second runtime on
@@ -1123,7 +1125,10 @@ pub(crate) fn run(
                 not(target_os = "windows")
             ))]
             crate::updates::start(app.handle().clone());
-            notify_questions(app.handle().clone(), events, name.clone());
+            notify_questions(app.handle().clone(), events, name.clone(), move |agent, look| {
+                let path = agent_picture?(agent, look)?;
+                Some(faces.get(&format!("ext/{path}"))?.0.into_owned())
+            });
             Ok(())
         })
         .build(context);
@@ -1846,13 +1851,16 @@ pub(crate) fn run_remote(
 }
 
 /// A question that waits while the window is not in front (hidden, minimized, or another app
-/// in use) shows a system notification, once per question.
+/// in use) shows a system notification, once per question, with the picture of the agent that
+/// asks (`picture`: from its name and look).
 fn notify_questions(
     app: tauri::AppHandle,
     mut events: tokio::sync::broadcast::Receiver<Value>,
     name: String,
+    picture: impl Fn(&str, &str) -> Option<Vec<u8>> + Send + 'static,
 ) {
     tauri::async_runtime::spawn(async move {
+        let mut held = None;
         loop {
             let ev = match events.recv().await {
                 Ok(v) => v,
@@ -1876,17 +1884,70 @@ fn notify_questions(
                 .filter(|x| !x.is_empty())
                 .collect::<Vec<_>>()
                 .join(" ");
-            let _ = app
-                .notification()
-                .builder()
-                .title(ark_interact::attention::headline(
-                    ark_interact::attention::Kind::Question,
-                    ev["who"].as_str().unwrap_or(&name),
-                ))
-                .body(body)
-                .show();
+            let title = ark_interact::attention::headline(
+                ark_interact::attention::Kind::Question,
+                ev["who"].as_str().unwrap_or(&name),
+            );
+            let face = &ev["face"];
+            let image = face["name"]
+                .as_str()
+                .and_then(|agent| picture(agent, face["look"].as_str().unwrap_or("")))
+                .and_then(|bytes| match picture_file(&bytes) {
+                    Ok(file) => Some(file),
+                    Err(error) => {
+                        tracing::warn!(%error, "a notification goes without the agent's picture");
+                        None
+                    }
+                });
+            show_notification(&app, title, body, image.as_ref().map(|f| f.path()));
+            // The system reads the file after this returns: it stays until the next question.
+            held = image.or(held);
         }
     });
+}
+
+fn picture_file(bytes: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
+    let mut file = tempfile::Builder::new().suffix(".webp").tempfile()?;
+    std::io::Write::write_all(&mut file, bytes)?;
+    Ok(file)
+}
+
+/// macOS draws the app's icon in every notification and a picture beside the words, which the
+/// notification plugin has no way to give.
+fn show_notification(
+    app: &tauri::AppHandle,
+    title: String,
+    body: String,
+    image: Option<&std::path::Path>,
+) {
+    #[cfg(target_os = "macos")]
+    if let Some(image) = image.and_then(|p| p.to_str()).map(str::to_string) {
+        let id = app.config().identifier.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            // An error says it is set already: the plugin showed one before.
+            let _ = mac_notification_sys::set_application(if tauri::is_dev() {
+                "com.apple.Terminal"
+            } else {
+                &id
+            });
+            if let Err(error) = mac_notification_sys::Notification::new()
+                .title(&title)
+                .message(&body)
+                .content_image(&image)
+                .send()
+            {
+                tracing::warn!(%error, "a notification was not shown");
+            }
+        });
+        return;
+    }
+    let mut notification = app.notification().builder().title(title).body(body);
+    if let Some(image) = image.and_then(|p| p.to_str()) {
+        notification = notification.icon(image);
+    }
+    if let Err(error) = notification.show() {
+        tracing::warn!(%error, "a notification was not shown");
+    }
 }
 
 /// Keep the window inside the screen it opens on: a size made for a large display is cut to the

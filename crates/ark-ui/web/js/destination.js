@@ -30,8 +30,8 @@ export function goToChat(ark, to, at = {}) {
   if (to.to === "details") return false;
   if (to.to === "session") void ark.openSession(to.session);
   else {
-    const { agent, to: _, ...where } = to;
-    void ark.openAgentChat(agent, { ...at, ...where });
+    const { agent, conversation, fallback } = to;
+    void ark.openAgentChat(agent, { ...at, ...(conversation ? { conversation } : {}), ...(fallback ? { fallback } : {}) });
   }
   return true;
 }

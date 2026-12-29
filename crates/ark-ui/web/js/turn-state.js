@@ -3,6 +3,9 @@
 
 export const turnStart = () => ({ running: [], asking: [], writing: false, ended: null });
 
+/// Whether an ended turn, live or stored, gave its answer.
+export const isAnswered = ({ ok, answer, cancelled, error, unfinished }) => !!(ok || answer) && !cancelled && !error && !unfinished;
+
 /// `event`: `step` and `end` (a call), `write` (the answer streams), `ask` and `answered` (a
 /// question, by id), `stopped` (cut, and it may go on), `done` with `answered`. `ended` is
 /// then "answered" or "unanswered".

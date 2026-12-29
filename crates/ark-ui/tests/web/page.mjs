@@ -4945,6 +4945,7 @@ scenarios.vault = async (page) => {
   const rows = page.locator(".vault-list .plugin-row");
   await rows.first().waitFor();
   assert.match(await rows.first().innerText(), /example\.com[\s\S]*example\.com · ana/);
+  assert.ok(await page.getByText("could still reach them").isVisible(), "what it does not protect from is said");
   // A bad site says why and keeps what was typed.
   await page.getByRole("button", { name: "New", exact: true }).click();
   const form = page.locator(".vault-work form");

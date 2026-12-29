@@ -11,13 +11,13 @@ const SECRET = { login: "Password", token: "Token" };
 const MAX_FILE = 5 * 1024 * 1024;
 // Why a login is not tried, as its button says it.
 const HELD = {
-  wrong: "Wrong user or password",
+  wrong: "Did not sign in",
   code: "Asked for a code",
   captcha: "Asked for a captcha",
   checkpoint: "Asked to check it was you",
   refused: "The site refused",
   form: "No sign-in form ARK can use",
-  unfinished: "The sign-in did not finish",
+  unfinished: "Could not tell if it signed in",
 };
 
 function input(name, { type = "text", value = "", placeholder = "", max } = {}) {
@@ -222,7 +222,8 @@ function section(el, ark) {
   const work = h("div.vault-work");
   const list = h("div.plugin-list.vault-list");
   const rest = h("div");
-  el.append(bar, work, list, rest);
+  el.append(bar, work, list, rest,
+    h("p.plugin-detail.vault-limits", "Passwords stay on this computer and go to their site. An agent that controls this computer could still reach them."));
   let items = [];
 
   const words = (e) => e.message || String(e);

@@ -198,7 +198,15 @@ pub struct Item {
 pub struct Tries {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<SignInStop>,
+    /// Sign-ins in a row, each within [`AGAIN_SOON`] of the one before. A site that shows no
+    /// password field after a failed sign-in reads as signed in, and this is what tells.
+    #[serde(default)]
+    pub soon: u8,
 }
+
+/// A login that works is not needed again this soon, [`SOON_MAX`] times in a row.
+const AGAIN_SOON: Duration = Duration::from_secs(600);
+const SOON_MAX: u8 = 3;
 
 impl Item {
     /// What keeps it from being tried until the person acts. The least gap between two tries is
@@ -425,21 +433,27 @@ impl Vault {
         let value = self.secrets.get(&item.id)?.ok_or(VaultError::Empty)?;
         // Held from before the value leaves here: only `ended` says it went well, so no error,
         // cancel or crash can leave it free.
+        let again = matches!((item.tries, item.used_ms), (Some(_), Some(last))
+            if now.saturating_sub(last) < AGAIN_SOON.as_millis() as u64);
         item.tries = Some(Tries {
             stopped: Some(SignInStop::Unfinished),
+            soon: item
+                .tries
+                .filter(|_| again)
+                .map_or(1, |t| t.soon.saturating_add(1)),
         });
         item.used_ms = Some(now);
         self.put(&item)?;
         SecretValue::new(value)
     }
 
-    /// What the try of `id` ended on. `None`, signed in: it is not held. A new password given
-    /// meanwhile is not held for the old one.
+    /// What the try of `id` ended on. `None`, signed in: it is not held, unless that was the
+    /// [`SOON_MAX`]th in a row. A new password given meanwhile is not held for the old one.
     pub fn ended(&self, id: &str, stop: Option<SignInStop>) -> Result<(), VaultError> {
         let _held = writing();
         let mut item = self.get(id)?;
         if let Some(tries) = item.tries.as_mut() {
-            tries.stopped = stop;
+            tries.stopped = stop.or((tries.soon >= SOON_MAX).then_some(SignInStop::Unfinished));
         }
         self.put(&item)
     }
@@ -752,9 +766,12 @@ mod tests {
         // Nothing says how it went: held, also after a restart.
         assert_eq!(tried(&vault, id, Duration::ZERO), None);
         assert_eq!(tried(&reopened(), id, Duration::ZERO), unfinished);
-        // Good sign-ins never add up, and the gap still holds between two.
+        // Good sign-ins far apart never add up, and the gap still holds between two.
         for _ in 0..8 {
             vault.ended(id, None).unwrap();
+            let mut item = vault.get(id).unwrap();
+            item.used_ms = item.used_ms.map(|at| at - AGAIN_SOON.as_millis() as u64);
+            vault.put(&item).unwrap();
             assert_eq!(tried(&vault, id, Duration::ZERO), None);
         }
         vault.ended(id, None).unwrap();
@@ -775,6 +792,29 @@ mod tests {
         vault.replace(id, value("w")).unwrap();
         vault.ended(id, Some(SignInStop::Wrong)).unwrap();
         assert_eq!(tried(&vault, id, hour), None, "a new password");
+    }
+
+    #[test]
+    fn a_login_that_signs_in_again_and_again_is_held() {
+        let (_dir, vault, _) = vault();
+        let item = vault
+            .save(login("example.com", "ana"), value("v"), false)
+            .unwrap();
+        let id = item.id.as_str();
+        for _ in 0..SOON_MAX {
+            assert_eq!(tried(&vault, id, Duration::ZERO), None);
+            vault.ended(id, None).unwrap();
+        }
+        let held = Some(SignInHeld::Stopped(SignInStop::Unfinished));
+        assert_eq!(tried(&vault, id, Duration::ZERO), held);
+        vault.try_again(id).unwrap();
+        assert_eq!(tried(&vault, id, Duration::ZERO), None);
+        vault.ended(id, None).unwrap();
+        assert_eq!(
+            tried(&vault, id, Duration::ZERO),
+            None,
+            "counted from one again"
+        );
     }
 
     #[test]

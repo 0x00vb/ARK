@@ -2,17 +2,13 @@
 
 ## [Unreleased]
 
+## [0.76.0] - 2026-12-29
+
 ### Breaking
 
 - `ark_orchestrate::AgentThread` has a new field, `model`: a struct literal needs it (`None`).
 - `ark_core::plugin::Plugin` gains `home` and `from`, and `Table` gains `hidden`. Code that builds them by hand adds the fields.
-
-
 - `Engine::restore_file` takes what it expects the file to be (`Expect`) and answers `Restored::Done` or `Restored::Changed`. The window's `file_restore` needs `expect` or `force`.
-
-### Changed
-
-- Under an answer, the project files it changed are one line ("3 files changed") instead of a card each. It opens that answer's changes beside the chat, file by file, with Restore and Restore all. A file changed since that answer is not written over without a second step. Spreadsheets, documents, PDFs, images and other files made to open or send stay cards.
 
 ### Added
 
@@ -24,6 +20,7 @@
 
 ### Changed
 
+- Under an answer, the project files it changed are one line ("3 files changed") instead of a card each. It opens that answer's changes beside the chat, file by file, with Restore and Restore all. A file changed since that answer is not written over without a second step. Spreadsheets, documents, PDFs, images and other files made to open or send stay cards.
 - A rail of icons beside the sidebar's list holds Chats, Now, Plan, Notes, your sections and plugins, the app's views and your account. Hiding the list keeps the rail (ADR 0180).
 - Documents is no longer listed in the sidebar. Search (⌘K) and links open it.
 - With every project shown, the agents under the faces are grouped under their project's name.

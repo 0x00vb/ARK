@@ -83,7 +83,8 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
     painted = signature;
     const focused = col.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null;
     const kept = new Map([...col.querySelectorAll(".now-ask")].map((row) => [row.dataset.id, row]));
-    const quiet = !v.asked.length && !v.waits.length;
+    // Calm only when there is nothing for the person to do, a task due today or before included.
+    const quiet = !v.asked.length && !v.waits.length && !v.today.length;
     col.querySelector(":scope > .now-calm")?.remove();
     if (quiet && waiting.loaded) col.prepend(h("div.now-calm", emptyState({ pose: "friendly", line: "Nothing needs you",
       // With no agent yet there is nothing to wait for: the way on is to ask for something.

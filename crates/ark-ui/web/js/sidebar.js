@@ -132,6 +132,9 @@ const MAIN = ["now", "plan", "notes"];
 /// Documents is reached from the palette and from links, and listed nowhere.
 const UNLISTED = "documents";
 
+/// Opens a menu below its button, as the keyboard does, wherever the pointer pressed.
+const under = (target) => ({ type: "keydown", target, defaultPrevented: false, preventDefault() {}, stopPropagation() {} });
+
 export class Sidebar {
   /// `nav` is the window's side of it: `runtime()`, `hasAgents()`, `loadAgents()`, `arkName()`,
   /// `arkFace(size)`, `open(entry)` (false when it could not), `showChats()`, `newChat()`,
@@ -487,11 +490,10 @@ export class Sidebar {
 
   scopeMenu() {
     const current = this.scope();
-    const at = { type: "keydown", target: this.scopeButton, defaultPrevented: false, preventDefault() {}, stopPropagation() {} };
     const projects = this.projects();
     // The shown one is checked at the end of its row, as other menus mark theirs.
     const pick = (label, id, project) => ({ label, detail: project?.detail, away: project?.place && !project.online, title: project?.path || null, current: id === current, run: () => this.pick(project) });
-    contextMenu(at, this.scopeButton, [
+    contextMenu(under(this.scopeButton), this.scopeButton, [
       pick("All", null, null),
       ...projects.map((p) => pick(p.name, p.id, p)),
       ...this.teamActions(projects.find((p) => p.id === current) || (projects.length === 1 ? projects[0] : null))
@@ -519,7 +521,7 @@ export class Sidebar {
     head.dataset.signature = signature;
     if (!acts) return void head.replaceChildren(name);
     const button = h("button.agents-head-menu", { type: "button", "aria-haspopup": "menu" }, h("span", name), icon("chevron-down"));
-    button.addEventListener("click", (event) => contextMenu(event, button, this.teamActions({ id, name }), { handled: true }));
+    button.addEventListener("click", () => contextMenu(under(button), button, this.teamActions({ id, name }), { handled: true }));
     bindContextMenu(button, () => this.teamActions({ id, name }));
     head.replaceChildren(button);
   }

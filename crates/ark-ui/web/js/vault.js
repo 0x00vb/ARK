@@ -223,7 +223,7 @@ function section(el, ark) {
   const list = h("div.plugin-list.vault-list");
   const rest = h("div");
   el.append(bar, work, list, rest,
-    h("p.plugin-detail.vault-limits", "Passwords stay on this computer and go to their site. An agent that controls this computer could still reach them."));
+    h("p.plugin-detail.vault-limits", "Passwords stay on this computer and go to their site. An agent that runs programs or controls this computer could still reach them."));
   let items = [];
 
   const words = (e) => e.message || String(e);

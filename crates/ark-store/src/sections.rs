@@ -1121,7 +1121,17 @@ impl RecordTransaction<'_> {
         row.wrote = Some(wrote);
         match by_plugin {
             true => fits(&without_files(&row), MAX_ROW_BYTES)?,
-            false => fits(&row, MAX_ROW_BYTES)?,
+            // A plugin's text and the paths may together pass it: the person can still change
+            // such a row, as long as they do not make it larger.
+            false => {
+                let was = match &touched.before {
+                    Some(before) => serde_json::to_vec(&before.values)?.len(),
+                    None => 0,
+                };
+                if serde_json::to_vec(&row.values)?.len() > was {
+                    fits(&row, MAX_ROW_BYTES)?;
+                }
+            }
         }
         self.put(ROW, &row.id, &row)?;
         Ok(touched)

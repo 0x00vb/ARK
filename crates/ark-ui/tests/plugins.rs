@@ -455,6 +455,11 @@ async fn a_plugin_cannot_tell_how_long_the_paths_of_a_row_are() {
         "section": section, "values": { "a": { "text": "A2" } } }] });
     let refused = w.ask("folder_sections", "write", add).await;
     assert_eq!(refused["refused"]["code"], "too_big", "{refused}");
+    // What does not make such a row larger is accepted: the person can empty it again.
+    let fewer = json!({ "key": "fewer", "ops": [{ "op": "set", "row": id(0), "rev": 2,
+        "section": section, "values": { "photos": { "file": long[1..] } } }] });
+    let got = w.ask("folder_sections", "write", fewer).await;
+    assert_eq!(got["refused"], Value::Null, "{got}");
 }
 
 #[tokio::test]

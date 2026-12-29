@@ -1,18 +1,19 @@
-# On branch vault, not tagged: the Vault, slice 1 and the login half of slice 2 (ADR 0179) (2026-12-29)
+# Core 0.77.0: the Vault (ADR 0179) (2026-12-29)
 
 | Item | State |
 |---|---|
-| Plan | `../board/evidence/vault-social-20261228/PLAN.md`. Branch `vault`, worktree `ark-vault` |
-| Change | Slice 1: `ark_connect::vault`, `vault.ask` and its card, Settings, Vault. Slice 2: `browser.sign_in` (`ark-browser` `sign_in.rs`, `typed.rs`), the yes per agent, who may use an item and when it was used |
-| Checks | After the second security review and the merge of v0.76.2: clippy `-D warnings` on the workspace, hygiene, tests of `ark-browser`, `ark-connect`, `ark-runtime`, `ark-sdk`, `ark-interact`, `ark-orchestrate`, `ark-ui` pass. Each new protection was removed once and a test failed, except one: a frame or service worker that cannot be held closes the page, and the test browser never fails that hold. Page and Node scenarios and full `ci.sh` not run again |
-| Not verified | A real site, a live model, the real keychain, Desktop's window, a real phone |
-| Next | Tokens (plan condition 2). The second security review (`../board/evidence/vault-social-20261228/REVIEW-SLICE2-B.md`): rows 1 to 6 are fixed. Open: a signed-in page that still shows a password field is read as a wrong password. Not verified by anyone: a real site, a live model, the keychain |
+| Latest tag | v0.77.0 (2026-12-29), over v0.76.2 |
+| Change | `ark_connect::vault`, `vault.ask` and its card, Settings, Vault; `browser.sign_in` types a kept login on its own site, asks the person first, and holds the login after any ending but `signed in` |
+| Checks | Three independent security reviews (`../board/evidence/vault-social-20261228/`), the last one with no blocker left, and `scripts/ci.sh` with the page tests |
+| Limits | ADR 0179, "What the Vault does not protect from". A signed-in page that still shows a password field is held. A site that shows no password field after a failed sign-in reads as signed in: a schedule more than 10 minutes apart goes on trying |
+| Not verified | A real site, a live model, the real keychain, a real phone |
+| Next | Tokens (plan condition 2) |
 
 # Core 0.76.2: a project's heading acts on all its agents (2026-12-29)
 
 | Item | State |
 |---|---|
-| Latest tag | v0.76.2 (2026-12-29), over v0.76.1. Page code only |
+| Tag | v0.76.2 (2026-12-29), over v0.76.1. Page code only |
 | Change | `where: "team"` actions in the sidebar heading and the project menu; Desktop sets Ask first or Auto there |
 | Not verified | A real computer that is away; a physical phone |
 

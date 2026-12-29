@@ -11,7 +11,16 @@ catalog deadline. The model and requested medium effort were advertised.
 
 The completed `ark-call-efficiency` tree remains separate. This tree starts at `11eee32`
 with that evaluation's reviewed patch. `baseline-manifest.json` and `baseline/efficiency.patch`
-preserve its identity; the two baseline model files distinguish the startup-only change.
+preserve its identity. The two model files before the startup change are rebuilt from them, and
+the hashes match the manifest:
+
+```sh
+d=$(mktemp -d); mkdir -p "$d/crates/ark-model/src"
+for f in cli.rs codex_app.rs; do git show 11eee32:crates/ark-model/src/$f > "$d/crates/ark-model/src/$f"; done
+p="$PWD/bench/catalog-startup-2026-10-15/baseline/efficiency.patch"
+(cd "$d" && git apply --include='crates/ark-model/src/*' "$p" && shasum -a 256 crates/ark-model/src/*.rs)
+```
+
 No new workload matrix or cost comparison is part of this follow-up.
 
 ## Reviewed plan

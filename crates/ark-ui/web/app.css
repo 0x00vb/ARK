@@ -3249,10 +3249,11 @@ button.ticket-property:disabled { cursor: default; }
 .task-line .segs { max-width: 100%; }
 .identity-card > * + .task-line, .task-line + .identity-row { box-shadow: inset 0 1px 0 var(--hair); }
 .task-line + .identity-row::before { display: none; }
-.task-runs { width: 100%; text-align: left; }
+.task-runs { text-align: left; }
 .task-runs .plan-group { margin: 10px 0 0 16px; }
 .task-runs .identity-card { margin-top: 6px; }
-.sched-form.identity-panel .sched-actions { width: 100%; margin-top: 8px; }
+.sched-form.identity-panel > :is(.sched-words, .sched-actions, .task-runs) { width: 100%; max-width: 520px; }
+.sched-form.identity-panel .sched-actions { margin-top: 8px; }
 .sched-form.identity-panel .sched-right { margin-left: auto; }
 
 .plan-lanes { display: grid; grid-template-columns: repeat(4, minmax(200px, 1fr)); gap: 12px; height: 100%; box-sizing: border-box; padding: 0 24px 20px; overflow-x: auto; }

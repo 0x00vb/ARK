@@ -158,7 +158,13 @@ async function screens(page, widths) {
     await nav(page, "Plan");
     await page.locator("#stage .seg", { hasText: "List" }).click();
     await page.locator("#stage").getByRole("button", { name: "New", exact: true }).click();
-    await fits(page, `task form ${width}`, "#stage");
+    await page.locator(".pane .task-form").waitFor();
+    await page.waitForTimeout(50);
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)));
+    await fits(page, `task form ${width}`, ".pane");
+    // In a narrow window the pane covers the list; beside it, both are used.
+    if (width > 760) await fits(page, `list beside a task ${width}`, "#stage");
+    await page.locator(".pane").getByRole("button", { name: "Cancel" }).click();
     await page.keyboard.press("Meta+,");
     await page.locator("#stage .settings").waitFor();
     await fits(page, `settings ${width}`, "#stage");

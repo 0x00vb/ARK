@@ -18,7 +18,7 @@ impl WorkData {
             .into_iter()
             .map(|value| serde_json::from_value::<Board>(value).map(|b| (b.id.clone(), b)))
             .collect::<Result<_, _>>()?;
-        let items = tx
+        let mut items: HashMap<String, WorkItem> = tx
             .list_records(WORK)?
             .into_iter()
             .map(|value| serde_json::from_value::<WorkItem>(value).map(|w| (w.id.clone(), w)))
@@ -28,11 +28,18 @@ impl WorkData {
             .into_iter()
             .map(|value| serde_json::from_value::<TaskRecord>(value).map(|t| (t.id.clone(), t)))
             .collect::<Result<_, _>>()?;
-        let agents = tx
+        let agents: HashMap<String, AgentRecord> = tx
             .list_records(AGENT)?
             .into_iter()
             .map(|value| serde_json::from_value::<AgentRecord>(value).map(|a| (a.name.clone(), a)))
             .collect::<Result<_, _>>()?;
+        // An item kept before `outside` was: only a program adds one under a name of its own.
+        for item in items.values_mut().filter(|w| w.outside.is_empty()) {
+            let by = item.by.as_str();
+            if !by.is_empty() && !crate::board::names_the_person(by) && !agents.contains_key(by) {
+                item.outside = item.by.clone();
+            }
+        }
         Ok(Self {
             boards,
             items,
@@ -90,7 +97,7 @@ impl WorkData {
         project: &str,
         (goal, by): (&str, &str),
         owner: &str,
-        task: &str,
+        task: &TaskRecord,
         title: &str,
     ) -> Result<(Board, bool, WorkItem), OrchError> {
         let made = !self.boards.values().any(|board| board.is_goal(goal));
@@ -99,8 +106,9 @@ impl WorkData {
         item.move_to(WorkState::Doing, None);
         item.handed = true;
         item.owner = Some(owner.to_string());
-        item.tasks.push(task.to_string());
-        item.step(owner, format!("started {task}"));
+        item.outside = task.outside.clone();
+        item.tasks.push(task.id.clone());
+        item.step(owner, format!("started {}", task.id));
         item.rank = self.rank(&item, None);
         tx.insert_record(WORK, &item.id, &serde_json::to_value(&item)?)?;
         self.items.insert(item.id.clone(), item.clone());
@@ -438,9 +446,11 @@ impl Inner {
         })
     }
 
+    /// `outside`: the program it comes from (ADR 0163), or empty.
     pub(crate) fn add_work(
         &self,
         by: &str,
+        outside: &str,
         title: &str,
         mut change: WorkChange,
     ) -> Result<WorkItem, OrchError> {
@@ -475,6 +485,7 @@ impl Inner {
                 },
             };
             let mut item = WorkItem::new(self.project.id.as_str(), &board.id, by, title.trim());
+            item.outside = outside.to_string();
             change.title = None;
             item.move_to(
                 change.state.take().unwrap_or(WorkState::Todo),
@@ -495,7 +506,7 @@ impl Inner {
         id: &str,
         change: WorkChange,
     ) -> Result<WorkItem, OrchError> {
-        self.change_work_by(by, id, change, false)
+        self.change_work_by(by, id, change, None)
     }
 
     /// `change_work` by agent `by` from its own board actions: only an item it owns or nobody
@@ -504,10 +515,11 @@ impl Inner {
     pub(crate) fn change_work_as_agent(
         &self,
         by: &str,
+        outside: &str,
         id: &str,
         change: WorkChange,
     ) -> Result<WorkItem, OrchError> {
-        self.change_work_by(by, id, change, true)
+        self.change_work_by(by, id, change, Some(outside))
     }
 
     fn change_work_by(
@@ -515,9 +527,12 @@ impl Inner {
         by: &str,
         id: &str,
         mut change: WorkChange,
-        agent: bool,
+        agent: Option<&str>,
     ) -> Result<WorkItem, OrchError> {
         let timed = change.due.is_some();
+        // A program's words in an item make it that program's (ADR 0163).
+        let outside = agent.filter(|_| change.title.is_some() || change.note.is_some());
+        let agent = agent.is_some();
         let item = self.with_work(|data, tx| {
             let mut item = data
                 .items
@@ -592,6 +607,9 @@ impl Inner {
             }
             change.before = None;
             data.apply(&mut item, by, change)?;
+            if let Some(program) = outside.filter(|_| item.outside.is_empty()) {
+                item.outside = program.to_string();
+            }
             item.updated_ms = now_ms();
             tx.put_record(WORK, id, &serde_json::to_value(&item)?)?;
             data.items.insert(id.to_string(), item.clone());

@@ -426,6 +426,13 @@ impl Inner {
             }
             return Ok(Some(submission.receipt));
         }
+        let spec = self.outside_as_its_item(spec);
+        if matches!(target, WorkTarget::General { .. }) && !spec.outside.is_empty() {
+            return Err(OrchError::NotAllowed(format!(
+                "this comes from {}; give it to an agent, which asks before it changes anything",
+                spec.outside
+            )));
+        }
         if spec.objective.trim().is_empty() {
             return Err(OrchError::NotAllowed("a task needs an objective".into()));
         }

@@ -266,10 +266,43 @@ pub fn set_schedule(
     Ok(schedule_view(o, &rec))
 }
 
+/// The task `agent` runs for `work`. A program's item goes with all its words and an unattended
+/// run's limits.
+fn task_of(
+    o: &ark_orchestrate::Orchestrator,
+    work: &WorkItem,
+    agent: &str,
+) -> ark_orchestrate::TaskSpec {
+    let task = match work.outside.as_str() {
+        "" => ark_orchestrate::TaskSpec::new(work.title.clone()),
+        program => {
+            let words = crate::team::words_of(&work.title, &work.note);
+            crate::team::work_of(o, program, agent, words)
+        }
+    };
+    task.item(work.id.clone())
+}
+
+/// The start still ahead of an item. Read before the item changes: a change of its time or owner
+/// drops it.
+fn start_of(
+    o: &ark_orchestrate::Orchestrator,
+    item: &str,
+) -> Option<ark_orchestrate::ScheduleRecord> {
+    o.schedules()
+        .into_iter()
+        .find(|s| s.task.item.as_deref() == Some(item) && s.next_ms().is_some())
+}
+
 /// An item an agent owns starts at its time: one schedule per item, made, moved and removed with
 /// the item. An item with only a day, or one that is the person's, starts nothing.
 /// Work under way keeps the run it has and loses the start still ahead.
-fn start_on_time(o: &ark_orchestrate::Orchestrator, work: &WorkItem) -> anyhow::Result<()> {
+/// `kept` is the start it had: its replacement waits for the same work.
+fn start_on_time(
+    o: &ark_orchestrate::Orchestrator,
+    work: &WorkItem,
+    kept: Option<ark_orchestrate::ScheduleRecord>,
+) -> anyhow::Result<()> {
     if work.state() == WorkState::Doing {
         // The runtime dropped the start with the change; a run that made it Doing is kept.
         return Ok(());
@@ -290,19 +323,21 @@ fn start_on_time(o: &ark_orchestrate::Orchestrator, work: &WorkItem) -> anyhow::
     }
     .normalized()
     .map_err(anyhow::Error::msg)?;
-    if o.schedules().iter().any(|s| {
-        s.task.item.as_deref() == Some(work.id.as_str())
-            && s.next_ms().is_some()
-            && s.agent == agent
-            && s.when == when
-            && s.task.objective == work.title
-    }) {
+    let mut task = task_of(o, work, agent);
+    if start_of(o, &work.id)
+        .is_some_and(|s| s.agent == agent && s.when == when && s.task.objective == task.objective)
+    {
         return Ok(());
     }
     drop_start(o, &work.id)?;
-    let mut task = ark_orchestrate::TaskSpec::new(work.title.clone())
-        .item(work.id.clone())
-        .report_to(o.default_thread(agent)?);
+    if let Some(kept) = kept {
+        task.after = kept.task.after;
+        task.from_computer |= kept.task.from_computer;
+    }
+    task.report_to = Some(match work.outside.as_str() {
+        "" => o.default_thread(agent)?,
+        program => o.outside_thread(agent, program)?,
+    });
     task.reply = true;
     o.schedule_within(agent, task, when, Default::default(), PERSON_SCHEDULES)?;
     Ok(())
@@ -1370,7 +1405,7 @@ pub async fn control(
         },
         Control::AddWork { title, change } => {
             let work = o.add_work(PERSON, &title, change)?;
-            if let Err(error) = start_on_time(o, &work) {
+            if let Err(error) = start_on_time(o, &work, None) {
                 o.remove_work(&work.id)?;
                 return Err(error);
             }
@@ -1378,8 +1413,9 @@ pub async fn control(
         }
         Control::ChangeWork { item, change } => {
             let before = o.work_item(&item);
+            let start = start_of(o, &item);
             let work = o.change_work(PERSON, &item, change)?;
-            if let Err(error) = start_on_time(o, &work) {
+            if let Err(error) = start_on_time(o, &work, start.clone()) {
                 // It cannot start then: the whole change is taken back, not half of it.
                 if let Some(before) = before {
                     let state = (before.state() != work.state()).then_some(before.state());
@@ -1394,7 +1430,7 @@ pub async fn control(
                         board: (before.board != work.board).then_some(before.board),
                     };
                     let restored = o.change_work(PERSON, &item, back)?;
-                    start_on_time(o, &restored)
+                    start_on_time(o, &restored, start)
                         .with_context(|| format!("{error}, and its earlier start was lost"))?;
                 }
                 return Err(error);
@@ -1440,8 +1476,7 @@ pub async fn control(
             let w = o
                 .work_item(&item)
                 .ok_or_else(|| anyhow::anyhow!("no board item `{item}`"))?;
-            let task = ark_orchestrate::TaskSpec::new(w.title.clone()).item(w.id.clone());
-            let task = o.submit(&agent, task)?;
+            let task = o.submit(&agent, task_of(o, &w, &agent))?;
             drop_start(o, &w.id)?;
             ControlOutcome::Submitted { task }
         }

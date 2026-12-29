@@ -259,6 +259,9 @@ pub struct WorkItem {
     /// Made from a hand-off's brief alone (ADR 0134), not by the person or a planner.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub handed: bool,
+    /// The program outside ARK it comes from (ADR 0163). A task run for it is work from outside.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub outside: String,
 }
 
 impl WorkItem {
@@ -284,6 +287,7 @@ impl WorkItem {
             updated_ms: now,
             done_ms: None,
             handed: false,
+            outside: String::new(),
         };
         w.step(by, "added it");
         w

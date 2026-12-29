@@ -8,11 +8,22 @@
 | Not verified | Two real computers, a slow link, a phone |
 | Open | S11 of the review: no "Waiting for" screen in `design/ARK.html`; the iPhone app does not know `move` or `use_here` |
 
+# Core 0.78.0: a program's work always asks (ADR 0163) (2026-12-29)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.78.0 (2026-12-29), over v0.77.0 |
+| Found | Reading the design of plugins: a change by the person made a program's timed task again without its mark, so an agent that acts alone ran it unasked. Shown by a test that fails without the fix |
+| Change | `WorkItem::outside`, one place that marks (`outside_as_its_item`), a program cannot be called `user`, `you`, `person` or `chat` |
+| Checks | Two rounds of an independent review: the first failed it, the second passed; its two should-fix done after it. `scripts/ci.sh` with the page tests |
+| Not verified | A real Claude Code or Codex setting the work |
+| Next | Moving agents (branch `move`); files and calendar in plugins (branch `plugins2`) |
+
 # Core 0.77.0: the Vault (ADR 0179) (2026-12-29)
 
 | Item | State |
 |---|---|
-| Latest tag | v0.77.0 (2026-12-29), over v0.76.2 |
+| Tag | v0.77.0 (2026-12-29), over v0.76.2 |
 | Change | `ark_connect::vault`, `vault.ask` and its card, Settings, Vault; `browser.sign_in` types a kept login on its own site, asks the person first, and holds the login after any ending but `signed in` |
 | Checks | Three independent security reviews (`../board/evidence/vault-social-20261228/`), the last one with no blocker left, and `scripts/ci.sh` with the page tests |
 | Limits | ADR 0179, "What the Vault does not protect from". A signed-in page that still shows a password field is held. A site that shows no password field after a failed sign-in reads as signed in: a schedule more than 10 minutes apart goes on trying |

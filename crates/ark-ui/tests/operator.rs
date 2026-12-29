@@ -622,6 +622,109 @@ async fn work_from_outside_asks_whatever_was_allowed_before() {
         .contains("acts without asking"));
 }
 
+/// The person changes an item a program gave a time, or gives it to an agent: it is still work
+/// from outside, for an agent that acts unasked too.
+#[tokio::test]
+async fn an_item_of_a_program_the_person_changes_is_still_from_outside() {
+    let (host, dir, token) = runtime().await;
+    let mine = program(dir.path(), &token);
+    let mut events = host.subscribe();
+    window(
+        &host,
+        "spawn_agent",
+        json!({ "spec": { "name": "auto", "allow_mutate": true } }),
+    )
+    .await;
+    set(
+        &mine,
+        // An agent of the program's own name does not make its items the project's.
+        json!({
+            "agents": [{ "name": "claude-code" }],
+            "tasks": [{ "title": "SAVE", "details": "x", "agent": "auto", "due": "2030-01-02T09:00[UTC]" }],
+        }),
+    )
+    .await
+    .unwrap();
+    let project = host.call("summary", json!({})).await.unwrap()["location"]["project"].clone();
+    let folder = |call: &'static str, op: &str, input: Value| {
+        let params = json!({ "project": project, "op": op, "input": input });
+        let host = &host;
+        async move { host.call(call, params).await.unwrap() }
+    };
+    let schedules = || async {
+        let list = folder("folder_schedule", "list", json!({})).await;
+        list.as_array().unwrap().clone()
+    };
+    let board = folder("folder_board", "list", json!({})).await;
+    let item = board["items"][0]["id"].clone();
+    let change = |change: Value| {
+        folder(
+            "folder_board",
+            "change",
+            json!({ "item": item, "change": change }),
+        )
+    };
+
+    // Its time moved, its time taken away and given back, its words changed: one start, asking.
+    change(json!({ "due": "2030-01-03T09:00[UTC]" })).await;
+    change(json!({ "due": "" })).await;
+    assert!(schedules().await.is_empty());
+    change(json!({ "due": "2030-01-04T09:00[UTC]" })).await;
+    change(json!({ "note": "SAVE" })).await;
+    let kept = schedules().await;
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    folder(
+        "folder_schedule",
+        "run",
+        json!({ "schedule": kept[0]["id"] }),
+    )
+    .await;
+    let ask = next(&mut events, "approval").await;
+    assert_eq!(ask["request"]["agent"], "auto", "{ask}");
+    assert_eq!(saves(dir.path()), 0, "the program's words ran unasked");
+    host.call("approve", json!({ "id": ask["id"], "decision": "deny" }))
+        .await
+        .unwrap();
+
+    folder(
+        "folder_board",
+        "give",
+        json!({ "item": item, "agent": "auto" }),
+    )
+    .await;
+    let ask = next(&mut events, "approval").await;
+    assert_eq!(ask["request"]["agent"], "auto", "{ask}");
+    assert_eq!(saves(dir.path()), 0, "given by the person, it ran unasked");
+    host.call("approve", json!({ "id": ask["id"], "decision": "deny" }))
+        .await
+        .unwrap();
+
+    let receipt = window(
+        &host,
+        "work_admit",
+        json!({
+            "request_id": "ticket",
+            "target": { "kind": "agent", "name": "auto" },
+            "task": { "objective": "SAVE", "item": item },
+        }),
+    )
+    .await;
+    window(&host, "work_execute", json!({ "receipt": receipt["id"] })).await;
+    let ask = next(&mut events, "approval").await;
+    assert_eq!(ask["request"]["agent"], "auto", "{ask}");
+    assert_eq!(saves(dir.path()), 0, "asked in its ticket, it ran unasked");
+}
+
+#[test]
+fn a_program_cannot_take_a_name_that_stands_for_the_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let tokens = Tokens::in_store(dir.path());
+    for name in ["user", "You", " chat "] {
+        assert!(tokens.create_operator(name).is_err(), "{name}");
+    }
+    tokens.create_operator("codex").unwrap();
+}
+
 #[tokio::test]
 async fn what_work_from_outside_starts_asks_too() {
     let (host, dir, token) = runtime().await;

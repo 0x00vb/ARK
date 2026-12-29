@@ -13,6 +13,17 @@
 - An agent on another computer comes back before it goes to a third. A runtime this computer joined cannot move agents to or from it.
 - "Always for this agent" no longer serves a different agent of the same name.
 
+## [0.78.0] - 2026-12-29
+
+### Breaking
+
+- `ark_orchestrate::WorkItem` has a new field, `outside`.
+
+### Fixed
+
+- A task an outside program set always asks first, also after the person changes it, moves its time, gives it to an agent or writes in its ticket (ADR 0163). It could run without asking, for an agent that acts alone.
+- A task that waits for another still waits after its time or owner changes.
+
 ## [0.77.0] - 2026-12-29
 
 ### Added

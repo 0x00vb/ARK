@@ -2009,6 +2009,8 @@ impl Adapter for ChatTools {
 pub(crate) struct BoardTools {
     pub orch: Weak<Inner>,
     pub writer: BoardWriter,
+    /// The program this turn works for (ADR 0163), or empty.
+    pub outside: String,
 }
 
 pub(crate) enum BoardWriter {
@@ -2254,7 +2256,7 @@ impl Adapter for BoardTools {
                     };
                     added.push(item_json(
                         &orch
-                            .add_work(self.writer.by(), &title, change)
+                            .add_work_from(&self.outside, self.writer.by(), &title, change)
                             .map_err(bad)?,
                     ));
                 }
@@ -2282,7 +2284,9 @@ impl Adapter for BoardTools {
                 };
                 let w = match &self.writer {
                     BoardWriter::Chat => orch.change_work(CHAT, &id, change),
-                    BoardWriter::Agent(me) => orch.change_work_as_agent(me, &id, change),
+                    BoardWriter::Agent(me) => {
+                        orch.change_work_as_agent(me, &self.outside, &id, change)
+                    }
                 }
                 .map_err(bad)?;
                 Ok(ActionOutput::json(json!({ "updated": item_json(&w) })))

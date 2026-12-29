@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.78.0] - 2026-12-29
+
 ### Breaking
 
 - `ark_orchestrate::WorkItem` has a new field, `outside`.

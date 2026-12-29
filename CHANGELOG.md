@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Work that names a file and is answered in one line with no call made is sent back once, also when a program, a schedule or another agent gave it. A model that said it could not read the file ended the task as done.
+- Settings, Computers: no "null" in Add a computer.
+
 ## [0.75.0] - 2026-12-28
 
 ### Breaking

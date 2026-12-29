@@ -1180,7 +1180,7 @@ impl Harness {
                         || (!refused_call
                             && !short_closing
                             && (narrated_calls
-                                || (self.first_note
+                                || ((self.first_note || names_a_file(&goal_text))
                                     && !ran_calls
                                     && (!trivial
                                         || (short_order
@@ -3449,6 +3449,21 @@ fn unwritten_claims(
             !changed
         })
         .collect()
+}
+
+/// Whether the task names a file by its path: it cannot be done without a call.
+fn names_a_file(task: &str) -> bool {
+    task.split(|c: char| c.is_whitespace() || "`*\"'()[]<>,;|".contains(c))
+        .map(|w| w.trim_end_matches(['.', ':', '!', '?']))
+        .filter(|w| !w.contains("://"))
+        .filter_map(|w| w.rsplit_once('/'))
+        .filter_map(|(_, name)| name.rsplit_once('.'))
+        .any(|(stem, ext)| {
+            !stem.is_empty()
+                && (1..=5).contains(&ext.len())
+                && ext.chars().all(|c| c.is_ascii_alphanumeric())
+                && ext.chars().any(|c| c.is_ascii_alphabetic())
+        })
 }
 
 fn file_name(path: &str) -> &str {

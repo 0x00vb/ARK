@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+
+- `/` in a chat with an agent lists its commands: `/new` (or `/clear`), `/resume`, `/model`, `/compact`, `/skills` and `/stop`. `/compact` and `/skills` run on the computer the chat is on and answer in the chat. They are not sent to the agent. An app gives `ark.chatView` an `agent` to get them.
+- `ark_interact::agent_commands`, the resource operation `agent_command` and `hello`'s `agent_commands`. `ark_interact::skills::agent_report`.
+- `Command::works_held` and `CommandInfo::remote`: which commands of ARK's own chat work while it is on another computer. The page no longer keeps that list.
+
+### Breaking
+
+- `ark_interact::CommandInfo` has a new field, `remote`, and `ResourceOperationKind` a new variant, `AgentCommand`: a struct literal and an exhaustive match need them.
+
 ## [0.80.0] - 2026-12-29
 
 ### Breaking

@@ -10,6 +10,9 @@
 // written now) and `approvals` (questions the run waits on, as `ark:approval` brought them). A
 // question drawn here is not also in the page's tray over the composer.
 // `call(key, id)` loads a tool call's detail so its row opens; `stop()` is the chat's Stop.
+// `agent()` is `{ name, chat, program?, model? }` for a chat with an agent, or null: `chat` is
+// `"first"`, `"new"` or `{ id }`, and `model()` opens the app's model picker. It gives the
+// composer the `/` commands of an agent's chat. A report they answer with is drawn in the thread.
 // `exchanges` (ADR 0119) is `{ project, agent, session?, name?, look? }`, or a function returning
 // it, or null, read at each use: a view that switches agent and chat gives the new one and calls
 // `refreshExchanges()`. The turns whose key is `task:<id>` get a quiet line when that task reached
@@ -48,7 +51,7 @@ function reserveDocks() {
 }
 addEventListener("resize", reserveDocks);
 
-export function chatView(el, base, { submit, stop, call, placeholder = "", model = null, files = null, location = null, fileLocation = null, exchanges = null, chat = null } = {}) {
+export function chatView(el, base, { submit, stop, call, placeholder = "", model = null, files = null, location = null, fileLocation = null, exchanges = null, chat = null, agent = null } = {}) {
   if (typeof submit !== "function") throw new Error("ark.chatView needs `submit`");
   const api = Object.create(base);
   // A location of this chat's own: same computer and project as the window, its own session.
@@ -78,6 +81,39 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     if (history && base.history) { void base.history((history[1] || "").trim()); return true; }
     return false;
   };
+  /// The `/` list now: what means something for this agent's chat as it is.
+  const commands = () => {
+    const of = agent?.();
+    if (!of) return [];
+    return (base.agentCommands?.() || []).filter((c) => (!of.program || c.program)
+      && (c.name !== "stop" || running) && (c.name !== "model" || of.model));
+  };
+  /// Runs `text` when it is a command of this chat; anything else is a message for the agent.
+  const command = (text) => {
+    const found = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(String(text || "").trim());
+    const word = found?.[1].toLowerCase();
+    const row = found && commands().find((c) => c.name === word || c.aliases.includes(word));
+    // Only the search of earlier chats takes words.
+    if (!row || (found[2] && row.name !== "resume")) return false;
+    if (row.run) void run(text, row.run);
+    else if (row.name === "new") void base.newSession();
+    else if (row.name === "resume") void base.history(found[2]?.trim() || "");
+    else if (row.name === "model") agent().model();
+    else if (row.name === "stop") void stop();
+    return true;
+  };
+  /// Another conversation is in the view since a command was sent: its reply is not drawn there.
+  let shown = 0;
+  async function run(line, name) {
+    const of = agent(), asked = shown;
+    const at = location ? base.at({ ...location() }) : base;
+    try {
+      const reply = await at.call("agent_command", { agent: of.name, chat: of.chat, command: name });
+      if (!disposed && asked === shown) thread.report(line, reply);
+    } catch (error) {
+      base.toast(error.message);
+    }
+  }
   // `{ images, named }` is the composer's: the pictures sent with the text (`files.captureOrigin`
   // with `attachImages`), and whether the text is only their file names. A message that is not
   // taken now puts them back.
@@ -87,7 +123,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     if (options?.images?.length) composer.addImages(options.images);
   };
   api.submit = (text, options) => {
-    if (shared(text)) return options?.context?.kept();
+    if (command(text) || (!agent?.() && shared(text))) return options?.context?.kept();
     if (submitDisabled) return keep(text, options);
     // The person's own message is always in sight, wherever they were reading.
     thread.scroll(true);
@@ -96,6 +132,8 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   api.send = api.submit;
   api.steer = (text) => api.submit(text);
   api.cancel = () => {};
+  // A report's command is offered in the composer, never run on the window's own chat.
+  api.command = (line) => composer.set(line.trim());
   let running = false;
 
   const elements = createChatSurface({ kind: "chat-view", capabilities: { model: !!model, files: !!files } });
@@ -114,7 +152,8 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
 
   const inspect = typeof call === "function" ? (turn, row) => call(turn.key, row.dataset.call, Number(row.dataset.n)) : false;
   const thread = new Thread(root, scroller, api, { inspect });
-  const composer = new Composer(api, { ...elements, modelOpen: model?.open, captureOrigin: files?.captureOrigin, chat });
+  const composer = new Composer(api, { ...elements, modelOpen: model?.open, captureOrigin: files?.captureOrigin, chat, runsPicked: true });
+  Object.defineProperty(composer, "commands", { get: commands });
   composer.placeholder = placeholder;
   let views = new Map();
   let drawn = false;
@@ -224,7 +263,8 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     if (!turns.length) {
       for (const entry of views.values()) drop(entry);
       views = new Map();
-      if (root.querySelector(".greeting")?.dataset.key !== String(greet)) thread.greet(greet);
+      // A command's report stays in a chat that has no message yet.
+      if (!root.querySelector(":scope > .sysmsg") && root.querySelector(".greeting")?.dataset.key !== String(greet)) thread.greet(greet);
       drawn = true;
       tellTray();
       return;
@@ -252,7 +292,9 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
       }
       sync(entry, turn);
       const node = entry.view.el;
-      const at = before ? before.nextSibling : root.firstChild;
+      // A command's report stays after the turn it followed.
+      let at = before ? before.nextSibling : root.firstChild;
+      while (at?.classList.contains("sysmsg")) at = at.nextSibling;
       if (at !== node) root.insertBefore(node, at);
       before = node;
       next.set(key, entry);
@@ -302,6 +344,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
 
   /// Another conversation in the same view: nothing carries over, and its turns do not rise in.
   function reset() {
+    shown++;
     for (const entry of views.values()) drop(entry);
     views = new Map();
     keys.clear();

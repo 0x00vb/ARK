@@ -26,7 +26,7 @@ export function createChatSurface({ kind = "secondary", session, capabilities = 
   if (primary) watchAsks(asks);
   const uploads = h("div.uploads");
   const queue = h("div.queue", id("queue"));
-  const slash = h("div.palette", { ...id("slash"), hidden: true });
+  const slash = h("div.palette.slash", { ...id("slash"), hidden: true });
   const input = h("textarea", { ...id("input"), rows: "1", placeholder: "Ask anything", spellcheck: "true" });
   const attach = capabilities.files ? h("button.icon-btn.attach", { ...id("attach"), type: "button", title: "Add files", "aria-label": "Add files" }, icon("plus")) : null;
   const mic = h("button.icon-btn.dictate", { ...id("dictate"), type: "button", "aria-label": "Start dictation" });

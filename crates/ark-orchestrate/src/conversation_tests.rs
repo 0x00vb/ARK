@@ -3029,6 +3029,22 @@ fn open_question() -> Question {
     }
 }
 
+/// The person's No and the agent set to Auto at once: one of them wins, never both.
+#[tokio::test]
+async fn a_question_that_auto_closed_takes_no_answer_and_one_answered_is_not_closed() {
+    let (_dir, o, id) = moves_fixture().await;
+    let request = open_question().request;
+    o.inner.move_task(&id, TaskEvent::Start, |_| {}).unwrap();
+    let (_, _answer) = o.inner.ask(&id, "first", &request).await;
+    assert!(o.inner.close_question(&id));
+    assert!(o.answer(&id, ApprovalDecision::Deny).is_err());
+
+    let (_, answer) = o.inner.ask(&id, "first", &request).await;
+    o.answer(&id, ApprovalDecision::Deny).unwrap();
+    assert!(!o.inner.close_question(&id));
+    assert_eq!(answer.await.unwrap(), ApprovalDecision::Deny);
+}
+
 #[tokio::test]
 async fn a_task_that_waits_is_pending_for_tasks_and_queued_for_capacity() {
     let (_dir, o, id) = moves_fixture().await;

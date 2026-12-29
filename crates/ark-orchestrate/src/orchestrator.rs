@@ -4428,7 +4428,7 @@ impl Inner {
 
     /// The task's agent asks the person. The task keeps the question, so any client can answer
     /// it and a restart does not lose it, and gives its capacity back while it waits.
-    async fn ask(
+    pub(crate) async fn ask(
         &self,
         task: &str,
         agent: &str,
@@ -4459,11 +4459,15 @@ impl Inner {
     }
 
     /// Closes the question `task` waits on to answers. False when an answer is on its way.
-    fn close_question(&self, task: &str) -> bool {
+    pub(crate) fn close_question(&self, task: &str) -> bool {
         let mut st = self.state.lock().unwrap();
-        st.tasks
-            .get_mut(task)
-            .is_some_and(|t| t.answer.take().is_some())
+        st.tasks.get_mut(task).is_some_and(|t| {
+            let waits = t.answer.take().is_some();
+            if waits {
+                t.record.question = None;
+            }
+            waits
+        })
     }
 
     /// The person answered the question the task's run waits on.
@@ -4472,7 +4476,7 @@ impl Inner {
             let mut st = self.state.lock().unwrap();
             st.tasks.get_mut(task).is_some_and(|t| {
                 t.answer = None;
-                t.record.question.as_ref().is_some_and(|q| q.id == question)
+                t.record.question.as_ref().is_none_or(|q| q.id == question)
             })
         };
         if ours {

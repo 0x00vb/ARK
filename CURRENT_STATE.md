@@ -8,11 +8,22 @@
 | Open | The destination holds a sleeping copy for good when this computer is lost between "it lives there" and "start" |
 | Not verified | Two real computers, a slow link, a phone |
 
+# Core 0.77.0: the Vault (ADR 0179) (2026-12-29)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.77.0 (2026-12-29), over v0.76.2 |
+| Change | `ark_connect::vault`, `vault.ask` and its card, Settings, Vault; `browser.sign_in` types a kept login on its own site, asks the person first, and holds the login after any ending but `signed in` |
+| Checks | Three independent security reviews (`../board/evidence/vault-social-20261228/`), the last one with no blocker left, and `scripts/ci.sh` with the page tests |
+| Limits | ADR 0179, "What the Vault does not protect from". A signed-in page that still shows a password field is held. A site that shows no password field after a failed sign-in reads as signed in: a schedule more than 10 minutes apart goes on trying |
+| Not verified | A real site, a live model, the real keychain, a real phone |
+| Next | Tokens (plan condition 2) |
+
 # Core 0.76.2: a project's heading acts on all its agents (2026-12-29)
 
 | Item | State |
 |---|---|
-| Latest tag | v0.76.2 (2026-12-29), over v0.76.1. Page code only |
+| Tag | v0.76.2 (2026-12-29), over v0.76.1. Page code only |
 | Change | `where: "team"` actions in the sidebar heading and the project menu; Desktop sets Ask first or Auto there |
 | Not verified | A real computer that is away; a physical phone |
 

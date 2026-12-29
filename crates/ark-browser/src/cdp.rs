@@ -12,6 +12,8 @@ use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
+use tracing::instrument::WithSubscriber;
+use tracing::subscriber::NoSubscriber;
 
 /// How long a command may take before the browser counts as stuck.
 const COMMAND_TIME: Duration = Duration::from_secs(30);
@@ -70,6 +72,15 @@ fn note_network(value: &Value, responses: &Mutex<Vec<ResponseNote>>) -> bool {
     true
 }
 
+/// An event the browser waits for an answer to. Forgetting one would let go of what it holds
+/// unjudged.
+fn holds_the_browser(event: &Value) -> bool {
+    matches!(
+        event["method"].as_str(),
+        Some("Fetch.requestPaused" | "Target.attachedToTarget")
+    )
+}
+
 fn deliver(value: Value, context: &EventContext<'_>, bounded_event: bool, size: usize) -> bool {
     let EventContext {
         pending,
@@ -108,8 +119,14 @@ fn deliver(value: Value, context: &EventContext<'_>, bounded_event: bool, size: 
             return false;
         }
         events.push(value);
-        if events.len() > 128 {
-            events.drain(..64);
+        // Every 64th, so a queue of events that must stay is not searched on each one.
+        if events.len() > 128 && events.len() % 64 == 0 {
+            let mut old = 64;
+            events.retain(|event| {
+                let dropped = old > 0 && !holds_the_browser(event);
+                old -= usize::from(dropped);
+                !dropped
+            });
         }
         notify.notify_waiters();
         return true;
@@ -221,9 +238,19 @@ impl Chrome {
     /// Start `bin` on `profile` (a folder it keeps cookies and sign-ins in) and connect.
     /// `headless`: no window.
     pub async fn launch(bin: &Path, profile: &Path, headless: bool) -> Result<Chrome, String> {
+        Self::launch_with(bin, profile, headless, &[]).await
+    }
+
+    pub(crate) async fn launch_with(
+        bin: &Path,
+        profile: &Path,
+        headless: bool,
+        args: &[String],
+    ) -> Result<Chrome, String> {
         tokio::fs::create_dir_all(profile)
             .await
             .map_err(|e| format!("profile folder {}: {e}", profile.display()))?;
+        keep_no_passwords(profile).await?;
         let port_file = profile.join("DevToolsActivePort");
         let _ = tokio::fs::remove_file(&port_file).await;
         let mut cmd = ark_os::process::command(bin);
@@ -236,7 +263,8 @@ impl Chrome {
                 "--disable-sync",
                 "--password-store=basic",
                 "--use-mock-keychain",
-            ]);
+            ])
+            .args(args);
         if headless {
             cmd.args(["--headless=new", "--window-size=1280,900"]);
         }
@@ -260,13 +288,16 @@ impl Chrome {
         let (mut sink, mut source) = stream.split();
         let (out, mut rx) = mpsc::unbounded_channel::<Outbound>();
         let pending: Pending = Arc::default();
-        tokio::spawn(async move {
+        // The socket library logs every frame at trace, and a frame may hold a password the Vault
+        // types (ADR 0179): neither direction logs.
+        let writer = async move {
             while let Some(message) = rx.recv().await {
                 if sink.send(Message::Text(message.text.into())).await.is_err() {
                     break;
                 }
             }
-        });
+        };
+        tokio::spawn(writer.with_subscriber(NoSubscriber::default()));
         let answers = pending.clone();
         let events: Arc<Mutex<Vec<Value>>> = Arc::default();
         let events_notify = Arc::new(tokio::sync::Notify::new());
@@ -278,7 +309,7 @@ impl Chrome {
         let seen_subscriptions = subscriptions.clone();
         let seen_notify = events_notify.clone();
         let seen = events.clone();
-        tokio::spawn(async move {
+        let reader = async move {
             while let Some(Ok(msg)) = source.next().await {
                 let Message::Text(text) = msg else { continue };
                 let Ok(v) = serde_json::from_str::<Value>(&text) else {
@@ -295,7 +326,8 @@ impl Chrome {
                 deliver(v, &context, false, text.len());
             }
             close_pending(&answers);
-        });
+        };
+        tokio::spawn(reader.with_subscriber(NoSubscriber::default()));
         Ok(Chrome {
             tree: Mutex::new(ark_os::process::Tree::of(child.id())),
             child: Mutex::new(Some(child)),
@@ -324,6 +356,7 @@ impl Chrome {
         tokio::fs::create_dir_all(profile)
             .await
             .map_err(|e| format!("profile folder {}: {e}", profile.display()))?;
+        keep_no_passwords(profile).await?;
         let (to_browser, browser_input) = std::os::unix::net::UnixStream::pair()
             .map_err(|e| format!("could not create browser input: {e}"))?;
         let (from_browser, browser_output) = std::os::unix::net::UnixStream::pair()
@@ -642,6 +675,17 @@ impl Chrome {
         mine
     }
 
+    /// How many events of `method` that `session` has not consumed yet.
+    pub(crate) fn waiting(&self, session: &str, method: &str) -> usize {
+        let events = self.events.lock().unwrap();
+        events
+            .iter()
+            .filter(|e| {
+                e["sessionId"].as_str() == Some(session) && e["method"].as_str() == Some(method)
+            })
+            .count()
+    }
+
     /// Forget the events of `method` that `session` has not consumed yet.
     pub fn forget_events(&self, session: &str, method: &str) {
         self.events.lock().unwrap().retain(|e| {
@@ -714,6 +758,32 @@ impl Chrome {
 }
 
 /// The DevTools address the browser writes once it listens.
+/// Chrome neither saves nor fills passwords, addresses or cards in a profile of ARK's
+/// (ADR 0179): what the Vault typed stays out of the profile.
+async fn keep_no_passwords(profile: &Path) -> Result<(), String> {
+    let dir = profile.join("Default");
+    let file = dir.join("Preferences");
+    let failed = |e: std::io::Error| format!("browser settings {}: {e}", file.display());
+    tokio::fs::create_dir_all(&dir).await.map_err(failed)?;
+    let mut prefs = match tokio::fs::read(&file).await {
+        // Chrome starts a file it cannot read again from nothing, as this does.
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({})),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(e) => return Err(failed(e)),
+    };
+    if !prefs.is_object() {
+        prefs = json!({});
+    }
+    prefs["credentials_enable_service"] = json!(false);
+    prefs["credentials_enable_autosignin"] = json!(false);
+    prefs["profile"]["password_manager_enabled"] = json!(false);
+    prefs["autofill"]["profile_enabled"] = json!(false);
+    prefs["autofill"]["credit_card_enabled"] = json!(false);
+    tokio::fs::write(&file, prefs.to_string())
+        .await
+        .map_err(failed)
+}
+
 async fn wait_for_port(file: &Path) -> Result<String, String> {
     for _ in 0..200 {
         if let Ok(text) = tokio::fs::read_to_string(file).await {
@@ -1043,5 +1113,37 @@ open(checked, 'w').close()
         .await
         .expect("intercepted document did not load");
         assert_eq!(text["result"]["value"], "offline");
+    }
+}
+
+#[cfg(test)]
+mod queue_tests {
+    use super::*;
+
+    #[test]
+    fn a_waiting_event_the_browser_holds_is_never_dropped() {
+        let (pending, events) = (Pending::default(), Mutex::new(Vec::new()));
+        let (notify, inflight) = (tokio::sync::Notify::new(), AtomicUsize::new(0));
+        let (subscriptions, responses) = (Mutex::new(Vec::new()), Mutex::new(Vec::new()));
+        let context = EventContext {
+            pending: &pending,
+            events: &events,
+            notify: &notify,
+            subscriptions: &subscriptions,
+            inflight: &inflight,
+            responses: &responses,
+        };
+        let send = |method: &str| {
+            assert!(deliver(json!({ "method": method }), &context, false, 0));
+        };
+        send("Fetch.requestPaused");
+        send("Target.attachedToTarget");
+        for _ in 0..1000 {
+            send("Page.frameNavigated");
+        }
+        let kept = events.lock().unwrap();
+        assert_eq!(kept[0]["method"], "Fetch.requestPaused");
+        assert_eq!(kept[1]["method"], "Target.attachedToTarget");
+        assert!(kept.len() < 200, "{}", kept.len());
     }
 }

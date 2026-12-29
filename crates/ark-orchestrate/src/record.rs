@@ -550,6 +550,9 @@ pub struct TaskRecord {
     /// ([`crate::TaskSpec::handed`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handed: Option<ark_core::ExecutionMode>,
+    /// [`crate::TaskSpec::from_computer`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_computer: bool,
     /// The pictures the person attached, as admitted ([`crate::TaskSpec::images`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<TaskImage>,
@@ -820,6 +823,7 @@ impl TaskRecord {
             outside: spec.outside.clone(),
             group_turn: spec.group_turn,
             handed: spec.handed,
+            from_computer: spec.from_computer || ark_runtime::per_agent::serving_peer(),
             images: Vec::new(),
             parent: None,
             children: Vec::new(),

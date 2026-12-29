@@ -308,6 +308,24 @@ project folder, contained ([ADR 0020](adr/0020-running-code-contained-in-the-pro
 | Asks | Every run, unless the person allows it in the project: the run is contained, so the grant covers only contained runs |
 | Where it is offered | Where ARK has a `Sandbox` ([ADR 0032](adr/0032-run-code-contained-on-every-system.md)): macOS; Linux with `bwrap` and user namespaces; Windows when the program calls `ark_exec::entry()` first in `main` (a run starts through the program, in an AppContainer). Elsewhere it is not listed |
 
+### The Vault
+
+With connections on, ARK keeps the person's logins and tokens (ADR 0179). An agent asks with
+`vault.ask { site, kind, why }` (`kind`: `login` or `token`). The window draws a card, also in
+Auto, and the value goes from the card to the secret store by its own call. The model gets
+`saved: <name>` or `the person did not give it`.
+
+With the browser on too, `browser.sign_in { account?, item? }` signs in on the open page with a
+kept login: ARK types the password on the site's sign-in page and does not hand it to the agent.
+The site receives it, agents can then act while signed in, and an agent allowed to run programs or
+control this computer is not fully walled off from it. It types only on the login's exact https
+host, after the person's yes. An app that builds its own per-agent tools says whose work they do
+in `per_agent::Owner::caller`; the default is lent nothing.
+Tokens are not used yet.
+The person manages items in Settings › Vault. Window calls: `vault_list`, `vault_save`,
+`vault_replace`, `vault_delete`, `vault_restore`, `vault_revoke`, `vault_try_again`. `vault_save` over an item answers
+`{ replaces }` and writes nothing until the call says `replace: true`.
+
 ### Approvals that last
 
 Most approvals offer Allow, Not now and a small "Always allow this"

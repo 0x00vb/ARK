@@ -3871,3 +3871,39 @@ button.chart-pick { margin: 0 -6px; padding: 0 6px; border: 0; border-radius: 8p
   @page { margin: 10mm; }
 }
 @media (prefers-reduced-motion: reduce) { .pl-sheet { transition: opacity 120ms var(--ease); } @starting-style { .pl-sheet[open] { translate: none; } } }
+
+/* The Vault (Settings and the card of `vault.ask`). */
+.vault-limits { margin: 12px 2px 0; white-space: normal; }
+.vault-form { display: flex; flex-direction: column; gap: 10px; }
+.vault-card .vault-body { margin-top: 10px; }
+.vault-card .sched-input { width: 100%; box-sizing: border-box; min-width: 0; }
+.vault-secret { display: flex; gap: 6px; min-width: 0; }
+.vault-secret .sched-input { flex: 1; min-width: 0; }
+.vault-secret .vault-reveal { flex: none; }
+.vault-saved { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.vault-saved-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.approval.decided[data-saved] { opacity: 1; }
+.vault-bar { display: flex; gap: 8px; margin-bottom: 12px; }
+.vault-bar:empty { display: none; }
+.vault-work:not(:empty) { margin-bottom: 12px; }
+.vault-row { width: 100%; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.vault-row:hover { background: var(--hover); }
+.vault-row:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: -2px; }
+.vault-row > .ico { flex: none; color: var(--text-3); }
+.vault-needs { color: var(--err); }
+.vault-masked { -webkit-text-security: disc; }
+.vault-replaces { margin: 0; color: var(--text); font-size: 13px; }
+.vault-replaces:empty { display: none; }
+.vault-kinds { display: flex; gap: 16px; font-size: 14px; }
+.vault-kind { display: inline-flex; align-items: center; gap: 6px; }
+.vault-allowed { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.vault-who { display: flex; align-items: center; gap: 8px; }
+.vault-who-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.vault-replace { display: flex; justify-content: flex-end; margin-top: 8px; }
+.vault-right { display: inline-flex; gap: 8px; margin-left: auto; }
+.vault-picks { display: flex; flex-direction: column; max-height: 360px; overflow-y: auto; }
+.vault-pick { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.vault-pick input:disabled + .plugin-main { opacity: 0.55; }
+@media (pointer: coarse) { .vault-card .sched-input { min-height: 44px; font-size: 16px; } .vault-card .btn { min-height: 44px; } }
+.vault-work .sect-field > .sched-input { justify-self: stretch; }
+.vault-work .sched-input:read-only { background: transparent; box-shadow: none; }

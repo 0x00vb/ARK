@@ -5,6 +5,7 @@
 //!
 //! [`ApprovalGate`]: ark_sdk::prelude::ApprovalGate
 
+use ark_sdk::prelude::ark_runtime::per_agent::SIGN_IN_GRANT;
 use ark_sdk::prelude::{ApprovalDecision, ApprovalRequest, Approver};
 use tokio::sync::{mpsc, oneshot};
 
@@ -105,8 +106,12 @@ pub fn approval_choices(req: &ApprovalRequest) -> Vec<Choice> {
         // A grant narrower than the action names what it covers: one command. The question
         // above already shows which.
         let what = grant_scope(req).unwrap_or_else(|| "this".into());
+        let label = match req.class.split_once(':') {
+            Some((SIGN_IN_GRANT, _)) => "Always for this agent".into(),
+            _ => format!("Always allow {what}"),
+        };
         choices.push(choice(
-            &format!("Always allow {what}"),
+            &label,
             ApprovalDecision::AllowAlways,
             Some("until you remove it in /grants".into()),
         ));

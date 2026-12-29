@@ -1839,7 +1839,11 @@ fn owner_of<'a>(
     name: &'a str,
     model: &'a Arc<dyn ark_model::Provider>,
 ) -> ark_runtime::per_agent::Owner<'a> {
-    ark_runtime::per_agent::Owner { name, model }
+    ark_runtime::per_agent::Owner {
+        name,
+        model,
+        caller: Default::default(),
+    }
 }
 
 /// ADR 0045: off until the person turns it on, asked for mid-task, remembered, and off again

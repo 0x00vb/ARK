@@ -52,6 +52,7 @@ impl Naive {
         let own = ark.agent_tools(&ark_sdk::prelude::ark_runtime::per_agent::Owner {
             name: "naive",
             model: &provider,
+            caller: Default::default(),
         });
         let base = ark.engine();
         let mut registry = base.registry.clone();

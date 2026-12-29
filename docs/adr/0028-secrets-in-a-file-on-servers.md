@@ -3,6 +3,8 @@
 Status: Accepted
 Date: 2026-10-05
 
+Amended by 0179: the Vault keeps logins and tokens there too.
+
 ## Context
 ARK keeps account tokens and saved API keys in a `Secrets` store (`ark-connect`). The only real
 one was the OS keychain. On a server (ADR 0016: the app's binary serving with saved access

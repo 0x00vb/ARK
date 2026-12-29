@@ -9,8 +9,10 @@ function section(el, ark) {
   const list = h("div.plugin-list");
   const why = h("p.plugin-why", { role: "status" });
 
-  const draw = (all) => {
+  const draw = (kept) => {
     clear(list);
+    // A kept login's yes shows, and is taken back, in its Vault item.
+    const all = kept.filter((g) => !g.class.startsWith("vault-sign-in:"));
     // Nothing saved is nothing to set: the section shows with the first "Always".
     el.hidden = !all.length && !why.textContent;
     for (const g of all) {

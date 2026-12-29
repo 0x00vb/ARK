@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use super::{Conv, Host};
 use ark_interact::ark_orchestrate::OrchError;
 use ark_interact::ark_sdk::prelude::ark_core::ExecutionMode;
+use ark_interact::ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer};
 
 const QUEUE: &str = "chat_queue";
 
@@ -68,6 +69,7 @@ impl Message {
             "mode": self.mode.map(|(mode, _)| mode),
             "revision": self.mode.map(|(_, revision)| revision),
             "request": self.request,
+            "peer": serving_peer(),
         })
     }
 
@@ -277,7 +279,8 @@ impl Host {
         }
         let m = Message::of_item(&item);
         let text = m.text.clone();
-        let started = self.start_message(conv.clone(), m).await;
+        let peer = item["peer"] == json!(true);
+        let started = serving(peer, self.start_message(conv.clone(), m)).await;
         if let Err(error) = &started {
             // The app is closing to restart: the message stays queued and starts after the
             // relaunch (`resume_chat_queues`).

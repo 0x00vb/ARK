@@ -10,6 +10,18 @@
 
 - Moving an agent to another computer, or back, takes its schedules, memory, notes and mode with it. It arrives asleep and starts only after the first computer let go of it, so it cannot run twice by accident (ADR 0114, amendment). The agent's row says when a move waits, with Cancel or Use it here. An agent on a computer that does not answer can be taken off the list. A computer on an older ARK refuses before anything changes.
 
+## [0.77.0] - 2026-12-29
+
+### Added
+
+- The Vault (ADR 0179): the person keeps logins and tokens in Settings › Vault (with Import from a password manager's CSV), and an agent asks for one with `vault.ask`, answered on a card in the chat. The value stays in the secret store: no action returns it, and tokens are not used yet.
+- `browser.sign_in` (ADR 0179): ARK types a kept password on the site's sign-in page and does not hand it to the agent. The site receives it, agents can then act while signed in, and an agent allowed to run programs or control this computer is not fully walled off from it. ARK types only on that login's exact https host, holds the page's requests while it does (and closes a page it cannot hold), keeps a login stopped after any ending but `signed in` until the person says, lends nothing to another computer's hub or team, asks the person the first time (also in Auto) with "Always for this agent", and answers `signed in`, `wrong user or password` or `needs you`. A login that signs in three times in a row, each within 10 minutes of the last, is held too. Settings › Vault shows who may use an item and when it was last used. Chrome's password saving and autofill are off in ARK's profiles.
+- `ActionDescriptor::asks_first`, `per_agent::Caller`, `BrowserService::keep_logins`, `BrowserService::sign_in_gap`, `Browser::acting_for`, `TaskSpec::from_computer`, `per_agent::serving`.
+
+### Breaking
+
+- `per_agent::Owner` has a new field, `caller` (`Caller::Chat` for a chat; the default, `Elsewhere`, is lent nothing). `TaskRecord` has a new field, `from_computer`.
+
 ## [0.76.2] - 2026-12-29
 
 ### Added

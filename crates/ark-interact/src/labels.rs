@@ -201,6 +201,8 @@ impl Labels {
             .or_else(|| program_approval(&request.action, &request.input))
             .or_else(|| schedule_approval(&request.action, &request.input))
             .or_else(|| image_approval(&request.action, &request.input))
+            .or_else(|| vault_approval(&request.action, &request.input))
+            .or_else(|| sign_in_approval(&request.action, &request.input))
             .or_else(|| browser_approval(&request.action, &request.input))
             .or_else(|| runtime_label(&request.action, &request.input))
             .unwrap_or_else(|| request.preview.clone())
@@ -266,6 +268,38 @@ fn agents_approval(request: &ApprovalRequest) -> Option<String> {
     Some(match after.as_slice() {
         [only] => format!("Put {who} in {only}"),
         _ => format!("Change {who}"),
+    })
+}
+
+/// Who asks is in the headline; this says which login, on which site.
+fn sign_in_approval(action: &str, input: &Value) -> Option<String> {
+    let text = |key: &str| clip(input.get(key).and_then(Value::as_str).unwrap_or(""), 100);
+    (action == "browser.sign_in").then(|| {
+        let user = match text("user") {
+            user if user.is_empty() => user,
+            user => format!(" ({user})"),
+        };
+        format!(
+            "Sign in to {} with the login {}{user}\n  Agents can then act as you there, and on sites that use this sign-in, until it is signed out",
+            text("site"),
+            text("name")
+        )
+    })
+}
+
+/// What a phone, a terminal or a notification says of a `vault.ask`; the window draws a card.
+fn vault_approval(action: &str, input: &Value) -> Option<String> {
+    let text = |key: &str| input.get(key).and_then(Value::as_str).unwrap_or("");
+    (action == "vault.ask").then(|| {
+        let what = match text("kind") {
+            "token" => "a token",
+            _ => "a login",
+        };
+        format!(
+            "Save {what} for {} to the Vault, in the ARK window\n  {}",
+            text("site"),
+            clip(text("why"), 200)
+        )
     })
 }
 
@@ -760,6 +794,15 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
                 None => format!("Adding to {board}"),
             }
         }
+        "vault.ask" => format!(
+            "Asking for a {} for {}",
+            if s("kind") == "token" {
+                "token"
+            } else {
+                "login"
+            },
+            clip(s("site"), 60)
+        ),
         ark_orchestrate::SECTIONS_LIST => "Reading the sections".into(),
         ark_orchestrate::SECTIONS_READ => format!("Reading {}", clip(s("section"), 40)),
         ark_orchestrate::SECTIONS_WRITE => format!("Writing in {}", clip(s("section"), 40)),

@@ -4,7 +4,6 @@
 
 ### Breaking
 
-- `ark_orchestrate::WorkItem` has a new field, `outside`.
 - `ark_core::plugin::NeedKind` has a `File` kind and `ark_store::sections::Found` a `files` map.
 - `ark_core::section::Value::File` holds `Files`, up to 10 paths, not one `String`. A row with one file is stored as before. An older ARK cannot read a list with a row with several files.
 
@@ -17,6 +16,15 @@
 ### Fixed
 
 - A Save button's words are centred on a phone, and a menu's rows are 44 px high on touch.
+
+## [0.78.0] - 2026-12-29
+
+### Breaking
+
+- `ark_orchestrate::WorkItem` has a new field, `outside`.
+
+### Fixed
+
 - A task an outside program set always asks first, also after the person changes it, moves its time, gives it to an agent or writes in its ticket (ADR 0163). It could run without asking, for an agent that acts alone.
 - A task that waits for another still waits after its time or owner changes.
 

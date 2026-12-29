@@ -3754,7 +3754,9 @@ async fn work_for_a_programs_item_is_from_outside_by_every_road() {
             .unwrap();
     }
     let plain = || crate::WorkChange::default();
-    let item = o.add_work_from("codex", "codex", "look", plain()).unwrap();
+    let item = o
+        .add_work_from("planner-app", "planner-app", "look", plain())
+        .unwrap();
     let mine = o.add_work("reader", "mine", plain()).unwrap();
     assert_eq!(mine.outside, "");
 
@@ -3771,7 +3773,7 @@ async fn work_for_a_programs_item_is_from_outside_by_every_road() {
         .inner
         .create_task("reader", TaskSpec::new("look").item(&item.id), origin, None)
         .unwrap();
-    assert_eq!(o.task(&handed).unwrap().outside, "codex");
+    assert_eq!(o.task(&handed).unwrap().outside, "planner-app");
 
     // Only an agent that works for the program makes an item the program's, and by its words.
     let noted = |note: &str| crate::WorkChange {
@@ -3783,9 +3785,9 @@ async fn work_for_a_programs_item_is_from_outside_by_every_road() {
         .unwrap();
     assert_eq!(kept.outside, "");
     let turned = o
-        .change_work_as_agent("reader", "codex", &mine.id, noted("b"))
+        .change_work_as_agent("reader", "planner-app", &mine.id, noted("b"))
         .unwrap();
-    assert_eq!(turned.outside, "codex");
+    assert_eq!(turned.outside, "planner-app");
 
     let refused = o
         .admit_work(
@@ -3797,7 +3799,7 @@ async fn work_for_a_programs_item_is_from_outside_by_every_road() {
         .await
         .unwrap_err()
         .to_string();
-    assert!(refused.contains("comes from codex"), "{refused}");
+    assert!(refused.contains("comes from planner-app"), "{refused}");
 }
 
 /// An item kept before `outside` was is read by who made it.
@@ -3812,7 +3814,7 @@ async fn an_old_item_of_a_program_is_read_as_its_own() {
     };
     let o = build();
     o.spawn(AgentSpec::new("reader")).await.unwrap();
-    let ids: Vec<String> = ["codex", "reader", crate::board::PERSON, crate::CHAT]
+    let ids: Vec<String> = ["planner-app", "reader", crate::board::PERSON, crate::CHAT]
         .iter()
         .map(|by| o.add_work(by, "look", Default::default()).unwrap().id)
         .collect();
@@ -3822,5 +3824,5 @@ async fn an_old_item_of_a_program_is_read_as_its_own() {
         .iter()
         .map(|id| o.work_item(id).unwrap().outside)
         .collect();
-    assert_eq!(read, ["codex", "", "", ""]);
+    assert_eq!(read, ["planner-app", "", "", ""]);
 }

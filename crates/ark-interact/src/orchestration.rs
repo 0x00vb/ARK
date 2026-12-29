@@ -13,7 +13,7 @@ use ark_orchestrate::{
 use ark_sdk::prelude::ark_model::SessionState;
 use ark_sdk::prelude::ApprovalDecision;
 
-use crate::fmt::{clip, count, millis, tokens};
+use crate::fmt::{clip, count, duration, tokens};
 use crate::labels::Labels;
 use crate::report::{Cell, Report, Row, Table, Tone};
 use crate::state_view;
@@ -857,7 +857,7 @@ fn push_tree(g: &Graph, t: &TaskNode, depth: usize, table: &mut Table) {
                 state_view::task_ended(t.state, t.stopped.is_some()).tone,
             ),
             Cell::new(tokens(t.usage.tokens()), Tone::Normal),
-            Cell::new(millis(t.run_ms), Tone::Muted),
+            Cell::new(duration(t.run_ms), Tone::Muted),
             Cell::new(clip(&t.objective, 60), Tone::Muted),
         ],
         tone: Tone::Normal,
@@ -909,8 +909,8 @@ pub fn task_report_with_workers(
             "time",
             format!(
                 "{} running · {} total",
-                millis(t.run_ms),
-                millis(t.elapsed_ms)
+                duration(t.run_ms),
+                duration(t.elapsed_ms)
             ),
         );
     if t.attempts > 1 {
@@ -946,7 +946,7 @@ pub fn task_report_with_workers(
         timeline.push(Row {
             cells: vec![
                 Cell::new(
-                    format!("+{}", millis(e.at_ms.saturating_sub(start))),
+                    format!("+{}", duration(e.at_ms.saturating_sub(start))),
                     Tone::Muted,
                 ),
                 Cell::new(e.kind.agent().unwrap_or("").to_string(), Tone::Accent),

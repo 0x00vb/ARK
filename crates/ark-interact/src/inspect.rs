@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::activity::Activity;
-use crate::fmt::{ago, clip, count, millis, tokens};
+use crate::fmt::{ago, clip, count, duration, tokens};
 use crate::report::{Report, Table, Tone};
 
 // ---- context -------------------------------------------------------------------------------
@@ -382,7 +382,7 @@ impl UsageView {
                     self.tool_calls, self.duplicate_tool_calls
                 ),
             )
-            .field("time", millis(self.elapsed_ms));
+            .field("time", duration(self.elapsed_ms));
         if let Some((used, budget)) = self.context {
             r = r.field(
                 "context",
@@ -705,7 +705,7 @@ pub fn footer(m: &Metrics, elapsed_ms: u64, grounded: bool, trivial: bool) -> Ve
     }
     let approx = if m.tokens_measured { "" } else { "~" };
     parts.push(format!("{approx}{} tokens", tokens(m.total_tokens())));
-    parts.push(format!("{:.1}s", elapsed_ms as f64 / 1000.0));
+    parts.push(duration(elapsed_ms));
     if !grounded && !trivial {
         parts.push("no evidence cited".into());
     }

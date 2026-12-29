@@ -5,7 +5,7 @@
 // works and folds into one line when the turn ends. A tool row opens on click to show the
 // call: arguments, result, duration, approval, and what it added to the model's context.
 
-import { h, icon, clear, clip, secs, tokens, esc, touch, agentFace } from "./dom.js";
+import { h, icon, clear, clip, duration, tokens, esc, touch, agentFace } from "./dom.js";
 import { vaultCard } from "./vault.js";
 import { markdown } from "./md.js";
 import { renderReport } from "./report.js";
@@ -372,15 +372,6 @@ function messageView(p) {
     : h("div.notice.tone-error", p.text || "Did not finish."));
 }
 
-/// How long a turn worked, as a person says it: "12s", "1m 12s", "1h 3m".
-export function workedFor(ms) {
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
-  return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 60)}h`;
-}
-
 class TurnView {
   /// `images`: what the person attached, `{ path, url? }`, drawn above the message.
   /// `from`: the agent that wrote the message, drawn on its side with its face, not as the person's.
@@ -433,7 +424,7 @@ class TurnView {
       this.agent.append(this.workEl);
       this.timer = setInterval(() => {
         const s = Math.floor((performance.now() - this.started) / 1000);
-        this.workEl.querySelector(".elapsed").textContent = s >= 1 ? (touch() || this.unstoppable ? `${s}s` : `${s}s · esc to stop`) : "";
+        this.workEl.querySelector(".elapsed").textContent = s >= 1 ? (touch() || this.unstoppable ? duration(s * 1000) : `${duration(s * 1000)} · esc to stop`) : "";
       }, 500);
     }
     this.workEl.querySelector(".shimmer").textContent = label;
@@ -446,7 +437,7 @@ class TurnView {
     if (Number.isFinite(at)) this.started = performance.now() - Math.max(0, Date.now() - at);
     this.working(label || "Working");
     const s = Math.floor((performance.now() - this.started) / 1000);
-    this.workEl.querySelector(".elapsed").textContent = s >= 1 ? `${s}s` : "";
+    this.workEl.querySelector(".elapsed").textContent = s >= 1 ? duration(s * 1000) : "";
   }
 
   stop() {
@@ -479,7 +470,7 @@ class TurnView {
     // A block with a step to review stays open by itself (ADR 0131): it needs no line.
     const blocks = [...this.agent.querySelectorAll(".work")].filter((b) => b.querySelector(".act") && !b.querySelector(".act[data-review]"));
     if (!blocks.length) return;
-    const words = Number.isFinite(ms) && ms >= 1000 ? `Worked for ${workedFor(ms)}` : "Steps";
+    const words = Number.isFinite(ms) && ms >= 1000 ? `Worked for ${duration(ms)}` : "Steps";
     const line = h("button.worked", { type: "button", "aria-expanded": "false" }, h("span", words), icon("chevron-right", "chev"));
     line.addEventListener("click", () => {
       const open = line.getAttribute("aria-expanded") !== "true";
@@ -581,7 +572,7 @@ class TurnView {
     if (row.dataset.status === "running") row.dataset.status = !ev && a.tone === "warning" ? "cut" : ok ? "ok" : "failed";
     if (a.label) this.detail(row, a.label, ok ? "muted" : "error");
     problemLine(row.closest(".work"));
-    if (ev?.duration_ms != null) row.querySelector(".act-meta").textContent = secs(ev.duration_ms);
+    if (ev?.duration_ms != null) row.querySelector(".act-meta").textContent = duration(ev.duration_ms);
     const renderer = ok && registry.toolRenderers.find(renderer => typeof renderer.renderInline === "function" && renderer.match(row.dataset.action, a));
     if (renderer && !row.dataset.inlineResult) {
       row.dataset.inlineResult = "loading";
@@ -1026,7 +1017,7 @@ export function callDetail(r, api, index) {
   const fields = h("dl.kv",
     h("dt", "Action"), h("dd.mono", c.action),
     h("dt", "Status"), h(`dd.status-${c.status}`, status),
-    c.duration_ms != null ? [h("dt", "Duration"), h("dd", secs(c.duration_ms))] : null,
+    c.duration_ms != null ? [h("dt", "Duration"), h("dd", duration(c.duration_ms))] : null,
     c.approval ? [h("dt", "Approval"), h("dd", `${c.approval.decision.replace(/_/g, " ")}${c.approval.remembered ? " (remembered)" : ""} · ${c.approval.class}`)] : null,
     c.context_tokens != null
       ? [h("dt", "Context"), h("dd", `+${tokens(c.context_tokens)} tokens (distilled) · carried by ${c.seen_by_requests} later request${c.seen_by_requests === 1 ? "" : "s"}${c.left_window_at ? ` · left the window at step ${c.left_window_at}` : ""}`)]

@@ -4,7 +4,7 @@
 import { contextMenu, controlActions, bindContextMenu } from "./context-menu.js";
 import { connect, reportInput } from "./transport.js";
 import { watchHolds } from "./hold.js";
-import { h, icon, clear, $, hydrateIcons, tokens, ago, agentFace } from "./dom.js";
+import { h, icon, clear, $, hydrateIcons, tokens, ago, agentFace, duration } from "./dom.js";
 import { markdown } from "./md.js";
 import { Thread, approvalCard } from "./conversation.js";
 import { projectPath } from "./reader.js";
@@ -1677,7 +1677,7 @@ function connection(msg) {
   if (msg.kind === "connected") return toast("Reconnected");
   state.connectionEpoch++;
   sidebar.setOnline(false);
-  if (msg.kind === "reconnecting") return toast(`Connection lost; retrying in ${Math.round(msg.delay / 1000)} s`);
+  if (msg.kind === "reconnecting") return toast(`Connection lost; retrying in ${duration(Math.max(1000, msg.delay))}`);
   // Disconnected for good: say so until the person retries.
   clearTimeout(toastTimer);
   clear(el).append(...[h("span", "Disconnected from the agent. "), h("button.link", { onclick: () => { el.dataset.show = "false"; delete el.dataset.persist; msg.retry(); } }, "Retry"),

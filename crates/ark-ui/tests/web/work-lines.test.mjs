@@ -175,7 +175,7 @@ test("a finished turn that took steps says how long it worked, and that line ope
     const turn = new Thread(box, box, window.view.api || {}).storedTurnView({ input: "Hi", index: 3, answer: "Hello.", elapsed_ms: 3000 });
     return turn.el.querySelectorAll(".worked").length;
   }), 0, "a turn with no step says nothing");
-  assert.equal(await page.evaluate(async () => (await import("/js/conversation.js")).workedFor(3725000)), "1h 2m");
+  assert.equal(await page.evaluate(async () => (await import("/js/dom.js")).duration(3725000)), "1h 2m");
   await page.evaluate(() => window.review());
   assert.equal(await page.locator("#review-box .worked").count(), 0, "a step to review stays open by itself: no line that opens nothing");
   assert.deepEqual(errors, []);

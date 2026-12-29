@@ -27,14 +27,7 @@ pub fn ago(t: OffsetDateTime) -> String {
     }
 }
 
-/// `1234` ms → `1.2s`; under a second → `340ms`.
-pub fn millis(ms: u64) -> String {
-    if ms < 1000 {
-        format!("{ms}ms")
-    } else {
-        format!("{:.1}s", ms as f64 / 1000.0)
-    }
-}
+pub use ark_os::time::duration;
 
 /// `n thing` or `n things`.
 pub fn count(n: u64, thing: &str) -> String {
@@ -56,8 +49,6 @@ mod tests {
         assert_eq!(tokens(64_000), "64k");
         assert_eq!(clip("a  b\nc", 10), "a b c");
         assert_eq!(clip("abcdefghij", 5), "abcd…");
-        assert_eq!(millis(340), "340ms");
-        assert_eq!(millis(1250), "1.2s");
         assert_eq!(count(1, "tool"), "1 tool");
         assert_eq!(count(3, "tool"), "3 tools");
     }

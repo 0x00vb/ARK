@@ -178,7 +178,7 @@ impl Metrics {
             self.tokens_per_finding(findings)
         );
         if self.elapsed_ms > 0 {
-            let _ = writeln!(s, "elapsed: {:.1}s", self.elapsed_ms as f64 / 1000.0);
+            let _ = writeln!(s, "elapsed: {}", ark_os::time::duration(self.elapsed_ms));
         }
         s
     }

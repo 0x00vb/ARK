@@ -330,8 +330,11 @@ impl Host {
                 field,
                 files,
             } => self.opened(project, &handle).and_then(|(plugin, trial)| {
+                if trial.is_some() {
+                    return Err(PluginError::ReadOnly(field).into());
+                }
                 let held = store.plugin_files(scope, &plugin, &row, &field)?;
-                if !held.edit || trial.is_some() {
+                if !held.edit {
                     return Err(PluginError::ReadOnly(field).into());
                 }
                 let files = (!files.is_empty()).then_some(Cell::File(Files(files)));

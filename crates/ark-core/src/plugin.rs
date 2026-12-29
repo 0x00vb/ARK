@@ -426,7 +426,7 @@ impl Opened<'_> {
     /// How many files each file field of a row holds, by the plugin's names.
     pub fn file_counts(&self, row: &Row) -> BTreeMap<String, usize> {
         let held = |(name, id): (&String, &String)| match row.values.get(id) {
-            Some(Value::File(files)) if self.is_file(name) => Some((name.clone(), files.0.len())),
+            Some(Value::File(files)) => Some((name.clone(), files.0.len())),
             _ => None,
         };
         self.bound.fields.iter().filter_map(held).collect()

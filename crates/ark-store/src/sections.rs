@@ -203,7 +203,7 @@ struct Ran {
 }
 
 /// What a batch changed.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct Written {
     #[serde(default)]
     pub(crate) key: String,
@@ -535,6 +535,14 @@ fn past_id(past: &Past) -> String {
 /// Sorts as the number does.
 fn batch_id(seq: u64) -> String {
     format!("{seq:020}")
+}
+
+/// What a plugin is held to leaves out the files of a row: by running into a size it would learn
+/// how long their paths are. The person's and the agents' writes count them.
+fn without_files(row: &Row) -> Row {
+    let mut row = row.clone();
+    row.values.retain(|_, v| !matches!(v, Value::File(_)));
+    row
 }
 
 fn fits(value: &impl Serialize, max: usize) -> Result<()> {
@@ -980,7 +988,17 @@ impl RecordTransaction<'_> {
             touched,
             plugin,
         };
-        fits(&written, max_bytes)?;
+        let mut measured = written.clone();
+        if measured.plugin.is_some() {
+            for row in measured
+                .touched
+                .iter_mut()
+                .filter_map(|t| t.before.as_mut())
+            {
+                *row = without_files(row);
+            }
+        }
+        fits(&measured, max_bytes)?;
         let seq = match written.plugin {
             Some(_) => {
                 self.put(PLUGIN_BATCH, key, &written)?;
@@ -1001,7 +1019,7 @@ impl RecordTransaction<'_> {
             undone: false,
         };
         self.put(RAN, key, &ran)?;
-        Ok(serde_json::to_vec(&written)?.len())
+        Ok(serde_json::to_vec(&measured)?.len())
     }
 
     fn undo_batch(&self, key: &str) -> Result<()> {
@@ -1099,8 +1117,12 @@ impl RecordTransaction<'_> {
         }
         row.rev += 1;
         row.by = by.to_string();
+        let by_plugin = wrote.plugin.is_some();
         row.wrote = Some(wrote);
-        fits(&row, MAX_ROW_BYTES)?;
+        match by_plugin {
+            true => fits(&without_files(&row), MAX_ROW_BYTES)?,
+            false => fits(&row, MAX_ROW_BYTES)?,
+        }
         self.put(ROW, &row.id, &row)?;
         Ok(touched)
     }

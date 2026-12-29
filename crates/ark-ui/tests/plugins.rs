@@ -371,3 +371,137 @@ async fn the_person_changes_the_files_from_the_plugins_page_and_undoes_it() {
         .await;
     assert_eq!(w.person("files", ask).await["files"], held["files"]);
 }
+
+/// The size a row may have counts the paths of its files. A plugin that could run into that limit
+/// by writing text would learn how long they are.
+#[tokio::test]
+async fn a_plugin_cannot_tell_how_long_the_paths_of_a_row_are() {
+    let w = Window::open().await;
+    let texts = ["a", "b", "c", "d"];
+    let fields: Vec<Value> = texts
+        .iter()
+        .map(|id| json!({ "id": id, "label": id, "kind": "text" }))
+        .collect();
+    let mut shape = json!({ "id": "p", "title": "Posts", "fields": fields });
+    let all = shape["fields"].as_array_mut().unwrap();
+    all.push(json!({ "id": "photos", "label": "Photos", "kind": "file" }));
+    let offer = json!({ "proposal": "new", "shape": shape });
+    let offered = w.ask("folder_sections", "offer", offer).await;
+    let save = json!({ "offer": offered["offer"]["id"] });
+    let saved = w.ask("folder_sections", "save", save).await;
+    let section = saved["section"]["id"].clone();
+    let long: Vec<String> = (0..10)
+        .map(|at| format!("shop/{at}{}.jpg", "x".repeat(3900)))
+        .collect();
+    let id = |at: usize| format!("first{}-{at}", at / 10);
+    let ops: Vec<Value> = (0..60)
+        .map(|at| {
+            let files = if at < 30 {
+                long.clone()
+            } else {
+                vec!["a.jpg".to_string()]
+            };
+            json!({ "op": "add", "section": section, "row": id(at), "values": {
+                "a": { "text": "A" }, "photos": { "file": files } } })
+        })
+        .collect();
+    for (at, ops) in ops.chunks(10).enumerate() {
+        let write = json!({ "key": format!("first{at}"), "ops": ops });
+        let written = w.ask("folder_sections", "write", write).await;
+        assert_eq!(written["refused"], Value::Null, "{written}");
+    }
+    let need: Vec<Value> = texts
+        .iter()
+        .map(|id| json!({ "name": id, "label": id, "kind": "text" }))
+        .collect();
+    let mut plugin = social();
+    plugin["tables"][0]["fields"] = json!(need);
+    plugin["tables"][0]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "name": "photos", "label": "Photos", "kind": "file" }));
+    w.install(&plugin).await;
+    let open = w.person("open", json!({ "plugin": "social" })).await;
+    let handle = &open["handle"];
+    let rows = w.code(handle, "rows", json!({ "role": "posts" })).await;
+    let rev = rows["rows"][0]["rev"].clone();
+    // 4000 characters of four bytes: three of them nearly fill what a row may be.
+    let big = json!({ "is": { "text": "\u{1F600}".repeat(4000) } });
+    let set = |row: usize| {
+        json!({ "op": "set", "row": id(row), "rev": rev,
+            "values": { "b": big, "c": big, "d": big } })
+    };
+    for (key, row) in [("long", 0), ("short", 30)] {
+        let got = w
+            .code(handle, "write", json!({ "key": key, "ops": [set(row)] }))
+            .await;
+        assert_eq!(got["refused"], Value::Null, "{key} {got}");
+    }
+    // Nor by what one write leaves to undo, which holds each row as it was.
+    for (key, from) in [("many-long", 1), ("many-short", 31)] {
+        let ops: Vec<Value> = (from..from + 29)
+            .map(|row| {
+                json!({ "op": "set", "row": id(row), "rev": rev,
+                    "values": { "b": { "is": { "text": "B" } } } })
+            })
+            .collect();
+        let got = w
+            .code(handle, "write", json!({ "key": key, "ops": ops }))
+            .await;
+        assert_eq!(got["refused"], Value::Null, "{key} {got}");
+    }
+    // The person's own writes keep the check, on the files too.
+    let add = json!({ "key": "person", "ops": [{ "op": "set", "row": id(0), "rev": 2,
+        "section": section, "values": { "a": { "text": "A2" } } }] });
+    let refused = w.ask("folder_sections", "write", add).await;
+    assert_eq!(refused["refused"]["code"], "too_big", "{refused}");
+}
+
+#[tokio::test]
+async fn files_stay_as_they_are_in_a_trial_a_fixed_field_and_another_project() {
+    let w = Window::open().await;
+    let (handle, _, row) = posts(&w).await;
+    let ask = json!({ "handle": handle, "row": row, "field": "photos" });
+    let held = w.person("files", ask.clone()).await;
+    let put = |handle: &Value| {
+        json!({ "handle": handle, "row": row, "field": "photos", "key": "k", "rev": held["rev"],
+            "files": [] })
+    };
+
+    let elsewhere = json!({ "project": "nowhere", "op": "put_files", "input": put(&handle) });
+    let got = w.host.call("folder_plugins", elsewhere).await;
+    assert!(
+        got.as_ref()
+            .map_or(true, |got| got["refused"]["code"] == "ended"),
+        "{got:?}"
+    );
+
+    let mut fixed = social();
+    fixed["id"] = json!("fixed");
+    fixed["tables"][0]["fields"][1]["fixed"] = json!(true);
+    w.install(&fixed).await;
+    let open = w.person("open", json!({ "plugin": "fixed" })).await;
+    let mut read = ask.clone();
+    read["handle"] = open["handle"].clone();
+    assert_eq!(w.person("files", read).await["edit"], false);
+    let refused = w.person("put_files", put(&open["handle"])).await;
+    assert_eq!(refused["refused"]["code"], "read_only", "{refused}");
+
+    let mut again = social();
+    again["id"] = json!("tried");
+    let suggested = w.person("suggest", json!({ "plugin": again })).await;
+    let trial = json!({ "plugin": again, "links": suggested["links"] });
+    let tried = w.person("try", trial).await;
+    let mut read = ask.clone();
+    read["handle"] = tried["handle"].clone();
+    let seen = w.person("files", read).await;
+    assert_eq!(
+        (&seen["edit"], &seen["trial"]),
+        (&json!(false), &json!(true)),
+        "{seen}"
+    );
+    let refused = w.person("put_files", put(&tried["handle"])).await;
+    assert_eq!(refused["refused"]["code"], "read_only", "{refused}");
+
+    assert_eq!(w.person("files", ask).await["files"], held["files"]);
+}

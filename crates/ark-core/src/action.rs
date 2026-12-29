@@ -244,6 +244,9 @@ pub struct ActionDescriptor {
     /// all wait is not counted as idle by the stall guard, and a repeat of it is not a loop.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
+    /// What the model is told when the person says no, instead of the runtime's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declined: Option<String>,
 }
 
 /// Splits approval answers by input: a grant covers the calls of `group` whose `fields` have
@@ -312,7 +315,14 @@ impl ActionDescriptor {
             stays_in_plan: false,
             ends_with_short_reply: false,
             waits: false,
+            declined: None,
         }
+    }
+
+    /// See [`ActionDescriptor::declined`].
+    pub fn when_declined(mut self, words: &str) -> Self {
+        self.declined = Some(words.to_string());
+        self
     }
 
     /// See [`ActionDescriptor::waits`].

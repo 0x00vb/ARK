@@ -8,6 +8,7 @@
 //   processes what agents started, with output and Stop (processes.js), when the app offers it;
 //             not in the side pane menu: it opens when an agent starts one, or from the palette
 
+import { ask } from "./ask.js";
 import { h, icon, clear } from "./dom.js";
 import { KIND_ICON } from "./file.js";
 import { processes, watchProcesses } from "./processes.js";
@@ -106,7 +107,7 @@ function terminal(el, params, ark) {
     let info = await ark.windowCall("project_terminal_open", input);
     if (info.ask) {
       const bytes = Number(info.ask.bytes || 0).toLocaleString();
-      if (!confirm(`Copy ${bytes} bytes to ${place}?`)) throw new Error("Copy cancelled");
+      if (!await ask({ title: `Copy this project to ${place}?`, line: `${bytes} bytes`, ok: "Copy" })) throw new Error("Copy cancelled");
       info = await ark.windowCall("project_terminal_open", { ...input, big: true });
     }
     if (info.busy) throw new Error(`Work is running in this project on ${place}`);

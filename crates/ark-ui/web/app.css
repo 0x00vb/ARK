@@ -46,7 +46,7 @@
   --header-icon: 18px;
   --header-face: 28px;
   --rail-tab-height: 34px;
-  --rail-tab-radius: 9px;
+  --rail-tab-radius: 999px;
   --rail-tab-gap: 2px;
   --rail-tab-font-size: 13px;
   --rail-tab-font-weight: 500;
@@ -1804,7 +1804,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .pane-tab-item[data-selected="true"] { background: var(--active); color: var(--text); }
 .pane-tab {
   min-width: 0; height: var(--rail-tab-height); flex: 1;
-  display: inline-flex; align-items: center; padding: 0 0 0 10px;
+  display: inline-flex; align-items: center; padding: 0 0 0 12px;
   border: 0; border-radius: var(--rail-tab-radius); background: transparent; color: inherit;
   font: inherit;
   cursor: pointer;

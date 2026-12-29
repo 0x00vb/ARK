@@ -9,6 +9,8 @@
 
 ### Fixed
 
+- Side pane tabs are capsules, as the other controls are.
+- The side pane has one Details tab, which follows the chat on screen. Each chat opened another.
 - The side panel toggle no longer shows before the pane has a tab. When it or "Open another chat beside" goes away with the keys on it, they move to the button beside it.
 - A turn that answered shows only "Worked for" and the answer. A step it got past, or a restart it went on after, is inside the steps.
 - A notification about an agent is titled with it ("Engineer is waiting for you", "Engineer finished", "Engineer did not finish"), not with its place or the app's name.

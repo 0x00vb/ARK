@@ -307,7 +307,7 @@ const api = {
       : state.summary?.place?.name || "";
     const location = p.projectScoped ? { ...current, session: "" } : current;
     if (p.projectScoped) params = { ...(params || {}), project, place, ...(row ? { agent: row.name } : {}) };
-    const ark = scopedApi(location);
+    const ark = p.follows ? api : scopedApi(location);
     const title = p.projectScoped ? `${p.title} · ${project?.name || "Project"}` : p.title;
     pane.openTab(panelKey(p, location, id), title, p.icon || "box", (el, prm) => p.render(el, prm, ark) || {}, params, {
       wide: !!p.wide, fill: !!p.fill, expandable: !!p.expandable, api: ark, projectScoped: !!p.projectScoped, closesWithProject: !!p.closesWithProject, project: project?.id,
@@ -445,6 +445,8 @@ function shownAgent() {
 /// A panel's tab. A project panel of an agent of this computer is that agent's own: another
 /// agent of the project opens its own.
 function panelKey(panel, location, id) {
+  // One that shows who is on screen is one tab of the window, not one of each chat.
+  if (panel?.follows) return `panel:${id}`;
   const row = panel?.projectScoped ? shownAgent() : null;
   return resourceKey("panel", location, row ? `${id}:${row.name}` : id);
 }
@@ -555,6 +557,7 @@ function scopedApi(location) {
   scoped.openPanel = (id, params) => {
     const panel = registry.panels.get(id);
     if (!panel) return toast(`No panel named ${id}`);
+    if (panel.follows) return api.openPanel(id, params);
     if (panel.projectScoped) {
       const current = currentLocation();
       if (current.runtime !== location.runtime || current.project !== location.project) return toast("Return to the original project to open this panel");
@@ -2697,7 +2700,7 @@ async function bootOnce(again) {
     if (hello.vault) registerVault(window.ark);
     registerGrants(window.ark);
     registerMarketplace(window.ark);
-    window.ark.panel({ id: DETAILS, title: "Details", icon: "chat", render: (el) => identity.panel(el) });
+    window.ark.panel({ id: DETAILS, title: "Details", icon: "chat", follows: true, render: (el) => identity.panel(el) });
     registerPlugins(window.ark);
     registerSkills(window.ark);
     registerDevices(window.ark);

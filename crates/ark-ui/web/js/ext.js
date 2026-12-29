@@ -1,7 +1,8 @@
 import { faceEyes, setAgentIdentity } from "./dom.js";
 // The extension points an app's scripts use, available as `window.ark`:
 //
-//   ark.panel({ id, title, icon, nav, presents, wide, fill, expandable, render(el, params, api) })
+//   ark.panel({ id, title, icon, nav, presents, wide, fill, expandable, follows, render(el, params, api) })
+//                      `follows`: it shows who is on screen, so the window has one tab of it.
 //                      expandable offers a full workspace with the active conversation's
 //                      existing composer and approvals in a floating dock. It does not
 //                      create a conversation or bind the resource to an agent.

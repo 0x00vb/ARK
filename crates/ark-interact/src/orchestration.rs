@@ -266,6 +266,45 @@ pub fn set_schedule(
     Ok(schedule_view(o, &rec))
 }
 
+/// The program outside ARK that made `work` (ADR 0163), if one did: whoever adds an item is the
+/// person, their chat, an agent of the project, or a program. An agent that took a program's
+/// name does not make that program's items its own.
+fn program_of(o: &ark_orchestrate::Orchestrator, work: &WorkItem) -> Option<String> {
+    let by = work.by.as_str();
+    let of_a_program = !by.is_empty()
+        && ![PERSON, ark_orchestrate::CHAT].contains(&by)
+        && (o.agent(by).is_none()
+            || o.tasks().iter().any(|t| t.outside == by)
+            || o.schedules().iter().any(|s| s.task.outside == by));
+    of_a_program.then(|| by.to_string())
+}
+
+/// The task `agent` runs for `work`. A program's item stays work from outside whoever gives it
+/// or changes it, with all its words and in the chat kept for that program.
+fn task_of(
+    o: &ark_orchestrate::Orchestrator,
+    work: &WorkItem,
+    agent: &str,
+) -> anyhow::Result<ark_orchestrate::TaskSpec> {
+    let task = ark_orchestrate::TaskSpec::new(work.title.clone()).item(work.id.clone());
+    let Some(program) = program_of(o, work) else {
+        return Ok(task);
+    };
+    anyhow::ensure!(
+        !o.agent(agent).is_some_and(|a| a.on_program()),
+        "`{agent}` runs on an agent program and takes no work from outside ARK"
+    );
+    let mut task = crate::team::work_of(
+        o,
+        &program,
+        agent,
+        crate::team::words_of(&work.title, &work.note),
+    )
+    .item(work.id.clone());
+    task.report_to = Some(o.outside_thread(agent, &program)?);
+    Ok(task)
+}
+
 /// An item an agent owns starts at its time: one schedule per item, made, moved and removed with
 /// the item. An item with only a day, or one that is the person's, starts nothing.
 /// Work under way keeps the run it has and loses the start still ahead.
@@ -290,19 +329,27 @@ fn start_on_time(o: &ark_orchestrate::Orchestrator, work: &WorkItem) -> anyhow::
     }
     .normalized()
     .map_err(anyhow::Error::msg)?;
-    if o.schedules().iter().any(|s| {
-        s.task.item.as_deref() == Some(work.id.as_str())
-            && s.next_ms().is_some()
-            && s.agent == agent
+    let mut task = task_of(o, work, agent)?;
+    let kept = o
+        .schedules()
+        .into_iter()
+        .find(|s| s.task.item == task.item && s.next_ms().is_some());
+    if kept.as_ref().is_some_and(|s| {
+        s.agent == agent
             && s.when == when
-            && s.task.objective == work.title
+            && s.task.objective == task.objective
+            && s.task.outside == task.outside
     }) {
         return Ok(());
     }
     drop_start(o, &work.id)?;
-    let mut task = ark_orchestrate::TaskSpec::new(work.title.clone())
-        .item(work.id.clone())
-        .report_to(o.default_thread(agent)?);
+    if let Some(kept) = kept {
+        task.after = kept.task.after;
+        task.from_computer |= kept.task.from_computer;
+    }
+    if task.report_to.is_none() {
+        task.report_to = Some(o.default_thread(agent)?);
+    }
     task.reply = true;
     o.schedule_within(agent, task, when, Default::default(), PERSON_SCHEDULES)?;
     Ok(())
@@ -1440,7 +1487,9 @@ pub async fn control(
             let w = o
                 .work_item(&item)
                 .ok_or_else(|| anyhow::anyhow!("no board item `{item}`"))?;
-            let task = ark_orchestrate::TaskSpec::new(w.title.clone()).item(w.id.clone());
+            let mut task = task_of(o, &w, &agent)?;
+            // Its result is read in the chat it runs in.
+            task.report_to = None;
             let task = o.submit(&agent, task)?;
             drop_start(o, &w.id)?;
             ControlOutcome::Submitted { task }

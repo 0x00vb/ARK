@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A task an outside program set asks first after the person changes it, moves its time or gives it to an agent (ADR 0163). It could run without asking, for an agent that acts alone.
+
 ## [0.77.0] - 2026-12-29
 
 ### Added

@@ -708,10 +708,18 @@ fn bounds(o: &Orchestrator, agent: &str) -> Budget {
     Budget::resolve(&Budget::default(), &own)
 }
 
-fn work_of(o: &Orchestrator, program: &str, agent: &str, objective: String) -> TaskSpec {
+pub(crate) fn work_of(o: &Orchestrator, program: &str, agent: &str, objective: String) -> TaskSpec {
     let mut task = TaskSpec::new(objective).budget(bounds(o, agent));
     task.outside = program.to_string();
     task
+}
+
+/// What an agent is asked for a program's item: its title, and its details when they say more.
+pub(crate) fn words_of(title: &str, details: &str) -> String {
+    match details.is_empty() || details == title {
+        true => title.to_string(),
+        false => format!("{title}\n{details}"),
+    }
 }
 
 /// Make what [`check`] decided, for `program`.
@@ -870,11 +878,8 @@ pub async fn apply(
             )?;
             continue;
         }
-        let mut objective = t.title.clone();
-        if !t.details.is_empty() && t.details != t.title {
-            objective = format!("{objective}\n{}", t.details);
-        }
-        let task = work_of(o, program, &t.agent, objective).item(item.id.clone());
+        let task =
+            work_of(o, program, &t.agent, words_of(&t.title, &t.details)).item(item.id.clone());
         let at = match Due::parse(&t.due) {
             Some(Due::At(at)) if at > jiff::Zoned::now() => Some(at),
             _ => None,

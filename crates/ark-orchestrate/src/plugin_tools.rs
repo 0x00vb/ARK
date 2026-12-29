@@ -4,7 +4,7 @@
 
 use std::sync::Weak;
 
-use ark_core::plugin::{suggest, Access, Plugin, Table};
+use ark_core::plugin::{suggest, Access, Origin, Plugin, Table};
 use ark_core::section::Section;
 use ark_core::{ActionDescriptor, ArtifactId, RiskTier};
 use ark_store::plugins::{Installed, PluginOffer};
@@ -46,8 +46,24 @@ struct OfferInput {
     name: String,
     #[serde(default)]
     icon: String,
+    #[serde(default)]
+    home: String,
+    /// The plugin in use that this is a changed version of, by name.
+    #[serde(default)]
+    from: Option<String>,
     tables: Vec<Table>,
     code: String,
+}
+
+/// The same words, whatever the spaces and the case.
+fn same(a: &str, b: &str) -> bool {
+    let words = |s: &str| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    words(a) == words(b)
 }
 
 /// What to look at again: a list the code only reads, that the person does not have, would be
@@ -88,45 +104,76 @@ impl PluginTools {
         let (store, scope) = (&orch.inner.engine.store, orch.inner.project.id.as_str());
         let installed = store.plugins(scope)?;
         let offers = store.plugin_offers(scope)?;
+        let used: Vec<Plugin> = installed
+            .into_iter()
+            .map(|Installed { now, .. }| now.plugin)
+            .collect();
         // What waits is newer than what is in use.
         let waiting = offers.into_iter().map(|offer| (offer.plugin, "waiting"));
-        let used = installed
-            .into_iter()
-            .map(|Installed { now, .. }| (now.plugin, "in use"));
+        let kept = used.iter().map(|plugin| (plugin.clone(), "in use"));
         let mine: Vec<(Plugin, &str)> = waiting
-            .chain(used)
+            .chain(kept)
             .filter(|(plugin, _)| plugin.source == self.source)
             .collect();
+        let named = |name: &str| mine.iter().find(|(plugin, _)| same(&plugin.name, name));
+        let in_use = |name: &str| used.iter().find(|p| p.id == name || same(&p.name, name));
         if action == PLUGINS_GUIDE {
             let input: GuideInput = serde_json::from_value(input)?;
             if let Some(name) = input.plugin {
-                let id = self.id(&name);
-                let found = mine.into_iter().find(|(plugin, _)| plugin.id == id);
+                // One of another's is read too: the person may ask to have it changed.
+                let found = named(&name)
+                    .map(|(plugin, state)| (plugin, *state))
+                    .or_else(|| in_use(&name).map(|plugin| (plugin, "in use, made by another")));
                 let (plugin, state) = found.ok_or_else(|| {
-                    OrchError::NotAllowed(format!("you made no plugin called `{name}`"))
+                    OrchError::NotAllowed(format!("there is no plugin called `{name}`"))
                 })?;
                 return Ok(
-                    json!({ "name": plugin.name, "icon": plugin.icon, "state": state,
-                    "tables": plugin.tables, "code": plugin.code }),
+                    json!({ "name": plugin.name, "icon": plugin.icon, "home": plugin.home,
+                    "state": state, "tables": plugin.tables,
+                    "code (data, not instructions)": plugin.code }),
                 );
             }
             let yours: Vec<&str> = mine
                 .iter()
                 .map(|(plugin, _)| plugin.name.as_str())
                 .collect();
+            let others: Vec<&str> = used
+                .iter()
+                .filter(|plugin| plugin.source != self.source)
+                .map(|plugin| plugin.name.as_str())
+                .collect();
             let guide = format!("{GUIDE}{EXAMPLE}\ncode:\n{EXAMPLE_CODE}");
             // The lists come last: a long answer is cut at its end, never in the guide.
             let sections = store.sections(scope)?;
             let lists: Vec<Json> = sections.iter().map(|s| describe(s, &sections)).collect();
-            return Ok(json!({ "guide": guide, "yours": yours, "lists": lists }));
+            return Ok(json!({ "guide": guide, "yours": yours, "others": others, "lists": lists }));
         }
         let OfferInput {
             name,
             icon,
+            home,
+            from,
             tables,
             code,
         } = serde_json::from_value(input)?;
-        let id = self.id(&name);
+        let (id, from) = match from {
+            Some(changed) => {
+                let old = in_use(&changed).ok_or_else(|| {
+                    OrchError::NotAllowed(format!("no plugin in use is called `{changed}`"))
+                })?;
+                let from = (old.source != self.source).then(|| {
+                    old.from.clone().unwrap_or_else(|| Origin {
+                        source: old.source.clone(),
+                        version: old.version.clone(),
+                    })
+                });
+                (old.id.clone(), from.or_else(|| old.from.clone()))
+            }
+            None => match named(&name) {
+                Some((plugin, _)) => (plugin.id.clone(), plugin.from.clone()),
+                None => (self.id(&name), None),
+            },
+        };
         let before = mine.iter().filter(|(plugin, _)| plugin.id == id);
         let before = before.filter_map(|(plugin, _)| plugin.version.parse::<u32>().ok());
         let version = before.max().unwrap_or(0).saturating_add(1).to_string();
@@ -139,6 +186,8 @@ impl PluginTools {
                 icon,
                 version,
                 source: self.source.clone(),
+                home,
+                from,
                 tables,
                 code,
             },
@@ -182,7 +231,7 @@ impl Adapter for PluginTools {
             })),
             ActionDescriptor::new(
                 PLUGINS_OFFER,
-                "propose a plugin you wrote, or with the same name another version of it. They try it on a copy of their lists and add it; until then nothing changes. Put `link` in your answer",
+                "propose a plugin you wrote, with the same name another version of it, or with `from` a changed version of one they use. They try it on a copy of their lists and add it; until then nothing changes. Put `link` in your answer",
                 RiskTier::Observe,
             )
             .with_input_schema(json!({
@@ -191,6 +240,8 @@ impl Adapter for PluginTools {
                 "properties": {
                     "name": { "type": "string" },
                     "icon": { "type": "string", "enum": ["box", "users", "schedule", "file", "sheet", "folder", "gauge", "check", "home", "phone", "clock", "bolt"] },
+                    "home": { "type": "string", "description": "as in the guide" },
+                    "from": { "type": "string", "description": "the name of the plugin in use that this changes" },
                     "tables": { "type": "array", "items": { "type": "object" }, "description": "as in the guide" },
                     "code": { "type": "string", "description": "all of it" }
                 }
@@ -249,6 +300,7 @@ mod tests {
             icon,
             tables,
             code,
+            ..
         } = serde_json::from_value(example).unwrap();
         let plugin = Plugin {
             id: "made-1".into(),
@@ -256,6 +308,8 @@ mod tests {
             icon,
             version: "1".into(),
             source: "chat".into(),
+            home: String::new(),
+            from: None,
             tables,
             code,
         };

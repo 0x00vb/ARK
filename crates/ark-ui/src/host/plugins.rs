@@ -141,11 +141,13 @@ fn told(version: &Version) -> Value {
         icon,
         version: number,
         source,
+        home,
+        from,
         tables,
         ..
     } = &version.plugin;
     json!({ "id": id, "name": name, "icon": icon, "version": number, "source": source,
-        "tables": tables, "links": version.links })
+        "home": home, "from": from, "tables": tables, "links": version.links })
 }
 
 fn refusal(done: Result<Value, PluginsError>) -> anyhow::Result<Value> {
@@ -190,6 +192,12 @@ impl Host {
                 let row = |installed: &Installed| {
                     let mut row = told(&installed.now);
                     row["before"] = json!(installed.before.as_ref().map(|v| &v.plugin.version));
+                    // What going back gives is a changed one too, not the original.
+                    let changed = installed
+                        .before
+                        .as_ref()
+                        .is_some_and(|v| v.plugin.from.is_some());
+                    row["before_changed"] = json!(changed);
                     if let Err(PluginsError::Refused(why)) =
                         store.plugin_tables(scope, &installed.now.plugin.id)
                     {
@@ -234,7 +242,7 @@ impl Host {
                 plugin.check().map_err(PluginsError::Refused)?;
                 let installed = store.plugins(scope)?;
                 let old = installed.iter().find(|i| i.now.plugin.id == plugin.id);
-                if old.is_some_and(|old| old.now.plugin.source != plugin.source) {
+                if old.is_some_and(|old| old.now.plugin.origin() != plugin.origin()) {
                     return Err(PluginError::OtherSource(plugin.id).into());
                 }
                 let mut links = suggest(&plugin, &store.sections(scope)?);

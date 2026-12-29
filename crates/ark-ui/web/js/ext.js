@@ -31,7 +31,7 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      configuration, not one project's. It is a page of its own, or a part
 //                      of the page it names (`page`: "general" or "agents") or of Advanced
 //                      (`advanced`). A part with nothing to set hides its element.
-//   ark.plugin({ id, name, summary, category, icon, render(el, api) })
+//   ark.plugin({ id, name, summary, category, icon, render(el, api), state?(ark) })
 //                      a trusted app integration in Plugins; render returns optional dispose().
 //                      icon is a bundled same-origin image URL. Listing does not enable it.
 //   ark.modelPicker({ label(model), mark?(model), render(el, { close }) })
@@ -284,6 +284,8 @@ export function installApi(api) {
     },
     plugin(entry) {
       need(entry, ["id", "name", "summary", "category", "icon", "render"], "plugin");
+      // `state(ark)`, when given: `{ installed, label, run?, off? }`, the one button of its row.
+      if (entry.state && typeof entry.state !== "function") throw new Error("Invalid or duplicate plugin");
       if (["id", "name", "summary", "category", "icon"].some(key => typeof entry[key] !== "string" || !entry[key].trim())
           || typeof entry.render !== "function" || registry.plugins.has(entry.id)) throw new Error("Invalid or duplicate plugin");
       const image = new URL(entry.icon, document.baseURI);

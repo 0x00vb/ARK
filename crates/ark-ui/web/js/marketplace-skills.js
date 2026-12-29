@@ -104,7 +104,7 @@ export function skillsMarketplace(el, ark) {
     if (row.installed && !row.update_available) return h("span.market-skill-state", row.error ? "Needs attention" : "Installed");
     if (!row.available) return null;
     const inProgress = pending(row);
-    return h("button.btn.primary.small", { type: "button", "aria-label": `${row.update_available ? "Update" : "Install"} ${row.name}`, disabled: inProgress || !!packageError, onclick: () => act(row, "skill_package_install") }, inProgress ? "Installing…" : row.update_available ? "Update" : "Install");
+    return h("button.btn.small.market-add", { type: "button", "aria-label": `${row.update_available ? "Update" : "Install"} ${row.name}`, disabled: inProgress || !!packageError, onclick: () => act(row, "skill_package_install") }, inProgress ? "Installing…" : row.update_available ? "Update" : "Install");
   }
 
   function status() {

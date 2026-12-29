@@ -189,13 +189,13 @@ test("a list keeps to its place at every width, with few columns or many", async
   }
 });
 
-test("the lists of a plugin and its menu stay on one line", async () => {
+test("the tabs of a plugin and its menu stay on one line", async () => {
   await page.evaluate(() => {
-    document.body.innerHTML = `<div class="pl-page"><div class="sect-head"><nav class="pl-lists">${["Products", "Sales", "Sale lines", "Clients", "Shop"].map((name) => `<button class="btn ghost small">${name}</button>`).join("")}</nav><button class="icon-btn" id="menu">x</button></div></div>`;
+    document.body.innerHTML = `<div class="pl-page"><div class="sect-head pl-head"><div class="pl-tabs">${["Sell", "Products", "Sales", "Clients", "Shop"].map((name) => `<button class="pl-tab-btn">${name}</button>`).join("")}</div><button class="icon-btn" id="menu">x</button></div></div>`;
   });
   for (const width of [320, 390, 640, 1180]) {
     await page.setViewportSize({ width, height: 700 });
-    const at = await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(); return { apart: Math.abs(box("#menu").top + box("#menu").height / 2 - box(".pl-lists").top - box(".pl-lists").height / 2), out: box("#menu").right > innerWidth, over: box(".pl-lists").right > box("#menu").left }; });
+    const at = await page.evaluate(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(); return { apart: Math.abs(box("#menu").top + box("#menu").height / 2 - box(".pl-tabs").top - box(".pl-tabs").height / 2), out: box("#menu").right > innerWidth, over: box(".pl-tabs").right > box("#menu").left }; });
     assert.deepEqual(at, { apart: 0, out: false, over: false }, String(width));
   }
 });
@@ -328,4 +328,45 @@ test("a chart of what the code gives: named, pressed, drawn again in place, and 
     await page.waitForTimeout(80);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), as);
   }
+});
+
+test("rows as large buttons are picked by one press, and a number steps without typing", async () => {
+  await draw([
+    { is: "list", key: "shop", label: "Products", as: "tiles", columns: [{ key: "name", label: "" }, { key: "price", label: "", kind: "money", currency: "USD" }],
+      rows: [{ id: "lamp", values: { name: { text: "Lamp" }, price: { money: 1250 } } }, { id: "rope", wrong: "None left", values: { name: { text: "Rope" }, price: { money: 300 } } }] },
+    { is: "list", key: "cart", label: "Cart", columns: [{ key: "name", label: "Name" }, { key: "many", label: "Many", kind: "number", edit: true, step: true }],
+      rows: [{ id: "lamp", values: { name: { text: "Lamp" }, many: { number: "2" } } }] }]);
+  await page.getByRole("button", { name: /Lamp.*12\.50/ }).click();
+  await page.getByRole("button", { name: "One more Lamp" }).click();
+  await page.getByRole("button", { name: "One less Lamp" }).click();
+  assert.deepEqual((await events()).map((e) => [e.on, e.key, e.row, e.value?.number]), [["press", "shop", "lamp", undefined], ["change", "cart", "lamp", "3"], ["change", "cart", "lamp", "1"]]);
+  assert.match(await page.getByRole("button", { name: /Rope/ }).innerText(), /None left/);
+});
+
+test("a button asks for a new row, a few choices are large, and a column alone is narrow", async () => {
+  await page.setViewportSize({ width: 1200, height: 700 });
+  await page.evaluate(() => { window.opened = []; window.screen_ = null; });
+  await page.evaluate(async () => { const { pluginScreen } = await import("/js/plugin-screen.js"); window.screen_ = pluginScreen(document.querySelector(".pl-screen"), { decimals: {}, event: () => {}, open: (role, fresh) => opened.push([role, fresh]) }); });
+  await draw([{ is: "column", key: "one", side: true, of: [
+    { is: "button", key: "add", text: "Add a product", open: "products", new: true },
+    { is: "choice", key: "how", label: "Paid with", as: "tiles", value: "a", options: [{ id: "a", label: "Cash" }, { id: "b", label: "Card" }] }] }]);
+  await page.getByRole("button", { name: "Add a product" }).click();
+  assert.deepEqual(await page.evaluate(() => opened), [["products", true]]);
+  const [width, high] = await page.evaluate(() => [document.querySelector(".pl-screen > .pl-column").getBoundingClientRect().width, document.querySelector('[data-as="tiles"] .sect-chip').getBoundingClientRect().height]);
+  assert.ok(width <= 420, `${width}`);
+  assert.ok(high >= 56, `${high}`);
+  assert.equal(await draw([{ is: "choice", key: "c", label: "C", as: "huge", options: [] }]), "Unreadable");
+});
+
+test("a line being made centres its number and ends its cross and its amount on one edge", async () => {
+  await draw([{ is: "column", key: "one", side: true, of: [{ is: "list", key: "cart", label: "Cart", remove: true,
+    columns: [{ key: "name", label: "Name" }, { key: "many", label: "Many", kind: "number", edit: true, step: true }, { key: "amount", label: "Amount", kind: "money", currency: "USD" }],
+    rows: [{ id: "lamp", values: { name: { text: "Lamp" }, many: { number: "2" }, amount: { money: 2500 } } }] }] }]);
+  const [align, cross, amount] = await page.evaluate(() => {
+    const cell = document.querySelector('.sect-row > [data-kind="money"]'), range = document.createRange();
+    range.selectNodeContents(cell);
+    return [getComputedStyle(document.querySelector(".pl-edit input")).textAlign, document.querySelector(".pl-remove path").getBoundingClientRect().right, range.getBoundingClientRect().right];
+  });
+  assert.equal(align, "center");
+  assert.ok(Math.abs(cross - amount) <= 2, `${cross} ${amount}`);
 });

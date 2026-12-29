@@ -28,6 +28,21 @@
 
 - `ark.diff` (`lines`, `view`, `onNotes`): one unified diff view, with comments on lines, for an app's own diffs.
 
+### Breaking
+
+- `ark_core::plugin::Plugin` gains `home` and `from`, and `Table` gains `hidden`. Code that builds them by hand adds the fields.
+
+### Added
+
+- A plugin's lists are tabs inside its page, beside its own screen. The tab bar stays, arrow keys move along it, Escape goes back to the screen, and work half done waits.
+- An agent can change a plugin the person uses, also one made by another: a changed version with its own source that takes over the same lists. The person tries it, adds it, and can go back to the original. "Change" in a plugin's menu starts the request in the chat, unsent.
+- Screen parts of a plugin: a list and a choice as large buttons (`as: "tiles"`), minus and plus on a number (`step`), a button that opens a new row (`new`), a narrow column (`side`).
+- An app's plugin may say its state (`ark.plugin({ state })`), for the one button of its row.
+
+### Changed
+
+- Plugins: one list, installed first, one button a row, the whole row opens its details.
+
 ## [0.75.0] - 2026-12-28
 
 ### Breaking

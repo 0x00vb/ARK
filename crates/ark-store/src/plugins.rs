@@ -125,6 +125,10 @@ impl Store {
             tx.save_shapes(&made)?;
             let before = match tx.replaced(&plugin)? {
                 Some(old) if old.now.plugin == plugin => old.before,
+                // A changed one over a changed one: what to go back to is still the original.
+                Some(old) if old.now.plugin.from.is_some() && plugin.from.is_some() => {
+                    old.before.or(Some(old.now))
+                }
                 old => old.map(|old| old.now),
             };
             // One offered since the person looked is another, and still waits.
@@ -339,7 +343,7 @@ impl RecordTransaction<'_> {
     fn replaced(&self, plugin: &Plugin) -> Result<Option<Installed>> {
         let old: Option<Installed> = self.one(PLUGIN, &plugin.id)?;
         match &old {
-            Some(old) if old.now.plugin.source != plugin.source => {
+            Some(old) if old.now.plugin.origin() != plugin.origin() => {
                 Err(PluginError::OtherSource(plugin.id.clone()).into())
             }
             None if self.list_records(PLUGIN)?.len() >= MAX_PLUGINS => {

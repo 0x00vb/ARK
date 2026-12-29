@@ -4422,8 +4422,10 @@ scenarios["plugin-lists"] = async (page) => {
   const project = await page.evaluate(() => window.ark.summary().location.project);
   const op = (op, input = {}) => page.evaluate(([project, op, input]) => window.ark.call("folder_sections", { project, op, input }), [project, op, input]);
   const add = (plugin) => page.evaluate(([plugin, project]) => window.ark.addPlugin(plugin, project), [plugin, project]);
-  const sheet = page.locator(".pl-sheet"), view = page.locator(".pl-page:visible"), panel = view.locator(".sched-panel"), toast = page.locator("#toast");
-  const row = (words) => view.locator(".sect-row", { hasText: words });
+  const sheet = page.locator(".pl-sheet"), view = page.locator(".pl-page:visible"), panel = page.locator(".pl-page:visible > .sect-body > .sched-panel"), toast = page.locator("#toast");
+  const row = (words) => view.locator(".pl-home .sect-row", { hasText: words });
+  const tabs = view.getByRole("tablist"), tab = (name) => tabs.getByRole("tab", { name, exact: true }), chosen = () => tabs.getByRole("tab", { selected: true }).innerText();
+  const listed = (words) => view.locator(".pl-tab.sect .sect-row", { hasText: words }).filter({ visible: true });
   const tool = view.getByRole("textbox", { name: "Tool" }), stock = view.locator('.pl-text[data-as="quiet"]');
   const more = async (item) => { await view.getByRole("button", { name: "More" }).click(); await page.getByRole("menuitem", { name: item, exact: true }).click(); };
   const side = page.locator(".side-row", { hasText: "Lending desk" });
@@ -4455,9 +4457,10 @@ scenarios["plugin-lists"] = async (page) => {
   // It opens, and works on the person's own lists.
   await side.waitFor();
   await view.getByText("Nothing is out").waitFor();
-  // The list made for it is on its page, the person's own stays in the sidebar too.
-  const lists = view.getByRole("navigation", { name: "Lists" }), rowOf = (name) => page.locator(".side-row", { hasText: name });
-  assert.deepEqual(await lists.getByRole("button").allInnerTexts(), ["Tools", "Loans"]);
+  // Its screen and its lists are tabs of one page. The person's own list stays in the sidebar too.
+  const rowOf = (name) => page.locator(".side-row", { hasText: name });
+  assert.deepEqual(await tabs.getByRole("tab").allInnerTexts(), ["Lending desk", "Tools", "Loans"]);
+  assert.equal(await chosen(), "Lending desk");
   assert.deepEqual([await rowOf("Tools").count(), await rowOf("Loans").count()], [1, 0]);
   await tool.fill("drill");
   await page.keyboard.press("Enter");
@@ -4472,8 +4475,12 @@ scenarios["plugin-lists"] = async (page) => {
   await page.keyboard.press("Enter");
   await row("Ladder").waitFor();
   await shot(page, "plugin-page");
-  await lists.getByRole("button", { name: "Loans" }).click();
-  await page.locator(".sect:visible .sect-row", { hasText: "Ladder" }).waitFor();
+  // The screen waits, not started again, while the person is on a list, and the tabs stay.
+  await view.locator(".pl-home .pl").evaluate((e) => { window.screenNow = e; });
+  await tab("Loans").click();
+  await listed("Ladder").waitFor();
+  assert.deepEqual([await chosen(), await tabs.getByRole("tab").count()], ["Loans", 3]);
+  await shot(page, "plugin-tab-list");
   // Out of sight it goes on as it was, and hears later what changed.
   const calls = [];
   const heard = (r) => { if ((r.postData() || "").includes("plugin_call")) calls.push(r); };
@@ -4482,10 +4489,18 @@ scenarios["plugin-lists"] = async (page) => {
   await page.waitForTimeout(400);
   assert.equal(calls.length, 0);
   page.off("request", heard);
-  await side.click();
+  // The keys: arrows along the tabs, Escape back to the screen.
+  await tab("Loans").focus();
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await chosen(), "Tools");
+  await listed("Saw").waitFor();
+  await listed("Saw").focus();
+  await page.keyboard.press("Escape");
+  assert.equal(await chosen(), "Lending desk");
   await stock.filter({ hasText: "Saw 2" }).waitFor();
-  // A row changed by someone else takes neither the press nor the focus from its lists.
-  await lists.getByRole("button", { name: "Loans" }).focus();
+  assert.ok(await view.locator(".pl-home .pl").evaluate((e) => e === window.screenNow));
+  // A row changed by someone else takes neither the press nor the focus from its tabs.
+  await tab("Loans").focus();
   await page.evaluate(() => { window.listButton = document.activeElement; });
   await op("write", { key: "beside", ops: [{ op: "add", section: (await op("list")).sections.find((s) => s.section.title === "Tools").section.id, row: "beside-0", values: { a: { text: "Awl" }, b: { number: "1" } } }] });
   await stock.filter({ hasText: "Awl 1" }).waitFor();
@@ -4532,6 +4547,25 @@ scenarios["plugin-lists"] = async (page) => {
   await more("Back to version 1");
   await view.locator(".pl-screen:not([inert])").waitFor();
   await row("Drill").waitFor();
+
+  // Changed for them by another: the same page and lists, and the way back to the original.
+  const changed = DESK.replace("Nothing is out", "Changed").replace('{ is: "total", key: "fees"', '{ is: "button", key: "add", text: "Add a tool", open: "tools", new: true }, { is: "total", key: "fees"');
+  await add(desk("1", { source: "chat", from: { source: "ARK, here", version: "1" }, code: changed }));
+  await sheet.getByRole("button", { name: "Update" }).click();
+  await sheet.waitFor({ state: "detached" });
+  // A button that asks for a new row lands on its tab, with the row to fill in.
+  await view.getByRole("button", { name: "Add a tool" }).click();
+  assert.equal(await chosen(), "Tools");
+  await view.locator(".pl-tab.sect:visible .sched-panel").waitFor();
+  await page.keyboard.press("Escape");
+  await tab("Lending desk").click();
+  await more("Back to the original");
+  await view.getByRole("button", { name: "Add a tool" }).waitFor({ state: "detached" });
+  await row("Drill").waitFor();
+  // Change writes the request in the chat and sends nothing.
+  await more("Change");
+  await page.waitForFunction(() => document.querySelector("#input").value === "Change my Lending desk plugin: ");
+  await side.click();
   await page.setViewportSize({ width: 390, height: 760 });
   await tool.waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

@@ -132,7 +132,10 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
   function draw() {
     people = [null, ...(task ? store.agents.filter((a) => a.project === task.project && (far || a.online !== false || a.name === task.owner) && (!task.note || (a.place || "") === (task.place || ""))) : store.mine().filter((a) => !note || (a.project === note.project && (a.place || "") === (note.place || ""))))];
     const name = f.agent ? f.agent.title || f.agent.name : "Me";
-    clear(face).append(f.agent ? agentFace(f.agent.name, 72, f.agent.look) : h("span.task-me", icon("person")));
+    // A task of the person's own needs no picture of them.
+    face.hidden = !f.agent;
+    clear(face);
+    if (f.agent) face.append(agentFace(f.agent.name, 72, f.agent.look));
     clear(who).append(h("span.identity-row-label", "Who"), h("span.identity-row-value", h("span", name), far ? null : icon("chevron-down")));
     who.setAttribute("aria-label", `Who: ${name}`);
     clear(when);

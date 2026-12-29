@@ -3326,8 +3326,6 @@ button.ticket-property:disabled { cursor: default; }
 .task-glyph[data-status="done"] { border-color: var(--accent); background: var(--accent); }
 .task-row[data-status="doing"] .task-tick::before { border-color: var(--accent); background: linear-gradient(90deg, transparent 50%, var(--accent) 50%) content-box; padding: 2px; }
 .task-row[data-status="ask"] .task-tick::before { border-color: var(--warn); }
-.task-me { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--hover); }
-.task-me svg { width: 15px; height: 15px; }
 .task-ask { margin: 0; font-size: 13px; color: var(--warn); }
 /* One task or schedule in the side pane, drawn as an agent's details are. */
 .sched-form.identity-panel { margin: 0; padding: 22px 0 16px; gap: 10px; border-radius: 0; background: transparent; box-shadow: none; transition: none; }

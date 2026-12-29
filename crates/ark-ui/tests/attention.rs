@@ -380,6 +380,10 @@ async fn the_terminal_answers_a_question_in_another_project() {
     let asked = wait_for(&mut rx, "the question", |v| v["kind"] == "approval").await;
     // It says where it comes from, for a window in another project ("Always in this project").
     assert_eq!(asked["project"]["name"], "books", "{asked}");
+    assert_eq!(
+        asked["face"]["name"], "scribe",
+        "whose picture a notification shows"
+    );
     chat_in(&host, "test").await;
     let hello = host.call("hello", json!({})).await.unwrap();
     assert_eq!(hello["approvals"][0]["project"]["name"], "books", "{hello}");

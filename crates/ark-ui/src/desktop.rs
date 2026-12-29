@@ -1860,7 +1860,6 @@ fn notify_questions(
     picture: impl Fn(&str, &str) -> Option<Vec<u8>> + Send + 'static,
 ) {
     tauri::async_runtime::spawn(async move {
-        let mut held = None;
         loop {
             let ev = match events.recv().await {
                 Ok(v) => v,
@@ -1889,65 +1888,62 @@ fn notify_questions(
                 ev["who"].as_str().unwrap_or(&name),
             );
             let face = &ev["face"];
-            let image = face["name"]
+            let picture = face["name"]
                 .as_str()
-                .and_then(|agent| picture(agent, face["look"].as_str().unwrap_or("")))
-                .and_then(|bytes| match picture_file(&bytes) {
-                    Ok(file) => Some(file),
-                    Err(error) => {
-                        tracing::warn!(%error, "a notification goes without the agent's picture");
-                        None
-                    }
-                });
-            show_notification(&app, title, body, image.as_ref().map(|f| f.path()));
-            // The system reads the file after this returns: it stays until the next question.
-            held = image.or(held);
+                .and_then(|agent| picture(agent, face["look"].as_str().unwrap_or("")));
+            show_notification(&app, title, body, picture);
         }
     });
 }
 
-fn picture_file(bytes: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
-    let mut file = tempfile::Builder::new().suffix(".webp").tempfile()?;
-    std::io::Write::write_all(&mut file, bytes)?;
-    Ok(file)
-}
-
-/// macOS draws the app's icon in every notification and a picture beside the words, which the
-/// notification plugin has no way to give.
+/// macOS draws the app's icon in every notification and `picture` beside the words, which the
+/// notification plugin has no way to give. Elsewhere, and when that fails, it goes without one.
 fn show_notification(
     app: &tauri::AppHandle,
     title: String,
     body: String,
-    image: Option<&std::path::Path>,
+    picture: Option<Vec<u8>>,
 ) {
+    let plain = |app: &tauri::AppHandle, title: String, body: String| {
+        let shown = app.notification().builder().title(title).body(body).show();
+        if let Err(error) = shown {
+            tracing::warn!(%error, "a notification was not shown");
+        }
+    };
     #[cfg(target_os = "macos")]
-    if let Some(image) = image.and_then(|p| p.to_str()).map(str::to_string) {
-        let id = app.config().identifier.clone();
+    if let Some(picture) = picture {
+        let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            // An error says it is set already: the plugin showed one before.
-            let _ = mac_notification_sys::set_application(if tauri::is_dev() {
-                "com.apple.Terminal"
-            } else {
-                &id
-            });
-            if let Err(error) = mac_notification_sys::Notification::new()
-                .title(&title)
-                .message(&body)
-                .content_image(&image)
-                .send()
-            {
-                tracing::warn!(%error, "a notification was not shown");
+            let id = app.config().identifier.as_str();
+            if let Err(error) = notify_with_picture(id, &title, &body, &picture) {
+                tracing::warn!(%error, "a notification goes without the agent's picture");
+                plain(&app, title, body);
             }
         });
         return;
     }
-    let mut notification = app.notification().builder().title(title).body(body);
-    if let Some(image) = image.and_then(|p| p.to_str()) {
-        notification = notification.icon(image);
-    }
-    if let Err(error) = notification.show() {
-        tracing::warn!(%error, "a notification was not shown");
-    }
+    #[cfg(not(target_os = "macos"))]
+    drop(picture);
+    plain(app, title, body);
+}
+
+/// The system reads the picture's file before `send` returns.
+#[cfg(target_os = "macos")]
+fn notify_with_picture(id: &str, title: &str, body: &str, picture: &[u8]) -> anyhow::Result<()> {
+    let mut file = tempfile::Builder::new().suffix(".webp").tempfile()?;
+    std::io::Write::write_all(&mut file, picture)?;
+    // An error says it is set already: the plugin showed one before.
+    let _ = mac_notification_sys::set_application(if tauri::is_dev() {
+        "com.apple.Terminal"
+    } else {
+        id
+    });
+    mac_notification_sys::Notification::new()
+        .title(title)
+        .message(body)
+        .content_image(&file.path().to_string_lossy())
+        .send()?;
+    Ok(())
 }
 
 /// Keep the window inside the screen it opens on: a size made for a large display is cut to the

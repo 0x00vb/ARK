@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.81.0] - 2026-12-29
+
 ### Breaking
 
 - `ark_orchestrate::UnattendedComputerGrant` and `GrantWindow` are gone, with `Orchestrator::computer_unattended`, `set_computer_unattended` and `revoke_computer_unattended`, and the window calls `computer_unattended_get`, `_set` and `_revoke`. Set the agent's `allow_mutate` (ADR 0181).

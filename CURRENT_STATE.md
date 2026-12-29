@@ -1,3 +1,16 @@
+# Core 0.81.0: one permission per agent, commands in its chat, its steps while it works (2026-12-29)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.81.0 (2026-12-29), over v0.80.0 |
+| Asked | The owner: one permission and not three, commands that work, real output while an agent runs, times in minutes and hours, one Details tab, a board item opens the chat that has it, notifications with the agent's name and picture |
+| Change | ADR 0181 and `CHANGELOG.md` 0.81.0 (Breaking lines there) |
+| Reviews | qa (haiku): fail (no picture in notifications), done; the second review of that part: fail (a lock file of Desktop, a picture deleted before it is read, missing tests), done. `ci.sh` runs every page test file now: nine were not in its list |
+| Walk | Desktop debug build, empty store, a stand-in model: steps while it runs, Auto asks nothing, Ask first asks, `/new`, one tab, light, dark, 390 px. It found the command list over the message box and the news card over menus, both fixed with tests |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit |
+| Not verified | A real notification with the picture, a real phone, two real computers, a live model |
+| Next | Plugins and Studio screens (0.82.0, another session), then the home computer (card ce75efa1) |
+
 # Interface fixes from the audit (branch `polish`) (2026-12-29)
 
 | Item | State |
@@ -11,7 +24,7 @@
 
 | Item | State |
 |---|---|
-| Latest tag | v0.80.0 (2026-12-29), over v0.79.0 |
+| Tag | v0.80.0 (2026-12-29), over v0.79.0 |
 | Found | The owner: agents set to Auto went on asking. A run kept the mode it started with, and a submission kept a copy of the agent's setting |
 | Change | ADR 0163: the setting is read when work starts and while it waits. `ApprovalRequest::person_only` (Breaking): what only the person allows still asks |
 | Reviews | qa (haiku): fail (a Vault sign-in would have run without a question), fixed with a test |

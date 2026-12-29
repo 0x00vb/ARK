@@ -3020,6 +3020,7 @@ fn open_question() -> Question {
             agent: None,
             task: None,
             ask_each_time: false,
+            person_only: false,
             cut_short: false,
             items: Vec::new(),
         },

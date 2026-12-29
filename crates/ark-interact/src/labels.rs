@@ -1010,6 +1010,7 @@ mod tests {
             agent: Some("Alfred".into()),
             task: None,
             ask_each_time: true,
+            person_only: false,
             cut_short: false,
             items: rows
                 .iter()
@@ -1086,6 +1087,7 @@ mod tests {
             agent: None,
             task: None,
             ask_each_time: true,
+            person_only: false,
             cut_short: false,
             items: Vec::new(),
         });
@@ -1110,6 +1112,7 @@ mod tests {
             agent: None,
             task: None,
             ask_each_time: false,
+            person_only: false,
             cut_short: false,
             items: Vec::new(),
         };
@@ -1147,6 +1150,7 @@ mod tests {
             agent: None,
             task: None,
             ask_each_time: false,
+            person_only: false,
             cut_short: false,
             items: Vec::new(),
         };
@@ -1206,6 +1210,7 @@ mod tests {
             agent: None,
             task: None,
             ask_each_time: false,
+            person_only: false,
             cut_short: false,
             items: Vec::new(),
         };
@@ -1250,6 +1255,7 @@ mod tests {
             agent: None,
             task: None,
             ask_each_time: true,
+            person_only: false,
             cut_short: false,
             items: Vec::new(),
         };
@@ -1311,6 +1317,7 @@ mod tests {
                 agent: None,
                 task: None,
                 ask_each_time: true,
+                person_only: false,
                 cut_short: false,
                 items: Vec::new(),
             }),
@@ -1442,6 +1449,7 @@ mod tests {
             agent: None,
             task: None,
             ask_each_time: false,
+            person_only: false,
             cut_short: false,
             items: Vec::new(),
         };

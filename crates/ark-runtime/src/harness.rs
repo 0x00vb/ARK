@@ -2544,6 +2544,7 @@ impl Harness {
             agent: None,
             task: None,
             ask_each_time: desc.ask_each_time || desc.once_a_turn || cut_short || every_time,
+            person_only: desc.person_only,
             cut_short,
             items: ark_core::ApprovalItem::capped(context.items),
         };
@@ -2924,6 +2925,7 @@ impl Harness {
             agent: None,
             task: None,
             ask_each_time: true,
+            person_only: true,
             cut_short: false,
             items: Vec::new(),
         };

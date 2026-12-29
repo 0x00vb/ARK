@@ -655,6 +655,7 @@ pub fn request(call: &Value, folder: &Path, by: &str) -> ApprovalRequest {
                 risk: RiskTier::Mutate,
                 input,
                 ask_each_time: class.is_none(),
+                person_only: false,
                 class: class.unwrap_or_else(|| action.to_string()),
                 preview,
                 agent: None,

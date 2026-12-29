@@ -122,6 +122,12 @@ impl Provider for Model {
                 ("pay.send", json!({})),
             ]));
         }
+        if said.contains("zzvault") {
+            return Ok(step(&[
+                ("process.start", json!({})),
+                ("vault.use", json!({})),
+            ]));
+        }
         if said.contains("zzreplay") {
             return Ok(step(&[
                 ("process.start", json!({})),
@@ -221,6 +227,7 @@ fn world_with(hold: bool, wait: bool) -> World {
             ],
         ),
         ("pay", vec![change("pay.send").person_only()]),
+        ("vault", vec![change("vault.use").asks_first()]),
     ];
     let mut builder = Ark::builder()
         .store_root(dir.path())
@@ -840,6 +847,122 @@ async fn a_scheduled_run_of_an_agent_that_acts_alone_asks_for_what_asks_every_ti
     w.o.wait(&id).await.unwrap();
     assert_eq!(w.ran(), strs(&["process.start"]));
     assert_eq!(w.asked(), strs(&["computer.look", "pay.send"]));
+}
+
+async fn waits_on(w: &World, id: &str, action: &str) {
+    until(action, || {
+        w.o.task(id)
+            .and_then(|t| t.question)
+            .is_some_and(|q| q.request.action == action)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_agent_set_to_auto_stops_asking_in_the_run_under_way() {
+    let w = world_with(false, true);
+    w.agent("ceo", |s| s).await;
+    let s =
+        w.o.schedule(
+            "ceo",
+            TaskSpec::new("zzask"),
+            When::daily_at("02:00").in_zone("UTC"),
+        )
+        .unwrap();
+    let id = w.o.run_schedule_now(&s.id).await.unwrap();
+    waits_on(&w, &id, "process.start").await;
+    // Any other change of the agent answers nothing.
+    w.agent("ceo", |s| s.role("lead")).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(w.ran(), Vec::<String>::new());
+
+    w.agent("ceo", |s| s.allow_mutate(true)).await;
+    waits_on(&w, &id, "computer.look").await;
+    assert_eq!(w.ran(), strs(&["process.start"]));
+    assert_eq!(w.o.questions().len(), 1, "the first question is closed");
+    // What asks every time still waits for the person.
+    w.agent("ceo", |s| s.role("lead").allow_mutate(true)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(w.ran(), strs(&["process.start"]));
+    w.o.cancel_and_wait(&id).await.unwrap();
+}
+
+#[tokio::test]
+async fn what_only_the_person_allows_still_asks_after_the_agent_is_set_to_auto() {
+    let w = world_with(false, true);
+    w.agent("ceo", |s| s).await;
+    let id = w.o.submit("ceo", TaskSpec::new("zzvault")).unwrap();
+    waits_on(&w, &id, "process.start").await;
+    w.agent("ceo", |s| s.allow_mutate(true)).await;
+    waits_on(&w, &id, "vault.use").await;
+    w.agent("ceo", |s| s.role("lead").allow_mutate(true)).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(w.ran(), strs(&["process.start"]));
+    w.o.cancel_and_wait(&id).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_no_given_as_the_agent_is_set_to_auto_stands() {
+    let w = world_with(false, true);
+    w.agent("ceo", |s| s).await;
+    let id = w.o.submit("ceo", TaskSpec::new("zzreplay")).unwrap();
+    waits_on(&w, &id, "process.start").await;
+    w.o.answer(&id, ApprovalDecision::Deny).unwrap();
+    w.agent("ceo", |s| s.allow_mutate(true)).await;
+    w.o.wait(&id).await.unwrap();
+    assert_eq!(w.ran(), strs(&["files.write", "files.edit"]));
+}
+
+#[tokio::test]
+async fn a_chat_in_ask_first_and_work_sent_in_ask_first_still_ask_when_the_agent_is_set_to_auto() {
+    for (chat_mode, handed) in [
+        (ExecutionMode::Manual, None),
+        (ExecutionMode::Auto, Some(ExecutionMode::Manual)),
+    ] {
+        let w = world_with(false, true);
+        w.agent("ceo", |s| s).await;
+        let chat = w.chat("ceo", chat_mode);
+        let mut turn = said("zzreplay").thread(&chat);
+        turn.person = handed.is_none();
+        turn.handed = handed;
+        let id = w.o.submit("ceo", turn).unwrap();
+        waits_on(&w, &id, "process.start").await;
+        w.agent("ceo", |s| s.allow_mutate(true)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(w.ran(), Vec::<String>::new(), "sent in {handed:?}");
+        w.o.cancel_and_wait(&id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn work_that_waited_follows_the_setting_of_when_it_starts() {
+    for auto in [true, false] {
+        let w = world(true);
+        w.agent("ceo", |s| s.allow_mutate(!auto)).await;
+        w.agent("other", |s| s).await;
+        let first = w.o.submit("other", said("zzblock")).unwrap();
+        until("the first runs", || {
+            w.o.task(&first).unwrap().state == TaskState::Running
+        })
+        .await;
+        let s =
+            w.o.schedule(
+                "ceo",
+                TaskSpec::new("zzreplay"),
+                When::daily_at("02:00").in_zone("UTC"),
+            )
+            .unwrap();
+        let id = w.o.run_schedule_now(&s.id).await.unwrap();
+        w.agent("ceo", |s| s.allow_mutate(auto)).await;
+        w.m.block.notify_one();
+        w.o.wait(&id).await.unwrap();
+        let (ran, asked) = if auto {
+            (strs(&REPLAY), Vec::new())
+        } else {
+            (Vec::new(), strs(&REPLAY))
+        };
+        assert_eq!((w.ran(), w.asked()), (ran, asked), "auto: {auto}");
+    }
 }
 
 #[tokio::test]

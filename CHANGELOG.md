@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.80.0] - 2026-12-29
+
+### Breaking
+
+- `ark_runtime::ApprovalRequest` has a new field, `person_only`: a struct literal needs it.
+
+### Fixed
+
+- An agent set to Auto stops asking at once, also in the work under way and for the question on screen. That work asked until it ended (ADR 0163).
+- Work sent to an agent and not started yet follows the agent's Auto or Ask first of when it starts, not of when it was sent.
+
 ## [0.79.0] - 2026-12-29
 
 ### Breaking

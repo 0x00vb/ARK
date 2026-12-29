@@ -1177,6 +1177,7 @@ impl Engine {
             agent: None,
             task: None,
             ask_each_time: true,
+            person_only: descriptor.person_only,
             cut_short: false,
             items: Vec::new(),
         };

@@ -447,6 +447,7 @@ async fn a_change_cut_short_by_a_crash_is_asked_again_whatever_was_granted() {
         agent: None,
         task: None,
         ask_each_time: false,
+        person_only: false,
         cut_short: false,
         items: Vec::new(),
     };

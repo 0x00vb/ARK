@@ -1126,6 +1126,7 @@ async fn a_question_survives_a_restart_and_its_answer_runs_the_call_once() {
         agent: Some("w".into()),
         task: Some("t-dead0005".into()),
         ask_each_time: false,
+        person_only: false,
         cut_short: false,
         items: Vec::new(),
     };

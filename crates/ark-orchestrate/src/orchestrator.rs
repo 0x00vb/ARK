@@ -182,6 +182,7 @@ impl<'a> OrchestratorBuilder<'a> {
         let ticks = ownership::schedule_lock(&engine, project.id.as_str())?;
         let inner = Arc::new_cyclic(|me| Inner {
             me: me.clone(),
+            settings: watch::channel(()).0,
             others: std::sync::RwLock::new(None),
             persons_agents: std::sync::RwLock::new(None),
             stream: format!("orch:{}", project.id),
@@ -1793,6 +1794,8 @@ struct CreationRoom {
 
 pub(crate) struct Inner {
     me: Weak<Inner>,
+    /// Told when an agent's settings change.
+    settings: watch::Sender<()>,
     pub engine: Arc<Engine>,
     /// The person's agents on other computers, when the app links any (ADR 0140).
     others: std::sync::RwLock<Option<Arc<dyn crate::others::OtherAgents>>>,
@@ -3613,6 +3616,7 @@ impl Inner {
             return Err(error);
         }
 
+        self.settings.send_replace(());
         self.emit(EventKind::AgentSpawned {
             agent: spec.name.clone(),
             parent: spec.parent.clone(),
@@ -4454,6 +4458,14 @@ impl Inner {
         (id, rx)
     }
 
+    /// Closes the question `task` waits on to answers. False when an answer is on its way.
+    fn close_question(&self, task: &str) -> bool {
+        let mut st = self.state.lock().unwrap();
+        st.tasks
+            .get_mut(task)
+            .is_some_and(|t| t.answer.take().is_some())
+    }
+
     /// The person answered the question the task's run waits on.
     async fn answered(&self, task: &str, question: &str, decision: ApprovalDecision) {
         let ours = {
@@ -4842,7 +4854,13 @@ impl Inner {
                 .unwrap_or_else(|| agent.scope.clone()),
         );
         match self.prepare_submission(&task, &scope) {
-            Ok(Some(spec)) => agent.spec = spec,
+            // The work keeps the agent as it was when sent, but Auto or Ask first is the person's
+            // setting of now.
+            Ok(Some(spec)) => {
+                let allow_mutate = agent.spec.allow_mutate;
+                agent.spec = spec;
+                agent.spec.allow_mutate = allow_mutate;
+            }
             Ok(None) => {}
             Err(error) => return Attempt::Fatal(error.to_string()),
         }
@@ -5113,11 +5131,7 @@ impl Inner {
         // The person sets whether an agent acts without asking, and that holds whoever sent the
         // work, a program outside ARK included (ADR 0163). An agent that asks gets no Auto
         // through another: not through a group, nor by work handed on in Ask first (ADR 0175).
-        let allow_mutate = spec.allow_mutate
-            && task
-                .handed
-                .is_none_or(|mode| mode == ark_core::ExecutionMode::Auto)
-            && !self.sent_through_group(&task.origin, owner);
+        let allow_mutate = spec.allow_mutate && self.may_act_alone(&task, owner);
         let changes = (allow_mutate && self.approvals.is_none()).then_some(CHANGES_FREE);
         let mut profile = self.agent_profile(spec, &delegates, changes);
         if !turn_on.is_empty() {
@@ -5263,6 +5277,12 @@ impl Inner {
                 Err(error) => return Attempt::Fatal(error.to_string()),
             }
         }
+        // In a chat, what the person set for that chat decides (ADR 0123).
+        let mode = self.task_mode(&task, &agent, &session);
+        let chat_asks = self.approvals.is_some()
+            && !agent.on_program()
+            && self.follows_its_chat(&task)
+            && mode != ark_core::ExecutionMode::Auto;
         let approvals = self.approvals.as_ref().map(|gate| {
             Arc::new(ApprovalGate::new(Arc::new(OnBehalf {
                 orch: self.clone(),
@@ -5270,6 +5290,7 @@ impl Inner {
                 task: id.to_string(),
                 gate: gate.clone(),
                 outside: !task.outside.is_empty(),
+                follows_auto: !agent.on_program() && !chat_asks && self.may_act_alone(&task, owner),
             })))
         });
         let pictures = match self
@@ -5283,12 +5304,6 @@ impl Inner {
             Ok(pictures) => pictures,
             Err(why) => return Attempt::Fatal(why),
         };
-        // In a chat, what the person set for that chat decides (ADR 0123).
-        let mode = self.task_mode(&task, &agent, &session);
-        let chat_asks = self.approvals.is_some()
-            && !agent.on_program()
-            && self.follows_its_chat(&task)
-            && mode != ark_core::ExecutionMode::Auto;
         let allow_mutate = allow_mutate && !chat_asks;
         let mut harness = Harness::new(models.router.clone_view())
             .pictures(pictures)
@@ -6341,6 +6356,14 @@ impl Inner {
             Err(tied) if !tied.is_empty() => crate::names::resolve(query, &live),
             Err(_) => crate::names::resolve(query, &reach),
         }
+    }
+
+    /// Whether who sent `task` lets an agent in Auto act without asking: not work handed on in
+    /// Ask first (ADR 0175), nor work of a group turn that asks (ADR 0117).
+    fn may_act_alone(&self, task: &TaskRecord, owner: &str) -> bool {
+        task.handed
+            .is_none_or(|mode| mode == ark_core::ExecutionMode::Auto)
+            && !self.sent_through_group(&task.origin, owner)
     }
 
     /// Whether any hop of the chain that led to this task went only through a group (no
@@ -7439,11 +7462,33 @@ struct OnBehalf {
     gate: Arc<ApprovalGate>,
     /// An outside program asked for the work: no earlier "always" answers for the person.
     outside: bool,
+    /// The agent set to Auto while this run goes stops asking, as a run that starts then would.
+    follows_auto: bool,
+}
+
+impl OnBehalf {
+    fn in_auto(&self, request: &ApprovalRequest) -> bool {
+        self.follows_auto
+            && !request.ask_each_time
+            && !request.person_only
+            && self.orch.acts_alone(&self.agent)
+    }
+
+    /// Returns when the person sets the agent to Auto while `request` waits.
+    async fn set_to_auto(&self, request: &ApprovalRequest, settings: &mut watch::Receiver<()>) {
+        while settings.changed().await.is_ok() {
+            if self.in_auto(request) {
+                return;
+            }
+        }
+        std::future::pending().await
+    }
 }
 
 #[async_trait::async_trait]
 impl Approver for OnBehalf {
     async fn decide(&self, request: &ApprovalRequest) -> ApprovalDecision {
+        let mut settings = self.orch.settings.subscribe();
         let mut r = request.clone();
         r.agent = Some(self.agent.clone());
         r.task = Some(self.task.clone());
@@ -7457,17 +7502,29 @@ impl Approver for OnBehalf {
         if let Some(d) = self.orch.decided_before(&self.task, &r) {
             return d;
         }
+        if self.in_auto(request) {
+            return ApprovalDecision::AllowOnce;
+        }
         // A grant answers without the person: nothing to wait for.
         if !r.ask_each_time && self.gate.is_granted(&r.class) {
             return self.gate.check(&r).await;
         }
-        let (question, answer) = self.orch.ask(&self.task, &self.agent, &r).await;
+        let (question, mut answer) = self.orch.ask(&self.task, &self.agent, &r).await;
         let decision = tokio::select! {
+            biased;
             d = self.gate.check(&r) => d,
-            Ok(d) = answer => {
+            Ok(d) = &mut answer => {
                 // Answered through the orchestrator (another client, the terminal).
                 self.gate.remember(&r, d);
                 d
+            }
+            () = self.set_to_auto(request, &mut settings) => {
+                // An answer the person gives at the same moment stands.
+                if self.orch.close_question(&self.task) {
+                    ApprovalDecision::AllowOnce
+                } else {
+                    answer.await.unwrap_or(ApprovalDecision::Deny)
+                }
             }
         };
         self.orch.answered(&self.task, &question, decision).await;

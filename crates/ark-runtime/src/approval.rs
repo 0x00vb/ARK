@@ -50,6 +50,10 @@ pub struct ApprovalRequest {
     /// and an answer is never remembered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub ask_each_time: bool,
+    /// Only a person's yes runs it, also where the agent acts without asking
+    /// (`ActionDescriptor::person_only`). A lasting yes may cover it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub person_only: bool,
     /// The same call was under way when the app stopped, so it may already have happened. The
     /// person is asked whatever was granted, and the answer is not remembered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -331,6 +335,7 @@ mod tests {
             agent: None,
             task: None,
             ask_each_time: false,
+            person_only: false,
             cut_short: false,
             items: Vec::new(),
         }

@@ -221,6 +221,7 @@ mod tests {
             agent: Some("scribe".into()),
             task: Some("t-1".into()),
             ask_each_time: false,
+            person_only: false,
             cut_short: false,
             items: Vec::new(),
         };

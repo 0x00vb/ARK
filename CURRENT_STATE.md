@@ -1,3 +1,15 @@
+# Core 0.80.0: an agent set to Auto stops asking at once (2026-12-29)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.80.0 (2026-12-29), over v0.79.0 |
+| Found | The owner: agents set to Auto went on asking. A run kept the mode it started with, and a submission kept a copy of the agent's setting |
+| Change | ADR 0163: the setting is read when work starts and while it waits. `ApprovalRequest::person_only` (Breaking): what only the person allows still asks |
+| Reviews | qa (haiku): fail (a Vault sign-in would have run without a question), fixed with a test |
+| Limit | A run that started in Auto goes on after the agent is set to Ask first |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit |
+| Next | One permission per agent (branch `perm`), page fixes (branch `flow`) |
+
 # Core 0.79.0: moving an agent, photos and a calendar in plugins, bots in Auto (2026-12-29)
 
 | Item | State |

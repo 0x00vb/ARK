@@ -744,18 +744,23 @@ const scenarios = {
       const sidebar = document.querySelector(".sidebar");
       const main = document.querySelector(".main");
       const style = getComputedStyle(sidebar);
+      const panel = document.querySelector(".side-panel");
       return {
         sidebarWidth: Math.round(sidebar.getBoundingClientRect().width),
         sidebarPadding: Math.round(parseFloat(style.paddingLeft)),
+        railWidth: Math.round(document.querySelector(".rail").getBoundingClientRect().width),
+        panelPadding: Math.round(parseFloat(getComputedStyle(panel).paddingLeft)),
+        panelShown: panel.checkVisibility({ visibilityProperty: true }),
         mainLeft: Math.round(main.getBoundingClientRect().left),
         hscroll: document.documentElement.scrollWidth > innerWidth,
       };
     });
-    assert.deepEqual(await wide(), { sidebarWidth: 272, sidebarPadding: 10, mainLeft: 272, hscroll: false });
-    assert.equal(await page.locator(".destinations, #toggle-sidebar").count(), 0, "no fixed rail, no hide button");
+    // The sidebar is the rail (52) and the list beside it (272).
+    assert.deepEqual(await wide(), { sidebarWidth: 324, sidebarPadding: 0, railWidth: 52, panelPadding: 10, panelShown: true, mainLeft: 324, hscroll: false });
+    assert.equal(await page.locator(".destinations, #toggle-sidebar").count(), 0, "no hide button");
     await page.keyboard.press(process.platform === "darwin" ? "Meta+b" : "Control+b");
     await page.waitForTimeout(350);
-    assert.deepEqual(await wide(), { sidebarWidth: 0, sidebarPadding: 0, mainLeft: 0, hscroll: false });
+    assert.deepEqual(await wide(), { sidebarWidth: 52, sidebarPadding: 0, railWidth: 52, panelPadding: 10, panelShown: false, mainLeft: 52, hscroll: false });
     assert.ok(await page.locator("#reveal-sidebar").isVisible(), "the title bar shows it again");
 
     await page.setViewportSize({ width: 720, height: 800 });
@@ -767,6 +772,8 @@ const scenarios = {
       sidebarLeft: Math.round(document.querySelector(".sidebar").getBoundingClientRect().left),
       sidebarWidth: Math.round(document.querySelector(".sidebar").getBoundingClientRect().width),
       sidebarPadding: Math.round(parseFloat(getComputedStyle(document.querySelector(".sidebar")).paddingLeft)),
+      railWidth: Math.round(document.querySelector(".rail").getBoundingClientRect().width),
+      panelPadding: Math.round(parseFloat(getComputedStyle(document.querySelector(".side-panel")).paddingLeft)),
       mainBottom: Math.round(document.querySelector(".main").getBoundingClientRect().bottom),
       hscroll: document.documentElement.scrollWidth > innerWidth,
     }));
@@ -775,7 +782,7 @@ const scenarios = {
     await page.click("#reveal-sidebar");
     await page.waitForTimeout(350);
     const open = await state();
-    assert.deepEqual(open, { compact: "true", drawer: "open", sidebarLeft: 0, sidebarWidth: 272, sidebarPadding: 10, mainBottom: 800, hscroll: false });
+    assert.deepEqual(open, { compact: "true", drawer: "open", sidebarLeft: 0, sidebarWidth: 324, sidebarPadding: 0, railWidth: 52, panelPadding: 10, mainBottom: 800, hscroll: false });
     for (const button of await page.locator("#search-chats, #new-agent").all()) {
       const box = await button.boundingBox();
       assert.ok(box.width >= 32 && box.height >= 32, JSON.stringify(box));
@@ -791,8 +798,10 @@ const scenarios = {
     assert.equal(restored.compact, "false");
     assert.equal(restored.drawer, "");
     assert.equal(restored.sidebarLeft, 0);
-    assert.equal(restored.sidebarWidth, 0);
+    assert.equal(restored.sidebarWidth, 52);
     assert.equal(restored.sidebarPadding, 0);
+    assert.equal(restored.railWidth, 52);
+    assert.equal(restored.panelPadding, 10);
     assert.equal(restored.hscroll, false);
   },
 
@@ -901,7 +910,7 @@ const scenarios = {
 // esc does not deny it.
 async function agents(page) {
   await page.evaluate(() => window.ark.view({ id: "board", title: "Board", nav: true, render: (el) => el.append("the board") }));
-  const tab = page.locator('.sidebar-view[data-view="board"]');
+  const tab = page.locator('#sidebar-views [data-view="board"]');
   await tab.click();
   assert.equal(await page.locator("#stage").isVisible(), true);
   assert.equal(await page.locator("#scroller").isVisible(), false);
@@ -1200,7 +1209,7 @@ async function board(page) {
   // A window wide enough for the pane to show the three columns side by side.
   await page.setViewportSize({ width: 1440, height: 900 });
   // No fixed place for it: the rail has no Board and the sidebar lists agents only.
-  assert.equal(await page.locator('.sidebar-view[data-view="board"]').count(), 0);
+  assert.equal(await page.locator('#sidebar-views [data-view="board"]').count(), 0);
   await page.locator("#input").fill("plan chapter 3");
   await page.keyboard.press("Enter");
   const bd = page.locator(".pane-view.bd");
@@ -1618,8 +1627,8 @@ async function imageFailure(page) {
 }
 scenarios["image-failure"] = imageFailure;
 
-// ADR 0034: a run changes one file and removes another. Each card of that turn puts the file
-// back as it was before the turn, and the changed one can take the turn's version back.
+// ADR 0034: a run changes one file and removes another. The answer's changed files open beside
+// it, each puts its file back as it was before the turn, and can take the turn's version back.
 async function restore(page) {
   await manual(page);
   const run = async (text) => {
@@ -1631,16 +1640,19 @@ async function restore(page) {
     await page.waitForTimeout(150);
   };
   const read = (path) => page.evaluate((p) => window.ark.call("file_read", { path: p }).then((f) => f.text, (e) => `error: ${e.message}`), path);
+  const rows = page.locator(".turn-diff section");
   await run("Write the notes.");
   // A new file has nothing to put back.
   assert.equal(await page.locator(".turn").last().locator(".file-restore").count(), 0);
-
   await run("Rewrite the notes and drop the old file.");
-  const turn = page.locator(".turn").last();
-  const notes = turn.locator(".file-item", { has: page.locator(".file-card[title$=\"notes.md\"]") });
-  const old = turn.locator(".file-item", { has: page.locator(".file-card[title$=\"old.md\"]") });
-  assert.equal(await old.locator(".file-card-sub").innerText(), "Removed");
-  assert.equal(await old.locator(".file-card").isDisabled(), true);
+  const line = page.locator(".turn").last().locator(".turn-changes");
+  assert.equal(await line.innerText(), "2 files changed");
+  await line.click();
+  const notes = rows.filter({ has: page.locator('.turn-diff-name[title$="notes.md"]') });
+  const old = rows.filter({ has: page.locator('.turn-diff-name[title$="old.md"]') });
+  await old.locator(".turn-diff-tag", { hasText: "Removed" }).waitFor();
+  assert.deepEqual(await notes.locator(".git-ln .git-code").allTextContents(), ["one", "two"], "the diff of this answer");
+  assert.deepEqual(await old.locator(".git-ln .git-code").allTextContents(), ["old"]);
   assert.equal(await read("notes.md"), "two\n");
 
   await notes.locator(".file-restore").click();
@@ -1651,17 +1663,43 @@ async function restore(page) {
   assert.equal(await read("notes.md"), "two\n");
 
   // The removed file comes back and opens; there was nothing to undo.
+  assert.equal(await old.locator(".turn-diff-open").isHidden(), true);
   await old.locator(".file-restore").click();
   await old.locator(".file-restore").waitFor({ state: "hidden" });
   assert.equal(await read("old.md"), "old\n");
-  await old.locator(".file-card").click();
-  await page.locator(".reader .md-page").waitFor();
-  await page.locator(".reader .reader-close").click();
+  await old.locator(".turn-diff-open").click();
+  await page.locator(".md-page", { hasText: "old" }).first().waitFor();
+  await page.locator(".pane-tab", { hasText: "Changed files" }).click();
+
+  // A file changed since the answer is not written over; the second step does it.
+  await page.evaluate(() => window.ark.call("file_write", { path: "notes.md", text: "mine\n" }));
+  await notes.locator(".file-restore").click();
+  await notes.locator("..").getByText("This file changed since this answer.").first().waitFor();
+  assert.equal(await read("notes.md"), "mine\n");
+  await notes.getByRole("button", { name: "Restore notes.md anyway" }).click();
+  await notes.locator(".file-restore", { hasText: "Undo" }).waitFor();
+  assert.equal(await read("notes.md"), "one\n");
+
+  // Undo is still there once the pane was closed and opened again.
+  await page.getByRole("button", { name: "Close Changed files" }).click();
+  await rows.first().waitFor({ state: "detached" });
+  await page.locator(".turn").last().locator(".turn-changes").click();
+  await notes.locator(".file-restore", { hasText: "Undo" }).click();
+  await notes.locator(".file-restore", { hasText: "Restore" }).waitFor();
+  assert.equal(await read("notes.md"), "mine\n");
+  await notes.locator(".file-restore").click();
+  await notes.getByRole("button", { name: "Restore notes.md anyway" }).click();
+  await notes.locator(".file-restore", { hasText: "Undo" }).click();
+  await notes.locator(".file-restore", { hasText: "Restore" }).waitFor();
 
   // A view of the file open beside the conversation follows a restore.
   await page.evaluate(() => window.ark.openFile("notes.md"));
-  await page.locator(".md-page h1, .md-page p", { hasText: "two" }).first().waitFor();
+  await page.locator(".md-page h1, .md-page p", { hasText: "mine" }).first().waitFor();
+  await page.locator(".pane-tab", { hasText: "Changed files" }).click();
   await notes.locator(".file-restore").click();
+  await notes.getByRole("button", { name: "Restore notes.md anyway" }).click();
+  await notes.locator(".file-restore", { hasText: "Undo" }).waitFor();
+  await page.locator(".pane-tab", { hasText: "notes.md" }).click();
   await page.locator(".md-page p", { hasText: "one" }).first().waitFor();
 }
 scenarios.restore = restore;
@@ -2600,7 +2638,7 @@ scenarios.plugins = plugins;
 // Plugins is a global destination. An unavailable broker is a visible account state, never an
 // empty search result, and Settings has no duplicate Plugins or Connections sections.
 async function marketplace(page) {
-  const destination = page.locator('.sidebar-view[data-view="marketplace"]');
+  const destination = page.locator('#sidebar-views [data-view="marketplace"]');
   await destination.waitFor();
   assert.equal(await destination.getAttribute("aria-label"), "Plugins");
   await destination.click();
@@ -3266,7 +3304,7 @@ async function chatWorkspacePolish(page) {
     const app = document.querySelector("#app");
     const topbar = document.querySelector(".topbar");
     const views = document.querySelector("#view-tabs");
-    const proof = document.querySelector('.sidebar-view[data-view="project-view-proof"]');
+    const proof = document.querySelector('#sidebar-views [data-view="project-view-proof"]');
     const account = document.querySelector("#open-settings");
     const browserHeight = Math.round(topbar.getBoundingClientRect().height);
     app.dataset.shell = "desktop";
@@ -3284,13 +3322,13 @@ async function chatWorkspacePolish(page) {
       proofLabel: proof.getAttribute("aria-label"),
       accountParent: account.parentElement.className,
       accountLabel: account.getAttribute("aria-label"),
-      sidebarMaterial: getComputedStyle(document.querySelector(".sidebar")).backgroundColor,
+      sidebarMaterial: getComputedStyle(document.querySelector(".side-panel")).backgroundColor,
     };
   });
   assert.deepEqual(shell, {
     browserHeight: 52, nativeHeight: 52,
     titleDisplay: "flex", titleName: true, titleRecent: true, titleBarViewsHidden: true, proofParent: "sidebar-views",
-    proofLabel: "Proof", accountParent: "sidebar-foot-row", accountLabel: "Settings",
+    proofLabel: "Proof", accountParent: "rail", accountLabel: "Settings",
     sidebarMaterial: "rgb(247, 247, 246)",
   });
   await shot(page, "chat-workspace-shell");
@@ -3330,7 +3368,7 @@ async function chatWorkspacePolish(page) {
   assert.equal(await tile.evaluate((el) => getComputedStyle(el).transitionProperty), "background-color, color, scale", "hover changes colour only, press scales");
 
   await page.locator("#close-pane").click();
-  const proofDestination = page.locator('.sidebar-view[data-view="project-view-proof"]');
+  const proofDestination = page.locator('#sidebar-views [data-view="project-view-proof"]');
   assert.equal(await proofDestination.isVisible(), true);
   await shot(page, "chat-workspace-polish");
 
@@ -3436,8 +3474,8 @@ async function waiting(page) {
   const dot = await page.locator("#reveal-sidebar").evaluate((b) => b.hasAttribute("data-waiting") && getComputedStyle(b, "::after").content !== "none" && getComputedStyle(b).display !== "none");
   assert.ok(dot, "the sidebar button shows the dot");
   await page.evaluate(() => { document.querySelector("#app").dataset.sidebar = "open"; });
-  const order = await page.evaluate(() => [...document.querySelector(".sidebar-top").children].map((b) => b.id));
-  assert.deepEqual(order.slice(0, 2), ["notifications", "search-chats"], "left of Search");
+  const order = await page.evaluate(() => [...document.querySelector(".sidebar-top").children].map((b) => b.id || b.className));
+  assert.deepEqual(order, ["panel-title", "notifications", "search-chats", "new-agent"], "left of Search");
   await bell.click();
   const rows = page.locator(".notify-menu .waiting .wait-row");
   await rows.first().waitFor();
@@ -3723,7 +3761,7 @@ scenarios["narrow-pane"] = narrowPane;
 // ADR 0045: the Computer is off until the person turns it on, in Plugins (Turn on, Turn off),
 // or by Allow when an agent asks mid-task; the turn then goes on in the app.
 async function computerSwitch(page) {
-  const destination = page.locator('.sidebar-view[data-view="marketplace"]');
+  const destination = page.locator('#sidebar-views [data-view="marketplace"]');
   const row = page.locator('.market-row[data-id="capability:computer"]');
   const state = () => page.evaluate(async () => (await window.ark.call("capabilities")).find((c) => c.id === "computer")?.state);
   await destination.click();
@@ -4185,7 +4223,7 @@ scenarios.sections = async (page) => {
   const base = (await op("list")).sections.find((s) => s.section.id === made).section.rev;
   await op("offer", { proposal: "edit", section: made, base_rev: base, changes: [{ change: "add_field", field: { id: "note", label: "Note", kind: "text" } }] });
   await bar.getByText("Adds Note").waitFor();
-  assert.deepEqual(await page.locator(".side-row").evaluateAll((all) => all.map((r) => [r.innerText.trim().split("\n")[0], !r.querySelector(".side-row-count").hidden])), [["Clients", false], ["Payments", true]], "the list with the change says it waits");
+  assert.deepEqual(await page.locator(".side-row").evaluateAll((all) => all.map((r) => [r.querySelector(".side-row-name").textContent, !r.querySelector(".side-row-count").hidden])), [["Clients", false], ["Payments", true]], "the list with the change says it waits");
   await shot(page, "sections-offer-edit");
   await bar.getByRole("button", { name: "Save" }).click();
   await bar.waitFor({ state: "hidden" });
@@ -4412,8 +4450,10 @@ scenarios["plugin-lists"] = async (page) => {
   const project = await page.evaluate(() => window.ark.summary().location.project);
   const op = (op, input = {}) => page.evaluate(([project, op, input]) => window.ark.call("folder_sections", { project, op, input }), [project, op, input]);
   const add = (plugin) => page.evaluate(([plugin, project]) => window.ark.addPlugin(plugin, project), [plugin, project]);
-  const sheet = page.locator(".pl-sheet"), view = page.locator(".pl-page:visible"), panel = view.locator(".sched-panel"), toast = page.locator("#toast");
-  const row = (words) => view.locator(".sect-row", { hasText: words });
+  const sheet = page.locator(".pl-sheet"), view = page.locator(".pl-page:visible"), panel = page.locator(".pl-page:visible > .sect-body > .sched-panel"), toast = page.locator("#toast");
+  const row = (words) => view.locator(".pl-home .sect-row", { hasText: words });
+  const tabs = view.getByRole("tablist"), tab = (name) => tabs.getByRole("tab", { name, exact: true }), chosen = () => tabs.getByRole("tab", { selected: true }).innerText();
+  const listed = (words) => view.locator(".pl-tab.sect .sect-row", { hasText: words }).filter({ visible: true });
   const tool = view.getByRole("textbox", { name: "Tool" }), stock = view.locator('.pl-text[data-as="quiet"]');
   const more = async (item) => { await view.getByRole("button", { name: "More" }).click(); await page.getByRole("menuitem", { name: item, exact: true }).click(); };
   const side = page.locator(".side-row", { hasText: "Lending desk" });
@@ -4445,9 +4485,10 @@ scenarios["plugin-lists"] = async (page) => {
   // It opens, and works on the person's own lists.
   await side.waitFor();
   await view.getByText("Nothing is out").waitFor();
-  // The list made for it is on its page, the person's own stays in the sidebar too.
-  const lists = view.getByRole("navigation", { name: "Lists" }), rowOf = (name) => page.locator(".side-row", { hasText: name });
-  assert.deepEqual(await lists.getByRole("button").allInnerTexts(), ["Tools", "Loans"]);
+  // Its screen and its lists are tabs of one page. The person's own list stays in the sidebar too.
+  const rowOf = (name) => page.locator(".side-row", { hasText: name });
+  assert.deepEqual(await tabs.getByRole("tab").allInnerTexts(), ["Lending desk", "Tools", "Loans"]);
+  assert.equal(await chosen(), "Lending desk");
   assert.deepEqual([await rowOf("Tools").count(), await rowOf("Loans").count()], [1, 0]);
   await tool.fill("drill");
   await page.keyboard.press("Enter");
@@ -4462,8 +4503,12 @@ scenarios["plugin-lists"] = async (page) => {
   await page.keyboard.press("Enter");
   await row("Ladder").waitFor();
   await shot(page, "plugin-page");
-  await lists.getByRole("button", { name: "Loans" }).click();
-  await page.locator(".sect:visible .sect-row", { hasText: "Ladder" }).waitFor();
+  // The screen waits, not started again, while the person is on a list, and the tabs stay.
+  await view.locator(".pl-home .pl").evaluate((e) => { window.screenNow = e; });
+  await tab("Loans").click();
+  await listed("Ladder").waitFor();
+  assert.deepEqual([await chosen(), await tabs.getByRole("tab").count()], ["Loans", 3]);
+  await shot(page, "plugin-tab-list");
   // Out of sight it goes on as it was, and hears later what changed.
   const calls = [];
   const heard = (r) => { if ((r.postData() || "").includes("plugin_call")) calls.push(r); };
@@ -4472,10 +4517,18 @@ scenarios["plugin-lists"] = async (page) => {
   await page.waitForTimeout(400);
   assert.equal(calls.length, 0);
   page.off("request", heard);
-  await side.click();
+  // The keys: arrows along the tabs, Escape back to the screen.
+  await tab("Loans").focus();
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await chosen(), "Tools");
+  await listed("Saw").waitFor();
+  await listed("Saw").focus();
+  await page.keyboard.press("Escape");
+  assert.equal(await chosen(), "Lending desk");
   await stock.filter({ hasText: "Saw 2" }).waitFor();
-  // A row changed by someone else takes neither the press nor the focus from its lists.
-  await lists.getByRole("button", { name: "Loans" }).focus();
+  assert.ok(await view.locator(".pl-home .pl").evaluate((e) => e === window.screenNow));
+  // A row changed by someone else takes neither the press nor the focus from its tabs.
+  await tab("Loans").focus();
   await page.evaluate(() => { window.listButton = document.activeElement; });
   await op("write", { key: "beside", ops: [{ op: "add", section: (await op("list")).sections.find((s) => s.section.title === "Tools").section.id, row: "beside-0", values: { a: { text: "Awl" }, b: { number: "1" } } }] });
   await stock.filter({ hasText: "Awl 1" }).waitFor();
@@ -4522,6 +4575,48 @@ scenarios["plugin-lists"] = async (page) => {
   await more("Back to version 1");
   await view.locator(".pl-screen:not([inert])").waitFor();
   await row("Drill").waitFor();
+
+  // Changed for them by another: the same page and lists, and the way back to the original.
+  const changed = DESK.replace("Nothing is out", "Changed").replace('{ is: "total", key: "fees"', '{ is: "button", key: "add", text: "Add a tool", open: "tools", new: true }, { is: "total", key: "fees"');
+  await add(desk("1", { source: "chat", from: { source: "ARK, here", version: "1" }, code: changed }));
+  await sheet.getByRole("button", { name: "Update" }).click();
+  await sheet.waitFor({ state: "detached" });
+  // A button that asks for a new row lands on its tab, with the row to fill in.
+  await view.getByRole("button", { name: "Add a tool" }).click();
+  assert.equal(await chosen(), "Tools");
+  await view.locator(".pl-tab.sect:visible .sched-panel").waitFor();
+  await page.keyboard.press("Escape");
+  await tab("Lending desk").click();
+  await more("Back to the original");
+  await view.getByRole("button", { name: "Add a tool" }).waitFor({ state: "detached" });
+  await row("Drill").waitFor();
+  // One made before the version they have says so, and they pick. A field it could only read
+  // before and writes now is new.
+  const stale = desk("2", { source: "chat", from: { source: "ARK, here", version: "0" }, code: changed });
+  stale.tables[0].fields[2].fixed = false;
+  await add(stale);
+  await sheet.getByText("Made from version 0. Yours is version 1.").waitFor();
+  assert.match((await sheet.locator(".pl-does").allInnerTexts()).join(" "), /New.*Copies and Fee/);
+  await shot(page, "plugin-sheet-older");
+  await sheet.getByRole("button", { name: "Keep mine" }).click();
+  await sheet.waitFor({ state: "detached" });
+  assert.equal(await sheet.getByRole("button", { name: "Replace mine" }).count(), 0);
+  // Also where the list is one it adds to: the words would be the same, so they say which.
+  const kept = desk("2");
+  kept.tables[1].fields[3].fixed = true;
+  await add(kept);
+  await sheet.getByRole("button", { name: "Update" }).click();
+  await sheet.waitFor({ state: "detached" });
+  await add(desk("3"));
+  await sheet.getByText("now also Fee").waitFor();
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached" });
+  await more("Back to version 1");
+  await row("Drill").waitFor();
+  // Change writes the request in the chat and sends nothing.
+  await more("Change");
+  await page.waitForFunction(() => document.querySelector("#input").value === "Change my Lending desk plugin: ");
+  await side.click();
   await page.setViewportSize({ width: 390, height: 760 });
   await tool.waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -4674,7 +4769,12 @@ scenarios.documents = async (page) => {
   const order = async (...want) => { await page.waitForFunction((want) => JSON.stringify([...document.querySelectorAll(".side-kept .side-row-name")].map((e) => e.textContent)) === JSON.stringify(want), want).catch(async () => assert.deepEqual(await names(), want)); };
   const menu = async (at, item) => { await at.click({ button: "right" }); await page.getByRole("menuitem", { name: item, exact: true }).click(); };
 
-  await page.locator('.side-row[data-view="documents"]').click();
+  // Listed nowhere in the sidebar: the palette opens it.
+  assert.equal(await page.locator('.sidebar [data-view="documents"]').count(), 0);
+  const openDocuments = () => page.evaluate(() => window.ark.openView("documents"));
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
+  await page.locator(".palette-input").fill("Documents");
+  await page.locator(".palette-item", { hasText: "Documents" }).first().click();
   await row("Prices.csv").waitFor();
   const listed = await docs.locator(".docs-name").allInnerTexts();
   assert.equal(listed.length, 3, `a text file is not a document: ${listed}`);
@@ -4709,16 +4809,17 @@ scenarios.documents = async (page) => {
     await window.ark.call("folder_sections", { project, op: "save", input: { offer: offers[0].offer.id } });
     return shape.id;
   }, await project());
-  await order("Prices.csv", "Clients");
+  // Sections are in the rail, notes and files over the agents, each in its own order.
+  await order("Clients", "Prices.csv");
   await page.locator('.side-row[data-view="notes"]').click();
   await menu(page.locator(".note-item", { hasText: "Trip to Rosario" }), "Show in sidebar");
-  await order("Prices.csv", "Clients", "Trip to Rosario");
+  await order("Clients", "Prices.csv", "Trip to Rosario");
 
   // Their order, by the menu and by dragging.
   await menu(kept.filter({ hasText: "Trip to Rosario" }), "Move up");
-  await order("Prices.csv", "Trip to Rosario", "Clients");
+  await order("Clients", "Trip to Rosario", "Prices.csv");
   await page.waitForTimeout(200);
-  const [from, to] = [await kept.nth(2).boundingBox(), await kept.nth(0).boundingBox()];
+  const [from, to] = [await kept.nth(2).boundingBox(), await kept.nth(1).boundingBox()];
   await page.mouse.move(from.x + 40, from.y + 10);
   await page.mouse.down();
   await page.mouse.move(to.x + 40, to.y + 12, { steps: 6 });
@@ -4773,7 +4874,7 @@ scenarios.documents = async (page) => {
   // What did not answer is not "none", and asking again finds them.
   const silent = (route) => (route.request().postData()?.includes('"folder_documents"') ? route.abort() : route.continue());
   await page.route("**/rpc", silent);
-  await page.locator('.side-row[data-view="documents"]').click();
+  await openDocuments();
   await page.getByText("Not everything answered").waitFor();
   await page.waitForTimeout(700);
   await shot(page, "documents-silent");
@@ -4781,7 +4882,7 @@ scenarios.documents = async (page) => {
   await page.getByRole("button", { name: "Look again" }).click();
   await row("Prices.csv").waitFor();
 
-  await page.locator('.side-row[data-view="documents"]').click();
+  await openDocuments();
   await row("Prices.csv").waitFor();
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForTimeout(250);

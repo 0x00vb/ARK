@@ -32,6 +32,9 @@ function marketplace(el, ark) {
   const body = h("div.market-body");
   const notice = h("div.market-notice", { role: "status" });
   const skillBody = h("div", { hidden: true, id: "market-skills", role: "tabpanel", "aria-labelledby": "market-skills-tab" });
+  const search = h("input.market-search", { type: "search", placeholder: "Search plugins", "aria-label": "Search plugins", oninput: () => { query = search.value; draw(); } });
+  // What a plugin of the app says the person has of it, by id.
+  const states = new Map();
   body.id = "market-plugins";
   body.setAttribute("role", "tabpanel"); body.setAttribute("aria-labelledby", "market-plugins-tab");
   let skillControl = null;
@@ -43,6 +46,7 @@ function marketplace(el, ark) {
   function choose(index) {
     tabs.forEach((tab, at) => { tab.setAttribute("aria-selected", String(at === index)); tab.tabIndex = at === index ? 0 : -1; });
     body.hidden = index !== 0; skillBody.hidden = index !== 1;
+    search.hidden = index !== 0 || !!selected;
     if (index === 1 && !skillControl) skillControl = skillsMarketplace(skillBody, ark);
   }
   const kinds = h("div.market-types", { role: "tablist", "aria-label": "Catalog type" }, tabs);
@@ -99,6 +103,12 @@ function marketplace(el, ark) {
         unavailableReason: capability.why,
       })) : [];
     const appPlugins = [...registry.plugins.values()].map(entry => ({ ...entry, id: `app:${entry.id}`, source: "app" }));
+    await Promise.all(appPlugins.filter((entry) => entry.state).map(async (entry) => {
+      // One that cannot say is not taken for one they have.
+      const state = await Promise.resolve().then(() => entry.state(ark)).catch((error) => { console.error(error); return { installed: false, label: "Set up" }; });
+      states.set(entry.id, state);
+    }));
+    if (!alive || current !== generation) return;
     offers = [...appPlugins, ...managed, ...local];
     loading = false;
     draw();
@@ -158,26 +168,33 @@ function marketplace(el, ark) {
     }
   };
 
-  const switchButton = (entry, size = ".small") => {
+  const switchButton = (entry, size = ".small", look = "") => {
     const label = entry.on ? "Turn off" : "Turn on";
-    return h(`button.btn${entry.on ? ".ghost" : ".primary"}${size}.market-switch`, {
+    return h(`button.btn${look}${size}.market-switch`, {
       type: "button", "aria-label": `${label} ${entry.name}`, disabled: connecting.has(entry.id), onclick: () => turn(entry),
     }, label);
   };
 
+  const show = (entry) => { selected = entry; draw(); };
+
+  /// One action a row, all of one weight. What is done already is said dimmed.
   const action = (entry) => {
-    if (entry.source === "app") return h("button.btn.ghost.small", { type: "button", "aria-label": `Open ${entry.name}`, onclick: () => { selected = entry; draw(); } }, "Open");
+    if (entry.source === "app") {
+      const state = states.get(entry.id), label = state?.label || "Open";
+      // With nothing to run, its details hold the first step.
+      return h("button.btn.small.market-add", { type: "button", "aria-label": `${label} ${entry.name}`, disabled: !!state?.off, onclick: () => (state?.run ? state.run() : show(entry)) }, label);
+    }
     if (entry.switch) return switchButton(entry);
-    if (entry.connection?.state === "connected") return h("button.btn.ghost.small", { type: "button", disabled: true }, "Connected");
+    if (entry.connection?.state === "connected") return h("button.btn.small.market-add", { type: "button", disabled: true }, "Connected");
     const pending = connecting.has(entry.id);
-    const button = h("button.btn.primary.small.market-add", { type: "button", "aria-label": `Connect ${entry.name}` }, pending ? "Connecting…" : "Connect");
+    const button = h("button.btn.small.market-add", { type: "button", "aria-label": `Connect ${entry.name}` }, pending ? "Connecting…" : "Connect");
     button.disabled = pending || entry.unavailable || (entry.source === "managed" && !!connectionsError);
     button.onclick = () => connect(entry);
     return button;
   };
 
   const row = (entry) => h("div.market-row", { "data-id": entry.id },
-    h("button.market-open", { type: "button", onclick: () => { selected = entry; draw(); }, "aria-label": `View ${entry.name}` },
+    h("button.market-open", { type: "button", onclick: () => show(entry), "aria-label": `View ${entry.name}` },
       entryIcon(entry), h("span.market-copy", h("strong", entry.name), h("small", entry.summary))), action(entry));
 
   const emptyState = () => {
@@ -205,37 +222,22 @@ function marketplace(el, ark) {
   };
 
   const clearSearch = () => {
-    query = "";
-    drawCatalog();
-    body.querySelector(".market-search")?.focus();
+    query = search.value = "";
+    draw();
+    search.focus();
   };
 
+  /// What the person has already: on, connected, or an app's own unless it says it is not.
+  const has = (entry) => (entry.source === "app" ? states.get(entry.id)?.installed !== false : entry.switch ? entry.on : entry.connection?.state === "connected");
+
   const drawCatalog = () => {
-    const focused = el.contains(document.activeElement) && document.activeElement.classList.contains("market-search");
-    const start = focused ? document.activeElement.selectionStart : null;
-    const end = focused ? document.activeElement.selectionEnd : null;
     const filtered = offers.filter((entry) => `${entry.name} ${entry.summary} ${entry.category}`.toLowerCase().includes(query.toLowerCase()));
     const catalog = h("div.market-catalog");
-    for (const category of [...new Set(filtered.map((entry) => entry.category))]) {
-      const categoryEntries = filtered.filter((entry) => entry.category === category);
-      catalog.append(h("h2.market-heading", category), h("div.market-grid", categoryEntries.map(row)));
+    for (const [title, group] of [["Installed", filtered.filter(has)], ["Available", filtered.filter((entry) => !has(entry))]]) {
+      if (group.length) catalog.append(h("section", h("h2.market-heading", title), h("div.market-grid", group.map(row))));
     }
     if (!filtered.length) catalog.append(emptyState());
-    const search = h("input.market-search", { type: "search", placeholder: "Search plugins", "aria-label": "Search plugins", value: query });
-    search.addEventListener("input", () => {
-      query = search.value;
-      drawCatalog();
-    });
-    clear(body).append(
-      h("div.market-top", search),
-      catalog,
-      ...catalogStatus(),
-      notice,
-    );
-    if (focused) {
-      search.focus();
-      search.setSelectionRange(start, end);
-    }
+    clear(body).append(catalog, ...catalogStatus(), notice);
   };
 
   const drawDetail = (entry) => {
@@ -284,6 +286,7 @@ function marketplace(el, ark) {
     detailControl?.dispose?.();
     detailControl = null;
     mountedAppId = null;
+    search.hidden = !!selected || body.hidden;
     if (selected) drawDetail(offers.find(entry => entry.id === selected.id) || selected);
     else drawCatalog();
   };
@@ -297,7 +300,7 @@ function marketplace(el, ark) {
   });
   visibility.observe(el, { attributes: true, attributeFilter: ["hidden"] });
   if (el.parentElement) visibility.observe(el.parentElement, { attributes: true, attributeFilter: ["hidden"] });
-  el.append(kinds, body, skillBody);
+  el.append(h("div.market-bar", kinds, search), body, skillBody);
   draw();
   load();
   return { refresh: () => Promise.all([load(), skillControl?.refresh()]), dispose() { alive = false; skillControl?.dispose(); generation += 1; visibility.disconnect(); detailControl?.dispose?.(); detailControl = null; } };

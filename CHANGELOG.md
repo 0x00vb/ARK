@@ -12,6 +12,39 @@
 
 - `per_agent::Owner` has a new field, `caller` (`Caller::default()` for a chat). `TaskRecord` has a new field, `from_computer`.
 
+## [0.76.0] - 2026-12-29
+
+### Breaking
+
+- `ark_orchestrate::AgentThread` has a new field, `model`: a struct literal needs it (`None`).
+- `ark_core::plugin::Plugin` gains `home` and `from`, and `Table` gains `hidden`. Code that builds them by hand adds the fields.
+- `Engine::restore_file` takes what it expects the file to be (`Expect`) and answers `Restored::Done` or `Restored::Changed`. The window's `file_restore` needs `expect` or `force`.
+
+### Added
+
+- `ark.diff` (`lines`, `view`, `onNotes`): one unified diff view, with comments on lines, for an app's own diffs.
+- A plugin's lists are tabs inside its page, beside its own screen. The tab bar stays, arrow keys move along it, Escape goes back to the screen, and work half done waits.
+- An agent can change a plugin the person uses, also one made by another: a changed version with its own source that takes over the same lists. The person tries it, adds it, and can go back to the original. "Change" in a plugin's menu starts the request in the chat, unsent.
+- Screen parts of a plugin: a list and a choice as large buttons (`as: "tiles"`), minus and plus on a number (`step`), a button that opens a new row (`new`), a narrow column (`side`).
+- An app's plugin may say its state (`ark.plugin({ state })`), for the one button of its row.
+
+### Changed
+
+- Under an answer, the project files it changed are one line ("3 files changed") instead of a card each. It opens that answer's changes beside the chat, file by file, with Restore and Restore all. A file changed since that answer is not written over without a second step. Spreadsheets, documents, PDFs, images and other files made to open or send stay cards.
+- A rail of icons beside the sidebar's list holds Chats, Now, Plan, Notes, your sections and plugins, the app's views and your account. Hiding the list keeps the rail (ADR 0180).
+- Documents is no longer listed in the sidebar. Search (⌘K) and links open it.
+- With every project shown, the agents under the faces are grouped under their project's name.
+- An agent's chats show under it only while they matter: working, waiting for you, finished and not seen, or used in the last 3 hours, at most 3, each with its model's mark. The arrow that opened them is gone.
+- Send is always in the message box, off while there is nothing to send.
+- A page stylesheet that styles `.sidebar`, `.sidebar-foot-row` or `.profile` needs a look: the list is `.side-panel`, the rail is `.rail`, and `--rail-bg` and `--panel-bg` paint them.
+- Under an answer, the project files it changed are one line ("3 files changed") instead of a card each. It opens that answer's changes beside the chat, file by file, with Restore and Restore all. Spreadsheets, documents, PDFs, images and other files made to open or send stay cards.
+- Plugins: one list, installed first, one button a row, the whole row opens its details.
+
+### Fixed
+
+- Work that names a file and is answered in one line with no call made is sent back once, also when a program, a schedule or another agent gave it. A model that said it could not read the file ended the task as done.
+- Settings, Computers: no "null" in Add a computer.
+
 ## [0.75.0] - 2026-12-28
 
 ### Breaking

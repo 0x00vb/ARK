@@ -1,4 +1,4 @@
-// What the person keeps in the sidebar under the main rows, in their order: sections, plugins,
+// What the person keeps in the sidebar, in their order: sections, plugins,
 // notes and documents. A preference of this browser for one runtime. A section and a plugin are
 // there until they are hidden, the others once they are shown.
 
@@ -8,6 +8,8 @@ const KEY = "ark-rows:";
 const SECTION = "section:", PLUGIN = "plugin:";
 /// What is there without being asked for.
 const STANDS = new Set(["section", "plugin"]);
+/// Sections and plugins are buttons of the rail; notes and files are rows of the list.
+const inRail = (row) => STANDS.has(row.kind);
 
 const sameRow = (a, b) => a.kind === b.kind && (a.kind === "file"
   ? a.project === b.project && a.place === b.place && a.path === b.path && a.session === b.session
@@ -104,15 +106,19 @@ export function keptItems(kept, { sections, plugin, note, open }) {
   });
   const drawn = items.map((item) => item.row);
   const move = (row, to) => { if (to && !kept.move(row, to)) kept.failed(); };
-  return items.map((item, i) => ({
-    ...item,
-    key: JSON.stringify(item.row),
-    open: () => open[item.row.kind](item.row),
-    moveTo: (key) => move(item.row, items.find((other) => JSON.stringify(other.row) === key)?.row),
-    menu: () => [
-      i > 0 ? { label: "Move up", run: () => move(item.row, drawn[i - 1]) } : null,
-      i < drawn.length - 1 ? { label: "Move down", run: () => move(item.row, drawn[i + 1]) } : null,
-      item.waits ? null : kept.item(item.row),
-    ],
-  }));
+  return items.map((item) => {
+    const peers = drawn.filter((row) => inRail(row) === inRail(item.row)), i = peers.indexOf(item.row);
+    return {
+      ...item,
+      key: JSON.stringify(item.row),
+      rail: inRail(item.row),
+      open: () => open[item.row.kind](item.row),
+      moveTo: (key) => move(item.row, items.find((other) => JSON.stringify(other.row) === key)?.row),
+      menu: () => [
+        i > 0 ? { label: "Move up", run: () => move(item.row, peers[i - 1]) } : null,
+        i < peers.length - 1 ? { label: "Move down", run: () => move(item.row, peers[i + 1]) } : null,
+        item.waits ? null : kept.item(item.row),
+      ],
+    };
+  });
 }

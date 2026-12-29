@@ -64,7 +64,9 @@ use ark_interact::trace::interpret;
 use ark_interact::{Effect, Interaction, Labels, PendingApproval, TurnControl};
 use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault, VaultError};
 use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
-use ark_sdk::prelude::ark_runtime::{instructions, learn::Signal, STATE_DIGEST_ITEMS};
+use ark_sdk::prelude::ark_runtime::{
+    instructions, learn::Signal, Expect, Restored, STATE_DIGEST_ITEMS,
+};
 use ark_sdk::prelude::*;
 use base64::Engine as _;
 use serde::Serialize;
@@ -4064,16 +4066,27 @@ impl Host {
             }
             O::FileVersion => crate::files::version(&workspace, self.resource_path(&r, &input)),
             O::FileRestore => {
-                let restored = self
-                    .engine
-                    .restore_file(&scope, &ArtifactId(s("artifact")))?;
-                self.files_changed(&scope, std::slice::from_ref(&restored.path));
-                self.learn_in(
-                    scope.as_str(),
-                    Signal::Undone {
-                        path: restored.path.clone(),
-                    },
-                );
+                let id = ArtifactId(s("artifact"));
+                // `check` only says whether this version is the one a restore put back.
+                if input["check"] == true {
+                    let last = self.engine.restored(&scope, &id)?;
+                    return Ok(json!({
+                        "restored": last.is_some(), "undo": last.and_then(|last| last.undo),
+                    }));
+                }
+                let expect = match (input["force"] == true, input.get("expect")) {
+                    (true, _) => Expect::Anything,
+                    (false, Some(Value::String(version))) => {
+                        Expect::Version(ArtifactId(version.clone()))
+                    }
+                    (false, Some(Value::Null)) => Expect::Gone,
+                    _ => anyhow::bail!("Reload the window to restore files"),
+                };
+                let restored = self.engine.restore_file(&scope, &id, &expect)?;
+                if let Restored::Done { path, .. } = &restored {
+                    self.files_changed(&scope, std::slice::from_ref(path));
+                    self.learn_in(scope.as_str(), Signal::Undone { path: path.clone() });
+                }
                 Ok(serde_json::to_value(restored)?)
             }
             O::UploadParts => {

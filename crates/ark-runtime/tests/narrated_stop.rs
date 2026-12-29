@@ -459,6 +459,38 @@ async fn work_a_program_hands_over_keeps_a_one_line_first_reply() {
 }
 
 #[tokio::test]
+async fn work_that_names_a_file_and_ends_with_no_call_is_sent_back_once() {
+    // Live, codex:gpt-6-luna, 2026-12-29 (t-62df5ec7): one step, no call, and the task was done.
+    let task = "Read board/evidence/team/TEAM.md. Then write board/evidence/team/CTO.md, one page.";
+    let gave_up = "I couldn't read `TEAM.md` because the file action wasn't available. I haven't changed anything.";
+    let r = run_first_note(
+        true,
+        false,
+        task,
+        vec![
+            reply(gave_up, vec![]),
+            reply("", vec![read("TEAM.md")]),
+            reply("Five changes, the first one is the store.", vec![]),
+        ],
+    )
+    .await;
+    assert!(r.requests.len() >= 3, "{}", r.requests.len());
+    assert_ne!(r.answer, gave_up);
+    let r = run_first_note(
+        true,
+        false,
+        "See https://example.com/a/page.html and say if 3/4.5 is more than and/or",
+        vec![reply("It is less.", vec![])],
+    )
+    .await;
+    assert_eq!(
+        r.requests.len(),
+        1,
+        "an address is not a file of the project"
+    );
+}
+
+#[tokio::test]
 async fn an_answer_sent_back_for_an_unwritten_file_is_shown_once() {
     // Live, claude:sonnet: the person saw the first answer and then the corrected one.
     let wrong = "Saved a.md and b.md.";

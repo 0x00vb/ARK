@@ -995,3 +995,144 @@ async fn an_agent_offers_its_own_plugins_and_nobody_elses() {
     assert_eq!(now[0].plugin.id, first.plugin.id);
     assert_ne!(now[0].plugin.source, now[1].plugin.source);
 }
+
+#[tokio::test]
+async fn an_agent_offers_a_changed_one_of_a_plugin_made_by_another() {
+    let load = |name: &str| calls(vec![("load_action", json!({ "name": name }))]);
+    let desk = |code: &str, from: Option<&str>| {
+        let mut plugin = json!({ "name": "Desk", "home": "Lend", "code": code, "tables": [
+            { "role": "things", "title": "Things", "access": "write", "fields": [{ "name": "name", "label": "Name", "kind": "text" }] }] });
+        if let Some(from) = from {
+            plugin["from"] = json!(from);
+        }
+        plugin
+    };
+    let model = Script::new(
+        "m",
+        vec![
+            load("plugins.offer"),
+            calls(vec![(
+                "plugins.offer",
+                desk("ark.on(() => {}) // hers", None),
+            )]),
+            answer("Done."),
+        ],
+    );
+    let f = fixture(model.clone());
+    let o = orch(&f, vec![]);
+    for name in ["ann", "ben"] {
+        o.spawn(AgentSpec::new(name)).await.unwrap();
+    }
+    let said = |text: &str| {
+        let mut task = TaskSpec::new(text);
+        task.person = true;
+        task
+    };
+    o.run("ann", said("make me a desk")).await.unwrap();
+    let (store, scope) = (&f.ark.engine().store, f.project.id.as_str());
+    let hers = store.plugin_offers(scope).unwrap().remove(0).plugin;
+    let links = ark_core::plugin::suggest(&hers, &store.sections(scope).unwrap());
+    store
+        .install_plugin(scope, hers.clone(), links.clone(), None)
+        .unwrap();
+
+    model.push(vec![
+        load("plugins.guide"),
+        calls(vec![("plugins.guide", json!({ "plugin": "desk" }))]),
+        load("plugins.offer"),
+        calls(vec![(
+            "plugins.offer",
+            desk("ark.on(() => {}) // with a tip", Some("Desk")),
+        )]),
+        answer("Done."),
+    ]);
+    o.run("ben", said("add a tip to my desk")).await.unwrap();
+    assert!(
+        model.texts().iter().any(|seen| seen.contains("// hers")),
+        "it reads what it changes"
+    );
+    let changed = store.plugin_offers(scope).unwrap().remove(0).plugin;
+    assert_eq!(changed.id, hers.id);
+    assert_ne!(changed.source, hers.source);
+    let from = changed.from.clone().unwrap();
+    assert_eq!(
+        (from.source, from.version),
+        (hers.source.clone(), "1".into())
+    );
+    assert_eq!(changed.home, "Lend");
+    // Nothing changed until the person adds it, and they can go back.
+    assert_eq!(store.plugins(scope).unwrap()[0].now.plugin, hers);
+    let done = store.install_plugin(scope, changed, links, None).unwrap();
+    assert_eq!(done.before.unwrap().plugin, hers);
+}
+
+/// The code of a real selling screen is longer than one card of a result. Set `ARK_PLUGIN_CODE`
+/// to read a consumer's own.
+#[tokio::test]
+async fn a_long_plugin_is_read_whole_and_one_read_in_part_is_not_changed() {
+    let long = match std::env::var("ARK_PLUGIN_CODE") {
+        Ok(path) => std::fs::read_to_string(path).unwrap(),
+        Err(_) => format!(
+            "{}// the last line\n",
+            "ark.send({ keep: \"a \\\"quoted\\\" word\" });\n".repeat(1_200)
+        ),
+    };
+    assert!(long.len() > 12_000);
+    let last = long.trim_end().lines().last().unwrap().to_string();
+    let load = |name: &str| calls(vec![("load_action", json!({ "name": name }))]);
+    let read = |page: u32| {
+        calls(vec![(
+            "plugins.guide",
+            json!({ "plugin": "Desk", "page": page }),
+        )])
+    };
+    // Each try is another call, so none is taken for a repeat.
+    let offer = |n: u32| {
+        calls(vec![(
+            "plugins.offer",
+            json!({ "name": "Desk", "from": "Desk", "code": format!("ark.on(() => {{}}) // {n}"), "tables": [
+                { "role": "things", "title": "Things", "fields": [{ "name": "name", "label": "Name", "kind": "text" }] }] }),
+        )])
+    };
+    for code in [long.clone(), long.repeat(3)] {
+        let model = Script::new("m", vec![]);
+        let f = fixture(model.clone());
+        let o = orch(&f, vec![]);
+        o.spawn(AgentSpec::new("ben")).await.unwrap();
+        let (store, scope) = (&f.ark.engine().store, f.project.id.as_str());
+        let theirs: ark_core::plugin::Plugin = serde_json::from_value(json!({
+            "id": "desk", "name": "Desk", "version": "1", "source": "Them", "code": code,
+            "tables": [{ "role": "things", "title": "Things", "fields": [{ "name": "name", "label": "Name", "kind": "text" }] }] }))
+        .unwrap();
+        store
+            .install_plugin(scope, theirs, Default::default(), None)
+            .unwrap();
+        let pages = code.len().div_ceil(32 << 10) as u32;
+        let mut steps = vec![
+            load("plugins.offer"),
+            offer(0),
+            load("plugins.guide"),
+            read(1),
+        ];
+        if pages > 1 {
+            steps.push(offer(1));
+        }
+        steps.extend((2..=pages).map(read));
+        steps.extend([offer(2), answer("Done.")]);
+        model.push(steps);
+        let mut task = TaskSpec::new("add a tip to my desk");
+        task.person = true;
+        o.run("ben", task).await.unwrap();
+        let seen = model.texts().join("\n");
+        assert!(
+            seen.contains("read all of it first"),
+            "nothing read, nothing changed"
+        );
+        assert!(
+            seen.contains(serde_json::to_string(&last).unwrap().trim_matches('"')),
+            "the end of the code"
+        );
+        assert!(!seen.contains("get_evidence on this result"), "not cut");
+        assert_eq!(store.plugin_offers(scope).unwrap().len(), 1);
+    }
+}

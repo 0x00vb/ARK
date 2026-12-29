@@ -6,7 +6,7 @@ import { contextMenu } from "./context-menu.js";
 import { registry } from "./ext.js";
 import { ICONS } from "./icons.js";
 import { livePlugin } from "./plugin-live.js";
-import { SECTION } from "./sections.js";
+import { SECTION, sectionInside } from "./sections.js";
 import { shownFields } from "./section-values.js";
 
 export const PLUGIN = "plugin:";
@@ -131,20 +131,82 @@ export function registerPluginViews(ark, { sections, kept, call, agents }) {
 function pluginView(el, ark, { store, sections, kept, call, key }) {
   el.classList.add("pl-page");
   const more = h("button.icon-btn", { type: "button", "aria-label": "More", "aria-haspopup": "menu", onclick: (e) => contextMenu(e, more, items()) }, icon("more"));
-  const stage = h("div.pl-stage");
+  // Its own screen and its lists, all in one frame, so the way from one to another stays in sight.
+  const tabs = h("div.pl-tabs", { role: "tablist" });
+  const home = h("div.pl-tab.pl-home", { role: "tabpanel", id: `pl-${key}-home` });
+  const stage = h("div.pl-stage", home);
   const panel = h("div.sched-panel", { hidden: true });
-  // What it works with is one press away, so those rows do not fill the sidebar.
-  const lists = h("nav.pl-lists", { "aria-label": "Lists" });
-  let named = "";
-  const nameLists = () => {
-    const shown = listsOf(at || { tables: [], links: {} }).flatMap(({ id }) => { const title = sections.find(id)?.section.title; return title ? [{ id, title }] : []; });
-    // The same buttons stay: a press or the focus is on one while rows change.
-    if (named === (named = JSON.stringify(shown))) return;
-    clear(lists).append(...shown.map(({ id, title }) => h("button.btn.ghost.small", { type: "button", onclick: () => void ark.openView(SECTION + id) }, title)));
-  };
-
-  el.append(h("div.sect-head", lists, more), h("div.sect-body", stage, panel));
+  el.append(h("div.sect-head.pl-head", tabs, more), h("div.sect-body", stage, panel));
   let at = store.find(key), live = null, blocked = null;
+  // By role: `{ section, el, button, view }`. The screen of its own is "".
+  const lists = new Map();
+  let current = "", hidden = false, missed = false;
+  const counted = new Intl.NumberFormat();
+  const tabButton = (role, title) => h("button.pl-tab-btn", { type: "button", role: "tab", id: `pl-${key}-tab-${role || "home"}`, "aria-controls": `pl-${key}-${role || "home"}`, onclick: () => select(role) }, title);
+  const mainTab = tabButton("", "");
+  home.setAttribute("aria-labelledby", mainTab.id);
+  /// The lists a person may visit: its tables that are a place, as they are called here.
+  const places = () => (at?.tables || []).filter((t) => !t.hidden).flatMap((t) => {
+    const section = at.links[t.role]?.section, title = section && sections.find(section)?.section.title;
+    return title ? [{ role: t.role, section, title }] : [];
+  });
+  let drawn = "";
+  const drawTabs = () => {
+    const now = places(), name = at ? at.home || at.name : "";
+    // The same buttons stay: a press or the focus is on one while rows change.
+    if (drawn === (drawn = JSON.stringify([name, now]))) return;
+    mainTab.textContent = name;
+    for (const [role, list] of lists) {
+      if (now.some((t) => t.role === role && t.section === list.section)) continue;
+      list.view?.dispose?.(); list.el.remove(); list.button.remove(); lists.delete(role);
+    }
+    for (const { role, section, title } of now) {
+      const list = lists.get(role) || { section, button: tabButton(role, title), el: h("div.pl-tab", { role: "tabpanel", id: `pl-${key}-${role}`, hidden: true }), view: null };
+      list.button.textContent = title;
+      list.el.setAttribute("aria-labelledby", list.button.id);
+      lists.set(role, list);
+      stage.append(list.el);
+    }
+    const wanted = [mainTab, ...now.map((t) => lists.get(t.role).button)];
+    wanted.forEach((button, i) => { if (tabs.children[i] !== button) tabs.insertBefore(button, tabs.children[i] || null); });
+    tabs.hidden = wanted.length < 2;
+    select(lists.has(current) ? current : "");
+  };
+  /// Shows a tab. `params` go to a list: a row of it to open, or a new one.
+  function select(role, params) {
+    const was = current;
+    current = role;
+    for (const [at_, button] of [["", mainTab], ...[...lists].map(([r, l]) => [r, l.button])]) {
+      button.setAttribute("aria-selected", String(at_ === role));
+      button.tabIndex = at_ === role ? 0 : -1;
+      if (at_ === role) button.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    }
+    home.hidden = role !== "";
+    for (const [r, list] of lists) list.el.hidden = r !== role;
+    const list = lists.get(role);
+    if (!list) { if (missed && was !== role) live?.changed(); missed = false; return; }
+    if (!list.view) list.view = sectionInside(list.el, within, { store: sections, kept, id: list.section, params: params || undefined, count: counted });
+    else if (params) list.view.update(params);
+    else if (was !== role) list.view.refresh();
+  }
+  /// What a list asks to open stays in the frame when it is one of these.
+  const within = Object.assign(Object.create(ark), {
+    openView: (id, params) => {
+      const found = [...lists].find(([, list]) => SECTION + list.section === id);
+      return found ? void select(found[0], params) : ark.openView(id, params);
+    },
+  });
+  tabs.onkeydown = (e) => {
+    const all = [...tabs.children], now = all.indexOf(document.activeElement);
+    const to = e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : e.key === "ArrowLeft" ? (now + all.length - 1) % all.length : e.key === "ArrowRight" ? (now + 1) % all.length : -1;
+    if (now < 0 || to < 0) return;
+    e.preventDefault(); all[to].click(); all[to].focus();
+  };
+  // Escape is one step back: from a list to the screen.
+  el.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !current || e.defaultPrevented) return;
+    e.preventDefault(); select(""); mainTab.focus();
+  });
   const ask = (op, input) => store.ask(at.project, op, input);
   const failed = (error) => ark.toast(error.refused ? reason(error.refused) : "Not saved. Try again.");
 
@@ -152,7 +214,7 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
   const refused = (why) => {
     blocked = why;
     const line = why.code === "not_linked" ? h("button.btn.primary.small", { type: "button", onclick: link }, "Choose") : h("button.btn.small", { type: "button", onclick: run }, "Try again");
-    clear(stage).append(h("div.pl-stopped", h("p", why.code === "not_linked" ? reason(why) : "This did not open."), line));
+    clear(home).append(h("div.pl-stopped", h("p", why.code === "not_linked" ? reason(why) : "This did not open."), line));
   };
   const run = () => {
     if (live && !blocked) return live.restart();
@@ -166,15 +228,21 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
         write: (value) => { try { localStorage.setItem(slot, JSON.stringify(value)); } catch { localStorage.removeItem(slot); } },
       },
       refused,
-      list: (role) => { const id = at?.tables.some((t) => t.role === role) && at.links[role]?.section; if (id) void ark.openView(SECTION + id); },
+      list: (role, fresh) => {
+        if (lists.has(role)) { select(role, fresh ? { new: true } : null); lists.get(role).button.focus(); return; }
+        const id = at?.tables.some((t) => t.role === role) && at.links[role]?.section;
+        if (id) void ark.openView(SECTION + id, fresh ? { new: true } : undefined);
+      },
     });
-    clear(stage).append(live.element);
+    clear(home).append(live.element);
   };
 
   const items = () => [
+    // The request is written in the chat, unsent: the person says what to change.
+    { label: "Change", run: () => void ark.compose(`Change my ${at.name} plugin: `, { append: true }) },
     { label: "Changes", run: () => void changes() },
     { label: "Lists it uses", run: link },
-    at.before ? { label: `Back to version ${at.before}`, run: () => void ask("restore", { plugin: at.id }).then(() => store.refresh()).catch(failed) } : null,
+    at.before ? { label: at.from && !at.before_changed ? "Back to the original" : `Back to version ${at.before}`, run: () => void ask("restore", { plugin: at.id }).then(() => store.refresh()).catch(failed) } : null,
     kept.item({ kind: "plugin", id: key }),
     { label: `Remove ${at.name}`, danger: true, run: () => void remove() },
   ];
@@ -192,8 +260,8 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
       for (const row of aside) kept.show(row, true);
       reread();
       const back = async () => {
-        const { icon, version, source, tables, code, links } = was;
-        try { await store.ask(project, "install", { plugin: { id, name, icon, version, source, tables, code }, links }); for (const row of aside) kept.show(row, false, slot); await reread(); void ark.openView(PLUGIN + slot); } catch (error) { failed(error); }
+        const { icon, version, source, home, from, tables, code, links } = was;
+        try { await store.ask(project, "install", { plugin: { id, name, icon, version, source, home, from, tables, code }, links }); for (const row of aside) kept.show(row, false, slot); await reread(); void ark.openView(PLUGIN + slot); } catch (error) { failed(error); }
       };
       ark.toast(`${name} is gone. Its lists stay.`, was ? { action: { label: "Undo", run: () => void back() } } : undefined);
     } catch (error) { failed(error); }
@@ -227,28 +295,31 @@ function pluginView(el, ark, { store, sections, kept, call, key }) {
     await draw();
   }
 
-  const shape = (p) => JSON.stringify([p.version, p.links]);
+  const shape = (p) => JSON.stringify([p.source, p.version, p.links]);
   // The window keeps the page while its row is there, and says when it is out of sight. A plugin
   // goes on there, so a sale half done waits; one that was removed ends.
-  let hidden = false, missed = false;
   store.on(() => {
     const now = store.find(key);
     if (!now) { live?.stop(); live = at = null; panel.hidden = true; return; }
     const other = !at || shape(now) !== shape(at) || !!blocked && !now.refused;
     at = now;
     if (other) run(); else if (now.refused && !blocked) { live?.stop(); refused(now.refused); }
+    drawTabs();
   });
   sections.on((changed) => {
     if (!at || changed && changed.project !== at.project) return;
-    if (hidden) missed = true; else live?.changed();
+    if (hidden || current) missed = true; else live?.changed();
   });
-  sections.on(nameLists);
-  store.on(nameLists);
-  nameLists();
+  sections.on(drawTabs);
+  drawTabs();
   if (at) run(); else void store.refresh();
   return {
     hide: () => { hidden = true; },
-    show: () => { hidden = false; if (missed) live?.changed(); missed = false; },
+    show: () => {
+      hidden = false;
+      if (current) lists.get(current)?.view?.refresh();
+      else { if (missed) live?.changed(); missed = false; }
+    },
   };
 }
 
@@ -274,17 +345,23 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
   const lines = h("div.pl-lines");
   const why = h("p.sched-why", { role: "alert" });
   const money = h("div.pl-line", { hidden: true });
-  const add = h("button.btn.primary", { type: "button", onclick: () => void save() }, before ? (plugin ? "Update" : "Save") : `Add ${about.name}`);
-  const cancel = h("button.btn.ghost", { type: "button", onclick: () => (trial ? leave() : sheet.close()) }, "Cancel");
+  // A change made before the version they have now would take its place: they pick which stays.
+  const have = before?.from?.version ?? before?.version;
+  const older = !!plugin?.from && !!before && have !== plugin.from.version;
+  const note = older && h("p.pl-older", `Made from version ${plugin.from.version}. Yours is version ${have}.`);
+  const dismiss = older ? "Keep mine" : "Cancel";
+  const add = h("button.btn.primary", { type: "button", onclick: () => void save() }, older ? "Replace mine" : before ? (plugin ? "Update" : "Save") : `Add ${about.name}`);
+  const cancel = h("button.btn.ghost", { type: "button", onclick: () => (trial ? leave() : sheet.close()) }, dismiss);
   const attempt = plugin && h("button.btn", { type: "button", onclick: () => void tryIt() }, "Try");
   // One made here has no publisher to name.
-  const from = by ? `Offered by ${by}` : about.id.startsWith("made-") ? "Made for you" : about.source;
+  const who = by ? `Offered by ${by}` : about.id.startsWith("made-") ? "Made for you" : about.source;
+  const from = plugin?.from ? `${who}, changes yours` : who;
   const under = h("span.pl-by", { "aria-live": "polite" }, from);
   const stage = h("div.pl-stage", { hidden: true });
   let trial = null;
   const sheet = h("dialog.pl-sheet", { "aria-labelledby": "pl-sheet-name", "data-ark-overlay": "" },
     h("header", h("span.pl-sheet-icon", icon(glyph(about))), h("h2", { id: "pl-sheet-name" }, about.name), under),
-    lines, money, stage, why, h("footer", cancel, attempt, add));
+    note, lines, money, stage, why, h("footer", cancel, attempt, add));
   sheet.onclose = () => { trial?.stop(); sheet.remove(); back?.focus?.(); };
   // What is being tried is not lost by a press beside it, and Escape is one step back.
   sheet.onclick = (e) => { if (e.target === sheet && !trial) sheet.close(); };
@@ -303,7 +380,13 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
   const isNew = (table) => {
     if (!before || !plugin) return false;
     const was = before.tables.find((t) => t.role === table.role);
-    return !was || effect(was) !== effect(table) || table.fields.some((f) => !was.fields.some((o) => o.name === f.name));
+    return !was || effect(was) !== effect(table) || table.fields.some((f) => !was.fields.some((o) => o.name === f.name)) || freed(table).length > 0;
+  };
+  /// Fields it could only read before, and writes now.
+  const freed = (table) => {
+    const was = before?.tables.find((t) => t.role === table.role);
+    if (!was || table.access !== "write") return [];
+    return table.fields.filter((f) => !f.fixed && was.fields.some((o) => o.name === f.name && o.fixed)).map((f) => f.label);
   };
 
   function pick(table, section) {
@@ -355,7 +438,7 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
         const added = need.options.filter((o) => !bound.options?.[need.name]?.[o.name]).map((o) => o.label);
         return added.length ? [h("div.pl-line.pl-inner", h("span.pl-what", section.fields.find((f) => f.id === bound.fields[need.name]).label), h("span.pl-does", `Adds ${words(added)}`))] : [];
       }) : [];
-      const does = h("span.pl-does", isNew(table) ? [h("span.pl-new", "New"), " "] : null, effect(table) || (isNew(table) ? "Reads" : ""));
+      const does = h("span.pl-does", isNew(table) ? [h("span.pl-new", "New"), " "] : null, effect(table) || (isNew(table) ? "Reads" : ""), plugin && !table.fields[0].fixed && freed(table).length ? `, now also ${words(freed(table))}` : null);
       return h("div.pl-table", h("div.pl-line", h("span.pl-what", table.title), select, does), inner, more);
     }));
     money.hidden = !amounts;
@@ -426,7 +509,7 @@ async function installSheet(ark, { store, sections, kept, call, project, plugin,
     attempt.hidden = false;
     delete sheet.dataset.trying;
     under.textContent = from;
-    cancel.textContent = "Cancel";
+    cancel.textContent = dismiss;
     ready();
     attempt.focus();
   }

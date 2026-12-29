@@ -194,8 +194,8 @@ test("files expose an open action and preserve removed state across light, dark 
   const file = page.getByRole("button", { name: "Open Supplier comparison.md", exact: true });
   const removed = page.getByRole("button", { name: "Removed.txt, removed", exact: true });
   assert.equal(await removed.isDisabled(), true);
-  assert.equal(await page.getByRole("button", { name: "Restore", exact: true }).count(), 1);
-  await page.getByRole("button", { name: "Restore", exact: true }).click();
+  assert.equal(await page.getByRole("button", { name: "Restore Removed.txt", exact: true }).count(), 1);
+  await page.getByRole("button", { name: "Restore Removed.txt", exact: true }).click();
   const restored = page.getByRole("button", { name: "Open Removed.txt", exact: true });
   assert.equal(await restored.isEnabled(), true);
   assert.equal(await restored.locator(".file-card-name").textContent(), "Removed", "the name without its extension");

@@ -61,8 +61,22 @@ pub struct Plugin {
     pub version: String,
     /// Who it comes from. The same id from another source is another plugin.
     pub source: String,
+    /// What the screen of its own is called, beside the tabs of its lists.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub home: String,
+    /// It is someone's changed version of this one. It keeps the id, so it takes over its place
+    /// and its links, and the person can go back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Origin>,
     pub tables: Vec<Table>,
     pub code: String,
+}
+
+/// The plugin a changed one was made from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Origin {
+    pub source: String,
+    pub version: String,
 }
 
 /// Rows it works with, of a section the person picks.
@@ -72,6 +86,9 @@ pub struct Table {
     pub title: String,
     #[serde(default)]
     pub access: Access,
+    /// Rows the plugin keeps for itself: the person is given no tab of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     pub fields: Vec<Need>,
 }
 
@@ -180,6 +197,13 @@ impl Plugin {
         check_label(&self.name)?;
         check_label(&self.version)?;
         check_label(&self.source)?;
+        if !self.home.is_empty() {
+            check_label(&self.home)?;
+        }
+        if let Some(from) = &self.from {
+            check_label(&from.source)?;
+            check_label(&from.version)?;
+        }
         if !self.icon.is_empty() {
             check_id(&self.icon)?;
         }
@@ -204,6 +228,11 @@ impl Plugin {
             true => Ok(()),
             false => Err(SectionError::Taken(self.name.clone()).into()),
         }
+    }
+
+    /// Who it first came from. Only a plugin with the same may take the place of one.
+    pub fn origin(&self) -> &str {
+        self.from.as_ref().map_or(&self.source, |from| &from.source)
     }
 
     pub fn table(&self, role: &str) -> Result<&Table> {

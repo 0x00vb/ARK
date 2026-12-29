@@ -190,8 +190,9 @@ pub mod prelude {
     pub use ark_runtime::{
         AcquisitionProvider, AcquisitionResult, AgentProfile, ApprovalDecision, ApprovalGate,
         ApprovalRequest, Approver, CancelToken, ContextReport, Distiller, DistillerSet, Engine,
-        FileBefore, FixedApprover, Harness, HarnessEvent, HarnessOutcome, KnowledgeHit,
-        KnowledgeProvider, ModelRouter, Prompts, Role, RuleBook, RuleSelection, Session, Steering,
+        Expect, FileBefore, FixedApprover, Harness, HarnessEvent, HarnessOutcome, KnowledgeHit,
+        KnowledgeProvider, LastRestore, ModelRouter, Prompts, Restored, Role, RuleBook,
+        RuleSelection, Session, Steering,
     };
     pub use ark_tools::diagram::{Diagram, DiagramKind};
     pub use ark_tools::{
@@ -2003,15 +2004,36 @@ mod tests {
             .join("notes/plan.md");
         let text = || std::fs::read_to_string(&file).unwrap();
         assert_eq!(text().trim(), "second");
-        let back = engine
-            .restore_file(&project.id, &ArtifactId(kept[1][0].artifact.clone()))
-            .unwrap();
-        assert_eq!(back.path, "notes/plan.md");
+        let before = ArtifactId(kept[1][0].artifact.clone());
+        let after = Expect::Version(ArtifactId::of_bytes(&std::fs::read(&file).unwrap()));
+        let restore = |id: &ArtifactId, expect: &Expect| {
+            engine.restore_file(&project.id, id, expect).unwrap()
+        };
+
+        // A file changed since the answer is left alone, and so is one expected to be gone.
+        std::fs::write(&file, "mine").unwrap();
+        for expect in [&after, &Expect::Gone] {
+            assert!(matches!(restore(&before, expect), Restored::Changed { .. }));
+            assert_eq!(text(), "mine");
+        }
+        std::fs::write(&file, "second\n").unwrap();
+        let after = Expect::Version(ArtifactId::of_bytes(b"second\n"));
+
+        let Restored::Done { path, undo } = restore(&before, &after) else {
+            panic!("an unchanged file is restored");
+        };
+        assert_eq!(path, "notes/plan.md");
         assert_eq!(text().trim(), "first");
-        engine
-            .restore_file(&project.id, &back.undo.unwrap())
-            .unwrap();
+        // What it replaced is remembered for Undo, until the file changes.
+        let last = engine.restored(&project.id, &before).unwrap().unwrap();
+        assert_eq!(last.undo, undo);
+        let undo = undo.unwrap();
+        restore(&undo, &Expect::Version(before.clone()));
         assert_eq!(text().trim(), "second");
+        assert!(engine.restored(&project.id, &before).unwrap().is_none());
+        std::fs::write(&file, "mine").unwrap();
+        restore(&before, &Expect::Anything);
+        assert_eq!(text().trim(), "first");
 
         // A version that names no file of the project is refused, and so is a path that leads
         // out of the folder.
@@ -2024,11 +2046,15 @@ mod tests {
                 Provenance::Ingested { path: "n".into() },
             )
             .unwrap();
-        assert!(engine.restore_file(&project.id, &note.id).is_err());
+        assert!(engine
+            .restore_file(&project.id, &note.id, &Expect::Anything)
+            .is_err());
         let mut out = note.clone();
         out.meta = serde_json::json!({ "path": "../outside.md", "before": true });
         engine.store.put_artifact(&project.id, &out).unwrap();
-        assert!(engine.restore_file(&project.id, &out.id).is_err());
+        assert!(engine
+            .restore_file(&project.id, &out.id, &Expect::Anything)
+            .is_err());
         assert!(!dir.path().join("workspaces/outside.md").exists());
     }
 

@@ -146,7 +146,7 @@ for (const [name, options] of [
 // row and the buttons stay on its last line.
 test("the composer is one row: plus, the text, the microphone, send", async () => fixture(async (page) => {
   await page.locator("#send").waitFor({ state: "attached" });
-  assert.equal(await page.locator("#send").isVisible(), false, "with nothing typed, Send is hidden");
+  assert.deepEqual([await page.locator("#send").isVisible(), await page.locator("#send").isDisabled()], [true, true], "with nothing typed, Send is there and off");
   const rect = (selector) => page.locator(selector).evaluate((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, middle: r.top + r.height / 2 }; });
   const [attach, input, mic, send, form] = await Promise.all(["#attach", "#input", "#dictate", "#send", "#composer"].map(rect));
   assert.ok(attach.right <= input.left && input.right <= mic.left && mic.right <= send.left, "left to right: plus, text, microphone, send");

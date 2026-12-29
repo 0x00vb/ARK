@@ -7,7 +7,7 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      create a conversation or bind the resource to an agent.
 //   ark.view({ id, title, icon, nav, command, render(el, params, api) })
 //                      a view of the current project in the main column, in place of the
-//                      conversation; `nav` makes it a button in the sidebar's foot.
+//                      conversation; `nav` makes it a button of the sidebar's rail.
 //                      `command` optionally opens the view from an exact slash command.
 //                      resourceScoped views receive a captured opening API and are disposed on
 //                      project or runtime changes. projectScoped views keep the live API and update. Controllers may provide title(), menu(), rename(),
@@ -31,7 +31,7 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      configuration, not one project's. It is a page of its own, or a part
 //                      of the page it names (`page`: "general" or "agents") or of Advanced
 //                      (`advanced`). A part with nothing to set hides its element.
-//   ark.plugin({ id, name, summary, category, icon, render(el, api) })
+//   ark.plugin({ id, name, summary, category, icon, render(el, api), state?(ark) })
 //                      a trusted app integration in Plugins; render returns optional dispose().
 //                      icon is a bundled same-origin image URL. Listing does not enable it.
 //   ark.modelPicker({ label(model), mark?(model), render(el, { close }) })
@@ -47,6 +47,10 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //                      `api.confirm(label)`: one local opening choice beside Cancel,
 //                      abort-safe, no saved grant.
 //   ark.toolRenderer({ match(action), render(el, call, api) })
+//   ark.diff           one file's unified diff, drawn as ARK draws an answer's changes:
+//                      `lines(text)` parses it; `view({ path, text, location })` answers
+//                      `{ el, draw() }`, each line able to take a comment for the current chat;
+//                      `onNotes(fn)` says when a sent comment left, and answers its off().
 //   ark.action({ id, label, icon, danger?, where: "artifact" | "palette" | "project" | "agent", when(ctx), run(ctx, api) })
 //                      `danger`: it destroys something; menus put it last, in the error colour.
 //                      `agent`: an item in an agent tile's menu (not ARK's); `ctx` is
@@ -58,7 +62,7 @@ import { faceEyes, setAgentIdentity } from "./dom.js";
 //     One consumer handler for explicit New chat actions. createChat keeps the captured origin.
 //   ark.view({ ..., groupConversation: true }) draws a group's chat (`{ id }`): the sidebar then
 //     lists the runtime's groups (`groups`) as tiles that open it.
-//     `row: true` puts it with Now, Plan and Notes; `waits: true` marks that it waits for the person.
+//     `row: true` marks a section or a plugin, listed in the rail while it is kept; `waits: true` marks that it waits for the person.
 //   ark.newAgent({ open({ location, anchor }), assistant })
 //     What the sidebar's + does: make an agent and open its chat. Without it, + starts a chat.
 //     `location.folder`, when set, is the picked project's folder: the agent's own folder.
@@ -284,6 +288,8 @@ export function installApi(api) {
     },
     plugin(entry) {
       need(entry, ["id", "name", "summary", "category", "icon", "render"], "plugin");
+      // `state(ark)`, when given: `{ installed, label, run?, off? }`, the one button of its row.
+      if (entry.state && typeof entry.state !== "function") throw new Error("Invalid or duplicate plugin");
       if (["id", "name", "summary", "category", "icon"].some(key => typeof entry[key] !== "string" || !entry[key].trim())
           || typeof entry.render !== "function" || registry.plugins.has(entry.id)) throw new Error("Invalid or duplicate plugin");
       const image = new URL(entry.icon, document.baseURI);

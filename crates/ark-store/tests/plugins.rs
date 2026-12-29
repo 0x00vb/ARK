@@ -2,10 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use ark_core::plugin::{suggest, Links, Plugin, PluginError};
+use ark_core::plugin::{suggest, Links, Origin, Plugin, PluginError};
 use ark_core::section::{SectionError, Value};
 use ark_store::plugins::{
-    PluginOffer, PluginWrite, PluginsError, MAX_PLUGIN_OFFERS, TRIED, WRITES_A_DAY,
+    Installed, PluginOffer, PluginWrite, PluginsError, MAX_PLUGIN_OFFERS, TRIED, WRITES_A_DAY,
 };
 use ark_store::sections::{Batch, Found, Offer, Search};
 use ark_store::Store;
@@ -544,6 +544,86 @@ fn offered(id: &str, version: &str, source: &str) -> PluginOffer {
     };
     let by = "Clerk".into();
     PluginOffer { by, at: 0, plugin }
+}
+
+#[test]
+fn a_changed_version_takes_the_place_of_the_original_which_stays_to_go_back_to() {
+    let store = installed();
+    let links = store.plugins(SCOPE).unwrap()[0].now.links.clone();
+    let install = |plugin: Plugin| store.install_plugin(SCOPE, plugin, links.clone(), None);
+    let changed = |source: &str, version: &str, origin: &str| Plugin {
+        source: source.into(),
+        version: version.into(),
+        from: Some(Origin {
+            source: origin.into(),
+            version: "1".into(),
+        }),
+        ..desk()
+    };
+    let before = |done: Installed| done.before.unwrap().plugin.source;
+    assert_eq!(
+        before(install(changed("ann", "1", "here")).unwrap()),
+        "here"
+    );
+    // Changed again, by the same or another: going back is still to the original.
+    assert_eq!(
+        before(install(changed("ann", "2", "here")).unwrap()),
+        "here"
+    );
+    assert_eq!(
+        before(install(changed("ben", "1", "here")).unwrap()),
+        "here"
+    );
+    let back = store.restore_plugin(SCOPE, "desk").unwrap();
+    assert_eq!(back.now.plugin, desk());
+    // The original's next version takes the place of a changed one.
+    install(changed("ann", "3", "here")).unwrap();
+    let next = Plugin {
+        version: "2".into(),
+        ..desk()
+    };
+    assert_eq!(before(install(next).unwrap()), "ann");
+    // One made from another plugin is not a changed one of this.
+    let why = refused(install(changed("eve", "1", "elsewhere")));
+    assert_eq!(why, PluginError::OtherSource("desk".into()));
+}
+
+#[test]
+fn the_newest_offer_of_a_change_takes_the_place_of_the_one_that_waits() {
+    let store = library();
+    let changed = |source: &str, origin: &str| {
+        let mut offer = offered("desk", "1", source);
+        offer.plugin.from = Some(Origin {
+            source: origin.into(),
+            version: "1".into(),
+        });
+        offer
+    };
+    store.offer_plugin(SCOPE, &changed("ann", "here")).unwrap();
+    store.offer_plugin(SCOPE, &changed("ben", "here")).unwrap();
+    let waiting = store.plugin_offers(SCOPE).unwrap();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].plugin.source, "ben");
+    let other = store.offer_plugin(SCOPE, &changed("eve", "elsewhere"));
+    assert_eq!(refused(other), PluginError::OtherSource("desk".into()));
+}
+
+#[test]
+fn what_is_removed_and_put_back_keeps_the_version_to_go_back_to() {
+    let store = installed();
+    let links = store.plugins(SCOPE).unwrap()[0].now.links.clone();
+    let next = Plugin {
+        version: "2".into(),
+        ..desk()
+    };
+    let install = |plugin: Plugin| store.install_plugin(SCOPE, plugin, links.clone(), None);
+    install(next.clone()).unwrap();
+    store.remove_plugin(SCOPE, "desk").unwrap();
+    let back = install(next.clone()).unwrap();
+    assert_eq!(back.before.unwrap().plugin, desk());
+    // Another version added after a removal has nothing behind it.
+    store.remove_plugin(SCOPE, "desk").unwrap();
+    assert_eq!(install(desk()).unwrap().before, None);
 }
 
 #[test]

@@ -8,11 +8,32 @@
 | Not verified | A real site, a live model, the real keychain, Desktop's window, a real phone |
 | Next | Tokens (plan condition 2). An independent security review of the sign-in |
 
+# Core 0.76.0: a rail beside the list, one line for changed files, plugins anyone's agent can change (2026-12-29)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.76.0 (2026-12-29), over v0.75.0 |
+| Asked | The owner (2026-12-29): double sidebar, bots by project, a bot's chats only while they matter, Send always there, no file cards, POS that is easy and any agent can change |
+| Change | ADR 0180 (rail), 0034 amended (`ark.diff`, Restore compares first), 0174 amended (tabs, changed versions), `names_a_file` in the harness |
+| Found by ARK's own agents | A task was done with no call made (cto, codex, one step) |
+| Not verified | Two real computers, a live model changing a plugin, Windows, a printer |
+| Next, not in this tag | Vault (branch `vault`), moving agents with their schedules (branch `home`) |
+
+# POS frame: tabs in a plugin, changed versions, one Plugins list (2026-12-29)
+
+| Item | State |
+|---|---|
+| Where | Branch `pos`, worktree `ark-pos`, not merged, not tagged. Desktop's half is its branch `pos` |
+| Change | ADR 0174 amendment: a plugin's lists are tabs of its page, `from` for a changed one, `as: tiles`, `step`, `new`; Plugins is one list, installed first |
+| Tests | `ark-core`, `ark-store`, `ark-orchestrate` 700 pass; page scenarios 78 of 78; clippy, hygiene. Node: `browser-route`, `transport-*` and `icons-family` fail the same without this branch |
+| Not verified | A live model changing a plugin, the Desktop window, a real phone, a real printer |
+| Pictures | `../board/evidence/pos-20261229/` |
+
 # Core 0.75.0: another computer reads like this one, Plan in the side pane (2026-12-28)
 
 | Item | State |
 |---|---|
-| Latest tag | v0.75.0 (2026-12-28), over v0.74.0 |
+| Tag | v0.75.0 (2026-12-28), over v0.74.0 |
 | Asked | The owner (2026-12-28): any computer feels like localhost with no labels; Plan showed one schedule's runs as many tasks, opened a card in the list, and the check was off centre |
 | Change | ADR 0178. `side.js` (one item in the side pane, for Plan and Notes), `PlanStore.once()`, `tailnet::read` and `turn_on`, `work_follows` ends a task a schedule made for one run |
 | Cause of the repeats | Each run makes its own task; a failed or stopped run left it `doing` with `blocked` for good |

@@ -58,6 +58,9 @@ export function registerSections(ark, store, kept) {
   sync();
 }
 
+/// The view of one section inside another view, as a tab of a plugin.
+export const sectionInside = (el, ark, { store, kept, id, params, count }) => sectionView(el, ark, store, kept, id, params, count);
+
 function sectionView(el, ark, store, kept, id, params, count) {
   el.classList.add("sect");
   const find = h("input.note-find.sect-find", { type: "search", placeholder: "Search", "aria-label": "Search", spellcheck: "false" });
@@ -154,7 +157,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
       read = true;
       draw();
       clearTimeout(load.again);
-      load.again = setTimeout(() => { if (alive && !el.hidden) void load(); }, 3000);
+      load.again = setTimeout(() => { if (alive && !el.closest("[hidden]")) void load(); }, 3000);
     } finally { if (mine === asked) reading = false; }
   }
 
@@ -562,7 +565,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
   el.addEventListener("focusin", (e) => { const row = e.target.closest?.(".sect-row"); if (row) { for (const r of table.querySelectorAll('.sect-row[tabindex="0"]')) r.tabIndex = -1; row.tabIndex = 0; } });
   // Also with nothing focused, as after a button that is gone.
   const keys = (e) => {
-    if (el.hidden || !at || (e.target !== document.body && !el.contains(e.target)) || e.defaultPrevented || e.isComposing || panel.contains(e.target) || e.target.closest("input, select, textarea")) return;
+    if (el.closest("[hidden]") || !at || (e.target !== document.body && !el.contains(e.target)) || e.defaultPrevented || e.isComposing || panel.contains(e.target) || e.target.closest("input, select, textarea")) return;
     const mod = e.metaKey || e.ctrlKey;
     if (mod && !e.shiftKey && e.key.toLowerCase() === "z" && last) { e.preventDefault(); void undo(); return; }
     if (mod || e.altKey) return;
@@ -595,7 +598,7 @@ function sectionView(el, ark, store, kept, id, params, count) {
     at = now;
     // A field that went takes with it what was shown by it.
     if (part && !shownFields(at.section).some((f) => f.id === part.field)) part = null;
-    if (el.hidden) { found && (el.dataset.stale = "true"); return; }
+    if (el.closest("[hidden]")) { found && (el.dataset.stale = "true"); return; }
     // What an away computer does not take is off at once; its rows cannot be read again.
     if (!rows || at.away) draw();
     if (rows) void load().then(() => form?.again());

@@ -562,7 +562,9 @@ fn changed_on_both_sides_keep_or_take_and_the_next_send_goes_on() {
     assert_eq!(kept.len(), 1);
     assert_eq!(engine.store.read_blob(&kept[0].id).unwrap(), b"mac");
     // One step undoes it.
-    engine.restore_file(&pid, &kept[0].id).unwrap();
+    engine
+        .restore_file(&pid, &kept[0].id, &ark_sdk::prelude::Expect::Anything)
+        .unwrap();
     assert_eq!(read(mac, "take.txt"), "mac");
     let tar = stream(vps, &paths(&["take.txt"]), &[], false);
     copy::apply(mac, &tar[..], &mut |_| Ok(())).unwrap();

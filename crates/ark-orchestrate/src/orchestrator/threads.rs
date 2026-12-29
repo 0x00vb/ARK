@@ -201,6 +201,9 @@ pub struct AgentThread {
     pub asking: bool,
     /// The agent's default conversation ([`AgentRecord::session`]).
     pub default: bool,
+    /// The model picked for this chat alone; `None` when it runs on the agent's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
 /// The conversation of its own `task` runs in, when that is not the agent's default one
@@ -399,6 +402,7 @@ pub fn agent_threads_with(
             running: task.map(|t| t.id.clone()),
             asking: task.is_some_and(|t| t.question.as_ref().is_some_and(Question::open)),
             default,
+            model: s.model.clone(),
         });
     }
     Ok(out)

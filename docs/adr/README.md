@@ -224,3 +224,4 @@ Local integration decisions:
 - [0177-ark-fetches-its-own-browser-when-none-is-installed](0177-ark-fetches-its-own-browser-when-none-is-installed.md)
 - [0178-another-computer-reads-like-this-one-and-tailscale-is-offered](0178-another-computer-reads-like-this-one-and-tailscale-is-offered.md)
 - [0179-the-vault-keeps-logins-and-tokens-nothing-returns](0179-the-vault-keeps-logins-and-tokens-nothing-returns.md)
+- [0180-a-rail-of-places-beside-the-list](0180-a-rail-of-places-beside-the-list.md)

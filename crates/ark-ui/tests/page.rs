@@ -946,9 +946,9 @@ async fn upload_completion_preserves_the_originating_chat_draft() {
     drive("upload-drafts", vec![], Duration::ZERO).await;
 }
 
-/// ADR 0034: a run changes a file and removes another; the turn's cards put each back.
+/// ADR 0034: a run changes a file and removes another; the answer's changed files put each back.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_file_a_run_changed_or_removed_is_put_back_from_its_card() {
+async fn a_file_a_run_changed_or_removed_is_put_back_from_the_answers_changes() {
     let run = |code: &str| {
         call(
             ark_sdk::prelude::ark_exec::RUN,

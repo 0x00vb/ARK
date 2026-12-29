@@ -803,6 +803,10 @@ async fn a_copy_another_process_may_run_is_kept_and_a_free_one_is_removed() {
     assert!(old_copy.is_dir(), "a copy a process holds is not removed");
 
     drop((old, fetcher));
-    let _cleaned = new(4);
-    assert!(!old_copy.exists(), "a copy nobody holds is removed");
+    // What fetched may let go of its lock a moment after it is dropped; each start cleans.
+    until("a copy nobody holds is removed", || {
+        let _cleaned = new(4);
+        !old_copy.exists()
+    })
+    .await;
 }

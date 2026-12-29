@@ -174,6 +174,8 @@ test("a card without a safe default keeps today's focus on Allow", async () => {
 test("Escape in the composer leaves the card waiting", async () => {
   const { context, page, errors } = await open();
   await ask(page, { items: FIVE, choices: CHOICES });
+  // A new card takes the keys in the frame after it came; the person clicks the box after that.
+  await page.waitForFunction(() => document.activeElement?.dataset?.decision === "deny");
   await page.locator("form.composer textarea").focus();
   await page.keyboard.press("Escape");
   await page.waitForTimeout(250);

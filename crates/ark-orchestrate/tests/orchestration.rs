@@ -3454,3 +3454,124 @@ async fn a_card_of_another_call_does_not_answer_a_question_without_invocation() 
     assert!(o.answer_card("t-b", &card("b"), ApprovalDecision::AllowOnce));
     assert!(o.questions().is_empty());
 }
+
+/// `w`, whose model answers when `gate` opens, and `a`, whose model answers when `first` does.
+async fn late(
+    f: &Fixture,
+    gate: &Arc<Notify>,
+    first: Option<Arc<Notify>>,
+) -> (Orchestrator, Arc<Script>) {
+    let m = Script::with("m", vec![], Duration::ZERO, Some(gate.clone()));
+    let q = Script::with("q", vec![], Duration::ZERO, first);
+    let o = orch(
+        f,
+        vec![("m", m.clone()), ("q", q)],
+        vec![
+            ("m", Capacity::concurrent(8)),
+            ("q", Capacity::concurrent(8)),
+        ],
+    );
+    let w = AgentSpec::new("w").model("m").allow_mutate(true);
+    o.spawn(w).await.unwrap();
+    o.spawn(AgentSpec::new("a").model("q")).await.unwrap();
+    (o, m)
+}
+
+fn from_program(objective: &str) -> TaskSpec {
+    let mut spec = TaskSpec::new(objective);
+    spec.outside = "claude-code".into();
+    spec
+}
+
+async fn running(m: &Script, calls: usize) {
+    until("the calls", || m.now.load(Ordering::SeqCst) == calls).await;
+}
+
+async fn finish(o: &Orchestrator, gate: &Notify) {
+    until("every task", || {
+        gate.notify_waiters();
+        o.tasks().iter().all(|t| t.state == TaskState::Done)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn work_that_waited_opens_a_chat_when_its_own_is_busy_and_is_not_raised() {
+    let f = fixture();
+    let gate = Arc::new(Notify::new());
+    let (o, m) = late(&f, &gate, None).await;
+    let engine = f.ark.engine();
+    let chat = |id: &str| o.task(id).unwrap().thread.unwrap();
+    let one = o.submit("w", from_program("one")).unwrap();
+    running(&m, 1).await;
+    let two = o.submit("w", from_program("two")).unwrap();
+    running(&m, 2).await;
+    finish(&o, &gate).await;
+    // The person lets one of the program's chats act alone.
+    let raised = chat(&one);
+    let mut session = Session::open(engine, &raised).unwrap().unwrap();
+    let revision = session.execution_mode_revision();
+    session
+        .set_execution_mode(engine, revision, ark_core::ExecutionMode::Auto)
+        .unwrap();
+    let busy = o.submit("w", from_program("busy")).unwrap();
+    running(&m, 1).await;
+    assert_eq!(chat(&busy), chat(&two));
+    let dep = o.run("a", TaskSpec::new("dep")).await.unwrap();
+    let later = o
+        .submit("w", from_program("later").after([dep.id]))
+        .unwrap();
+    running(&m, 2).await;
+    assert_ne!(chat(&later), chat(&busy));
+    assert_ne!(chat(&later), raised, "a freer chat is not taken");
+    let session = Session::open(engine, &chat(&later)).unwrap().unwrap();
+    assert_eq!(session.execution_mode(), ark_core::ExecutionMode::Manual);
+    finish(&o, &gate).await;
+}
+
+#[tokio::test]
+async fn work_that_waited_for_its_own_chat_or_was_given_one_stays() {
+    let f = fixture();
+    let gate = Arc::new(Notify::new());
+    let (o, m) = late(&f, &gate, None).await;
+    let chat = |id: &str| o.task(id).unwrap().thread.unwrap();
+    let queued = |id: &str| o.task(id).unwrap().state == TaskState::Queued;
+    let first = o.submit("w", from_program("first")).unwrap();
+    running(&m, 1).await;
+    finish(&o, &gate).await;
+    let kept = chat(&first);
+    let busy = o.submit("w", TaskSpec::new("busy").thread(&kept)).unwrap();
+    running(&m, 1).await;
+    let next = o.submit("w", from_program("next").after([first])).unwrap();
+    until("its turn", || queued(&next)).await;
+    assert_eq!(chat(&next), kept, "it needs what was said");
+    let dep = o.run("a", TaskSpec::new("dep")).await.unwrap();
+    let named = TaskSpec::new("named").thread(&kept).after([dep.id]);
+    let named = o.submit("w", named).unwrap();
+    until("its turn", || queued(&named)).await;
+    assert_eq!(chat(&named), chat(&busy));
+    finish(&o, &gate).await;
+}
+
+#[tokio::test]
+async fn two_tasks_ready_at_once_take_different_chats() {
+    let f = fixture();
+    let (gate, first) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let (o, m) = late(&f, &gate, Some(first.clone())).await;
+    let busy = o.submit("w", from_program("busy")).unwrap();
+    running(&m, 1).await;
+    let dep = o.submit("a", TaskSpec::new("dep")).unwrap();
+    let one = o.submit("w", from_program("one").after([&dep])).unwrap();
+    let two = o.submit("w", from_program("two").after([&dep])).unwrap();
+    until("both at once", || {
+        first.notify_waiters();
+        m.now.load(Ordering::SeqCst) == 3
+    })
+    .await;
+    let chats: std::collections::HashSet<_> = [busy, one, two]
+        .iter()
+        .map(|id| o.task(id).unwrap().thread)
+        .collect();
+    assert_eq!(chats.len(), 3);
+    finish(&o, &gate).await;
+}

@@ -4199,6 +4199,9 @@ impl Inner {
                     ));
                 }
             }
+            if let Err(error) = self.chat_when_ready(id) {
+                return Final::failed(error.to_string());
+            }
         }
         let mut resumed = self.take_recovering(id);
         if !self.wait_for_answer(id).await {
@@ -6609,14 +6612,66 @@ impl Inner {
             }
         }
         if spec.thread.is_none() || spec.thread == agent.session {
-            // Work that waits for other work goes on in the program's chat. The rest takes one
-            // that is free, so an agent does several pieces at once.
+            // Work that waits for other work is in the program's chat until it can start
+            // ([`Self::chat_when_ready`]). The rest takes one that is free, so an agent does
+            // several pieces at once.
             spec.thread = Some(match spec.after.is_empty() {
                 true => self.free_outside_thread(agent, &spec.outside)?,
                 false => self.outside_thread(&agent.name, &spec.outside)?,
             });
         }
         Ok(spec)
+    }
+
+    /// Work from outside that waited for other work takes its chat when it can start: the one
+    /// kept for the program may have other work by then, and an agent is never busy. Only
+    /// before its first run. A program names no chat, so the one it has is ARK's choice.
+    fn chat_when_ready(&self, id: &str) -> Result<(), OrchError> {
+        // Held until the choice is saved, so two tasks ready at once do not take one chat.
+        let _choosing = self.choosing.lock().unwrap();
+        let (task, agent, chat) = {
+            let st = self.state.lock().unwrap();
+            let task = &st.tasks[id].record;
+            let agent = &st.agents[&task.owner].record;
+            let session = agent.session.as_deref();
+            let Some(chat) = threads::own_thread(task, session) else {
+                return Ok(());
+            };
+            if task.outside.is_empty() || task.attempts > 0 {
+                return Ok(());
+            }
+            let here = |t: &TaskRecord| {
+                t.owner == task.owner && threads::own_thread(t, session) == Some(chat)
+            };
+            let over = |d: &String| st.tasks.get(d).is_none_or(|t| t.record.state.is_final());
+            // What it waited for was said here: it goes on here.
+            let follows =
+                (task.after.iter()).any(|d| st.tasks.get(d).is_some_and(|t| here(&t.record)));
+            // A task still waiting for another does not work there yet.
+            let busy = st.tasks.values().map(|t| &t.record).any(|t| {
+                t.id != task.id && !t.state.is_final() && here(t) && t.after.iter().all(over)
+            });
+            if follows || !busy {
+                return Ok(());
+            }
+            (task.clone(), agent.clone(), chat.to_string())
+        };
+        let Some(from) = Session::open(&self.engine, &chat)? else {
+            return Ok(());
+        };
+        // A free chat of the program only in the same mode: never more than it would have had.
+        let free = self
+            .free_chat(&agent, |t| t.outside == task.outside)
+            .filter(|t| {
+                self.check_thread(&agent, t).is_ok()
+                    && matches!(Session::open(&self.engine, t), Ok(Some(s)) if s.execution_mode() == from.execution_mode())
+            });
+        let thread = match free {
+            Some(thread) => thread,
+            None => self.chat_like(&agent, Some(&from))?.id().to_string(),
+        };
+        self.update_task(id, |t| t.thread = Some(thread));
+        Ok(())
     }
 
     /// The chats of `agent` with an unfinished task in them.

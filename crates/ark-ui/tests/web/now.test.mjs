@@ -340,6 +340,23 @@ test("with a project picked, what needs you shows from every project and the cou
   ],
 }));
 
+for (const width of [1180, 390]) test(`a question from another computer opens that computer's agent, at ${width}`, () => fixture(async (page, { control, opened, emit }) => {
+  const on = (where) => page.locator(`.now-ask[data-id="${where}:q-${where}"]`);
+  const chat = (where) => on(where).getByRole("button", { name: "Open chat" });
+  control.away = ["den"];
+  emit({ kind: "attention", linked: true });
+  await page.locator('.now-ask[data-away="true"]').waitFor();
+  for (const where of ["studio", "attic"]) await chat(where).click();
+  assert.deepEqual(await opened(), [["agent", "rex", "held-studio"], ["agent", "rex", "held-attic"]]);
+  for (const where of ["studio", "attic"]) await on(where).getByText(`Rex of ${where} · ${where}`).waitFor();
+  await shoot(page, `now-far-asks-${width}`);
+  assert.equal(await chat("den").count(), 0, "a computer that is away has no button");
+}, {
+  width,
+  team: [agent("rex", "Rex here"), ...["studio", "attic", "den"].map((place) => agent("rex", `Rex of ${place}`, { project: `p-${place}`, place, online: true, session: `held-${place}`, location: { runtime: "fixture", project: `p-${place}`, session: `held-${place}` } }))],
+  list: [...["studio", "attic", "den"].map((runtime) => ({ id: `q-${runtime}`, kind: "question", runtime, place: `${runtime} · Shop`, agent: "rex", title: "Send the invoice to Ada", choices: [{ label: "Allow", decision: "allow_once" }], at_ms: at(2) })), items()[2]],
+}));
+
 test("nothing done and nothing asked is calm", () => fixture(async (page) => {
   await page.getByText("Nothing needs you").waitFor();
   await shoot(page, "now-empty");

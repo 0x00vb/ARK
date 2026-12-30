@@ -90,6 +90,11 @@ function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
     })),
   ];
 
+  // A question's agent: on another computer its row here, matched as its finished work is.
+  const askedBy = (q) => (q.where ? agentOf(agents, { agent: q.agent, runtime: q.where }) : agents.find((a) => a.name === q.agent && !a.place));
+  // What its card shows of them: drawn again when that changes, as when the agents arrive after it.
+  const drawnAs = (q) => { const a = askedBy(q); return `${!!q.away} ${!!a?.session} ${a?.title || ""}`; };
+
   function questionRow(q) {
     const card = approvalCard(q.msg, async (_id, decision) => {
       try { await q.answer(decision); } catch (error) {
@@ -99,12 +104,12 @@ function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
         ark.toast(gone ? "Already answered" : "Not answered. Try again.");
       }
     });
-    const who = [nameOf(q.project, q.agent) || "ARK", q.where].filter(Boolean).join(" · ");
+    const a = askedBy(q);
+    const who = [(q.where && a?.title) || nameOf(q.project, q.agent) || "ARK", q.where].filter(Boolean).join(" · ");
     card.querySelector(".approval-title").textContent = who;
     if (q.away) for (const b of card.querySelectorAll("button")) b.disabled = true;
-    const chat = agents.find((a) => a.name === q.agent && !a.place);
-    if (chat) card.querySelector(".approval-actions").append(h("button.btn.ghost", { type: "button", onclick: () => void ark.openAgentChat(chat.name, { project: chat.project, conversation: liveChat(chat, true) }) }, "Open chat"));
-    return h("div.now-ask", { "data-id": q.id, "data-away": q.away ? "true" : null }, face(q.project, q.agent), card);
+    if (a && (!q.where || (a.session && !q.away))) card.querySelector(".approval-actions").append(h("button.btn.ghost", { type: "button", onclick: () => (q.where ? openItemChat(ark, waiting, agents, { agent: q.agent, runtime: q.where }) : void ark.openAgentChat(a.name, { project: a.project, conversation: liveChat(a, true) })) }, "Open chat"));
+    return h("div.now-ask", { "data-id": q.id, "data-away": q.away ? "true" : null, "data-drawn": drawnAs(q) }, face((q.where && a?.project) || q.project, q.agent), card);
   }
 
   const line = ({ id, mark, title, sub, end, open, task }) => h("button.now-row", { type: "button", "data-id": id, "data-task": task ? "" : null, onclick: open }, mark, h("span.now-text", h("span.now-title", title), sub ? h("span.now-sub", sub) : null), end);
@@ -274,7 +279,7 @@ function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
   function draw() {
     const v = read();
     panel.draw();
-    const signature = JSON.stringify([v.asked.map((q) => [q.id, q.away]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.id, w.title, w.agent.title]), v.today.map((w) => [w.id, w.title, w.due]), waiting.done.map((n) => [key(n), n.done, agentOf(agents, n)?.title]), v.days.flatMap((d) => d.rows.flat().map(key)), [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
+    const signature = JSON.stringify([v.asked.map((q) => [q.id, drawnAs(q)]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.id, w.title, w.agent.title]), v.today.map((w) => [w.id, w.title, w.due]), waiting.done.map((n) => [key(n), n.done, agentOf(agents, n)?.title]), v.days.flatMap((d) => d.rows.flat().map(key)), [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
     if (signature === painted) return mark(v.working);
     painted = signature;
     const focused = col.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null;
@@ -288,7 +293,7 @@ function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
       action: store.loaded && !agents.length ? { label: "Ask for something", run: () => void ark.showConversation() } : null })));
     // A question being read or answered is not drawn again under the person.
     section("ask", "Needs you", [
-      ...v.asked.map((q) => (kept.get(q.id)?.dataset.away === (q.away ? "true" : undefined) && kept.get(q.id)) || questionRow(q)),
+      ...v.asked.map((q) => (kept.get(q.id)?.dataset.drawn === drawnAs(q) && kept.get(q.id)) || questionRow(q)),
       ...v.waits.map((w) => line({ id: w.id, task: true, mark: h("span.now-face", icon("alert")), title: w.title, sub: w.blocked, open: () => showTicket(w) })),
       ...v.failed.map((n) => doneRow(n)),
     ]);

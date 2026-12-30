@@ -106,6 +106,7 @@
 - A new chat, another chat or another project chosen while ARK’s latest chat is still opening stays on screen: the late one no longer replaces it.
 - Adding a computer checks that the new program answers there; if it does not, the one that was there runs again.
 - Adding a computer checks that the new program answers there. It waits while the program runs, up to 5 minutes; if it stops or stays silent, the one that was there runs again, unless that one can no longer open the data.
+- Updating a computer first checks there is room and the new program runs there. If it then stops, the one that was there comes back; if it is only slow to answer, it is left to finish. The one that was there may not open data the new one already converted: it stays in place, not running, until a working version is sent.
 - A task that goes on after a restart no longer hands a colleague the same work a second time: the hand-over made before the stop is the answer.
 - A trace now has a first-token time for a reply that only calls tools or starts by thinking, with Claude and with API and Ollama models. Codex and OpenCode send nothing that ARK reads before the reply ends.
 - Settings on a narrow screen: a row whose title and controls do not fit on one line puts the controls under the title, so nothing runs past the edge or gets squeezed.

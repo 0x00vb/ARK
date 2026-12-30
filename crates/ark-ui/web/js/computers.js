@@ -4,6 +4,7 @@
 // opens a terminal on this computer for it. Removing one takes ARK off it.
 
 import { h, icon, clear } from "./dom.js";
+import { pick } from "./pick.js";
 import { settingRow } from "./settings.js";
 import { terminalSheet } from "./places.js";
 
@@ -48,10 +49,7 @@ function section(el, ark) {
     clear(keep);
     keep.hidden = !names.length;
     if (keep.hidden) return;
-    const select = h("select", { "aria-label": "Keep agents on" },
-      h("option", { value: "" }, "This computer"),
-      ...names.map((name) => h("option", { value: name }, name)));
-    select.value = chosen || "";
+    const choice = pick("Keep agents on", [["", "This computer"], ...names.map((name) => [name, name])], chosen || "");
     // The agents made before the choice can go too: one press, then the button goes.
     let move = null;
     const offer = (count) => {
@@ -71,20 +69,20 @@ function section(el, ark) {
         }
       };
       move = button;
-      select.before(button);
+      choice.before(button);
     };
-    select.onchange = async () => {
+    choice.onchange = async () => {
       try {
-        const said = await ark.call("home_computer", { place: select.value || null });
-        chosen = select.value;
+        const said = await ark.call("home_computer", { place: choice.value || null });
+        chosen = choice.value;
         offer(said?.here);
         why.textContent = "";
       } catch (e) {
-        select.value = chosen || "";
+        choice.value = chosen || "";
         why.textContent = e.message || String(e);
       }
     };
-    keep.append(settingRow("Keep agents on", null, select));
+    keep.append(settingRow("Keep agents on", null, choice));
     offer(here);
   };
 

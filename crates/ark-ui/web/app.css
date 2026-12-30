@@ -1316,6 +1316,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .connections-head { min-height: 40px; display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .connections-count { color: var(--text-3); font-size: 13px; font-variant-numeric: tabular-nums; }
 .setting-row { align-items: center; min-height: 52px; }
+.setting-row .plugin-actions > .pick, .setting-row .btn.small:has(+ .pick) { height: 32px; }
 .plugin-add { margin-top: 22px; display: flex; flex-direction: column; gap: 8px; }
 .plugin-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .plugin-label .ico { width: 14px; height: 14px; color: var(--text-3); }
@@ -3047,7 +3048,7 @@ button.ticket-property:disabled { cursor: default; }
 .ticket-properties .bd-p-delete { margin-top: 20px; }
 .auto-icon { display: inline-flex; align-items: center; justify-content: center; width: var(--control-size); height: var(--control-size); min-height: var(--control-size); padding: 0; flex: none; }
 @media (pointer: coarse) {
-  .btn, .btn.small, .ticket-property { min-height: 44px; }
+  .btn, .btn.small, .ticket-property, .setting-row .pick { min-height: 44px; }
   .ticket-back { min-width: var(--control-touch); }
 }
 

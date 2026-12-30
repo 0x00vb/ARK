@@ -31,6 +31,7 @@ async function fixture(view, run) {
           if (method === "computer_hosts") return [];
           if (method === "computer_tailnet") return { state: "on", computers: [] };
           if (method === "home_computer") {
+            if (view.fail) throw new Error("Could not save");
             window.sent.push(params.all ? params : params.place);
             return { here: params.place && !params.all ? view.here : 0 };
           }
@@ -43,10 +44,20 @@ async function fixture(view, run) {
   } finally { await browser.close(); server.closeAllConnections(); await new Promise((done) => server.close(done)); }
 }
 
+const picker = (page) => page.getByRole("button", { name: /^Keep agents on:/ });
+const shows = (page, words) => page.getByRole("button", { name: `Keep agents on: ${words}`, exact: true }).waitFor();
+// Open the picker and press a line of its menu, as a person does.
+async function choose(page, words) {
+  await picker(page).click();
+  await page.getByRole("menu").getByText(words, { exact: true }).click();
+  await shows(page, words);
+}
+// Both controls of the row are one height.
+const heights = (page) => page.locator(".setting-row", { has: picker(page) }).locator(".plugin-actions > button").evaluateAll((all) => all.map((b) => b.getBoundingClientRect().height));
+
 test("the choice is shown, saved, and undone by This computer", () => fixture({ places: ["studio"], home: null }, async (page) => {
-  const keep = page.getByLabel("Keep agents on");
-  await keep.selectOption("studio");
-  await keep.selectOption("");
+  await choose(page, "studio");
+  await choose(page, "This computer");
   assert.deepEqual(await page.evaluate(() => window.sent), ["studio", null]);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "fits at 390 px");
 }));
@@ -54,25 +65,27 @@ test("the choice is shown, saved, and undone by This computer", () => fixture({ 
 test("signed in to the account, the choice is still there", () => fixture({ places: ["studio"], home: "studio", account: true }, async (page) => {
   const keep = page.getByLabel("Keep agents on");
   await keep.waitFor();
-  assert.equal(await keep.inputValue(), "studio");
+  await shows(page, "studio");
   assert.equal(await page.getByLabel("Computer", { exact: true }).count(), 0);
 }));
 
 test("the agents already here go with one press", () => fixture({ places: ["studio"], home: "studio", here: 6 }, async (page) => {
   const move = page.getByRole("button", { name: "Move 6 agents" });
   await move.waitFor();
+  assert.deepEqual(await heights(page), [32, 32]);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "fits at 390 px");
   await move.click();
   await move.waitFor({ state: "detached" });
+  assert.deepEqual(await heights(page), [32]);
   assert.deepEqual(await page.evaluate(() => window.sent), [{ place: "studio", all: true }]);
 }));
 
 test("choosing a computer offers to move what is here", () => fixture({ places: ["studio"], home: null, here: 1 }, async (page) => {
   const keep = page.getByLabel("Keep agents on");
   const move = page.getByRole("button", { name: "Move 1 agent" });
-  await keep.selectOption("studio");
+  await choose(page, "studio");
   await move.waitFor();
-  await keep.selectOption("");
+  await choose(page, "This computer");
   await move.waitFor({ state: "detached" });
 }));
 
@@ -84,4 +97,35 @@ test("with nothing to move there is no button", () => fixture({ places: ["studio
 test("with no other computer there is nothing to choose", () => fixture({ places: [], home: null }, async (page) => {
   await page.getByLabel("Computer", { exact: true }).waitFor();
   assert.equal(await page.getByLabel("Keep agents on").count(), 0);
+}));
+
+test("with the keyboard alone a computer is chosen", () => fixture({ places: ["studio"], home: null }, async (page) => {
+  await picker(page).waitFor();
+  await page.keyboard.press("Alt+Tab"); // WebKit reaches buttons with Alt+Tab, Chromium with Tab.
+  await page.keyboard.press("Enter");
+  await page.getByRole("menu").waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await shows(page, "studio");
+  assert.deepEqual(await page.evaluate(() => window.sent), ["studio"]);
+}));
+
+test("Escape changes nothing and gives the focus back", () => fixture({ places: ["studio"], home: null }, async (page) => {
+  await picker(page).waitFor();
+  await page.keyboard.press("Alt+Tab"); // WebKit reaches buttons with Alt+Tab, Chromium with Tab.
+  await page.keyboard.press("Enter");
+  await page.getByRole("menu").waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Escape");
+  await page.getByRole("menu").waitFor({ state: "detached" });
+  await shows(page, "This computer");
+  assert.ok(await picker(page).evaluate((b) => b === document.activeElement), "focus is back");
+  assert.deepEqual(await page.evaluate(() => window.sent), []);
+}));
+
+test("a choice that cannot be saved goes back", () => fixture({ places: ["studio"], home: null, fail: true }, async (page) => {
+  await picker(page).click();
+  await page.getByRole("menu").getByText("studio", { exact: true }).click();
+  await page.getByText("Could not save").waitFor();
+  await shows(page, "This computer");
 }));

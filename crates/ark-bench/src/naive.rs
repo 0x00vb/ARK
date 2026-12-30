@@ -53,6 +53,7 @@ impl Naive {
             name: "naive",
             model: &provider,
             caller: Default::default(),
+            browser: false,
         });
         let base = ark.engine();
         let mut registry = base.registry.clone();

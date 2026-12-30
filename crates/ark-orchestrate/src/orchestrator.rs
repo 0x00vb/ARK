@@ -5011,12 +5011,18 @@ impl Inner {
         } else {
             ark_runtime::per_agent::Caller::Agent(owner.to_string())
         };
+        let browser = ark_runtime::per_agent::offers(&self.per_agent, "browser.open")
+            && spec
+                .tools
+                .iter()
+                .any(|pat| action_matches(pat, "browser.open"));
         for p in &self.per_agent {
             let model = models.router.provider(ark_runtime::Role::Plan);
             let who = ark_runtime::per_agent::Owner {
                 name: &owner_name,
                 model,
                 caller: caller.clone(),
+                browser,
             };
             if let Some(acq) = p.acquisition(&who) {
                 let may = p

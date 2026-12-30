@@ -57,7 +57,7 @@ impl crate::per_agent::PerAgent for Web {
         Arc::new(self.0.clone())
     }
     fn for_owner(&self, owner: &crate::per_agent::Owner) -> Arc<dyn ark_tools::Adapter> {
-        Arc::new(on_model(&self.0, owner.model))
+        Arc::new(on_model(&self.0, owner.model).beside_browser(owner.browser))
     }
     fn distiller(&self) -> Option<Distiller> {
         Some(distiller())

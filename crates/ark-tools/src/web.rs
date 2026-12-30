@@ -96,6 +96,7 @@ pub struct WebAdapter {
     client: reqwest::Client,
     backends: Vec<Arc<dyn SearchBackend>>,
     private: bool,
+    browser: bool,
 }
 
 impl Default for WebAdapter {
@@ -115,7 +116,14 @@ impl WebAdapter {
             backends: keyless(&client, &order),
             client,
             private: false,
+            browser: false,
         }
+    }
+
+    /// The caller also has `browser.open`: a refused fetch names it.
+    pub fn beside_browser(mut self, yes: bool) -> Self {
+        self.browser = yes;
+        self
     }
 
     /// Ask `backend` before the ones already set (the model's own search goes first).
@@ -210,7 +218,8 @@ impl WebAdapter {
             .map_err(|e| AdapterError::Tool(format!("{url}: {}", plain_error(&e))))?;
         let status = resp.status();
         if !status.is_success() {
-            return Err(AdapterError::Tool(format!("{url} answered {status}")));
+            let next = next_step(status, "", self.browser);
+            return Err(AdapterError::Tool(format!("{url} answered {status}{next}")));
         }
         let at = resp.url().clone();
         let kind = resp
@@ -221,9 +230,8 @@ impl WebAdapter {
             .to_ascii_lowercase();
         let html = kind.contains("html");
         if !html && !is_text(&kind) {
-            return Err(AdapterError::Tool(format!(
-                "{at} is {kind}; web.fetch reads HTML and text pages"
-            )));
+            let next = next_step(status, &kind, self.browser);
+            return Err(AdapterError::Tool(format!("{at} is {kind}{next}")));
         }
         let mut body = Vec::new();
         let mut cut = false;
@@ -354,6 +362,21 @@ pub fn distill(action: &str, out: &Value) -> Option<(String, Vec<String>)> {
             Some((text, vec![s("url").to_string()]))
         }
         _ => None,
+    }
+}
+
+/// The end of a failed fetch's message: what the model that asked should do next. `kind` is
+/// the content type of a page that answered but is not one to read; `browser`, whether that
+/// model has `browser.open`.
+fn next_step(status: reqwest::StatusCode, kind: &str, browser: bool) -> &'static str {
+    match status.as_u16() {
+        404 | 410 => ": there is nothing at this address; do not try it again",
+        401 | 403 | 429 if browser => ": the site refuses this request; try browser.open",
+        401 | 403 | 429 => ": the site refuses this request; use another source",
+        _ if status.is_success() && !kind.is_empty() => {
+            "; web.fetch reads HTML and text pages and cannot save files"
+        }
+        _ => "",
     }
 }
 
@@ -512,6 +535,10 @@ mod tests {
 
     /// A one-request HTTP server on loopback that answers with `kind` and `body`.
     async fn serve(kind: &'static str, body: &'static str) -> String {
+        serve_as("200 OK", kind, body).await
+    }
+
+    async fn serve_as(status: &'static str, kind: &'static str, body: &'static str) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
@@ -519,7 +546,7 @@ mod tests {
                 let mut buf = [0u8; 2048];
                 let _ = sock.read(&mut buf).await;
                 let reply = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
                 let _ = sock.write_all(reply.as_bytes()).await;
@@ -625,6 +652,35 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(e.contains("application/pdf"), "{e}");
+    }
+
+    async fn failure(web: &WebAdapter, status: &'static str, kind: &'static str) -> String {
+        let url = serve_as(status, kind, "x").await;
+        web.run(FETCH, json!({ "url": url }), &RunCtx::new(&NoBlobs))
+            .await
+            .err()
+            .unwrap()
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn a_failed_fetch_says_what_to_do_next() {
+        let web = WebAdapter::new().allow_private(true);
+        for status in ["404 Not Found", "410 Gone"] {
+            let e = failure(&web, status, "text/html").await;
+            assert!(e.contains("do not try it again"), "{e}");
+        }
+        for status in ["401 Unauthorized", "403 Forbidden", "429 Too Many Requests"] {
+            let e = failure(&web, status, "text/html").await;
+            assert!(e.contains("refuses"), "{e}");
+            assert!(!e.contains("browser.open"), "no browser here: {e}");
+        }
+        let e = failure(&web, "200 OK", "video/mp4").await;
+        assert!(e.contains("video/mp4"), "{e}");
+        assert!(e.contains("cannot save files"), "{e}");
+        let web = web.beside_browser(true);
+        let e = failure(&web, "403 Forbidden", "text/html").await;
+        assert!(e.contains("try browser.open"), "{e}");
     }
 
     #[test]

@@ -854,6 +854,7 @@ impl Ark {
             name: owner,
             model: router.provider(Role::Plan),
             caller: Caller::chat(),
+            browser: ark_runtime::per_agent::offers(&self.per_agent, "browser.open"),
         }));
         all
     }
@@ -886,6 +887,8 @@ impl Ark {
             name: owner,
             model: router.provider(Role::Plan),
             caller: Caller::chat(),
+            // Only asks what can be turned on: no tool reads this.
+            browser: false,
         };
         if !self
             .per_agent

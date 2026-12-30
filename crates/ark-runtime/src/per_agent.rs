@@ -97,10 +97,19 @@ pub struct Owner<'a> {
     /// The model it reasons with.
     pub model: &'a Arc<dyn Provider>,
     pub caller: Caller,
+    /// It can open pages (`browser.open`), for another tool to say so.
+    pub browser: bool,
 }
 
 /// [`PerAgent::release`] at work.
 pub type Releasing<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
+
+/// Whether one of `sources` offers `action`.
+pub fn offers(sources: &[std::sync::Arc<dyn PerAgent>], action: &str) -> bool {
+    sources
+        .iter()
+        .any(|p| p.listing().actions().iter().any(|a| a.name == action))
+}
 
 /// A source of tools made for one owner.
 pub trait PerAgent: Send + Sync {

@@ -3633,3 +3633,159 @@ async fn a_joined_computers_port_opens_on_the_hub_through_its_dial() {
         .to_string();
     assert!(!why.is_empty() && !why.contains("not linked"), "{why}");
 }
+
+/// A computer on a runtime of its own: dropping the sender shuts that runtime down, which ends
+/// its server and dial, as a computer that sleeps.
+fn awake(
+    dir: &Path,
+) -> (
+    tokio::sync::oneshot::Sender<()>,
+    std::thread::JoinHandle<()>,
+) {
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let dir = dir.to_path_buf();
+    let thread = std::thread::spawn(move || {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async move {
+            let _host = computer(&dir).await;
+            stopped.await.ok();
+        });
+        rt.shutdown_background();
+    });
+    (stop, thread)
+}
+
+/// The sidebar's row of the agent `name`, if it is listed.
+async fn agent_row(hub: &Hub, name: &str) -> Option<Value> {
+    let rows = hub
+        .owner
+        .call("agents", json!({ "all": true }))
+        .await
+        .unwrap();
+    rows.as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == name)
+        .cloned()
+}
+
+/// This computer's chats and tasks, as ids.
+async fn own_work(hub: &Hub) -> (Vec<String>, Vec<String>) {
+    let ids = |v: &Value| {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| r["id"].to_string())
+            .collect::<Vec<_>>()
+    };
+    let sessions = hub.host.call("sessions", json!({})).await.unwrap();
+    let location = hub.host.call("summary", json!({})).await.unwrap()["location"].clone();
+    let board = hub
+        .host
+        .call(
+            "folder_board",
+            json!({ "project": location["project"], "op": "list", "input": {} }),
+        )
+        .await
+        .unwrap();
+    let tasks = board["tasks"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .flat_map(|(_, t)| ids(t))
+        .chain(ids(&board["items"]))
+        .collect();
+    (ids(&sessions), tasks)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_computers_agent_rows_follow_its_link_and_go_when_it_is_removed() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let hub = hub(a.path()).await;
+    // The agent is made first, on a runtime that ends with it: nothing of the computer may
+    // stay up on this one.
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                let laptop = computer(b.path()).await;
+                let spec = json!({ "spec": { "name": "scout" } });
+                project_call(&laptop, "spawn_agent", spec).await;
+            })
+        });
+    });
+    let (stop, thread) = awake(b.path());
+    let code = invite(&hub).await;
+    join(b.path(), &hub.url, &code, "macbook").await.unwrap();
+    assert!(
+        until(30, async || agent_row(&hub, "scout")
+            .await
+            .is_some_and(|r| r["online"] == true))
+        .await,
+        "the computer's agent is listed, answering"
+    );
+
+    // Work of this computer's own, which nothing below may take.
+    project_call(
+        &hub.host,
+        "spawn_agent",
+        json!({ "spec": { "name": "keeper" } }),
+    )
+    .await;
+    hub.host
+        .call("send", json!({ "text": "write the notes" }))
+        .await
+        .unwrap();
+    let project = hub.host.call("summary", json!({})).await.unwrap()["location"]["project"].clone();
+    let board = async |op: &str, input: Value| {
+        hub.host
+            .call(
+                "folder_board",
+                json!({ "project": project, "op": op, "input": input }),
+            )
+            .await
+            .unwrap()
+    };
+    let list = board("board_add", json!({ "goal": "Tasks" })).await["id"].clone();
+    board("add", json!({ "title": "Water the plants", "board": list })).await;
+    let mut own = (Vec::new(), Vec::new());
+    assert!(
+        until(30, async || {
+            own = own_work(&hub).await;
+            !own.0.is_empty() && !own.1.is_empty()
+        })
+        .await,
+        "a chat and a task are here: {own:?}"
+    );
+
+    drop(stop);
+    thread.join().unwrap();
+    let mut row = None;
+    assert!(
+        until(60, async || {
+            row = agent_row(&hub, "scout").await;
+            row.as_ref().is_some_and(|r| r["online"] == false)
+        })
+        .await,
+        "the row stays and says it does not answer: {row:?}"
+    );
+    assert_eq!(row.unwrap()["place"], "macbook");
+
+    let (stop, thread) = awake(b.path());
+    assert!(
+        until(60, async || agent_row(&hub, "scout")
+            .await
+            .is_some_and(|r| r["online"] == true))
+        .await,
+        "back, the row is live again"
+    );
+
+    hub.owner
+        .call("computer_remove", json!({ "name": "macbook" }))
+        .await
+        .unwrap();
+    assert_eq!(agent_row(&hub, "scout").await, None, "the row goes");
+    assert!(agent_row(&hub, "keeper").await.is_some());
+    assert_eq!(own_work(&hub).await, own, "nothing of this computer goes");
+    drop(stop);
+    thread.join().unwrap();
+}

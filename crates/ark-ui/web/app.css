@@ -1319,12 +1319,12 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .capability-row .plugin-actions, .setting-row .plugin-actions { align-self: center; }
 .connections-head { min-height: 40px; display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .connections-count { color: var(--text-3); font-size: 13px; font-variant-numeric: tabular-nums; }
-.setting-row { align-items: center; min-height: 52px; }
+/* A row's controls go under its title when the two do not fit on one line; the detail does not count. */
+.setting-row { flex-wrap: wrap; align-items: center; min-height: 52px; }
+.setting-row > .plugin-main:has(+ .plugin-actions) { flex-basis: auto; }
+.setting-row .plugin-detail { contain: inline-size; }
+.setting-row > .plugin-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
 .setting-row .plugin-actions > .pick, .setting-row .btn.small:has(+ .pick) { height: 32px; }
-/* Its two buttons drop under the title before the title breaks. */
-.keep-agents > .setting-row:first-child { flex-wrap: wrap; }
-.keep-agents > .setting-row:first-child > .plugin-main { min-width: max-content; }
-.keep-agents > .setting-row:first-child > .plugin-actions { margin-left: auto; }
 .plugin-add { margin-top: 22px; display: flex; flex-direction: column; gap: 8px; }
 .plugin-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
 .plugin-label .ico { width: 14px; height: 14px; color: var(--text-3); }
@@ -2820,7 +2820,8 @@ button.git-ln:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent
   .settings-list::-webkit-scrollbar { display: none; }
   .settings-list > * { flex: none; }
   .settings-list > .nav-row { width: auto; margin: 0; padding-inline: 10px 12px; }
-  .setting-row { flex-wrap: wrap; }
+  .setting-row > .plugin-actions { gap: 8px; }
+  .setting-row > .plugin-actions:has(input) { flex-basis: 100%; }
   .setting-row .plugin-detail { white-space: normal; }
 }
 /* What is wrong with a linked computer (step 4): one quiet line. */
@@ -2916,8 +2917,6 @@ a.computer-host { text-decoration: none; }
 .computer-command { display: block; font: 13px/1.5 var(--mono); padding: 10px 12px; background: var(--code-bg); border: 1px solid var(--hair); border-radius: 8px; user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; transition: color var(--ark-dur-2) var(--ease); }
 .computer-command.ended { color: var(--text-3); user-select: none; -webkit-user-select: none; }
 @container (max-width: 480px) {
-  .computer-add .setting-row, .computer-add .settings-row { flex-wrap: wrap; }
-  .computer-add .plugin-actions { flex: 1 1 100%; flex-wrap: wrap; gap: 8px; }
   .computer-invite .computer-actions .btn { flex: 1 1 100%; min-height: 44px; }
 }
 

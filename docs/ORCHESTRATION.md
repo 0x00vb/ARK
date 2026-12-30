@@ -15,6 +15,7 @@ ChatGPT subscriptions) and `/review` in [`examples/writing-agent`](../examples/w
 | Agent | `AgentSpec`, `AgentRecord` | name, role, instructions, model, profile, allowed tools, who it may delegate to, parent, default budget, diagram tool on or off |
 | Task | `TaskSpec`, `TaskRecord` | objective, context, artifacts, `after` (dependencies), budget, attempts; state, owner, origin, parent, children, usage, result, outputs, rules applied |
 | Delegation | `agents.delegate`, `agents.wait` | an agent creates a task for an agent it may delegate to, and waits for the result or continues |
+| A part | `agents.delegate` with its own name | the agent runs part of its task in a new chat of it, at most 4 at once ([ADR 0186](adr/0186-an-agent-splits-its-task-over-its-own-chats.md)) |
 | The person's chat | `Orchestrator::chat_tools`: `agents.create`, `agents.delegate`, `agents.wait` | the conversation creates agents and hands any of them a task ([ADR 0007](adr/0007-the-chat-creates-agents-and-tasks.md)) |
 | Message | `agents.message`, `Orchestrator::message` | a short note into another agent's running task, or its inbox for the next task |
 | Artifact | ARK artifacts | passed explicitly with a task; a task's outputs go back to the delegator |

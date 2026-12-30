@@ -1,6 +1,7 @@
 //! Orchestration driven by scripted models: delegation, isolation, capacity, budgets,
 //! lifecycle, recovery, rules, managed sessions and the graph. No model or CLI is needed.
 
+use ark_runtime::session::Session;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -3117,7 +3118,98 @@ async fn a_fifth_piece_waits_or_is_refused() {
     assert_eq!(done.children.len(), 4);
     let node = o.graph().task(&done.id).unwrap().clone();
     assert_eq!(
-        node.tool_calls.iter().filter(|c| c.ok == Some(false)).count(),
+        node.tool_calls
+            .iter()
+            .filter(|c| c.ok == Some(false))
+            .count(),
         1
     );
+}
+
+fn part(objective: &str) -> (&'static str, serde_json::Value) {
+    delegate("solo", objective)
+}
+
+#[tokio::test]
+async fn a_piece_spends_from_its_task() {
+    let f = fixture();
+    // Every call is 120 tokens: the task alone stays under 300, with its two parts it does not.
+    let mut replies = vec![calls(vec![part("one"), part("two")])];
+    replies.extend((0..2).map(|_| answer("part")));
+    replies.push(answer("done"));
+    let (o, _) = alone(&f, replies).await;
+    let spec = TaskSpec::new("go").budget(ark_orchestrate::Budget::default().tokens(300));
+    let done = o.run("solo", spec).await.unwrap();
+    assert_ne!(done.state, TaskState::Done, "{:?}", done.error);
+    let error = done.error.unwrap_or_default();
+    assert!(error.contains("of 300"), "{error}");
+}
+
+#[tokio::test]
+async fn stopping_a_task_stops_its_pieces() {
+    let f = fixture();
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let replies = vec![calls(vec![part("one"), part("two")])];
+    let m = Script::with("m", replies, Duration::ZERO, Some(gate.clone()));
+    let o = orch(
+        &f,
+        vec![("m", m.clone())],
+        vec![("m", Capacity::concurrent(8))],
+    );
+    o.spawn(AgentSpec::new("solo").model("m")).await.unwrap();
+    // Lets the task ask for its parts; the parts then wait for the model.
+    gate.notify_one();
+    let id = o.submit("solo", TaskSpec::new("go")).unwrap();
+    for _ in 0..500 {
+        if m.seen.lock().unwrap().len() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(m.seen.lock().unwrap().len(), 3, "both parts are at work");
+    o.cancel(&id).unwrap();
+    for _ in 0..500 {
+        if o.tasks().iter().all(|t| t.state.is_final()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let states: Vec<_> = o.tasks().iter().map(|t| t.state).collect();
+    assert_eq!(states, vec![TaskState::Cancelled; 3]);
+}
+
+#[tokio::test]
+async fn a_piece_never_does_more_than_its_task() {
+    use ark_core::ExecutionMode::{Auto, Manual};
+    for (parent, outside, want) in [
+        (Auto, "", Auto),
+        (Manual, "", Manual),
+        (Auto, "a-program", Manual),
+    ] {
+        let f = fixture();
+        let replies = vec![calls(vec![part("one")]), answer("part"), answer("done")];
+        let m = Script::with("m", replies, Duration::ZERO, None);
+        let o = orch(&f, vec![("m", m)], vec![("m", Capacity::concurrent(8))]);
+        // Allowed to act alone: without it a part asks even when its task does not.
+        o.spawn(AgentSpec::new("solo").model("m").allow_mutate(true))
+            .await
+            .unwrap();
+        let chat = o.start_thread("solo").unwrap();
+        let engine = f.ark.engine();
+        let mut s = Session::open(engine, &chat).unwrap().unwrap();
+        s.set_model(engine, "m".into()).unwrap();
+        s.set_execution_mode(engine, s.execution_mode_revision(), parent)
+            .unwrap();
+        let mut spec = TaskSpec::new("go").thread(&chat);
+        spec.person = true;
+        spec.outside = outside.into();
+        let done = o.run("solo", spec).await.unwrap();
+        assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+        let piece = o.task(&done.children[0]).unwrap();
+        let session = Session::open(engine, &piece.thread.unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(session.execution_mode(), want, "{parent:?} {outside}");
+        assert_eq!(session.model(), Some("m"), "the chat's model");
+    }
 }

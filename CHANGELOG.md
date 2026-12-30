@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- An agent can split a task over new chats of its own and join the results: up to 4 parts at once. They do no more than the chat they came from, and spend from its limit (ADR 0186).
+
+### Changed
+
+- Work that another agent hands over no longer waits while the agent works in its first chat: it takes a free chat, else a new one, that does no more than the first.
+
 ## [0.86.0] - 2026-12-30
 
 ### Breaking

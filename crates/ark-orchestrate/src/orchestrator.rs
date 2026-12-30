@@ -213,6 +213,7 @@ impl<'a> OrchestratorBuilder<'a> {
             reflecting: std::sync::atomic::AtomicBool::new(false),
             conversations: tokio::sync::Mutex::new(()),
             choosing: Mutex::new(()),
+            splitting: Mutex::new(()),
             execution_token: uuid::Uuid::new_v4().to_string(),
         });
         let recover = inner.load()?;
@@ -1822,6 +1823,9 @@ pub(crate) struct Inner {
     reflecting: std::sync::atomic::AtomicBool,
     conversations: tokio::sync::Mutex<()>,
     choosing: Mutex<()>,
+    /// Held while a part of a split task is counted and made, so no more than
+    /// [`MAX_OPEN_PIECES`] are.
+    splitting: Mutex<()>,
     execution_token: String,
     /// (task, chat): a turn of that chat waits for the task in this process and takes its
     /// result as its call's answer, so it is not posted too. Lost with the process, as the
@@ -5647,9 +5651,17 @@ impl Inner {
         let mut over = None;
         let mut save = None;
         let mut over_today = None;
+        // The task a part was split from, when what the part spends puts it over its limit.
+        let mut parent_over = None;
         let mut unattended_tokens = 0u64;
         {
             let mut st = self.state.lock().unwrap();
+            let parent = Self::split_from(&st, task);
+            // A part of a scheduled run is scheduled work, though only the run says so.
+            let scheduled = st
+                .tasks
+                .get(parent.as_deref().unwrap_or(task))
+                .is_some_and(|t| t.record.schedule.is_some());
             if let Some(t) = st.tasks.get_mut(task) {
                 let r = &mut t.record;
                 match &ev {
@@ -5661,7 +5673,7 @@ impl Inner {
                         if role == "reason" {
                             r.used_model = model.clone();
                         }
-                        if r.schedule.is_some() {
+                        if scheduled {
                             unattended_tokens = (usage.prompt_tokens as u64
                                 + usage.completion_tokens as u64)
                                 .saturating_sub(usage.cached_tokens as u64);
@@ -5671,10 +5683,6 @@ impl Inner {
                         r.usage.cached_tokens += usage.cached_tokens as u64;
                         r.usage.model_calls += 1;
                         r.usage.measured &= usage.measured;
-                        if let Some(max) = r.budget.max_tokens.filter(|m| r.usage.new_tokens() > *m)
-                        {
-                            over = Some(format!("tokens: {} of {max}", r.usage.new_tokens()));
-                        }
                         if let Some(max) = r
                             .budget
                             .max_model_calls
@@ -5732,6 +5740,10 @@ impl Inner {
                     _ => {}
                 }
             }
+            if matches!(ev, HarnessEvent::ModelCall { .. }) {
+                over = Self::tokens_over(&st, task).or(over);
+                parent_over = parent.and_then(|p| Some((Self::tokens_over(&st, &p)?, p)));
+            }
             if let Some(a) = st.agents.get_mut(agent) {
                 match &ev {
                     HarnessEvent::ModelCall { usage, .. } => {
@@ -5784,6 +5796,10 @@ impl Inner {
             agent: agent.to_string(),
             event: ev,
         });
+        // First the task: at its limit it ends, and its parts with it.
+        if let Some((limit, parent)) = parent_over {
+            self.limit(&parent, limit);
+        }
         if let Some(limit) = over.or(over_today) {
             self.limit(task, limit);
         }
@@ -7230,8 +7246,7 @@ impl Inner {
         // An agent naming itself splits its task: a piece, run in a new chat of it.
         let piece = to == from_agent;
         // Held until the piece is a task, so pieces asked for at once are counted one by one.
-        static SPLITTING: Mutex<()> = Mutex::new(());
-        let _splitting = piece.then(|| SPLITTING.lock().unwrap());
+        let _splitting = piece.then(|| self.splitting.lock().unwrap());
         let mut new_chat_for = None;
         {
             let mut st = self.state.lock().unwrap();
@@ -7264,7 +7279,11 @@ impl Inner {
                         "{MAX_OPEN_PIECES} parts of this task are unfinished; wait for one"
                     )));
                 }
-                new_chat_for = Some(from.record.clone());
+                let chat = st
+                    .tasks
+                    .get(from_task)
+                    .and_then(|t| threads::turn_chat(&t.record, &from.record));
+                new_chat_for = Some((from.record.clone(), chat));
             } else if !from.record.spec.may_delegate(to) {
                 return Err(OrchError::NotAllowed(format!(
                     "{from_agent} may not delegate to {to}"
@@ -7300,12 +7319,25 @@ impl Inner {
             t.delegations += 1;
         }
         let mut spec = spec;
-        if let Some(agent) = new_chat_for {
-            spec.thread = Some(if self.outside(from_task) {
-                self.asking_chat(&ProjectId(agent.scope.clone()), ark_core::ExecutionMode::Manual)?
-            } else {
-                self.new_chat(&agent)?.id().to_string()
-            });
+        if let Some((agent, asked_in)) = new_chat_for {
+            let asked_in = match asked_in {
+                Some(chat) => Session::open(&self.engine, &chat)?,
+                None => None,
+            };
+            // As the chat it was split from: its mode, or less, and its model and effort.
+            let mut chat = self.new_chat(&agent)?;
+            let mode = match &asked_in {
+                _ if self.outside(from_task) => Some(ark_core::ExecutionMode::Manual),
+                Some(from) if agent.spec.allow_mutate => Some(from.execution_mode()),
+                _ => None,
+            };
+            if let Some(mode) = mode {
+                chat.set_execution_mode(&self.engine, chat.execution_mode_revision(), mode)?;
+            }
+            if let Some(model) = asked_in.as_ref().and_then(Session::model) {
+                chat.set_model(&self.engine, model.to_string())?;
+            }
+            spec.thread = Some(chat.id().to_string());
         }
         let id = self.create_task(
             to,
@@ -7329,6 +7361,25 @@ impl Inner {
     /// Whether `task` is a part an agent handed to itself.
     pub(crate) fn is_piece(&self, task: &str) -> bool {
         Self::is_piece_in(&self.state.lock().unwrap(), task)
+    }
+
+    /// The task `task` is a part of, when it is one.
+    fn split_from(st: &State, task: &str) -> Option<String> {
+        Self::is_piece_in(st, task)
+            .then(|| st.tasks.get(task)?.record.parent.clone())
+            .flatten()
+    }
+
+    /// What is over `task`'s token limit: what it and its parts have spent, when that is more.
+    fn tokens_over(st: &State, task: &str) -> Option<String> {
+        let t = &st.tasks.get(task)?.record;
+        let max = t.budget.max_tokens?;
+        let parts = t.children.iter().filter(|c| Self::is_piece_in(st, c));
+        let spent = t.usage.new_tokens()
+            + parts
+                .filter_map(|c| Some(st.tasks.get(c)?.record.usage.new_tokens()))
+                .sum::<u64>();
+        (spent > max).then(|| format!("tokens: {spent} of {max}"))
     }
 
     fn is_piece_in(st: &State, task: &str) -> bool {

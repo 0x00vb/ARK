@@ -202,8 +202,7 @@ impl Proc {
         matches!(self.st.lock().unwrap().state, State::Running | State::Ready)
     }
 
-    /// The end of the output as text, without colour codes.
-    /// The kept output as text, and whether its start is still there.
+    /// The kept output as text, without colour codes, and whether its start is still there.
     fn text(&self) -> (String, bool) {
         let st = self.st.lock().unwrap();
         let bytes: Vec<u8> = st.log.iter().copied().collect();

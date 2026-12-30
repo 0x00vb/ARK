@@ -34,11 +34,9 @@ pub fn ends(text: &str, max: usize) -> String {
     if first > 0 && last > 0 {
         let end = lines.len() - last;
         return format!(
-            "{}[{} lines not shown (lines {} to {}): run it again printing only those, e.g. `| sed -n '{},{}p'`]\n{}",
+            "{}[{} lines not shown (lines {} to {})]\n{}",
             lines[..first].concat(),
             end - first,
-            first + 1,
-            end,
             first + 1,
             end,
             lines[end..].concat()

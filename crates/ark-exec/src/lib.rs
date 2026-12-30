@@ -46,7 +46,7 @@ const MAX_TIMEOUT: u64 = 600;
 /// What is kept of each output stream: the end, where results and errors are.
 const KEEP: usize = 16_000;
 /// What the agent sees of them in its card.
-const SHOW_OUT: usize = 4_000;
+const SHOW_OUT: usize = 8_000;
 const SHOW_ERR: usize = 2_000;
 /// Files a run reports, files it returns as artifacts, and the largest one returned.
 const MAX_LISTED: usize = 50;

@@ -543,11 +543,11 @@ async fn a_long_output_keeps_its_first_and_last_lines() {
     let out = run(
         &s.exec,
         &s.project,
-        "i=1; while [ $i -le 200 ]; do echo \"row $i ..............................\"; i=$((i+1)); done",
+        "i=1; while [ $i -le 300 ]; do echo \"row $i ..............................\"; i=$((i+1)); done",
     )
     .await;
     let card = distill()(RUN, &out.output).unwrap().0;
     assert!(card.contains("\nrow 1 ."), "{card}");
-    assert!(card.contains("row 200 ."), "{card}");
+    assert!(card.contains("row 300 ."), "{card}");
     assert!(card.contains("lines not shown"), "{card}");
 }

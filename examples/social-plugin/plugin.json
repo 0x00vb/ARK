@@ -1,0 +1,28 @@
+{
+  "name": "Social",
+  "icon": "calendar",
+  "home": "Calendar",
+  "tables": [
+    { "role": "posts", "title": "Posts", "access": "write", "fields": [
+      { "name": "caption", "label": "Caption", "kind": "text" },
+      { "name": "account", "label": "Account", "kind": "link", "role": "accounts" },
+      { "name": "media", "label": "Photos and videos", "kind": "file" },
+      { "name": "day", "label": "Day", "kind": "date" },
+      { "name": "time", "label": "Time", "kind": "text" },
+      { "name": "state", "label": "State", "kind": "choice", "options": [
+        { "name": "draft", "label": "Draft" },
+        { "name": "ready", "label": "Ready" },
+        { "name": "published", "label": "Published" },
+        { "name": "needs", "label": "Needs you" }] },
+      { "name": "link", "label": "Link", "kind": "text", "fixed": true },
+      { "name": "note", "label": "What to do", "kind": "text", "fixed": true }] },
+    { "role": "accounts", "title": "Accounts", "access": "read", "fields": [
+      { "name": "name", "label": "User name", "kind": "text" },
+      { "name": "network", "label": "Network", "kind": "choice", "options": [
+        { "name": "instagram", "label": "Instagram" },
+        { "name": "x", "label": "X" },
+        { "name": "facebook", "label": "Facebook" },
+        { "name": "tiktok", "label": "TikTok" },
+        { "name": "linkedin", "label": "LinkedIn" }] }] }
+  ]
+}

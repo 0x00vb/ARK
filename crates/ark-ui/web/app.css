@@ -3782,6 +3782,9 @@ dialog.sect-open[open] { display: flex; flex-direction: column; }
 /* A plugin's month. */
 .pl-calendar { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pl-screen:has(> .pl-calendar) { padding: 16px 20px 0; overflow: hidden; }
+/* With something under it, the calendar keeps its height and the screen scrolls. */
+.pl-screen:has(> .pl-calendar:not(:last-child)) { padding-bottom: var(--pl-end); overflow-y: auto; }
+.pl-screen > .pl-calendar:not(:last-child) { flex: none; }
 .pl-calendar > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-bottom: 8px; }
 .pl-calendar .cal-nav { margin: 0; }
 .pl-calendar .cal[data-embedded="true"] { flex: 1; height: auto; padding: 0; }

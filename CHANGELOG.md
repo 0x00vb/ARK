@@ -10,6 +10,7 @@
 
 ### Added
 
+- A Social plugin, in `examples/social-plugin`: your accounts, posts with their photos, videos and captions, and a calendar of them. A post says Published only with its link. It does not publish by itself yet.
 - A row of Now (Working, Today, waiting or finished) opens its work beside Now, in the panel Tasks uses: the ticket, or what the run says when it has none. It shows what the agent does now and the ticket's comments and activity.
 - A paired phone is told when a chat's last turn stopped halfway and can go on (`canContinue` on a chat read, protocol 1.17): sending "Continue" goes on, as in the window.
 - Search finds finished work by what was asked, the answer or a file name, and opens its chat. Every typed word must be in a row, in any order; `-` and `_` count as spaces. Finished work is kept 7 days.
@@ -25,6 +26,7 @@
 
 ### Fixed
 
+- A plugin's screen with something under its calendar no longer draws it over the month: the screen scrolls.
 - While an agent waits for a command it started, its row in the sidebar and in Now says so and for how long ("Waiting for a command, 4 min"), instead of only "Working".
 - A question's "Open chat" on Now opens the agent of the question's own project, not one of the same name in another.
 - Deleting a task has the same Undo on its card, its panel and in Tasks, and closing the page during it no longer brings the task back. Assigning a task on the board moves it to its new owner's computer.

@@ -1788,6 +1788,30 @@ async fn a_login_is_given_on_a_card_and_managed_in_settings() {
     drive("vault", script, Duration::ZERO).await;
 }
 
+/// The Social plugin of `examples`: accounts, posts with their pictures, the calendar, and a post
+/// that says it is published only with its link.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_social_plugin_keeps_posts_in_a_calendar() {
+    let mut social: Value =
+        serde_json::from_str(include_str!("../../../examples/social-plugin/plugin.json")).unwrap();
+    social["code"] = json!(include_str!("../../../examples/social-plugin/plugin.js"));
+    let call = |name: &str, args: Value| Completion {
+        content: String::new(),
+        tool_calls: vec![ToolCall {
+            id: name.into(),
+            name: name.into(),
+            arguments: args,
+        }],
+        usage: Usage::default(),
+    };
+    let script = vec![
+        call("load_action", json!({ "name": "plugins.offer" })),
+        call("plugins.offer", social),
+        say("It is ready to try.", false),
+    ];
+    drive_app("plugin-social", script, Duration::ZERO, true).await;
+}
+
 /// A plugin's month and the files of a row: the menus of a popover, a move to another month, a
 /// save that was not answered.
 #[tokio::test(flavor = "multi_thread")]

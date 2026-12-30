@@ -4837,6 +4837,115 @@ scenarios["plugin-offer"] = async (page) => {
   assert.ok(!/\n(?!>)/.test(said.split("> ")[1]), "in one quoted line");
 };
 
+scenarios["plugin-social"] = async (page) => {
+  await page.waitForFunction(() => window.ark.summary()?.location?.project);
+  await page.locator("#input").fill("a screen for my social accounts");
+  await page.keyboard.press("Enter");
+  await page.locator("a.app-link", { hasText: "Social" }).click();
+  const sheet = page.locator(".pl-sheet");
+  await sheet.getByRole("button", { name: "Add Social", exact: true }).click();
+  const view = page.locator(".pl-page:visible");
+  const button = (name) => view.getByRole("button", { name, exact: true });
+  const tab = (name) => view.getByRole("tab", { name, exact: true });
+  const save = () => view.locator(".sched-panel").getByRole("button", { name: "Save", exact: true }).click();
+  // Each state, wide and narrow, light and dark.
+  const shots = async (name, seen) => {
+    await page.waitForTimeout(300);
+    for (const [width, height, size] of [[1180, 820, "wide"], [390, 800, "narrow"]]) {
+      await page.setViewportSize({ width, height });
+      for (const colorScheme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme });
+        // The colours change with a short fade.
+        await page.waitForTimeout(300);
+        await seen?.scrollIntoViewIfNeeded();
+        await shot(page, `social-${name}-${size}-${colorScheme}`);
+      }
+    }
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await page.emulateMedia({ colorScheme: "light" });
+  };
+  await page.setViewportSize({ width: 1180, height: 820 });
+
+  // With no account, the one thing to do is to add one.
+  await button("Add account").waitFor();
+  await shots("empty");
+  await button("Add account").click();
+  await view.getByLabel("User name", { exact: true }).fill("cafe.sur");
+  await view.getByRole("button", { name: "Instagram", exact: true }).click();
+  await save();
+  await tab("Calendar").click();
+
+  const today = await page.evaluate(() => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); });
+  await button("New post").click();
+  await view.getByLabel("Caption", { exact: true }).fill("Autumn menu");
+  await view.locator(".sched-panel .sect-pick").click();
+  await page.locator(".popover .menu-item", { hasText: "cafe.sur" }).click();
+  await view.getByRole("button", { name: "Add Day" }).click();
+  await view.getByLabel("Day", { exact: true }).fill(today);
+  await save();
+  await tab("Calendar").click();
+  const coming = view.locator(".cal-event", { hasText: "Autumn menu" });
+  await coming.click();
+  const state = view.locator('.pl-text[data-as="title"]');
+  await view.getByText("Add a photo or video").waitFor();
+  assert.equal(await state.innerText(), "Draft");
+  assert.ok(await button("Ready").isDisabled(), "Instagram takes no post without a picture");
+  await shots("post-lacks");
+
+  const picture = Buffer.from((await page.evaluate(() => { const c = document.createElement("canvas"); c.width = 320; c.height = 320; const g = c.getContext("2d"); g.fillStyle = "#c85"; g.fillRect(0, 0, 320, 320); return c.toDataURL("image/png").split(",")[1]; })), "base64");
+  await view.locator('.sect-files input[type="file"]').setInputFiles({ name: "menu.png", mimeType: "image/png", buffer: picture });
+  await view.locator(".sect-square img").first().waitFor();
+  await view.getByText("Add a photo or video").waitFor({ state: "detached" });
+  await view.getByLabel("Time", { exact: true }).fill("25:00");
+  await view.getByText("Write it as 18:30").waitFor();
+  assert.ok(await button("Ready").isDisabled());
+  await view.getByLabel("Time", { exact: true }).fill("18:30");
+  await page.waitForFunction(() => [...document.querySelectorAll(".pl-page button")].some((b) => b.textContent === "Ready" && !b.disabled));
+  await button("Ready").click();
+  await button("Back to draft").waitFor();
+  assert.equal(await state.innerText(), "Ready");
+  await shots("post-ready");
+  await button("Calendar").and(view.locator(".pl-back")).click();
+  await view.locator(".cal-event", { hasText: "18:30 Autumn menu" }).waitFor();
+  await shots("calendar");
+  // A post with no day is listed under the month, not over it.
+  await button("New post").click();
+  await view.getByLabel("Caption", { exact: true }).fill("Winter menu");
+  await save();
+  await tab("Calendar").click();
+  const undated = view.getByRole("group", { name: "No day" }).locator(".pl-tile");
+  await undated.filter({ hasText: "Winter menu" }).waitFor();
+  assert.equal(await undated.count(), 1, "what has a day is only in the calendar");
+  for (const width of [1180, 390]) {
+    await page.setViewportSize({ width, height: 820 });
+    await page.waitForTimeout(300);
+    const [month, tile] = [await view.locator(".cal-date-group:visible").last().boundingBox(), await undated.boundingBox()];
+    assert.ok(tile.y >= month.y + month.height, `the list is over the month at ${width}: ${JSON.stringify({ month, tile })}`);
+  }
+  await shots("undated", undated);
+
+  // Marked as published by hand, with no link: it is not said to be.
+  const mark = async (fill) => {
+    await tab("Posts").click();
+    const form = view.locator(".sched-panel:visible");
+    if (!await form.count()) await view.locator(".sect-row:visible", { hasText: "Autumn menu" }).click();
+    await fill(form);
+    await save();
+    await tab("Calendar").click();
+  };
+  await mark((form) => form.getByRole("button", { name: "Published", exact: true }).click());
+  await coming.click();
+  await view.getByText("Add its link in Posts").waitFor();
+  assert.equal(await state.innerText(), "Needs you");
+  assert.equal(await button("Ready").count(), 0, "it is not offered to be published again");
+  await shots("post-needs");
+  await mark((form) => form.getByLabel("Link", { exact: true }).fill("https://social.invalid/p/1"));
+  await view.getByText("https://social.invalid/p/1").waitFor();
+  assert.equal(await state.innerText(), "Published");
+  assert.equal(await button("Ready").count(), 0);
+  await shots("post-published");
+};
+
 scenarios.documents = async (page) => {
   await page.waitForFunction(() => window.ark.summary()?.location?.project);
   const agents = () => page.evaluate(() => window.ark.view({ id: "agent", title: "Agent", agentConversation: true, render: (el) => el.append("the agent's chat") }));

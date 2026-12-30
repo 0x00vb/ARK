@@ -527,6 +527,7 @@ impl Orchestrator {
                 spec.name
             )));
         }
+        spec.work = selection.work;
         if selection.explicit() {
             let inherited = if selection.model.is_none() {
                 let resolved = self
@@ -3408,6 +3409,24 @@ impl Inner {
         Ok(())
     }
 
+    /// The models for `model`; when ARK chooses, `agent` says what for and within what.
+    pub(crate) async fn models_of(
+        &self,
+        lane: &str,
+        model: Option<&str>,
+        agent: Option<&AgentSpec>,
+    ) -> Result<AgentModels, OrchError> {
+        if model != Some(ark_model::pick::AUTO) {
+            return self.models.resolve(lane, model).await;
+        }
+        let wanted = agent.map(|a| ark_model::pick::Wanted {
+            work: a.work,
+            never: a.never.clone(),
+            only: a.only.clone(),
+        });
+        self.models.choose(lane, &wanted.unwrap_or_default()).await
+    }
+
     /// All that making an agent of `spec` needs here.
     async fn prepared(
         &self,
@@ -3428,8 +3447,7 @@ impl Inner {
                 &*self.models,
             )),
             None => Arc::new(
-                self.models
-                    .resolve(&self.lane(&spec.name), spec.model.as_deref())
+                self.models_of(&self.lane(&spec.name), spec.model.as_deref(), Some(spec))
                     .await?,
             ),
         };
@@ -3676,7 +3694,11 @@ impl Inner {
             // session on the old model is released.
             Some(m)
                 if !self.models.is_current(&m)
-                    || (spec.model.is_none() && version != self.models.default_version()) =>
+                    || (spec
+                        .model
+                        .as_deref()
+                        .is_none_or(|m| m == ark_model::pick::AUTO)
+                        && version != self.models.default_version()) =>
             {
                 if m.session.is_some() {
                     self.models.close(&self.lane(agent)).await;
@@ -6989,6 +7011,7 @@ impl Inner {
             spec.parent = None;
             spec.title = crate::spec::display_title(name);
             spec.model = selection.apply(Some(&room.inherited))?;
+            spec.work = selection.work;
             (spec, room.root)
         };
         if selection.explicit() {
@@ -7098,6 +7121,7 @@ impl Inner {
             spec.allow_mutate &= room.alone;
             spec.title = crate::spec::display_title(name);
             spec.model = selection.apply(Some(&room.inherited))?;
+            spec.work = selection.work;
             (spec, room.root)
         };
         if selection.explicit() {

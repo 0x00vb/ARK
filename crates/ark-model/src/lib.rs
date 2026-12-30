@@ -28,6 +28,7 @@ pub mod mock;
 mod ollama;
 mod openai;
 mod opencode_go;
+pub mod pick;
 mod ready;
 mod reply;
 pub mod resilience;
@@ -619,6 +620,13 @@ fn build_box(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
     }
 }
 
+/// One model of a chain already decided ([`pick`]): nothing is added to it.
+pub fn build_link(spec: &str) -> Result<std::sync::Arc<dyn Provider>> {
+    let (provider, model) = session::split_spec(spec);
+    let model = (!model.is_empty()).then(|| model.to_string());
+    Ok(std::sync::Arc::from(build_one(provider, model)?))
+}
+
 fn build_one(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
     if which.contains('~') {
         let account = accounts::get(which)?.ok_or_else(|| {
@@ -627,6 +635,10 @@ fn build_one(which: &str, model: Option<String>) -> Result<Box<dyn Provider>> {
         return accounts::build(account, model.unwrap_or_default());
     }
     match which {
+        pick::AUTO => Err(ProviderError::Api {
+            provider: "model".into(),
+            detail: "\"ARK chooses\" works for an agent; choose a model here.".into(),
+        }),
         "" => Err(ProviderError::Api {
             provider: "model".into(),
             detail: format!(

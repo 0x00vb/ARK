@@ -506,7 +506,8 @@ impl Inner {
             WorkTarget::Agent { .. } => agent.as_ref().and_then(|a| a.spec.model.as_deref()),
         };
         let preflight_lane = format!("{project}/work/{id}");
-        let models = self.models.resolve(&preflight_lane, selected).await?;
+        let of = agent.as_ref().map(|a| &a.spec);
+        let models = self.models_of(&preflight_lane, selected, of).await?;
         let model = self.models.selection_spec(&models);
         self.models.close(&preflight_lane).await;
         drop(models);

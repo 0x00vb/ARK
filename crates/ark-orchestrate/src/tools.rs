@@ -571,8 +571,9 @@ impl Adapter for AgentTools {
                 "properties": {
                     "name": { "type": "string", "description": "short lowercase name" },
                     "role": { "type": "string" },
-                    "model": { "type": "string", "description": "provider:model (account allowed); omitted inherits this turn" },
+                    "model": { "type": "string", "description": "provider:model (account allowed), or auto if the person wants ARK to choose; omitted inherits this turn" },
                     "reasoning": { "type": "string", "description": "supported effort; omitted inherits unless model changes" },
+                    "work": { "type": "string", "enum": ["plan", "build", "simple", "security"], "description": "what it mostly does; used when model is auto" },
                     "instructions": { "type": "string", "description": "role instructions only; no conversation transcript" }
                 }
             });
@@ -1809,8 +1810,9 @@ impl Adapter for ChatTools {
                     "name": { "type": "string", "description": "short, lowercase, e.g. reviewer" },
                     "role": { "type": "string", "description": "one line on what it does" },
                     "instructions": { "type": "string", "description": "how it works, as a system prompt" },
-                    "model": { "type": "string", "description": "provider:model (account allowed); omitted uses default" },
+                    "model": { "type": "string", "description": "provider:model (account allowed), or auto if the person wants ARK to choose; omitted uses default" },
                     "reasoning": { "type": "string", "description": "supported effort for the selected or default model" },
+                    "work": { "type": "string", "enum": ["plan", "build", "simple", "security"], "description": "what it mostly does; used when model is auto" },
                     "contacts": { "type": "array", "items": { "type": "string" }, "description": "permitted names, including future agents; connect both directions for discussion" },
                     "skills": { "type": "array", "items": { "type": "string" }, "description": "allowed skill names from SKILLS" },
                     "capabilities": {

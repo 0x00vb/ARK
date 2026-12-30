@@ -44,6 +44,15 @@ pub trait ModelResolver: Send + Sync {
     /// The models for the agent on `lane` (unique per agent), asking for `spec` (`None`: the
     /// default model).
     async fn resolve(&self, lane: &str, spec: Option<&str>) -> Result<AgentModels, OrchError>;
+    /// The models of an agent whose model ARK chooses (`auto`, ADR 0187). A resolver that
+    /// cannot choose uses its default.
+    async fn choose(
+        &self,
+        lane: &str,
+        _wanted: &ark_model::pick::Wanted,
+    ) -> Result<AgentModels, OrchError> {
+        self.resolve(lane, None).await
+    }
     /// The execution spec captured for a colleague created by this turn.
     fn selection_spec(&self, models: &AgentModels) -> String {
         models.model.clone()
@@ -277,8 +286,56 @@ impl ModelResolver for Models {
         ready
     }
 
+    async fn choose(
+        &self,
+        lane: &str,
+        wanted: &ark_model::pick::Wanted,
+    ) -> Result<AgentModels, OrchError> {
+        if wanted.is_default() {
+            return self.resolve(lane, None).await;
+        }
+        let chain = ark_model::pick::chain(wanted, &ark_model::catalog().await);
+        let Some((first, rest)) = chain.split_first() else {
+            return Err(OrchError::NotAllowed(
+                "no connected model fits this agent's limits; choose a model".into(),
+            ));
+        };
+        // Links are built one by one: nothing outside the chain may be added to them.
+        let link = |spec: &str| -> ark_model::Result<Arc<dyn Provider>> {
+            let p = ark_model::build_link(spec)?;
+            let p = p.for_conversation(&format!("agent/{lane}"))?.unwrap_or(p);
+            Ok(self.limited(p, &account_of(spec)))
+        };
+        let session = self.subs.session(lane, first).await;
+        let mut plan = vec![link(first)?];
+        let mut reason = vec![match &session {
+            Some(s) => s.clone() as Arc<dyn Provider>,
+            None => plan[0].clone(),
+        }];
+        for p in rest.iter().filter_map(|spec| link(spec).ok()) {
+            plan.push(p.clone());
+            reason.push(p);
+        }
+        let chained = |mut links: Vec<Arc<dyn Provider>>| match links.len() {
+            1 => links.remove(0),
+            _ => Arc::new(ark_model::Fallback::new(links)) as Arc<dyn Provider>,
+        };
+        let account = account_of(first);
+        let model = match &session {
+            Some(s) => s.model_id(),
+            None => plan[0].model_id(),
+        };
+        Ok(AgentModels {
+            router: ModelRouter::new(chained(plan), chained(reason)),
+            capacity: self.capacity_of(&account),
+            account,
+            model,
+            session,
+        })
+    }
+
     async fn validate_selection(&self, spec: &str) -> Result<(), OrchError> {
-        if self.named.contains_key(spec) {
+        if spec == ark_model::pick::AUTO || self.named.contains_key(spec) {
             return Ok(());
         }
         let provider = spec.split_once(':').map_or(spec, |(provider, _)| provider);

@@ -9,6 +9,7 @@
 
 ### Added
 
+- Search finds finished work by what was asked, the answer or a file name, and opens its chat. Every typed word must be in a row, in any order; `-` and `_` count as spaces. Finished work is kept 7 days.
 - The sidebar puts an agent that needs you first, after ARK and your pins, when the list is made; nobody jumps only for asking. A split chat says "2 of 4", so its name has room; what failed or stopped goes on a second line. An agent whose working chats are listed under it no longer repeats "Working".
 - Agents are told before they try that a note does not reach another computer: `agents.start` does.
 - `ark.log` says when the runtime opened and closed, with its version and why it closed (an update, quit, or the system); `ark_ui::Host::closing` names the reason.

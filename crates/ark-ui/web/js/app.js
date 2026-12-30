@@ -38,7 +38,7 @@ import { Kept, keptItems } from "./kept.js";
 import { previewFrame } from "./preview.js";
 import { registerNotes } from "./notes.js";
 import { Side } from "./side.js";
-import { registerNow } from "./now.js";
+import { nameIn, openItemChat, registerNow } from "./now.js";
 import "./agent-change.js";
 import { registerSections, SECTION } from "./sections.js";
 import { SectionStore } from "./section-store.js";
@@ -47,9 +47,9 @@ import { plain } from "./text.js";
 import { glyph, keyOf, PLUGIN, registerPluginViews } from "./plugin-view.js";
 import { PlanStore, PERSON } from "./plan-store.js";
 import { quickAdd } from "./quick-add.js";
-import { dueWords } from "./due.js";
+import { dayFrom, dueWords } from "./due.js";
 import { emptyState, echo } from "./empty.js";
-import { Waiting } from "./waiting.js";
+import { Waiting, whereOf } from "./waiting.js";
 import { registerDevices, keepInStep, openItems, deviceName } from "./devices.js";
 import { os, label, relabel } from "./keys.js";
 import { Places } from "./places.js";
@@ -2309,6 +2309,24 @@ function known() {
   ];
 }
 
+/// Text as the search compares it: `-` and `_` are spaces.
+const searched = (text) => plain(text || "").replace(/[-_]+/g, " ");
+
+/// The finished work Now holds, as rows of the search.
+function finished() {
+  const agents = sidebar?.agents || [], hidden = hiddenProjects(), withArk = assistant();
+  return (waiting?.done || []).filter((n) => !hidden.has(n.project) && (n.agent || withArk)).map((n) => {
+    const at = new Date(n.at_ms), day = dueWords(dayFrom(0, at));
+    return {
+      title: n.title, at: n.at_ms, day, chat: n.done?.chat || n.chat, files: n.done?.files || [],
+      words: [n.done ? n.done.said : n.line, day, at.toLocaleDateString("en-US", { weekday: "long" })].join("\n"),
+      description: [...new Set([n.kind === "failed" && "Did not finish", nameIn(agents, n), whereOf(n)].filter(Boolean))].join(" · "),
+      face: (size) => (n.agent ? agentFace(n.agent, size, agents.find((a) => a.name === n.agent)?.look || "") : arkFace(size)),
+      open: () => openItemChat(window.ark, waiting, agents, n),
+    };
+  });
+}
+
 /// The words of the search as a task to add, with the day, time and agent they name; or null.
 function taskOf(words) {
   if (!work || !hasAgentView()) return null;
@@ -2346,6 +2364,8 @@ async function searchChats({ scope = null, words = "" } = {}) {
   const say = (text) => { if (said.textContent !== text) said.textContent = text; };
   const local = scope ? [] : [...known(), ...commands().map((c) => ({ title: c.label, kind: c.hint, command: true, open: c.run }))];
   let items = !scope && lastFound?.runtime === searchRuntime ? lastFound.items : [];
+  const past = scope ? [] : finished();
+  const answered = new Set(past.map((item) => item.chat).filter(Boolean));
   let failedProjects = 0;
   let loadState = "loading";
   let loadError = "";
@@ -2409,12 +2429,23 @@ async function searchChats({ scope = null, words = "" } = {}) {
     }
   };
   const paint = () => {
-    const query = plain(input.value.trim());
-    const has = (item) => [item.title, item.description, item.project?.name, item.words].some(text => text && plain(text).includes(query));
-    const starts = (item) => plain(item.title || "").startsWith(query) ? 0 : 1;
-    const shown = scope ? items.filter((item) => !query || has(item)).slice(0, 100)
+    const typed = searched(input.value).split(/\s+/).filter(Boolean), query = typed.join(" ");
+    const all = (text) => typed.every((word) => text.includes(word));
+    // A chat with a result is that row, still found by what the chat was found by.
+    const chats = new Map(items.filter((item) => answered.has(item.chat)).map((item) => [item.chat, item]));
+    const has = (item) => {
+      const chat = item.at && chats.get(item.chat);
+      return all(searched([item.title, item.description, item.project?.name, item.words, ...(item.files || []), chat?.title, chat?.description, chat?.project?.name].join("\n")));
+    };
+    // What starts with the words, then what was asked with them, then the rest; newest first in each.
+    const rank = (item) => { const title = searched(item.title); return title.startsWith(query) ? 0 : all(title) ? 1 : 2; };
+    const when = (item) => item.at ?? (item.updated_at ? Date.parse(item.updated_at) : Number.MAX_SAFE_INTEGER);
+    const order = (a, b) => rank(a) - rank(b) || when(b) - when(a);
+    const seen = new Set();
+    const once = (item) => !item.chat || !seen.has(item.chat) && !!seen.add(item.chat);
+    const shown = scope ? items.filter(has).slice(0, 100)
       : !query ? [...items.slice(0, 20), ...local.filter((item) => item.command)]
-      : [...[...[...local, ...items].filter(has).sort((a, b) => starts(a) - starts(b)).slice(0, 60), ...rows.filter((item) => item.asked === input.value.trim() || has(item))].sort((a, b) => starts(a) - starts(b)), taskOf(input.value)].filter(Boolean);
+      : [...[...[...local, ...past, ...items.filter((item) => !answered.has(item.chat))].filter(has).sort(order).filter(once).slice(0, 60), ...rows.filter((item) => item.asked === input.value.trim() || has(item))].sort(order), taskOf(input.value)].filter(Boolean);
     selected = Math.min(selected, Math.max(0, shown.length - 1));
     chosen = shown[selected] || null;
     clear(list);
@@ -2435,7 +2466,7 @@ async function searchChats({ scope = null, words = "" } = {}) {
     let message = "";
     if (!shown.length) {
       const noun = scope ? "chats" : "chats or agents";
-      message = items.length ? `No match for ${echo(input.value)}`
+      message = items.length || past.length ? `No match for ${echo(input.value)}`
         : failedProjects ? "Some results could not be searched"
         : `No ${noun}`;
       list.append(h("div.palette-empty", message));
@@ -2443,12 +2474,13 @@ async function searchChats({ scope = null, words = "" } = {}) {
     say(message);
     shown.forEach((item, index) => {
       const face = item.icon ? icon(item.icon) : item.kind || item.command ? null : item.face ? item.face(28) : item.source ? item.source.face?.(item.entry, 28) || null : arkFace(28);
-      const row = h("div.palette-item", { id: `chat-search-${index}`, role: "option", "aria-selected": String(index === selected) },
+      const file = (item.files?.find((path) => typed.some((word) => searched(path).includes(word))) || item.files?.[0])?.split("/").pop();
+      const row = h("div.palette-item", { id: `chat-search-${index}`, class: item.at ? "palette-result" : null, role: "option", "aria-selected": String(index === selected) },
         face ? h("span.palette-face", { "aria-hidden": "true" }, face) : null,
-        h("span.palette-item-main", h("span", item.title || "Untitled"), h("span.palette-hint", [item.project?.name, item.description].filter(Boolean).join(" · "))),
+        h("span.palette-item-main", h("span", item.title || "Untitled"), h("span.palette-hint", [item.project?.name, item.description, file].filter(Boolean).join(" · "))),
         item.mark === "asking" ? h("span.palette-hint.palette-mark", "Needs you")
           : item.mark === "working" ? h("span.palette-hint.palette-mark", h("span.working-dot", { "aria-hidden": "true" }), "Working")
-            : h("span.palette-hint", item.kind ? item.kind : item.source ? (item.source.label || "") : item.updated_at ? ago(item.updated_at) : ""));
+            : h("span.palette-hint", item.day ? item.day : item.kind ? item.kind : item.source ? (item.source.label || "") : item.updated_at ? ago(item.updated_at) : ""));
       row.addEventListener("mousedown", (event) => { event.preventDefault(); void open(item); });
       list.append(row);
     });
@@ -2506,9 +2538,9 @@ async function searchChats({ scope = null, words = "" } = {}) {
           if (!Array.isArray(result.value)) { failedProjects++; return; }
           for (const entry of result.value) {
             if (index === 0) {
-              if (entry.turns > 0) rows.push({ project, session: entry, title: entry.title, updated_at: entry.updated_at });
+              if (entry.turns > 0) rows.push({ project, session: entry, chat: entry.id, title: entry.title, updated_at: entry.updated_at });
             } else if (typeof entry?.id === "string" && typeof entry.title === "string") {
-              rows.push({ project, entry, source: sources[index - 1], title: entry.title, description: entry.description, updated_at: entry.updated_at });
+              rows.push({ project, entry, chat: entry.id, source: sources[index - 1], title: entry.title, description: entry.description, updated_at: entry.updated_at });
             }
           }
         });
@@ -2520,7 +2552,7 @@ async function searchChats({ scope = null, words = "" } = {}) {
         let chats;
         try { chats = await agentChats(entry); } catch { failedProjects++; return []; }
         return chats.filter(row => row.turns > 0 || row.mark).map(row => ({
-          title: row.title, description: entry.twin && entry.project_name ? `${entry.label} · ${entry.project_name}` : entry.label, updated_at: row.updated_at, mark: row.mark, face: (size) => sidebar.face(entry, size),
+          title: row.title, description: entry.twin && entry.project_name ? `${entry.label} · ${entry.project_name}` : entry.label, chat: row.id, updated_at: row.updated_at, mark: row.mark, face: (size) => sidebar.face(entry, size),
           open: () => entry.program ? api.openAgentChat(entry.name, { project: entry.project }) : openAgentRow(entry, row),
         }));
       };

@@ -40,6 +40,17 @@ export function byDay(items) {
   return [...days].map(([day, rows]) => ({ day, rows: [...rows.values()] }));
 }
 
+/// The agent of an item: on another computer, its row here.
+const agentOf = (agents, n) => agents.find((a) => a.name === n.agent && (n.runtime ? a.place === n.runtime : !a.place && a.project === n.project));
+export const nameIn = (agents, n) => agentOf(agents, n)?.title || n.who || n.agent || whereOf(n);
+
+export function openItemChat(ark, waiting, agents, n) {
+  const a = agentOf(agents, n), chat = n.chat || n.done?.chat;
+  if (n.runtime) return void (a?.session ? ark.openAgentChat(a.name, { project: a.project, session: a.session }) : waiting.go(n));
+  if (chat) void ark.openSession(chat);
+  else if (a) void ark.openAgentChat(a.name, { project: a.project });
+}
+
 export function registerNow(ark, deps) {
   ark.view({ id: "now", title: "Now", icon: "bell", nav: "Now", when: () => deps.hasAgents(), render: (el) => now(el, ark, deps) });
 }
@@ -88,23 +99,15 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
 
   const line = ({ id, mark, title, sub, end, open, task }) => h("button.now-row", { type: "button", "data-id": id, "data-task": task ? "" : null, onclick: open }, mark, h("span.now-text", h("span.now-title", title), sub ? h("span.now-sub", sub) : null), end);
 
-  /// The agent of an item: on another computer, its row here.
-  const agentOf = (n) => agents.find((a) => a.name === n.agent && (n.runtime ? a.place === n.runtime : !a.place && a.project === n.project));
-  const nameIn = (n) => agentOf(n)?.title || n.who || n.agent || whereOf(n);
   /// What it said. A runtime from before ADR 0183 sends one line, which may only repeat the title.
   const said = (n) => n.done ? n.done.said : /^(Done|Did not finish): /.test(n.line) ? "" : n.line;
   const at = (n) => {
-    const a = agentOf(n);
+    const a = agentOf(agents, n);
     if (n.runtime) return a?.online === false ? null : a?.location;
     return n.done?.chat ? { ...ark.summary().location, project: n.project, session: n.done.chat } : null;
   };
 
-  function openChat(n) {
-    const a = agentOf(n), chat = n.chat || n.done?.chat;
-    if (n.runtime) return void (a?.session ? ark.openAgentChat(a.name, { project: a.project, session: a.session }) : waiting.go(n));
-    if (chat) void ark.openSession(chat);
-    else if (a) void ark.openAgentChat(a.name, { project: a.project });
-  }
+  const openChat = (n) => openItemChat(ark, waiting, agents, n);
 
   function flip(id) {
     if (!unfolded.delete(id)) unfolded.add(id);
@@ -177,10 +180,10 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
     const chat = opened || failed ? h("button.btn.small", { type: "button", onclick: () => openChat(n) }, "Open chat") : null;
     const retry = failed && n.task && at(n) && !away ? h("button.btn.small.primary", { type: "button", onclick: (e) => void again(n, e.currentTarget) }, "Try again") : null;
     return h("article.now-item", { "data-id": k, "data-kind": n.kind, "data-unread": unread ? "true" : null, "data-away": away ? "true" : null },
-      n.agent ? face(agentOf(n)?.project, n.agent) : h("span.now-face", icon(failed ? "alert" : "check")),
+      n.agent ? face(agentOf(agents, n)?.project, n.agent) : h("span.now-face", icon(failed ? "alert" : "check")),
       h("div.now-body",
         h("button.now-open", { type: "button", "aria-expanded": failed ? null : String(opened), "aria-controls": opened && text != null ? body : null, disabled: away, onclick: () => (failed ? openChat(n) : void toggle(n)) },
-          h("span.now-head", h("span.now-title", clip(n.title, 160)), h("span.now-meta", nameIn(n), h("time", { datetime: new Date(n.at_ms).toISOString() }, when), unread ? h("span.now-dot", { role: "img", "aria-label": "New" }) : null)),
+          h("span.now-head", h("span.now-title", clip(n.title, 160)), h("span.now-meta", nameIn(agents, n), h("time", { datetime: new Date(n.at_ms).toISOString() }, when), unread ? h("span.now-dot", { role: "img", "aria-label": "New" }) : null)),
           words && !(opened && text != null) ? h("span.now-said", words) : null),
         opened && text != null ? h("div.now-full.prose", { id: body, html: markdown(text) }) : null,
         filesOf(n, opened || failed, chat ? null : earlier),
@@ -196,7 +199,7 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
     // What needs the person and what they have not seen show whatever project is picked, as they
     // are counted; the rest follows it.
     const asked = questions().filter((q) => !q.agent || q.where || agents.some((a) => a.name === q.agent));
-    const followed = (n) => { const a = agentOf(n); return !a || inScope(a); };
+    const followed = (n) => { const a = agentOf(agents, n); return !a || inScope(a); };
     const working = agents.filter((a) => inScope(a) && !a.program && (a.running?.length || viewOf(a).working) && !asked.some((q) => q.agent === a.name));
     return {
       asked,
@@ -218,7 +221,7 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
 
   function draw() {
     const v = read();
-    const signature = JSON.stringify([v.asked.map((q) => [q.id, q.away]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.agent.name, w.agent.project, w.doing]), v.today.map((w) => [w.id, w.title, w.due]), waiting.done.map((n) => [key(n), n.done, agentOf(n)?.title]), v.days.flatMap((d) => d.rows.flat().map(key)), [...open], [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
+    const signature = JSON.stringify([v.asked.map((q) => [q.id, q.away]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.agent.name, w.agent.project, w.doing]), v.today.map((w) => [w.id, w.title, w.due]), waiting.done.map((n) => [key(n), n.done, agentOf(agents, n)?.title]), v.days.flatMap((d) => d.rows.flat().map(key)), [...open], [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
     if (signature === painted) return;
     painted = signature;
     const focused = col.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null;

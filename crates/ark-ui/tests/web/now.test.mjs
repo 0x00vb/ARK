@@ -38,14 +38,14 @@ const items = () => [
   item("old", "mia", 30, "Answer the supplier", "I wrote to the mill: 200 kg on Monday, same price.", { done: { seen: true } }, 1),
 ];
 
-async function fixture(run, { width = 1180, coarse = false, list = items(), team = agents, board = () => ({ boards: [], items: [] }) } = {}) {
+async function fixture(run, { width = 1180, coarse = false, list = items(), team = agents, board = () => ({ boards: [], items: [] }), chats = [] } = {}) {
   const calls = [], errors = [], control = { items: list, away: [] };
   let stream;
   const summary = { name: "ARK", tagline: "", model: "mock", grants: [], project: { id: "a", name: "Shop", current: true }, session: { id: "s0", title: "Chat", turns: 1 }, location: { runtime: "fixture", project: "a", session: "s0" }, execution_mode: "auto", execution_mode_revision: 0 };
   const find = (id) => control.items.find((i) => i.id === id);
   const rpc = {
     hello: () => ({ summary, ui: {}, commands: [], seq: 0, working: [], approvals: [], runtime: "fixture", file_kinds: { md: "markdown", xlsx: "sheet", png: "image" } }),
-    summary: () => summary, projects: () => [summary.project], sessions: () => [], agents: () => team, transcript: () => [], groups: () => [],
+    summary: () => summary, projects: () => [summary.project], sessions: () => chats, agents: () => team, transcript: () => [], groups: () => [],
     places: () => ({ here: "This computer", places: [] }), plugins: () => [], computers: () => [], context: () => ({ total: 0, budget: 64000 }), dictation_status: () => ({ status: "unavailable" }),
     folder_sections: () => ({ sections: [], offers: [] }), folder_plugins: () => ({ plugins: [] }), folder_documents: () => ({ documents: [], more: 0 }), folder_board: board, folder_schedule: () => [],
     attention_all: async (p) => { assert.equal(p.done, true); const listed = structuredClone(control.items.filter((i) => !i.cleared)); if (control.hold) { const hold = control.hold; control.hold = null; control.held = true; await hold; } return { items: listed, notes: [], away: control.away }; },
@@ -114,6 +114,73 @@ async function shoot(page, name) {
 }
 
 const row = (page, title) => page.locator(".now-item", { has: page.locator(".now-title", { hasText: title }) }).first();
+
+const priced = () => [...items(),
+  item("prices", "mia", 50, "Price list for the wholesale clients, with the new flour costs", "Done.", { done: { files: ["notes.md"] } }, 6),
+  item("list", "leo", 70, "Update what we send to hotels", "Done.", { done: { files: ["notes.md", "price-list.xlsx"] } }),
+  item("asked", "mia", 80, "Send the new price list", "Sent.", {}, 1),
+];
+async function find(page, words) {
+  if (!(await page.locator(".palette-input").isVisible())) await page.keyboard.press("Meta+k");
+  await page.locator('#chat-search-results[aria-busy="false"]').waitFor();
+  await page.locator(".palette-input").fill(words);
+  return page.locator(".palette-item .palette-item-main > span:first-child").allTextContents();
+}
+const hit = (page, title) => page.locator(".palette-item", { hasText: title });
+
+test("search finds a result by a file it left, with - as a space, and opens its chat", () => fixture(async (page, { opened }) => {
+  assert.equal((await find(page, "totals"))[0], "Close the week and tell me how sales went", "a word only in a file name");
+  assert.equal(await hit(page, "Close the week").locator(".palette-item-main .palette-hint").textContent(), "Mia · Shop · totals.py", "the file that matched");
+  assert.equal(await hit(page, "Close the week").locator(":scope > .palette-hint").textContent(), "Today");
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await opened(), [["chat", "c-sales"]]);
+}, { list: priced() }));
+
+test("search orders what starts with the words, then what was asked, then the answer or a file", () => fixture(async (page) => {
+  assert.deepEqual((await find(page, "price list")).slice(0, 3), ["Price list for the wholesale clients, with the new flour costs", "Send the new price list", "Update what we send to hotels"]);
+  assert.match(await hit(page, "Update what we send").textContent(), /price-list\.xlsx/);
+  await shoot(page, "search-1180");
+}, { list: priced() }));
+
+const chats = [{ id: "c-site", title: "Website prices", turns: 2, updated_at: new Date().toISOString() }];
+test("search shows a chat with results once, still found by its title and by words of two fields", () => fixture(async (page) => {
+  // The last row adds the words as a task.
+  assert.deepEqual(await find(page, "website prices"), ["Put the new prices on the website", "website prices"]);
+  assert.equal((await find(page, "leo bread"))[0], "Which products changed price?", "an agent and a word of the answer");
+}, { chats }));
+
+test("search says a result did not finish", () => fixture(async (page) => {
+  await find(page, "match bank");
+  assert.match(await hit(page, "Match the bank").locator(".palette-item-main .palette-hint").textContent(), /^Did not finish · Ana/);
+}));
+
+test("a key press in the search stays under 16 ms with 200 results and 200 chats", () => {
+  const list = Array.from({ length: 200 }, (_, i) => item(`n${i}`, "mia", i + 1, `Weekly report ${i}`, "Sales went up against last week. ".repeat(15), { done: { files: [`reports/week-${i}.xlsx`, "notes.md"] } }));
+  const many = Array.from({ length: 200 }, (_, i) => ({ id: `s${i}`, title: `Chat about report ${i}`, turns: 1, updated_at: new Date().toISOString() }));
+  return fixture(async (page) => {
+    await find(page, "report");
+    const ms = await page.evaluate(() => {
+      const input = document.querySelector(".palette-input");
+      const times = ["w", "we", "wee", "week", "week s", "week sa", "report", "report 1", "r"].map((words) => {
+        input.value = words;
+        const from = performance.now();
+        input.dispatchEvent(new Event("input"));
+        document.querySelector("#chat-search-results").getBoundingClientRect();
+        return performance.now() - from;
+      });
+      return times.sort((a, b) => a - b)[Math.floor(times.length / 2)];
+    });
+    console.log(`key press: ${ms} ms`);
+    assert.ok(ms < 16, `${ms} ms`);
+  }, { list, chats: many });
+});
+
+test("on a narrow screen a result's title takes up to two lines", () => fixture(async (page) => {
+  await find(page, "price list");
+  const title = hit(page, "Price list for").locator(".palette-item-main > span:first-child");
+  assert.equal(await title.evaluate((el) => getComputedStyle(el).webkitLineClamp), "2");
+  await shoot(page, "search-390");
+}, { width: 390, coarse: true, list: priced() }));
 
 test("a row says what was asked, what the agent answered, its files and when, with no click", () => fixture(async (page, { opened }) => {
   const sales = row(page, "Close the week");

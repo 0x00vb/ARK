@@ -23,7 +23,7 @@
 
 - A task from outside that waited for another now opens its own chat if the program's chat is busy when it can start, instead of waiting its turn there. It keeps the same permissions.
 - A task stays "In progress" while any of its runs works, your own included; your chat cannot move it then. Cancelling your run before it starts puts it back in "To do".
-- Deny on a chat card or a task now teaches the agent, and so does stopping a task from Work. Stopping there waits up to 3 seconds, once, for the runs to end.
+- Denying an approval or stopping a task from Work now teaches the agent, as it does elsewhere. Stopping there waits up to 3 seconds, once, for the runs to end.
 - A question answered in one place stays answered: a second answer from another window or phone changes nothing and no longer keeps "Always allow" after a "Not now". A window's answer counts before the install or sign-in it starts, and one that came second closes its card and says "Already answered". An answer that arrives while ARK is closing is refused and the question stays open.
 - The waiting list stays as fast as on the first day: it reads what is unfinished and the last 7 days, not every task ever run (`ark_store::Store::records_in_states`, which nothing called, is now `tasks_open_or_since`).
 - One damaged task record no longer stops Work from loading: it is skipped, logged with its id and left in the store, and its item is given to nobody else.

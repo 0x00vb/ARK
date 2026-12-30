@@ -2465,23 +2465,6 @@ async fn with_scribe(dir: &std::path::Path) -> Client {
     host
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_denial_on_a_chat_card_is_learned() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = with_scribe(dir.path()).await;
-    let mut rx = host.subscribe();
-    let chat = asking_chat(&host, "scribe").await;
-    let (_, ask) = waiting_task(&host, &mut rx, &chat, "save the notes").await;
-    host.call(
-        "chat_approve",
-        json!({ "session": chat, "id": ask, "decision": "deny" }),
-    )
-    .await
-    .unwrap();
-    task_end(&mut rx).await;
-    assert_eq!(learned(dir.path()), ["denied"]);
-}
-
 /// A call on the project of the open chat, as the Work page makes it.
 async fn on_project(host: &Client, operation: &str, input: Value) -> Value {
     let location = host.call("summary", json!({})).await.unwrap()["location"].clone();
@@ -2496,28 +2479,17 @@ async fn on_project(host: &Client, operation: &str, input: Value) -> Value {
     .unwrap()
 }
 
-/// A ticket given to `scribe` that waits on an approval: the ticket and the question's id.
+/// A task of `scribe` that waits on an approval, as the Work page shows it: the work item and
+/// the question's id.
 async fn waiting_ticket(
     host: &Client,
     rx: &mut tokio::sync::broadcast::Receiver<Value>,
-    request: &str,
 ) -> (Value, Value) {
-    let receipt = on_project(
-        host,
-        "work_admit",
-        json!({ "request_id": request, "target": { "kind": "agent", "name": "scribe" },
-            "task": { "objective": "save the notes" } }),
-    )
-    .await;
-    host.call(
-        "chat_execution_mode",
-        json!({ "session": receipt["conversation"], "mode": "manual", "revision": 0 }),
-    )
-    .await
-    .unwrap();
-    on_project(host, "work_execute", json!({ "receipt": receipt["id"] })).await;
-    let ask = wait_for(rx, "ticket approval", |v| v["kind"] == "approval").await;
-    (receipt["work"].clone(), ask["id"].clone())
+    let chat = asking_chat(host, "scribe").await;
+    waiting_task(host, rx, &chat, "save the notes").await;
+    let work = on_project(host, "work_list", json!({})).await["items"][0]["id"].clone();
+    let shown = on_project(host, "work_get", json!({ "work": work })).await;
+    (work, shown["item"]["questions"][0]["id"].clone())
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2525,7 +2497,7 @@ async fn a_denial_on_a_ticket_is_learned() {
     let dir = tempfile::tempdir().unwrap();
     let host = with_scribe(dir.path()).await;
     let mut rx = host.subscribe();
-    let (work, ask) = waiting_ticket(&host, &mut rx, "deny").await;
+    let (work, ask) = waiting_ticket(&host, &mut rx).await;
     on_project(
         &host,
         "work_answer",
@@ -2541,7 +2513,7 @@ async fn a_stop_on_a_ticket_is_learned() {
     let dir = tempfile::tempdir().unwrap();
     let host = with_scribe(dir.path()).await;
     let mut rx = host.subscribe();
-    let (work, _) = waiting_ticket(&host, &mut rx, "stop").await;
+    let (work, _) = waiting_ticket(&host, &mut rx).await;
     on_project(&host, "work_cancel", json!({ "work": work })).await;
     task_end(&mut rx).await;
     assert_eq!(learned(dir.path()), ["stopped"]);

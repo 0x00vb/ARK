@@ -137,9 +137,9 @@ export class PlanStore {
     return agent ? this.deps.scopeFilter()(agent) : part.project === (picked.project || picked.id);
   }
 
-  items() {
+  items(all = false) {
     return [...this.parts.values()].flatMap((part) => part.items
-      .filter((w) => !this.removing.has(w.id) && this.shows(part, w.owner))
+      .filter((w) => !this.removing.has(w.id) && (all || this.shows(part, w.owner)))
       .map((w) => ({ ...w, project: part.project, place: part.place, away: !!part.away, boardName: boardNameOf(part, w), ...shownAs(statusOf(w, part.tasks)), question: question(w, part.tasks), run: latestRun(w, (id) => part.tasks[id]) })));
   }
 

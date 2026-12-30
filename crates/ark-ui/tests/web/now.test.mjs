@@ -38,7 +38,7 @@ const items = () => [
   item("old", "mia", 30, "Answer the supplier", "I wrote to the mill: 200 kg on Monday, same price.", { done: { seen: true } }, 1),
 ];
 
-async function fixture(run, { width = 1180, coarse = false, list = items(), team = agents } = {}) {
+async function fixture(run, { width = 1180, coarse = false, list = items(), team = agents, board = () => ({ boards: [], items: [] }) } = {}) {
   const calls = [], errors = [], control = { items: list, away: [] };
   let stream;
   const summary = { name: "ARK", tagline: "", model: "mock", grants: [], project: { id: "a", name: "Shop", current: true }, session: { id: "s0", title: "Chat", turns: 1 }, location: { runtime: "fixture", project: "a", session: "s0" }, execution_mode: "auto", execution_mode_revision: 0 };
@@ -47,7 +47,7 @@ async function fixture(run, { width = 1180, coarse = false, list = items(), team
     hello: () => ({ summary, ui: {}, commands: [], seq: 0, working: [], approvals: [], runtime: "fixture", file_kinds: { md: "markdown", xlsx: "sheet", png: "image" } }),
     summary: () => summary, projects: () => [summary.project], sessions: () => [], agents: () => team, transcript: () => [], groups: () => [],
     places: () => ({ here: "This computer", places: [] }), plugins: () => [], computers: () => [], context: () => ({ total: 0, budget: 64000 }), dictation_status: () => ({ status: "unavailable" }),
-    folder_sections: () => ({ sections: [], offers: [] }), folder_plugins: () => ({ plugins: [] }), folder_documents: () => ({ documents: [], more: 0 }), folder_board: () => ({ boards: [], items: [] }), folder_schedule: () => [],
+    folder_sections: () => ({ sections: [], offers: [] }), folder_plugins: () => ({ plugins: [] }), folder_documents: () => ({ documents: [], more: 0 }), folder_board: board, folder_schedule: () => [],
     attention_all: async (p) => { assert.equal(p.done, true); const listed = structuredClone(control.items.filter((i) => !i.cleared)); if (control.hold) { const hold = control.hold; control.hold = null; control.held = true; await hold; } return { items: listed, notes: [], away: control.away }; },
     attention_open: ({ id }) => { const i = find(id); if (i.done) i.done.seen = true; return { ...i, text: control.text?.[id] ?? (id.includes("sales") ? REPORT : i.done?.said) }; },
     attention_clear: ({ id }) => { find(id).cleared = true; return {}; },
@@ -245,6 +245,30 @@ test("a question and who is working come before what was done", () => fixture(as
   assert.deepEqual(await page.locator(".now-group h2").allTextContents(), ["Needs you", "Working", "Done today", "Done yesterday"]);
   await shoot(page, "now-asks");
 }, { team: agents.map((a) => (a.name === "leo" ? { ...a, state: "working", running: [{ title: "Write the menu for January" }], live: [{ title: "Write the menu for January" }] } : a)) }));
+
+test("with a project picked, what needs you shows from every project and the count matches; the rest follows the pick", () => fixture(async (page, { emit }) => {
+  await page.evaluate(() => {
+    localStorage.setItem("ark-project:fixture", JSON.stringify({ id: "a", name: "Shop", project: "a" }));
+    document.dispatchEvent(new CustomEvent("ark:scope"));
+  });
+  emit({ kind: "approval", id: 8, session: "s-zed", project: "b", line: "Order the cups", request: { agent: "zed", action: "mail.send" }, choices: [{ label: "Allow", decision: "allow_once" }] });
+  await page.locator(".now-ask").waitFor();
+  const needs = page.locator(".now-group[aria-label='Needs you'] .now-rows > *");
+  await page.getByText("Pick a supplier").waitFor();
+  assert.equal(await needs.count(), 3, "the question, the task and the failure");
+  assert.equal(await page.locator("[data-view='now'] > :last-child").first().textContent(), "3");
+  assert.equal(await row(page, "Count the cups").count(), 0, "done work follows the pick");
+  assert.equal(await row(page, "Old chore").count(), 1, "done work of no known agent stays");
+  assert.equal(await page.locator(".now-group[aria-label='Working']").count(), 0);
+}, {
+  team: [...agents, agent("zed", "Zed", { project: "b", project_name: "Cafe", state: "working", running: [{ title: "Wash" }] })],
+  board: ({ project }) => ({ boards: [], items: project === "b" ? [{ id: "w1", title: "Pick a supplier", state: "todo", status: "ask", owner: "zed" }] : [] }),
+  list: [
+    item("cups", "zed", 10, "Count the cups", "40.", { project: "b", done: { seen: true } }),
+    item("chore", "nobody", 11, "Old chore", "Done.", { project: "b", done: { seen: true } }),
+    item("oven", "zed", 12, "Fix the oven", "missing credential", { id: "failed/oven/1", kind: "failed", project: "b" }),
+  ],
+}));
 
 test("nothing done and nothing asked is calm", () => fixture(async (page) => {
   await page.getByText("Nothing needs you").waitFor();

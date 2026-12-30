@@ -2871,7 +2871,7 @@ function registerWork() {
   };
   waiting.inNow = hasAgentView;
   const count = () => {
-    const asked = state.approvals.size + waiting.questions.length + store.items().filter((w) => w.status === "ask" && !w.question).length;
+    const asked = state.approvals.size + waiting.questions.length + store.items(true).filter((w) => w.status === "ask" && !w.question).length;
     sidebar.countRow("now", asked + waiting.items.length, asked > 0);
   };
   store.on(count);

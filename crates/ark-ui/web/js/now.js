@@ -193,15 +193,17 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
   function read() {
     const inScope = store.deps.scopeFilter();
     const today = dayFrom(0), items = store.items();
-    const asked = questions().filter((q) => !q.agent || q.where || agents.some((a) => a.name === q.agent && inScope(a)));
+    // What needs the person shows whatever project is picked, as it is counted; the rest follows it.
+    const asked = questions().filter((q) => !q.agent || q.where || agents.some((a) => a.name === q.agent));
+    const followed = (n) => { const a = agentOf(n); return !a || inScope(a); };
     const working = agents.filter((a) => inScope(a) && !a.program && (a.running?.length || viewOf(a).working) && !asked.some((q) => q.agent === a.name));
     return {
       asked,
-      waits: items.filter((w) => w.status === "ask" && !w.question),
+      waits: store.items(true).filter((w) => w.status === "ask" && !w.question),
       working: working.map((a) => ({ agent: a, doing: items.find((w) => w.owner === a.name && w.project === a.project && w.status === "doing")?.title || a.live?.find((c) => c.mark !== "asking")?.title || a.preview || "" })),
       today: items.filter((w) => w.state === "todo" && w.status !== "ask" && readDue(w.due) && readDue(w.due).day <= today).sort((a, b) => readDue(a.due).ms - readDue(b.due).ms),
       failed: waiting.done.filter((n) => n.kind === "failed"),
-      days: byDay(waiting.done.filter((n) => n.kind !== "failed")),
+      days: byDay(waiting.done.filter((n) => n.kind !== "failed" && followed(n))),
     };
   }
 
@@ -215,7 +217,7 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
 
   function draw() {
     const v = read();
-    const signature = JSON.stringify([v.asked.map((q) => [q.id, q.away]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.agent.name, w.agent.project, w.doing]), v.today.map((w) => [w.id, w.title, w.due]), waiting.done.map((n) => [key(n), n.done, agentOf(n)?.title]), [...open], [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
+    const signature = JSON.stringify([v.asked.map((q) => [q.id, q.away]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.agent.name, w.agent.project, w.doing]), v.today.map((w) => [w.id, w.title, w.due]), waiting.done.map((n) => [key(n), n.done, agentOf(n)?.title]), v.days.flatMap((d) => d.rows.flat().map(key)), [...open], [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
     if (signature === painted) return;
     painted = signature;
     const focused = col.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null;

@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- With a project picked, Now still shows what needs you in every project, so it no longer says nothing does while its count says 1; who is working, today and what was done follow the pick.
 - A chat with an agent on another computer shows the parts of a split job, one line each that opens it.
 - Opening a chat with nothing waiting no longer reads the waiting list (it was read once for each chat); it is still read when what waits changes, when the connection comes back and when you open it.
 - While the computer of the chat shown does not answer, the page no longer asks it for the context size or for dictation; it reads both once when it is back.

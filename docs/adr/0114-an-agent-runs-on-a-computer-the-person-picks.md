@@ -92,3 +92,8 @@ changes the project's own folder, files or other agents. Over a link it arrives 
 | Notes and memory | Joined by id on arrival. Deleted only by `stop`, after the other said it started |
 | Refused before anything is copied | The computer does not answer or runs an older ARK (its `hello` has no `agent_move`) |
 | Refused with nothing changed, after the project may have been copied | The agent works or asks; a schedule has files, tasks to wait for, rules or a board item; the name is taken, there is no room, or an id is taken there. Token, time and step limits travel |
+
+## Amendment (2026-12-30): "Keep agents on"
+
+The person picks one computer in Settings › Computers (`home_computer` `{place, since_ms}`), and a sweep moves each agent made after the choice there with the move above, once, when it is idle, never one that needs this computer's screen or signed-in browser.
+`home_computer {place, all: true}` stores `since_ms: 0`, so the same sweep also takes the agents made before; an agent the person brought back stays.

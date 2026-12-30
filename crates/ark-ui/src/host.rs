@@ -5831,9 +5831,12 @@ impl Host {
                     "computers": c.map(|c| c.list()).unwrap_or_default(),
                     // "Keep agents on": `null` is this computer.
                     "home": self.home_computer(),
+                "here": self.home_here(),
                 }))
             }
-            "home_computer" => self.set_home_computer(params["place"].as_str()),
+            "home_computer" => {
+                self.set_home_computer(params["place"].as_str(), params["all"] == true)
+            }
             // A code a computer trades to join this runtime, and when it ends (ADR 0138).
             "computer_invite" => {
                 let c = self

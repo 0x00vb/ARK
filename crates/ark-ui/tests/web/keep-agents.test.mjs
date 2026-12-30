@@ -26,11 +26,14 @@ async function fixture(view, run) {
       await registerComputers({
         on: () => () => {}, toast() {},
         call: async (method, params) => {
-          if (method === "computers") return { can_add: true, computers: [], home: view.home, account_hub: view.account };
+          if (method === "computers") return { can_add: true, computers: [], home: view.home, here: view.here, account_hub: view.account };
           if (method === "places") return { places: view.places.map((name) => ({ name })) };
           if (method === "computer_hosts") return [];
           if (method === "computer_tailnet") return { state: "on", computers: [] };
-          if (method === "home_computer") window.sent.push(params.place);
+          if (method === "home_computer") {
+            window.sent.push(params.all ? params : params.place);
+            return { here: params.place && !params.all ? view.here : 0 };
+          }
           return {};
         },
         setting: (s) => { s.render(document.querySelector("#settings")); },
@@ -53,6 +56,29 @@ test("signed in to the account, the choice is still there", () => fixture({ plac
   await keep.waitFor();
   assert.equal(await keep.inputValue(), "studio");
   assert.equal(await page.getByLabel("Computer", { exact: true }).count(), 0);
+}));
+
+test("the agents already here go with one press", () => fixture({ places: ["studio"], home: "studio", here: 6 }, async (page) => {
+  const move = page.getByRole("button", { name: "Move 6 agents" });
+  await move.waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "fits at 390 px");
+  await move.click();
+  await move.waitFor({ state: "detached" });
+  assert.deepEqual(await page.evaluate(() => window.sent), [{ place: "studio", all: true }]);
+}));
+
+test("choosing a computer offers to move what is here", () => fixture({ places: ["studio"], home: null, here: 1 }, async (page) => {
+  const keep = page.getByLabel("Keep agents on");
+  const move = page.getByRole("button", { name: "Move 1 agent" });
+  await keep.selectOption("studio");
+  await move.waitFor();
+  await keep.selectOption("");
+  await move.waitFor({ state: "detached" });
+}));
+
+test("with nothing to move there is no button", () => fixture({ places: ["studio"], home: "studio", here: 0 }, async (page) => {
+  await page.getByLabel("Keep agents on").waitFor();
+  assert.equal(await page.getByRole("button", { name: /^Move / }).count(), 0);
 }));
 
 test("with no other computer there is nothing to choose", () => fixture({ places: [], home: null }, async (page) => {

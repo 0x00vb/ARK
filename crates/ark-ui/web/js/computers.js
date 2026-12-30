@@ -41,7 +41,7 @@ function section(el, ark) {
   let joinCommand = null;
   let inviteEnds = null;
 
-  const drawKeep = async (chosen) => {
+  const drawKeep = async (chosen, here) => {
     const places = (await ark.call("places").catch(() => null))?.places || [];
     const names = places.map((p) => p.name);
     if (chosen && !names.includes(chosen)) names.push(chosen);
@@ -52,10 +52,32 @@ function section(el, ark) {
       h("option", { value: "" }, "This computer"),
       ...names.map((name) => h("option", { value: name }, name)));
     select.value = chosen || "";
+    // The agents made before the choice can go too: one press, then the button goes.
+    let move = null;
+    const offer = (count) => {
+      move?.remove();
+      move = null;
+      if (!chosen || !(count > 0)) return;
+      const button = h("button.btn.small", { type: "button" }, count === 1 ? "Move 1 agent" : `Move ${count} agents`);
+      button.onclick = async () => {
+        button.disabled = true;
+        try {
+          await ark.call("home_computer", { place: chosen, all: true });
+          button.remove();
+          why.textContent = "";
+        } catch (e) {
+          button.disabled = false;
+          why.textContent = e.message || String(e);
+        }
+      };
+      move = button;
+      select.before(button);
+    };
     select.onchange = async () => {
       try {
-        await ark.call("home_computer", { place: select.value || null });
+        const said = await ark.call("home_computer", { place: select.value || null });
         chosen = select.value;
+        offer(said?.here);
         why.textContent = "";
       } catch (e) {
         select.value = chosen || "";
@@ -63,6 +85,7 @@ function section(el, ark) {
       }
     };
     keep.append(settingRow("Keep agents on", null, select));
+    offer(here);
   };
 
   const drawList = async () => {
@@ -79,7 +102,7 @@ function section(el, ark) {
     joinCommand = v.can_invite && v.join_command ? v.join_command : null;
     // The signed-in account lists the computers and the team in its own place (ADR 0147).
     accountHub = Boolean(v.account_hub);
-    await drawKeep(v.home);
+    await drawKeep(v.home, v.here);
     el.hidden = accountHub && keep.hidden;
     if (accountHub) {
       clear(list);

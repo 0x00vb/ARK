@@ -2248,6 +2248,56 @@ async fn an_agent_that_needs_this_screen_or_was_made_before_stays() {
     }
 }
 
+async fn keep_all_on(world: &World) -> Value {
+    let all = json!({ "place": "vps", "all": true });
+    world.a().call("home_computer", all).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agents_made_before_the_choice_go_when_the_person_says_all() {
+    let world = World::new().await;
+    make(&world, json!({ "name": "scout" })).await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    keep_on(&world, json!("vps")).await;
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert!(world.quiet(), "{:?}", world.records(0, "agent_move"));
+    assert!(world.has(0, "scout").is_some_and(|h| !h.away));
+    let said = world.a().call("computers", json!({})).await.unwrap();
+    assert_eq!(said["here"], 1);
+
+    assert_eq!(keep_all_on(&world).await["here"], 0);
+    lives_there(&world).await;
+
+    // Brought back by the person, it stays, and is not offered again.
+    ended(&world, None).await;
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert!(world.quiet(), "{:?}", world.records(0, "agent_move"));
+    assert!(world.has(0, "scout").is_some_and(|h| !h.away));
+    let said = world.a().call("computers", json!({})).await.unwrap();
+    assert_eq!(said["here"], 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_working_agent_made_before_the_choice_goes_after_its_task_ends() {
+    let world = World::new().await;
+    make(&world, json!({ "name": "scout" })).await;
+    resource_call(
+        world.a(),
+        "project",
+        "submit_task",
+        "",
+        json!({"agent":"scout","task":{"objective":"stall it"}}),
+    )
+    .await
+    .unwrap();
+    keep_all_on(&world).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(world.quiet(), "{:?}", world.records(0, "agent_move"));
+    assert!(world.has(0, "scout").is_some_and(|h| !h.away));
+
+    lives_there(&world).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_working_when_the_chosen_computer_answers_moves_after_its_task_ends() {
     let mut world = World::new().await;

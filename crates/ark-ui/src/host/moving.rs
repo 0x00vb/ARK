@@ -840,6 +840,11 @@ struct Home {
     since_ms: u64,
 }
 
+/// The record that says an agent was sent: a later one of the same name is another agent.
+fn homed_key(project: &str, agent: &str, created_ms: u64) -> String {
+    format!("{project}:{agent}:{created_ms}")
+}
+
 fn clock_ms() -> u64 {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     since.map_or(0, |d| d.as_millis() as u64)
@@ -874,14 +879,18 @@ impl Host {
     }
 
     /// The person chose where agents are kept; no `place` is this computer. It holds for
-    /// what is made from now on.
-    pub(super) fn set_home_computer(&self, place: Option<&str>) -> anyhow::Result<Value> {
+    /// what is made from now on, and with `all` for the agents made before too.
+    pub(super) fn set_home_computer(
+        &self,
+        place: Option<&str>,
+        all: bool,
+    ) -> anyhow::Result<Value> {
         let place = place.filter(|p| !p.is_empty());
         match place {
             None => {
                 self.engine.store.delete_record(HOME, HOME)?;
             }
-            Some(place) if self.home_computer().as_deref() == Some(place) => {}
+            Some(place) if !all && self.home_computer().as_deref() == Some(place) => {}
             Some(place) => {
                 anyhow::ensure!(
                     self.links.state(place).is_some(),
@@ -889,14 +898,43 @@ impl Host {
                 );
                 let home = Home {
                     place: place.into(),
-                    since_ms: clock_ms(),
+                    since_ms: if all { 0 } else { clock_ms() },
                 };
                 let row = serde_json::to_value(&home)?;
                 self.engine.store.put_record(HOME, HOME, "", &row)?;
             }
         }
         self.home_waits.notify_one();
-        Ok(json!({ "home": place }))
+        Ok(json!({ "home": place, "here": self.home_here() }))
+    }
+
+    /// Whether the choice may send this agent, whenever it was made.
+    fn may_go(&self, found: &super::agent_conversations::ClientAgent) -> bool {
+        let (id, agent) = (found.project.id.as_str(), &found.agent);
+        // This computer's screen and signed-in browser do not move.
+        let tied = agent
+            .spec
+            .tools
+            .iter()
+            .any(|t| t.starts_with("computer") || t.starts_with("browser"));
+        // Sent once: an agent the person brings back stays.
+        let once = homed_key(id, &agent.name, agent.created_ms);
+        !tied
+            && agent.state != AgentState::Terminated
+            && self.placed_get(id, &agent.name).is_none()
+            && matches!(self.engine.store.get_record(HOMED, &once), Ok(None))
+    }
+
+    /// How many agents made before the choice could still go.
+    pub(super) fn home_here(&self) -> usize {
+        let Some(home) = self.moves::<Home>(HOME).pop() else {
+            return 0;
+        };
+        let agents = self.client_agents().unwrap_or_default();
+        agents
+            .iter()
+            .filter(|a| a.agent.created_ms <= home.since_ms && self.may_go(a))
+            .count()
     }
 
     /// One round. `true` while something is still to go (not settled, busy or refused), so
@@ -915,25 +953,11 @@ impl Host {
         };
         let mut again = false;
         for found in agents {
-            let (id, agent) = (found.project.id.as_str(), found.agent);
-            // This computer's screen and signed-in browser do not move.
-            let tied = agent
-                .spec
-                .tools
-                .iter()
-                .any(|t| t.starts_with("computer") || t.starts_with("browser"));
-            if agent.created_ms <= home.since_ms
-                || tied
-                || agent.state == AgentState::Terminated
-                || self.placed_get(id, &agent.name).is_some()
-            {
+            if found.agent.created_ms <= home.since_ms || !self.may_go(&found) {
                 continue;
             }
-            // Sent once: an agent the person brings back stays.
-            let once = format!("{id}:{}:{}", agent.name, agent.created_ms);
-            if !matches!(self.engine.store.get_record(HOMED, &once), Ok(None)) {
-                continue;
-            }
+            let (id, agent) = (found.project.id.as_str(), &found.agent);
+            let once = homed_key(id, &agent.name, agent.created_ms);
             if agent.created_ms + SETTLE_MS > clock_ms() || !agent.running.is_empty() {
                 again = true;
                 continue;

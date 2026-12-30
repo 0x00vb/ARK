@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Settings › Computers, "Keep agents on": new agents are made on the computer you choose, and the agents you already have go with one press, each when it is idle. An agent with a folder of its own stays with its files.
+
 ### Changed
 
 - Told to read "my Gmail", Slack or WhatsApp, an agent is told where the person's accounts are: an installed app when the Computer is on, else the signed-in browser, where the person signs in once. A connection says it does only what its line says, so Mail, which sends, is not offered to read mail.

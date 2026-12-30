@@ -4227,6 +4227,15 @@ impl Inner {
                 drop(guard);
                 continue;
             }
+            match self.take_folder(id).await {
+                Ok(()) => {}
+                Err(Stop::Suspend) => {
+                    drop(guard);
+                    continue;
+                }
+                Err(Stop::Restart) => return Final::left().holding(guard),
+                Err(_) => return self.stopped_before_start(id).holding(guard),
+            }
             let thread = self.task_thread(id);
             let models = match &thread {
                 Some(thread) => self.thread_models(&owner, thread).await,

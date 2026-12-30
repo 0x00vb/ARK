@@ -16,9 +16,10 @@ use ark_runtime::{ApprovalDecision, ApprovalGate, ApprovalRequest, CancelToken, 
 use ark_tools::ProducedArtifact;
 use serde_json::json;
 
-use super::{Attempt, Inner, OnBehalf, Stop};
+use super::{Attempt, Inner, OnBehalf, Stop, WAITING_TURN};
 use crate::models::{AgentModels, ModelResolver};
 use crate::record::Decision;
+use crate::record::TaskEvent;
 use crate::OrchError;
 
 /// What an agent program's run is kept under: the store record of what it keeps for a later
@@ -88,6 +89,49 @@ impl Inner {
         }
     }
 
+    /// One program's task at a time in a folder, from its first run until it ends: what
+    /// changes there meanwhile is that task's. Waited for before the task takes a running
+    /// place, so that a place is never held by a task waiting for a folder.
+    pub(super) async fn take_folder(&self, id: &str) -> Result<(), Stop> {
+        let (scope, cancel) = {
+            let st = self.state.lock().unwrap();
+            let t = &st.tasks[id];
+            let program = st
+                .agents
+                .get(&t.record.owner)
+                .filter(|a| a.worker.is_some());
+            let Some(a) = program.filter(|_| t.record.conversation.is_none()) else {
+                return Ok(());
+            };
+            let scope = t.record.execution_scope.clone();
+            let scope = ProjectId(scope.unwrap_or_else(|| a.record.scope.clone()));
+            (scope, t.cancel.clone())
+        };
+        if self.holding.lock().unwrap().contains_key(id) {
+            return Ok(());
+        }
+        // A folder that cannot be found fails the run itself.
+        let Ok(folder) = self.engine.workspace_dir(&scope) else {
+            return Ok(());
+        };
+        let lock = {
+            let mut f = self.folders.lock().unwrap();
+            f.entry(folder).or_default().clone()
+        };
+        let held = match lock.clone().try_lock_owned() {
+            Ok(g) => g,
+            Err(_) => {
+                self.queued(id, TaskEvent::Queue, WAITING_TURN.into());
+                tokio::select! {
+                    g = lock.lock_owned() => g,
+                    _ = cancel.cancelled() => return Err(self.stopped(id)),
+                }
+            }
+        };
+        self.holding.lock().unwrap().insert(id.to_string(), held);
+        Ok(())
+    }
+
     /// Run task `id` on `worker`.
     #[allow(clippy::too_many_arguments)]
     pub(super) async fn run_worker(
@@ -105,19 +149,6 @@ impl Inner {
             Ok(d) => d,
             Err(e) => return Attempt::Failed(e.to_string()),
         };
-        // One program's task at a time in a folder, from its first run until it ends: what
-        // changes there meanwhile is that task's.
-        if !self.holding.lock().unwrap().contains_key(id) {
-            let lock = {
-                let mut f = self.folders.lock().unwrap();
-                f.entry(folder.clone()).or_default().clone()
-            };
-            let held = tokio::select! {
-                g = lock.lock_owned() => g,
-                _ = cancel.cancelled() => return Attempt::Stopped(self.stopped(id)),
-            };
-            self.holding.lock().unwrap().insert(id.to_string(), held);
-        }
         let dir = self.work_dir(id);
         if let Err(e) = self.folder_before(&folder, &dir).await {
             return Attempt::Failed(e);

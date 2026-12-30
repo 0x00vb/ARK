@@ -652,3 +652,59 @@ async fn one_conversation_agents_still_wait() {
     let b = o.task(&children[1]).unwrap();
     assert_eq!(a.thread, b.thread);
 }
+
+/// A program's task waiting for the project folder holds no running place (more of them than
+/// places), so an agent that needs no folder starts; the waiting one still gets the folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_waiting_for_the_folder_holds_no_place() {
+    let s = setup();
+    let plain = ark_model::MockProvider::new(
+        "l",
+        vec![ark_model::Completion {
+            content: "done".into(),
+            tool_calls: vec![],
+            usage: ark_model::Usage::measured(10, 5),
+        }],
+    );
+    let ark = Ark::builder()
+        .store_root(&s.store)
+        .provider(Arc::new(plain))
+        .planner(false)
+        .critic(false)
+        .workers_with(catalog())
+        .build()
+        .unwrap();
+    let project = ark.find_or_create_project("p", "").unwrap();
+    let o = Orchestrator::builder(&ark, &project)
+        .max_parallel(1)
+        .approvals(Arc::new(ApprovalGate::new(Arc::new(Nobody(Arc::new(
+            AtomicUsize::new(0),
+        ))))))
+        .build()
+        .unwrap();
+    for name in ["w1", "w2"] {
+        o.spawn(AgentSpec::new(name).model("agent:fake"))
+            .await
+            .unwrap();
+    }
+    o.spawn(AgentSpec::new("plain").model("l")).await.unwrap();
+    // The first holds the folder while its question waits; the second waits for the folder.
+    let first = o.submit("w1", TaskSpec::new("write the report")).unwrap();
+    until_asked(&o, &first).await;
+    let second = o.submit("w2", TaskSpec::new("write the report")).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let third = o.submit("plain", TaskSpec::new("say done")).unwrap();
+    let done = tokio::time::timeout(Duration::from_secs(10), o.wait(&third))
+        .await
+        .expect("the ordinary agent starts at once")
+        .unwrap();
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+
+    o.answer(&first, ApprovalDecision::AllowOnce).unwrap();
+    assert_eq!(o.wait(&first).await.unwrap().state, TaskState::Done);
+    // The report is there now, so the second is asked about it in its turn.
+    until_asked(&o, &second).await;
+    o.cancel(&second).unwrap();
+    assert_eq!(o.wait(&second).await.unwrap().state, TaskState::Cancelled);
+}

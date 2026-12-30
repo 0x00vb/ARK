@@ -152,6 +152,30 @@ impl Host {
         Ok(v)
     }
 
+    /// A message to a held chat goes to `chat_send` there. Its pictures are files of the
+    /// project there (the composer adds them with `upload_add`, a first message's go with the
+    /// copy): that computer reads them, and refuses the whole message when it cannot.
+    async fn held_send(self: &Arc<Self>, chat: &HeldChat, params: &Value) -> anyhow::Result<Value> {
+        let mut m = super::send::Message::from_params(params)?;
+        anyhow::ensure!(!m.text.trim().is_empty(), "nothing to send");
+        m.model.clone_from(&chat.spec);
+        // A computer that joined this one refuses a mode (`hub_scope`): it is checked here.
+        if self.joined_places().contains(&chat.place) {
+            if let Some((mode, revision)) = m.mode.take() {
+                let live = self.held_live.lock().unwrap();
+                let there = live.get(&chat.session).map(|l| &l.summary);
+                anyhow::ensure!(
+                    there.is_some_and(|v| v["execution_mode"] == json!(mode)
+                        && v["execution_mode_revision"] == revision),
+                    super::send::MODE_CHANGED
+                );
+            }
+        }
+        self.ensure_relay(&chat.place).await;
+        self.on_place(chat, "chat_send", m.params(&chat.session))
+            .await
+    }
+
     /// What `summary` answers for a held chat: this runtime's summary of its project, with the
     /// chat's own model, session and grants from its computer, and its place.
     pub(super) fn held_summary(&self, chat: &HeldChat) -> Value {
@@ -191,6 +215,9 @@ impl Host {
         } else if !chat.model.is_empty() {
             v["model"] = json!(chat.model);
         }
+        // The page sends back the mode it shows: the chat's, not this window's.
+        v["execution_mode"] = theirs["execution_mode"].clone();
+        v["execution_mode_revision"] = theirs["execution_mode_revision"].clone();
         v["grants"] = theirs["grants"].clone();
         if v["grants"].is_null() {
             v["grants"] = json!([]);
@@ -764,21 +791,7 @@ impl Host {
             "computer_context" => self.shown_held().map(|_| Ok(Value::Null)),
             "send" => {
                 let chat = self.shown_held()?;
-                let ask = params["ask"].as_bool().unwrap_or(true);
-                let text = s("text");
-                Some(
-                    async {
-                        anyhow::ensure!(!text.trim().is_empty(), "nothing to send");
-                        self.ensure_relay(&chat.place).await;
-                        self.on_place(
-                            &chat,
-                            "chat_send",
-                            json!({ "session": chat.session, "text": text, "ask": ask, "model": chat.spec }),
-                        )
-                        .await
-                    }
-                    .await,
-                )
+                Some(self.held_send(&chat, params).await)
             }
             "steer" | "cancel" => {
                 let chat = self.held_for(params, "session")?;

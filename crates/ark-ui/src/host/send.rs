@@ -18,6 +18,8 @@ use ark_interact::ark_sdk::prelude::ark_core::ExecutionMode;
 use ark_interact::ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer};
 
 const QUEUE: &str = "chat_queue";
+/// The turn does not start in a mode other than the one the client showed.
+pub(super) const MODE_CHANGED: &str = "the execution mode changed; review it and send again";
 
 /// What a client sends to a chat.
 pub(crate) struct Message {
@@ -55,6 +57,32 @@ impl Message {
             request: None,
             queue: params["queue"].as_bool().unwrap_or(true),
         })
+    }
+
+    /// What `chat_send` on another computer takes: every field, so one added to the message
+    /// cannot be left behind.
+    pub(super) fn params(&self, session: &str) -> Value {
+        // `request` is a phone's receipt for a chat of this runtime; `chat_send` reads none.
+        let Message {
+            text,
+            ask,
+            model,
+            mode,
+            images,
+            request: _,
+            queue,
+        } = self;
+        let mut params = json!({
+            "session": session, "text": text, "ask": ask, "model": model, "queue": queue,
+        });
+        if let Some((mode, revision)) = mode {
+            params["execution_mode"] = json!(mode);
+            params["execution_mode_revision"] = json!(revision);
+        }
+        if self.has_images() {
+            params["images"] = images.clone();
+        }
+        params
     }
 
     fn has_images(&self) -> bool {
@@ -149,7 +177,7 @@ impl Host {
             let summary = conv.ix.lock().await.summary();
             anyhow::ensure!(
                 summary.execution_mode == expected && summary.execution_mode_revision == revision,
-                "the execution mode changed; review it and send again"
+                MODE_CHANGED
             );
         }
         let attachments = self

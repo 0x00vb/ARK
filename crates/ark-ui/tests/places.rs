@@ -2796,6 +2796,105 @@ async fn a_send_waits_for_work_in_the_copy() {
     assert_eq!(third["copy"]["sent"], 1, "{third}");
 }
 
+/// A message to a chat held on the server goes there whole: its pictures, the mode the page
+/// showed, and whether it may wait. What cannot go refuses the message, and nothing is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_to_a_held_chat_keeps_its_pictures_mode_and_queue() {
+    use base64::Engine as _;
+    let (dir_a, dir_b, work) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    // A 1x1 PNG: it goes to the server with the project's copy.
+    let pixel = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
+        .unwrap();
+    std::fs::write(work.path().join("shot.png"), pixel).unwrap();
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let seen = record(&a);
+    a.call(
+        "add_project",
+        json!({ "name": "site", "path": work.path() }),
+    )
+    .await
+    .unwrap();
+    let placed = a
+        .call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+    let s = placed["session"]["id"].as_str().unwrap().to_string();
+    let mode = placed["execution_mode"].clone();
+    let revision = placed["execution_mode_revision"].as_u64().unwrap();
+
+    // A mode the chat there is not in.
+    let refused = a
+        .call(
+            "send",
+            json!({ "text": "not this one", "execution_mode": mode, "execution_mode_revision": revision + 1 }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("execution mode changed"), "{refused}");
+    // A picture the server does not have.
+    let refused = a
+        .call(
+            "send",
+            json!({ "text": "nor this one", "images": ["gone.png"] }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("gone.png"), "{refused}");
+
+    a.call(
+        "send",
+        json!({
+            "text": "read slowly", "images": ["shot.png"],
+            "execution_mode": mode, "execution_mode_revision": revision,
+        }),
+    )
+    .await
+    .unwrap();
+    until("the turn to start", async || {
+        a.call("working", json!({}))
+            .await
+            .unwrap()
+            .to_string()
+            .contains(&s)
+    })
+    .await;
+    let refused = a
+        .call("send", json!({ "text": "do not wait", "queue": false }))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("already working"), "{refused}");
+    let refused = a
+        .call(
+            "send",
+            json!({ "text": "not without it", "images": ["shot.png"] }),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("send the pictures"), "{refused}");
+    until("the turn to finish", async || finished(&seen, &s).is_some()).await;
+
+    let transcript = a.call("transcript", json!({})).await.unwrap().to_string();
+    assert!(transcript.contains("shot.png"), "{transcript}");
+    for text in [
+        "not this one",
+        "nor this one",
+        "do not wait",
+        "not without it",
+    ] {
+        assert!(!transcript.contains(text), "{text} was sent: {transcript}");
+    }
+}
+
 /// A chat keeps the model chosen for it after a turn, whatever model the server's own window
 /// uses: the computer opens the chat again with it.
 #[tokio::test(flavor = "multi_thread")]

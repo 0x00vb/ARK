@@ -398,6 +398,62 @@ async fn project_call(host: &Arc<Host>, operation: &str, input: Value) -> Value 
     .unwrap()
 }
 
+/// A computer that joined refuses a message carrying a mode: this runtime checks the mode the
+/// page showed, and sends the rest.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_page_sends_to_a_chat_on_a_joined_computer_with_its_mode() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let hub = hub(a.path()).await;
+    let laptop = computer(b.path()).await;
+    project_call(
+        &laptop,
+        "spawn_agent",
+        json!({ "spec": { "name": "scout", "title": "Scout" } }),
+    )
+    .await;
+    let code = invite(&hub).await;
+    join(b.path(), &hub.url, &code, "macbook").await.unwrap();
+    // The hub holds the chat that anchors the computer's project.
+    let mut anchor = Value::Null;
+    assert!(
+        until(30, async || {
+            let rows = hub.owner.call("agents", json!({ "all": true })).await;
+            anchor = rows
+                .ok()
+                .and_then(|rows| {
+                    rows.as_array()?
+                        .iter()
+                        .find(|r| r["name"] == "scout")
+                        .map(|r| r["location"]["session"].clone())
+                })
+                .unwrap_or_default();
+            anchor.is_string()
+        })
+        .await
+    );
+    let shown = hub
+        .owner
+        .call("open_session", json!({ "id": anchor }))
+        .await
+        .unwrap();
+    assert_eq!(shown["place"]["name"], "macbook", "{shown}");
+    let mode = shown["execution_mode"].clone();
+    let revision = shown["execution_mode_revision"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("the chat's mode shows: {shown}"));
+    let send = async |revision: u64| {
+        hub.owner
+            .call(
+                "send",
+                json!({ "text": "hi", "execution_mode": mode, "execution_mode_revision": revision }),
+            )
+            .await
+    };
+    let refused = send(revision + 1).await.unwrap_err().to_string();
+    assert!(refused.contains("execution mode changed"), "{refused}");
+    send(revision).await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
     use sha2::{Digest, Sha256};

@@ -5103,6 +5103,17 @@ async fn the_phone_reads_what_an_agent_did() {
 }
 
 #[tokio::test]
+async fn what_an_agent_did_opens_the_chat_it_was_done_in() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let (project, agent) = runtime.agent("researcher").await;
+    let thread = runtime.start_thread(&project, "researcher").await;
+    runtime.chat_send(&thread, "Read the notes.").await;
+    let item = done_items(&runtime).await.remove(0);
+    assert_eq!(item["chatId"], thread.as_str(), "{item}");
+    assert_ne!(thread, agent);
+}
+
+#[tokio::test]
 async fn the_phone_lists_an_agents_commands() {
     let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
     let capabilities = runtime.phone.hello["capabilities"].as_array().unwrap();

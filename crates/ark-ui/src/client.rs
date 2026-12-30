@@ -1,5 +1,6 @@
 //! Adapter from ARK's shared interaction meanings to external client protocol v1.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::{json, Value};
@@ -75,17 +76,24 @@ pub(crate) async fn done(host: &Arc<Host>) -> anyhow::Result<Value> {
         .filter(|item| item["done"].is_object())
         .collect::<Vec<_>>();
     items.sort_by_key(|item| std::cmp::Reverse(item["at_ms"].as_u64()));
+    let mut threads = HashMap::new();
     let items = items
         .into_iter()
         .take(DONE)
-        .map(|item| done_item(item, done_chat(host, &agents, item)))
+        .map(|item| done_item(item, done_chat(host, &agents, &mut threads, item)))
         .collect::<Vec<_>>();
     Ok(json!({ "items": items }))
 }
 
 /// The chat as the phone opens it: the agent's own id for its default one, else the thread's.
-/// None for a chat on a linked computer, or one that is gone.
-fn done_chat(host: &Host, agents: &[ClientAgent], item: &Value) -> Option<String> {
+/// None for a chat on a linked computer, or one that is gone. `threads`: each agent's chats, read
+/// once for the whole list.
+fn done_chat(
+    host: &Host,
+    agents: &[ClientAgent],
+    threads: &mut HashMap<String, Vec<AgentThread>>,
+    item: &Value,
+) -> Option<String> {
     if !item["runtime"].is_null() {
         return None;
     }
@@ -101,13 +109,12 @@ fn done_chat(host: &Host, agents: &[ClientAgent], item: &Value) -> Option<String
     else {
         return Some(entry.id());
     };
-    let threads = agent_threads(
-        host.engine_for_client(),
-        entry.project.id.as_str(),
-        &entry.agent.name,
-    )
-    .ok()?;
     threads
+        .entry(entry.id())
+        .or_insert_with(|| {
+            let (project, name) = (entry.project.id.as_str(), &entry.agent.name);
+            agent_threads(host.engine_for_client(), project, name).unwrap_or_default()
+        })
         .iter()
         .any(|t| t.id == thread && !t.default)
         .then(|| thread.to_string())

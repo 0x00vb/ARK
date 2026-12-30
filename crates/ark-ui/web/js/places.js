@@ -353,6 +353,17 @@ export async function terminalSheet(api, title, sub, open, done, options = {}) {
     return;
   }
   try { fit.fit(); } catch {}
+  const resize = () => {
+    if (s.running && !s.closed) resource("terminal_resize", { session: s.id, cols: term.cols, rows: term.rows }).catch(() => {});
+  };
+  const sized = term.onResize(resize);
+  let frame = 0;
+  const watch = new ResizeObserver(() => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => { try { fit.fit(); } catch {} });
+  });
+  watch.observe(box);
+  s.offs.push(() => { watch.disconnect(); cancelAnimationFrame(frame); sized.dispose(); });
   const early = [];
   const failed = (message) => {
     s.running = false;
@@ -404,7 +415,8 @@ export async function terminalSheet(api, title, sub, open, done, options = {}) {
     status.textContent = "Opening…";
     term.reset();
     try {
-      const opened = await open(term.cols, term.rows);
+      const { cols, rows } = term;
+      const opened = await open(cols, rows);
       s.opening = false;
       if (s.closed) {
         if (opened?.ref && opened?.session) {
@@ -417,6 +429,8 @@ export async function terminalSheet(api, title, sub, open, done, options = {}) {
       if (!s.ref) throw new Error("The runtime did not return a terminal resource reference");
       s.running = true;
       status.textContent = options.working || "Working…";
+      // The sheet changed size while the shell was opening.
+      if (term.cols !== cols || term.rows !== rows) resize();
       if (opened.history) past(opened.history);
       for (const p of early.splice(0)) if (p.ref && JSON.stringify(p.ref) === JSON.stringify(s.ref)) output(p);
       if (opened.ended) await completed();

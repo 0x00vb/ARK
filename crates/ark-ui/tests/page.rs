@@ -583,6 +583,11 @@ async fn closing_a_setup_sheet_while_it_opens_closes_the_late_terminal() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn another_computers_terminal_is_fitted_again_when_its_sheet_changes_size() {
+    drive("terminal-refit", vec![], Duration::ZERO).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_setup_that_did_not_take_offers_retry_not_done() {
     drive("setup-sheet-checks", vec![], Duration::ZERO).await;
 }

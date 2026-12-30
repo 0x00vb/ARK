@@ -334,6 +334,48 @@ const scenarios = {
     assert.equal(await page.locator(".program-overlay").count(), 0);
   },
 
+  // Another computer's terminal is fitted again when its sheet changes size, its shell is told,
+  // also for a change made while it was opening, and closing stops the watching.
+  async "terminal-refit"(page) {
+    await page.setViewportSize({ width: 900, height: 700 });
+    await page.evaluate(async () => {
+      const watching = (window.__watching = new Set());
+      const Real = window.ResizeObserver;
+      window.ResizeObserver = class extends Real {
+        observe(el) { if (el.matches(".term-box")) watching.add(this); super.observe(el); }
+        disconnect() { watching.delete(this); super.disconnect(); }
+      };
+      const { terminalSheet } = await import("/js/places.js");
+      window.__sizes = [];
+      const api = {
+        resource: async (ref, kind, input) => { if (kind === "terminal_resize") window.__sizes.push(input); },
+      };
+      terminalSheet(api, "Shell", "on vps", (cols) => new Promise((resolve) => {
+        window.__openedAt = cols;
+        window.__answer = () => resolve({ session: "far", ref: { id: "far" } });
+      }));
+    });
+    await page.waitForFunction(() => window.__openedAt);
+    const opened = await page.evaluate(() => window.__openedAt);
+    const narrowerThan = async (width, cols) => {
+      await page.setViewportSize({ width, height: 700 });
+      await page.waitForFunction((cols) => window.__sizes.at(-1)?.cols < cols, cols, { timeout: 5000 });
+      return page.evaluate(() => window.__sizes.at(-1));
+    };
+    await page.setViewportSize({ width: 600, height: 700 });
+    await page.waitForTimeout(200);
+    await page.evaluate(() => window.__answer());
+    await page.waitForFunction((cols) => window.__sizes.at(-1)?.cols < cols, opened, { timeout: 5000 });
+    const first = await page.evaluate(() => window.__sizes.at(-1));
+    const second = await narrowerThan(420, first.cols);
+    assert.equal(second.session, "far");
+    assert.ok(second.rows > 0);
+    assert.equal(await page.evaluate(() => window.__watching.size), 1);
+    await page.locator(".program-sheet").getByRole("button", { name: "Close", exact: true }).last().click();
+    await page.locator(".program-overlay").waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => window.__watching.size), 0);
+  },
+
   // A setup program that ends is not a setup that worked: the sheet reads the computer's state
   // again, and offers Done only when the step is no longer pending there.
   async "setup-sheet-checks"(page) {

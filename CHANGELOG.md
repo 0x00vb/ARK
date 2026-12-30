@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- The terminal of another computer is fitted again when the window changes size, and its shell is told the new size.
 - When an agent is given only the end of a command's output, a first line now says that the start is missing, and how much when that is known.
 - A task of Claude Code, Codex or OpenCode that waits for the project folder no longer takes one of the running places, so other agents start meanwhile.
 - A send or bring back no longer replaces or deletes a file that changed while it ran: it asks Keep or Take. For a send, the other computer needs this version too. A bring back that stopped halfway no longer asks about the files it had already brought.

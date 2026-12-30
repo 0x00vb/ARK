@@ -16,14 +16,14 @@ pub const LOCK_FILE: &str = "runtime.lock";
 
 /// Held while any handle of this process has the store open.
 pub(crate) struct WriterLock {
-    _file: File,
+    file: File,
 }
 
 impl Drop for WriterLock {
     /// Unlock, not only close: a child being started shares the open file until its exec, and
     /// the lock would stay with it.
     fn drop(&mut self) {
-        let _ = self._file.unlock();
+        let _ = self.file.unlock();
     }
 }
 
@@ -63,7 +63,7 @@ pub(crate) fn acquire(root: &Path) -> Result<Arc<WriterLock>> {
     file.rewind()?;
     write!(file, "{}", std::process::id())?;
     file.flush()?;
-    let lock = Arc::new(WriterLock { _file: file });
+    let lock = Arc::new(WriterLock { file });
     held.retain(|_, w| w.strong_count() > 0);
     held.insert(key, Arc::downgrade(&lock));
     Ok(lock)

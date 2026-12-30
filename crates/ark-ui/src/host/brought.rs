@@ -30,7 +30,7 @@ fn forgotten() -> MutexGuard<'static, BTreeMap<String, u64>> {
 #[derive(Default, Serialize, Deserialize)]
 struct Brought {
     files: Vec<File>,
-    /// The bring that noted them did not end well: the next one goes on from it.
+    /// The bring that noted them has not settled: the next one goes on from it.
     #[serde(default)]
     cut: bool,
 }
@@ -79,11 +79,27 @@ pub(super) struct Start {
 pub(super) fn start(engine: &Engine, key: &str, chosen: bool) -> anyhow::Result<Start> {
     Ok(Start {
         going_on: chosen || load(engine, key)?.cut,
-        forgets: forgotten().get(key).copied().unwrap_or(0),
+        forgets: forgets(key),
     })
 }
 
-fn save(engine: &Engine, project: &ProjectId, key: &str, brought: &Brought) -> anyhow::Result<()> {
+fn forgets(key: &str) -> u64 {
+    forgotten().get(key).copied().unwrap_or(0)
+}
+
+/// Write the record, unless it was forgotten since `since` (a turn started): then it stays
+/// forgotten.
+fn save(
+    engine: &Engine,
+    project: &ProjectId,
+    key: &str,
+    since: u64,
+    brought: &Brought,
+) -> anyhow::Result<()> {
+    let forgotten = forgotten();
+    if forgotten.get(key).copied().unwrap_or(0) != since {
+        return Ok(());
+    }
     if brought.files.is_empty() {
         engine.store.delete_record(BROUGHT_KIND, key)?;
     } else {
@@ -111,11 +127,24 @@ pub(super) fn trim(
     project: &ProjectId,
     key: &str,
     dir: &Path,
+    start: Start,
 ) -> anyhow::Result<()> {
     let mut brought = load(engine, key)?;
     brought.files.retain(|f| !never_changed(dir, f));
     brought.cut = false;
-    save(engine, project, key, &brought)
+    save(engine, project, key, start.forgets, &brought)
+}
+
+/// The other side settled the bring: the next one is a new one.
+pub(super) fn settled(
+    engine: &Engine,
+    project: &ProjectId,
+    key: &str,
+    start: Start,
+) -> anyhow::Result<()> {
+    let mut brought = load(engine, key)?;
+    brought.cut = false;
+    save(engine, project, key, start.forgets, &brought)
 }
 
 /// What is at `rel`, its version kept.
@@ -196,7 +225,7 @@ impl Bring {
             noted,
             asked,
         };
-        bring.write(true)?;
+        bring.write()?;
         Ok(bring)
     }
 
@@ -212,7 +241,6 @@ impl Bring {
     /// After `apply`: the record keeps only what was really changed. `None`: it failed, so what
     /// is no longer as before is what it changed.
     pub(super) fn end(mut self, dir: &Path, applied: Option<&copy::Applied>) -> anyhow::Result<()> {
-        let cut = applied.is_none();
         match applied {
             Some(applied) => {
                 let changed: HashSet<&String> =
@@ -221,18 +249,17 @@ impl Bring {
             }
             None => self.noted.retain(|f| !never_changed(dir, f)),
         }
-        self.write(cut)
+        self.write()
     }
 
-    /// The files noted now, over the previous ones when going on from them.
-    fn write(&self, cut: bool) -> anyhow::Result<()> {
-        // Forgotten meanwhile (a turn started): it stays forgotten.
-        let forgotten = forgotten();
-        if forgotten.get(&self.key).copied().unwrap_or(0) != self.start.forgets {
-            return Ok(());
-        }
+    /// The files noted now, over the previous ones when going on from them. Cut until `settled`.
+    fn write(&self) -> anyhow::Result<()> {
+        let save = |brought: &Brought| {
+            let since = self.start.forgets;
+            save(&self.engine, &self.project, &self.key, since, brought)
+        };
         if self.noted.is_empty() {
-            return save(&self.engine, &self.project, &self.key, &self.previous);
+            return save(&self.previous);
         }
         let mut files = self.noted.clone();
         if self.start.going_on {
@@ -244,8 +271,7 @@ impl Bring {
                 .filter(|f| !new.contains(&f.path));
             files.extend(older.cloned());
         }
-        let brought = Brought { files, cut };
-        save(&self.engine, &self.project, &self.key, &brought)
+        save(&Brought { files, cut: true })
     }
 }
 
@@ -375,7 +401,8 @@ impl Host {
         let key = self.copy_key(&chat.place, &project)?;
         let lock = self.copy_lock("origin", &key);
         let _guard = lock.lock().await;
-        let found = load(&self.engine, &key)?.files;
+        let since = forgets(&key);
+        let Brought { files: found, cut } = load(&self.engine, &key)?;
         anyhow::ensure!(!found.is_empty(), "there is nothing to undo");
         let dir = self.engine.workspace_dir(&project)?;
         let (engine, pid) = (self.engine.clone(), project.clone());
@@ -391,12 +418,8 @@ impl Host {
                     }
                 }
             }
-            // Forgotten meanwhile (a turn started): it stays forgotten.
-            let mut brought = load(&engine, &key)?;
-            if !brought.files.is_empty() {
-                brought.files = failed;
-                save(&engine, &pid, &key, &brought)?;
-            }
+            let brought = Brought { files: failed, cut };
+            save(&engine, &pid, &key, since, &brought)?;
             anyhow::Ok((done, left, error))
         })
         .await??;

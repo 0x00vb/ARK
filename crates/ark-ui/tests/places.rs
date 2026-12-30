@@ -7122,3 +7122,80 @@ async fn the_next_turn_takes_the_undo_away() {
     .await;
     assert!(a.call("place_undo", json!({})).await.is_err());
 }
+
+/// U1: the other side refuses to settle a good apply: the retry, taking more, goes on from it.
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_after_a_refused_settle_takes_what_both_brings_changed() {
+    let work = tempfile::tempdir().unwrap();
+    for name in ["f1", "f2"] {
+        std::fs::write(work.path().join(name), "base\n").unwrap();
+    }
+    let (dirs, a, _b, folder) = sent_there(work.path()).await;
+    std::fs::write(folder.join("f1"), "there\n").unwrap();
+    let db = rusqlite::Connection::open(dirs[1].path().join("meta.db")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER no_settle BEFORE INSERT ON records \
+         WHEN NEW.kind = 'copy_receipt' AND NEW.id LIKE '%:settle:%' \
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .unwrap();
+    a.call("place_bring", json!({})).await.unwrap_err();
+    db.execute_batch("DROP TRIGGER no_settle").unwrap();
+    std::fs::write(folder.join("f2"), "there\n").unwrap();
+    a.call("place_bring", json!({})).await.unwrap();
+    let read = |name: &str| std::fs::read_to_string(work.path().join(name)).unwrap();
+    assert_eq!(read("f2"), "there\n");
+    a.call("place_undo", json!({})).await.unwrap();
+    assert_eq!((read("f1"), read("f2")), ("base\n".into(), "base\n".into()));
+}
+
+/// T3: a turn that starts while a bring downloads: that bring leaves no Undo.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_turn_during_the_download_keeps_the_undo_forgotten() {
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("a.txt"), "base\n").unwrap();
+    let (b, port, token) = server(dirs[1].path(), Arc::new(AtomicUsize::new(0))).await;
+    let proxy = moving::Proxy::start(port).await;
+    let saves = Arc::new(AtomicUsize::new(0));
+    let a = linked(dirs[0].path(), proxy.port, &token, saves).await;
+    a.call(
+        "add_project",
+        json!({ "name": "held", "path": work.path() }),
+    )
+    .await
+    .unwrap();
+    a.call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+    let folder = copy_folder(&b, "held").await;
+    std::fs::write(folder.join("a.txt"), "there\n").unwrap();
+    let go = Arc::new(tokio::sync::Notify::new());
+    let held = go.clone();
+    proxy.rule(move |body| match body.contains(r#""method":"copy_part""#) {
+        true => moving::Fate::Hold(held.clone()),
+        false => moving::Fate::Pass,
+    });
+    let seen = record(&a);
+    let session = session_of(&a).await;
+    let turn = async {
+        until("the download to be asked", async || {
+            proxy.met.load(Ordering::SeqCst) > 0
+        })
+        .await;
+        a.call("send", json!({ "text": "go on" })).await.unwrap();
+        until("the turn to end", async || {
+            finished(&seen, &session).is_some()
+        })
+        .await;
+        go.notify_one();
+    };
+    let (brought, ()) = tokio::join!(a.call("place_bring", json!({})), turn);
+    brought.unwrap();
+    let now = std::fs::read_to_string(work.path().join("a.txt")).unwrap();
+    assert_eq!(now, "there\n");
+    let summary = a.call("summary", json!({})).await.unwrap();
+    assert_eq!(summary["brought"], 0, "{summary}");
+    let refused = a.call("place_undo", json!({})).await.unwrap_err();
+    assert!(refused.to_string().contains("nothing to undo"), "{refused}");
+}

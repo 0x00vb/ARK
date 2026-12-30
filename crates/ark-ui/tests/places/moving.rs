@@ -7,8 +7,10 @@ use super::*;
 
 /// What the link in front of B does with one call.
 #[derive(Clone)]
-enum Fate {
+pub(super) enum Fate {
     Pass,
+    /// B is asked once the test says so.
+    Hold(Arc<tokio::sync::Notify>),
     /// B does it and its answer never arrives.
     Lose,
     /// B is never asked and nothing comes back.
@@ -24,16 +26,16 @@ enum Fate {
 type Rule = Arc<std::sync::Mutex<Option<Box<dyn FnMut(&str) -> Fate + Send>>>>;
 
 /// A link to B that can lose or forge an answer. Each request has its own connection.
-struct Proxy {
-    port: u16,
+pub(super) struct Proxy {
+    pub(super) port: u16,
     to: Arc<std::sync::atomic::AtomicU16>,
     rule: Rule,
     /// Calls that met something other than passing.
-    met: Arc<AtomicUsize>,
+    pub(super) met: Arc<AtomicUsize>,
 }
 
 impl Proxy {
-    async fn start(to: u16) -> Proxy {
+    pub(super) async fn start(to: u16) -> Proxy {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let to = Arc::new(std::sync::atomic::AtomicU16::new(to));
@@ -55,7 +57,7 @@ impl Proxy {
         }
     }
 
-    fn rule(&self, rule: impl FnMut(&str) -> Fate + Send + 'static) {
+    pub(super) fn rule(&self, rule: impl FnMut(&str) -> Fate + Send + 'static) {
         *self.rule.lock().unwrap() = Some(Box::new(rule));
     }
 
@@ -130,6 +132,10 @@ async fn relay(
             return client.write_all(reply.as_bytes()).await;
         }
         Fate::Hang { ask } => *ask,
+        Fate::Hold(go) => {
+            go.notified().await;
+            true
+        }
         Fate::Pass | Fate::Lose => true,
     };
     let mut request = got.clone();
@@ -140,7 +146,7 @@ async fn relay(
         let mut server = tokio::net::TcpStream::connect(("127.0.0.1", to)).await?;
         server.write_all(&request).await?;
         match fate {
-            Fate::Pass => {
+            Fate::Pass | Fate::Hold(_) => {
                 tokio::io::copy_bidirectional(&mut client, &mut server).await?;
                 return Ok(());
             }

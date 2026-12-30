@@ -705,6 +705,7 @@ impl Host {
                     let mut manifest = Manifest::load(&self.engine.store, &key)?;
                     Self::record_plan(&mut manifest, &plan, &settled);
                     manifest.save(&self.engine.store, &key)?;
+                    brought::settled(&self.engine, &project.id, &key, start)?;
                     let _ = self.engine.store.delete_record(RECEIPT_KIND, &receipt);
                     let _ = self.engine.store.delete_record(BRING_PENDING_KIND, &key);
                     self.files_changed(&project.id, &settled);
@@ -872,11 +873,12 @@ impl Host {
             let mut m = Manifest::load(&self.engine.store, &key)?;
             Self::record_plan(&mut m, &plan, &settled);
             m.save(&self.engine.store, &key)?;
+            brought::settled(&self.engine, &project.id, &key, start)?;
             let _ = self.engine.store.delete_record(RECEIPT_KIND, &receipt);
             let _ = self.engine.store.delete_record(BRING_PENDING_KIND, &key);
             self.files_changed(&project.id, &settled);
         } else if start.going_on {
-            brought::trim(&self.engine, &project.id, &key, &dir)?;
+            brought::trim(&self.engine, &project.id, &key, &dir, start)?;
         }
         // This computer's version of a file changed on both sides goes there, where its own is
         // kept as a version before.

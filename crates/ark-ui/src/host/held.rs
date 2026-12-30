@@ -637,7 +637,11 @@ impl Host {
     }
 
     /// `place_bring`, as the window asked for it on `chat`.
-    async fn bring_asked(&self, chat: &HeldChat, params: &Value) -> anyhow::Result<Value> {
+    async fn bring_asked(
+        self: &Arc<Self>,
+        chat: &HeldChat,
+        params: &Value,
+    ) -> anyhow::Result<Value> {
         if let Some(why) = self.unreachable(chat) {
             anyhow::bail!(why);
         }

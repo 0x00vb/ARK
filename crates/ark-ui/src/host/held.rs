@@ -858,6 +858,7 @@ impl Host {
                             l.summary = v;
                         }
                         self.emit_held_summary(&c);
+                        self.chat_changed(&chat.session);
                         Ok(self.held_summary(&c))
                     }
                     .await,

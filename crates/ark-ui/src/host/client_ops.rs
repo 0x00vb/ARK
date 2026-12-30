@@ -155,10 +155,8 @@ impl Host {
                 .await
         };
         match answer {
-            Ok(_) => {
-                self.emit(json!({ "kind": "sessions", "session": target }));
-                Ok(("completed", "Renamed"))
-            }
+            // Both renames above say that the chat changed.
+            Ok(_) => Ok(("completed", "Renamed")),
             Err(error) => {
                 tracing::info!(%error, "a client's rename did not apply");
                 Ok(("refused", "That chat could not be renamed"))

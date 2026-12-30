@@ -7,6 +7,10 @@
 - A paired phone can read every project's tasks: `GET /client/v1/tasks` (`tasks.list`, protocol 1.15).
 - The sidebar puts an agent that needs you first, after ARK and your pins, when the list is made; nobody jumps only for asking. A split chat says "2 of 4", so its name has room. An agent whose working chats are listed under it no longer repeats "Working".
 
+### Fixed
+
+- Renaming a chat now shows at once in other open windows.
+
 ## [0.87.0] - 2026-12-30
 
 ### Breaking

@@ -3636,3 +3636,21 @@ test("a click on work that has a chat opens that chat, and none of the details",
   assert.equal(await page.evaluate(() => window.opened.at(-1).name), "Writer");
   assert.equal(await page.locator(".bd-detail .bd-panel").count(), 0);
 }, { agents: agentRows(8), board: { boards: [{ id: "bd", goal: "Launch" }], items: [{ id: "w1", board: "bd", project: "a", title: "Write the post", state: "doing", owner: "Writer", tasks: ["t1"], conversation: "own", log: [] }], tasks: { t1: { id: "t1", owner: "Writer", state: "running", thread: "chat-post" } }, agents: [{ name: "Writer", role: "writing" }] } }));
+
+const renamed = [{ id: "chat-a", title: "First draft", turns: 2, updated_at: iso(0), project: "a", project_name: "Notes" }];
+test("a chat renamed elsewhere shows at once; what agents do does not read ARK's chats again", () => fixture(async (page, { calls, emit }) => {
+  const list = page.locator("#agents");
+  await list.getByText("First draft").waitFor();
+  renamed[0].title = "Weekly plan";
+  await emit({ kind: "sessions", session: "chat-a" });
+  await list.getByText("Weekly plan").waitFor();
+  await page.waitForTimeout(400);
+  const reads = () => calls.filter((call) => call.method === "sessions" && call.params.general).length;
+  const before = reads();
+  for (let i = 0; i < 5; i++) {
+    await emit({ kind: "sessions", session: "agent:a:mia" });
+    await emit({ kind: "orch", event: { type: "task_progress" } });
+    await page.waitForTimeout(300);
+  }
+  assert.equal(reads() - before, 0);
+}, { general: renamed }));

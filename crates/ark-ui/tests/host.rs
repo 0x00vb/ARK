@@ -2257,3 +2257,72 @@ async fn lifecycle_failure_reports_retry_and_the_chat_recovers() {
         .await
         .unwrap();
 }
+
+/// Other windows, the phone and a joined computer read the chat list again on this event.
+#[tokio::test]
+async fn a_renamed_chat_says_so_once_and_the_steps_of_a_turn_do_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let saves = Arc::new(AtomicUsize::new(0));
+    // Four calls of a tool, then the answer: five steps.
+    let model = Arc::new(MockProvider::new("m", vec![]).with_fallback(|req| {
+        let done = req
+            .messages
+            .iter()
+            .filter(|m| m.tool_call_id.is_some())
+            .count();
+        let call = ToolCall {
+            id: format!("c{done}"),
+            name: "notes.read".into(),
+            arguments: json!({}),
+        };
+        Completion {
+            content: if done < 4 {
+                String::new()
+            } else {
+                "Done.".into()
+            },
+            tool_calls: if done < 4 { vec![call] } else { vec![] },
+            usage: Usage::default(),
+        }
+    }));
+    let (host, _) = ArkUi::new(app(dir.path(), model, saves))
+        .open()
+        .await
+        .unwrap();
+    let mut rx = host.subscribe();
+    host.call("send", json!({ "text": "read the notes" }))
+        .await
+        .unwrap();
+    let mut during = 0;
+    loop {
+        let v = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        during += usize::from(v["kind"] == "sessions");
+        if v["kind"] == "turn_finished" {
+            break;
+        }
+    }
+    assert_eq!(during, 0, "a turn's steps say nothing about the list");
+    macro_rules! said {
+        () => {{
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            let mut n = 0;
+            while let Ok(v) = rx.try_recv() {
+                n += usize::from(v["kind"] == "sessions");
+            }
+            n
+        }};
+    }
+    let _ = said!();
+    let id = host.call("summary", json!({})).await.unwrap()["session"]["id"].clone();
+    host.call("rename_session", json!({ "title": "Notes" }))
+        .await
+        .unwrap();
+    assert_eq!(said!(), 1, "rename_session");
+    host.call("chat_rename", json!({ "session": id, "title": "Plan" }))
+        .await
+        .unwrap();
+    assert_eq!(said!(), 1, "chat_rename");
+}

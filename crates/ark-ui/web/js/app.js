@@ -1851,6 +1851,9 @@ function onEvent(msg) {
         else sidebar.refresh(state.sessionId);
       }
       break;
+    case "sessions":
+      sidebar.chatsChanged(msg.session);
+      break;
     case "attention":
       waiting.refresh();
       // A link came, went, or changed state: the places offered and the agents listed follow.
@@ -1870,6 +1873,8 @@ function onEvent(msg) {
       if (msg.name === "ark:group") refreshAgentsSoon();
       break;
     case "resync":
+      // Events were lost, a chat change may be one of them.
+      sidebar.chatsChanged();
       boot(true);
       break;
   }

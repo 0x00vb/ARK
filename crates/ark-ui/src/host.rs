@@ -2600,6 +2600,12 @@ impl Host {
         }
     }
 
+    /// Tells every window, the phone and a joined computer that what `sessions` answers about
+    /// this chat changed. Call it after the change is stored.
+    pub(crate) fn chat_changed(&self, session: &str) {
+        self.emit(json!({ "kind": "sessions", "session": session }));
+    }
+
     pub(crate) fn emit(&self, v: Value) {
         self.feed.send(v);
     }
@@ -6701,11 +6707,21 @@ impl Host {
                         }
                     }
                 }
-                self.change(move |ix| {
-                    let target = (!id.is_empty()).then_some(id.as_str());
-                    ix.rename_session(target, &title).map(|_| ())
-                })
-                .await
+                let named = if id.is_empty() {
+                    self.session_id()
+                } else {
+                    id.clone()
+                };
+                let renamed = self
+                    .change(move |ix| {
+                        let target = (!id.is_empty()).then_some(id.as_str());
+                        ix.rename_session(target, &title).map(|_| ())
+                    })
+                    .await;
+                if renamed.is_ok() {
+                    self.chat_changed(&named);
+                }
+                renamed
             }
             "execution_mode" => {
                 let mode = serde_json::from_value(params["mode"].clone())?;
@@ -7681,6 +7697,7 @@ impl Host {
                     conv.note(&ix);
                 }
                 let session = conv.session();
+                self.chat_changed(&session);
                 self.addressed
                     .lock()
                     .unwrap()
@@ -7801,6 +7818,7 @@ impl Host {
                 ix.rename_session(None, &s("title"))?;
                 conv.note(&ix);
                 drop(ix);
+                self.chat_changed(&conv.session());
                 Ok(self.summary_of(&conv))
             }
             "chat_context" => {

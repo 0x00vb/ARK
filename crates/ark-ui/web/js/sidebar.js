@@ -179,6 +179,8 @@ export class Sidebar {
     this.hidden = hiddenProjects();
     this.items = new Map();
     this.gen = 0;
+    /// Counts what can change ARK's chat list: a chat event, or a connection that came back.
+    this.chatChanges = 0;
     this.clickGen = 0;
     this.drawn = false;
     this.placeholders = false;
@@ -227,7 +229,15 @@ export class Sidebar {
     this.draw();
   }
 
+  /// The host said a chat changed. One agent's chat is not in ARK's list.
+  chatsChanged(session) {
+    if (session?.startsWith("agent:")) return;
+    this.chatChanges++;
+    this.draw();
+  }
+
   setOnline(online) {
+    if (online && !this.online) this.chatChanges++;
     this.online = online;
     this.list.dataset.offline = String(!online);
     this.draw();
@@ -628,7 +638,7 @@ export class Sidebar {
   /// Reads an open agent's chats again when something happened in it. What was read stays until
   /// the answer comes, also when none comes.
   async readChats(entry) {
-    const about = entry.ark ? `${this.gen}:${[...this.working]}:${this.attention.map((item) => item.id)}` : JSON.stringify([entry.updated_ms, entry.live, entry.online]);
+    const about = entry.ark ? `${this.chatChanges}:${[...this.working]}` : JSON.stringify([entry.updated_ms, entry.live, entry.online]);
     const had = this.recent.get(entry.key);
     if (entry.online === false || (had?.about === about && !(had.again <= Date.now()))) return had?.reading;
     const mine = { about, rows: had?.rows };

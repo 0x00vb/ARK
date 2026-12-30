@@ -61,6 +61,43 @@ pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
     }))
 }
 
+/// At most this many tasks go to the phone.
+const TASKS: usize = 200;
+
+/// Every project's tasks, each as the page lists it (`folder_board`): open ones first, in the
+/// board's order, then done ones, latest first. A project that cannot answer is left out.
+pub(crate) async fn tasks(host: &Arc<Host>) -> anyhow::Result<Value> {
+    let (mut open, mut done) = (Vec::new(), Vec::new());
+    for (id, name) in host.client_projects()? {
+        let Ok(board) = host
+            .call("folder_board", json!({ "project": id, "op": "list" }))
+            .await
+        else {
+            continue;
+        };
+        for item in board["items"].as_array().into_iter().flatten() {
+            let run = item["tasks"].as_array().and_then(|tasks| tasks.last());
+            let run = run.and_then(Value::as_str);
+            let row = json!({
+                "id": item["id"], "projectId": id, "project": name,
+                "title": item["title"], "note": item["note"].as_str().unwrap_or_default(),
+                "state": item["state"], "owner": item["owner"], "blocked": item["blocked"],
+                "run": run.map_or(Value::Null, |run| board["tasks"][run]["state"].clone()),
+                "due": item["due"], "updatedMs": item["updated_ms"],
+            });
+            if item["state"] == "done" {
+                done.push(row);
+            } else {
+                open.push(row);
+            }
+        }
+    }
+    done.sort_by_key(|row| std::cmp::Reverse(row["updatedMs"].as_u64()));
+    open.extend(done);
+    open.truncate(TASKS);
+    Ok(json!({ "items": open }))
+}
+
 /// At most this many items of finished work go to the phone.
 const DONE: usize = 100;
 

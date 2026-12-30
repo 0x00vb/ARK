@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- A paired phone can read every project's tasks: `GET /client/v1/tasks` (`tasks.list`, protocol 1.15).
+
 ## [0.87.0] - 2026-12-30
 
 ### Breaking

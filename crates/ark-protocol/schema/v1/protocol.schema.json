@@ -1570,6 +1570,84 @@
       ],
       "type": "object"
     },
+    "TaskList": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/TaskRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "TaskRow": {
+      "properties": {
+        "blocked": {
+          "description": "Why it cannot go on, in words for a person.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "due": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "run": {
+          "description": "The state of the last task run for it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "description": "`todo`, `doing` or `done`.",
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updatedMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "project",
+        "title",
+        "note",
+        "state",
+        "updatedMs"
+      ],
+      "type": "object"
+    },
     "TerminalEndRequest": {
       "properties": {
         "generation": {
@@ -2052,6 +2130,9 @@
     "schedule_control_input": {
       "$ref": "#/$defs/ScheduleControlInput"
     },
+    "tasks": {
+      "$ref": "#/$defs/TaskList"
+    },
     "terminal_end_request": {
       "$ref": "#/$defs/TerminalEndRequest"
     },
@@ -2122,6 +2203,7 @@
     "agents_list",
     "agent_conversations",
     "done",
+    "tasks",
     "home",
     "chats",
     "conversation",

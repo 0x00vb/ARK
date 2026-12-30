@@ -1123,6 +1123,56 @@ public struct ScheduleControlInput: Codable, Equatable, Sendable {
     }
 }
 
+public struct TaskList: Codable, Equatable, Sendable {
+    public let items: [TaskRow]
+
+    public init(
+        items: [TaskRow]
+    ) {
+        self.items = items
+    }
+}
+
+public struct TaskRow: Codable, Equatable, Sendable {
+    public let blocked: String?
+    public let due: String?
+    public let id: String
+    public let note: String
+    public let owner: String?
+    public let project: String
+    public let projectId: String
+    public let run: String?
+    public let state: String
+    public let title: String
+    public let updatedMs: Int
+
+    public init(
+        blocked: String? = nil,
+        due: String? = nil,
+        id: String,
+        note: String,
+        owner: String? = nil,
+        project: String,
+        projectId: String,
+        run: String? = nil,
+        state: String,
+        title: String,
+        updatedMs: Int
+    ) {
+        self.blocked = blocked
+        self.due = due
+        self.id = id
+        self.note = note
+        self.owner = owner
+        self.project = project
+        self.projectId = projectId
+        self.run = run
+        self.state = state
+        self.title = title
+        self.updatedMs = updatedMs
+    }
+}
+
 public struct TerminalEndRequest: Codable, Equatable, Sendable {
     public let generation: String
     public let handle: String

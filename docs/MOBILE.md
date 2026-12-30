@@ -451,3 +451,9 @@ Each row of `GET /client/v1/agents` lists its `commands`: `{name, summary, runs_
 Protocol1.14 adds `GET /client/v1/done` (capability `attention.done`): what each agent did, as
 Desktop's list (ADR 0183), newest first, at most 100, linked computers included. `chatId` is null
 when the phone cannot open the chat. Marking as seen and clearing are not offered yet.
+
+Protocol 1.15 adds `GET /client/v1/tasks` (capability `tasks.list`): every project's tasks as the
+Tasks page words them, at most 200, open ones before done ones. It is read only. `blocked` says why a
+task cannot go on; `run` is the state of its last run. Grouping and what counts as stopped are still
+decided by the page's own script, not by the runtime. A project on a computer that cannot answer is
+left out. Like `done`, a hub token is refused.

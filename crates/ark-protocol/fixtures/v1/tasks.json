@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "id": "w-1a2b3c4d",
+      "projectId": "p-1",
+      "project": "Website",
+      "title": "Publish the new price list",
+      "note": "",
+      "state": "todo",
+      "owner": null,
+      "blocked": null,
+      "run": null,
+      "due": null,
+      "updatedMs": 1798588800000
+    }
+  ]
+}

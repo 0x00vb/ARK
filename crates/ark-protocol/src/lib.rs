@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const CURRENT_MAJOR: u16 = 1;
-pub const CURRENT_MINOR: u16 = 14;
+pub const CURRENT_MINOR: u16 = 15;
 pub const TERMINAL_WRITE_BYTES: u64 = 16 * 1024;
 pub const TERMINAL_REPLAY_BYTES: u64 = 256 * 1024;
 
@@ -490,6 +490,29 @@ wire!(
     }
 );
 wire!(
+    pub struct TaskRow {
+        id: String,
+        project_id: String,
+        project: String,
+        title: String,
+        note: String,
+        /// `todo`, `doing` or `done`.
+        state: String,
+        owner: Option<String>,
+        /// Why it cannot go on, in words for a person.
+        blocked: Option<String>,
+        /// The state of the last task run for it.
+        run: Option<String>,
+        due: Option<String>,
+        updated_ms: u64,
+    }
+);
+wire!(
+    pub struct TaskList {
+        items: Vec<TaskRow>,
+    }
+);
+wire!(
     pub struct WorkingItem {
         id: String,
         title: String,
@@ -789,6 +812,7 @@ pub struct ProtocolSchema {
     agents_list: AgentsList,
     agent_conversations: AgentConversations,
     done: DoneList,
+    tasks: TaskList,
     home: HomeSnapshot,
     chats: ChatsSnapshot,
     conversation: ConversationSnapshot,
@@ -878,6 +902,14 @@ mod tests {
             serde_json::from_str(include_str!("../fixtures/v1/agent_conversations.json")).unwrap();
         let decoded: AgentConversations = serde_json::from_value(conversations.clone()).unwrap();
         assert_eq!(serde_json::to_value(decoded).unwrap(), conversations);
+    }
+
+    #[test]
+    fn tasks_fixture_decodes_and_round_trips() {
+        let tasks: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/v1/tasks.json")).unwrap();
+        let decoded: TaskList = serde_json::from_value(tasks.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), tasks);
     }
 
     #[test]

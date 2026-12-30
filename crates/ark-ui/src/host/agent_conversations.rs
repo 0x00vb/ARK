@@ -61,6 +61,15 @@ impl Host {
         self.orchs.supports_agents()
     }
 
+    /// Every project's id and name, folders inside one left out.
+    pub(crate) fn client_projects(&self) -> anyhow::Result<Vec<(String, String)>> {
+        let projects = self.engine.store.list_projects()?.into_iter();
+        Ok(projects
+            .filter(|p| p.parent.is_none())
+            .map(|p| (p.id.as_str().to_string(), p.name))
+            .collect())
+    }
+
     pub(crate) fn client_agents(&self) -> anyhow::Result<Vec<ClientAgent>> {
         let mut agents = Vec::new();
         for project in self

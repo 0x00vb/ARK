@@ -4068,7 +4068,7 @@ async fn the_phone_lists_agents_and_their_chats_starts_one_and_sends_into_it() {
         .await
         .unwrap();
     let phone = Phone::open(served.port, &phone_token.token).await;
-    assert_eq!(phone.hello["protocolMinor"], 14);
+    assert_eq!(phone.hello["protocolMinor"], 15);
     let capabilities = phone.hello["capabilities"].as_array().unwrap();
     assert!(capabilities.contains(&json!("agents.threads")));
     assert!(capabilities.contains(&json!("agents.conversations")));
@@ -5100,6 +5100,99 @@ async fn the_phone_reads_what_an_agent_did() {
     )
     .await;
     assert!(anonymous.starts_with("HTTP/1.1 401"), "{anonymous}");
+}
+
+async fn board(runtime: &PhoneRuntime, project: &str, op: &str, input: Value) -> Value {
+    runtime
+        ._host
+        .call(
+            "folder_board",
+            json!({ "project": project, "op": op, "input": input }),
+        )
+        .await
+        .unwrap()
+}
+
+async fn task_items(runtime: &PhoneRuntime) -> Vec<Value> {
+    let (status, body) = runtime.phone.get("/client/v1/tasks").await;
+    assert!(status.contains("200"), "{status} {body}");
+    body["items"].as_array().unwrap().clone()
+}
+
+#[tokio::test]
+async fn the_phone_reads_tasks_in_the_pages_words() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let (project, _) = runtime.agent("researcher").await;
+    let title = "Publish the new price list on the website and tell every shop about it";
+    let note = "Every line of it matters. ".repeat(80).trim().to_string();
+    board(
+        &runtime,
+        &project,
+        "add",
+        json!({ "title": title, "note": note }),
+    )
+    .await;
+    let item = task_items(&runtime).await.remove(0);
+    assert_eq!(item["title"], title, "{item}");
+    assert_eq!(item["note"], note.as_str(), "{item}");
+    assert_eq!(item["projectId"], project.as_str(), "{item}");
+
+    let stopped = "t-0a1b2c3d failed: the task went over its budget of 90 seconds";
+    let change = json!({ "item": item["id"], "change": { "blocked": stopped } });
+    board(&runtime, &project, "change", change).await;
+    let item = task_items(&runtime).await.remove(0);
+    let line = item["blocked"].as_str().unwrap();
+    for word in ["t-0a1b2c3d", "budget", "seconds"] {
+        assert!(!line.contains(word), "{line}");
+    }
+
+    let (_, capabilities) = runtime.phone.get("/client/v1/hello").await;
+    assert!(
+        capabilities.to_string().contains("tasks.list"),
+        "{capabilities}"
+    );
+    let anonymous = raw(
+        runtime.served.port,
+        "GET /client/v1/tasks HTTP/1.1\r\nHost: runtime.example\r\nConnection: close\r\n\r\n"
+            .to_string(),
+    )
+    .await;
+    assert!(anonymous.starts_with("HTTP/1.1 401"), "{anonymous}");
+    // What a hub token may read is this list of paths; tasks are not on it.
+    assert!(!ark_interact::links::client_read_allowed(
+        "/client/v1/tasks"
+    ));
+}
+
+#[tokio::test]
+async fn the_phone_gets_200_tasks_with_the_open_ones_first() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let (project, _) = runtime.agent("researcher").await;
+    for n in 0..250 {
+        board(
+            &runtime,
+            &project,
+            "add",
+            json!({ "title": format!("Task {n}") }),
+        )
+        .await;
+        if n < 100 {
+            let title = format!("Task {n}");
+            let page = board(&runtime, &project, "list", json!({})).await;
+            let items = page["items"].as_array().unwrap();
+            let found = items.iter().find(|i| i["title"] == title.as_str());
+            let id =
+                &found.unwrap_or_else(|| panic!("{title} not among {}: {page}", items.len()))["id"];
+            let change = json!({ "item": id, "change": { "state": "done" } });
+            board(&runtime, &project, "change", change).await;
+        }
+    }
+    let started = std::time::Instant::now();
+    let items = task_items(&runtime).await;
+    println!("tasks.list with 250 tasks: {:?}", started.elapsed());
+    assert_eq!(items.len(), 200);
+    assert!(items[..150].iter().all(|i| i["state"] != "done"));
+    assert!(items[150..].iter().all(|i| i["state"] == "done"));
 }
 
 #[tokio::test]

@@ -646,6 +646,36 @@ fn before_runs_before_a_file_is_touched_and_its_error_refuses_it() {
     assert!(left.is_empty(), "no temporary file is left");
 }
 
+/// S1: whatever the other computer sends or deletes, only the paths asked for are touched.
+#[test]
+fn a_path_that_was_not_asked_for_is_refused_and_untouched() {
+    let d = tempfile::tempdir().unwrap();
+    let mac = d.path();
+    write(mac, "a.txt", "old");
+    write(mac, "waits.txt", "mine");
+    write(mac, "stays.txt", "mine");
+    let tar = Raw::new(&["stays.txt"])
+        .file("a.txt", "new")
+        .file("waits.txt", "theirs")
+        .file("more/extra.txt", "theirs")
+        .done();
+    let asked = |rel: &str| match rel {
+        "a.txt" => Ok(()),
+        _ => Err("it was not asked for".to_string()),
+    };
+    let how = copy::How(Side::Origin, None);
+    let applied = copy::apply_asked(mac, &tar[..], how, &asked).unwrap();
+    assert_eq!(applied.written, paths(&["a.txt"]));
+    assert!(applied.deleted.is_empty() && applied.gone.is_empty());
+    assert_eq!(
+        refused(&applied),
+        ["waits.txt", "more/extra.txt", "stays.txt"]
+    );
+    assert_eq!(read(mac, "waits.txt"), "mine");
+    assert_eq!(read(mac, "stays.txt"), "mine");
+    assert!(!mac.join("more").exists());
+}
+
 #[test]
 fn a_file_that_changed_after_the_comparison_is_neither_replaced_nor_deleted() {
     let d = tempfile::tempdir().unwrap();

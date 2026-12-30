@@ -685,7 +685,18 @@ pub fn apply(
     how: How<'_>,
     before: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<Applied> {
-    take(dir, tar, false, how, before)
+    take(dir, tar, false, how, &|_| Ok(()), before)
+}
+
+/// [`apply`] that touches only the paths `asked` for, whatever the stream carries: any other is
+/// refused with its reason.
+pub fn apply_asked(
+    dir: &Path,
+    tar: impl Read,
+    how: How<'_>,
+    asked: &dyn Fn(&str) -> Result<(), String>,
+) -> anyhow::Result<Applied> {
+    take(dir, tar, false, how, asked, &mut |_| Ok(()))
 }
 
 /// [`apply`] for the first send, which also carries the `.git` folder. Only a copy takes one.
@@ -694,15 +705,15 @@ pub fn apply_first(
     tar: impl Read,
     before: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<Applied> {
-    take(dir, tar, true, How(Side::Copy, None), before)
+    take(dir, tar, true, How(Side::Copy, None), &|_| Ok(()), before)
 }
 
 /// Why a file that changed after the comparison is not touched.
 pub const CHANGED: &str = "it changed after it was compared";
 
 /// Whether `rel` is still as the comparison saw it: the same contents, or still not there. What
-/// is left is the moment from this look to the rename or removal: a save in it is in the version
-/// kept only if it lands before that version is read.
+/// is left is the moment from this look to the rename or removal: a save in it is lost, unless
+/// `before` reads the file after it lands.
 fn as_seen(root: &Path, rel: &str, seen: Option<&Manifest>) -> Result<(), String> {
     let Some(seen) = seen else { return Ok(()) };
     let what = |e: &Entry| (e.sha256.clone(), e.link.clone());
@@ -727,6 +738,7 @@ fn take(
     tar: impl Read,
     first: bool,
     how: How,
+    asked: &dyn Fn(&str) -> Result<(), String>,
     before: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<Applied> {
     std::fs::create_dir_all(dir)?;
@@ -770,6 +782,10 @@ fn take(
             done.refused.push((rel, KEPT.into()));
             continue;
         }
+        if let Err(why) = asked(&rel) {
+            done.refused.push((rel, why));
+            continue;
+        }
         match take_entry(&root, &rel, &mut e, first, how.1, before, &mut seq) {
             Ok(Took::Written) => done.written.push(rel),
             Ok(Took::Nothing) => {}
@@ -779,6 +795,10 @@ fn take(
     for rel in head.deleted {
         if keys.stays(&rel) {
             done.refused.push((rel, KEPT.into()));
+            continue;
+        }
+        if let Err(why) = asked(&rel) {
+            done.refused.push((rel, why));
             continue;
         }
         match remove(&root, &rel, how.1, before) {

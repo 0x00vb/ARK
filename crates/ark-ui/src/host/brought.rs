@@ -70,6 +70,28 @@ fn save(engine: &Engine, project: &ProjectId, key: &str, files: Vec<File>) -> an
     Ok(())
 }
 
+/// Nothing to put back: never applied, already put back, or gone on both sides.
+fn as_before(now: Option<&Entry>, file: &File) -> bool {
+    let before = file.before.as_ref().map(|b| &b.entry);
+    what(now) == what(before) && (now.is_none() || what(before) != what(file.after.as_ref()))
+}
+
+fn never_changed(dir: &Path, file: &File) -> bool {
+    copy::entry(dir, &file.path).is_ok_and(|now| as_before(now.as_ref(), file))
+}
+
+/// Drop what a cut bring noted and never applied.
+pub(super) fn trim(
+    engine: &Engine,
+    project: &ProjectId,
+    key: &str,
+    dir: &Path,
+) -> anyhow::Result<()> {
+    let mut files = load(engine, key)?;
+    files.retain(|f| !never_changed(dir, f));
+    save(engine, project, key, files)
+}
+
 /// What is at `rel`, its version kept.
 fn note(
     engine: &Engine,
@@ -92,11 +114,13 @@ pub(super) struct Bring {
     engine: Arc<Engine>,
     project: ProjectId,
     key: String,
-    /// The record this bring goes on from.
-    older: Vec<File>,
+    /// The record as it was: it stands when this bring changes nothing.
+    previous: Vec<File>,
+    /// This bring finishes a cut one, so `previous` is part of it.
+    going_on: bool,
     noted: Vec<File>,
-    /// What could not be read or kept, and why: not to be touched.
-    unkept: HashMap<String, String>,
+    /// Every path asked for, with why it is not to be touched.
+    asked: HashMap<String, Option<String>>,
 }
 
 impl Bring {
@@ -110,28 +134,26 @@ impl Bring {
         paths: impl Iterator<Item = &'a String>,
         going_on: bool,
     ) -> anyhow::Result<Bring> {
-        let older = if going_on {
-            load(&engine, &key)?
-        } else {
-            Vec::new()
-        };
-        let (mut noted, mut unkept) = (Vec::new(), HashMap::new());
+        let previous = load(&engine, &key)?;
+        let (mut noted, mut asked) = (Vec::new(), HashMap::new());
         for path in paths {
             let mut before = match note(&engine, &project, dir, path) {
                 Ok(before) => before,
                 Err(e) => {
-                    unkept.insert(path.clone(), e.to_string());
+                    let why = format!("its version here could not be kept: {e}");
+                    asked.insert(path.clone(), Some(why));
                     continue;
                 }
             };
             // Still as the last one left it: what was there before that one stands.
             let now = what(before.as_ref().map(|b| &b.entry));
-            if let Some(last) = older
+            if let Some(last) = previous
                 .iter()
-                .find(|f| f.path == *path && what(f.after.as_ref()) == now)
+                .find(|f| going_on && f.path == *path && what(f.after.as_ref()) == now)
             {
                 before = last.before.clone();
             }
+            asked.insert(path.clone(), None);
             noted.push(File {
                 path: path.clone(),
                 before,
@@ -142,44 +164,52 @@ impl Bring {
             engine,
             project,
             key,
-            older,
+            previous,
+            going_on,
             noted,
-            unkept,
+            asked,
         };
-        bring.write(|_| true)?;
+        bring.write()?;
         Ok(bring)
     }
 
-    /// For `apply` to ask before it touches a file: its version is kept, or it stays.
-    pub(super) fn kept(&self, rel: &str) -> anyhow::Result<()> {
-        match self.unkept.get(rel) {
-            Some(why) => Err(anyhow::anyhow!("{why}")),
-            None => Ok(()),
+    /// For `apply` to ask before it touches a path: it was noted, or it stays.
+    pub(super) fn asked(&self, rel: &str) -> Result<(), String> {
+        match self.asked.get(rel) {
+            Some(None) => Ok(()),
+            Some(Some(why)) => Err(why.clone()),
+            None => Err("it was not asked for".into()),
         }
     }
 
-    /// After `apply`: the record keeps only what was really changed.
-    pub(super) fn end(self, applied: &copy::Applied) -> anyhow::Result<()> {
-        let changed: HashSet<&String> = applied.written.iter().chain(&applied.deleted).collect();
-        self.write(|path| changed.contains(path))
+    /// After `apply`: the record keeps only what was really changed. `None`: it failed, so what
+    /// is no longer as before is what it changed.
+    pub(super) fn end(mut self, dir: &Path, applied: Option<&copy::Applied>) -> anyhow::Result<()> {
+        // Forgotten meanwhile (a turn started): it stays forgotten.
+        if load(&self.engine, &self.key)?.is_empty() {
+            return Ok(());
+        }
+        match applied {
+            Some(applied) => {
+                let changed: HashSet<&String> =
+                    applied.written.iter().chain(&applied.deleted).collect();
+                self.noted.retain(|f| changed.contains(&f.path));
+            }
+            None => self.noted.retain(|f| !never_changed(dir, f)),
+        }
+        self.write()
     }
 
-    /// The older files, with those noted now that `changed` in their place.
-    fn write(&self, changed: impl Fn(&String) -> bool) -> anyhow::Result<()> {
-        let mut files: Vec<File> = self
-            .noted
-            .iter()
-            .filter(|f| changed(&f.path))
-            .cloned()
-            .collect();
-        let new: HashSet<&String> = files.iter().map(|f| &f.path).collect();
-        let older: Vec<File> = self
-            .older
-            .iter()
-            .filter(|f| !new.contains(&f.path))
-            .cloned()
-            .collect();
-        files.extend(older);
+    /// The files noted now, over the previous ones when going on from them.
+    fn write(&self) -> anyhow::Result<()> {
+        let mut files = self.noted.clone();
+        if files.is_empty() {
+            files = self.previous.clone();
+        } else if self.going_on {
+            let new: HashSet<&String> = self.noted.iter().map(|f| &f.path).collect();
+            let older = self.previous.iter().filter(|f| !new.contains(&f.path));
+            files.extend(older.cloned());
+        }
         save(&self.engine, &self.project, &self.key, files)
     }
 }
@@ -195,11 +225,9 @@ fn put_back(
 ) -> anyhow::Result<bool> {
     let rel = &file.path;
     let path = dir.join(rel);
-    let before = file.before.as_ref().map(|b| &b.entry);
     let after = file.after.as_ref();
     let now = copy::entry(dir, rel)?;
-    // Never applied (the bring stopped first), or already put back.
-    if what(now.as_ref()) == what(before) && what(before) != what(after) {
+    if as_before(now.as_ref(), file) {
         return Ok(true);
     }
     if what(now.as_ref()) != what(after)
@@ -208,6 +236,16 @@ fn put_back(
     {
         return Ok(false);
     }
+    // Looked at again right before the file is replaced or removed.
+    let still = || -> anyhow::Result<()> {
+        let now = copy::entry(dir, rel)?;
+        anyhow::ensure!(
+            what(now.as_ref()) == what(after),
+            "{rel}: {}",
+            copy::CHANGED
+        );
+        Ok(())
+    };
     // What this replaces is kept too, and it is what was kept that must be as the bring left it.
     if now.is_some_and(|e| e.link.is_none()) {
         if let Some(kept) = engine.keep_before(project, rel)? {
@@ -218,8 +256,9 @@ fn put_back(
         }
     }
     match &file.before {
-        Some(before) => restore(engine, &path, before)?,
+        Some(before) => restore(engine, &path, before, &still)?,
         None => {
+            still()?;
             std::fs::remove_file(&path)?;
             copy::remove_empty_folders(dir, &path);
         }
@@ -229,7 +268,12 @@ fn put_back(
 }
 
 /// Make `path` what it was before, whole or not at all.
-fn restore(engine: &Engine, path: &Path, before: &Before) -> anyhow::Result<()> {
+fn restore(
+    engine: &Engine,
+    path: &Path,
+    before: &Before,
+    still: &dyn Fn() -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
     if let Some(up) = path.parent() {
         std::fs::create_dir_all(up)?;
     }
@@ -249,6 +293,7 @@ fn restore(engine: &Engine, path: &Path, before: &Before) -> anyhow::Result<()> 
             }
             _ => anyhow::bail!("what was there cannot be put back on this system"),
         }
+        still()?;
         std::fs::rename(&tmp, path)?;
         Ok(())
     })();
@@ -262,10 +307,11 @@ impl Host {
     /// The files the last bring from this chat's computer can still undo.
     pub(super) fn brought_count(&self, chat: &HeldChat) -> usize {
         let project = ProjectId(chat.project.clone());
-        let found = self
-            .copy_key(&chat.place, &project)
-            .and_then(|key| load(&self.engine, &key));
-        match found {
+        // No key: that computer never answered, so nothing was brought from it.
+        let Ok(key) = self.copy_key(&chat.place, &project) else {
+            return 0;
+        };
+        match load(&self.engine, &key) {
             Ok(files) => files.len(),
             Err(e) => {
                 tracing::warn!("the last bring could not be read: {e}");
@@ -308,7 +354,10 @@ impl Host {
                     }
                 }
             }
-            save(&engine, &pid, &key, failed)?;
+            // Forgotten meanwhile (a turn started): it stays forgotten.
+            if !load(&engine, &key)?.is_empty() {
+                save(&engine, &pid, &key, failed)?;
+            }
             anyhow::Ok((done, left, error))
         })
         .await??;

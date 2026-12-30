@@ -837,11 +837,10 @@ impl Host {
                         going_on,
                     )?;
                     let how = copy::How(Side::Origin, Some(&seen));
-                    let r = copy::apply(&d, tar, how, &mut |rel: &str| bring.kept(rel));
+                    let r = copy::apply_asked(&d, tar, how, &|rel| bring.asked(rel));
                     let _ = std::fs::remove_file(&f);
-                    let applied = r?;
-                    bring.end(&applied)?;
-                    anyhow::Ok(applied)
+                    bring.end(&d, r.as_ref().ok())?;
+                    r
                 })
                 .await??;
                 self.engine.store.put_record(
@@ -878,6 +877,8 @@ impl Host {
             let _ = self.engine.store.delete_record(RECEIPT_KIND, &receipt);
             let _ = self.engine.store.delete_record(BRING_PENDING_KIND, &key);
             self.files_changed(&project.id, &settled);
+        } else if going_on {
+            brought::trim(&self.engine, &project.id, &key, &dir)?;
         }
         // This computer's version of a file changed on both sides goes there, where its own is
         // kept as a version before.

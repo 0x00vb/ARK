@@ -2870,7 +2870,7 @@ function registerWork() {
     return [...sections.list().filter((s) => s.offer || !owned.has(s.section.id)).map((s) => ({ kind: "section", id: s.section.id })), ...plugins.store.list().map((p) => ({ kind: "plugin", id: keyOf(p) }))];
   }, failed: () => toast("Could not save the sidebar preference") });
   const shared = { store, kept, side: new Side(window.ark), hasAgents: hasAgentView };
-  registerNow(window.ark, { ...shared, waiting, loadAgents, approvals: () => [...state.approvals.values()], decide });
+  registerNow(window.ark, { ...shared, waiting, approvals: () => [...state.approvals.values()], decide });
   registerPlan(window.ark, { ...shared, runtime: () => state.runtime, loadAgents, scopeFilter, agentAt: (element) => sidebar.agentAt(element),
     folder: (project, op, input, place) => transport.call("folder_schedule", { project, op, input, ...(place ? { place } : {}) }) });
   registerNotes(window.ark, shared);

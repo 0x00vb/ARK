@@ -96,7 +96,7 @@ function plan(el, ark, deps, params) {
 
   const call = (project, kind, input, place) => deps.folder(project, OPS[kind], input, place);
   const detail = ticketPanel(el, {
-    side: deps.side, store, ark, loadAgents: deps.loadAgents, repeat,
+    side: deps.side, store, ark, repeat,
     find: (id) => store.once().find((w) => w.id === id) || taskById(id),
     redraw: () => { if (alive) draw(); },
     back: (was, kept) => { if (kept) void loadCalendar(); focusRow(kept?.id || was?.task?.id || was?.row?.id); },

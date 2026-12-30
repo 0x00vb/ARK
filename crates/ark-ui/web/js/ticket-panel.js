@@ -13,12 +13,11 @@ const EVERY = 5000;
 /// `view` is the element of the view that shows it. `find(id)` is a task as the view counts it,
 /// `redraw()` draws the view (which calls `draw`), `back(was)` focuses the row it came from.
 /// What is open is `{ task, chat?, below? }`, `{ isNew, start }` or `{ build }`.
-export function ticketPanel(view, { side, store, ark, loadAgents, find, repeat = null, redraw, back }) {
-  let open = null, made = null, opener = null, agents = [], timer = null, disposed = false;
+export function ticketPanel(view, { side, store, ark, find, repeat = null, redraw, back }) {
+  let open = null, made = null, opener = null, timer = null, disposed = false;
 
   const agent = (project, name, place) => {
-    const same = (a) => a.project === project && a.name === name && (a.place || "") === (place || "");
-    return agents.find(same) || store.agents.find(same) || null;
+    return store.agents.find((a) => a.project === project && a.name === name && (a.place || "") === (place || "")) || null;
   };
 
   function element() {
@@ -60,7 +59,7 @@ export function ticketPanel(view, { side, store, ark, loadAgents, find, repeat =
 
   async function tick() {
     if (!open || view.hidden || document.hidden) return;
-    try { agents = await loadAgents(); } catch { /* what is known stays */ }
+    await store.readAgents();
     // Another computer sends no events: its ticket is read again.
     if (open?.task?.place) await store.readOne(open.task.project, open.task.place);
     if (open && !disposed) draw();

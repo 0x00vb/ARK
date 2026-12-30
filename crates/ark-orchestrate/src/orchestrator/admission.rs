@@ -399,6 +399,27 @@ impl Inner {
             .ok_or_else(|| OrchError::NotAllowed("this work is busy; wait for its answer".into()))
     }
 
+    /// The conversation of a new work item, not stored yet.
+    fn work_chat(
+        &self,
+        agent: Option<&AgentRecord>,
+        model: &str,
+        spec: &TaskSpec,
+        item: &str,
+    ) -> SessionRecord {
+        let chat = NewChat {
+            model: Some(model.to_string()),
+            title: spec.objective.trim().to_string(),
+            work_item: Some(item.to_string()),
+            ..NewChat::default()
+        };
+        let chat = match agent {
+            Some(agent) => agent_chat(&agent.spec, chat),
+            None => chat,
+        };
+        SessionRecord::new_chat(self.project.id.clone(), chat)
+    }
+
     async fn try_admit_work_context(
         &self,
         target: WorkTarget,
@@ -607,13 +628,7 @@ impl Inner {
                     }
                     conversation.clone()
                 } else {
-                    let chat = NewChat {
-                        model: Some(model.clone()),
-                        title: spec.objective.trim().to_string(),
-                        work_item: Some(item.id.clone()),
-                        ..NewChat::default()
-                    };
-                    let header = SessionRecord::new_chat(self.project.id.clone(), chat);
+                    let header = self.work_chat(agent.as_ref(), &model, &spec, &item.id);
                     tx.create_session(header.id.as_str(), &serde_json::to_value(&header)?)?;
                     let conversation = header.id.to_string();
                     if item.conversation.is_none() { item.conversation = Some(conversation.clone()); }

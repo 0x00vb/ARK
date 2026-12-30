@@ -114,22 +114,30 @@ async function held(id) {
   const find = () => plan.items(true).find((w) => w.id === id);
   if (!find()) await plan.refresh();
   if (!find()) await plan.readOne(store.project);
-  const found = find();
-  if (!found) store.ark.toast("Not saved. Try again.");
-  return found;
+  return find();
+}
+
+/// The board on screen, for a ticket the shared store does not reach: the chat's computer keeps
+/// it, and has no agent of this folder.
+function onScreen(ark) {
+  const location = ark.summary()?.location;
+  return (op, input) => (location ? ark.at(location) : ark).call(op, input);
 }
 
 /// True, or the ticket as made anew when its new owner is on another computer.
 async function change(id, ch) {
+  const { ark } = store, there = onScreen(ark);
   const w = await held(id);
-  const done = w && await plan.change(w, ch);
+  const done = w ? await plan.change(w, ch)
+    : await there("board_change", { item: id, change: ch }).then(() => true, (error) => { ark.toast(error.message); });
   await load();
   return done;
 }
 
 async function remove(id) {
-  const w = await held(id);
-  if (w) removeTask(plan, store.ark, w);
+  const there = onScreen(store.ark), shown = item(id);
+  const w = await held(id) || { ...shown, project: store.project, ask: (op, input) => there(`board_${op}`, input) };
+  removeTask(plan, store.ark, w);
 }
 
 /// A board as the runtime has it now: in its place, or first when it is new.

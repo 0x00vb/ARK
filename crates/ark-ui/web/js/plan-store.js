@@ -83,7 +83,7 @@ export class PlanStore {
     this.recall();
     const [all, listed] = await Promise.all([this.deps.loadAgents(), this.deps.call("projects", {}).catch(() => this.projects)]);
     const hidden = new Set(this.deps.hidden());
-    this.agents = all.filter((a) => !a.program && !hidden.has(a.project));
+    this.agents = this.seen(all);
     this.projects = (listed || []).filter((p) => !hidden.has(p.id)).map(({ id, name, current }) => ({ id, name, current: !!current }));
     const sources = new Map();
     for (const a of this.agents) sources.set(source(a.project, a.place), { project: a.project, place: a.place, away: a.online === false });
@@ -95,6 +95,17 @@ export class PlanStore {
     }));
     this.loaded = true;
     this.keep();
+    this.changed();
+  }
+
+  seen(all) {
+    const hidden = new Set(this.deps.hidden());
+    return all.filter((a) => !a.program && !hidden.has(a.project));
+  }
+
+  /// Only the agents again: what they do changes more often than the boards.
+  async readAgents() {
+    try { this.agents = this.seen(await this.deps.loadAgents()); } catch { return; }
     this.changed();
   }
 
@@ -211,8 +222,9 @@ export class PlanStore {
 
   // ---- changing ------------------------------------------------------------------------------
 
-  /// `at`: anything that names its `project` and `place`.
+  /// `at`: anything that names its `project` and `place`, or its own way to `ask`.
   op(at, op, input) {
+    if (at.ask) return at.ask(op, input);
     return this.deps.call("folder_board", { project: at.project, op, input, ...(at.place ? { place: at.place } : {}) });
   }
 

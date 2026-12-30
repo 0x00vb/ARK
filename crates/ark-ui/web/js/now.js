@@ -58,7 +58,7 @@ export function registerNow(ark, deps) {
   ark.view({ id: "now", title: "Now", icon: "bell", nav: "Now", when: () => deps.hasAgents(), render: (el) => now(el, ark, deps) });
 }
 
-function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
+function now(el, ark, { store, side, waiting, approvals, decide }) {
   el.classList.add("now");
   const col = h("div.now-col");
   el.append(col);
@@ -68,7 +68,7 @@ function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
   const unfolded = new Set();
   const ticketOf = (project, place, task) => store.items(true).find((w) => w.project === project && (w.place || "") === (place || "") && w.tasks?.includes(task));
   const panel = ticketPanel(el, {
-    side, store, ark, loadAgents, redraw: () => { if (alive) draw(); },
+    side, store, ark, redraw: () => { if (alive) draw(); },
     find: (id) => store.items(true).find((w) => w.id === id),
     back: (was) => col.querySelector(`[data-id="${CSS.escape(was?.at || "")}"] .now-open, button[data-id="${CSS.escape(was?.at || "")}"]`)?.focus(),
   });
@@ -323,12 +323,11 @@ function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
     mark(v.working);
   }
 
-  async function refresh() {
+  function refresh() {
     draw();
     void store.refresh();
     void waiting.refresh();
-    try { agents = (await loadAgents()).filter((a) => !a.program); } catch { /* what is known stays */ }
-    if (alive) draw();
+    void store.readAgents();
   }
 
   const redraw = () => { if (alive && !el.hidden) draw(); };
@@ -339,7 +338,7 @@ function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
   for (const name of ["ark:approval", "ark:approval_closed"]) offs.push(ark.on(name, () => queueMicrotask(redraw)));
   for (const name of ["ark:turn_finished", "ark:working"]) offs.push(ark.on(name, soon));
   // What an agent waits for changes with its calls; the sidebar's read of the agents is shared.
-  offs.push(ark.on("ark:agents", () => el.hidden || loadAgents().then((all) => { agents = all.filter((a) => !a.program); redraw(); }, () => {})));
+  offs.push(ark.on("ark:agents", () => el.hidden || void store.readAgents()));
   store.recall();
   agents = store.agents;
   void refresh();

@@ -3728,6 +3728,26 @@ for (const [from, remove] of Object.entries(DELETES)) {
   }, { board: closed.a, scheds: {} }));
 }
 
+test("a task on the board of a chat's computer, with no agent of this folder there, is changed and deleted there", () => {
+  const far = ticket().a;
+  return fixture(async (page, { control }) => {
+    control.boards = { a: { boards: [], items: [], tasks: {} }, "laptop/a": far };
+    await page.evaluate(() => window.ark.call("open_session", { id: "held-1" }));
+    await page.waitForFunction(() => window.ark.summary().session.id === "held-1");
+    await openBoard(page);
+    await page.locator(".bd-card", { hasText: "Call the bank" }).click();
+    await page.getByRole("button", { name: /^Status:/ }).click();
+    await page.locator(".popover.open [role=menuitemradio]", { hasText: "In progress" }).click();
+    const changed = await boardCall(page, control, (c) => c.op === "change");
+    assert.deepEqual([changed?.project, changed?.input.change.state], ["laptop/a", "doing"]);
+    await page.locator(".bd-card", { hasText: "Call the bank" }).focus();
+    await page.keyboard.press("Backspace");
+    await page.locator("#toast button", { hasText: "Undo" }).waitFor();
+    await page.reload();
+    assert.equal((await boardCall(page, control, (c) => c.op === "remove"))?.project, "laptop/a");
+  }, { board: far, held: { "held-1": { runtime: "laptop", project: "a" } } });
+});
+
 test("a task given to You on another computer's board comes to this computer", () => {
   const far = ticket("Scout").a;
   return fixture(async (page, { control }) => {

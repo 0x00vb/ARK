@@ -4812,6 +4812,10 @@ impl Inner {
         brief_tokens: u32,
         rules: &Option<ark_runtime::rules::RuleSelection>,
     ) {
+        // A call its last attempt was cut in is over.
+        if let Some(agent) = self.state.lock().unwrap().agents.get_mut(&task.owner) {
+            agent.step.take_if(|step| step.task == task.id);
+        }
         if let Err(error) = self.run_starts(task) {
             tracing::warn!(task = %task.id, %error, "could not move its item to in progress");
         }

@@ -31,6 +31,7 @@ impl Adapter for Slow {
         vec![
             ActionDescriptor::new("slow.read", "a slow read", RiskTier::Read),
             ActionDescriptor::new("slow.write", "a change", RiskTier::Mutate),
+            ActionDescriptor::new("slow.page", "one shared page", RiskTier::Read).in_turn(),
         ]
     }
     async fn run(
@@ -42,7 +43,7 @@ impl Adapter for Slow {
         self.runs.fetch_add(1, Ordering::SeqCst);
         let k = input["k"].as_str().unwrap_or("").to_string();
         self.log.lock().unwrap().push(format!("start {action} {k}"));
-        if action == "slow.read" {
+        if action != "slow.write" {
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
         self.log.lock().unwrap().push(format!("end {action} {k}"));
@@ -107,7 +108,7 @@ async fn run(calls: &[(&str, &str)], cancel_after: Option<Duration>) -> Out {
         ApprovalDecision::AllowOnce,
     ))));
     let profile = AgentProfile::builder()
-        .core_actions(["slow.read", "slow.write"])
+        .core_actions(["slow.read", "slow.write", "slow.page"])
         .build();
     let mut results = Vec::new();
     let mut dups = 0;
@@ -219,4 +220,19 @@ async fn cancelling_stops_the_whole_batch() {
         o.log
     );
     assert!(o.ms < 200, "returned at the cancel, not after the reads");
+}
+
+/// A screenshot taken while the same page was still opening never got an answer from Chrome.
+#[tokio::test]
+async fn calls_that_take_turns_never_overlap() {
+    let o = run(&[("slow.page", "open"), ("slow.page", "shot")], None).await;
+    assert_eq!(
+        o.log,
+        [
+            "start slow.page open",
+            "end slow.page open",
+            "start slow.page shot",
+            "end slow.page shot",
+        ]
+    );
 }

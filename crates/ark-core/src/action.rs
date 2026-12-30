@@ -244,6 +244,10 @@ pub struct ActionDescriptor {
     /// all wait is not counted as idle by the stall guard, and a repeat of it is not a loop.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits: bool,
+    /// The action shares something that changes under it (the browser's one page), so the
+    /// calls after it start only when it has ended.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_turn: bool,
 }
 
 /// Splits approval answers by input: a grant covers the calls of `group` whose `fields` have
@@ -312,7 +316,14 @@ impl ActionDescriptor {
             stays_in_plan: false,
             ends_with_short_reply: false,
             waits: false,
+            in_turn: false,
         }
+    }
+
+    /// See [`ActionDescriptor::in_turn`].
+    pub fn in_turn(mut self) -> Self {
+        self.in_turn = true;
+        self
     }
 
     /// See [`ActionDescriptor::waits`].

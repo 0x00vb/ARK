@@ -2182,7 +2182,8 @@ impl Adapter for Browser {
                 })),
         ];
         all.extend(sign_in);
-        all
+        // One page: a picture taken while it was still opening never got an answer.
+        all.into_iter().map(ActionDescriptor::in_turn).collect()
     }
 
     async fn prepare(

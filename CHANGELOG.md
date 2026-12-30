@@ -21,6 +21,7 @@
 - A failed `web.fetch` says what to do next: a missing page is not tried again, a refused one names `browser.open` or another source, and a file says it cannot be saved.
 - The browser waits 30 s to start, not 10, and says when it crashed.
 - A path with nothing there names up to five real ones.
+- A browser screenshot asked for with an open no longer hangs for 30 s: browser actions run one after another.
 - Listing agents reads the task records once: 5.1 ms to 2.7 ms with 500 tasks.
 
 ## [0.85.0] - 2026-12-30

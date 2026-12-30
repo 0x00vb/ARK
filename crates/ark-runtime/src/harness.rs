@@ -1706,7 +1706,8 @@ impl Harness {
                     needs_check,
                     looks,
                 });
-                if desc.risk == RiskTier::Mutate {
+                // A change ends its batch, and so does a call the next one must wait for.
+                if desc.risk == RiskTier::Mutate || desc.in_turn {
                     flush!();
                 }
             }

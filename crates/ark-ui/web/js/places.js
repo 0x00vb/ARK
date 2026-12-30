@@ -123,6 +123,7 @@ export class Places {
       const copy = r.copy || {};
       if (copy.busy) this.api.toast(`Work runs in this project on ${place}: ${this.here}'s changes go with the next chat`);
       else if (copy.kept_back?.length) this.api.toast(`${files(copy.kept_back.length)} changed on ${place} too: kept as they are there`);
+      if (copy.refused?.length) this.api.toast(`Not copied to ${place}: ${copy.refused.map(([path]) => path).join(", ")}`);
       await this.api.call("send", { text, images: images.map((i) => i.path) });
       for (const image of images) if (image.url) URL.revokeObjectURL(image.url);
     } catch (e) {

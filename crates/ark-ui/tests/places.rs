@@ -2468,6 +2468,167 @@ async fn a_put_keeps_what_changed_there_after_the_comparison() {
     assert_eq!(answer["applied"]["refused"].as_array().unwrap().len(), 2);
 }
 
+/// `work` as a project here, sent to the server with a first chat there.
+async fn sent_there(
+    work: &std::path::Path,
+) -> (
+    [tempfile::TempDir; 2],
+    Arc<Host>,
+    Arc<Host>,
+    std::path::PathBuf,
+) {
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let (b, port, token) = server(dirs[1].path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dirs[0].path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    a.call("add_project", json!({ "name": "two-sides", "path": work }))
+        .await
+        .unwrap();
+    a.call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+    let folder = copy_folder(&b, "two-sides").await;
+    (dirs, a, b, folder)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_git_ignores_only_there_is_asked_about() {
+    let work = tempfile::tempdir().unwrap();
+    let init = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(work.path())
+        .status()
+        .unwrap();
+    assert!(init.success());
+    std::fs::write(work.path().join("base.txt"), "base\n").unwrap();
+    let (_dirs, a, _b, folder) = sent_there(work.path()).await;
+    std::fs::create_dir_all(folder.join(".git/info")).unwrap();
+    std::fs::write(folder.join(".git/info/exclude"), "local.txt\n").unwrap();
+    std::fs::write(folder.join("local.txt"), "there\n").unwrap();
+    std::fs::write(work.path().join("local.txt"), "here\n").unwrap();
+    let next = a
+        .call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+    assert_eq!(next["copy"]["kept_back"], json!(["local.txt"]), "{next}");
+    let c = a.call("place_changes", json!({})).await.unwrap();
+    assert_eq!(c["both"], json!(["local.txt"]), "{c}");
+    let r = a
+        .call("place_bring", json!({ "choices": { "local.txt": "mine" } }))
+        .await
+        .unwrap();
+    let there = std::fs::read_to_string(folder.join("local.txt")).unwrap();
+    assert_eq!(there, "here\n", "{r}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_path_refused_there_is_not_recorded_and_the_terminal_opens() {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("chapter.txt"), "base\n").unwrap();
+    let (_dirs, a, _b, folder) = sent_there(work.path()).await;
+    std::fs::create_dir(folder.join("new.txt")).unwrap();
+    std::fs::write(work.path().join("new.txt"), "here\n").unwrap();
+    for _ in 0..2 {
+        let next = a
+            .call("new_session", json!({ "place": "vps" }))
+            .await
+            .unwrap();
+        assert_eq!(next["copy"]["refused"][0][0], "new.txt", "{next}");
+    }
+    let project = a.call("summary", json!({})).await.unwrap()["project"]["id"].clone();
+    let opened = a
+        .call(
+            "project_terminal_open",
+            json!({ "project": project, "place": "vps", "cols": 80, "rows": 24 }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(opened["refused"][0][0], "new.txt", "{opened}");
+
+    // Keep this computer's version where a folder is in the way: not brought, and said.
+    std::fs::remove_file(folder.join("chapter.txt")).unwrap();
+    std::fs::create_dir(folder.join("chapter.txt")).unwrap();
+    std::fs::write(work.path().join("chapter.txt"), "mine\n").unwrap();
+    let r = a
+        .call(
+            "place_bring",
+            json!({ "choices": { "chapter.txt": "mine" } }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(r["kept_mine"], json!([]), "{r}");
+    assert_eq!(r["refused"][0][0], "chapter.txt", "{r}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_look_from_an_earlier_epoch_is_ignored() {
+    use base64::Engine as _;
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("chapter.txt"), "base\n").unwrap();
+    let (dirs, a, b, folder) = sent_there(work.path()).await;
+    a.call("new_session", json!({ "place": "here" }))
+        .await
+        .unwrap();
+    let local = a.call("summary", json!({})).await.unwrap()["location"].clone();
+    let origin = json!({
+        "origin": local["runtime"], "origin_project": local["project"], "name": "two-sides",
+    });
+    let mut look = origin.clone();
+    look["plan"] = json!(true);
+    let epoch = b.call("copy_state", look).await.unwrap()["epoch"]
+        .as_u64()
+        .unwrap()
+        + 1;
+    let key = format!(
+        "{}:{}",
+        local["runtime"].as_str().unwrap(),
+        local["project"].as_str().unwrap()
+    );
+    ark_store::Store::open(dirs[1].path())
+        .unwrap()
+        .put_record("copy_epoch", &key, &key, &json!({ "epoch": epoch }))
+        .unwrap();
+    std::fs::write(folder.join("chapter.txt"), "saved there\n").unwrap();
+    std::fs::write(work.path().join("chapter.txt"), "sent\n").unwrap();
+    let files = ["chapter.txt".to_string()];
+    let mut tar = Vec::new();
+    ark_ui::copy::pack(work.path(), &files, &[], false, &mut tar).unwrap();
+    let mut put = origin;
+    put["stream"] = json!("a-later-epoch");
+    put["data"] = json!(base64::engine::general_purpose::STANDARD.encode(tar));
+    put["offset"] = json!(0);
+    put["last"] = json!(true);
+    put["first"] = json!(false);
+    put["epoch"] = json!(epoch);
+    put["manifest"] = json!(ark_ui::copy::scan(work.path(), &files).unwrap());
+    let answer = b.call("copy_put", put).await.unwrap();
+    assert_eq!(
+        answer["applied"]["written"],
+        json!(["chapter.txt"]),
+        "{answer}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_same_contents_on_both_sides_ask_nothing() {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("chapter.txt"), "base\n").unwrap();
+    let (_dirs, a, _b, folder) = sent_there(work.path()).await;
+    std::fs::write(folder.join("chapter.txt"), "same\n").unwrap();
+    std::fs::write(work.path().join("chapter.txt"), "same\n").unwrap();
+    let c = a.call("place_changes", json!({})).await.unwrap();
+    assert_eq!(c["both"], json!([]), "{c}");
+    for text in ["same\n", "next\n"] {
+        std::fs::write(work.path().join("chapter.txt"), text).unwrap();
+        let next = a
+            .call("new_session", json!({ "place": "vps" }))
+            .await
+            .unwrap();
+        assert_eq!(next["copy"]["kept_back"], json!([]), "{next}");
+        let there = std::fs::read_to_string(folder.join("chapter.txt")).unwrap();
+        assert_eq!(there, text);
+    }
+}
+
 /// A stand-in for Claude Code's own sign-in in `dir`, used by the server: a link, then the code
 /// pasted back.
 #[cfg(unix)]

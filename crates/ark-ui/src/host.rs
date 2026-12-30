@@ -3684,10 +3684,6 @@ impl Host {
         if !sent["ask"].is_null() || sent["busy"] == true {
             return Ok(sent);
         }
-        anyhow::ensure!(
-            sent["refused"].as_array().is_none_or(Vec::is_empty),
-            "some project files could not be copied"
-        );
         let mut identity = self.origin(place, &project);
         let state = self
             .links
@@ -3739,6 +3735,7 @@ impl Host {
         );
         value["place"] = json!(place);
         value["project"] = json!({ "id": project.id, "name": project.name });
+        value["refused"] = sent["refused"].clone();
         Ok(value)
     }
 

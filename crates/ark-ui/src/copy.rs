@@ -498,6 +498,12 @@ pub fn both_changed(
     Ok(both.into_iter().collect())
 }
 
+/// Whether `rel` here is what the other side has in `now`: nothing to choose or keep back.
+pub fn same(dir: &Path, now: &Manifest, rel: &str) -> bool {
+    matches!((entry(dir, rel), now.entries.get(rel)),
+        (Ok(Some(a)), Some(b)) if a.sha256 == b.sha256 && a.link == b.link)
+}
+
 // ---- sending ----------------------------------------------------------------------------------
 
 /// What a send carries. Each list sorted.

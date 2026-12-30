@@ -2,11 +2,6 @@
 
 ## [Unreleased]
 
-### Fixed
-
-- When ARK's account service cannot be reached, everything waiting for it gets that answer
-  together, not after one 20-second wait each. Checking the account and Sign in always ask again.
-
 ### Breaking
 
 - `ark_orchestrate::OrchError` has a new variant, `InProgress`: a run works on the item.
@@ -27,6 +22,8 @@
 
 ### Fixed
 
+- When ARK's account service cannot be reached, everything waiting for it gets that answer
+  together, not after one 20-second wait each. Checking the account and Sign in always ask again.
 - Work that did not finish leaves "Needs you" and its count once you go on in its chat and that finishes.
 - While an agent works, the box says what Enter does: "Add to this job, or ⌘↩ to do it next" ("Add to this job" on a phone or a narrow window).
 - With a project picked, Now still shows what needs you in every project, so it no longer says nothing does while its count says 1; who is working, today and what you have already seen follow the pick.

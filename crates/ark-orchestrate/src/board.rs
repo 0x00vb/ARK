@@ -187,6 +187,19 @@ impl Due {
             Due::At(at) => at.date(),
         }
     }
+
+    /// Its day is still to come here.
+    pub fn ahead(&self) -> bool {
+        self.day() > jiff::Zoned::now().date()
+    }
+
+    /// For a day alone, the first hour an agent starts work given it (`startOn` on the page).
+    pub fn start(&self) -> Option<String> {
+        let Due::Day(day) = self else { return None };
+        let zone = jiff::tz::TimeZone::system();
+        let at = day.at(9, 0, 0, 0).to_zoned(zone).ok()?;
+        Some(at.to_string())
+    }
 }
 
 impl std::fmt::Display for Due {

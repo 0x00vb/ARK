@@ -1500,6 +1500,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 )
                 .chain(client_authed.then(|| "attention.done".to_string()))
                 .chain(client_authed.then(|| "tasks.list".to_string()))
+                .chain(client_authed.then(|| "tasks.change".to_string()))
                 .chain(
                     (native_push_authed && host.notifier.native.enabled(route_id.as_deref()))
                         .then(|| "push.native".to_string()),

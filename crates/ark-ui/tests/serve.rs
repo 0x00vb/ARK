@@ -4068,7 +4068,7 @@ async fn the_phone_lists_agents_and_their_chats_starts_one_and_sends_into_it() {
         .await
         .unwrap();
     let phone = Phone::open(served.port, &phone_token.token).await;
-    assert_eq!(phone.hello["protocolMinor"], 15);
+    assert_eq!(phone.hello["protocolMinor"], 16);
     let capabilities = phone.hello["capabilities"].as_array().unwrap();
     assert!(capabilities.contains(&json!("agents.threads")));
     assert!(capabilities.contains(&json!("agents.conversations")));
@@ -5429,6 +5429,151 @@ async fn the_phone_controls_only_the_schedules_of_the_chat_it_names() {
     let removed = runtime.run("schedule.delete", &id, input).await;
     assert_eq!(removed["status"], "completed", "{removed}");
     assert!(state().await.is_none());
+    runtime.release.send(true).unwrap();
+}
+
+#[tokio::test]
+async fn the_phone_changes_a_task_by_the_pages_rules() {
+    let runtime = PhoneRuntime::open(&[("researcher", false), ("coder", false)]).await;
+    let (project, chat) = runtime.agent("researcher").await;
+    let other = runtime
+        .run("project.create", "", json!({"name":"Other"}))
+        .await;
+    let other = other["resourceId"].as_str().unwrap().to_string();
+    let made = runtime
+        .run(
+            "agent.create",
+            &other,
+            json!({"name":"editor","role":"Edits"}),
+        )
+        .await;
+    assert_eq!(made["status"], "completed", "{made}");
+    let board = |op: &'static str, input: Value| {
+        let call = json!({"project": project, "op": op, "input": input});
+        let host = &runtime._host;
+        async move { host.call("folder_board", call).await.unwrap() }
+    };
+    let list = board("board_add", json!({"goal":"Tasks"})).await["id"].clone();
+    let add = |title: &'static str, due: Value| {
+        let mut input = json!({"title": title, "board": list});
+        if !due.is_null() {
+            input["due"] = due;
+        }
+        let made = board("add", input);
+        async move { made.await["id"].as_str().unwrap().to_string() }
+    };
+    let row = |id: String| {
+        let runtime = &runtime;
+        async move {
+            let items = task_items(runtime).await;
+            items
+                .into_iter()
+                .find(|row| row["id"] == id.as_str())
+                .unwrap()
+        }
+    };
+    let change = |id: String, input: Value| {
+        let runtime = &runtime;
+        async move {
+            let receipt = runtime.run("task.change", &id, input).await;
+            let typed: ark_protocol::MutationReceipt =
+                serde_json::from_value(receipt.clone()).unwrap();
+            (typed.status, typed.display)
+        }
+    };
+    let runs = || runtime.store.list_records("orch_task", None).unwrap();
+
+    // The fixture's model waits on these words, so the run stays live.
+    let task = add("Hold this turn.", Value::Null).await;
+    assert_eq!(
+        change(task.clone(), json!({"state":"done"})).await.0,
+        "completed"
+    );
+    assert_eq!(row(task.clone()).await["status"], "done");
+    assert_eq!(
+        change(task.clone(), json!({"state":"open"})).await.0,
+        "completed"
+    );
+    assert_eq!(row(task.clone()).await["status"], "todo");
+
+    let wrong = change(task.clone(), json!({"agent":"editor"})).await;
+    assert_eq!(wrong.0, "refused", "{wrong:?}");
+    assert!(wrong.1.contains("another project"), "{wrong:?}");
+    let gone = change("nope".into(), json!({"state":"done"})).await;
+    assert_eq!(gone.0, "no_longer_applicable", "{gone:?}");
+    assert!(runs().is_empty());
+
+    let later = add("Later", json!("2999-01-01")).await;
+    assert_eq!(
+        change(later.clone(), json!({"agent":"coder"})).await.0,
+        "completed"
+    );
+    assert_eq!(row(later).await["owner"], "coder");
+    assert!(runs().is_empty(), "a later task starts later");
+
+    let give = runtime
+        .phone
+        .mutation("task.change", &task, json!({"agent":"researcher"}));
+    let given = runtime.phone.send(&give).await;
+    assert_eq!(given["status"], "completed", "{given}");
+    assert_eq!(runtime.phone.send(&give).await, given);
+    assert_eq!(runs().len(), 1, "the same change twice is one run");
+    assert_eq!(row(task.clone()).await["status"], "doing");
+    let busy = change(task.clone(), json!({"state":"done"})).await;
+    assert!(busy.1.contains("working on it"), "{busy:?}");
+
+    runtime.run("chat.stop", &chat, json!({})).await;
+    for _ in 0..200 {
+        if row(task.clone()).await["status"] == "todo" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // A run that ended without finishing: under way, with a reason and nothing running.
+    let unfinished = json!({"state": "doing", "blocked": "It did not finish."});
+    board("change", json!({"item": task, "change": unfinished})).await;
+    assert_eq!(row(task.clone()).await["status"], "stopped");
+    assert_eq!(
+        change(task.clone(), json!({"agent":"researcher"})).await.0,
+        "completed"
+    );
+    assert_eq!(row(task.clone()).await["status"], "doing");
+    assert_eq!(runs().len(), 2, "Continue starts a new run");
+
+    // Open question 2: a running task is not handed over; the run goes on.
+    let held = change(task.clone(), json!({"agent":"coder"})).await;
+    assert_eq!(held.0, "refused", "{held:?}");
+    assert!(held.1.contains("working on it"), "{held:?}");
+    assert_eq!(row(task.clone()).await["owner"], "researcher");
+    assert_eq!(runs().len(), 2);
+    runtime.run("chat.stop", &chat, json!({})).await;
+    for _ in 0..200 {
+        if row(task.clone()).await["status"] == "todo" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        change(task.clone(), json!({"agent":"coder"})).await.0,
+        "completed"
+    );
+    assert_eq!(row(task.clone()).await["owner"], "coder");
+
+    let unsigned = runtime
+        .phone
+        .mutation("task.change", &task, json!({"state":"done"}));
+    let response = raw(
+        runtime.served.port,
+        post(
+            "/client/v1/mutations",
+            "runtime.example",
+            None,
+            "",
+            &unsigned,
+        ),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 401"), "{response}");
     runtime.release.send(true).unwrap();
 }
 

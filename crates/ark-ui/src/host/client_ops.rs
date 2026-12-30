@@ -5,7 +5,7 @@
 use ark_interact::{AgentChat, AgentCommand, AgentCommandCall, Reply};
 use std::path::PathBuf;
 
-use ark_interact::ark_orchestrate::{AgentState, TaskState};
+use ark_interact::ark_orchestrate::{AgentState, Due, TaskState};
 use ark_interact::state_view;
 use ark_sdk::prelude::ark_files;
 use ark_sdk::prelude::ark_runtime::learn::Signal;
@@ -30,6 +30,24 @@ pub(super) struct Attached {
 
 type Outcome = Result<(&'static str, &'static str), ClientMutationError>;
 
+const SAME: (&str, &str) = ("no_longer_applicable", "It was already like that");
+
+/// The one thing a `task.change` asks: `{state: "done"|"open"}` or `{agent}`.
+enum TaskAsk<'a> {
+    Done,
+    Open,
+    Give(&'a str),
+}
+
+fn task_ask(input: &Value) -> Option<TaskAsk<'_>> {
+    match (input["state"].as_str(), input["agent"].as_str()) {
+        (Some("done"), None) => Some(TaskAsk::Done),
+        (Some("open"), None) => Some(TaskAsk::Open),
+        (None, Some(agent)) if !agent.is_empty() => Some(TaskAsk::Give(agent)),
+        _ => None,
+    }
+}
+
 const GONE: (&str, &str) = ("no_longer_applicable", "Nothing changed");
 const AWAY: (&str, &str) = ("no_longer_applicable", "Its computer is not answering");
 
@@ -46,6 +64,7 @@ pub(super) fn is_client_op(operation: &str) -> bool {
             | "schedule.run"
             | "schedule.delete"
             | "agent.command"
+            | "task.change"
     )
 }
 
@@ -83,6 +102,7 @@ impl Host {
         match operation {
             "chat.rename" => title_of(input).is_some(),
             "chat.stop" => true,
+            "task.change" => task_ask(input).is_some(),
             "agent.command" => self.agent_conversations_enabled() && command_of(input).is_some(),
             "agent.rename" => self.agent_conversations_enabled() && title_of(input).is_some(),
             "agent.delete" | "agent.restore" => self.agent_conversations_enabled(),
@@ -105,6 +125,7 @@ impl Host {
             "agent.rename" => self.client_rename_agent(target, &request.input).await,
             "agent.delete" => self.client_end_agent(target, "agent_end").await,
             "agent.restore" => self.client_end_agent(target, "agent_restore").await,
+            "task.change" => self.client_change_task(target, &request.input).await,
             operation => {
                 let op = operation.trim_start_matches("schedule.");
                 self.client_schedule(target, op, &request.input).await
@@ -121,6 +142,109 @@ impl Host {
             Ok(agent) => Ok(Ok(agent)),
             Err(error) if error.is::<AgentUnavailable>() => Ok(Err(())),
             Err(error) => Err(ClientMutationError::Store(error)),
+        }
+    }
+
+    /// The project and the row of the task `id`, as the page lists it.
+    async fn client_task(
+        self: &Arc<Self>,
+        id: &str,
+    ) -> Result<Option<(String, Value)>, ClientMutationError> {
+        let projects = self.client_projects().map_err(ClientMutationError::Store)?;
+        for (project, _) in projects {
+            let project = json!(project).as_str().unwrap_or_default().to_string();
+            let call = json!({ "project": project, "op": "list" });
+            let Ok(board) = self.call("folder_board", call).await else {
+                continue;
+            };
+            let mut items = board["items"].as_array().into_iter().flatten();
+            if let Some(item) = items.find(|item| item["id"] == id) {
+                return Ok(Some((project, item.clone())));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Who may take a task of `project`: an agent of that project. `Some` says why not.
+    fn client_cannot_take(
+        &self,
+        project: &str,
+        name: &str,
+    ) -> Result<Option<&'static str>, ClientMutationError> {
+        let agents = self.client_agents().map_err(ClientMutationError::Store)?;
+        let mut named = agents
+            .iter()
+            .filter(|e| e.agent.name == name && e.agent.state != AgentState::Terminated)
+            .filter(|e| e.agent.is_colleague())
+            .peekable();
+        if named.peek().is_none() {
+            return Ok(Some("That agent is gone. Choose another one."));
+        }
+        Ok((!named.any(|e| e.project.id.as_str() == project))
+            .then_some("That agent works in another project. Choose one of this project."))
+    }
+
+    /// `task.change`: the board's own change of one task, as the page makes it.
+    async fn client_change_task(self: &Arc<Self>, target: &str, input: &Value) -> Outcome {
+        let ask = task_ask(input).ok_or(ClientMutationError::Unsupported)?;
+        let Some((project, item)) = self.client_task(target).await? else {
+            return Ok((
+                "no_longer_applicable",
+                "That task is gone. Refresh the list.",
+            ));
+        };
+        let done = item["state"] == "done";
+        let state = |to: &str| {
+            (
+                "change",
+                json!({ "item": target, "change": { "state": to } }),
+            )
+        };
+        let (op, change) = match ask {
+            TaskAsk::Done if done => return Ok(SAME),
+            TaskAsk::Done => state("done"),
+            TaskAsk::Open if !done => return Ok(SAME),
+            TaskAsk::Open => state("todo"),
+            TaskAsk::Give(agent) => {
+                if let Some(why) = self.client_cannot_take(&project, agent)? {
+                    return Ok(("refused", why));
+                }
+                let live = matches!(item["status"].as_str(), Some("doing" | "ask"));
+                if live && item["owner"] == agent {
+                    return Ok(SAME);
+                }
+                // A task for a later day changes hands and starts then, as on the page.
+                let due = item["due"].as_str().and_then(Due::parse);
+                match due.filter(Due::ahead) {
+                    Some(due) => {
+                        let mut change = json!({ "owner": agent });
+                        if let Some(start) = due.start() {
+                            change["due"] = json!(start);
+                        }
+                        ("change", json!({ "item": target, "change": change }))
+                    }
+                    None => ("give", json!({ "item": target, "agent": agent })),
+                }
+            }
+        };
+        let call = json!({ "project": project, "op": op, "input": change });
+        match self.call("folder_board", call).await {
+            Ok(_) => Ok(("completed", "Saved")),
+            Err(error) => {
+                tracing::info!(%error, "a client's task change did not apply");
+                // The board's two words for a run in progress: a status change, a hand over.
+                let said = error.to_string();
+                let busy = said.contains("wait for this execution")
+                    || said.contains("is being worked on by");
+                Ok((
+                    "refused",
+                    if busy {
+                        "An agent is working on it. Wait for it to finish, or stop it in its chat."
+                    } else {
+                        "That change did not apply. Refresh and try again."
+                    },
+                ))
+            }
         }
     }
 

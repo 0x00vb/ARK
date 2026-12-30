@@ -128,26 +128,6 @@ impl RecordTransaction<'_> {
         Ok(self.tx.last_insert_rowid() as u64)
     }
 
-    pub fn create_execution_session(&self, id: &str, record: &Value) -> Result<()> {
-        let project = record["project"].as_str().ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "an execution conversation needs a project",
-            )
-        })?;
-        self.execution_project(project)?;
-        self.tx.execute(
-            "INSERT INTO sessions(id,project_id,updated_at,json) VALUES(?1,?2,?3,?4)",
-            rusqlite::params![
-                id,
-                project,
-                rfc(time::OffsetDateTime::now_utc()),
-                serde_json::to_string(record)?
-            ],
-        )?;
-        Ok(())
-    }
-
     pub fn get_execution_session(&self, id: &str) -> Result<Option<Value>> {
         let row: Option<(String, String)> = self
             .tx
@@ -197,24 +177,6 @@ impl RecordTransaction<'_> {
         rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
     }
 
-    pub fn execution_invocation(
-        &self,
-        project: &str,
-        id: &str,
-    ) -> Result<Option<ark_core::Invocation>> {
-        self.execution_project(project)?;
-        let row: Option<String> = self
-            .tx
-            .query_row(
-                "SELECT json FROM invocations WHERE project_id=?1 AND id=?2",
-                [project, id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        row.map(|value| serde_json::from_str(&value).map_err(Into::into))
-            .transpose()
-    }
-
     pub fn execution_artifact(
         &self,
         project: &str,
@@ -231,17 +193,6 @@ impl RecordTransaction<'_> {
             .optional()?;
         row.map(|value| serde_json::from_str(&value).map_err(Into::into))
             .transpose()
-    }
-
-    pub fn quota_used(&self, key: &str, window_start: u64) -> Result<Option<u32>> {
-        Ok(self
-            .tx
-            .query_row(
-                "SELECT used FROM quota_windows WHERE quota_key=?1 AND window_start=?2",
-                rusqlite::params![key, window_start],
-                |row| row.get(0),
-            )
-            .optional()?)
     }
 
     pub fn reserve_quota(&self, key: &str, window_start: u64, limit: u32) -> Result<bool> {
@@ -325,79 +276,6 @@ impl RecordTransaction<'_> {
         )?;
         let rows = statement.query_map(
             rusqlite::params![kind, self.scope, format!("$.{field}"), value],
-            |row| row.get::<_, String>(0),
-        )?;
-        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
-    }
-
-    pub fn records_matching_states(
-        &self,
-        kind: &str,
-        field: &str,
-        value: &str,
-        state_field: &str,
-        states: &[&str],
-        limit: usize,
-    ) -> Result<Vec<Value>> {
-        let mut statement = self.tx.prepare("SELECT json FROM records WHERE kind=?1 AND scope=?2 AND json_extract(json,?3)=?4 AND json_extract(json,?5) IN (SELECT value FROM json_each(?6)) ORDER BY id LIMIT ?7")?;
-        let rows = statement.query_map(
-            rusqlite::params![
-                kind,
-                self.scope,
-                format!("$.{field}"),
-                value,
-                format!("$.{state_field}"),
-                serde_json::to_string(states)?,
-                limit.clamp(1, 1001) as i64,
-            ],
-            |row| row.get::<_, String>(0),
-        )?;
-        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
-    }
-
-    pub fn records_states_after(
-        &self,
-        kind: &str,
-        field: &str,
-        states: &[&str],
-        after: Option<&str>,
-        limit: usize,
-    ) -> Result<Vec<Value>> {
-        let mut statement = self.tx.prepare("SELECT json FROM records WHERE kind=?1 AND scope=?2 AND json_extract(json,?3) IN (SELECT value FROM json_each(?4)) AND id>?5 ORDER BY id LIMIT ?6")?;
-        let rows = statement.query_map(
-            rusqlite::params![
-                kind,
-                self.scope,
-                format!("$.{field}"),
-                serde_json::to_string(states)?,
-                after.unwrap_or(""),
-                limit.clamp(1, 100) as i64
-            ],
-            |row| row.get::<_, String>(0),
-        )?;
-        rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
-    }
-
-    pub fn records_matching_due(
-        &self,
-        kind: &str,
-        field: &str,
-        value: &str,
-        due: &str,
-        now: u64,
-        limit: usize,
-    ) -> Result<Vec<Value>> {
-        let mut statement=self.tx.prepare("SELECT json FROM records WHERE kind=?1 AND scope=?2 AND json_extract(json,?3)=?4 AND COALESCE(json_extract(json,?5),0)<=?6 ORDER BY COALESCE(json_extract(json,?5),0),id LIMIT ?7")?;
-        let rows = statement.query_map(
-            rusqlite::params![
-                kind,
-                self.scope,
-                format!("$.{field}"),
-                value,
-                format!("$.{due}"),
-                now,
-                limit.clamp(1, 1001) as i64
-            ],
             |row| row.get::<_, String>(0),
         )?;
         rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()

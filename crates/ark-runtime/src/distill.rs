@@ -8,7 +8,7 @@
 //!
 //! ## Extension seam
 //!
-//! ARK ships one domain-neutral distiller ([`common_distiller`]) covering the shapes any
+//! ARK ships one domain-neutral distiller (in [`DistillerSet::with_common`]) covering the shapes any
 //! agent that touches files or runs commands produces (read/list/search, exec, edit, diff).
 //! A domain adds its own families by pushing distillers onto a [`DistillerSet`] — a security
 //! product adds a function-list/xref/decompilation distiller; a data agent adds a
@@ -208,11 +208,6 @@ pub fn distill(inv: &Invocation, set: &DistillerSet) -> EvidenceCard {
         .with_produced(inv.produced.clone())
         .with_confidence(if ok { 1.0 } else { 0.3 })
         .with_call_digest(call_digest(&inv.action, &inv.input))
-}
-
-/// The domain-neutral common distiller as a [`Distiller`], for building a [`DistillerSet`].
-pub fn common_distiller() -> Distiller {
-    Arc::new(distill_common)
 }
 
 // ---- output field helpers (shared by all distillers) ----------------------

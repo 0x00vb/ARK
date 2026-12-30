@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- Removed, nothing used them: `ark_core::CapabilityCatalog::slugs`, `ark_model::Cli::install_blocker` (use `install_blocker_where`), `ark_model::cli::session_prompt` and `render_delta`, `ark_reach::Ssh::unshared`, `ark_runtime::distill::common_distiller` (use `DistillerSet::with_common`), `ark_store::Store::records_in_states`, and on a record transaction `create_execution_session`, `execution_invocation`, `quota_used`, `records_matching_states`, `records_states_after` and `records_matching_due`.
 - `ark_orchestrate::OrchError` has a new variant, `AlreadyAnswered`.
 
 ### Added

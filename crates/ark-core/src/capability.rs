@@ -122,11 +122,6 @@ impl CapabilityCatalog {
         self.specs.iter().map(|s| s.capability()).collect()
     }
 
-    /// The slugs, for listing to the model.
-    pub fn slugs(&self) -> Vec<&str> {
-        self.specs.iter().map(|s| s.slug.as_str()).collect()
-    }
-
     /// The one-line description of a capability, if it is registered.
     pub fn describe(&self, cap: &Capability) -> Option<&str> {
         self.specs

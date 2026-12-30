@@ -252,12 +252,7 @@ impl Cli {
     }
 
     /// Why the install cannot run on this computer, in words a person can act on; `None` when
-    /// what it needs is there.
-    pub fn install_blocker(self) -> Option<String> {
-        self.install_blocker_where(|tool| ark_os::find::program(tool).is_some())
-    }
-
-    /// [`Cli::install_blocker`] with `has` answering whether a tool is on this computer.
+    /// what it needs is there. `has` answers whether a tool is on this computer.
     pub fn install_blocker_where(self, has: impl Fn(&str) -> bool) -> Option<String> {
         let needs = self.installer_needs();
         (!has(needs)).then(|| ark_os::find::missing_installer(needs, self.label(), "installed"))
@@ -2250,12 +2245,6 @@ pub fn protocol_prompt(system: &str, tools: &[ToolDef]) -> String {
     protocol(None, system, tools, false)
 }
 
-/// [`protocol_prompt`] for a vendor session that later requests continue with only what is
-/// new.
-pub fn session_prompt(system: &str, tools: &[ToolDef]) -> String {
-    protocol(None, system, tools, true)
-}
-
 /// How the reply protocol opens. Claude Code returns a structured reply through its own
 /// `StructuredOutput` tool, and a model told only that it "has no tools" first tries to call
 /// a host tool by name (measured: 4 internal turns and 3,049 input tokens for one delegation
@@ -2372,11 +2361,6 @@ fn tool_entry(cli: Option<Cli>, t: &ToolDef) -> String {
             t.parameters
         ),
     }
-}
-
-/// What a resumed session has not seen: host updates, then the new messages.
-pub fn render_delta(delta: &Delta) -> String {
-    render_delta_for(None, delta)
 }
 
 fn render_delta_for(cli: Option<Cli>, delta: &Delta) -> String {

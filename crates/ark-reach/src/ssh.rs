@@ -54,12 +54,6 @@ impl Ssh {
         }
     }
 
-    /// Every command makes its own connection, as on Windows.
-    pub fn unshared(mut self) -> Ssh {
-        self.shared = false;
-        self
-    }
-
     /// ARK's key at `path` instead of `~/.ssh/ark_ed25519`.
     pub fn key(mut self, path: PathBuf) -> Ssh {
         self.key = Some(path);

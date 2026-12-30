@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- The waiting list is read when what waits can have changed, when the connection comes back and when you open it, not again for each chat you move to.
 - While the computer of the chat shown does not answer, the page no longer asks it for the context size or for dictation; it reads both once when it is back.
 - Opening a project's store, changing its folder, installing a skill package or fetching ARK's browser again just after the last time ended no longer says it is busy when ARK was starting a program at that moment.
 - Plugins no longer lists what cannot be added here, unless you have it already. This computer's plugins come first, then the app's, then your account's.

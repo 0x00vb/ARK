@@ -6289,7 +6289,9 @@ impl Host {
             "command" => {
                 let line = s("line");
                 let mut ix = self.idle().await?;
+                let before = ix.session().id().as_str().to_string();
                 let reply = ix.execute(&line).await;
+                let moved = ix.session().id().as_str() != before;
                 self.refresh_with(&ix).await;
                 drop(ix);
                 if let Some(Effect::Submit(text)) = &reply.effect {
@@ -6301,6 +6303,10 @@ impl Host {
                         self.held_open(chat).await?;
                         return Ok(Some(serde_json::to_value(reply)?));
                     }
+                }
+                // `/resume` and `/project` mark what was posted there as seen.
+                if moved {
+                    self.seen();
                 }
                 // A list read while a held chat is shown leaves it shown.
                 if self.held.lock().unwrap().is_none() {
@@ -6700,6 +6706,8 @@ impl Host {
                     ix.new_session()
                 })
                 .await
+                // Its project's latest chat was opened on the way.
+                .inspect(|_| self.seen())
             }
             "open_session" => {
                 let id = s("id");
@@ -6746,6 +6754,8 @@ impl Host {
                     .await;
                 if renamed.is_ok() {
                     self.chat_changed(&named);
+                    // A row says where it is by the chat's name.
+                    self.emit(json!({ "kind": "attention" }));
                 }
                 renamed
             }
@@ -6790,6 +6800,7 @@ impl Host {
                 let (id, name) = (s("id"), s("name"));
                 self.change(move |ix| ix.rename_project(&id, &name).map(|_| ()))
                     .await
+                    .inspect(|_| self.emit(json!({ "kind": "attention" })))
             }
             "project_folder" => {
                 let (id, path) = (s("id"), s("path"));
@@ -7023,6 +7034,8 @@ impl Host {
     /// was live in the background is brought forward without `Interaction::resume`, and a
     /// project opens on its latest chat, so this runs after every move to another chat.
     fn seen(&self) {
+        // Opening a chat or a project already marked it (`Interaction`), so no count here says
+        // whether anything changed.
         ark_interact::attention::seen_chat(&self.engine, &self.session_id());
         self.emit(json!({ "kind": "attention" }));
     }
@@ -7845,6 +7858,7 @@ impl Host {
                 conv.note(&ix);
                 drop(ix);
                 self.chat_changed(&conv.session());
+                self.emit(json!({ "kind": "attention" }));
                 Ok(self.summary_of(&conv))
             }
             "chat_context" => {

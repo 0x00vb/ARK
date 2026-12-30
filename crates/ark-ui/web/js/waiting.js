@@ -133,6 +133,7 @@ export class Waiting {
     this.menu = menu;
     this.button.setAttribute("aria-expanded", "true");
     this.box.querySelector(".wait-row")?.focus();
+    void this.refresh();
   }
 
   /// Questions waiting on a linked runtime: cards like this runtime's, saying where, answered

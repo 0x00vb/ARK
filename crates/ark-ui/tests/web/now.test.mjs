@@ -251,3 +251,24 @@ test("nothing done and nothing asked is calm", () => fixture(async (page) => {
   await shoot(page, "now-empty");
   assert.equal(await page.locator(".now-group").count(), 0);
 }, { list: [] }));
+
+test("the list is read when what waits may have changed, not for another chat or an agent at work", () => fixture(async (page, { calls, emit }) => {
+  const reads = () => calls.filter((c) => c.method === "attention_all").length;
+  const readsAfter = async (change) => {
+    const before = reads();
+    await change();
+    await page.waitForTimeout(400);
+    return reads() - before;
+  };
+  const summary = await page.evaluate(() => window.ark.summary());
+  const other = { ...summary, session: { ...summary.session, id: "another" } };
+  assert.equal(await readsAfter(() => {
+    emit({ kind: "summary", summary: other });
+    emit({ kind: "sessions" });
+    emit({ kind: "orch", event: { type: "task_started" } });
+  }), 0);
+  assert.equal(await readsAfter(() => emit({ kind: "attention" })), 1);
+  assert.ok(await readsAfter(() => emit({ kind: "resync" })) >= 1, "events were lost");
+  assert.equal(await readsAfter(() => emit({ kind: "connected" })), 1);
+  assert.equal(await readsAfter(() => page.evaluate(() => document.querySelector("#notifications").click())), 1);
+}));

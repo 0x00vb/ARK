@@ -789,3 +789,45 @@ async fn a_chat_opened_reads_its_results_and_a_cleared_one_stays_cleared() {
     assert_eq!(ids(&read), vec![format!("finished/one/{}", now - 100)]);
     assert_eq!(read[0]["done"]["seen"], true);
 }
+
+/// A window reads the list on `attention`, not again for the chat it moves to: every change a
+/// move or a rename makes to it sends one.
+#[tokio::test]
+async fn a_move_or_a_rename_sends_attention() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
+    let (b, chat) = chat_in(&host, "books").await;
+    host.call("new_session", json!({})).await.unwrap();
+    let mut rx = host.subscribe();
+    let mut sent =
+        move || std::iter::from_fn(|| rx.try_recv().ok()).any(|v| v["kind"] == "attention");
+
+    put(
+        dir.path(),
+        &task("one", &b, "done", now_ms(), json!({ "report_to": chat })),
+    );
+    post(dir.path(), &chat, "one");
+    sent();
+    host.call("open_session", json!({ "id": chat }))
+        .await
+        .unwrap();
+    assert!(sent(), "a result was seen");
+
+    host.call("new_session", json!({})).await.unwrap();
+    sent();
+    command(&host, &format!("/resume {chat}")).await;
+    assert!(sent(), "a typed command opened it");
+    host.call("new_session", json!({ "project": b }))
+        .await
+        .unwrap();
+    assert!(sent(), "the project's latest chat was opened on the way");
+
+    host.call("rename_session", json!({ "id": chat, "title": "Ledger" }))
+        .await
+        .unwrap();
+    assert!(sent(), "a row names its chat");
+    host.call("rename_project", json!({ "id": b, "name": "accounts" }))
+        .await
+        .unwrap();
+    assert!(sent(), "a row names its project");
+}

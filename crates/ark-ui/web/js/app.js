@@ -1700,6 +1700,7 @@ function receive(msg) {
   if (msg.seq <= feed.seq) return;
   if (feed.seq && msg.seq > feed.seq + 1) {
     feed.seq = msg.seq;
+    waiting.refresh();
     return void boot(true);
   }
   feed.seq = msg.seq;
@@ -1709,7 +1710,10 @@ function receive(msg) {
 function connection(msg) {
   const el = $("#toast");
   state.online = msg.kind === "connected";
-  if (msg.kind === "connected") return toast("Reconnected");
+  if (msg.kind === "connected") {
+    waiting.refresh();
+    return toast("Reconnected");
+  }
   state.connectionEpoch++;
   sidebar.setOnline(false);
   if (msg.kind === "reconnecting") return toast(`Connection lost; retrying in ${duration(Math.max(1000, msg.delay))}`);
@@ -1894,6 +1898,7 @@ function onEvent(msg) {
     case "resync":
       // Events were lost, a chat change may be one of them.
       sidebar.chatsChanged();
+      waiting.refresh();
       boot(true);
       break;
   }
@@ -2796,7 +2801,9 @@ async function bootOnce(again) {
     }
   } else if (!detachedWindow) setRunning(false);
   if (!detachedWindow) for (const a of hello.approvals || []) onEvent({ kind: "approval", ...a });
-  waiting.refresh();
+  // Another chat changes nothing that waits: `attention` says when something does.
+  if (again) waiting.draw();
+  else waiting.refresh();
 }
 
 /// Every project's agents. `shared` takes the list asked for a moment ago, so that a window that

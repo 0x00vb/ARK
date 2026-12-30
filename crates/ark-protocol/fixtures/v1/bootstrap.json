@@ -2,7 +2,7 @@
   "protocols": [
     {
       "major": 1,
-      "latestMinor": 12
+      "latestMinor": 13
     }
   ],
   "runtimeVersion": "0.18.3",

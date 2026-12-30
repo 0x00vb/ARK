@@ -16,7 +16,8 @@
       "model": null,
       "description": "",
       "folder": "/work/research",
-      "own_folder": false
+      "own_folder": false,
+      "commands": [{"name": "compact", "summary": "Summarise this chat to free room", "runs_there": true}]
     }
   ]
 }

@@ -1495,6 +1495,10 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                         .then(|| "schedules.control".to_string()),
                 )
                 .chain(
+                    host.agent_conversations_enabled()
+                        .then(|| "agents.commands".to_string()),
+                )
+                .chain(
                     (native_push_authed && host.notifier.native.enabled(route_id.as_deref()))
                         .then(|| "push.native".to_string()),
                 )
@@ -1865,6 +1869,8 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
             for row in agents.as_array_mut().into_iter().flatten() {
                 if let Some(row) = row.as_object_mut() {
                     row.remove("live");
+                    let program = row.get("program").and_then(|v| v.as_bool()) == Some(true);
+                    row.insert("commands".into(), client_commands(program));
                 }
             }
             let body = json!({ "agents": agents });
@@ -3784,5 +3790,37 @@ mod tests {
         let event = client_event(&host, "owner", &kept).unwrap().unwrap();
         assert_eq!(event.id, "event-7");
         assert_eq!(event.event_type, "orch");
+    }
+}
+
+/// The `/` list of one agent's chats for a client; another program's agent takes only its own.
+fn client_commands(program: bool) -> Value {
+    ark_interact::AGENT_CHAT_COMMANDS
+        .iter()
+        .filter(|command| command.program || !program)
+        .map(|command| {
+            json!({
+                "name": command.name,
+                "summary": command.summary,
+                "runs_there": command.run.is_some(),
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod client_commands_tests {
+    #[test]
+    fn an_agent_on_another_program_lists_only_its_own_commands() {
+        let names = |program| {
+            super::client_commands(program)
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["name"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(true), ["model", "stop"]);
+        assert!(names(false).contains(&"compact".to_string()));
     }
 }

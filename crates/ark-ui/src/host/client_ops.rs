@@ -2,6 +2,7 @@
 //! agent, control a schedule, and files sent with a message. Each one calls the function the
 //! page calls; nothing here keeps state of its own.
 
+use ark_interact::{AgentChat, AgentCommand, AgentCommandCall, Reply};
 use std::path::PathBuf;
 
 use ark_interact::ark_orchestrate::{AgentState, TaskState};
@@ -43,6 +44,7 @@ pub(super) fn is_client_op(operation: &str) -> bool {
             | "schedule.resume"
             | "schedule.run"
             | "schedule.delete"
+            | "agent.command"
     )
 }
 
@@ -71,11 +73,16 @@ fn title_of(input: &Value) -> Option<&str> {
     })
 }
 
+fn command_of(input: &Value) -> Option<AgentCommand> {
+    serde_json::from_value(input["command"].clone()).ok()
+}
+
 impl Host {
     pub(super) fn valid_client_op(&self, operation: &str, input: &Value) -> bool {
         match operation {
             "chat.rename" => title_of(input).is_some(),
             "chat.stop" => true,
+            "agent.command" => self.agent_conversations_enabled() && command_of(input).is_some(),
             "agent.rename" => self.agent_conversations_enabled() && title_of(input).is_some(),
             "agent.delete" | "agent.restore" => self.agent_conversations_enabled(),
             "schedule.pause" | "schedule.resume" | "schedule.run" | "schedule.delete" => {
@@ -274,6 +281,74 @@ impl Host {
             }
         }
         Ok(stopped)
+    }
+
+    /// `agent.command`: a `/` command the chat's computer runs; the text is its reply.
+    pub(super) async fn client_agent_command(
+        self: &Arc<Self>,
+        target: &str,
+        input: &Value,
+    ) -> Result<(&'static str, String), ClientMutationError> {
+        let command = command_of(input).ok_or(ClientMutationError::Unsupported)?;
+        let gone = || (GONE.0, GONE.1.to_string());
+        let chat_of = |thread: Option<&str>| {
+            thread.map_or(AgentChat::First, |id| AgentChat::Id(id.to_string()))
+        };
+        if let Some((placed, chat)) = self.client_mirror_chat(target) {
+            let call = AgentCommandCall {
+                agent: placed.record.name.clone(),
+                chat: chat_of((!target.starts_with("agent:")).then_some(target)),
+                command,
+            };
+            let call = serde_json::to_value(call).map_err(anyhow::Error::from);
+            let call = call.map_err(ClientMutationError::Store)?;
+            let reply = self
+                .mirror_resource(
+                    &chat,
+                    ResourceKind::Project,
+                    "",
+                    ResourceOperationKind::AgentCommand,
+                    call,
+                )
+                .await
+                .and_then(|value| Ok(serde_json::from_value::<Reply>(value)?));
+            return Ok(match reply {
+                Ok(reply) => ("completed", reply.report.plain_text()),
+                Err(error) => ("refused", error.to_string()),
+            });
+        }
+        let entry = match self.client_target_agent(target)? {
+            Ok(Some(entry)) if entry.agent.state != AgentState::Terminated => entry,
+            Ok(None)
+                if self
+                    .engine
+                    .store
+                    .get_session(target)
+                    .ok()
+                    .flatten()
+                    .is_some() =>
+            {
+                return Ok(("refused", "This chat has no agent.".to_string()));
+            }
+            _ => return Ok(gone()),
+        };
+        let orchestrator = self
+            .siblings
+            .project_orchestrator(&entry.project.id)
+            .map_err(ClientMutationError::Store)?;
+        let call = AgentCommandCall {
+            agent: entry.agent.name.clone(),
+            chat: chat_of(thread_of_chat(&entry, target)),
+            command,
+        };
+        let reply = self
+            .command_in_chat(&orchestrator, call)
+            .await
+            .map_err(ClientMutationError::Store)?;
+        Ok(match reply {
+            Ok(reply) => ("completed", reply.report.plain_text()),
+            Err(why) => ("refused", why.to_string()),
+        })
     }
 
     async fn client_rename_agent(self: &Arc<Self>, target: &str, input: &Value) -> Outcome {

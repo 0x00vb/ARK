@@ -2166,6 +2166,8 @@ impl Host {
         };
 
         let mut resource_id = None;
+        // What a command answered: a receipt says it instead of a fixed line.
+        let mut said = None;
         let (status, display) = match request.operation.as_str() {
             "project.create" | "agent.create" => {
                 let result = self.apply_client_creation(&record_id, request).await?;
@@ -2182,6 +2184,13 @@ impl Host {
                     .await?;
                 resource_id = result.2;
                 (result.0, result.1)
+            }
+            "agent.command" => {
+                let (status, text) = self
+                    .client_agent_command(&request.target, &request.input)
+                    .await?;
+                said = Some(text);
+                (status, "")
             }
             operation if client_ops::is_client_op(operation) => {
                 self.apply_client_op(request).await?
@@ -2317,7 +2326,7 @@ impl Host {
                 .map_err(|error| ClientMutationError::Store(error.into()))?;
         receipt.resource_id = resource_id;
         receipt.status = status.into();
-        receipt.display = display.into();
+        receipt.display = said.unwrap_or_else(|| display.into());
         record["receipt"] = serde_json::to_value(&receipt)
             .map_err(|error| ClientMutationError::Store(error.into()))?;
         self.engine
@@ -3013,6 +3022,19 @@ impl Host {
     ) -> anyhow::Result<Value> {
         let call: AgentCommandCall = serde_json::from_value(input)?;
         let o = self.resource_orchestrator(r).await?;
+        let reply = self
+            .command_in_chat(&o, call)
+            .await?
+            .map_err(|why| anyhow::anyhow!(why))?;
+        Ok(serde_json::to_value(reply)?)
+    }
+
+    /// Run one command in an agent's chat. The inner error is a refusal, in words for a person.
+    async fn command_in_chat(
+        self: &Arc<Self>,
+        o: &Orchestrator,
+        call: AgentCommandCall,
+    ) -> anyhow::Result<Result<Reply, &'static str>> {
         let agent = o
             .agent(&call.agent)
             .ok_or_else(|| anyhow::anyhow!("there is no agent `{}` here", call.agent))?;
@@ -3030,31 +3052,30 @@ impl Host {
                     AgentChat::Id(id) => Some(id),
                 };
                 let Some(chat) = chat else {
-                    return Ok(serde_json::to_value(Reply::report(
-                        Report::new().note("This chat is empty."),
-                    ))?);
+                    return Ok(Ok(Reply::report(Report::new().note("This chat is empty."))));
                 };
-                let scope = ark_interact::ark_orchestrate::agent_chat_scope(
+                let Some(scope) = ark_interact::ark_orchestrate::agent_chat_scope(
                     &self.engine,
                     top.as_str(),
                     &chat,
                 )?
-                .filter(|scope| scope.as_str() == agent.scope)
-                .ok_or_else(|| anyhow::anyhow!("that is not a chat of this agent"))?;
+                .filter(|scope| scope.as_str() == agent.scope) else {
+                    return Ok(Err("That is not a chat of this agent."));
+                };
                 // A turn saves the chat when it ends, over what compaction wrote.
-                anyhow::ensure!(
-                    !o.threads(&call.agent)?
-                        .iter()
-                        .any(|t| t.id == chat && t.running.is_some()),
-                    "This chat is at work. Try again when it is done."
-                );
+                if o.threads(&call.agent)?
+                    .iter()
+                    .any(|t| t.id == chat && t.running.is_some())
+                {
+                    return Ok(Err("This chat is at work. Try again when it is done."));
+                }
                 // Read from the store now: a conversation kept open here may be behind it.
                 let conv = self.open_sibling(Some(&chat), &scope)?;
                 let mut ix = conv.ix.lock().await;
                 ix.execute("/compact").await
             }
         };
-        Ok(serde_json::to_value(reply)?)
+        Ok(Ok(reply))
     }
 
     /// What a request asks of an agent's folder: a full path sets it, `null` goes back to the

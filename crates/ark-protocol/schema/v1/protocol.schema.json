@@ -25,6 +25,27 @@
       ],
       "type": "object"
     },
+    "AgentCommandRow": {
+      "description": "One `/` command of an agent's chat (capability `agents.commands`).",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "runs_there": {
+          "description": "The chat's computer runs it (`agent.command`); false: the app's own control does.",
+          "type": "boolean"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "summary",
+        "runs_there"
+      ],
+      "type": "object"
+    },
     "AgentConversation": {
       "description": "One conversation as `GET /client/v1/agents/{project}/{name}/conversations` lists it.",
       "properties": {
@@ -128,6 +149,14 @@
       "properties": {
         "asking": {
           "type": "boolean"
+        },
+        "commands": {
+          "default": [],
+          "description": "The `/` commands its chats take. Older runtimes leave it out.",
+          "items": {
+            "$ref": "#/$defs/AgentCommandRow"
+          },
+          "type": "array"
         },
         "description": {
           "default": "",
@@ -1816,6 +1845,9 @@
     "account_pair_request": {
       "$ref": "#/$defs/AccountPairRequest"
     },
+    "agent_command_row": {
+      "$ref": "#/$defs/AgentCommandRow"
+    },
     "agent_conversation_start_input": {
       "$ref": "#/$defs/AgentConversationStartInput"
     },
@@ -1996,6 +2028,7 @@
     "schedule_control_input",
     "upload_request",
     "upload_response",
+    "agent_command_row",
     "agents_list",
     "agent_conversations",
     "home",

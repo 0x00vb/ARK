@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const CURRENT_MAJOR: u16 = 1;
-pub const CURRENT_MINOR: u16 = 12;
+pub const CURRENT_MINOR: u16 = 13;
 pub const TERMINAL_WRITE_BYTES: u64 = 16 * 1024;
 pub const TERMINAL_REPLAY_BYTES: u64 = 256 * 1024;
 
@@ -371,6 +371,15 @@ wire!(
     }
 );
 
+/// One `/` command of an agent's chat (capability `agents.commands`).
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
+pub struct AgentCommandRow {
+    pub name: String,
+    pub summary: String,
+    /// The chat's computer runs it (`agent.command`); false: the app's own control does.
+    pub runs_there: bool,
+}
+
 /// One agent as `GET /client/v1/agents` lists it. Field names are the runtime's own, not camelCase.
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema, PartialEq)]
 pub struct AgentRow {
@@ -389,6 +398,9 @@ pub struct AgentRow {
     pub updated_ms: u64,
     pub preview: Option<String>,
     pub program: bool,
+    /// The `/` commands its chats take. Older runtimes leave it out.
+    #[serde(default)]
+    pub commands: Vec<AgentCommandRow>,
     /// Its model (`provider:model`); none: the runtime's default. Older runtimes leave it out.
     #[serde(default)]
     pub model: Option<String>,
@@ -750,6 +762,7 @@ pub struct ProtocolSchema {
     schedule_control_input: ScheduleControlInput,
     upload_request: UploadRequest,
     upload_response: UploadResponse,
+    agent_command_row: AgentCommandRow,
     agents_list: AgentsList,
     agent_conversations: AgentConversations,
     home: HomeSnapshot,

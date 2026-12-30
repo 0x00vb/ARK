@@ -63,6 +63,22 @@ public struct AccountPairRequest: Codable, Equatable, Sendable {
     }
 }
 
+public struct AgentCommandRow: Codable, Equatable, Sendable {
+    public let name: String
+    public let runs_there: Bool
+    public let summary: String
+
+    public init(
+        name: String,
+        runs_there: Bool,
+        summary: String
+    ) {
+        self.name = name
+        self.runs_there = runs_there
+        self.summary = summary
+    }
+}
+
 public struct AgentConversation: Codable, Equatable, Sendable {
     public let asking: Bool
     public let `default`: Bool
@@ -135,6 +151,7 @@ public struct AgentCreateInput: Codable, Equatable, Sendable {
 
 public struct AgentRow: Codable, Equatable, Sendable {
     public let asking: Bool
+    public let commands: [AgentCommandRow]?
     public let description: String?
     public let folder: String?
     public let location: JSONValue?
@@ -157,6 +174,7 @@ public struct AgentRow: Codable, Equatable, Sendable {
 
     public init(
         asking: Bool,
+        commands: [AgentCommandRow]? = nil,
         description: String? = nil,
         folder: String? = nil,
         location: JSONValue? = nil,
@@ -178,6 +196,7 @@ public struct AgentRow: Codable, Equatable, Sendable {
         updated_ms: Int
     ) {
         self.asking = asking
+        self.commands = commands
         self.description = description
         self.folder = folder
         self.location = location

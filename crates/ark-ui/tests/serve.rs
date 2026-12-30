@@ -4068,7 +4068,7 @@ async fn the_phone_lists_agents_and_their_chats_starts_one_and_sends_into_it() {
         .await
         .unwrap();
     let phone = Phone::open(served.port, &phone_token.token).await;
-    assert_eq!(phone.hello["protocolMinor"], 12);
+    assert_eq!(phone.hello["protocolMinor"], 13);
     let capabilities = phone.hello["capabilities"].as_array().unwrap();
     assert!(capabilities.contains(&json!("agents.threads")));
     assert!(capabilities.contains(&json!("agents.conversations")));
@@ -4998,6 +4998,67 @@ impl PhoneRuntime {
         )
         .await
     }
+}
+
+#[tokio::test]
+async fn the_phone_runs_a_command_in_an_agents_chat() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let (project, agent) = runtime.agent("researcher").await;
+    let skills = runtime
+        .run("agent.command", &agent, json!({"command":"skills"}))
+        .await;
+    assert_eq!(skills["status"], "completed", "{skills}");
+    assert!(!skills["display"].as_str().unwrap().is_empty(), "{skills}");
+    let empty = runtime
+        .run("agent.command", &agent, json!({"command":"compact"}))
+        .await;
+    assert_eq!(
+        empty["display"].as_str().unwrap().trim(),
+        "This chat is empty.",
+        "{empty}"
+    );
+
+    let plain = runtime.plain_chat().await;
+    let other = runtime
+        .run("agent.command", &plain, json!({"command":"skills"}))
+        .await;
+    assert_eq!(other["status"], "refused", "{other}");
+    let nobody = format!("agent:{project}:nobody");
+    let gone = runtime
+        .run("agent.command", &nobody, json!({"command":"skills"}))
+        .await;
+    assert_eq!(gone["status"], "no_longer_applicable", "{gone}");
+
+    runtime.chat_send(&agent, "Hold this turn.").await;
+    let compact = runtime
+        .phone
+        .mutation("agent.command", &agent, json!({"command":"compact"}));
+    let busy = runtime.phone.send(&compact).await;
+    assert_eq!(busy["status"], "refused", "{busy}");
+    assert!(
+        busy["display"].as_str().unwrap().contains("at work"),
+        "{busy}"
+    );
+    runtime.run("chat.stop", &agent, json!({})).await;
+    // The same mutation again is not run again: it answers what it answered.
+    assert_eq!(runtime.phone.send(&compact).await, busy);
+}
+
+#[tokio::test]
+async fn the_phone_lists_an_agents_commands() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let capabilities = runtime.phone.hello["capabilities"].as_array().unwrap();
+    assert!(capabilities.contains(&json!("agents.commands")));
+    runtime.agent("researcher").await;
+    let (_, agents) = runtime.phone.get("/client/v1/agents").await;
+    let commands = agents["agents"][0]["commands"].as_array().unwrap();
+    let runs_there: Vec<_> = commands
+        .iter()
+        .filter(|row| row["runs_there"] == true)
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(runs_there, ["compact", "skills"], "{agents}");
+    assert!(commands.iter().any(|row| row["name"] == "stop"));
 }
 
 #[tokio::test]

@@ -513,7 +513,9 @@ impl World {
     fn check(&self, schedule: &str, most: usize, row: &str) {
         let runners = self.runners(schedule);
         assert!(runners.len() <= most, "{row}: {runners:?} can run it");
-        let all: Vec<Option<Has>> = (0..2).map(|i| self.has(i, "scout")).collect();
+        // A move that goes on by itself may end between two reads. The one that gives lets go only
+        // after the other has all of it, so each computer is read after the other: 0, 1, 0.
+        let all: Vec<Option<Has>> = [0, 1, 0].map(|i| self.has(i, "scout")).into();
         assert!(
             all.iter().flatten().any(|h| h.complete(schedule)),
             "{row}: nobody has all of it: {all:?}"

@@ -1070,6 +1070,7 @@ async function agentChat(page) {
   await row.locator(".act-line").click();
   const detail = row.locator(".act-more .call-body");
   await detail.waitFor();
+  await detail.locator("summary", { hasText: "Details" }).click();
   await page.waitForFunction(() => {
     const row = document.querySelector(".chat-view .turn .work .act.inspectable");
     const text = row?.querySelector(".act-more .call-body")?.innerText || "";

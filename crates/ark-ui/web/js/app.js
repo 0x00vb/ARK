@@ -2592,9 +2592,9 @@ function keys(e) {
   if (!mod && typed(e)) composer.focus();
 }
 
-/// A character typed outside any field. Space on a button presses it instead.
+/// A character typed outside any field. Space on a button or a fold presses it instead.
 function typed(e) {
-  return e.key.length === 1 && !e.target.closest(e.key === " " ? "button, input, textarea, [contenteditable], .pane, .popover" : "input, textarea, [contenteditable], .pane, .popover");
+  return e.key.length === 1 && !e.target.closest(e.key === " " ? "button, summary, input, textarea, [contenteditable], .pane, .popover" : "input, textarea, [contenteditable], .pane, .popover");
 }
 
 function toggleSidebar() {

@@ -63,6 +63,15 @@ window.live = () => {
   window.liveTurn = turn;
   return box;
 };
+window.opened = () => {
+  const box = document.createElement("div");
+  box.id = "open-box";
+  document.getElementById("host").replaceChildren(box);
+  const thread = new Thread(box, box, { ...api, call: async (method) => method === "call" ? { call: window.record } : ({}) });
+  thread.begin("Run the tests");
+  thread.event({ kind: "event", event: { type: "tool_call" }, activity: { kind: "tool", label: "Running the tests", call: "r1", action: "process.start" } });
+  window.finish = () => thread.event({ kind: "event", event: { type: "tool_result", ok: true, action: "process.start" }, activity: { kind: "result", call: "r1", label: "done", tone: "normal" } });
+};
 window.ready = true;
 </script>`;
 
@@ -322,4 +331,54 @@ for (const [name, activity, answered, notices, line] of [
   }
   assert.deepEqual(errors, []);
   await page.close();
+});
+
+test("an opened step shows what it did and what came back; the rest is one fold away", async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 800 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(`${base}/t.html`);
+  await page.waitForFunction(() => window.ready);
+  const command = `ssh macbook 'du -sh ~/builds/${"x".repeat(120)}'`;
+  await page.evaluate((command) => {
+    window.record = { action: "process.start", status: "running", input: { command } };
+    window.opened();
+  }, command);
+  const box = page.locator("#open-box");
+  await box.locator(".act-line").click();
+  const body = box.locator(".act-more .call-body");
+  await body.waitFor();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector("#open-box .act-more")).opacity === "1");
+  assert.equal((await body.innerText()).trim(), command, "while it runs, only what it does");
+
+  await page.evaluate(() => {
+    window.record = { ...window.record, status: "ok", duration_ms: 1200, summary: "3 tests passed" };
+    window.finish();
+  });
+  await body.getByText("3 tests passed").waitFor();
+  const shown = await body.innerText();
+  assert.ok(shown.indexOf(command) < shown.indexOf("3 tests passed"), "the command, then its result");
+  assert.doesNotMatch(shown, /process\.start|Arguments|Result the model saw|\{/);
+
+  const summary = body.locator("summary");
+  assert.equal(await summary.innerText(), "Details");
+  await summary.press("Enter");
+  assert.match(await body.innerText(), /process\.start[\s\S]*Arguments[\s\S]*\{/);
+  await summary.press("Space");
+  assert.doesNotMatch(await body.innerText(), /Arguments/);
+  await summary.press("Space");
+  await page.evaluate(() => { window.record = { ...window.record, summary: "4 tests passed" }; window.finish(); });
+  await body.getByText("4 tests passed").waitFor();
+  assert.match(await body.innerText(), /Arguments/, "drawn again, the fold stays open");
+  const wide = await body.locator("pre").evaluateAll((all) => all.filter((el) => el.scrollWidth > el.clientWidth + 1).length);
+  assert.equal(wide, 0, "a long command wraps");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+
+  await page.evaluate(() => { window.record = { action: "files.write", status: "failed", input: { path: "notes/plan.md", text: "hi" }, error: "No such folder" }; window.finish(); });
+  await body.getByText("No such folder").waitFor();
+  await summary.press("Enter");
+  assert.deepEqual((await body.innerText()).split("\n").filter(Boolean), ["notes/plan.md", "No such folder", "failed", "Details"]);
+  assert.deepEqual(errors, []);
+  await context.close();
 });

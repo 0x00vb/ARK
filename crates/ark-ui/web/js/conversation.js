@@ -642,6 +642,8 @@ class TurnView {
     row.querySelector(".act-meta").textContent = ev?.duration_ms != null ? duration(ev.duration_ms) : "";
     this.apply({ type: "end", call: a.call });
     this.foldSteps();
+    const opened = row.querySelector(".act-more");
+    if (opened) void this.loadCall(row, opened);
     const renderer = ok && registry.toolRenderers.find(renderer => typeof renderer.renderInline === "function" && renderer.match(row.dataset.action, a));
     if (renderer && !row.dataset.inlineResult) {
       row.dataset.inlineResult = "loading";
@@ -685,15 +687,28 @@ class TurnView {
     more = h("div.disclose.act-more", h("div.disclose-inner", h("div.call", h("div.call-loading", "Loading…"))));
     row.append(more);
     requestAnimationFrame(() => (row.dataset.expanded = "true"));
+    await this.loadCall(row, more);
+  }
+
+  /// Draws a call's record into its opened step, again when its result arrives: an open fold
+  /// stays open, and an older read that answers late is dropped.
+  async loadCall(row, more) {
     const box = more.querySelector(".call");
+    const load = (more.loads = (more.loads || 0) + 1);
     try {
       const detailApi = this.location && this.api.at ? this.api.at({ ...this.location }) : this.api;
       const inspect = this.thread.inspect;
       const r = typeof inspect === "function"
         ? await inspect(this, row)
         : await detailApi.call("call", { index: this.index, n: Number(row.dataset.n) });
-      clear(box).append(callDetail(r, detailApi, this.index));
+      if (load !== more.loads) return;
+      const body = callDetail(r, detailApi, this.index);
+      const fold = body.querySelector(":scope > .call-more");
+      if (fold) fold.open = !!box.querySelector(".call-more")?.open;
+      delete more.dataset.failed;
+      clear(box).append(body);
     } catch (e) {
+      if (load !== more.loads) return;
       more.dataset.failed = "";
       clear(box).append(h("div.call-err", e.message));
     }
@@ -1077,7 +1092,7 @@ export function approvalCard(msg, onDecide, api = window.ark) {
   return card;
 }
 
-/// Everything known about one tool call.
+/// One tool call: what it did and what came back; everything else is in its "Details" fold.
 export function callDetail(r, api, index) {
   const c = r.call;
   const inv = r.invocation;
@@ -1085,6 +1100,13 @@ export function callDetail(r, api, index) {
     running: "running", ok: "ok", failed: "failed", denied: "denied by you",
     refused: "not run: needed approval", reused: "reused an earlier result", not_run: "not run",
   }[c.status] || c.status;
+  const input = c.input || {};
+  const command = input.command ?? (c.action === "program.execute" ? input.title : null);
+  const place = input.path ?? input.url;
+  const out = h("div.call-body",
+    command ? h("pre.code-block", command) : place ? h("div.call-summary.mono", place) : null);
+  if (c.summary) out.append(h("div.call-summary", c.summary));
+  if (c.error) out.append(h("div.call-err", c.error));
   const fields = h("dl.kv",
     h("dt", "Action"), h("dd.mono", c.action),
     h("dt", "Status"), h(`dd.status-${c.status}`, status),
@@ -1095,10 +1117,8 @@ export function callDetail(r, api, index) {
       : null,
     inv ? [h("dt", "Evidence"), h("dd.mono", `inv:${inv.id.slice(0, 8)}`)] : null,
   );
-  const out = h("div.call-body", fields);
-  out.append(h("div.call-label", "Arguments"), h("pre.code-block", JSON.stringify(c.input, null, 2)));
-  if (c.summary) out.append(h("div.call-label", "Result the model saw"), h("div.call-summary", c.summary));
-  if (c.error) out.append(h("div.call-err", c.error));
+  const more = h("details.call-more", h("summary", "Details"), fields,
+    h("div.call-label", "Arguments"), h("pre.code-block", JSON.stringify(c.input, null, 2)));
   if (inv) {
     const custom = registry.toolRenderers.find((t) => {
       try { return t.match(c.action, c); } catch { return false; }
@@ -1111,12 +1131,14 @@ export function callDetail(r, api, index) {
       const body = JSON.stringify(inv.output, null, 2) || "";
       const lines = body.split("\n");
       const pre = h("pre.code-block.output", lines.slice(0, 80).join("\n"));
-      out.append(h("div.call-label", "Full output (not sent to the model)"), pre);
+      more.append(h("div.call-label", "Full output (not sent to the model)"), pre);
       if (lines.length > 80) {
-        out.append(h("button.link", { onclick: (e) => { pre.textContent = body; e.target.remove(); } }, `Show all ${lines.length} lines`));
+        more.append(h("button.link", { onclick: (e) => { pre.textContent = body; e.target.remove(); } }, `Show all ${lines.length} lines`));
       }
     }
   }
+  if (!["running", "ok", "reused"].includes(c.status)) out.append(h(`div.status-${c.status}`, status));
+  if (c.status !== "running") out.append(more);
   return out;
 }
 

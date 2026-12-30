@@ -1038,8 +1038,10 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .kv { display: grid; grid-template-columns: 84px 1fr; gap: 4px 12px; margin: 0; }
 .kv dt { color: var(--text-3); }
 .kv dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
-.kv .status-failed { color: var(--err); }
-.kv .status-denied, .kv .status-refused { color: var(--warn); }
+.call .status-failed { color: var(--err); }
+.call .status-denied, .call .status-refused { color: var(--warn); }
+.call-more > summary { margin-top: 10px; width: fit-content; cursor: pointer; font-size: 12px; color: var(--text-3); }
+.call-more[open] > summary { margin-bottom: 10px; }
 .mono, .mono-line { font-family: var(--mono); font-size: 12px; }
 .code-block {
   margin: 0; font: 12px/1.55 var(--mono);

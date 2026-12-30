@@ -438,3 +438,12 @@ tied to a board item or an agent on a linked computer.
 
 The page has no way to delete a chat or to remove a project from its list, so the protocol has
 neither.
+
+Protocol1.13
+
+| Capability | Operation | Target, input |
+|---|---|---|
+| `agents.commands` | `agent.command` | chat id as for `chat.stop`, `{command}`: `compact` or `skills`. The receipt's `display` is the reply in plain text |
+
+Each row of `GET /client/v1/agents` lists its `commands`: `{name, summary, runs_there}`. With
+`runs_there` false the app's own control does it (new, resume, model, stop) and nothing is sent.

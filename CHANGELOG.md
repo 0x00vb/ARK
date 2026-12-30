@@ -12,6 +12,7 @@
 - The closed line of a step says what is happening in plain words: running the tests, building, searching, reading files, saving a version, otherwise running a command. No program's name or process id. The command and its output are in the opened step.
 - The approval of a kept command shows every line of it, as written, never cut.
 - An opened step shows what it did and what came back; the action's name, its arguments and its full output are one press away, under "Details".
+- The client API (protocol 1.13) lists an agent chat's `/` commands and runs `compact` and `skills`, so a phone app can offer them.
 
 ## [0.84.0] - 2026-12-30
 

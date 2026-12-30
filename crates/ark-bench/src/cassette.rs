@@ -348,7 +348,8 @@ fn normalize(s: &str) -> (String, Vec<String>) {
     let mut run = String::new();
     let mut flush = |run: &mut String, out: &mut String| {
         let hex = run.chars().filter(|c| c.is_ascii_hexdigit()).count();
-        if hex >= 8 && run.chars().any(|c| c.is_ascii_digit()) {
+        // Letters only counts too: about one short id in 2,600 has no digit.
+        if hex >= 8 {
             out.push('#');
             let id = run.trim_end_matches('-').to_string();
             if !ids.contains(&id) {
@@ -374,6 +375,12 @@ fn normalize(s: &str) -> (String, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_id_without_a_digit_is_still_an_id() {
+        let ask = |task: &str| fingerprint(&format!("Task t-{task}."), &[], &[]);
+        assert_eq!(ask("abcdefab"), ask("1a2b3c4d"));
+    }
 
     #[test]
     fn ids_do_not_change_the_fingerprint() {

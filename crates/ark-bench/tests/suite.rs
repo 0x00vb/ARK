@@ -186,7 +186,7 @@ fn strip_ids(s: &str) -> String {
             run.push(c);
             continue;
         }
-        if run.len() < 8 || !run.chars().any(|x| x.is_ascii_digit()) {
+        if run.len() < 8 {
             out.push_str(&run);
         }
         run.clear();

@@ -5012,11 +5012,7 @@ async fn the_phone_runs_a_command_in_an_agents_chat() {
     let empty = runtime
         .run("agent.command", &agent, json!({"command":"compact"}))
         .await;
-    assert_eq!(
-        empty["display"].as_str().unwrap().trim(),
-        "This chat is empty.",
-        "{empty}"
-    );
+    assert_eq!(empty["display"], "This chat is empty.", "{empty}");
 
     let plain = runtime.plain_chat().await;
     let other = runtime

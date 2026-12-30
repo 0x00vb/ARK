@@ -3722,6 +3722,21 @@ async fn write_resync_event<S: AsyncWrite + Unpin>(sock: &mut S, after: u64) -> 
     Ok(())
 }
 
+/// The `/` list of one agent's chats for a client; another program's agent takes only its own.
+fn client_commands(program: bool) -> Value {
+    ark_interact::AGENT_CHAT_COMMANDS
+        .iter()
+        .filter(|command| command.program || !program)
+        .map(|command| {
+            json!({
+                "name": command.name,
+                "summary": command.summary,
+                "runs_there": command.run.is_some(),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3791,21 +3806,6 @@ mod tests {
         assert_eq!(event.id, "event-7");
         assert_eq!(event.event_type, "orch");
     }
-}
-
-/// The `/` list of one agent's chats for a client; another program's agent takes only its own.
-fn client_commands(program: bool) -> Value {
-    ark_interact::AGENT_CHAT_COMMANDS
-        .iter()
-        .filter(|command| command.program || !program)
-        .map(|command| {
-            json!({
-                "name": command.name,
-                "summary": command.summary,
-                "runs_there": command.run.is_some(),
-            })
-        })
-        .collect()
 }
 
 #[cfg(test)]

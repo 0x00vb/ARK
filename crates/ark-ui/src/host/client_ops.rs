@@ -31,6 +31,7 @@ pub(super) struct Attached {
 type Outcome = Result<(&'static str, &'static str), ClientMutationError>;
 
 const GONE: (&str, &str) = ("no_longer_applicable", "Nothing changed");
+const AWAY: (&str, &str) = ("no_longer_applicable", "Its computer is not answering");
 
 pub(super) fn is_client_op(operation: &str) -> bool {
     matches!(
@@ -176,7 +177,7 @@ impl Host {
                 Ok(_) => Ok(STOPPED),
                 Err(error) => {
                     tracing::info!(%error, place = %chat.place, "a stop did not reach its computer");
-                    Ok(("no_longer_applicable", "Its computer is not answering"))
+                    Ok(AWAY)
                 }
             };
         }
@@ -294,7 +295,11 @@ impl Host {
         let chat_of = |thread: Option<&str>| {
             thread.map_or(AgentChat::First, |id| AgentChat::Id(id.to_string()))
         };
+        let said = |reply: Reply| ("completed", reply.report.plain_text().trim().to_string());
         if let Some((placed, chat)) = self.client_mirror_chat(target) {
+            if self.unreachable(&chat).is_some() {
+                return Ok((AWAY.0, AWAY.1.to_string()));
+            }
             let call = AgentCommandCall {
                 agent: placed.record.name.clone(),
                 chat: chat_of((!target.starts_with("agent:")).then_some(target)),
@@ -313,7 +318,7 @@ impl Host {
                 .await
                 .and_then(|value| Ok(serde_json::from_value::<Reply>(value)?));
             return Ok(match reply {
-                Ok(reply) => ("completed", reply.report.plain_text()),
+                Ok(reply) => said(reply),
                 Err(error) => ("refused", error.to_string()),
             });
         }
@@ -346,7 +351,7 @@ impl Host {
             .await
             .map_err(ClientMutationError::Store)?;
         Ok(match reply {
-            Ok(reply) => ("completed", reply.report.plain_text()),
+            Ok(reply) => said(reply),
             Err(why) => ("refused", why.to_string()),
         })
     }
@@ -361,7 +366,7 @@ impl Host {
                 }
                 Err(error) => {
                     tracing::info!(%error, place = %chat.place, "a rename did not reach its computer");
-                    Ok(("no_longer_applicable", "Its computer is not answering"))
+                    Ok(AWAY)
                 }
             };
         }

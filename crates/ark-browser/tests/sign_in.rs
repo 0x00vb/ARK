@@ -383,11 +383,16 @@ async fn a_service_worker_and_a_dedicated_worker_send_nothing_elsewhere() {
     let w = world().await;
     let browser = w.browser();
     open(&browser, "/served").await;
-    // The worker takes the page from its second load on.
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let out = signs_in(&browser, "/served").await.unwrap();
+    // The page sends its probe once the worker has taken it.
     let probe = |r: &str| r.starts_with("evil.test") && r.contains("probe");
+    for _ in 0..200 {
+        if w.site.matching(probe) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert!(w.site.matching(probe) > 0, "the worker answers the page");
+    let out = signs_in(&browser, "/served").await.unwrap();
     assert_eq!(out["result"], "signed in", "passed by: {out}");
     assert_eq!(stolen(&w).await, 0);
     // One started while the password is typed, and one that was there before.

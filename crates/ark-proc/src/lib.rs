@@ -203,15 +203,12 @@ impl Proc {
     }
 
     /// The end of the output as text, without colour codes.
-    fn tail(&self, chars: usize) -> String {
+    /// The kept output as text, and whether its start is still there.
+    fn text(&self) -> (String, bool) {
         let st = self.st.lock().unwrap();
         let bytes: Vec<u8> = st.log.iter().copied().collect();
         let text = ready::plain(&String::from_utf8_lossy(&bytes));
-        let count = text.chars().count();
-        if count <= chars {
-            return text;
-        }
-        text.chars().skip(count - chars).collect()
+        (text, bytes.len() < KEEP)
     }
 }
 
@@ -394,7 +391,17 @@ impl Processes {
 
     /// The end of a process's output (up to `chars` characters), without colour codes.
     pub fn output(&self, id: &str, chars: usize) -> Option<String> {
-        self.find(id).map(|p| p.tail(chars))
+        self.find(id)
+            .map(|p| ark_tools::clip::tail(&p.text().0, chars))
+    }
+
+    /// The output of a command that has ended: its start and its end. Only the end when
+    /// the start is no longer kept, so that line numbers are never wrong.
+    pub fn result(&self, id: &str, chars: usize) -> Option<String> {
+        self.find(id).map(|p| match p.text() {
+            (text, true) => ark_tools::clip::ends(&text, chars),
+            (text, false) => ark_tools::clip::tail(&text, chars),
+        })
     }
 
     /// Everything kept of a process's output, as it was written (for a terminal view).

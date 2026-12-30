@@ -617,21 +617,18 @@ pub fn distill() -> ark_runtime::distill::Distiller {
         }
         let stdout = s("stdout");
         if !stdout.is_empty() {
-            t.push_str(&format!("\nstdout:\n{}", tail(&stdout, SHOW_OUT)));
+            t.push_str(&format!(
+                "\nstdout:\n{}",
+                ark_tools::clip::ends(&stdout, SHOW_OUT)
+            ));
         }
         let stderr = s("stderr");
         if !stderr.is_empty() && (code != 0 || stdout.is_empty()) {
-            t.push_str(&format!("\nstderr:\n{}", tail(&stderr, SHOW_ERR)));
+            t.push_str(&format!(
+                "\nstderr:\n{}",
+                ark_tools::clip::ends(&stderr, SHOW_ERR)
+            ));
         }
         Some((t, files))
     })
-}
-
-fn tail(s: &str, n: usize) -> String {
-    let count = s.chars().count();
-    if count <= n {
-        return s.to_string();
-    }
-    let rest: String = s.chars().skip(count - n).collect();
-    format!("[{} earlier characters not shown]\n{rest}", count - n)
 }

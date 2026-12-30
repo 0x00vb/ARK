@@ -421,3 +421,68 @@ fn starting_a_command_counts_as_looking_at_what_it_did() {
     assert_eq!(start.risk, RiskTier::Mutate);
     assert_eq!(start.reuse, Reuse::Volatile);
 }
+
+/// What `process.start` hands the agent.
+mod answers {
+    use super::*;
+    use ark_tools::{Adapter, RunCtx};
+
+    struct NoBlobs;
+    impl ark_tools::BlobResolver for NoBlobs {
+        fn path(&self, _: &ark_core::ArtifactId) -> Option<std::path::PathBuf> {
+            None
+        }
+        fn read(&self, id: &ark_core::ArtifactId) -> ark_tools::Result<Vec<u8>> {
+            Err(ark_tools::AdapterError::ArtifactNotFound(id.to_string()))
+        }
+    }
+
+    async fn answer(command: &str, wait: u64) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = ark_proc::ProcessTool(service(dir.path()));
+        let blobs = NoBlobs;
+        let mut ctx = RunCtx::new(&blobs);
+        ctx.workspace = Some(dir.path().to_path_buf());
+        let input = serde_json::json!({ "command": command, "wait": wait });
+        let out = tool.run(ark_proc::START, input, &ctx).await.unwrap().output;
+        let id = serde_json::json!({ "id": out["id"] });
+        tool.run(ark_proc::STOP, id, &ctx).await.unwrap();
+        out["output"].as_str().unwrap().replace('\r', "")
+    }
+
+    /// 200 lines of 60 characters.
+    const LONG: &str =
+        "i=1; while [ $i -le 200 ]; do printf 'line %03d %050d\\n' $i 0; i=$((i+1)); done";
+
+    #[tokio::test]
+    async fn an_ended_command_shows_its_start_and_its_end() {
+        let out = answer(LONG, 30).await;
+        assert!(out.starts_with("line 001 "), "{out}");
+        assert!(out
+            .trim_end()
+            .lines()
+            .last()
+            .unwrap()
+            .starts_with("line 200 "));
+        assert!(
+            out.contains("[67 lines not shown (lines 51 to 117)"),
+            "{out}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_short_result_is_whole() {
+        // Over the 2,000 a running command gets, under what an ended one gets.
+        let out = answer("seq 1 1000", 30).await;
+        assert!(out.starts_with("1\n2\n"), "{out}");
+        assert!(out.trim_end().ends_with("\n1000"));
+        assert!(!out.contains("not shown"));
+    }
+
+    #[tokio::test]
+    async fn a_running_command_shows_only_its_last_lines() {
+        let out = answer("seq 1 3000; sleep 20", 2).await;
+        assert!(out.chars().count() <= 2_000, "{}", out.len());
+        assert!(out.trim_end().ends_with("3000"));
+    }
+}

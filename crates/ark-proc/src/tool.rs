@@ -17,7 +17,9 @@ pub const STOP: &str = "process.stop";
 /// How long a start waits for ready unless the agent asks for less or more, and the most.
 const WAIT: u64 = 30;
 const MAX_WAIT: u64 = 300;
-/// Output the agent gets with a start, and with `process.list {id}`.
+/// Output the agent gets with a start: a command that has ended gives its result, one that
+/// still runs only shows that it lives. Then what `process.list {id}` gives.
+const RESULT: usize = 8_000;
 const START_TAIL: usize = 2_000;
 const READ_TAIL: usize = 6_000;
 
@@ -84,7 +86,11 @@ impl ProcessTool {
             .settle(&started.id, Duration::from_secs(wait))
             .await
             .unwrap_or(started);
-        let output = self.0.output(&now.id, START_TAIL).unwrap_or_default();
+        let output = match now.state {
+            State::Running | State::Ready => self.0.output(&now.id, START_TAIL),
+            _ => self.0.result(&now.id, RESULT),
+        }
+        .unwrap_or_default();
         let mut out = info_json(&now);
         out["already_running"] = json!(already.is_some());
         out["output"] = json!(output);

@@ -18,6 +18,7 @@ use std::sync::Arc;
 use ark_core::{ActionDescriptor, ApprovalItem, ArtifactId, ArtifactKind};
 use async_trait::async_trait;
 
+pub mod clip;
 pub mod diagram;
 pub mod mcp;
 pub mod subprocess;

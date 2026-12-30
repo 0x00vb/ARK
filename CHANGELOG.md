@@ -16,6 +16,10 @@
 - A paired phone can mark a task done, reopen it, hand it to an agent of its project or continue a stopped one (`task.change`, protocol 1.16).
 - A paired phone can read the tasks of the Tasks page, linked computers included: `GET /client/v1/tasks` (`tasks.list`, protocol 1.15). `task.change` works on each of them.
 
+### Changed
+
+- Told to read "my Gmail", Slack or WhatsApp, an agent is told where the person's accounts are: an installed app when the Computer is on, else the signed-in browser, where the person signs in once. A connection says it does only what its line says, so Mail, which sends, is not offered to read mail.
+
 ### Fixed
 
 - Work that did not finish leaves "Needs you" and its count once you go on in its chat and that finishes.

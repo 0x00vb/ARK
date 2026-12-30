@@ -134,10 +134,18 @@ for (const [section, label, method, params] of [
   }, { section }));
 }
 
-test("while it asks, a computer's data can be deleted too", () => fixture(async (page) => {
-  const wipe = page.getByRole("button", { name: "Remove and delete its data there" });
+test("while it asks, a computer's data can be deleted too, after its own question", () => fixture(async (page) => {
+  const wipe = page.getByRole("button", { name: "Remove and delete its data there", exact: true });
+  const sure = page.getByRole("button", { name: "Remove and delete its data there?", exact: true });
+  const remove = page.getByRole("button", { name: "Remove studio", exact: true });
   assert.equal(await wipe.count(), 0);
-  await page.getByRole("button", { name: "Remove studio" }).click();
+  await remove.click();
   await wipe.click();
+  assert.deepEqual(await removed(page, "computer_remove"), [], "one press only asks");
+  await page.keyboard.press("Escape");
+  assert.equal(await sure.count() + await wipe.count(), 0);
+  await remove.click();
+  await wipe.click();
+  await sure.click();
   assert.deepEqual(await removed(page, "computer_remove"), [{ name: "studio", delete_store: true, here_only: false }]);
 }));

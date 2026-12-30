@@ -198,7 +198,9 @@ function section(el, ark) {
     const said = c.address
       ? `Its chats leave this computer's list. This computer stays signed in on ${c.name} until you sign it out there.`
       : "Its chats leave this computer's list.";
-    const wipe = h("button.btn.ghost.small", { type: "button", onclick: () => go(true) }, "Remove and delete its data there");
+    const wipe = h("button.btn.ghost.small.plugin-remove", { type: "button" }, "Remove and delete its data there");
+    // Nothing brings that data back, so it has a question of its own.
+    askInPlace(wipe, () => go(true));
     // What removing does takes the row's line while it asks.
     const detail = row.querySelector(".plugin-detail");
     const state = detail.textContent;

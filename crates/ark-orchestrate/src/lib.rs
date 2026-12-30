@@ -100,6 +100,9 @@ pub enum OrchError {
     Terminated(String),
     #[error("{0}")]
     NotAllowed(String),
+    /// An item's description was written longer than it holds; nothing was saved.
+    #[error("a description holds at most {limit} characters; shorten it")]
+    DescriptionTooLong { limit: usize },
     /// The process is closing to restart: nothing new starts.
     #[error("ARK is restarting")]
     Restarting,

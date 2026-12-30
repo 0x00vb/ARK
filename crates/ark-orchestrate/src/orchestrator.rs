@@ -34,8 +34,8 @@ use ark_tools::{action_matches, Registry};
 use tokio::sync::{broadcast, watch, OwnedSemaphorePermit, Semaphore};
 
 use crate::board::{
-    self, calm, rank_before, shown, titled, Board, WorkChange, WorkItem, WorkState, BOARD,
-    FIRST_GOAL, NOTE, PERSON, WORK,
+    self, calm, described, rank_before, shown, Board, WorkChange, WorkItem, WorkState, BOARD,
+    FAILED, FIRST_GOAL, PERSON, WORK,
 };
 use crate::brief::{clip, Brief};
 use crate::event::{EventKind, OrchEvent};
@@ -2569,7 +2569,7 @@ impl Inner {
             return;
         };
         if let Some(task) = &changed.last_task {
-            if let Err(error) = self.stop_card(task) {
+            if let Err(error) = self.stop_card(task, failed) {
                 tracing::error!(%task, %error, "could not update its work item");
             }
         }
@@ -3882,10 +3882,7 @@ impl Inner {
                             w.move_to(WorkState::Doing, None);
                         }
                         w.blocked = None;
-                        w.step(
-                            owner,
-                            format!("started {id}: {}", clip(&spec.objective, 100)),
-                        );
+                        w.step(owner, format!("started it: {}", clip(&spec.objective, 100)));
                         tx.put_record(WORK, &w.id, &serde_json::to_value(&w)?)?;
                         Some(w.clone())
                     } else if let Some((goal, by)) = &card {
@@ -7653,14 +7650,15 @@ fn derived_title(words: &str) -> (String, String) {
 /// brief as its description, else both from the brief.
 fn card_words(spec: &TaskSpec) -> (String, String) {
     let brief = ark_runtime::scrub_text(spec.objective.trim());
-    match spec.title.as_deref().map(str::trim) {
+    let (title, note) = match spec.title.as_deref().map(str::trim) {
         Some(title) if !title.is_empty() => {
             let title = ark_runtime::scrub_text(title);
             let note = if brief == title { "" } else { &brief };
             board::titled(&title, note)
         }
         _ => derived_title(&brief),
-    }
+    };
+    (title, board::fitting(&note))
 }
 
 /// The process stops in this run: its answers carry into the run that continues it.

@@ -267,7 +267,7 @@ async fn the_conversation_plans_on_the_board_and_the_items_follow_the_work() {
     );
     let steps: Vec<&str> = w.log.iter().map(|s| s.text.as_str()).collect();
     assert_eq!(steps[0], "added it");
-    assert!(steps[1].starts_with(&format!("started {}", w.tasks[0])));
+    assert!(steps[1].starts_with("started it"), "{steps:?}");
     assert!(steps[2].contains("finished") && steps[2].contains("Chapter 3 is drafted"));
     assert_eq!(titles(&o, WorkState::Todo), ["Pick a title"]);
     // The worker's brief carried its item and its note; never the chat.
@@ -513,6 +513,22 @@ async fn a_long_title_from_board_add_or_a_change_is_split_not_cut() {
         .change_work(PERSON, &w.id, WorkChange::default().note("n".repeat(8_000)))
         .unwrap();
     assert_eq!(w.note.len(), 8_000);
+    let over = || WorkChange::default().note("n".repeat(8_001));
+    for refused in [
+        o.change_work(PERSON, &w.id, over()).map(drop),
+        o.add_work(PERSON, "Another", over()).map(drop),
+        o.add_work(PERSON, &"word ".repeat(1_700), WorkChange::default())
+            .map(drop),
+        o.change_work(PERSON, &w.id, WorkChange::default().title(&long))
+            .map(drop),
+    ] {
+        assert!(
+            matches!(refused, Err(OrchError::DescriptionTooLong { limit: 8_000 })),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(o.work_item(&w.id).unwrap().note, w.note);
+    assert_eq!(o.board().len(), 1);
 }
 
 #[tokio::test]

@@ -127,22 +127,34 @@ impl Brief<'_> {
                 w.log
                     .iter()
                     .filter(|st| {
-                        st.text != "added it" && !st.text.starts_with(&format!("started {}", t.id))
+                        let own_start = st.by == t.owner
+                            && st.at_ms >= t.created_ms
+                            && st.text.starts_with("started it");
+                        st.text != "added it" && !own_start
                     })
                     .collect()
             })
             .unwrap_or_default();
-        // Its description is then empty or the brief itself.
-        let from_brief = self.item.is_some_and(|w| {
-            let note = w.note.trim_end_matches('…').trim();
-            w.handed
-                && earlier.is_empty()
-                && ark_runtime::scrub_text(t.objective.trim()).starts_with(note)
+        // The words of its description that the objective does not already say.
+        let note = self.item.map_or("", |w| {
+            let brief = ark_runtime::scrub_text(t.objective.trim());
+            let said = |words: &str| brief.contains(&ark_runtime::scrub_text(words));
+            match w.note.trim() {
+                note if said(note) => "",
+                // A long title given with a hand-off goes before the brief.
+                note => match note.split_once("\n\n") {
+                    Some((before, after)) if said(after) => before,
+                    _ => note,
+                },
+            }
         });
+        let from_brief = self
+            .item
+            .is_some_and(|w| w.handed && note.is_empty() && earlier.is_empty());
         if let Some(w) = self.item.filter(|_| !from_brief) {
             let _ = write!(s, "\n== BOARD ITEM ==\n{} {}\n", w.id, w.title);
-            if !w.note.trim().is_empty() {
-                let _ = writeln!(s, "Note: {}", clip(&w.note, crate::board::NOTE));
+            if !note.is_empty() {
+                let _ = writeln!(s, "Note: {note}");
             }
             let skip = earlier.len().saturating_sub(ITEM_STEPS);
             for st in &earlier[skip..] {
@@ -337,6 +349,41 @@ mod tests {
     }
 
     #[test]
+    fn a_brief_says_the_objective_once_and_the_rest_of_the_description_whole() {
+        let mut t = task("t-2", "worker");
+        t.objective = "Check every page of the shop. "
+            .repeat(66)
+            .trim()
+            .to_string();
+        let mut w = WorkItem::new("p", "b", "chat", &t.objective);
+        w.handed = true;
+        let brief = |w: &WorkItem| {
+            Brief {
+                task: &t,
+                deps: vec![],
+                children: vec![],
+                inbox: &[],
+                resumed: false,
+                done: &[],
+                earlier: &[],
+                item: Some(w),
+            }
+            .render()
+        };
+        let once = |b: &str| assert_eq!(b.matches(&t.objective).count(), 1, "{b}");
+        once(&brief(&w));
+        w.step("worker", "it was cancelled");
+        once(&brief(&w));
+        assert!(!brief(&w).contains("Note:"));
+        let long_title = "A title given with the hand-off that is long ".repeat(3);
+        w.note = format!("{}\n\n{}", long_title.trim(), t.objective);
+        once(&brief(&w));
+        assert!(brief(&w).contains(&format!("Note: {}\n", long_title.trim())));
+        w.note = "Ask Rosa. ".repeat(100).trim().to_string();
+        assert!(brief(&w).contains(&format!("Note: {}\n", w.note)));
+    }
+
+    #[test]
     fn a_brief_carries_its_board_item_and_the_last_steps_on_it() {
         let t = task("t-2", "worker");
         let mut w = WorkItem::new("p", "b", "chat", "Draft chapter 3");
@@ -344,7 +391,7 @@ mod tests {
         for n in 1..=5 {
             w.step("worker", format!("step {n}"));
         }
-        w.step("worker", "started t-2: Draft chapter 3");
+        w.step("worker", "started it: Draft chapter 3");
         let b = Brief {
             task: &t,
             deps: vec![],
@@ -361,6 +408,6 @@ mod tests {
             w.id
         )));
         assert!(b.contains("- worker: step 3\n- worker: step 4\n- worker: step 5"));
-        assert!(!b.contains("step 2") && !b.contains("added it") && !b.contains("started t-2"));
+        assert!(!b.contains("step 2") && !b.contains("added it") && !b.contains("started it"));
     }
 }

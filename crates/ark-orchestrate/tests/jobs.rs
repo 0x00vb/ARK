@@ -610,9 +610,8 @@ async fn a_continuation_that_cannot_start_counts_as_a_failure() {
         after.partial()
     );
     assert_eq!(o.schedule_runs(&s.id, 10).len(), 1);
-    until("its card says it stopped", || {
-        o.work_item(&w.id).unwrap().blocked.as_deref()
-            == Some("It stopped here before it was done.")
+    until("its card says it did not finish", || {
+        o.work_item(&w.id).unwrap().blocked.as_deref() == Some("It did not finish.")
     })
     .await;
 }

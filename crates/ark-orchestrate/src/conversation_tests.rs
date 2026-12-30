@@ -3858,3 +3858,42 @@ async fn an_old_item_of_a_program_is_read_as_its_own() {
         .collect();
     assert_eq!(read, ["planner-app", "", "", ""]);
 }
+
+#[tokio::test]
+async fn saving_another_field_of_an_old_record_keeps_its_stored_words() {
+    let (_dir, o, _) = schedule_fixture().await;
+    let brief = "Check every page of the shop and every button on each, then say what is broken in one list";
+    let task = o
+        .inner
+        .create_task("first", TaskSpec::new(brief), Origin::External, None)
+        .unwrap();
+    let id = o.add_work("person", "work", Default::default()).unwrap().id;
+    let cut = "Check every page of the shop and every…";
+    {
+        let mut st = o.inner.state.lock().unwrap();
+        let item = st.work.get_mut(&id).unwrap();
+        item.title = cut.into();
+        item.handed = true;
+        item.tasks = vec![task];
+        o.inner
+            .engine
+            .store
+            .transact_records::<_, OrchError>(o.project().id.as_str(), |tx| {
+                tx.put_record(crate::board::WORK, &id, &serde_json::to_value(&item)?)?;
+                Ok(())
+            })
+            .unwrap();
+    }
+    let shown = o.work_item(&id).unwrap();
+    assert_eq!(shown.note, brief);
+    let sent_back = crate::WorkChange::default()
+        .title(shown.title)
+        .note(shown.note)
+        .due("2027-01-02");
+    o.change_work("person", &id, sent_back).unwrap();
+    let st = o.inner.state.lock().unwrap();
+    assert_eq!(
+        (st.work[&id].title.as_str(), st.work[&id].note.as_str()),
+        (cut, "")
+    );
+}

@@ -109,7 +109,7 @@ impl WorkData {
         item.owner = Some(owner.to_string());
         item.outside = task.outside.clone();
         item.tasks.push(task.id.clone());
-        item.step(owner, format!("started {}", task.id));
+        item.step(owner, "started it");
         item.rank = self.rank(&item, None);
         tx.insert_record(WORK, &item.id, &serde_json::to_value(&item)?)?;
         self.items.insert(item.id.clone(), item.clone());
@@ -133,14 +133,22 @@ impl WorkData {
     }
 
     fn apply(&self, item: &mut WorkItem, by: &str, change: WorkChange) -> Result<(), OrchError> {
-        shown(item, |id| self.tasks.get(id));
-        if let Some(title) = change.title {
-            if title.trim().is_empty() {
-                return Err(OrchError::NotAllowed("an item needs a title".into()));
-            }
-            (item.title, item.note) = titled(&title, change.note.as_deref().unwrap_or(&item.note));
-        } else if let Some(note) = change.note {
-            item.note = clip(&note, NOTE);
+        if change
+            .title
+            .as_ref()
+            .is_some_and(|title| title.trim().is_empty())
+        {
+            return Err(OrchError::NotAllowed("an item needs a title".into()));
+        }
+        // A title or note sent back as it is shown is not a change of it.
+        let mut seen = item.clone();
+        shown(&mut seen, |id| self.tasks.get(id));
+        let title = change.title.filter(|title| title.trim() != seen.title);
+        let note = change.note.filter(|note| note.trim() != seen.note);
+        if let Some(title) = title {
+            (item.title, item.note) = described(&title, note.as_deref().unwrap_or(&seen.note))?;
+        } else if let Some(note) = note {
+            item.note = described("", &note)?.1;
         }
         if let Some(owner) = change.owner {
             let owner = match owner.trim() {
@@ -299,7 +307,7 @@ impl Inner {
                         if item.state() != WorkState::Doing {
                             item.move_to(WorkState::Doing, None);
                         }
-                        item.step(&task.owner, format!("running {} again", task.id));
+                        item.step(&task.owner, "running it again");
                         tx.put_record(WORK, &item.id, &serde_json::to_value(&item)?)?;
                         tx.delete_record(SETTLED, &format!("{}/{}", item.id, task.id))?;
                         Some(changed(item, &task.owner))
@@ -394,7 +402,7 @@ impl Inner {
                 }
                 TaskState::Done => {
                     let said = clip(task.result.as_deref().unwrap_or(""), 200);
-                    item.step(&task.owner, format!("finished {}: {said}", task.id));
+                    item.step(&task.owner, format!("finished it: {said}"));
                     if !others_open && item.state() != WorkState::Done {
                         item.move_to(WorkState::Done, Some(now_ms()));
                         item.blocked = None;
@@ -405,7 +413,7 @@ impl Inner {
                     stop(item, task.stopped_early().unwrap_or(why).to_string());
                 }
                 TaskState::Cancelled => {
-                    item.step(&task.owner, format!("{} was cancelled", task.id));
+                    item.step(&task.owner, "it was cancelled");
                     // A card made for that hand-off ends with it (ADR 0134); a planned item
                     // goes back to do.
                     if !others_open && item.state() == WorkState::Doing {
@@ -424,8 +432,9 @@ impl Inner {
         })
     }
 
-    /// The card of a run that was to go on and will not: it says it stopped.
-    pub(super) fn stop_card(&self, task: &str) -> Result<(), OrchError> {
+    /// The card of a run that was to go on and will not: what ended it, or that the next run
+    /// `failed` to start.
+    pub(super) fn stop_card(&self, task: &str, failed: bool) -> Result<(), OrchError> {
         self.with_work(|data, tx| {
             let open = |id: &String| data.tasks.get(id).is_some_and(|t| !t.state.is_final());
             let Some(item) = data.items.values_mut().find(|item| {
@@ -436,7 +445,9 @@ impl Inner {
                 return Ok(((), vec![]));
             };
             let by = item.owner.clone().unwrap_or_else(|| PERSON.to_string());
-            item.set_blocked(&by, Some(calm(BUDGET_EXCEEDED).to_string()));
+            let limit = data.tasks.get(task).and_then(|t| t.stopped_early());
+            let why = limit.filter(|_| !failed).unwrap_or(FAILED);
+            item.set_blocked(&by, Some(why.to_string()));
             tx.put_record(WORK, &item.id, &serde_json::to_value(&item)?)?;
             let event = changed(item, &by);
             Ok(((), vec![event]))
@@ -503,6 +514,7 @@ impl Inner {
             };
             let mut item = WorkItem::new(self.project.id.as_str(), &board.id, by, title.trim());
             item.outside = outside.to_string();
+            item.note.clear();
             change.title = Some(title.to_string());
             item.move_to(
                 change.state.take().unwrap_or(WorkState::Todo),

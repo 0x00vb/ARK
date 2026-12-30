@@ -51,6 +51,7 @@ become a title and a description, for every way an item or a goal is made.
 | Title | At most 80 characters, whole words, never "…". Longer words give their first line, sentence or whole words |
 | Description | `WorkItem.note`, up to 8,000 characters: all the words when the title does not hold them |
 | Hand-off | `agents.start`, `agents.delegate` and `work.later` take an optional `title`. With it the brief is the description |
-| Brief | A card made here whose description is the brief is not repeated in the worker's brief. A worker's brief carries the whole description (it was cut at 600) |
-| Old records | Not migrated. A cut title is made again from its task's brief when read, and saved at the next change |
+| Brief | A card made here whose description is the brief is not repeated in the worker's brief. A worker's brief carries the whole description, less what its objective already says |
+| Over the limit | A written description over 8,000 characters is refused (`OrchError::DescriptionTooLong`). One made from a brief ends at its last whole line that fits |
+| Old records | Not migrated. A hand-off card's cut title is made again from its task's brief when read; saving another field does not store it |
 

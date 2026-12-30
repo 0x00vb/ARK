@@ -748,7 +748,7 @@ impl Inner {
                     item.blocked = None;
                     item.step(
                         &agent.name,
-                        format!("started {}: {}", task.id, clip(&spec.objective, 100)),
+                        format!("started it: {}", clip(&spec.objective, 100)),
                     );
                     tx.insert_record(TASK, &task.id, &serde_json::to_value(&task)?)?;
                     Some(task)

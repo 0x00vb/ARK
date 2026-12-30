@@ -2246,6 +2246,11 @@ impl Adapter for BoardTools {
                 {
                     return Err(AdapterError::bad_input(action, "every item needs a title"));
                 }
+                for it in &items {
+                    let title = opt(it, "title").unwrap_or_default();
+                    crate::board::described(&title, &opt(it, "note").unwrap_or_default())
+                        .map_err(bad)?;
+                }
                 if let BoardWriter::Agent(me) = &self.writer {
                     for it in &items {
                         crate::board::agent_owner(me, opt(it, "owner").as_deref()).map_err(bad)?;

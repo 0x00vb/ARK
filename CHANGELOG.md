@@ -11,7 +11,7 @@
 - A program's tasks for one agent run at once: each takes a chat of its own that is free, else a new one. Before, they waited for each other.
 - A Claude, Codex or OpenCode subscription runs 8 tasks at a time, not 2: as many as ARK runs in all. `ARK_<ACCOUNT>_CONCURRENCY` still sets it.
 - The token limits of a run and of an agent's day count new tokens only, not the ones the provider had cached. A long run was ended at 4,000,000 when most of it was the same conversation sent again.
-- A board item's title is at most 80 characters and never cut with "…": longer words give a short title and the whole text as its description. `agents.start`, `agents.delegate` and `work.later` take an optional `title`, and `TaskSpec` has a `title` field (ADR 0134). A client's work item has `note`.
+- A board item's title is at most 80 characters and never cut with "…": longer words give a short title and the whole text as its description. `agents.start`, `agents.delegate` and `work.later` take an optional `title`, and `TaskSpec` has a `title` field (ADR 0134). A client's work item has `note`. A description over 8,000 characters is refused.
 
 ### Fixed
 

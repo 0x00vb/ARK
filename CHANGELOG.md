@@ -10,19 +10,17 @@
 
 - An agent can split a task over new chats of its own and join the results: up to 4 parts at once. They do no more than the chat they came from, and spend from its limit (ADR 0186).
 - A split task shows in its chat: one line per part that opens it, and "3 parts, 1 done" on the chat's row in the sidebar. The parts add no rows of their own.
+- The client API (protocol 1.14) lists what each agent did, `GET /client/v1/done` (capability `attention.done`), so a phone app can show it as Desktop does.
 
 ### Changed
 
 - Work that another agent hands over no longer waits while the agent works in its first chat: it takes a free chat, else a new one, that does no more than the first.
 
-### Added
-
-- The client API (protocol 1.14) lists what each agent did, `GET /client/v1/done` (capability `attention.done`), so a phone app can show it as Desktop does.
-
 ### Fixed
 
 - Agents no longer refuse each other's commands: each chat runs up to 8 at once (40 on the computer), where 8 was the limit for everyone, and a refused one is told to wait or stop its own. The output of an ended command is no longer lost to other agents' commands.
 - Agents are now told to write to you, progress notes included, in the language of your latest message or their brief, unless told otherwise.
+- A browser screenshot asked for with an open no longer hangs for 30 s: browser actions run one after another.
 
 ## [0.86.0] - 2026-12-30
 
@@ -43,7 +41,6 @@
 - A failed `web.fetch` says what to do next: a missing page is not tried again, a refused one names `browser.open` or another source, and a file says it cannot be saved.
 - The browser waits 30 s to start, not 10, and says when it crashed.
 - A path with nothing there names up to five real ones.
-- A browser screenshot asked for with an open no longer hangs for 30 s: browser actions run one after another.
 - Listing agents reads the task records once: 5.1 ms to 2.7 ms with 500 tasks.
 
 ## [0.85.0] - 2026-12-30

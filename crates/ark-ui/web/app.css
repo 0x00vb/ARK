@@ -1034,6 +1034,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .call-label { margin: 12px 0 5px; font-size: 12px; font-weight: 500; color: var(--text-3); }
 .call-summary { color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .call-links { margin-top: 10px; }
+.call pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .kv { display: grid; grid-template-columns: 84px 1fr; gap: 4px 12px; margin: 0; }
 .kv dt { color: var(--text-3); }
 .kv dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }

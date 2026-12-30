@@ -242,6 +242,10 @@ async fn requests_explain_how_to_reach_the_approval_gate() {
     // lane sends this system text, the subscription ones inside their own wrapper.
     let together = "Ask for all independent reads and searches in one reply.";
     assert_eq!(system.matches(together).count(), 1, "{system}");
+    // An English brief got an Italian result. The sentence is all there is: whether a model
+    // obeys it is not tested.
+    let language = "write to the person in the language of the latest message or brief";
+    assert_eq!(system.matches(language).count(), 1, "{system}");
     // A sentence that every change needs approval made agents answer "I am read-only" in Auto,
     // where nothing asks (an owner's named agent, 2026-11-20, ADR 0129).
     assert!(!system.contains("need explicit human approval"));

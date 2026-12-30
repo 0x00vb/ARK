@@ -3194,7 +3194,7 @@ impl Harness {
         profile: &AgentProfile,
     ) -> Result<SystemPrompt, AgentError> {
         let rules = format!(
-            "{}\n\nReason from what tools return. Call the actions the task needs, including ones that change things: when one needs the person's approval, the host asks them before it runs. Never ask for permission in text, and never say you are read-only. Ask for all independent reads and searches in one reply.{}",
+            "{}\n\nRely on tool results. Call the actions the task needs, including ones that change things: when one needs the person's approval, the host asks them before it runs. Never ask for permission in text, and never say you are read-only. Ask for all independent reads and searches in one reply. Unless told otherwise, write to the person in the language of the latest message or brief, notes included.{}",
             crate::instructions::with_everyones(&engine.store, &profile.prompts.instructions)?,
             if self.execution_mode == ExecutionMode::Auto { AUTO } else { "" }
         );

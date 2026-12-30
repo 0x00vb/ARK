@@ -11,6 +11,10 @@
 
 - Work that another agent hands over no longer waits while the agent works in its first chat: it takes a free chat, else a new one, that does no more than the first.
 
+### Fixed
+
+- Agents are now told to write to you, progress notes included, in the language of your latest message or their brief, unless told otherwise.
+
 ## [0.86.0] - 2026-12-30
 
 ### Breaking

@@ -14,6 +14,7 @@
 
 ### Changed
 
+- Up to 16 agent tasks run at once, not 8. A subscription's limit of 8 now counts the requests under way, so a task that waits for a command no longer keeps another in the queue.
 - Work that another agent hands over no longer waits while the agent works in its first chat: it takes a free chat, else a new one, that does no more than the first.
 
 ### Fixed

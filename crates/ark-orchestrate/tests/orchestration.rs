@@ -357,7 +357,7 @@ async fn a_coordinator_delegates_in_parallel_and_synthesizes() {
 }
 
 #[tokio::test]
-async fn work_queues_for_provider_capacity() {
+async fn an_accounts_limit_holds_its_requests_not_the_tasks() {
     let f = fixture();
     let lead = Script::new(
         "lead-model",
@@ -398,13 +398,11 @@ async fn work_queues_for_provider_capacity() {
         1,
         "one call at a time on that account"
     );
-    let mut queued_for_capacity = false;
     while let Ok(ev) = rx.try_recv() {
         if let EventKind::TaskQueued { reason, .. } = &ev.kind {
-            queued_for_capacity |= reason == WAITING_TURN;
+            assert_ne!(reason, WAITING_TURN, "a task of a busy account still runs");
         }
     }
-    assert!(queued_for_capacity, "the second worker waited, visibly");
     let acct = o
         .graph()
         .accounts
@@ -417,7 +415,7 @@ async fn work_queues_for_provider_capacity() {
 
 #[tokio::test]
 async fn a_parent_waiting_on_children_gives_back_its_capacity() {
-    // One slot for everyone: the coordinator must release it while its child runs.
+    // One place for everyone: the coordinator must release it while its child runs.
     let f = fixture();
     let lead = Script::new(
         "m",
@@ -427,7 +425,11 @@ async fn a_parent_waiting_on_children_gives_back_its_capacity() {
             answer("final [inv:1]"),
         ],
     );
-    let o = orch(&f, vec![("m", lead)], vec![("m", Capacity::concurrent(1))]);
+    let o = Orchestrator::builder(&f.ark, &f.project)
+        .max_parallel(1)
+        .configure_models(|b| b.provider("m", lead as Arc<dyn Provider>))
+        .build()
+        .unwrap();
     o.spawn(AgentSpec::new("lead").model("m").delegates_to(["w"]))
         .await
         .unwrap();

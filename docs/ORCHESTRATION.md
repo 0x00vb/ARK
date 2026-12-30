@@ -376,11 +376,10 @@ A subscription allows a few requests at a time. Every account has a `Capacity`
 | Rule | Why |
 |---|---|
 | One running task per chat of an agent; its chats run at once | a chat has one context and one vendor session (ADR 0109). A program's work takes a free chat, else a new one |
-| At most `max_concurrent` running tasks per account | the scheduler queues the rest, visibly (`TaskQueued`, `waiting_on: "capacity: ..."`) |
-| At most `max_parallel` running tasks overall (8) | a bound on local work |
-| Every model call waits for a slot on its account's `Limiter` | the hard limit, planner and critic calls included |
+| At most `max_parallel` running tasks (16) | a bound on local work; the rest queue, visibly (`TaskQueued`, `waiting_on: "its turn"`) |
+| Every model call waits for a slot on its account's `Limiter` (`max_concurrent`) | the hard limit, planner and critic calls included. A task that waits for a command takes no slot |
 | A rate or usage limit cools the account down | the limiter holds new calls; the harness retries the failed one |
-| A task waiting on tasks it delegated gives its slots back | a parent never blocks its own children, even with one slot |
+| A task waiting on tasks it delegated gives its place back | a parent never blocks its own children, even with one place |
 | Delegating to an agent up the waiting chain is refused | it would wait on itself |
 
 ## Rules

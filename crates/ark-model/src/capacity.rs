@@ -30,8 +30,12 @@ pub struct Capacity {
     pub max_sessions: usize,
 }
 
+/// How many tasks run at once. An account keeps as many vendor sessions open: with fewer, a task
+/// that runs a command would lose its session and send its whole context again.
+pub const TASKS_AT_ONCE: usize = 16;
+
 fn default_sessions() -> usize {
-    8
+    TASKS_AT_ONCE
 }
 
 impl Capacity {
@@ -52,8 +56,8 @@ impl Capacity {
     }
 
     /// The default for a provider name, overridable with `ARK_<NAME>_CONCURRENCY` (for
-    /// example `ARK_CLAUDE_CONCURRENCY=3`). Subscriptions get 8 requests at a time, as many as
-    /// tasks run at once; local and API providers 4.
+    /// example `ARK_CLAUDE_CONCURRENCY=3`). Subscriptions get 8 requests at a time; local
+    /// and API providers 4.
     pub fn for_provider(name: &str) -> Self {
         let name = crate::accounts::provider(name);
         let base = match name {

@@ -2,7 +2,7 @@
 //!
 //! `run(agent, task)` is the whole contract. The orchestrator resolves the agent's models
 //! (see [`crate::models`]), waits for what the task depends on, for the agent to be free
-//! and for capacity on the agent's account, then runs one harness turn in the agent's own
+//! and for a place among the running tasks, then runs one harness turn in the agent's own
 //! project with a brief of the task. Everything the agent does is recorded on the task and
 //! in the event stream.
 //!
@@ -11,8 +11,7 @@
 //! | Rule | Why |
 //! |---|---|
 //! | One task at a time per chat of an agent | a chat has one context and one vendor session |
-//! | At most `max_concurrent` running tasks per account | a subscription allows only so many requests at once |
-//! | At most `max_parallel` running tasks overall | a bound on local work |
+//! | At most `max_parallel` running tasks | a bound on local work. What an account allows is counted per request ([`ark_model::capacity::Limiter`]): a task that waits for a command asks nothing of it |
 //! | A task waiting on tasks it delegated gives back its capacity | a parent never blocks its own children |
 //! | Delegating up the chain that is waiting is refused | it would wait on itself |
 
@@ -149,7 +148,8 @@ impl<'a> OrchestratorBuilder<'a> {
         });
         self
     }
-    /// Tasks running at once across all accounts (default 8).
+    /// Tasks running at once across all accounts
+    /// (default [`ark_model::capacity::TASKS_AT_ONCE`]).
     pub fn max_parallel(mut self, n: usize) -> Self {
         self.max_parallel = n.max(1);
         self
@@ -205,7 +205,6 @@ impl<'a> OrchestratorBuilder<'a> {
             holding: Mutex::new(HashMap::new()),
             daily_tokens: self.daily_tokens,
             global: Arc::new(Semaphore::new(self.max_parallel)),
-            accounts: Mutex::new(HashMap::new()),
             chat_waits: Mutex::new(Vec::new()),
             state: Mutex::new(State::default()),
             events,
@@ -351,7 +350,7 @@ impl Orchestrator {
             models: None,
             configure: None,
             approvals: None,
-            max_parallel: 8,
+            max_parallel: ark_model::capacity::TASKS_AT_ONCE,
             daily_tokens: UNATTENDED_TOKENS_PER_DAY,
             profiles: Vec::new(),
         }
@@ -1700,9 +1699,7 @@ pub(crate) enum Stop {
 
 #[derive(Default)]
 struct Slots {
-    account: Option<OwnedSemaphorePermit>,
     global: Option<OwnedSemaphorePermit>,
-    account_name: String,
     /// Delegation waits in progress; capacity is given back while any runs.
     waiters: usize,
 }
@@ -1816,7 +1813,6 @@ pub(crate) struct Inner {
     /// See [`OrchestratorBuilder::unattended_tokens_per_day`].
     daily_tokens: u64,
     global: Arc<Semaphore>,
-    accounts: Mutex<HashMap<String, Arc<Semaphore>>>,
     pub state: Mutex<State>,
     events: broadcast::Sender<OrchEvent>,
     stream: String,
@@ -4240,7 +4236,7 @@ impl Inner {
                 Ok(m) => m,
                 Err(e) => return Final::failed(e.to_string()).holding(guard),
             };
-            if !self.acquire(id, &models.account).await {
+            if !self.acquire(id).await {
                 if let Some(thread) = &thread {
                     self.close_thread_models(&owner, thread).await;
                 }
@@ -4596,39 +4592,15 @@ impl Inner {
         }
     }
 
-    fn account_slots(&self, account: &str) -> Arc<Semaphore> {
-        self.accounts
-            .lock()
-            .unwrap()
-            .entry(account.to_string())
-            .or_insert_with(|| {
-                Arc::new(Semaphore::new(
-                    self.models.capacity_of(account).max_concurrent.max(1),
-                ))
-            })
-            .clone()
-    }
-
-    /// Take a slot on the account and a global one, queueing (visibly) while there is none.
+    /// Take a place among the running tasks, queueing (visibly) while there is none.
     /// False: cancelled while waiting.
-    async fn acquire(&self, id: &str, account: &str) -> bool {
+    async fn acquire(&self, id: &str) -> bool {
         let slots = {
             let st = self.state.lock().unwrap();
             st.tasks[id].slots.clone()
         };
         let mut s = slots.lock().await;
         let cancel = self.cancel_token(id);
-        let sem = self.account_slots(account);
-        let permit = match sem.clone().try_acquire_owned() {
-            Ok(p) => p,
-            Err(_) => {
-                self.queued(id, TaskEvent::Queue, WAITING_TURN.into());
-                tokio::select! {
-                    p = sem.clone().acquire_owned() => p.expect("never closed"),
-                    _ = cancel.cancelled() => return false,
-                }
-            }
-        };
         let global = match self.global.clone().try_acquire_owned() {
             Ok(p) => p,
             Err(_) => {
@@ -4639,9 +4611,7 @@ impl Inner {
                 }
             }
         };
-        s.account = Some(permit);
         s.global = Some(global);
-        s.account_name = account.to_string();
         true
     }
 
@@ -4654,7 +4624,6 @@ impl Inner {
             t.slots.clone()
         };
         let mut s = slots.lock().await;
-        s.account = None;
         s.global = None;
         s.waiters = 0;
     }
@@ -7562,7 +7531,6 @@ impl Inner {
         let mut s = slots.lock().await;
         s.waiters += 1;
         if s.waiters == 1 {
-            s.account = None;
             s.global = None;
         }
         let on = {
@@ -7601,23 +7569,16 @@ impl Inner {
         if cancel.is_cancelled() {
             return;
         }
-        let account = s.account_name.clone();
-        let sem = self.account_slots(&account);
-        let permit = match sem.clone().try_acquire_owned() {
+        let global = match self.global.clone().try_acquire_owned() {
             Ok(p) => p,
             Err(_) => {
                 self.queued(parent, TaskEvent::Queue, WAITING_TURN.into());
                 tokio::select! {
-                    p = sem.clone().acquire_owned() => p.expect("never closed"),
+                    p = self.global.clone().acquire_owned() => p.expect("never closed"),
                     _ = cancel.cancelled() => return,
                 }
             }
         };
-        let global = tokio::select! {
-            p = self.global.clone().acquire_owned() => p.expect("never closed"),
-            _ = cancel.cancelled() => return,
-        };
-        s.account = Some(permit);
         s.global = Some(global);
         self.move_task(parent, TaskEvent::Start, |t| t.waiting_on = None);
         self.sync_agent_state(&owner);

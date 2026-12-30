@@ -2,22 +2,17 @@
 
 ## [Unreleased]
 
-## [0.88.0] - 2026-12-30
-
 ### Breaking
 
 - `ark_orchestrate::OrchError` has a new variant, `AlreadyAnswered`.
-- `ark_orchestrate::OrchError` has a new variant, `InProgress`: a run works on the item.
-- `ark_ui::copy`: `changes` takes a `Side`, `apply` takes a `How`, and `Applied` has a new field, `gone`.
 
 ### Added
 
 - Search finds finished work by what was asked, the answer or a file name, and opens its chat. Every typed word must be in a row, in any order; `-` and `_` count as spaces. Finished work is kept 7 days.
-- The sidebar puts an agent that needs you first, after ARK and your pins, when the list is made; nobody jumps only for asking. A split chat says "2 of 4", so its name has room; what failed or stopped goes on a second line. An agent whose working chats are listed under it no longer repeats "Working".
+- In the sidebar, what failed or stopped goes on a second line under its chat.
 - Agents are told before they try that a note does not reach another computer: `agents.start` does.
 - `ark.log` says when the runtime opened and closed, with its version and why it closed (an update, quit, or the system); `ark_ui::Host::closing` names the reason.
-- A paired phone can mark a task done, reopen it, hand it to an agent of its project or continue a stopped one (`task.change`, protocol 1.16).
-- A paired phone can read the tasks of the Tasks page, linked computers included: `GET /client/v1/tasks` (`tasks.list`, protocol 1.15). `task.change` works on each of them.
+- A paired phone reads and changes the tasks of linked computers too, as the Tasks page does (`tasks.list`, `task.change`).
 
 ### Changed
 
@@ -41,13 +36,29 @@
 - The terminal of another computer is fitted again when the window changes size, and its shell is told the new size.
 - When an agent is given only the end of a command's output, a first line now says that the start is missing, and how much when that is known.
 - A task of Claude Code, Codex or OpenCode that waits for the project folder no longer takes one of the running places, so other agents start meanwhile.
+- A computer that cannot be connected says why in plain words, with the one button that helps. A changed identity stops and offers no way past it.
+- Removing a computer asks in place, as removing a tool server does: press Remove, then Remove?. Escape takes it back.
+
+## [0.88.0] - 2026-12-30
+
+### Breaking
+
+- `ark_orchestrate::OrchError` has a new variant, `InProgress`: a run works on the item.
+- `ark_ui::copy`: `changes` takes a `Side`, `apply` takes a `How`, and `Applied` has a new field, `gone`.
+
+### Added
+
+- A paired phone can mark a task done, reopen it, hand it to an agent of its project or continue a stopped one (`task.change`, protocol 1.16).
+- A paired phone can read the tasks of the computer it is paired with: `GET /client/v1/tasks` (`tasks.list`, protocol 1.15).
+- The sidebar puts an agent that needs you first, after ARK and your pins, when the list is made; nobody jumps only for asking. A split chat says "2 of 4", so its name has room. An agent whose working chats are listed under it no longer repeats "Working".
+
+### Fixed
+
 - A send or bring back no longer replaces or deletes a file that changed while it ran: it asks Keep or Take. For a send, the other computer needs this version too. A bring back that stopped halfway no longer asks about the files it had already brought.
 - A file the other computer cannot take (a folder or a link is in the way) is named, not counted as sent, and no longer stops the terminal there from opening. Equal copies ask nothing.
 - Files that hold keys (`.env`, `*.pem`, `*.key`, SSH keys and the like) that git does not track stay on the computer where the project lives: they are not sent to another computer, and nothing brought back replaces or deletes them (ADR 0052).
 - Settings: the "Keep agents on" card no longer touches the computer card below it.
 - Renaming a chat now shows at once in other open windows.
-- A computer that cannot be connected says why in plain words, with the one button that helps. A changed identity stops and offers no way past it.
-- Removing a computer asks in place, as removing a tool server does: press Remove, then Remove?. Escape takes it back.
 
 ## [0.87.0] - 2026-12-30
 

@@ -1,3 +1,14 @@
+# Core 0.83.0: a message to a working agent on another computer is its next task (2026-12-30)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.83.0 (2026-12-30), over v0.82.0 |
+| Asked | The owner: work on ARK Cloud and on another computer feels like this one |
+| Change | ADR 0147 amendment (2026-12-29), `CHANGELOG.md` 0.83.0 |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit |
+| Limits | The words do not join the work in progress on the other computer: they are its next task |
+| Not verified | A real Desktop against ARK Cloud, two real computers, a live model |
+
 # Core 0.82.0: Now says what each agent did, HTML designs, Plugins and Skills as one screen (2026-12-29)
 
 | Item | State |

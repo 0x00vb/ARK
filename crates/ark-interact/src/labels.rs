@@ -167,6 +167,10 @@ impl Labels {
                 if action == ark_exec::RUN {
                     return run_result(summary);
                 }
+                // Its title, the summary here, is the command: the line above says it.
+                if action == "program.execute" && ok {
+                    return "Done".into();
+                }
                 if action.starts_with("process.") {
                     return process_result(summary);
                 }
@@ -637,10 +641,9 @@ fn program_approval(action: &str, input: &Value) -> Option<String> {
         return None;
     }
     let command = input.get("command").and_then(Value::as_str).unwrap_or("");
-    let lines: Vec<String> = command.lines().map(|l| format!("  {l}")).collect();
     Some(format!(
         "Run this in the project folder. Not contained: it runs as you.\n{}",
-        lines.join("\n")
+        as_written(command)
     ))
 }
 
@@ -661,8 +664,8 @@ fn process_approval(action: &str, input: &Value) -> Option<String> {
         o => format!(", then open {} in the browser", clip(o, 80)),
     };
     let out = format!(
-        "Keep this running in {place}{then}. Not contained: it runs as you.\n  {}",
-        clip(&one_line(s("command")), 200)
+        "Keep this running in {place}{then}. Not contained: it runs as you.\n{}",
+        as_written(s("command"))
     );
     Some(out)
 }
@@ -678,14 +681,16 @@ fn folder(input: &Value) -> &str {
         .trim_matches('/')
 }
 
-fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+/// A command under its approval's sentence: every line of it, nothing cut or joined.
+fn as_written(command: &str) -> String {
+    let lines: Vec<String> = command.lines().map(|l| format!("  {l}")).collect();
+    lines.join("\n")
 }
 
 /// A process call's result in one line: `Ready at http://localhost:3000/`.
 fn process_result(summary: &str) -> String {
     let first = summary.lines().next().unwrap_or("");
-    let said = first.split_once(": ").map(|(_, r)| r).unwrap_or(first);
+    let said = first.rsplit_once(": ").map(|(_, r)| r).unwrap_or(first);
     let mut c = said.chars();
     c.next()
         .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
@@ -823,6 +828,8 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
         // An agent program's own steps, in its own words ("Read File"); what it changed in
         // the folder, found when the task ends (ADR 0043).
         "program.files" => "Looking at what changed in the folder".into(),
+        // An agent program titles its command with the command itself.
+        "program.execute" => command_said(s("title")).into(),
         a if a.starts_with("program.") && !s("title").is_empty() => s("title").to_string(),
         "computer.apps" => "Listing the open apps".into(),
         "computer.active_window" => {
@@ -894,23 +901,19 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
             s("app")
         ),
         PROCESS_START => format!(
-            "Running {}{}",
-            command_name(s("command")),
+            "{}{}",
+            command_said(s("command")),
             match folder(input) {
                 "" => String::new(),
                 f => format!(" in {f}"),
             }
         ),
         PROCESS_LIST => match s("id") {
-            "" => "Checking the processes".into(),
-            id => format!("Reading the output of {id}"),
+            "" => "Checking on the commands".into(),
+            _ => "Checking on a command".into(),
         },
-        PROCESS_STOP => format!("Stopping {}", s("id")),
-        ark_exec::RUN => match (purpose(input), runtime_name(input).trim()) {
-            (Some(p), _) => clip(&p, 80),
-            (None, "") => "Running code".into(),
-            (None, r) => format!("Running {r}"),
-        },
+        PROCESS_STOP => "Stopping a command".into(),
+        ark_exec::RUN => purpose(input).map_or_else(|| "Running code".into(), |p| clip(&p, 80)),
         "diagram.create" => match s("title") {
             "" => "Drawing a diagram".into(),
             t => format!("Drawing \"{}\"", clip(t, 60)),
@@ -933,40 +936,136 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
     })
 }
 
-/// A command by its program and, for a program of many commands, which one: `git show`,
-/// `npm run dev`, `ls`. The command as written stays in the call's details and its approval.
-fn command_name(command: &str) -> String {
-    let line = one_line(command);
-    // What runs after getting to its folder.
-    let line = match line.split_once("&&") {
-        Some((cd, rest)) if cd.trim_start().starts_with("cd ") => rest,
-        _ => &line,
+/// What a command does, where its own first words make it certain.
+const COMMANDS: &[(&str, &str)] = &[
+    ("cargo test", "Running the tests"),
+    ("cargo nextest", "Running the tests"),
+    ("npm test", "Running the tests"),
+    ("npm run test", "Running the tests"),
+    ("pnpm test", "Running the tests"),
+    ("yarn test", "Running the tests"),
+    ("bun test", "Running the tests"),
+    ("go test", "Running the tests"),
+    ("node --test", "Running the tests"),
+    ("pytest", "Running the tests"),
+    ("python -m pytest", "Running the tests"),
+    ("python3 -m pytest", "Running the tests"),
+    ("cargo build", "Building"),
+    ("npm run build", "Building"),
+    ("pnpm build", "Building"),
+    ("pnpm run build", "Building"),
+    ("yarn build", "Building"),
+    ("bun run build", "Building"),
+    ("go build", "Building"),
+    ("grep", "Searching"),
+    ("rg", "Searching"),
+    ("find", "Searching"),
+    ("cat", "Reading files"),
+    ("head", "Reading files"),
+    ("tail", "Reading files"),
+    ("sed -n", "Reading files"),
+    ("git commit", "Saving a version"),
+];
+/// Options that make a program of the table change files.
+const CHANGES: &[(&str, &str)] = &[
+    ("find", "-delete"),
+    ("find", "-exec"),
+    ("find", "-ok"),
+    ("find", "-fprint"),
+    ("sed", "-i"),
+    ("sort", "-o"),
+];
+/// What only trims the output piped into it.
+const FILTERS: &[&str] = &["head", "tail", "wc", "sort", "uniq", "cut"];
+
+/// A command in plain words, never a program's name. The command as written stays in the
+/// opened step and in its approval.
+fn command_said(command: &str) -> &'static str {
+    const OTHER: &str = "Running a command";
+    let Some(commands) = simple_commands(command) else {
+        return OTHER;
     };
-    let mut words = line
-        .split_whitespace()
-        .skip_while(|w| w.contains('=') && !w.starts_with('-'));
-    let Some(program) = words.next() else {
-        return "a command".into();
-    };
-    let program = program.rsplit('/').next().unwrap_or(program);
-    let mut name = vec![program];
-    if matches!(
-        program,
-        "git" | "npm" | "pnpm" | "yarn" | "bun" | "cargo" | "docker" | "gh" | "kubectl" | "go"
-    ) {
-        while let Some(word) = words.next() {
-            // `-C folder` says where, not what.
-            if word == "-C" {
-                words.next();
-            } else if !word.starts_with('-') {
-                name.push(word);
-                if word != "run" {
-                    break;
+    let mut said = None;
+    for (piped, words) in &commands {
+        let mut words: Vec<&str> = words
+            .iter()
+            .map(String::as_str)
+            .skip_while(|w| w.contains('=') && !w.starts_with('-'))
+            .collect();
+        let Some(first) = words.first_mut() else {
+            continue;
+        };
+        *first = first.rsplit('/').next().unwrap_or(first);
+        let program = words[0];
+        // `-C folder` says where, not what.
+        if program == "git" && words.get(1) == Some(&"-C") && words.len() > 2 {
+            words.drain(1..3);
+        }
+        if CHANGES
+            .iter()
+            .any(|(p, o)| *p == program && words.iter().any(|w| w.starts_with(o)))
+        {
+            return OTHER;
+        }
+        if program == "cd"
+            || words.starts_with(&["git", "add"])
+            || (*piped && FILTERS.contains(&program))
+        {
+            continue;
+        }
+        let Some((_, does)) = COMMANDS.iter().find(|(start, _)| {
+            let mut words = words.iter();
+            start.split(' ').all(|s| words.next() == Some(&s))
+        }) else {
+            return OTHER;
+        };
+        if said.is_some_and(|said| said != *does) {
+            return OTHER;
+        }
+        said = Some(*does);
+    }
+    said.unwrap_or(OTHER)
+}
+
+/// The commands of a shell line, each as its words and whether it reads a pipe. `None` when the
+/// line does what its words do not show: writes a file, or runs a command inside another.
+fn simple_commands(line: &str) -> Option<Vec<(bool, Vec<String>)>> {
+    let mut line = line.replace("\\\n", " ");
+    for quiet in ["2>&1", "2>/dev/null", ">/dev/null", "> /dev/null"] {
+        line = line.replace(quiet, " ");
+    }
+    // The end of the line closes its last command.
+    line.push('\n');
+    let mut commands = Vec::new();
+    let (mut words, mut word) = (Vec::new(), String::new());
+    let (mut quote, mut piped) = (None, false);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('\''), c) => word.push(c),
+            (_, '`') => return None,
+            (_, '$') if chars.peek() == Some(&'(') => return None,
+            (_, '\\') => word.extend(chars.next()),
+            (Some(_), c) => word.push(c),
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '<' | '>' | '(') => return None,
+            (None, c) if c.is_whitespace() || matches!(c, ';' | '&' | '|') => {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+                if matches!(c, '\n' | ';' | '&' | '|') {
+                    let pipe = c == '|' && chars.next_if_eq(&'|').is_none();
+                    if !words.is_empty() {
+                        commands.push((piped, std::mem::take(&mut words)));
+                    }
+                    piped = pipe;
                 }
             }
+            (None, c) => word.push(c),
         }
     }
-    clip(&name.join(" "), 60)
+    quote.is_none().then_some(commands)
 }
 
 /// A turn's error as both front-ends show it. A reply the model could not fix (ADR 0050)
@@ -1196,7 +1295,7 @@ mod tests {
         );
         assert_eq!(
             l.call_label(ark_exec::RUN, &json!({ "code": code, "runtime": "python" })),
-            "Running Python"
+            "Running code"
         );
         assert_eq!(
             l.call_label(ark_exec::RUN, &json!({ "code": code })),
@@ -1231,16 +1330,76 @@ mod tests {
     }
 
     #[test]
-    fn a_command_is_named_by_what_it_does() {
-        for (command, name) in [
-            ("git -C ark show --stat HEAD; git status", "git show"),
-            ("cd web && npm run dev", "npm run dev"),
-            ("RUST_LOG=debug cargo test -p x", "cargo test"),
-            ("/bin/ls -la /tmp", "ls"),
-            ("", "a command"),
+    fn a_step_says_what_a_command_does_in_plain_words() {
+        let l = Labels::new(Vec::new());
+        for (command, said) in [
+            ("cd web && npm test", "Running the tests"),
+            (
+                "RUST_LOG=debug cargo test -p x 2>&1 | tail -5",
+                "Running the tests",
+            ),
+            ("npm run build", "Building"),
+            ("grep -rnE 'a|b;c' src | head -20", "Searching"),
+            ("sed -n 1,20p a.rs; cat b.rs", "Reading files"),
+            (
+                "git -C ark add -A && git -C ark commit -m 'a > b'",
+                "Saving a version",
+            ),
+            (
+                "git -C ark show --stat HEAD; git status",
+                "Running a command",
+            ),
+            ("cat a.txt > b.txt", "Running a command"),
+            ("cargo test && rm -rf target", "Running a command"),
+            ("find . -name x -delete", "Running a command"),
+            ("grep -l x . | xargs rm", "Running a command"),
+            ("", "Running a command"),
         ] {
-            assert_eq!(super::command_name(command), name, "{command}");
+            for (action, key) in [("process.start", "command"), ("program.execute", "title")] {
+                assert_eq!(
+                    l.call_label(action, &json!({ key: command })),
+                    said,
+                    "{command}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn a_closed_step_names_no_process_id_or_program() {
+        let l = Labels::new(Vec::new());
+        let id = json!({ "id": "p1" });
+        assert_eq!(l.call_label("process.list", &id), "Checking on a command");
+        assert_eq!(l.call_label("process.stop", &id), "Stopping a command");
+        assert_eq!(
+            l.result_detail("process.start", true, "p1 grep \"a: b\" x: ended, exit 0"),
+            "Ended, exit 0"
+        );
+        assert_eq!(l.result_detail("program.execute", true, "npm test"), "Done");
+    }
+
+    #[test]
+    fn an_approval_shows_the_whole_command_as_written() {
+        let command = format!("echo '{}'  &&\nrm -rf target", "a".repeat(300));
+        let req = ApprovalRequest {
+            invocation: None,
+            project: None,
+            action: "process.start".into(),
+            summary: String::new(),
+            risk: ark_sdk::prelude::RiskTier::Mutate,
+            input: json!({ "command": command }),
+            class: String::new(),
+            preview: String::new(),
+            agent: None,
+            task: None,
+            ask_each_time: false,
+            person_only: false,
+            cut_short: false,
+            items: Vec::new(),
+        };
+        let asked = Labels::new(Vec::new()).approval_line(&req);
+        let (_, shown) = asked.split_once('\n').unwrap();
+        assert_eq!(shown, format!("  {}", command.replace('\n', "\n  ")));
     }
 
     #[test]
@@ -1265,11 +1424,11 @@ mod tests {
         };
         assert_eq!(
             l.approval_line(&req),
-            "Keep this running in web in the project, then open /home in the browser. Not contained: it runs as you.\n  npm run dev"
+            "Keep this running in web in the project, then open /home in the browser. Not contained: it runs as you.\n  npm  run dev"
         );
         assert_eq!(
             l.call_label("process.start", &input),
-            "Running npm run dev in web"
+            "Running a command in web"
         );
         assert_eq!(
             l.result_detail(
@@ -1281,11 +1440,11 @@ mod tests {
         );
         assert_eq!(
             l.call_label("process.list", &json!({ "id": "p1" })),
-            "Reading the output of p1"
+            "Checking on a command"
         );
         assert_eq!(
             l.call_label("process.stop", &json!({ "id": "p1" })),
-            "Stopping p1"
+            "Stopping a command"
         );
     }
 

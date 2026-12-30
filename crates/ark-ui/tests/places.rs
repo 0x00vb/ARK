@@ -1471,6 +1471,8 @@ async fn an_app_job_on_the_chats_computer_reports_to_this_window() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn resources_keep_the_opening_chat_location_after_the_window_moves() {
+    // Not the shell of whoever runs the tests: its start and its line editor are theirs.
+    std::env::set_var("SHELL", "/bin/sh");
     let (dir_a, dir_b, work) = (
         tempfile::tempdir().unwrap(),
         tempfile::tempdir().unwrap(),
@@ -1611,21 +1613,12 @@ async fn resources_keep_the_opening_chat_location_after_the_window_moves() {
 
     let mut rx = a.subscribe();
     let terminal = first["session"].as_str().unwrap();
+    // A shell may show what is typed, so no command spells the text its output is found by.
     a.call(
         "resource",
         json!({
             "ref": first["ref"],
-            "operation": { "kind": "terminal_write", "input": { "data": "stty -echo\n" } },
-        }),
-    )
-    .await
-    .unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    a.call(
-        "resource",
-        json!({
-            "ref": first["ref"],
-            "operation": { "kind": "terminal_write", "input": { "data": "printf 'ARK_LOCATION_ONCE\\n'\n" } },
+            "operation": { "kind": "terminal_write", "input": { "data": "printf 'ARK_LOCATION_%s\\n' ONCE\n" } },
         }),
     )
     .await
@@ -1670,7 +1663,7 @@ async fn resources_keep_the_opening_chat_location_after_the_window_moves() {
         "resource",
         json!({
             "ref": second["ref"],
-            "operation": { "kind": "terminal_write", "input": { "data": "printf 'ONLY_SECOND_ALIAS\n'\n" } },
+            "operation": { "kind": "terminal_write", "input": { "data": "printf 'ONLY_%s_ALIAS\\n' SECOND\n" } },
         }),
     )
     .await

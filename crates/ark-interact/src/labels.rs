@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use ark_sdk::prelude::ark_core::ExecutionMode;
 use ark_sdk::prelude::ark_proc::{
-    LIST as PROCESS_LIST, START as PROCESS_START, STOP as PROCESS_STOP,
+    WeakProcesses, LIST as PROCESS_LIST, START as PROCESS_START, STOP as PROCESS_STOP,
 };
 use ark_sdk::prelude::{ark_exec, ark_files, ApprovalRequest};
 use serde_json::Value;
@@ -486,6 +486,20 @@ impl ToolLabeler for ScheduleNames {
     }
 }
 
+/// Says which command a step checks on. Its id means something only to the runtime that runs it.
+pub(crate) struct ProcessNames(pub WeakProcesses);
+
+impl ToolLabeler for ProcessNames {
+    fn call(&self, action: &str, input: &Value) -> Option<String> {
+        if action != PROCESS_LIST {
+            return None;
+        }
+        let id = input.get("id")?.as_str()?;
+        let command = self.0.upgrade()?.get(id)?.command;
+        Some(command_said(&command).1.into())
+    }
+}
+
 /// Lines of new text an approval shows.
 const PREVIEW_LINES: usize = 6;
 
@@ -829,7 +843,7 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
         // the folder, found when the task ends (ADR 0043).
         "program.files" => "Looking at what changed in the folder".into(),
         // An agent program titles its command with the command itself.
-        "program.execute" => command_said(s("title")).into(),
+        "program.execute" => command_said(s("title")).0.into(),
         a if a.starts_with("program.") && !s("title").is_empty() => s("title").to_string(),
         "computer.apps" => "Listing the open apps".into(),
         "computer.active_window" => {
@@ -902,7 +916,7 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
         ),
         PROCESS_START => format!(
             "{}{}",
-            command_said(s("command")),
+            command_said(s("command")).0,
             match folder(input) {
                 "" => String::new(),
                 f => format!(" in {f}"),
@@ -910,7 +924,7 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
         ),
         PROCESS_LIST => match s("id") {
             "" => "Checking on the commands".into(),
-            _ => "Checking on a command".into(),
+            _ => CHECKING.into(),
         },
         PROCESS_STOP => "Stopping a command".into(),
         ark_exec::RUN => purpose(input).map_or_else(|| "Running code".into(), |p| clip(&p, 80)),
@@ -936,35 +950,45 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
     })
 }
 
+/// A command in plain words: while it runs, and when a step checks on it.
+type Said = (&'static str, &'static str);
+const CHECKING: &str = "Checking on a command";
+const TESTS: Said = ("Running the tests", "Checking on the tests");
+const BUILD: Said = ("Building", "Checking on the build");
+/// For the commands a check does not name.
+const fn unnamed(running: &'static str) -> Said {
+    (running, CHECKING)
+}
+
 /// What a command does, where its own first words make it certain.
-const COMMANDS: &[(&str, &str)] = &[
-    ("cargo test", "Running the tests"),
-    ("cargo nextest", "Running the tests"),
-    ("npm test", "Running the tests"),
-    ("npm run test", "Running the tests"),
-    ("pnpm test", "Running the tests"),
-    ("yarn test", "Running the tests"),
-    ("bun test", "Running the tests"),
-    ("go test", "Running the tests"),
-    ("node --test", "Running the tests"),
-    ("pytest", "Running the tests"),
-    ("python -m pytest", "Running the tests"),
-    ("python3 -m pytest", "Running the tests"),
-    ("cargo build", "Building"),
-    ("npm run build", "Building"),
-    ("pnpm build", "Building"),
-    ("pnpm run build", "Building"),
-    ("yarn build", "Building"),
-    ("bun run build", "Building"),
-    ("go build", "Building"),
-    ("grep", "Searching"),
-    ("rg", "Searching"),
-    ("find", "Searching"),
-    ("cat", "Reading files"),
-    ("head", "Reading files"),
-    ("tail", "Reading files"),
-    ("sed -n", "Reading files"),
-    ("git commit", "Saving a version"),
+const COMMANDS: &[(&str, Said)] = &[
+    ("cargo test", TESTS),
+    ("cargo nextest", TESTS),
+    ("npm test", TESTS),
+    ("npm run test", TESTS),
+    ("pnpm test", TESTS),
+    ("yarn test", TESTS),
+    ("bun test", TESTS),
+    ("go test", TESTS),
+    ("node --test", TESTS),
+    ("pytest", TESTS),
+    ("python -m pytest", TESTS),
+    ("python3 -m pytest", TESTS),
+    ("cargo build", BUILD),
+    ("npm run build", BUILD),
+    ("pnpm build", BUILD),
+    ("pnpm run build", BUILD),
+    ("yarn build", BUILD),
+    ("bun run build", BUILD),
+    ("go build", BUILD),
+    ("grep", unnamed("Searching")),
+    ("rg", unnamed("Searching")),
+    ("find", unnamed("Searching")),
+    ("cat", unnamed("Reading files")),
+    ("head", unnamed("Reading files")),
+    ("tail", unnamed("Reading files")),
+    ("sed -n", unnamed("Reading files")),
+    ("git commit", unnamed("Saving a version")),
 ];
 /// Options that make a program of the table change files.
 const CHANGES: &[(&str, &str)] = &[
@@ -980,8 +1004,8 @@ const FILTERS: &[&str] = &["head", "tail", "wc", "sort", "uniq", "cut"];
 
 /// A command in plain words, never a program's name. The command as written stays in the
 /// opened step and in its approval.
-fn command_said(command: &str) -> &'static str {
-    const OTHER: &str = "Running a command";
+fn command_said(command: &str) -> Said {
+    const OTHER: Said = ("Running a command", CHECKING);
     let Some(commands) = simple_commands(command) else {
         return OTHER;
     };
@@ -1724,5 +1748,30 @@ mod tests {
             a.call_label("manuscript.read", &json!({ "file": "x" })),
             "Reading x"
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_step_that_checks_on_a_command_says_which() {
+        use ark_sdk::prelude::ark_proc::{Processes, Start};
+        let dir = tempfile::tempdir().unwrap();
+        let processes = Processes::open(dir.path().join("processes")).unwrap();
+        let l = Labels::new(vec![Arc::new(ProcessNames(processes.downgrade()))]);
+        let label = |id: &str| l.call_label("process.list", &json!({ "id": id }));
+        // The folder is empty, so cargo ends at once: the words come from the command.
+        for (command, said) in [
+            ("cargo test", "Checking on the tests"),
+            ("cargo build", "Checking on the build"),
+            ("sleep 1", "Checking on a command"),
+        ] {
+            let start = Start {
+                command: command.into(),
+                ..Default::default()
+            };
+            let id = processes.start(dir.path(), &start).await.unwrap().id;
+            assert_eq!(label(&id), said, "{command}");
+        }
+        assert_eq!(label("gone"), "Checking on a command");
+        processes.stop_all().await;
     }
 }

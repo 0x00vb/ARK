@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A step that checks on a running command says which, where known: the tests or the build.
+
 ## [0.85.0] - 2026-12-30
 
 ### Added

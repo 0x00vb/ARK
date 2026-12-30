@@ -285,6 +285,9 @@ impl App {
         let mut labelers = self.labelers;
         // A schedule's change names the schedule it is about.
         labelers.push(Arc::new(crate::labels::ScheduleNames(ark.clone())));
+        if let Some(p) = ark.processes() {
+            labelers.push(Arc::new(crate::labels::ProcessNames(p.downgrade())));
+        }
         let mut ix = Interaction {
             info: AppInfo {
                 name: self.name,

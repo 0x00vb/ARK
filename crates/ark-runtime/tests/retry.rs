@@ -21,6 +21,8 @@ enum Step {
     Fail(fn() -> ProviderError),
     /// Stream some text, then fail.
     TextThenFail(&'static str, fn() -> ProviderError),
+    /// Only a tool call: the empty piece a provider sends when the reply starts.
+    ToolOnly(Completion),
 }
 
 struct Flaky {
@@ -65,6 +67,10 @@ impl Provider for Flaky {
                 if !c.content.is_empty() {
                     on_text(&c.content);
                 }
+                Ok(c)
+            }
+            Some(Step::ToolOnly(c)) => {
+                on_text("");
                 Ok(c)
             }
             Some(Step::Fail(e)) => Err(e()),
@@ -157,6 +163,9 @@ struct Seen {
     /// Text as a front-end that takes withdrawn text back shows it.
     text: String,
     withdrawn: Vec<String>,
+    /// Whether each model call had a first-token time.
+    timed: Vec<bool>,
+    empty_pieces: usize,
     model_retries: Vec<u32>,
     /// Streamed text, withdrawals, retries and the answer, in order.
     order: Vec<String>,
@@ -185,6 +194,8 @@ async fn run(
         text: String::new(),
         withdrawn: vec![],
         model_retries: vec![],
+        timed: Vec::new(),
+        empty_pieces: 0,
         order: vec![],
     };
     let out = Harness::new(ModelRouter::single(p))
@@ -204,6 +215,7 @@ async fn run(
                     seen.retries.push(attempt)
                 }
                 HarnessEvent::TextDelta { text } => {
+                    seen.empty_pieces += usize::from(text.is_empty());
                     seen.order.push(format!("text {text}"));
                     seen.text.push_str(&text)
                 }
@@ -216,7 +228,14 @@ async fn run(
                 HarnessEvent::Answer { text, streamed } => seen
                     .order
                     .push(format!("answer {text} streamed={streamed}")),
-                HarnessEvent::ModelCall { retries, .. } => seen.model_retries.push(retries),
+                HarnessEvent::ModelCall {
+                    retries,
+                    first_token_ms,
+                    ..
+                } => {
+                    seen.model_retries.push(retries);
+                    seen.timed.push(first_token_ms.is_some());
+                }
                 _ => {}
             },
         )
@@ -238,6 +257,21 @@ async fn transient_failures_are_retried_and_reported() {
     assert_eq!(seen.model_retries, vec![2]);
     assert_eq!(out.metrics.provider_retries, 2);
     assert_eq!(m.calls.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn a_reply_with_only_a_tool_call_has_a_first_token_time() {
+    let mut call = answer("");
+    call.tool_calls = vec![ToolCall {
+        id: "c1".into(),
+        name: "no.such".into(),
+        arguments: json!({}),
+    }];
+    let m = Flaky::new(vec![Step::ToolOnly(call), Step::Ok(answer("done"))]);
+    let (out, seen, _) = run(m, fast_policy(0), None).await;
+    assert_eq!(out.unwrap().answer, "done");
+    assert_eq!(seen.timed, vec![true, true]);
+    assert_eq!(seen.empty_pieces, 0, "an empty piece is not shown");
 }
 
 #[tokio::test]

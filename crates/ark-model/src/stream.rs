@@ -80,6 +80,7 @@ impl AnthropicFold {
                 self.start_usage = ev["message"]["usage"].clone();
             }
             "content_block_start" => {
+                on_text("");
                 let block = &ev["content_block"];
                 if block["type"] == "tool_use" {
                     let idx = ev["index"].as_u64().unwrap_or(0) as usize;
@@ -175,6 +176,8 @@ impl OpenAiFold {
                     .to_string(),
             });
         }
+        // Any chunk, a tool call's or reasoning's too, marks when the reply started.
+        on_text("");
         let delta = &chunk["choices"][0]["delta"];
         if let Some(t) = delta.get("content").and_then(|c| c.as_str()) {
             if !t.is_empty() {
@@ -252,6 +255,7 @@ impl OllamaFold {
                 detail: err.to_string(),
             });
         }
+        on_text("");
         let msg = &chunk["message"];
         if let Some(t) = msg.get("content").and_then(|c| c.as_str()) {
             if !t.is_empty() {
@@ -583,6 +587,19 @@ mod tests {
         assert_eq!(*seen.lock().unwrap(), "The answer.");
         assert_eq!(c.tool_calls[0].name, "clock.now");
         assert_eq!(c.usage, Usage::measured(80, 6));
+    }
+
+    #[test]
+    fn every_fold_marks_the_start_of_a_reply_that_only_calls_a_tool() {
+        let starts = std::sync::Mutex::new(Vec::new());
+        let sink = |t: &str| starts.lock().unwrap().push(t.to_string());
+        let tool = json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"clock__now"}});
+        AnthropicFold::default().feed(&tool, &sink).unwrap();
+        let call = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a"}]}}]});
+        OpenAiFold::default().feed(&call, &sink).unwrap();
+        let thinking = json!({"message":{"content":"","thinking":"hm"},"done":false});
+        OllamaFold::default().feed(&thinking, &sink).unwrap();
+        assert_eq!(*starts.lock().unwrap(), ["", "", ""]);
     }
 
     // The pieces are the ones Claude Code streamed for a structured reply (2026-10-03,

@@ -2419,7 +2419,7 @@ impl Harness {
                     _ = cancel::wait_either(&self.cancel, &self.stopping) => return Ok(None),
                     Some(text) = rx.recv() => {
                         first_token_ms.get_or_insert(attempt_started.elapsed().as_millis() as u64);
-                        if stream {
+                        if stream && !text.is_empty() {
                             shown.push_str(&text);
                             on_event(HarnessEvent::TextDelta { text });
                         }
@@ -2429,7 +2429,7 @@ impl Harness {
             };
             while let Ok(text) = rx.try_recv() {
                 first_token_ms.get_or_insert(attempt_started.elapsed().as_millis() as u64);
-                if stream {
+                if stream && !text.is_empty() {
                     shown.push_str(&text);
                     on_event(HarnessEvent::TextDelta { text });
                 }

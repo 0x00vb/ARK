@@ -1433,7 +1433,13 @@ struct ClaudeReply {
 }
 
 impl ClaudeReply {
-    fn feed(&mut self, ev: &Value, on_text: Option<TextSink<'_>>) {
+    fn feed(&mut self, ev: &Value, mut on_text: Option<TextSink<'_>>) {
+        // Thinking or a tool call began: an empty piece marks when the reply started.
+        if ev["type"] == "content_block_start" {
+            if let Some(f) = on_text.as_mut() {
+                f("");
+            }
+        }
         match ev["type"].as_str() {
             Some("content_block_start") if ev["content_block"]["type"] == "tool_use" => {
                 if ev["content_block"]["name"] == "StructuredOutput" {
@@ -2809,6 +2815,18 @@ pub async fn refresh_codex_usage(account: Option<&crate::accounts::ModelAccount>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn claude_marks_the_start_of_thinking_and_of_a_tool_call() {
+        let starts = std::sync::Mutex::new(Vec::new());
+        let sink = |t: &str| starts.lock().unwrap().push(t.to_string());
+        let mut reply = ClaudeReply::default();
+        for kind in ["thinking", "tool_use"] {
+            let ev = json!({"type":"content_block_start","index":0,"content_block":{"type":kind}});
+            reply.feed(&ev, Some(&sink));
+        }
+        assert_eq!(*starts.lock().unwrap(), ["", ""]);
+    }
+
     use super::*;
 
     /// OpenCode's own installer puts it in `~/.opencode/bin`, which no `PATH` of a service

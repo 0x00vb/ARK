@@ -329,7 +329,10 @@ impl LentModel {
         );
         let sent = AtomicBool::new(false);
         let sink = |t: &str| {
-            sent.store(true, Ordering::Relaxed);
+            // An empty piece shows nothing, so another computer may still take the call.
+            if !t.is_empty() {
+                sent.store(true, Ordering::Relaxed);
+            }
             on_text(t)
         };
         let mut away = None;

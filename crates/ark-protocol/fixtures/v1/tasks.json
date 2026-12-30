@@ -6,10 +6,9 @@
       "project": "Website",
       "title": "Publish the new price list",
       "note": "",
-      "state": "todo",
+      "status": "todo",
       "owner": null,
       "blocked": null,
-      "run": null,
       "due": null,
       "updatedMs": 1798588800000
     }

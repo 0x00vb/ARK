@@ -76,10 +76,12 @@ pub(crate) async fn tasks(host: &Arc<Host>) -> anyhow::Result<Value> {
             continue;
         };
         for item in board["items"].as_array().into_iter().flatten() {
+            // An older computer sends no status.
+            let status = item.get("status").unwrap_or(&item["state"]);
             let row = json!({
                 "id": item["id"], "projectId": id, "project": name,
                 "title": item["title"], "note": item["note"].as_str().unwrap_or_default(),
-                "status": item["status"], "owner": item["owner"], "blocked": item["blocked"],
+                "status": status, "owner": item["owner"], "blocked": item["blocked"],
                 "due": item["due"], "updatedMs": item["updated_ms"],
             });
             if item["state"] == "done" {

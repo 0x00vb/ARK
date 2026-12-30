@@ -1617,15 +1617,8 @@
         "projectId": {
           "type": "string"
         },
-        "run": {
-          "description": "The state of the last task run for it.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "state": {
-          "description": "`todo`, `doing` or `done`.",
+        "status": {
+          "description": "`todo`, `doing`, `ask` (it waits for the person), `stopped` or `done`.",
           "type": "string"
         },
         "title": {
@@ -1643,7 +1636,7 @@
         "project",
         "title",
         "note",
-        "state",
+        "status",
         "updatedMs"
       ],
       "type": "object"

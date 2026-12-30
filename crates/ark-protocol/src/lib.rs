@@ -496,13 +496,11 @@ wire!(
         project: String,
         title: String,
         note: String,
-        /// `todo`, `doing` or `done`.
-        state: String,
+        /// `todo`, `doing`, `ask` (it waits for the person), `stopped` or `done`.
+        status: String,
         owner: Option<String>,
         /// Why it cannot go on, in words for a person.
         blocked: Option<String>,
-        /// The state of the last task run for it.
-        run: Option<String>,
         due: Option<String>,
         updated_ms: u64,
     }

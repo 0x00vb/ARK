@@ -1141,8 +1141,7 @@ public struct TaskRow: Codable, Equatable, Sendable {
     public let owner: String?
     public let project: String
     public let projectId: String
-    public let run: String?
-    public let state: String
+    public let status: String
     public let title: String
     public let updatedMs: Int
 
@@ -1154,8 +1153,7 @@ public struct TaskRow: Codable, Equatable, Sendable {
         owner: String? = nil,
         project: String,
         projectId: String,
-        run: String? = nil,
-        state: String,
+        status: String,
         title: String,
         updatedMs: Int
     ) {
@@ -1166,8 +1164,7 @@ public struct TaskRow: Codable, Equatable, Sendable {
         self.owner = owner
         self.project = project
         self.projectId = projectId
-        self.run = run
-        self.state = state
+        self.status = status
         self.title = title
         self.updatedMs = updatedMs
     }

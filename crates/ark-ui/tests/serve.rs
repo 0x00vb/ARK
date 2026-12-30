@@ -5116,6 +5116,8 @@ async fn board(runtime: &PhoneRuntime, project: &str, op: &str, input: Value) ->
 async fn task_items(runtime: &PhoneRuntime) -> Vec<Value> {
     let (status, body) = runtime.phone.get("/client/v1/tasks").await;
     assert!(status.contains("200"), "{status} {body}");
+    let typed: ark_protocol::TaskList = serde_json::from_value(body.clone()).unwrap();
+    assert_eq!(json!(typed), body);
     body["items"].as_array().unwrap().clone()
 }
 

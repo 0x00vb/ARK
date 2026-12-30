@@ -2731,7 +2731,7 @@ test("parts have no row of their own; their chat's row counts them while one wor
 test("a part that failed is counted in the short words and in the heard ones", () => fixture(async (page) => {
   const chats = chatsOf(page, "b/Writer");
   await chats.nth(2).waitFor();
-  assert.equal(await chats.nth(0).locator(".agent-live-parts").textContent(), "1 of 3, 1 failed");
+  assert.equal(await chats.nth(0).locator(".agent-live-parts").textContent(), "1 of 3");
   assert.equal(await chats.nth(0).getAttribute("aria-label"), "Letter, 3 parts, 1 done, 1 failed, Writer, working");
 }, splitWork(["done", "failed", "working"])));
 

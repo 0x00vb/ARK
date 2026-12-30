@@ -118,7 +118,7 @@ function partsSaid(parts) {
   if (!parts?.some((part) => part.state === "working" || part.state === "needs_you")) return null;
   const count = (state) => parts.filter((part) => part.state === state).length;
   const ended = ["failed", "stopped"].filter(count).map((state) => `, ${count(state)} ${state}`).join("");
-  return { short: `${count("done")} of ${parts.length}${ended}`, full: `${parts.length} ${parts.length === 1 ? "part" : "parts"}, ${count("done")} done${ended}` };
+  return { short: `${count("done")} of ${parts.length}`, full: `${parts.length} ${parts.length === 1 ? "part" : "parts"}, ${count("done")} done${ended}` };
 }
 const usedAt = (chat) => (chat.updated_at ? Date.parse(chat.updated_at) : Infinity);
 /// A group and an agent program have one chat, which their own row opens.

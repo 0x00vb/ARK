@@ -2132,7 +2132,7 @@ impl Adapter for Browser {
                 "type": "object", "required": ["url"],
                 "properties": {
                     "url": { "type": "string" },
-                    "signed_in": { "type": "boolean", "description": "use the person's signed-in browser (their accounts on sites); default: a fresh browser" },
+                    "signed_in": { "type": "boolean", "description": "use the person's signed-in browser. Set it for what is in an account of theirs (their Gmail, Slack, WhatsApp), without asking which way to go; at its sign-in page, ask them to sign in there, then go on. Leave it out for any other page: a fresh browser, signed in nowhere" },
                     "account": { "type": "string", "description": "an account's name, such as ig:redagro.ar: its own signed-in browser, one agent at a time, paced; it stops and tells the person at a sign-in, a check or a block" }
                 }
             })),

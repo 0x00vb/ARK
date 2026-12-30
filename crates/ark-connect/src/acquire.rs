@@ -44,7 +44,7 @@ impl AcquisitionProvider for Connections {
             return None;
         }
         let mut s = String::from(
-            "Not connected yet. When the task needs one, call acquire_capability with its name; the person connects it in a click:",
+            "Not connected yet. When the task needs one, call acquire_capability with its name; the person connects it in a click. Each does only what its line says; for the rest of that account use the tools you have, or say what is missing:",
         );
         for c in open {
             s.push_str(&format!("\n- {}: {}", c.id, c.says));
@@ -60,7 +60,7 @@ impl AcquisitionProvider for Connections {
                 c.tools.join(".*, ")
             ),
             Some(c) => format!(
-                "{} ({}) is not connected. acquire_capability with need \"{}\" asks the person to connect it.",
+                "{} ({}) is not connected. acquire_capability with need \"{}\" asks the person to connect it. It does only that: for anything else in the account use the tools you have, or say what is missing.",
                 c.label, c.says, c.id
             ),
             None => format!("no capability matches `{need}`."),
@@ -140,6 +140,13 @@ mod tests {
         assert!(c.capability_for("computer").is_none());
         assert!(!c.knows("Computer"));
         assert!(c.find("mail").await.contains("not connected"));
+        // Mail only sends: asked to read mail, the agent is not sent to a sign-in that cannot.
+        let read = c.find("read my gmail").await;
+        assert!(
+            read.contains("send email") && read.contains("It does only that"),
+            "{read}"
+        );
+        assert!(offer.contains("only what its line says"), "{offer}");
         let r = c.acquire("mail", false).await;
         assert!(!r.changed && r.tools.is_empty() && r.summary.contains("did not connect"));
         let r = c.acquire("mail", true).await;

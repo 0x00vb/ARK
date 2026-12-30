@@ -663,6 +663,20 @@ async fn a_project_opens_the_pages_its_processes_serve_and_nothing_else_here() {
     );
 }
 
+/// An agent told "read my Gmail" learns from the action itself which browser holds the person's
+/// accounts, and who signs in.
+#[test]
+fn open_says_the_persons_accounts_are_in_the_signed_in_browser() {
+    let dir = tempfile::tempdir().unwrap();
+    let actions = BrowserService::new(dir.path()).for_owner("alice").actions();
+    let open = actions.iter().find(|a| a.name == OPEN).unwrap();
+    let says = open.input_schema["properties"]["signed_in"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(says.contains("what is in an account of theirs"), "{says}");
+    assert!(says.contains("ask them to sign in there"), "{says}");
+}
+
 #[test]
 fn screenshot_is_listed_as_an_observe_action() {
     let dir = tempfile::tempdir().unwrap();

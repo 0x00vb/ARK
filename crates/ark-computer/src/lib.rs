@@ -2078,7 +2078,7 @@ impl Adapter for Computer {
             .volatile()
             .grant_per(GRANT, &[]).ask_once_a_turn()
             .with_input_schema(json!({ "type": "object", "required": ["app"], "properties": { "app": app() } })),
-            ActionDescriptor::new(OPEN, "start an app on this computer, or find it if it is open. When the person names an app, use it here, not its website", RiskTier::Mutate)
+            ActionDescriptor::new(OPEN, "start an app on this computer, or find it if it is open. When the person names an app, use it here, not its website; one that is not installed: its website", RiskTier::Mutate)
                 .grant_per(GRANT, &[]).ask_once_a_turn()
                 .with_input_schema(json!({ "type": "object", "required": ["app"], "properties": { "app": app() } })),
             ActionDescriptor::new(CLICK, "press an element of an app (a button, a link, a row, an item), by its number and name; double opens it (a file, a chat), right shows its menu", RiskTier::Mutate)
@@ -2712,7 +2712,7 @@ impl ark_runtime::AcquisitionProvider for TurnOn {
     fn offer(&self) -> Option<String> {
         (!self.svc.is_on()).then(|| {
             "Off until the person turns it on. When the task needs it, call acquire_capability with its name; the person allows it in a click:\n\
-- computer: use the apps on this computer (open one, read its window, click and type in it). When the person names an app, use the app, not its website".into()
+- computer: use the apps on this computer (open one, read its window, click and type in it). When the person names an app, use the app, not its website. An account of theirs that a site opens too (mail, messages) needs no Computer: use the browser's signed_in if you have it".into()
         })
     }
 

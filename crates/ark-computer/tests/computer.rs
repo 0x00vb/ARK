@@ -1871,10 +1871,12 @@ async fn the_computer_is_off_until_the_person_turns_it_on_and_remembers_it() {
 
     let ask = src.acquisition(&owner).expect("an owner can ask for it");
     assert!(ask.active() && ask.asks_a_person("computer"));
-    assert!(ask
-        .offer()
-        .unwrap()
-        .contains("- computer: use the apps on this computer"));
+    let offer = ask.offer().unwrap();
+    assert!(
+        offer.contains("- computer: use the apps on this computer"),
+        "{offer}"
+    );
+    assert!(offer.contains("needs no Computer"), "{offer}");
     assert!(ask.find("computer").await.contains("is off"));
 
     let no = ask.acquire("computer", false).await;

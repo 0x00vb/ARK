@@ -447,12 +447,20 @@ impl Processes {
             .map(|p| ark_tools::clip::tail(&p.text().0, chars))
     }
 
+    /// [`output`](Processes::output) for an agent: a cut end says so.
+    pub fn marked_output(&self, id: &str, chars: usize) -> Option<String> {
+        self.find(id).map(|p| {
+            let (text, whole) = p.text();
+            ark_tools::clip::marked_tail(&text, chars, whole)
+        })
+    }
+
     /// The output of a command that has ended: its start and its end. Only the end when
     /// the start is no longer kept, so that line numbers are never wrong.
     pub fn result(&self, id: &str, chars: usize) -> Option<String> {
         self.find(id).map(|p| match p.text() {
             (text, true) => ark_tools::clip::ends(&text, chars),
-            (text, false) => ark_tools::clip::tail(&text, chars),
+            (text, false) => ark_tools::clip::marked_tail(&text, chars, false),
         })
     }
 

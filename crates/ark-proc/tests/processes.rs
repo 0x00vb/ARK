@@ -131,6 +131,38 @@ async fn a_process_that_ends_early_says_how_with_its_output() {
 }
 
 #[tokio::test]
+async fn a_cut_end_says_so_to_an_agent_while_running_and_once_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = service(dir.path());
+    let running = p
+        .start(dir.path(), &start("seq 1 200; sleep 30"))
+        .await
+        .unwrap();
+    for _ in 0..200 {
+        if p.output(&running.id, 2000).unwrap().ends_with("200\n") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let out = p.marked_output(&running.id, 100).unwrap();
+    assert!(
+        out.starts_with("[191 lines not shown (lines 1 to 191)]\n192\n"),
+        "{out}"
+    );
+    assert!(p.output(&running.id, 100).unwrap().starts_with("176\n"));
+    p.stop(&running.id).await;
+
+    // More than is kept: the start is gone, so no number is claimed.
+    let ended = p.start(dir.path(), &start("seq 1 100000")).await.unwrap();
+    p.wait_end(&ended.id, Duration::from_secs(20))
+        .await
+        .unwrap();
+    let out = p.result(&ended.id, 200).unwrap();
+    assert!(out.starts_with("[earlier lines not shown]\n"), "{out}");
+    assert!(out.ends_with("100000\n") && out.len() <= 200, "{out}");
+}
+
+#[tokio::test]
 async fn stop_ends_the_process_and_everything_it_started() {
     let dir = tempfile::tempdir().unwrap();
     let p = service(dir.path());

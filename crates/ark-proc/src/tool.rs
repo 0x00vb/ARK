@@ -41,7 +41,7 @@ impl ProcessTool {
     /// The last `tail` characters of a command that still runs, the result of one that ended.
     fn shown(&self, info: &Info, tail: usize) -> String {
         match info.state {
-            State::Running | State::Ready => self.0.output(&info.id, tail),
+            State::Running | State::Ready => self.0.marked_output(&info.id, tail),
             _ => self.0.result(&info.id, RESULT),
         }
         .unwrap_or_default()

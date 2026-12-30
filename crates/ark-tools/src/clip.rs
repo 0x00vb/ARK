@@ -63,6 +63,28 @@ pub fn tail(text: &str, max: usize) -> String {
     }
 }
 
+/// [`tail`] for what a model reads: a cut end starts with a line saying how much is missing,
+/// counted in `max` (64 or more). `whole` is false when the start of the output is already
+/// gone: the line then gives no number.
+pub fn marked_tail(text: &str, max: usize, whole: bool) -> String {
+    let count = text.chars().count();
+    if whole && count <= max {
+        return text.to_string();
+    }
+    // 64 holds the line below with any count.
+    let kept = tail(text, max.saturating_sub(64));
+    let gone = &text[..text.len() - kept.len()];
+    let note = if !whole {
+        "[earlier lines not shown]".to_string()
+    } else if gone.ends_with('\n') {
+        let n = gone.matches('\n').count();
+        format!("[{n} lines not shown (lines 1 to {n})]")
+    } else {
+        format!("[{} characters not shown]", gone.chars().count())
+    };
+    format!("{note}\n{kept}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,5 +104,22 @@ mod tests {
         assert!(out.contains("[420 characters not shown]"), "{out}");
         assert_eq!(tail(&one, 7), "€".repeat(7));
         assert_eq!(ends("corto ñ", 80), "corto ñ");
+    }
+
+    #[test]
+    fn a_marked_tail_says_what_is_missing_within_the_limit() {
+        let line = "año ñandú €\n";
+        let out = marked_tail(&line.repeat(100), 100, true);
+        let note = "[97 lines not shown (lines 1 to 97)]\n";
+        assert_eq!(out, format!("{note}{}", line.repeat(3)));
+        assert!(out.chars().count() <= 100);
+        let out = marked_tail(&"€".repeat(500), 100, true);
+        let note = "[464 characters not shown]\n";
+        assert_eq!(out, format!("{note}{}", "€".repeat(36)));
+        assert_eq!(marked_tail("corto ñ\n", 80, true), "corto ñ\n");
+        let note = "[earlier lines not shown]\n";
+        assert_eq!(marked_tail(line, 80, false), format!("{note}{line}"));
+        let out = marked_tail(&line.repeat(100), 100, false);
+        assert_eq!(out, format!("{note}{}", line.repeat(3)));
     }
 }

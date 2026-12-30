@@ -2453,6 +2453,100 @@ async fn turn(
     }
 }
 
+/// A runtime with `scribe`, whose changes wait for an answer.
+async fn with_scribe(dir: &std::path::Path) -> Client {
+    let host = open_with(dir, Arc::new(AtomicUsize::new(0)), learning_model()).await;
+    host.call(
+        "spawn_agent",
+        json!({ "spec": { "name": "scribe", "tools": ["notes.*"], "allow_mutate": true } }),
+    )
+    .await
+    .unwrap();
+    host
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denial_on_a_chat_card_is_learned() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = with_scribe(dir.path()).await;
+    let mut rx = host.subscribe();
+    let chat = asking_chat(&host, "scribe").await;
+    let (_, ask) = waiting_task(&host, &mut rx, &chat, "save the notes").await;
+    host.call(
+        "chat_approve",
+        json!({ "session": chat, "id": ask, "decision": "deny" }),
+    )
+    .await
+    .unwrap();
+    task_end(&mut rx).await;
+    assert_eq!(learned(dir.path()), ["denied"]);
+}
+
+/// A call on the project of the open chat, as the Work page makes it.
+async fn on_project(host: &Client, operation: &str, input: Value) -> Value {
+    let location = host.call("summary", json!({})).await.unwrap()["location"].clone();
+    host.call(
+        "resource",
+        json!({
+            "ref": { "location": location, "kind": "project", "id": "" },
+            "operation": { "kind": operation, "input": input },
+        }),
+    )
+    .await
+    .unwrap()
+}
+
+/// A ticket given to `scribe` that waits on an approval: the ticket and the question's id.
+async fn waiting_ticket(
+    host: &Client,
+    rx: &mut tokio::sync::broadcast::Receiver<Value>,
+    request: &str,
+) -> (Value, Value) {
+    let receipt = on_project(
+        host,
+        "work_admit",
+        json!({ "request_id": request, "target": { "kind": "agent", "name": "scribe" },
+            "task": { "objective": "save the notes" } }),
+    )
+    .await;
+    host.call(
+        "chat_execution_mode",
+        json!({ "session": receipt["conversation"], "mode": "manual", "revision": 0 }),
+    )
+    .await
+    .unwrap();
+    on_project(host, "work_execute", json!({ "receipt": receipt["id"] })).await;
+    let ask = wait_for(rx, "ticket approval", |v| v["kind"] == "approval").await;
+    (receipt["work"].clone(), ask["id"].clone())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denial_on_a_ticket_is_learned() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = with_scribe(dir.path()).await;
+    let mut rx = host.subscribe();
+    let (work, ask) = waiting_ticket(&host, &mut rx, "deny").await;
+    on_project(
+        &host,
+        "work_answer",
+        json!({ "work": work, "id": ask, "decision": "deny" }),
+    )
+    .await;
+    task_end(&mut rx).await;
+    assert_eq!(learned(dir.path()), ["denied"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_on_a_ticket_is_learned() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = with_scribe(dir.path()).await;
+    let mut rx = host.subscribe();
+    let (work, _) = waiting_ticket(&host, &mut rx, "stop").await;
+    on_project(&host, "work_cancel", json!({ "work": work })).await;
+    task_end(&mut rx).await;
+    assert_eq!(learned(dir.path()), ["stopped"]);
+}
+
 /// ADR 0166: what the person does is kept as a signal at the operations they use, once each, and
 /// nowhere else: not in the terminal's `control`, not in what an agent or a plain chat does.
 #[tokio::test(flavor = "multi_thread")]

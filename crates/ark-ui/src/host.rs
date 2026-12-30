@@ -35,6 +35,7 @@ impl Drop for ActionRequestFence {
 }
 
 pub(crate) mod agent_conversations;
+mod answer;
 mod client_creation;
 mod client_ops;
 pub(crate) use client_ops::{ClientUploadError, CLIENT_UPLOAD_BYTES, CLIENT_UPLOAD_PART_BYTES};
@@ -53,6 +54,7 @@ use crate::resource::{
     ResourceRef, ResourceSubscribers,
 };
 use agent_conversations::MessageInput;
+use answer::{Asked, Within};
 use ark_interact::activity::describe;
 use ark_interact::ark_orchestrate::{AgentSpec, Orchestrator, TaskSpec};
 use ark_interact::inspect::{
@@ -67,7 +69,7 @@ use ark_interact::{
 };
 use ark_sdk::prelude::ark_connect::vault::{self, Fields, SecretValue, Vault, VaultError};
 use ark_sdk::prelude::ark_core::{ExecutionMode, Focus, SessionId};
-use ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer, SignInHeld, SIGN_IN_GRANT};
+use ark_sdk::prelude::ark_runtime::per_agent::{serving, serving_peer, SignInHeld};
 use ark_sdk::prelude::ark_runtime::{
     instructions, learn::Signal, Expect, Restored, STATE_DIGEST_ITEMS,
 };
@@ -76,6 +78,7 @@ use base64::Engine as _;
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use stop::stop_turn;
 use tokio::sync::{broadcast, mpsc, oneshot};
 
 /// How long a stop waits for the task to end before it answers that it is stopping.
@@ -97,6 +100,7 @@ pub use quiet::Blocker;
 mod reach;
 mod sections;
 mod send;
+mod stop;
 mod team;
 mod turn;
 mod write_order;
@@ -1304,6 +1308,20 @@ impl From<anyhow::Error> for ClientMutationError {
     }
 }
 
+/// Check `key` with its provider and keep it. The reply names what is saved, never a key.
+async fn save_key(
+    keys: &ark_interact::ark_sdk::prelude::ark_connect::ApiKeys,
+    provider: &str,
+    key: &str,
+) -> anyhow::Result<Value> {
+    keys.save(provider, key).await?;
+    let mut reply = json!({ "saved": keys.saved() });
+    if provider == "opencode-go" {
+        reply["verified"] = json!(false);
+    }
+    Ok(reply)
+}
+
 /// What one resource operation works on, passed to the function that answers it.
 struct ResourceCall {
     r: ResourceRef,
@@ -1313,16 +1331,6 @@ struct ResourceCall {
     scope: ProjectId,
     workspace: std::path::PathBuf,
     input: Value,
-}
-
-/// A sign-in with a kept login is answered on this computer or by the person's own signed-in
-/// client, never by another computer's hub or team (ADR 0179).
-fn answered_here(class: Option<&str>) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        !serving_peer() || !class.is_some_and(|c| c.starts_with(SIGN_IN_GRANT)),
-        "a sign-in with a kept login is answered on this computer"
-    );
-    Ok(())
 }
 
 impl Host {
@@ -4797,68 +4805,48 @@ impl Host {
                         .collect();
                     anyhow::ensure!(conversations.len() <= 1, "choose the execution to stop");
                     let conversation = entry.item.conversation.as_deref();
-                    for task in entry.tasks.iter().filter(|task| {
-                        !task.state.is_final()
-                            && (selected.is_none() || task.conversation.as_deref() == conversation)
-                    }) {
-                        o.cancel(&task.id)?;
-                    }
-                    if let Some(session) = conversation {
-                        if let Some(conv) = self.conv_of(session) {
-                            if let Some(running) = conv.running.lock().unwrap().as_ref() {
-                                running.ctl.cancel.cancel();
-                            }
-                        }
-                    }
                     for (receipt, _, _) in entry.general.iter().filter(|(receipt, _, _)| {
                         selected.is_none() || Some(receipt.conversation.as_str()) == conversation
                     }) {
                         o.cancel_unstarted_general_work(&receipt.id)?;
                     }
+                    // Asked together, so the person waits once and not once per task.
+                    let tasks = entry.tasks.iter().filter(|task| {
+                        !task.state.is_final()
+                            && (selected.is_none() || task.conversation.as_deref() == conversation)
+                    });
+                    let tasks = tasks.map(|task| self.stop_task(&o, &task.id));
+                    let running = conversation.and_then(|session| self.conv_of(session));
+                    let turn = async {
+                        match &running {
+                            Some(conv) => tokio::time::timeout(CANCEL_WAIT, stop_turn(conv))
+                                .await
+                                .map_or(Ok(()), |stopped| stopped.map(drop)),
+                            None => Ok(()),
+                        }
+                    };
+                    let (tasks, turn) = tokio::join!(futures::future::join_all(tasks), turn);
+                    for stopped in tasks.into_iter().flatten() {
+                        stopped?;
+                    }
+                    turn?;
                     return Ok(json!({}));
                 }
                 let decision: ApprovalDecision = serde_json::from_value(input["decision"].clone())?;
-                if let Some(question) = input["id"].as_str() {
-                    let task = entry
-                        .tasks
-                        .iter()
-                        .find(|task| {
-                            task.question
-                                .as_ref()
-                                .is_some_and(|q| q.id == question && q.open())
-                        })
-                        .ok_or_else(|| {
-                            self.emit(json!({ "kind": "approval_closed", "id": question }));
-                            anyhow::anyhow!("that approval is no longer pending")
-                        })?;
-                    o.answer_question(&task.id, question, decision)
-                        .inspect_err(|e| {
-                            if matches!(
-                                e,
-                                ark_interact::ark_orchestrate::OrchError::AlreadyAnswered
-                            ) {
-                                self.emit(json!({ "kind": "approval_closed", "id": question }));
-                            }
-                        })?;
-                } else {
-                    let id = input["id"]
-                        .as_u64()
-                        .ok_or_else(|| anyhow::anyhow!("which approval?"))?;
-                    let mut approvals = self.approvals.lock().unwrap();
-                    let (shown, _) = approvals
-                        .get(&id)
-                        .ok_or_else(|| anyhow::anyhow!("that approval is no longer pending"))?;
-                    anyhow::ensure!(
-                        shown["session"].as_str() == entry.item.conversation.as_deref(),
-                        "that approval belongs to another conversation"
-                    );
-                    let (shown, reply) = approvals
-                        .remove(&id)
-                        .ok_or_else(|| anyhow::anyhow!("that approval is no longer pending"))?;
-                    drop(approvals);
-                    self.send_answer(id, &shown, reply, decision)?;
-                }
-                self.emit(json!({"kind":"approval_closed","id":input["id"]}));
+                let asked = match input["id"].as_str() {
+                    Some(question) => Asked::Kept(question),
+                    None => Asked::Live(
+                        input["id"]
+                            .as_u64()
+                            .ok_or_else(|| anyhow::anyhow!("which approval?"))?,
+                    ),
+                };
+                let ticket = Within::Ticket {
+                    orchestrator: &o,
+                    tasks: &entry.tasks,
+                    conversation: entry.item.conversation.as_deref(),
+                };
+                self.answer_approval(asked, ticket, decision)?;
                 Ok(json!({}))
             }
             O::WorkArchive => {
@@ -4951,31 +4939,17 @@ impl Host {
                     _ => Ok(json!({})),
                 }
             }
-            O::CancelTask | O::RetryTask => {
+            O::CancelTask => {
                 let o = self.resource_orchestrator(&r).await?;
-                let control = if kind == O::CancelTask {
-                    Control::Cancel { task: s("task") }
-                } else {
-                    Control::Retry { task: s("task") }
-                };
-                if kind == O::CancelTask {
-                    let task = s("task");
-                    let live = o
-                        .task(&task)
-                        .is_some_and(|t| ark_interact::state_view::task(t.state).live);
-                    // The stop is requested at once; a turn that cannot be cut short (a model
-                    // call that has to finish) ends later, and the caller must not wait for it.
-                    let cancel = self.control_on(&o, control);
-                    let done = tokio::time::timeout(CANCEL_WAIT, cancel).await;
-                    if live && done.as_ref().map_or(true, Result::is_ok) {
-                        self.learn_in_task(&task, Signal::Stopped { task: task.clone() });
-                    }
-                    return match done {
-                        Ok(done) => done.map(|_| json!({})),
-                        Err(_) => Ok(json!({ "stopping": true })),
-                    };
+                match self.stop_task(&o, &s("task")).await {
+                    Some(stopped) => stopped.map(|()| json!({})),
+                    None => Ok(json!({ "stopping": true })),
                 }
-                self.control_on(&o, control).await?;
+            }
+            O::RetryTask => {
+                let o = self.resource_orchestrator(&r).await?;
+                self.control_on(&o, Control::Retry { task: s("task") })
+                    .await?;
                 Ok(json!({}))
             }
             _ => unreachable!(),
@@ -6115,16 +6089,7 @@ impl Host {
                 }
             }
             "cancel" => {
-                let token = self
-                    .conv_for(params)
-                    .running
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .map(|r| r.ctl.cancel.clone());
-                if let Some(token) = token {
-                    token.cancel_and_wait().await?;
-                }
+                stop_turn(&self.conv_for(params)).await?;
                 Ok(json!({}))
             }
             // What waits for the person in any project (ADR 0043): the same list as `/waiting`.
@@ -6257,60 +6222,12 @@ impl Host {
                 let decision: ApprovalDecision =
                     serde_json::from_value(params["decision"].clone())?;
                 // A question a task kept, whose run is gone (a restart): its id is a string.
-                if let Some(question) = params["id"].as_str() {
-                    let kept = self.kept_question(question);
-                    answered_here(kept.as_ref().map(|(_, class)| class.as_str()))?;
-                    let asked = kept.filter(|_| decision == ApprovalDecision::Deny);
-                    self.orchs.answer(question, decision).inspect_err(|e| {
-                        // Not found, or answered: the card is dead in every window.
-                        if e.downcast_ref::<ark_interact::ark_orchestrate::OrchError>()
-                            .is_none_or(|e| {
-                                matches!(
-                                    e,
-                                    ark_interact::ark_orchestrate::OrchError::AlreadyAnswered
-                                )
-                            })
-                        {
-                            self.emit(json!({ "kind": "approval_closed", "id": question }));
-                        }
-                    })?;
-                    if let Some((task, class)) = asked {
-                        self.learn_in_task(
-                            &task,
-                            Signal::Denied {
-                                task: task.clone(),
-                                class,
-                            },
-                        );
-                    }
-                    self.emit(json!({ "kind": "approval_closed", "id": question }));
-                    return Ok(Some(json!({})));
-                }
-                let id = n("id").unwrap_or(0);
-                if let Some((shown, _)) = self.approvals.lock().unwrap().get(&id) {
-                    answered_here(shown["request"]["class"].as_str())?;
-                }
-                let taken = self.approvals.lock().unwrap().remove(&id);
-                match taken {
-                    Some((shown, reply)) => {
-                        self.send_answer(id, &shown, reply, decision)?;
-                        if decision == ApprovalDecision::Deny {
-                            let request = &shown["request"];
-                            if let (Some(task), Some(class)) =
-                                (request["task"].as_str(), request["class"].as_str())
-                            {
-                                let denied = Signal::Denied {
-                                    task: task.to_string(),
-                                    class: class.to_string(),
-                                };
-                                self.learn_in_task(task, denied);
-                            }
-                        }
-                        self.emit(json!({ "kind": "approval_closed", "id": id }));
-                        Ok(json!({}))
-                    }
-                    None => anyhow::bail!("that approval is no longer pending"),
-                }
+                let asked = match params["id"].as_str() {
+                    Some(question) => Asked::Kept(question),
+                    None => Asked::Live(n("id").unwrap_or(0)),
+                };
+                self.answer_approval(asked, Within::Anywhere, decision)?;
+                Ok(json!({}))
             }
             "command" => {
                 let line = s("line");
@@ -6658,13 +6575,7 @@ impl Host {
                         "this app keeps no keys; set the provider's environment variable"
                     )
                 })?;
-                let provider = s("provider");
-                keys.save(&provider, &s("key")).await?;
-                let mut reply = json!({ "saved": keys.saved() });
-                if provider == "opencode-go" {
-                    reply["verified"] = json!(false);
-                }
-                Ok(reply)
+                save_key(&keys, &s("provider"), &s("key")).await
             }
             "api_key_forget" => {
                 let keys = self
@@ -7781,16 +7692,7 @@ impl Host {
                     r.ctl.steer.push(s("text"));
                     Ok(json!({ "queued": true }))
                 } else {
-                    let token = conv
-                        .running
-                        .lock()
-                        .unwrap()
-                        .as_ref()
-                        .ok_or_else(|| anyhow::anyhow!("no turn is running"))?
-                        .ctl
-                        .cancel
-                        .clone();
-                    token.cancel_and_wait().await?;
+                    anyhow::ensure!(stop_turn(&conv).await?, "no turn is running");
                     Ok(json!({}))
                 }
             }
@@ -7825,21 +7727,8 @@ impl Host {
             "chat_approve" => {
                 let decision: ApprovalDecision =
                     serde_json::from_value(params["decision"].clone())?;
-                let id = params["id"].as_u64().unwrap_or(0);
-                let reply = {
-                    let mut approvals = self.approvals.lock().unwrap();
-                    match approvals.get(&id) {
-                        Some((q, _)) if q["session"] == json!(session) => {
-                            answered_here(q["request"]["class"].as_str())?;
-                            approvals.remove(&id)
-                        }
-                        _ => None,
-                    }
-                };
-                let (shown, reply) =
-                    reply.ok_or_else(|| anyhow::anyhow!("that approval is no longer pending"))?;
-                self.send_answer(id, &shown, reply, decision)?;
-                self.emit(json!({ "kind": "approval_closed", "id": id }));
+                let asked = Asked::Live(params["id"].as_u64().unwrap_or(0));
+                self.answer_approval(asked, Within::Conversation(&session), decision)?;
                 Ok(json!({}))
             }
             "chat_model" => {
@@ -7975,13 +7864,7 @@ impl Host {
                 let keys = self.api_keys().ok_or_else(|| {
                     anyhow::anyhow!("this computer keeps no keys; set the provider's environment variable there")
                 })?;
-                let provider = s("provider");
-                keys.save(&provider, &s("key")).await?;
-                let mut reply = json!({ "saved": keys.saved() });
-                if provider == "opencode-go" {
-                    reply["verified"] = json!(false);
-                }
-                Ok(reply)
+                save_key(&keys, &s("provider"), &s("key")).await
             }
             "chat_trace" => {
                 let conv = self.chat_conv(&session, &s("model"), false).await?;

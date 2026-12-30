@@ -32,6 +32,7 @@ const RECEIPT_KIND: &str = "copy_receipt";
 const PACK_KIND: &str = "copy_pack";
 const EPOCH_KIND: &str = "copy_epoch";
 const BRING_PENDING_KIND: &str = "copy_bring_pending";
+const SEEN_KIND: &str = "copy_seen";
 
 /// A stream's temporary file in the store (swept with the uploads after a day).
 fn stream_file(store: &Path, id: &str) -> anyhow::Result<PathBuf> {
@@ -67,6 +68,23 @@ impl Host {
         for path in paths {
             manifest.record_choice(path, plan.entries.get(path).cloned());
         }
+    }
+
+    /// `base` with `paths` as they are in `dir` now: what a comparison saw.
+    fn seen_now(mut base: Manifest, dir: &Path, paths: &[String]) -> anyhow::Result<Manifest> {
+        Self::record_plan(&mut base, &copy::scan(dir, paths)?, paths);
+        Ok(base)
+    }
+
+    /// `sent` without what the other side kept because it changed there: that still differs.
+    fn taken(mut sent: Vec<String>, applied: &copy::Applied) -> Vec<String> {
+        sent.retain(|path| {
+            !applied
+                .refused
+                .iter()
+                .any(|(refused, why)| refused == path && why == copy::CHANGED)
+        });
+        sent
     }
 
     fn plan_matches(dir: &Path, plan: &Manifest, paths: &[String]) -> anyhow::Result<bool> {
@@ -147,9 +165,20 @@ impl Host {
                     .get_record(copy::MANIFEST_KIND, &key)?
                     .is_none();
                 let base = Manifest::load(&self.engine.store, &key)?;
-                let changes =
-                    tokio::task::spawn_blocking(move || copy::changes(&dir, &base, Side::Copy))
-                        .await??;
+                // A put that follows a plan replaces nothing that changes after this look.
+                let plan = params["plan"] == true && !first;
+                let (changes, seen) = tokio::task::spawn_blocking(move || {
+                    let changes = copy::changes(&dir, &base, Side::Copy)?;
+                    let seen = plan
+                        .then(|| Host::seen_now(base, &dir, &changes.all()))
+                        .transpose()?;
+                    anyhow::Ok((changes, seen))
+                })
+                .await??;
+                if let Some(seen) = seen {
+                    let seen = serde_json::to_value(seen)?;
+                    self.engine.store.put_record(SEEN_KIND, &key, &key, &seen)?;
+                }
                 Ok(json!({
                     "project": { "id": p.id, "name": p.name },
                     "first": first,
@@ -203,11 +232,18 @@ impl Host {
                         anyhow::Ok(())
                     };
                     let mut m = Manifest::load(&engine.store, &key)?;
+                    let seen: Option<Manifest> = engine
+                        .store
+                        .get_record(SEEN_KIND, &key)?
+                        .map(serde_json::from_value)
+                        .transpose()?;
                     let applied = if first {
                         copy::apply_first(&dir, tar, &mut before)
                     } else {
-                        copy::apply(&dir, tar, Side::Copy, &mut before)
+                        let how = copy::How(Side::Copy, seen.as_ref());
+                        copy::apply(&dir, tar, how, &mut before)
                     };
+                    let _ = engine.store.delete_record(SEEN_KIND, &key);
                     let _ = std::fs::remove_file(&file);
                     let applied = applied?;
                     let touched: Vec<String> = applied
@@ -450,10 +486,9 @@ impl Host {
         let key = self.copy_key(place, &project.id)?;
         let lock = self.copy_lock("origin", &key);
         let _guard = lock.lock().await;
-        let state = self
-            .links
-            .chat(place, "copy_state", self.origin(place, project))
-            .await?;
+        let mut look = self.origin(place, project);
+        look["plan"] = json!(true);
+        let state = self.links.chat(place, "copy_state", look).await?;
         if state["busy"] == true {
             return Ok(json!({ "busy": true }));
         }
@@ -511,7 +546,7 @@ impl Host {
         } else {
             Manifest::load(&self.engine.store, &key)?
         };
-        Self::record_plan(&mut m, &sent_plan, &touched);
+        Self::record_plan(&mut m, &sent_plan, &Self::taken(touched, &applied));
         m.save(&self.engine.store, &key)?;
         Ok(json!({
             "sent": applied.written.len() + applied.deleted.len(),
@@ -522,7 +557,8 @@ impl Host {
 
     /// What changed on a held chat's computer since the last send or bring back, and which of
     /// those files changed here too (each needs a choice).
-    pub(super) async fn place_changes(&self, chat: &HeldChat) -> anyhow::Result<Value> {
+    /// `plan`: a bring follows, and what it sends back replaces nothing changed after this.
+    pub(super) async fn place_changes(&self, chat: &HeldChat, plan: bool) -> anyhow::Result<Value> {
         // A computer's own project (ADR 0139): its files live there only.
         if chat.mirror {
             return Ok(
@@ -530,14 +566,9 @@ impl Host {
             );
         }
         let project = self.held_project(chat)?;
-        let state = self
-            .links
-            .chat(
-                &chat.place,
-                "copy_state",
-                self.origin(&chat.place, &project),
-            )
-            .await?;
+        let mut look = self.origin(&chat.place, &project);
+        look["plan"] = json!(plan);
+        let state = self.links.chat(&chat.place, "copy_state", look).await?;
         let remote: Changes = serde_json::from_value(state["changes"].clone()).unwrap_or_default();
         let dir = self.engine.workspace_dir(&project.id)?;
         let base = Manifest::load(
@@ -641,10 +672,29 @@ impl Host {
                 let _ = self.engine.store.delete_record(RECEIPT_KIND, &receipt);
                 let _ = self.engine.store.delete_record(BRING_PENDING_KIND, &key);
                 // Fall through to the ordinary comparison, which exposes any conflict.
+            } else if let Ok(plan) = serde_json::from_value::<Manifest>(pending["manifest"].clone())
+            {
+                // Cut after applying, before the receipt: what is already as the plan brings
+                // it is settled without a question.
+                let mut paths: Vec<String> = plan.entries.keys().cloned().collect();
+                paths.extend(strings(&pending["deleted"]));
+                let now = copy::scan(&dir, &paths)?;
+                paths.retain(|path| now.entries.get(path) == plan.entries.get(path));
+                let mut settle = self.origin(place, &project);
+                settle["paths"] = json!(paths);
+                settle["stream"] = json!(stream);
+                if !paths.is_empty()
+                    && self.links.chat(place, "copy_settle", settle).await?["ok"] == true
+                {
+                    let mut manifest = Manifest::load(&self.engine.store, &key)?;
+                    Self::record_plan(&mut manifest, &plan, &paths);
+                    manifest.save(&self.engine.store, &key)?;
+                    self.files_changed(&project.id, &paths);
+                }
             }
             let _ = self.engine.store.delete_record(BRING_PENDING_KIND, &key);
         }
-        let state = self.place_changes(chat).await?;
+        let state = self.place_changes(chat, true).await?;
         if state["too_big"] == true && !big {
             return Ok(
                 json!({ "ask": { "bytes": state["changes"]["bytes"], "files": state["count"] } }),
@@ -652,6 +702,9 @@ impl Host {
         }
         let remote: Changes = serde_json::from_value(state["changes"].clone())?;
         let both = strings(&state["both"]);
+        // What the comparison saw here: the last bring or send, and the files changed on both.
+        let seen = Self::seen_now(Manifest::load(&self.engine.store, &key)?, &dir, &both)?;
+        let mut their_epoch = state["epoch"].as_u64().unwrap_or(0);
         let choice = |p: &str| choices.get(p).map(String::as_str);
         let waits: Vec<String> = both
             .iter()
@@ -731,7 +784,8 @@ impl Host {
                         engine.keep_before(&pid, rel)?;
                         anyhow::Ok(())
                     };
-                    let r = copy::apply(&d, tar, Side::Origin, &mut before);
+                    let how = copy::How(Side::Origin, Some(&seen));
+                    let r = copy::apply(&d, tar, how, &mut before);
                     let _ = std::fs::remove_file(&f);
                     r
                 })
@@ -766,6 +820,7 @@ impl Host {
                 anyhow::bail!("the remote replica changed before settlement; retry Bring");
             }
             anyhow::ensure!(answer["ok"] == true, "invalid settlement response");
+            their_epoch += 1;
             let mut m = Manifest::load(&self.engine.store, &key)?;
             Self::record_plan(&mut m, &plan, &settled);
             m.save(&self.engine.store, &key)?;
@@ -802,21 +857,12 @@ impl Host {
                 let _ = std::fs::remove_file(&file);
                 anyhow::bail!("the project changed while its transfer was packed; retry Bring");
             }
-            let remote_state = self
-                .links
-                .chat(place, "copy_state", self.origin(place, &project))
+            // No second look there: the one the person's choice was made on stands.
+            let sent = self
+                .send_stream(place, &project, &file, false, their_epoch, &mine_plan)
                 .await?;
-            self.send_stream(
-                place,
-                &project,
-                &file,
-                false,
-                remote_state["epoch"].as_u64().unwrap_or(0),
-                &mine_plan,
-            )
-            .await?;
             let mut m = Manifest::load(&self.engine.store, &key)?;
-            Self::record_plan(&mut m, &mine_plan, &mine);
+            Self::record_plan(&mut m, &mine_plan, &Self::taken(mine.clone(), &sent));
             m.save(&self.engine.store, &key)?;
         }
         if let Some(l) = self.held_live.lock().unwrap().get_mut(&chat.session) {

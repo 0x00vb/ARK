@@ -2357,6 +2357,117 @@ async fn an_offline_settlement_keeps_the_bring_plan_and_receipt() {
         .is_some());
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bring_cut_before_its_receipt_asks_nothing() {
+    let (dir_a, dir_b, work) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    std::fs::write(work.path().join("chapter.txt"), "base\n").unwrap();
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    a.call(
+        "add_project",
+        json!({ "name": "cut-bring", "path": work.path() }),
+    )
+    .await
+    .unwrap();
+    let local = a.call("summary", json!({})).await.unwrap()["location"].clone();
+    a.call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+    let remote = a.call("summary", json!({})).await.unwrap()["location"].clone();
+    let folder = copy_folder(&b, "cut-bring").await;
+    std::fs::write(folder.join("chapter.txt"), "remote\n").unwrap();
+    let packed = b
+        .call(
+            "copy_pack",
+            json!({
+                "origin": local["runtime"], "origin_project": local["project"],
+                "name": "cut-bring", "files": ["chapter.txt"], "deleted": [],
+            }),
+        )
+        .await
+        .unwrap();
+    // The file is applied here and the process stopped before the receipt.
+    std::fs::write(work.path().join("chapter.txt"), "remote\n").unwrap();
+    let key = format!(
+        "{}:{}",
+        local["project"].as_str().unwrap(),
+        remote["runtime"].as_str().unwrap()
+    );
+    ark_store::Store::open(dir_a.path())
+        .unwrap()
+        .put_record(
+            "copy_bring_pending",
+            &key,
+            &key,
+            &json!({
+                "stream": packed["stream"], "epoch": packed["epoch"],
+                "manifest": packed["manifest"], "deleted": packed["deleted"],
+            }),
+        )
+        .unwrap();
+    let resumed = a
+        .call("place_bring", json!({ "choices": {} }))
+        .await
+        .unwrap();
+    assert_eq!(resumed["waiting"], json!([]), "{resumed}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_put_keeps_what_changed_there_after_the_comparison() {
+    use base64::Engine as _;
+    let (dir_a, dir_b, work) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    std::fs::write(work.path().join("chapter.txt"), "base\n").unwrap();
+    std::fs::write(work.path().join("gone.txt"), "base\n").unwrap();
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    a.call(
+        "add_project",
+        json!({ "name": "keep-there", "path": work.path() }),
+    )
+    .await
+    .unwrap();
+    let local = a.call("summary", json!({})).await.unwrap()["location"].clone();
+    a.call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+    let folder = copy_folder(&b, "keep-there").await;
+    let origin = json!({
+        "origin": local["runtime"], "origin_project": local["project"], "name": "keep-there",
+    });
+    let mut look = origin.clone();
+    look["plan"] = json!(true);
+    let state = b.call("copy_state", look).await.unwrap();
+    for name in ["chapter.txt", "gone.txt"] {
+        std::fs::write(folder.join(name), "saved there\n").unwrap();
+    }
+    std::fs::write(work.path().join("chapter.txt"), "sent\n").unwrap();
+    let files = ["chapter.txt".to_string()];
+    let mut tar = Vec::new();
+    ark_ui::copy::pack(work.path(), &files, &["gone.txt".into()], false, &mut tar).unwrap();
+    let mut put = origin;
+    put["stream"] = json!("after-the-look");
+    put["data"] = json!(base64::engine::general_purpose::STANDARD.encode(tar));
+    put["offset"] = json!(0);
+    put["last"] = json!(true);
+    put["first"] = json!(false);
+    put["epoch"] = state["epoch"].clone();
+    put["manifest"] = json!(ark_ui::copy::scan(work.path(), &files).unwrap());
+    let answer = b.call("copy_put", put).await.unwrap();
+    for name in ["chapter.txt", "gone.txt"] {
+        let there = std::fs::read_to_string(folder.join(name)).unwrap();
+        assert_eq!(there, "saved there\n", "{answer}");
+    }
+    assert_eq!(answer["applied"]["refused"].as_array().unwrap().len(), 2);
+}
+
 /// A stand-in for Claude Code's own sign-in in `dir`, used by the server: a link, then the code
 /// pasted back.
 #[cfg(unix)]

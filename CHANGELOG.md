@@ -35,6 +35,7 @@
 - A command that begins with `(`, a comment or a shell word such as `setopt` runs, instead of the answer that it is not installed.
 - Agents are now told to wait for a long command on the command itself, which answers the moment it ends, and not with a fixed pause of up to 15 minutes.
 - A new chat, another chat or another project chosen while ARK’s latest chat is still opening stays on screen: the late one no longer replaces it.
+- A send or bring back no longer replaces or deletes a file that changed while it ran: it asks Keep or Take. A bring back that stopped halfway no longer asks about the files it had already brought.
 - A task that goes on after a restart no longer hands a colleague the same work a second time: the hand-over made before the stop is the answer.
 - A trace now has a first-token time for a reply that only calls tools or starts by thinking, with Claude and with API and Ollama models. Codex and OpenCode send nothing that ARK reads before the reply ends.
 - Files that hold keys (`.env`, `*.pem`, `*.key`, SSH keys and the like) that git does not track stay on the computer where the project lives: they are not sent to another computer, and nothing brought back replaces or deletes them (ADR 0052).

@@ -958,7 +958,7 @@ impl Host {
                         if let Some(why) = self.unreachable(&chat) {
                             anyhow::bail!(why);
                         }
-                        self.place_changes(&chat).await
+                        self.place_changes(&chat, false).await
                     }
                     .await,
                 )
@@ -1456,7 +1456,7 @@ impl Host {
                         tracing::warn!(%error, place = %c.place, "could not read a held chat's turns");
                     }
                     // How many files differ there now: windows offer to bring them.
-                    if let Ok(v) = me.place_changes(&c).await {
+                    if let Ok(v) = me.place_changes(&c, false).await {
                         let n = v["count"].as_u64().unwrap_or(0) as usize;
                         if let Some(l) = me.held_live.lock().unwrap().get_mut(&c.session) {
                             l.changes = n;

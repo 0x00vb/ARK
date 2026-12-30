@@ -57,12 +57,12 @@ fn stream(dir: &Path, files: &[String], deleted: &[String], with_git: bool) -> V
 
 /// The copy takes a stream in.
 fn take(dir: &Path, tar: &[u8]) -> Applied {
-    copy::apply(dir, tar, Side::Copy, &mut |_| Ok(())).unwrap()
+    copy::apply(dir, tar, copy::How(Side::Copy, None), &mut |_| Ok(())).unwrap()
 }
 
 /// The origin takes a stream in.
 fn take_home(dir: &Path, tar: &[u8]) -> Applied {
-    copy::apply(dir, tar, Side::Origin, &mut |_| Ok(())).unwrap()
+    copy::apply(dir, tar, copy::How(Side::Origin, None), &mut |_| Ok(())).unwrap()
 }
 
 /// The first send from `mac` to `vps`: both manifests written, as the lead does after a send.
@@ -539,7 +539,7 @@ fn paths_out_of_the_folder_and_odd_ones_are_refused() {
     assert!(copy::apply(
         &mac,
         &b.into_inner().unwrap()[..],
-        Side::Origin,
+        copy::How(Side::Origin, None),
         &mut |_| Ok(())
     )
     .is_err());
@@ -611,7 +611,7 @@ fn before_runs_before_a_file_is_touched_and_its_error_refuses_it() {
         .file("fresh.txt", "fresh")
         .done();
     let mut seen = Vec::new();
-    let applied = copy::apply(mac, &tar[..], Side::Origin, &mut |rel| {
+    let applied = copy::apply(mac, &tar[..], copy::How(Side::Origin, None), &mut |rel| {
         // The file is still as it was when its version is kept.
         seen.push((rel.to_string(), read(mac, rel)));
         Ok(())
@@ -630,7 +630,7 @@ fn before_runs_before_a_file_is_touched_and_its_error_refuses_it() {
     // When the version cannot be kept, the file is left alone.
     write(mac, "b.txt", "old b");
     let tar = Raw::new(&["b.txt"]).file("a.txt", "newer a").done();
-    let applied = copy::apply(mac, &tar[..], Side::Origin, &mut |_| {
+    let applied = copy::apply(mac, &tar[..], copy::How(Side::Origin, None), &mut |_| {
         anyhow::bail!("the store is full")
     })
     .unwrap();
@@ -644,6 +644,38 @@ fn before_runs_before_a_file_is_touched_and_its_error_refuses_it() {
         .filter(|e| e.file_name().to_string_lossy().starts_with(".ark-copy"))
         .collect();
     assert!(left.is_empty(), "no temporary file is left");
+}
+
+#[test]
+fn a_file_that_changed_after_the_comparison_is_neither_replaced_nor_deleted() {
+    let d = tempfile::tempdir().unwrap();
+    let mac = d.path();
+    for name in ["a.txt", "b.txt", "gone.txt"] {
+        write(mac, name, "seen");
+    }
+    let seen = copy::scan(mac, &paths(&["a.txt", "b.txt", "gone.txt"])).unwrap();
+    write(mac, "gone.txt", "edited");
+    write(mac, "new.txt", "mine");
+    let tar = Raw::new(&["gone.txt"])
+        .file("a.txt", "theirs")
+        .file("b.txt", "theirs")
+        .file("new.txt", "theirs")
+        .done();
+    // b.txt is saved while the file before it is taken.
+    let how = copy::How(Side::Origin, Some(&seen));
+    let applied = copy::apply(mac, &tar[..], how, &mut |rel| {
+        if rel == "a.txt" {
+            write(mac, "b.txt", "saved");
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(applied.written, paths(&["a.txt"]));
+    assert!(applied.deleted.is_empty());
+    assert_eq!(refused(&applied), ["b.txt", "new.txt", "gone.txt"]);
+    assert_eq!(read(mac, "b.txt"), "saved");
+    assert_eq!(read(mac, "new.txt"), "mine");
+    assert_eq!(read(mac, "gone.txt"), "edited");
 }
 
 #[test]
@@ -678,7 +710,7 @@ fn changed_on_both_sides_keep_or_take_and_the_next_send_goes_on() {
 
     // Take vps's: brought back, This Mac's version kept before it is replaced.
     let tar = stream(vps, &paths(&["take.txt"]), &[], false);
-    let applied = copy::apply(mac, &tar[..], Side::Origin, &mut |rel| {
+    let applied = copy::apply(mac, &tar[..], copy::How(Side::Origin, None), &mut |rel| {
         engine
             .keep_before(&pid, rel)
             .map(|_| ())
@@ -702,12 +734,18 @@ fn changed_on_both_sides_keep_or_take_and_the_next_send_goes_on() {
         .unwrap();
     assert_eq!(read(mac, "take.txt"), "mac");
     let tar = stream(vps, &paths(&["take.txt"]), &[], false);
-    copy::apply(mac, &tar[..], Side::Origin, &mut |_| Ok(())).unwrap();
+    copy::apply(
+        mac,
+        &tar[..],
+        copy::How(Side::Origin, None),
+        &mut |_| Ok(()),
+    )
+    .unwrap();
 
     // Keep This Mac's: sent, the computer's version kept before it is replaced there.
     let mut there = Vec::new();
     let tar = stream(mac, &paths(&["keep.txt"]), &[], false);
-    copy::apply(vps, &tar[..], Side::Copy, &mut |rel| {
+    copy::apply(vps, &tar[..], copy::How(Side::Copy, None), &mut |rel| {
         there.push((rel.to_string(), read(vps, rel)));
         Ok(())
     })
@@ -828,8 +866,13 @@ fn a_file_through_a_linked_folder_is_not_packed() {
     )
     .unwrap();
     let dst = tempfile::tempdir().unwrap();
-    let applied =
-        ark_ui::copy::apply(dst.path(), tar.as_slice(), Side::Copy, &mut |_| Ok(())).unwrap();
+    let applied = ark_ui::copy::apply(
+        dst.path(),
+        tar.as_slice(),
+        copy::How(Side::Copy, None),
+        &mut |_| Ok(()),
+    )
+    .unwrap();
     assert_eq!(applied.written, ["a.txt"]);
     assert!(!dst.path().join("out").exists());
 }

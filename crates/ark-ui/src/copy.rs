@@ -483,12 +483,19 @@ pub fn both_changed(
 ) -> anyhow::Result<Vec<String>> {
     let mine = changes(local_dir, base, Side::Origin)?;
     let theirs: BTreeSet<String> = remote.all().into_iter().collect();
-    Ok(mine
+    let mut both: BTreeSet<String> = mine
         .all()
         .into_iter()
         .filter(|p| theirs.contains(p))
         .filter(|p| !(mine.deleted.contains(p) && remote.deleted.contains(p)))
-        .collect())
+        .collect();
+    // A file here that no listing names (git ignores it) is new here all the same.
+    both.extend(
+        theirs.into_iter().filter(|p| {
+            !base.entries.contains_key(p) && local_dir.join(p).symlink_metadata().is_ok()
+        }),
+    );
+    Ok(both.into_iter().collect())
 }
 
 // ---- sending ----------------------------------------------------------------------------------
@@ -642,6 +649,10 @@ struct Head {
 
 // ---- taking a stream in -----------------------------------------------------------------------
 
+/// How a stream is taken: by which side, and what a comparison before it saw there.
+#[derive(Clone, Copy)]
+pub struct How<'a>(pub Side, pub Option<&'a Manifest>);
+
 /// What [`apply`] did. Paths sorted as they came.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Applied {
@@ -657,14 +668,15 @@ pub struct Applied {
 /// hard links, devices and pipes. Setuid, setgid and sticky bits are dropped. Each file is
 /// written whole or not at all. `before(rel)` is called for every file here about to be
 /// replaced or deleted, before it is touched, so its version can be kept; an error from it
-/// refuses that file. Deletions in the head take the same checks.
+/// refuses that file. Deletions in the head take the same checks. After a comparison, a file
+/// that is no longer as it saw it ([`How`]) is refused.
 pub fn apply(
     dir: &Path,
     tar: impl Read,
-    side: Side,
+    how: How<'_>,
     before: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<Applied> {
-    take(dir, tar, false, side, before)
+    take(dir, tar, false, how, before)
 }
 
 /// [`apply`] for the first send, which also carries the `.git` folder. Only a copy takes one.
@@ -673,7 +685,22 @@ pub fn apply_first(
     tar: impl Read,
     before: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<Applied> {
-    take(dir, tar, true, Side::Copy, before)
+    take(dir, tar, true, How(Side::Copy, None), before)
+}
+
+/// Why a file that changed after the comparison is not touched.
+pub const CHANGED: &str = "it changed after it was compared";
+
+/// Whether `rel` is still as the comparison saw it: the same contents, or still not there. What
+/// is left is the moment from this look to the rename or removal: a save in it is in the version
+/// kept only if it lands before that version is read.
+fn as_seen(root: &Path, rel: &str, seen: Option<&Manifest>) -> Result<(), String> {
+    let Some(seen) = seen else { return Ok(()) };
+    let what = |e: &Entry| (e.sha256.clone(), e.link.clone());
+    match entry(root, rel) {
+        Ok(now) if now.as_ref().map(what) == seen.entries.get(rel).map(what) => Ok(()),
+        _ => Err(CHANGED.into()),
+    }
 }
 
 /// Why a key file here is not taken from the stream.
@@ -689,7 +716,7 @@ fn take(
     dir: &Path,
     tar: impl Read,
     first: bool,
-    side: Side,
+    how: How,
     before: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<Applied> {
     std::fs::create_dir_all(dir)?;
@@ -716,7 +743,7 @@ fn take(
     );
     let mut done = Applied::default();
     let mut seq = 0u64;
-    let keys = Keys::of(&root, side);
+    let keys = Keys::of(&root, how.0);
     for e in entries {
         let mut e = e?;
         let raw = e.path_bytes().into_owned();
@@ -733,7 +760,7 @@ fn take(
             done.refused.push((rel, KEPT.into()));
             continue;
         }
-        match take_entry(&root, &rel, &mut e, first, before, &mut seq) {
+        match take_entry(&root, &rel, &mut e, first, how.1, before, &mut seq) {
             Ok(Took::Written) => done.written.push(rel),
             Ok(Took::Nothing) => {}
             Err(why) => done.refused.push((rel, why)),
@@ -744,7 +771,7 @@ fn take(
             done.refused.push((rel, KEPT.into()));
             continue;
         }
-        match remove(&root, &rel, before) {
+        match remove(&root, &rel, how.1, before) {
             Ok(true) => done.deleted.push(rel),
             Ok(false) => {}
             Err(why) => done.refused.push((rel, why)),
@@ -772,6 +799,7 @@ fn take_entry<R: Read>(
     rel: &str,
     e: &mut tar::Entry<'_, R>,
     first: bool,
+    seen: Option<&Manifest>,
     before: &mut dyn FnMut(&str) -> anyhow::Result<()>,
     seq: &mut u64,
 ) -> Result<Took, String> {
@@ -811,6 +839,7 @@ fn take_entry<R: Read>(
     *seq += 1;
     let tmp = parent.join(format!(".ark-copy-{}-{}.tmp", std::process::id(), seq));
     if kind == T::Symlink {
+        as_seen(root, rel, seen)?;
         return take_link(root, rel, e, &dest, &tmp, here.as_ref(), before);
     }
 
@@ -829,6 +858,12 @@ fn take_entry<R: Read>(
             set_mode(&dest, mode).map_err(|e| e.to_string())?;
             return Ok(Took::Written);
         }
+    }
+    if let Err(why) = as_seen(root, rel, seen) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(why);
+    }
+    if here.is_some() {
         if let Err(err) = before(rel) {
             let _ = std::fs::remove_file(&tmp);
             return Err(format!("its version here could not be kept: {err}"));
@@ -939,6 +974,7 @@ fn link_inside(root: &Path, rel: &str, target: &str) -> Result<(), String> {
 fn remove(
     root: &Path,
     rel: &str,
+    seen: Option<&Manifest>,
     before: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> Result<bool, String> {
     let dest = checked(root, rel, false)?;
@@ -950,6 +986,7 @@ fn remove(
     if m.is_dir() {
         return Err("it is a folder here".into());
     }
+    as_seen(root, rel, seen)?;
     if m.is_file() {
         before(rel).map_err(|err| format!("its version here could not be kept: {err}"))?;
     }

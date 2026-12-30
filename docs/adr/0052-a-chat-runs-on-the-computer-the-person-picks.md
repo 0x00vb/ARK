@@ -421,6 +421,7 @@ downloaded, so no SHA-256 is compiled in; the hash is the signed copy's.
 | Bring back | The computer compares its folder with the manifest: changed, new, deleted, mode changes, whatever made them (a chat, a program, a process, the Terminal). New files follow the send's rules (`git check-ignore` there, or the same folder list), with the size asked above the limit, so build output stays there. This Mac writes them, keeping its own versions before (ADR 0034), so one step undoes it |
 | Bring back trusts nothing | The computer sends a `tar` stream; This Mac reads it with ARK's own code, never the system `tar`. It refuses a path outside the project (`ark_files::inside`, no `..`, no absolute path), takes a link only when it points inside the project, never writes through an existing link, and drops setuid and setgid bits |
 | Changed on both sides | Per file: Keep this Mac's, or Take vps's. The other side's version is kept as a version before, and the manifest records the choice, so the file is not asked about again |
+| Changed after the comparison (amendment, 2026-12-30) | A send or bring never replaces or deletes a file that changed after it was compared: it is refused and asked about as changed on both sides. A bring cut before its receipt settles what already equals its plan |
 | Not done | Two-way sync while a chat works; chats, agents and traces moving between computers |
 
 ### Who answers, on any computer

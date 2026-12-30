@@ -637,8 +637,7 @@ impl ManagedSession {
             messages: fresh,
             tools: tools.to_vec(),
         };
-        if r.context_tokens + delta.tokens()
-            > self.policy.rotate_at(self.backend.context_window())
+        if r.context_tokens + delta.tokens() > self.policy.rotate_at(self.backend.context_window())
         {
             return Plan::Open(OpenReason::ContextFull);
         }

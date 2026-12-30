@@ -31,6 +31,7 @@ crates/ark-ui/tests/attention.rs||debt: same body as ark_os::time::now_ms
 ALLOW_PAGE='
 crates/ark-ui/web/js/processes.js|p.state === "running"|a process of the Processes list, not a task, agent or schedule
 crates/ark-ui/web/js/conversation.js|row.dataset.status === "running"|a tool call row in a chat, not a task
+crates/ark-ui/web/js/conversation.js|c.status !== "running"|a tool call in a chat, not a task
 crates/ark-ui/web/js/recent.js|row.mark === "asking"|mark is the attention word of a row, not a state
 crates/ark-ui/web/js/app.js|item.mark === "asking"|mark is the attention word of a row, not a state
 crates/ark-ui/web/js/sidebar.js|mark === "asking"|mark is the attention word of a row, not a state

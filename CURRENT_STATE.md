@@ -1,3 +1,14 @@
+# Core 0.85.0: agents kept on a chosen computer, steps in plain words (2026-12-30)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.85.0 (2026-12-30), over v0.84.0 |
+| Asked | The owner: agents that go on when this computer is off, no runtime words, less reading of the same files |
+| Change | ADR 0050 and 0114 amendments (2026-12-30), protocol 1.13, `CHANGELOG.md` 0.85.0 |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit |
+| Limits | Settings does not say which agents stay and why (board da04ec47) |
+| Not verified | Two real computers, a live model, steps and cost of the longer sessions on real tasks |
+
 # Core 0.84.0: a simpler task panel, agents do several tasks at once, one project at a time in the sidebar (2026-12-30)
 
 | Item | State |

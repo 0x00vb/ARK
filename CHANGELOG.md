@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.85.0] - 2026-12-30
+
 ### Added
 
 - Settings › Computers, "Keep agents on": new agents are made on the computer you choose, and the agents you already have go with one press, each when it is idle. An agent with a folder of its own stays with its files.

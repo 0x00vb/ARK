@@ -92,7 +92,9 @@ async fn a_vendor_session_is_sized_by_its_rotation_limit() {
             ..Default::default()
         })
         .build();
-    let s = set.session_with("f", Arc::new(Backend(Some(200_000)))).await;
+    let s = set
+        .session_with("f", Arc::new(Backend(Some(200_000))))
+        .await;
     assert_eq!(s.context_window(), Some(50_000));
     // A smaller window than the limit is the window.
     let s = rt.session_with("b", Arc::new(Backend(Some(32_000)))).await;

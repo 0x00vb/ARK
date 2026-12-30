@@ -46,13 +46,13 @@ Pin a release tag:
 
 ```toml
 [dependencies]
-ark-sdk = { git = "https://github.com/0x00vb/ARK", tag = "v0.84.0" }
-ark-model = { git = "https://github.com/0x00vb/ARK", tag = "v0.84.0" }
+ark-sdk = { git = "https://github.com/0x00vb/ARK", tag = "v0.85.0" }
+ark-model = { git = "https://github.com/0x00vb/ARK", tag = "v0.85.0" }
 # several agents (also re-exported as `ark_interact::ark_orchestrate`)
-ark-orchestrate = { git = "https://github.com/0x00vb/ARK", tag = "v0.84.0" }
+ark-orchestrate = { git = "https://github.com/0x00vb/ARK", tag = "v0.85.0" }
 # optional front-ends, same tag
-ark-interact = { git = "https://github.com/0x00vb/ARK", tag = "v0.84.0" }
-ark-cli = { git = "https://github.com/0x00vb/ARK", tag = "v0.84.0" }
+ark-interact = { git = "https://github.com/0x00vb/ARK", tag = "v0.85.0" }
+ark-cli = { git = "https://github.com/0x00vb/ARK", tag = "v0.85.0" }
 ```
 
 A tool and an agent:

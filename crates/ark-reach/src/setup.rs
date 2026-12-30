@@ -193,10 +193,23 @@ pub async fn setup(
 /// The lock that setting up, starting and removing share: a folder of process ids in `$q`. Each
 /// adds its own, then leaves with `result=busy` if another one is alive.
 /// Whether process `$1` is the program: `$b` as the command itself (after its
-/// interpreter when it is a script) with the socket among its words. Naming the path is not enough.
+/// interpreter when it is a script), then its word `$serve_word`, with the socket among its words.
+/// Sets `$serve_word` for `script` and the ones it runs: the first word the program serves with.
+fn with_verb(contract: &dyn ServeContract, script: &str) -> String {
+    let verb = contract
+        .serve_args("")
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    format!(
+        "export serve_word='{}'\n{script}",
+        verb.replace('\'', r"'\''")
+    )
+}
+
 macro_rules! alive {
     () => {
-        r#"alive() { kill -0 "$1" 2>/dev/null || return 1; c=$({ tr '\0' ' ' < "/proc/$1/cmdline" || ps -o command= -p "$1"; } 2>/dev/null); case $c in "$b "*"$sock"*|"${c%% *} $b "*"$sock"*) ;; *) return 1;; esac; }"#
+        r#"alive() { kill -0 "$1" 2>/dev/null || return 1; c=$({ tr '\0' ' ' < "/proc/$1/cmdline" || LC_ALL=en_US.UTF-8 ps -o command= -p "$1"; } 2>/dev/null); case $c in "$b $serve_word"*"$sock"*|"${c%% *} $b $serve_word"*"$sock"*) ;; *) return 1;; esac; }"#
     };
 }
 
@@ -234,7 +247,7 @@ if [ -f \"$pf\" ]; then
   if [ -n \"$o\" ] && alive \"$o\"; then kill \"$o\"; fi
 fi
 rm -rf \"$s\"
-rm -f \"$pf\" \"$st/serve.log\" \"$b\" \"$b.good\" \"$b.previous\"
+rm -f \"$pf\" \"$st/serve.log\" \"$b\" \"$b.good\" \"$b.run\" \"$b.previous\"
 rm -rf \"$q\" \"$d/builds\"; rm -f \"$d/.${b##*/}.link\" \"$d/.${b##*/}.new.\"*
 rmdir \"$st\" \"$d\" 2>/dev/null
 if [ -n \"$store\" ]; then rm -rf -- \"$store\"; fi
@@ -287,7 +300,7 @@ pub async fn remove(
     let ran = session
         .script(
             step,
-            REMOVE,
+            &with_verb(contract, REMOVE),
             &[
                 &p.unit_name,
                 &p.unit,
@@ -687,7 +700,7 @@ q="$d/.$n.lock"
     r#"
 b="$d/$n"; t="$d/.$n.new.$$"
 trap 'rm -f "$t" "$q/$$"; rmdir "$q" 2>/dev/null' EXIT
-prune() { for f in "$d/builds"/* "$d/.$n.new."*; do [ "$f" -ef "$b" ] || [ "$f" -ef "$b.good" ] || rm -f "$f"; done; }
+prune() { for f in "$d/builds"/* "$d/.$n.new."*; do [ "$f" -ef "$b" ] || [ "$f" -ef "$b.good" ] || [ "$f" -ef "$b.run" ] || rm -f "$f"; done; }
 prune
 free=$(df -Pk "$d" 2>/dev/null | awk 'NR==2 {print $4}')
 [ -z "$free" ] || [ "$free" -ge $((size / 512 + 1)) ] || { cat >/dev/null; say full; }
@@ -715,16 +728,19 @@ sync
 mv -f "$t" "$d/$new" || exit 1
 # A run cut short may have left the socket hidden, or one that answered late unmarked.
 [ -e "$sock" ] || mv -f "$sock~" "$sock" 2>/dev/null
-[ "$was" = "$new" ] || [ "$was" = "$good" ] || ! live || ! answers 0 || { point "$was" "$b.good"; good=$was; }
+[ "$was" = "$new" ] || [ "$was" = "$good" ] || [ "$(readlink "$b.run")" != "$was" ] || ! live || ! answers 0 || { point "$was" "$b.good"; good=$was; }
 [ "$was" = "$new" ] && live && ! answers 0 && say starting
+# `<name>.run` names what was last started: only that may become good by answering.
 # Runs build $1: 0 proved, 1 it ended or did not start, 3 alive and silent.
 up() {
-  point "$1" "$b"; shift
+  u=$1; shift
+  [ "$(readlink "$b.run")" != "$u" ] || rm -f "$b.run"
+  point "$u" "$b"
   # An old socket must not answer for this start; it is put back if nothing was started.
   command -v curl >/dev/null 2>&1 || mv -f "$sock" "$sock~" 2>/dev/null
   why=$(trap - HUP PIPE; printf %s "$text" | sh -c "$start" sh "$@" 2>&1) || {
     e=$?; mv -f "$sock~" "$sock" 2>/dev/null; [ $e != 75 ] || { point "$was" "$b"; say stuck; }; return 1; }
-  rm -f "$sock~"
+  rm -f "$sock~"; point "$u" "$b.run"
   answers "$limit" || return
   o=$(pid); sleep 5
   [ "$(pid)" = "$o" ] && live || return 1
@@ -829,7 +845,11 @@ t=\"$f.new\"
 cat > \"$t\"
 if [ -f \"$f\" ] && cmp -s \"$t\" \"$f\"; then rm -f \"$t\"; else mv -f \"$t\" \"$f\"; r=1; fi
 o=$(cat \"$pf\" 2>/dev/null || true)
-if [ -n \"$o\" ] && alive \"$o\"; then kill \"$o\"; r=1; fi
+if [ -n \"$o\" ] && alive \"$o\"; then
+  kill \"$o\"; r=1
+  i=0; while alive \"$o\" && [ $i -lt 90 ]; do sleep 1; i=$((i+1)); done
+  ! alive \"$o\" || { echo \"the one running did not stop; nothing was started\" >&2; exit 75; }
+fi
 rm -f \"$pf\"
 d=\"gui/$(id -u)\"
 if launchctl print \"$d/$label\" >/dev/null 2>&1; then
@@ -850,7 +870,7 @@ const START_LIMIT: &str = "300";
 const WAIT: &str = r#"s=$1; limit=$2; how=$3; who=$4; pid=; t0=$(date +%s)
 mode() { if [ "$(uname)" = Darwin ]; then stat -f %Lp "$s"; else stat -c %a "$s"; fi 2>/dev/null; }
 while :; do
-  if [ -S "$s" ] && { ! command -v curl >/dev/null 2>&1 || curl -s -o /dev/null --max-time 2 --unix-socket "$s" http://localhost/; }; then echo "up $(mode)"; exit 0; fi
+  if [ -S "$s" ] && { ! command -v curl >/dev/null 2>&1 || curl -sf -o /dev/null --max-time 2 --unix-socket "$s" http://localhost/health; }; then echo "up $(mode)"; exit 0; fi
   t=$(($(date +%s) - t0))
   [ -n "$pid" ] || { pid=$(sh -c "$how" sh "$who" 2>/dev/null); [ "$pid" != 0 ] || pid=; }
   if [ -n "$pid" ]; then kill -0 "$pid" 2>/dev/null || break; elif [ $t -ge 10 ]; then break; fi
@@ -994,7 +1014,13 @@ impl Session {
         ];
         args.extend(start_args.iter().map(String::as_str));
         let ran = self
-            .script(step, SWAP, &args, Input::File(&build.path), secs(1200))
+            .script(
+                step,
+                &with_verb(contract, SWAP),
+                &args,
+                Input::File(&build.path),
+                secs(1200),
+            )
             .await?;
         let result = ran.stdout.lines().last().unwrap_or("").trim();
         let there = self.name();
@@ -1112,6 +1138,7 @@ impl Session {
         let (script, mut args, text, systemd, [how, who]) = service(contract, &p, facts, restart);
         args.insert(0, format!("{}/.{name}.lock", p.dir));
         let script = format!("q=$1; shift\n{}\n{script}", lock!());
+        let script = with_verb(contract, &script);
         let ran = self
             .script(
                 step,
@@ -1293,9 +1320,9 @@ mod swap_tests {
     use std::process::{Child, Command, Stdio};
 
     const OLD: &str =
-        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n: > \"$SOCK\"\nwhile :; do sleep 1; done\n# old\n";
+        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho old > \"$SOCK\"\nwhile :; do sleep 1; done\n# old\n";
     const NEW: &str =
-        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n: > \"$SOCK\"\nwhile :; do sleep 1; done\n# new\n";
+        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho new > \"$SOCK\"\nwhile :; do sleep 1; done\n# new\n";
     const DIES: &str = "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nexit 0\n";
 
     /// Writes `text` from a child, so no test thread holds a file that another one runs.
@@ -1452,6 +1479,14 @@ mod swap_tests {
         }
     }
 
+    /// The stand-ins serve until killed: without this every run leaves them behind.
+    impl Drop for There {
+        fn drop(&mut self) {
+            let kill = "ps -axo pid=,command= | grep -F \"$1/\" | grep -v grep | while read -r p _; do kill -9 $p; done 2>/dev/null || :";
+            sh(kill, self.home.path().to_str().unwrap(), "");
+        }
+    }
+
     fn result(child: Child) -> String {
         let out = child.wait_with_output().unwrap();
         String::from_utf8_lossy(&out.stdout).trim().to_string()
@@ -1569,40 +1604,79 @@ mod swap_tests {
     }
 
     #[test]
-    fn a_reboot_between_any_two_steps_leaves_a_whole_program_and_the_next_run_ends_it() {
-        for (build, ends, left) in [(NEW, "result=swapped", NEW), (DIES, "result=restored", OLD)] {
-            // Each cut is a computer of its own, so they run side by side.
-            std::thread::scope(|all| {
-                let cuts: Vec<_> = (1..=24)
-                    .map(|cut| all.spawn(move || cut_at(cut, build, ends, left)))
-                    .collect();
-                let whole = cuts.into_iter().map(|c| c.join().unwrap()).filter(|w| *w);
-                assert!((1..16).contains(&whole.count()), "cuts past the last step");
-            });
+    fn after_a_cut_between_any_two_steps_a_build_that_answered_or_the_new_one_answers() {
+        let third = NEW.replace("new", "third");
+        let bad = format!("{DIES}# another\n");
+        // "stale" has the run link already naming the build, as an earlier start of it leaves.
+        for mode in ["reboot", "live", "no curl", "stale"] {
+            for first in [NEW, DIES] {
+                // Each cell is a computer of its own. 15 at a time: many more run out of processes.
+                for from in (1..=30).step_by(5) {
+                    std::thread::scope(|all| {
+                        for next in [first, third.as_str(), bad.as_str()] {
+                            for cut in from..from + 5 {
+                                all.spawn(move || cell(mode, first, next, cut));
+                            }
+                        }
+                    });
+                }
+            }
         }
     }
 
-    /// True when the script has fewer than `cut` steps, so it ran whole.
-    fn cut_at(cut: u32, build: &str, ends: &str, left: &str) -> bool {
+    /// Cuts the run of `first` at its `cut`th change of a file, then runs `next` whole.
+    fn cell(mode: &str, first: &str, next: &str, cut: u32) {
+        let at = format!("{mode}, cut {cut}, {first:?} then {next:?}");
         let mut there = There::new();
-        // A plain file, as an older install left it.
-        std::fs::create_dir_all(&there.p.dir).unwrap();
-        sh("cat > \"$1\" && chmod 755 \"$1\"", &there.p.bin, OLD);
-        there.cut = cut;
-        let first = there.run(build);
-        if !first.is_empty() {
-            assert_eq!(first, ends);
-            return true;
+        there.curl = mode != "no curl";
+        if mode == "reboot" {
+            // A plain file, as an older install left it.
+            std::fs::create_dir_all(&there.p.dir).unwrap();
+            sh("cat > \"$1\" && chmod 755 \"$1\"", &there.p.bin, OLD);
+        } else {
+            there.run(OLD);
         }
-        let mut other = there.reboot();
+        if mode == "stale" {
+            let hash = "if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi";
+            let build = format!("builds/{}", &sh(hash, "", first)[..64]);
+            let run = format!("{}.run", there.p.bin);
+            let _ = std::fs::remove_file(&run);
+            std::os::unix::fs::symlink(build, run).unwrap();
+        }
+        there.cut = cut;
+        if !there.run(first).is_empty() {
+            return;
+        }
+        assert!(cut < 30, "{at}: cuts short of the last step");
+        let other = (mode == "reboot").then(|| there.reboot());
         let now = there.bin();
-        assert!(now == OLD || now == build, "step {cut}: {now}");
+        assert!(now == OLD || now == first, "{at}: {now}");
         there.cut = 0;
-        assert_eq!(there.run(build), ends, "step {cut}");
-        assert_eq!(there.bin(), left, "step {cut}");
-        assert_eq!(there.good().as_deref(), Some(left), "step {cut}");
-        let _ = (other.kill(), other.wait());
-        false
+        let ends = match next.contains("SOCK") {
+            true => "result=swapped",
+            false => "result=restored",
+        };
+        let got = there.run(next);
+        let held =
+            "for f in \"$1\"/.x.lock/*; do echo \"$f $(ps -o lstart=,command= -p ${f##*/})\"; done";
+        assert_eq!(got, ends, "{at}: {}", sh(held, &there.p.dir, ""));
+        let pid = std::fs::read_to_string(there.home.path().join("pid")).unwrap();
+        sh("kill -0 $1", pid.trim(), "");
+        let answering = std::fs::read_to_string(&there.p.socket).unwrap();
+        let tag = |build: &str| {
+            ["old", "new", "third"]
+                .into_iter()
+                .find(|t| build.contains(&format!("echo {t} ")))
+        };
+        let allowed = [tag(OLD), tag(first), tag(next)];
+        assert!(
+            allowed.contains(&Some(answering.trim())),
+            "{at}: {answering}"
+        );
+        assert_eq!(there.good(), Some(there.bin()), "{at}");
+        if let Some(mut other) = other {
+            let _ = (other.kill(), other.wait());
+        }
     }
 
     #[test]
@@ -1666,28 +1740,6 @@ mod swap_tests {
         old.wait().unwrap();
         assert!(!out.status.success());
         assert_eq!(std::fs::read_to_string(&pid).unwrap(), old.id().to_string());
-    }
-
-    #[test]
-    fn a_cut_without_a_reboot_is_ended_by_the_next_run() {
-        for curl in [true, false] {
-            std::thread::scope(|all| {
-                for cut in 1..=16 {
-                    all.spawn(move || {
-                        let mut there = There::new();
-                        there.curl = curl;
-                        there.run(OLD);
-                        there.cut = cut;
-                        if there.run(NEW).is_empty() {
-                            there.cut = 0;
-                            let at = format!("step {cut}, curl {curl}");
-                            assert_eq!(there.run(NEW), "result=swapped", "{at}");
-                            assert!(there.answers(), "{at}");
-                        }
-                    });
-                }
-            });
-        }
     }
 
     #[test]
@@ -1769,6 +1821,32 @@ mod swap_tests {
         let left = other.try_wait().unwrap().is_none();
         let _ = (other.kill(), other.wait());
         assert!(left);
+    }
+
+    #[test]
+    fn the_program_is_known_by_its_serve_word_in_a_home_with_any_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("José");
+        std::fs::create_dir(&home).unwrap();
+        let at = |name: &str| home.join(name).to_str().unwrap().to_string();
+        let (bin, sock) = (at("x"), at("sock"));
+        std::fs::write(&bin, "sleep 5\n").unwrap();
+        let script = format!("serve_word=--serve; b=$1; sock=$2\n{}\nalive $3", alive!());
+        for (word, ours) in [("--serve", true), ("--notes", false)] {
+            let mut child = Command::new("/bin/sh")
+                .args([&bin, word, &sock])
+                .spawn()
+                .unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let pid = child.id().to_string();
+            let seen = Command::new("sh")
+                .args(["-c", &script, "sh", &bin, &sock, &pid])
+                .env("LC_ALL", "C")
+                .status()
+                .unwrap();
+            let _ = (child.kill(), child.wait());
+            assert_eq!(seen.success(), ours, "{word}");
+        }
     }
 
     #[test]

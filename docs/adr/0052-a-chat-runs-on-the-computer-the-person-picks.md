@@ -406,7 +406,9 @@ GNU tool, then the BSD one (`sha256sum` or `shasum`, `/proc` or `ps`, `stat -c` 
 A Mac has no `systemd`, so step 4 starts the program in the background with a pid file, as on
 Linux without `systemd`, and it stops when the Mac restarts. Without
 `systemd` or launchd, when every start of a swap has failed, nothing starts it again by itself;
-the next connection does. The
+the next connection does. A swap's lock is
+taken over after 20 minutes even if its process number is alive, because after a restart that
+number may belong to another program. The
 build is the app's own (ARK Desktop: its program, signed again ad hoc, because a copy taken out
 of `ARK.app` no longer matches the bundle's signature and macOS kills it at start). Nothing is
 downloaded, so no SHA-256 is compiled in; the hash is the signed copy's.

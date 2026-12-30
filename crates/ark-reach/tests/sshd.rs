@@ -35,9 +35,11 @@ const SYSTEMD_IMAGE: &str = "ark-reach-test-systemd";
 
 /// systemd as the container's init, so ssh logins get a `systemd --user` manager. No polkit,
 /// so the person cannot turn lingering on themselves.
+/// `systemd-binfmt` is masked: this privileged container shares the table of emulators with every
+/// other one, and it would empty it.
 const SYSTEMD_DOCKERFILE: &str = "FROM debian:12-slim
 RUN apt-get update && apt-get install -y --no-install-recommends systemd systemd-sysv dbus dbus-user-session libpam-systemd openssh-server python3 procps curl && rm -rf /var/lib/apt/lists/*
-RUN ssh-keygen -A && systemctl enable ssh
+RUN ssh-keygen -A && systemctl enable ssh && systemctl mask systemd-binfmt.service
 RUN useradd -m -s /bin/bash reach && usermod -p '*' reach && mkdir -p /home/reach/.ssh && chown reach:reach /home/reach/.ssh && chmod 700 /home/reach/.ssh
 STOPSIGNAL SIGRTMIN+3
 CMD [\"/sbin/init\"]

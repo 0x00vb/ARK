@@ -3371,7 +3371,10 @@ test("an import takes away the Undo of the change before it", () => fixture(asyn
 
 test("the name of a task keeps clear of the edge that shows it is chosen", () => fixture(async (page, { control }) => {
   await seed(page, control, "plan");
-  const gap = await page.locator(".task-open").first().evaluate((el) => el.querySelector(".task-title").getBoundingClientRect().left - el.getBoundingClientRect().left);
+  const task = page.locator(".task-open").first();
+  // Measured before it is shown, every edge is at 0.
+  await task.waitFor();
+  const gap = await task.evaluate((el) => el.querySelector(".task-title").getBoundingClientRect().left - el.getBoundingClientRect().left);
   assert.ok(gap >= 8, `${gap}px`);
 }));
 

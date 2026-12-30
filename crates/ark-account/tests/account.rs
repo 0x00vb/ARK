@@ -26,6 +26,7 @@ struct Fake {
     wrong_issuer: bool,
     /// the service does not answer
     down: bool,
+    hang: bool,
     seen: Vec<(String, String, String)>,
     /// refresh token -> the computer's name
     names: HashMap<String, String>,
@@ -183,6 +184,10 @@ async fn service(ttl: u64) -> (String, Shared) {
                 let path = first.next().unwrap_or("").to_string();
                 if f.lock().unwrap().down {
                     return; // the connection closes with no answer
+                }
+                let hang = f.lock().unwrap().hang;
+                if hang {
+                    std::future::pending::<()>().await; // accepted, never answered
                 }
                 let (status, reply) = route(&f, &b, &method, &path, head, body);
                 let reply = reply.to_string();
@@ -382,6 +387,52 @@ async fn without_the_service_the_account_stays_known_and_sign_out_still_works() 
     account.sign_out().await.unwrap();
     assert!(!account.status().signed_in());
     assert_eq!(secrets.get(&format!("account:{base}")).unwrap(), None);
+}
+
+#[tokio::test]
+async fn callers_in_line_share_one_failure_and_a_check_asks_again() {
+    let (base, fake) = service(0).await;
+    let secrets = Arc::new(MemorySecrets::default());
+    signed_in(&base, secrets.clone()).await;
+    fake.lock().unwrap().hang = true;
+    let account = Account::new(Service::new(&base, API, CLIENT), secrets.clone());
+    // The clock jumps to the next timer while nothing answers, so no real waiting.
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let (a, b, c, d, e) = tokio::join!(
+        account.access_token(),
+        account.access_token(),
+        account.access_token(),
+        account.access_token(),
+        account.access_token(),
+    );
+    for answer in [a, b, c, d, e] {
+        assert!(matches!(answer, Err(AccountError::Unreachable)));
+    }
+    // One request's 20 s limit, not one each.
+    assert!(
+        started.elapsed() < Duration::from_secs(25),
+        "{:?}",
+        started.elapsed()
+    );
+    tokio::time::resume();
+
+    fake.lock().unwrap().hang = false;
+    assert!(matches!(
+        account.access_token().await,
+        Err(AccountError::Unreachable)
+    ));
+    // The person's own check asks for real, and a refusal then means what it always did.
+    fake.lock()
+        .unwrap()
+        .refresh
+        .values_mut()
+        .for_each(|live| *live = false);
+    assert!(matches!(
+        account.refresh().await,
+        Err(AccountError::NotSignedIn)
+    ));
+    assert!(!account.status().signed_in());
 }
 
 #[tokio::test]

@@ -34,7 +34,7 @@
 //! ```
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use ark_connect::catalog::{OAuth, Provider};
 use ark_connect::oauth;
@@ -186,6 +186,9 @@ struct Saved {
     profile: Profile,
 }
 
+/// How long a service that could not be reached is not asked again for an access token.
+const FAILED_FOR: Duration = Duration::from_secs(20);
+
 /// The account on this computer. Cheap to clone; clones share state.
 #[derive(Clone)]
 pub struct Account(Arc<Shared>);
@@ -206,6 +209,8 @@ struct Shared {
 struct State {
     profile: Option<Profile>,
     access: Option<(String, SystemTime)>,
+    /// When the service last could not be reached for a new access token.
+    unreachable: Option<Instant>,
     provider: Option<Provider>,
     /// This computer's name, as the app gave it.
     computer: Option<String>,
@@ -277,6 +282,7 @@ impl Account {
     /// [`finish`](SigningIn::finish).
     pub async fn sign_in(&self) -> Result<SigningIn, AccountError> {
         let provider = self.provider().await?;
+        self.ask_again();
         let sign_in = oauth::begin(&provider, &[])
             .await?
             .landing(format!("{}/signed-in", self.0.service.issuer));
@@ -287,12 +293,13 @@ impl Account {
     }
 
     /// Check the sign-in with the service and bring the profile (and its entitlements) up to
-    /// date. Run it when the app starts. A token the service refused signs out; an
+    /// date. Run it when the app starts, or when the person asks: it always asks the service. A token the service refused signs out; an
     /// unreachable service keeps the last known status.
     pub async fn refresh(&self) -> Result<Status, AccountError> {
         if self.saved()?.is_none() {
             return Ok(Status::SignedOut);
         }
+        self.ask_again();
         let access = self.access_token().await?;
         let profile = match self.fetch_profile(&access).await {
             // A token the service just issued, refused: the account is gone.
@@ -309,6 +316,8 @@ impl Account {
 
     /// An access token for ARK Cloud's API, refreshed when it is about to expire. Never log
     /// it. [`AccountError::NotSignedIn`] when there is no sign-in or the service ended it.
+    /// [`AccountError::Unreachable`] is remembered for a few seconds, so callers waiting in
+    /// line get the same answer at once.
     pub async fn access_token(&self) -> Result<String, AccountError> {
         if let Some(t) = self.fresh_access() {
             return Ok(t);
@@ -318,7 +327,14 @@ impl Account {
             return Ok(t);
         }
         let saved = self.saved()?.ok_or(AccountError::NotSignedIn)?;
-        let provider = self.provider().await?;
+        let failed = self.0.state.lock().unwrap().unreachable;
+        if failed.is_some_and(|at| at.elapsed() < FAILED_FOR) {
+            return Err(AccountError::Unreachable);
+        }
+        let provider = match self.provider().await {
+            Ok(p) => p,
+            Err(e) => return Err(self.remember(e)),
+        };
         let tokens = match oauth::refresh(&self.0.http, &provider, &saved.refresh_token).await {
             Ok(t) => t,
             Err(ConnectError::Refused(why)) => {
@@ -327,7 +343,7 @@ impl Account {
                 self.forget()?;
                 return Err(AccountError::NotSignedIn);
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(self.remember(e.into())),
         };
         // The refresh token rotates: keep the new one before anything else can fail.
         if let Some(next) = &tokens.refresh {
@@ -400,6 +416,17 @@ impl Account {
             Ok(s) => tracing::debug!("account: naming this computer: the service answered {s}"),
             Err(_) => tracing::debug!("account: naming this computer: the service did not answer"),
         }
+    }
+
+    fn remember(&self, e: AccountError) -> AccountError {
+        if matches!(e, AccountError::Unreachable) {
+            self.0.state.lock().unwrap().unreachable = Some(Instant::now());
+        }
+        e
+    }
+
+    fn ask_again(&self) {
+        self.0.state.lock().unwrap().unreachable = None;
     }
 
     fn fresh_access(&self) -> Option<String> {

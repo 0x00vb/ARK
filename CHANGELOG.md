@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- When ARK's account service cannot be reached, everything waiting for it gets that answer
+  together, not after one 20-second wait each. Checking the account and Sign in always ask again.
+
 ### Breaking
 
 - `ark_orchestrate::OrchError` has a new variant, `InProgress`: a run works on the item.

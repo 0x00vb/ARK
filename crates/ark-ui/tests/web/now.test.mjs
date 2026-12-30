@@ -308,7 +308,7 @@ test("on a phone each row fits, and Clear is in sight at a finger's size", () =>
 }, { width: 390, coarse: true }));
 
 test("a question and who is working come before what was done", () => fixture(async (page, { emit }) => {
-  emit({ kind: "approval", id: 7, session: "s-mia", project: "a", line: "Send the invoice to Ada", request: { agent: "mia", action: "mail.send" }, choices: [{ label: "Allow", decision: "allow_once" }, { label: "Not now", decision: "deny" }] });
+  emit({ kind: "approval", id: 7, session: "s-mia", project: { id: "a", name: "Shop" }, line: "Send the invoice to Ada", request: { agent: "mia", action: "mail.send" }, choices: [{ label: "Allow", decision: "allow_once" }, { label: "Not now", decision: "deny" }] });
   await page.locator(".now-ask").getByRole("button", { name: "Allow", exact: true }).waitFor();
   assert.deepEqual(await page.locator(".now-group h2").allTextContents(), ["Needs you", "Working", "Done today", "Done yesterday"]);
   await shoot(page, "now-asks");
@@ -319,7 +319,7 @@ test("with a project picked, what needs you shows from every project and the cou
     localStorage.setItem("ark-project:fixture", JSON.stringify({ id: "a", name: "Shop", project: "a" }));
     document.dispatchEvent(new CustomEvent("ark:scope"));
   });
-  emit({ kind: "approval", id: 8, session: "s-zed", project: "b", line: "Order the cups", request: { agent: "zed", action: "mail.send" }, choices: [{ label: "Allow", decision: "allow_once" }] });
+  emit({ kind: "approval", id: 8, session: "s-zed", project: { id: "b", name: "Cafe" }, line: "Order the cups", request: { agent: "zed", action: "mail.send" }, choices: [{ label: "Allow", decision: "allow_once" }] });
   await page.locator(".now-ask").waitFor();
   const needs = page.locator(".now-group[aria-label='Needs you'] .now-rows > *");
   await page.getByText("Pick a supplier").waitFor();
@@ -356,6 +356,14 @@ for (const width of [1180, 390]) test(`a question from another computer opens th
   team: [agent("rex", "Rex here"), ...["studio", "attic", "den"].map((place) => agent("rex", `Rex of ${place}`, { project: `p-${place}`, place, online: true, session: `held-${place}`, location: { runtime: "fixture", project: `p-${place}`, session: `held-${place}` } }))],
   list: [...["studio", "attic", "den"].map((runtime) => ({ id: `q-${runtime}`, kind: "question", runtime, place: `${runtime} · Shop`, agent: "rex", title: "Send the invoice to Ada", choices: [{ label: "Allow", decision: "allow_once" }], at_ms: at(2) })), items()[2]],
 }));
+
+test("a question opens the chat of its own project's agent, not another of the same name", () => fixture(async (page, { emit }) => {
+  await page.evaluate(() => { window.ark.openAgentChat = (name, options) => window.opened.push([name, options.project]); });
+  emit({ kind: "approval", id: 9, session: "s-b", project: { id: "b", name: "Cafe" }, line: "Order the cups", request: { agent: "rex", action: "mail.send" }, choices: [{ label: "Allow", decision: "allow_once" }] });
+  await page.locator(".now-ask").getByRole("button", { name: "Open chat" }).click();
+  assert.deepEqual(await page.evaluate(() => window.opened), [["rex", "b"]]);
+  assert.equal(await page.locator(".now-ask .approval-title").textContent(), "Rex of the cafe");
+}, { team: [agent("rex", "Rex of the shop"), agent("rex", "Rex of the cafe", { project: "b", project_name: "Cafe" })], list: [items()[2]] }));
 
 test("nothing done and nothing asked is calm", () => fixture(async (page) => {
   await page.getByText("Nothing needs you").waitFor();

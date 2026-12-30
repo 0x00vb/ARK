@@ -43,7 +43,7 @@ export function byDay(items) {
 }
 
 /// The agent of an item: on another computer, its row here.
-const agentOf = (agents, n) => agents.find((a) => a.name === n.agent && (n.runtime ? a.place === n.runtime : !a.place && a.project === n.project));
+const agentOf = (agents, n) => agents.find((a) => a.name === n.agent && (n.runtime ? a.place === n.runtime : !a.place && (!n.project || a.project === n.project)));
 export const nameIn = (agents, n) => agentOf(agents, n)?.title || n.who || n.agent || whereOf(n);
 
 export function openItemChat(ark, waiting, agents, n) {
@@ -82,7 +82,7 @@ function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
 
   /// This computer's questions with everything they ask about, then the other computers'.
   const questions = () => [
-    ...approvals().map((msg) => ({ id: `here:${msg.id}`, project: msg.project, agent: msg.request?.agent, msg, answer: (decision) => decide(msg.id, decision) })),
+    ...approvals().map((msg) => ({ id: `here:${msg.id}`, project: msg.project?.id, agent: msg.request?.agent, msg, answer: (decision) => decide(msg.id, decision) })),
     ...waiting.questions.map((q) => ({
       id: `${q.runtime}:${q.id}`, agent: q.agent, where: q.runtime, away: waiting.away.has(q.runtime),
       msg: { id: q.id, title: null, line: q.title, choices: q.choices, request: { agent: q.agent || q.runtime } },
@@ -90,8 +90,8 @@ function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
     })),
   ];
 
-  // A question's agent: on another computer its row here, matched as its finished work is.
-  const askedBy = (q) => (q.where ? agentOf(agents, { agent: q.agent, runtime: q.where }) : agents.find((a) => a.name === q.agent && !a.place));
+  // A question's agent, matched as its finished work is.
+  const askedBy = (q) => agentOf(agents, { agent: q.agent, project: q.project, runtime: q.where });
   // What its card shows of them: drawn again when that changes, as when the agents arrive after it.
   const drawnAs = (q) => { const a = askedBy(q); return `${!!q.away} ${!!a?.session} ${a?.title || ""}`; };
 

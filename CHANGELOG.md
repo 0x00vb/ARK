@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- A question's "Open chat" on Now opens the agent of the question's own project, not one of the same name in another.
 - Deleting a task has the same Undo on its card, its panel and in Tasks, and closing the page during it no longer brings the task back. Assigning a task on the board moves it to its new owner's computer.
 - A chat that an agent set to Ask first opens says Ask first, not Auto.
 - The title of a chat made for work is cut at the same 80 characters as every other title.

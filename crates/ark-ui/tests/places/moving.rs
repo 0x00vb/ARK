@@ -2247,3 +2247,27 @@ async fn an_agent_that_needs_this_screen_or_was_made_before_stays() {
         assert!(row_of(&rows, name).unwrap()["place"].is_null(), "{rows}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_working_when_the_chosen_computer_answers_moves_after_its_task_ends() {
+    let mut world = World::new().await;
+    keep_on(&world, json!("vps")).await;
+    world.b = None;
+    make(&world, json!({ "name": "scout" })).await;
+    resource_call(
+        world.a(),
+        "project",
+        "submit_task",
+        "",
+        json!({"agent":"scout","task":{"objective":"stall it"}}),
+    )
+    .await
+    .unwrap();
+    world.open_b();
+    // The task holds for ten seconds: the computer answers and the agent still stays.
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(world.quiet(), "{:?}", world.records(0, "agent_move"));
+    assert!(world.has(0, "scout").is_some_and(|h| !h.away));
+
+    lives_there(&world).await;
+}

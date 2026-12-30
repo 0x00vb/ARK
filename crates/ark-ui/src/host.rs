@@ -332,6 +332,12 @@ async fn forward_attention(
                 tokio::spawn(host.clone().catch_up(chat));
             }
         }
+        if matches!(
+            ev.kind,
+            EventKind::AgentSpawned { .. } | EventKind::TaskFinished { .. }
+        ) {
+            host.home_waits.notify_one();
+        }
         let changed_agent = match &ev.kind {
             EventKind::AgentSpawned { agent, .. } | EventKind::AgentState { agent, .. } => {
                 Some(agent.clone())
@@ -949,6 +955,8 @@ pub struct Host {
     moving: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// A move was left waiting: it is tried again soon.
     move_waits: Arc<tokio::sync::Notify>,
+    /// An agent was made or ended a task, or the choice of where to keep them changed.
+    home_waits: Arc<tokio::sync::Notify>,
     /// One team change at a time (`team.rs`), so two calls never make the same thing twice.
     team_lock: tokio::sync::Mutex<()>,
     /// Chats currently allowed to operate each worker setup terminal. Several windows may
@@ -1594,6 +1602,7 @@ impl Host {
             planning: tokio::sync::Mutex::new(()),
             moving: Mutex::new(Default::default()),
             move_waits: Arc::default(),
+            home_waits: Arc::default(),
             worker_setup_owners: Mutex::new(Default::default()),
             copy_locks: Mutex::new(Default::default()),
             computers: Default::default(),
@@ -1638,7 +1647,11 @@ impl Host {
             host.links.subscribe(),
             host.move_waits.clone(),
         ));
-        tokio::spawn(moving::keep_home(Arc::downgrade(&host)));
+        tokio::spawn(moving::keep_home(
+            Arc::downgrade(&host),
+            host.links.subscribe(),
+            host.home_waits.clone(),
+        ));
         // A joined computer's chat changed: phones following its agents read it again.
         tokio::spawn(forward_computer_news(
             Arc::downgrade(&host),

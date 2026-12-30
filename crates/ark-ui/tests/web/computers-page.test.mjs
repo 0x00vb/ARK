@@ -102,3 +102,42 @@ test("a name that is not found goes back to the field to change it", () => fixtu
   await page.waitForFunction(() => document.activeElement?.classList.contains("computer-target"));
   assert.equal(await field.inputValue(), `me@${NAME}`);
 }));
+
+for (const [theme, width] of [["light", 390], ["dark", 390], ["light", 1180], ["dark", 1180]]) {
+  test(`failure and removal read in ${theme} at ${width} px`, () => fixture(async (page) => {
+    await fail(page, "host_key_changed");
+    await shot(page, `failed-${theme}-${width}`);
+    await page.getByRole("button", { name: "Remove studio" }).click();
+    await page.getByRole("button", { name: "Remove studio?" }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "nothing runs off the side");
+    await shot(page, `remove-${theme}-${width}`);
+  }, { theme, width }));
+}
+
+const removed = (page, method) => page.evaluate((m) => window.calls.filter(([name]) => name === m).map(([, params]) => params), method);
+for (const [section, label, method, params] of [
+  ["computers", "Remove studio", "computer_remove", { name: "studio", delete_store: false, here_only: false }],
+  ["plugins", "Remove", "plugin_remove", { name: "files" }],
+]) {
+  test(`removing in ${section} asks in place: first press asks, second removes`, () => fixture(async (page) => {
+    const button = page.getByRole("button", { name: label, exact: true });
+    const asking = page.getByRole("button", { name: `${label}?`, exact: true });
+    await button.click();
+    assert.equal(await asking.evaluate((el) => el === document.activeElement), true, "the question has the focus");
+    assert.deepEqual(await removed(page, method), []);
+    await page.keyboard.press("Escape");
+    assert.equal(await button.evaluate((el) => el === document.activeElement), true);
+    assert.deepEqual(await removed(page, method), []);
+    await page.keyboard.press("Enter");
+    await asking.press("Enter");
+    assert.deepEqual(await removed(page, method), [params]);
+  }, { section }));
+}
+
+test("while it asks, a computer's data can be deleted too", () => fixture(async (page) => {
+  const wipe = page.getByRole("button", { name: "Remove and delete its data there" });
+  assert.equal(await wipe.count(), 0);
+  await page.getByRole("button", { name: "Remove studio" }).click();
+  await wipe.click();
+  assert.deepEqual(await removed(page, "computer_remove"), [{ name: "studio", delete_store: true, here_only: false }]);
+}));

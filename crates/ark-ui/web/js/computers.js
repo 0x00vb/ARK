@@ -3,7 +3,7 @@
 // step shows as it runs, and a step that needs the person (ssh asking about a new host, sudo)
 // opens a terminal on this computer for it. Removing one takes ARK off it.
 
-import { h, icon, clear } from "./dom.js";
+import { h, icon, clear, askInPlace } from "./dom.js";
 import { pick } from "./pick.js";
 import { settingRow } from "./settings.js";
 import { terminalSheet } from "./places.js";
@@ -168,15 +168,16 @@ function section(el, ark) {
         controls.push(h("button.btn.small", { type: "button", onclick: () => answer(c.target, () => drawList()) }, "Keep running"));
       }
       const remove = h("button.btn.ghost.small.plugin-remove", { type: "button", "aria-label": `Remove ${c.name}` }, "Remove");
-      remove.onclick = () => confirmRemove(c, row);
       controls.push(remove);
       const row = settingRow(c.name, detail.join(" · "), ...controls);
       list.append(row);
+      removable(c, row, remove);
     }
   };
 
   // Removing asks once, in place: ARK's data there stays unless the person says otherwise.
-  const confirmRemove = (c, row) => {
+  const removable = (c, row, remove) => {
+    let shown = row;
     const go = async (deleteStore, hereOnly = false) => {
       for (const b of shown.querySelectorAll("button")) b.disabled = true;
       try {
@@ -194,12 +195,18 @@ function section(el, ark) {
         shown = failed;
       }
     };
-    let shown = settingRow(`Remove ${c.name}?`,
-      c.address ? `Its chats leave this computer's list. This computer stays signed in on ${c.name} until you sign it out there.` : "Its chats leave this computer's list.",
-      h("button.btn.small", { type: "button", onclick: () => go(false) }, "Remove"),
-      h("button.btn.small", { type: "button", onclick: () => go(true) }, "Remove and delete its data there"),
-      h("button.btn.ghost.small", { type: "button", onclick: () => drawList() }, "Cancel"));
-    row.replaceWith(shown);
+    const said = c.address
+      ? `Its chats leave this computer's list. This computer stays signed in on ${c.name} until you sign it out there.`
+      : "Its chats leave this computer's list.";
+    const wipe = h("button.btn.ghost.small", { type: "button", onclick: () => go(true) }, "Remove and delete its data there");
+    // What removing does takes the row's line while it asks.
+    const detail = row.querySelector(".plugin-detail");
+    const state = detail.textContent;
+    detail.setAttribute("role", "status");
+    askInPlace(remove, () => go(false), {
+      also: wipe,
+      asked: (on) => { detail.textContent = on ? said : state; },
+    });
   };
 
   // One line to paste on the computer, with a code that ends in ten minutes.
@@ -321,6 +328,10 @@ function section(el, ark) {
       ? h("button.btn.small", { type: "button", onclick: (e) => openInvite(e.currentTarget) }, "Add with a command")
       : null;
     add.append(settingRow("Add a computer", null, field, code, go, byCommand), invite, ...(known ? [known] : []));
+    if (typed) {
+      field.value = typed;
+      field.focus();
+    }
     // Tailscale may take a few seconds to answer: its computers join the row when it does.
     // Missing or off is one button that fixes it: ARK does not install a network (ADR 0178).
     ark.call("computer_tailnet").then((net) => {
@@ -328,10 +339,6 @@ function section(el, ark) {
       if (net.state === "missing") {
         return add.append(h("div.computer-hosts", h("a.btn.small.computer-host", { href: "https://tailscale.com/download" }, "Get Tailscale")));
       }
-    if (typed) {
-      field.value = typed;
-      field.focus();
-    }
       if (net.state === "off") {
         const on = h("button.btn.small", { type: "button", onclick: async () => {
           on.disabled = true;

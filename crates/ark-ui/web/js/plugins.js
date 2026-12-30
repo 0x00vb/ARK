@@ -3,7 +3,7 @@
 // when the app has plugins. Each agent still chooses which tools it may use; a change applies
 // from the next turn.
 
-import { h, icon, clear } from "./dom.js";
+import { h, icon, clear, askInPlace } from "./dom.js";
 
 function servers(el, ark) {
   el.classList.add("plugins");
@@ -29,21 +29,8 @@ function servers(el, ark) {
         restart.disabled = true;
         await act(() => ark.call("plugin_restart", { name: p.name }));
       };
-      // Remove asks once, in place: the second click within a few seconds removes it.
       const remove = h("button.btn.ghost.small.plugin-remove", { type: "button" }, "Remove");
-      remove.onclick = async () => {
-        if (!remove.classList.contains("sure")) {
-          remove.classList.add("sure");
-          remove.textContent = "Remove?";
-          setTimeout(() => {
-            remove.classList.remove("sure");
-            remove.textContent = "Remove";
-          }, 3000);
-          return;
-        }
-        remove.disabled = true;
-        await act(() => ark.call("plugin_remove", { name: p.name }));
-      };
+      askInPlace(remove, () => act(() => ark.call("plugin_remove", { name: p.name })));
       const detail = p.running
         ? `${p.tools.length} tool${p.tools.length === 1 ? "" : "s"}${p.tools.length ? ": " + p.tools.map((t) => t.slice(p.name.length + 1)).join(", ") : ""}`
         : p.error || "Stopped";

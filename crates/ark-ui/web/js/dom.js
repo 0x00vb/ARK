@@ -45,6 +45,48 @@ export function clear(el) {
   return el;
 }
 
+/// A button that removes asks once, in place: the first press turns it into "Remove?", the second
+/// does it. Escape, leaving it or a few seconds take the question back. `also` is another choice
+/// offered while it asks (then only Escape or leaving close it); `asked(on)` hears both ways.
+export function askInPlace(button, act, { also, asked } = {}) {
+  const label = button.textContent;
+  const name = button.getAttribute("aria-label");
+  let timer;
+  const set = (on) => {
+    clearTimeout(timer);
+    button.classList.toggle("sure", on);
+    button.textContent = on ? `${label}?` : label;
+    if (name) button.setAttribute("aria-label", on ? `${name}?` : name);
+    if (also) on ? button.before(also) : also.remove();
+    asked?.(on);
+  };
+  const sure = () => button.classList.contains("sure");
+  button.onclick = async () => {
+    if (sure()) {
+      set(false);
+      button.disabled = true;
+      return act();
+    }
+    set(true);
+    button.focus(); // WebKit does not focus a pressed button, and Escape needs it.
+    if (!also) timer = setTimeout(() => set(false), 3000);
+  };
+  for (const el of also ? [button, also] : [button]) {
+    el.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || !sure()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      set(false);
+      button.focus();
+    });
+    el.addEventListener("blur", (e) => {
+      if (sure() && e.relatedTarget !== button && e.relatedTarget !== also) set(false);
+    });
+  }
+  // Pressing the other choice must not blur the question away before the click lands.
+  also?.addEventListener("mousedown", (e) => e.preventDefault());
+}
+
 export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 

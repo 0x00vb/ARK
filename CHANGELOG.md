@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- Plugins no longer lists what cannot be added here, unless you have it already. This computer's plugins come first, then the app's, then your account's.
 - The terminal of another computer is fitted again when the window changes size, and its shell is told the new size.
 - When an agent is given only the end of a command's output, a first line now says that the start is missing, and how much when that is known.
 - A task of Claude Code, Codex or OpenCode that waits for the project folder no longer takes one of the running places, so other agents start meanwhile.

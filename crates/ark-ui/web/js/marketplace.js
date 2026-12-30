@@ -92,7 +92,7 @@ function marketplace(el, ark) {
       connection: connections.get(offer.id),
     })) : [];
     const local = Array.isArray(capabilityResult.value) ? capabilityResult.value
-      .filter((capability) => !capability.added && (capability.switch || capability.account || capability.state === "connect" || (capability.state === "unavailable" && capability.provider)))
+      .filter((capability) => !capability.added && (capability.switch || capability.account || capability.state === "connect"))
       .map((capability) => ({
         id: `capability:${capability.id}`,
         capabilityId: capability.id,
@@ -104,8 +104,6 @@ function marketplace(el, ark) {
         switch: !!capability.switch,
         on: capability.state === "ready",
         connection: !capability.switch && capability.state === "ready" ? { id: capability.id, state: "connected", accountLabel: capability.account } : null,
-        unavailable: capability.state === "unavailable",
-        unavailableReason: capability.why,
       })) : [];
     const appPlugins = [...registry.plugins.values()].map(entry => ({ ...entry, id: `app:${entry.id}`, source: "app" }));
     await Promise.all(appPlugins.filter((entry) => entry.state).map(async (entry) => {
@@ -114,7 +112,7 @@ function marketplace(el, ark) {
       states.set(entry.id, state);
     }));
     if (!alive || current !== generation) return;
-    offers = [...appPlugins, ...managed, ...local];
+    offers = [...local, ...appPlugins, ...managed];
     loading = false;
     draw();
   };
@@ -200,7 +198,6 @@ function marketplace(el, ark) {
     }
     if (entry.switch) return switchButton(entry, page && entry.on ? "" : look);
     if (entry.connection?.state === "connected") return marketState("Connected");
-    if (entry.unavailable) return marketState("Not available");
     const pending = connecting.has(entry.id);
     return h(`button.btn${look}`, {
       type: "button", "aria-label": `Connect ${entry.name}`, onclick: () => connect(entry),
@@ -242,7 +239,9 @@ function marketplace(el, ark) {
   const has = (entry) => (entry.source === "app" ? states.get(entry.id)?.installed !== false : entry.switch ? entry.on : entry.connection?.state === "connected");
 
   const drawCatalog = () => {
-    const filtered = offers.filter((entry) => `${entry.name} ${entry.summary} ${entry.category}`.toLowerCase().includes(query.toLowerCase()));
+    // What cannot be used here is listed only to who has it already.
+    const listed = offers.filter((entry) => has(entry) || !states.get(entry.id)?.off);
+    const filtered = listed.filter((entry) => `${entry.name} ${entry.summary} ${entry.category}`.toLowerCase().includes(query.toLowerCase()));
     const catalog = h("div.market-catalog", marketGroups(filtered, has, row));
     if (!filtered.length) catalog.append(emptyState());
     clear(body).append(catalog, ...catalogStatus(), notice);
@@ -266,7 +265,6 @@ function marketplace(el, ark) {
     ]);
     const connected = entry.connection?.state === "connected";
     body.append(...[
-      entry.unavailable ? h("p.market-state", entry.unavailableReason) : null,
       facts,
       connected ? h("button.btn.ghost.market-remove-detail", { type: "button", onclick: () => disconnect(entry) }, "Disconnect") : null,
       ...catalogStatus(),

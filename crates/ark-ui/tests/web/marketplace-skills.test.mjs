@@ -204,3 +204,21 @@ test("one verb for each thing: what can be done is a button, what is so is words
   assert.equal(await page.getByRole("button", { name: "Disconnect" }).count(), 1);
   assert.match(await page.locator(".market-facts").innerText(), /ana@example\.com/);
 }, true));
+
+test("what cannot be used here is not listed unless had, and this computer comes before the app and the cloud", async () => fixture(async page => {
+  await page.evaluate(async () => {
+    const { registry } = await import("/js/ext.js");
+    for (const [id, state] of [["first", { installed: false, label: "Add" }], ["never", { installed: false, label: "Not available", off: true }], ["kept", { installed: true, label: "Not available", off: true }], ["second", { installed: false, label: "Add" }]]) registry.plugins.set(id, { id, name: id, summary: id, category: "Create", icon: "/logo.svg", state: async () => state, render() {} });
+    const call = window.api.call;
+    window.api.call = (method, params) => method === "capabilities" ? Promise.resolve([
+      { id: "mail", label: "Mail", says: "reads mail", state: "unavailable", provider: "Google", why: "no sign in" },
+      { id: "calendar", label: "Calendar", says: "reads dates", state: "connect", provider: "Google" }]) : call(method, params);
+    window.api.ext = async (method) => method === "desktop.plugins_catalog" ? { offers: [{ id: "cloud", name: "Cloud", summary: "cloud" }] } : method === "desktop.plugins_connections" ? { connections: [] } : null;
+    await window.control.refresh();
+  });
+  const names = () => page.locator(".market-catalog .market-copy strong").allInnerTexts();
+  assert.deepEqual(await names(), ["kept", "Calendar", "first", "second", "Cloud"]);
+  await page.getByRole("searchbox", { name: "Search plugins" }).fill("never");
+  assert.deepEqual(await names(), []);
+  await page.getByText("No plugins match").waitFor();
+}, true));

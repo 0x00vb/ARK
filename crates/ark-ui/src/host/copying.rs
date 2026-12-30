@@ -22,7 +22,7 @@ use ark_sdk::prelude::*;
 use base64::Engine as _;
 use serde_json::{json, Value};
 
-use super::Host;
+use super::{brought, Host};
 use crate::copy::{self, Changes, Manifest, Side};
 
 /// One part of a stream, decoded: well under what one call may carry (`upload::MAX_CALL`), and
@@ -54,7 +54,7 @@ fn strings(v: &Value) -> Vec<String> {
 }
 
 impl Host {
-    fn copy_lock(&self, side: &str, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+    pub(super) fn copy_lock(&self, side: &str, key: &str) -> Arc<tokio::sync::Mutex<()>> {
         let name = format!("{side}:{key}");
         self.copy_locks
             .lock()
@@ -428,7 +428,7 @@ impl Host {
 
     /// This side's manifest key for a project's copy on `place`.
     /// Known by the computer's store id, never its name: a renamed link keeps its copy.
-    fn copy_key(&self, place: &str, project: &ProjectId) -> anyhow::Result<String> {
+    pub(super) fn copy_key(&self, place: &str, project: &ProjectId) -> anyhow::Result<String> {
         let computer = self.links.runtime_id(place).ok_or_else(|| {
             anyhow::anyhow!("{place} runs an older version that cannot hold chats")
         })?;
@@ -661,7 +661,10 @@ impl Host {
         let key = self.copy_key(place, &project.id)?;
         let lock = self.copy_lock("origin", &key);
         let _guard = lock.lock().await;
-        if let Some(pending) = self.engine.store.get_record(BRING_PENDING_KIND, &key)? {
+        let pending = self.engine.store.get_record(BRING_PENDING_KIND, &key)?;
+        // A choice, or a bring that was cut, is the last bring going on.
+        let going_on = !choices.is_empty() || pending.is_some();
+        if let Some(pending) = pending {
             let stream = pending["stream"].as_str().unwrap_or("");
             let receipt = format!("{key}:bring:{stream}");
             if let Some(done) = self.engine.store.get_record(RECEIPT_KIND, &receipt)? {
@@ -774,6 +777,9 @@ impl Host {
             .cloned()
             .collect();
         let mut applied = copy::Applied::default();
+        if !going_on && !(take.is_empty() && gone.is_empty() && waits.is_empty()) {
+            self.forget_brought(&project.id)?;
+        }
         if !take.is_empty() || !gone.is_empty() {
             let mut p = self.origin(place, &project);
             p["files"] = json!(take);
@@ -820,16 +826,18 @@ impl Host {
                     dir.clone(),
                     file.clone(),
                 );
+                let (from, planned, new) = (place.to_string(), plan.clone(), take.clone());
                 applied = tokio::task::spawn_blocking(move || {
                     let tar = std::fs::File::open(&f)?;
-                    let mut before = |rel: &str| {
-                        engine.keep_before(&pid, rel)?;
-                        anyhow::Ok(())
-                    };
+                    brought::keep_unannounced(&engine, &pid, &d, &from, &planned, &new)?;
+                    let mut before =
+                        |rel: &str| brought::keep(&engine, &pid, &d, &from, &planned, rel);
                     let how = copy::How(Side::Origin, Some(&seen));
                     let r = copy::apply(&d, tar, how, &mut before);
                     let _ = std::fs::remove_file(&f);
-                    r
+                    let applied = r?;
+                    brought::drop_refused(&engine, &pid, &applied.refused)?;
+                    anyhow::Ok(applied)
                 })
                 .await??;
                 self.engine.store.put_record(

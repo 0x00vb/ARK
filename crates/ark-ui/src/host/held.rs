@@ -224,6 +224,7 @@ impl Host {
         }
         v["running"] = json!(l.is_some_and(|l| l.running.is_some()));
         v["changes"] = json!(l.map(|l| l.changes).unwrap_or(0));
+        v["brought"] = json!(self.brought_count(chat));
         v["place"] = self.place(chat);
         v["location"] = json!(crate::resource::ResourceLocation {
             runtime: chat.runtime.clone(),
@@ -986,12 +987,19 @@ impl Host {
                         if let Some(why) = self.unreachable(&chat) {
                             anyhow::bail!(why);
                         }
-                        let r = self.place_bring(&chat, &choices, big).await?;
+                        let r = self.place_bring(&chat, &choices, big).await;
+                        // Also when it failed: what it did bring can be undone.
                         self.emit_held_summary(&chat);
-                        Ok(r)
+                        r
                     }
                     .await,
                 )
+            }
+            "place_undo" => {
+                let chat = self.held_for(params, "session")?;
+                let r = self.place_undo(&chat).await;
+                self.emit_held_summary(&chat);
+                Some(r)
             }
             // Who answers on the chat's computer: its models, a program's step there.
             "models" => {

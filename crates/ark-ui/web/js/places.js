@@ -190,14 +190,27 @@ export class Places {
       return;
     }
     const n = s.changes || 0;
-    if (!n || this.running) {
+    if ((!n && !s.brought) || this.running) {
       line.hidden = true;
       return;
     }
     line.hidden = false;
     line.dataset.tone = "changes";
-    line.append(icon("file"), h("span.place-line-text", `${files(n)} changed`),
-      h("button.btn.small.primary", { type: "button", onclick: () => this.bring({}) }, `Bring to ${this.here}`));
+    line.append(icon("file"), h("span.place-line-text", n ? `${files(n)} changed` : `${files(s.brought)} brought from ${place}`),
+      n ? h("button.btn.small.primary", { type: "button", onclick: () => this.bring({}) }, `Bring to ${this.here}`)
+        : h("button.btn.small", { type: "button", onclick: () => this.undo() }, "Undo"));
+  }
+
+  /// Put back what the last bring changed here; files changed since stay.
+  async undo() {
+    this.line.querySelector("button").disabled = true;
+    try {
+      const { left } = await this.api.call("place_undo", {});
+      if (left) this.api.toast(`${files(left)} changed since: left as they are`);
+    } catch (e) {
+      this.api.toast(e.message || String(e));
+      this.renderLine();
+    }
   }
 
   async retry() {
@@ -216,7 +229,8 @@ export class Places {
         r = await this.api.call("place_bring", { choices, big: true });
       }
       const n = (r.written?.length || 0) + (r.deleted?.length || 0) + (r.kept_mine?.length || 0);
-      if (n) this.api.toast(`${files(n)} brought to ${this.here}`);
+      // The line says what was brought; only what was sent instead still needs words.
+      if (n && !r.written?.length && !r.deleted?.length) this.api.toast(`${files(n)} brought to ${this.here}`);
       if (r.refused?.length) this.api.toast(`${files(r.refused.length)} not taken: ${r.refused[0][1]}`);
       this.renderLine(r.waiting);
     } catch (e) {

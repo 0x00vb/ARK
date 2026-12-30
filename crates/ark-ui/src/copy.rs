@@ -1067,7 +1067,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 /// Permission bits only.
-fn mode_of(meta: &std::fs::Metadata) -> u32 {
+pub(crate) fn mode_of(meta: &std::fs::Metadata) -> u32 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1083,7 +1083,7 @@ fn mode_of(meta: &std::fs::Metadata) -> u32 {
     }
 }
 
-fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
+pub(crate) fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

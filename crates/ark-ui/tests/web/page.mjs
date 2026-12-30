@@ -3672,7 +3672,12 @@ scenarios.places = async (page) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.emulateMedia({ colorScheme: "light" });
   await line.getByRole("button", { name: "Bring to this Mac" }).click();
-  await page.locator("#toast", { hasText: "1 file brought to this Mac" }).waitFor();
+  await line.getByText("1 file brought from vps", { exact: true }).waitFor();
+  await shot(page, "places-brought-light");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await shot(page, "places-brought-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await line.getByRole("button", { name: "Undo" }).click();
   await line.waitFor({ state: "hidden" });
 
   // The model menu is the server's: its program signs in there, answered here.

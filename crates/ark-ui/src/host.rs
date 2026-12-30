@@ -84,6 +84,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 /// How long a stop waits for the task to end before it answers that it is stopping.
 const CANCEL_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
+mod brought;
 mod copying;
 mod documents;
 mod groups;

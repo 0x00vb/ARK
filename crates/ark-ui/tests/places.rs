@@ -958,10 +958,9 @@ async fn the_window_places_a_chat_on_the_server() {
         }
     };
     page("places").await;
-    assert_eq!(
-        std::fs::read_to_string(work.path().join("jot.md")).unwrap(),
-        "a line\n",
-        "brought to this Mac"
+    assert!(
+        !work.path().join("jot.md").exists(),
+        "brought to this Mac, then undone"
     );
     stop.send(()).unwrap();
     b.join().unwrap();
@@ -2421,6 +2420,56 @@ async fn a_bring_cut_before_its_receipt_asks_nothing() {
         .await
         .unwrap();
     assert_eq!(resumed["waiting"], json!([]), "{resumed}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_undo_puts_back_what_a_bring_changed_deleted_and_added() {
+    let work = tempfile::tempdir().unwrap();
+    let names = ["run.sh", "gone.txt", "edited.txt", "unapplied.txt"];
+    for name in names {
+        std::fs::write(work.path().join(name), "base\n").unwrap();
+    }
+    #[cfg(unix)]
+    let runs = {
+        use std::os::unix::fs::PermissionsExt;
+        let runs = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(work.path().join("run.sh"), runs.clone()).unwrap();
+        runs
+    };
+    let (_dirs, a, _b, folder) = sent_there(work.path()).await;
+    for name in ["run.sh", "edited.txt", "unapplied.txt"] {
+        std::fs::write(folder.join(name), "there\n").unwrap();
+    }
+    std::fs::remove_file(folder.join("gone.txt")).unwrap();
+    std::fs::create_dir(folder.join("new")).unwrap();
+    std::fs::write(folder.join("new/added.txt"), "there\n").unwrap();
+    a.call("place_bring", json!({})).await.unwrap();
+    let summary = a.call("summary", json!({})).await.unwrap();
+    assert_eq!(summary["brought"], 5, "{summary}");
+
+    std::fs::write(work.path().join("edited.txt"), "saved since\n").unwrap();
+    // As a bring that stopped before this file leaves it: recorded, not applied.
+    std::fs::write(work.path().join("unapplied.txt"), "base\n").unwrap();
+    let undone = a.call("place_undo", json!({})).await.unwrap();
+    assert_eq!(undone["left"], 1, "{undone}");
+    let read = |name: &str| std::fs::read_to_string(work.path().join(name)).unwrap();
+    for name in ["run.sh", "gone.txt", "unapplied.txt"] {
+        assert_eq!(read(name), "base\n", "{name}");
+    }
+    assert_eq!(read("edited.txt"), "saved since\n");
+    assert!(!work.path().join("new").exists());
+    #[cfg(unix)]
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(
+            &std::fs::metadata(work.path().join("run.sh"))
+                .unwrap()
+                .permissions()
+        ) & 0o777,
+        std::os::unix::fs::PermissionsExt::mode(&runs)
+    );
+    let summary = a.call("summary", json!({})).await.unwrap();
+    assert_eq!(summary["brought"], 0, "{summary}");
+    assert!(a.call("place_undo", json!({})).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

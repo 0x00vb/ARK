@@ -4,7 +4,7 @@
 // work here. A line above the composer shows when that computer has files this one does not, and
 // names it only when it does not answer.
 
-import { h, icon, clear, $ } from "./dom.js";
+import { h, icon, clear, $, bytes } from "./dom.js";
 import { xterm } from "./workbench.js";
 import { terminalKeys } from "./term-write.js";
 import { clipboardWrites, copyButton } from "./term-local.js";
@@ -150,7 +150,7 @@ export class Places {
       };
       const card = h("div.approval.place-ask", { role: "alertdialog", "aria-label": `Send to ${place}` },
         h("div.approval-title", `Send ${this.summary?.project?.name || "this project"} to ${place}?`),
-        h("div.approval-line", `${size(ask.bytes)} · ${files(ask.files)}`),
+        h("div.approval-line", `${bytes(ask.bytes)} · ${files(ask.files)}`),
         h("div.approval-actions",
           h("button.btn.primary", { type: "button", onclick: () => done(true) }, "Send"),
           h("button.btn", { type: "button", onclick: () => done(false) }, "Cancel")));
@@ -255,11 +255,6 @@ export function notCopied(place, [[path, why], ...more]) {
 
 function files(n) {
   return `${n.toLocaleString()} file${n === 1 ? "" : "s"}`;
-}
-
-function size(bytes) {
-  const mb = bytes / (1024 * 1024);
-  return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.max(1, Math.round(mb))} MB`;
 }
 
 /// A program's install or sign-in on another computer, in a terminal of its own: the link and

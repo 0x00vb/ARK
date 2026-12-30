@@ -1,5 +1,6 @@
 import { ICONS } from "./icons.js";
 import { watchFace } from "./face-eyes.js";
+import { NUMBERS } from "./numbers.js";
 
 // Small DOM helpers shared by every view and exposed to extensions as `ark.h`.
 
@@ -114,7 +115,7 @@ export function hydrateIcons(root = document) {
 export function tokens(n) {
   n = Number(n || 0);
   if (n >= 10000) return `${Math.round(n / 1000)}k`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  if (n >= 1000) return `${(n / 1000).toLocaleString(NUMBERS, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}k`;
   return String(n);
 }
 /// How long something took, as a person says it: "340ms", "45s", "1m", "2m 31s", "1h 5m",
@@ -153,10 +154,11 @@ export function clip(s, n) {
   s = String(s ?? "").replace(/\s+/g, " ").trim();
   return s.length > n ? s.slice(0, n - 1) + "…" : s;
 }
+const tenths = new Intl.NumberFormat(NUMBERS, { maximumFractionDigits: 1 });
+/// A file's size, its number written the person's way.
 export function bytes(n) {
-  if (n < 1024) return `${n} B`;
-  if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / 1048576).toFixed(1)} MB`;
+  const unit = n < 1024 ? 0 : n < 1024 ** 2 ? 1 : n < 1024 ** 3 ? 2 : 3;
+  return `${tenths.format(n / 1024 ** unit)} ${["B", "KB", "MB", "GB"][unit]}`;
 }
 
 

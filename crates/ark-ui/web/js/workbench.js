@@ -10,7 +10,7 @@
 
 import { notCopied } from "./places.js";
 import { ask } from "./ask.js";
-import { h, icon, clear } from "./dom.js";
+import { h, icon, clear, bytes } from "./dom.js";
 import { KIND_ICON } from "./file.js";
 import { processes, watchProcesses } from "./processes.js";
 import { mod } from "./keys.js";
@@ -729,7 +729,7 @@ function files(el, params, ark) {
       r.entries.length
         ? h("div.wb-list", r.entries.map((e) =>
           h("button.wb-entry", { type: "button", "data-kind": e.kind || null, onclick: () => (e.dir ? list(e.path) : ark.openFile(e.path)) },
-            icon(e.dir ? "folder" : KIND_ICON[e.kind] || "file"), h("span.wb-name", e.name), e.dir ? null : h("span.wb-size", size(e.size)))))
+            icon(e.dir ? "folder" : KIND_ICON[e.kind] || "file"), h("span.wb-name", e.name), e.dir ? null : h("span.wb-size", bytes(e.size)))))
         : h("div.wb-empty", "Empty folder"),
       // `append` prints null as text: an empty string adds nothing.
       r.more ? h("div.wb-note", `${r.more} more not shown`) : "",
@@ -760,12 +760,6 @@ function files(el, params, ark) {
       ark.resource(ark.resourceRef("file", "", ark.location), "unsubscribe").catch(() => {});
     },
   };
-}
-
-function size(n) {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
 // ---- registration ------------------------------------------------------------------------------

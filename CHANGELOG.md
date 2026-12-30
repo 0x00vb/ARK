@@ -78,6 +78,7 @@
 - Files that hold keys (`.env`, `*.pem`, `*.key`, SSH keys and the like) that git does not track stay on the computer where the project lives: they are not sent to another computer, and nothing brought back replaces or deletes them (ADR 0052).
 - Settings: the "Keep agents on" card no longer touches the computer card below it.
 - Renaming a chat now shows at once in other open windows.
+- File sizes are written the way your country writes numbers ("1,5 MB"), the same everywhere.
 
 ## [0.87.0] - 2026-12-30
 

@@ -37,7 +37,7 @@ async function fixture({ computer, remoteResource = false, destinationBrowser = 
     clearTimeout: id => timers.delete(id),
   });
   const exports = {
-    "./dom.js": { h, icon: () => "", clear: () => {} },
+    "./dom.js": { h, icon: () => "", clear: () => {}, bytes: () => "" },
     "./ask.js": { ask: async () => true },
     "./places.js": { notCopied: () => "" },
     "./term-write.js": { terminalKeys: () => ({ write: () => {}, restart: () => {} }) },

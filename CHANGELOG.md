@@ -9,6 +9,9 @@
 
 ### Fixed
 
+- A send or bring back no longer replaces or deletes a file that changed while it ran: it asks Keep or Take. A bring back that stopped halfway no longer asks about the files it had already brought.
+- A file the other computer cannot take (a folder or a link is in the way) is named, not counted as sent, and no longer stops the terminal there from opening. Equal copies ask nothing.
+- Files that hold keys (`.env`, `*.pem`, `*.key`, SSH keys and the like) that git does not track stay on the computer where the project lives: they are not sent to another computer, and nothing brought back replaces or deletes them (ADR 0052).
 - Settings: the "Keep agents on" card no longer touches the computer card below it.
 - Renaming a chat now shows at once in other open windows.
 
@@ -35,11 +38,8 @@
 - A command that begins with `(`, a comment or a shell word such as `setopt` runs, instead of the answer that it is not installed.
 - Agents are now told to wait for a long command on the command itself, which answers the moment it ends, and not with a fixed pause of up to 15 minutes.
 - A new chat, another chat or another project chosen while ARK’s latest chat is still opening stays on screen: the late one no longer replaces it.
-- A send or bring back no longer replaces or deletes a file that changed while it ran: it asks Keep or Take. A bring back that stopped halfway no longer asks about the files it had already brought.
-- A file the other computer cannot take (a folder or a link is in the way) is named, not counted as sent, and no longer stops the terminal there from opening. Equal copies ask nothing.
 - A task that goes on after a restart no longer hands a colleague the same work a second time: the hand-over made before the stop is the answer.
 - A trace now has a first-token time for a reply that only calls tools or starts by thinking, with Claude and with API and Ollama models. Codex and OpenCode send nothing that ARK reads before the reply ends.
-- Files that hold keys (`.env`, `*.pem`, `*.key`, SSH keys and the like) that git does not track stay on the computer where the project lives: they are not sent to another computer, and nothing brought back replaces or deletes them (ADR 0052).
 - Settings on a narrow screen: a row whose title and controls do not fit on one line puts the controls under the title, so nothing runs past the edge or gets squeezed.
 - Settings › Computers says how many agents stay on this computer, and why, beside "Keep agents on".
 - Agents no longer refuse each other's commands: each chat runs up to 8 at once (on the computer 2 per GB of memory ARK may use, 8 to 40), where 8 was the limit for everyone, and a refused one is told to wait or stop its own. The output of an ended command is no longer lost to other agents' commands.

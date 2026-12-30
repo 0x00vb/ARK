@@ -404,7 +404,9 @@ A Mac (amendment, 2026-10-28). A Mac with Apple silicon is a computer too. `Fact
 `linux` or `macos`, so the app picks the build by system and architecture. The scripts try the
 GNU tool, then the BSD one (`sha256sum` or `shasum`, `/proc` or `ps`, `stat -c` or `stat -f`).
 A Mac has no `systemd`, so step 4 starts the program in the background with a pid file, as on
-Linux without `systemd`, and it stops when the Mac restarts. The
+Linux without `systemd`, and it stops when the Mac restarts. Without
+`systemd` or launchd, when every start of a swap has failed, nothing starts it again by itself;
+the next connection does. The
 build is the app's own (ARK Desktop: its program, signed again ad hoc, because a copy taken out
 of `ARK.app` no longer matches the bundle's signature and macOS kills it at start). Nothing is
 downloaded, so no SHA-256 is compiled in; the hash is the signed copy's.

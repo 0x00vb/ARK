@@ -66,6 +66,44 @@ pub enum WorkState {
     Done,
 }
 
+/// What a task is to the person, the one word every screen shows: [`WorkState`] is what the
+/// board keeps, and this reads its runs too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskStatus {
+    Todo,
+    Doing,
+    /// It waits for the person.
+    Ask,
+    /// Its run ended without finishing it, and nothing works on it now.
+    Stopped,
+    Done,
+}
+
+impl WorkItem {
+    /// `runs` are the records of its tasks; one that is gone is left out.
+    pub fn status<'a>(&self, runs: impl Iterator<Item = &'a TaskRecord>) -> TaskStatus {
+        if self.state == WorkState::Done {
+            return TaskStatus::Done;
+        }
+        let runs: Vec<_> = runs.collect();
+        let mut live = runs.iter().filter(|run| !run.state.is_final()).peekable();
+        let none_live = live.peek().is_none();
+        let asks = live.any(|run| run.question.as_ref().is_some_and(|q| q.answer.is_none()));
+        let blocked = self.blocked.as_ref().is_some_and(|why| !why.is_empty());
+        let theirs = self.owner.as_deref() == Some(PERSON);
+        if asks || (blocked && theirs) {
+            TaskStatus::Ask
+        } else if self.state == WorkState::Todo {
+            TaskStatus::Todo
+        } else if blocked && !runs.is_empty() && none_live {
+            TaskStatus::Stopped
+        } else {
+            TaskStatus::Doing
+        }
+    }
+}
+
 impl WorkState {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -677,6 +715,60 @@ mod tests {
         w.move_to(state, None);
         w.rank = rank;
         w
+    }
+
+    #[test]
+    fn a_task_has_one_status_for_every_screen() {
+        use TaskStatus::{Ask, Doing, Done, Stopped, Todo};
+        use WorkState as W;
+        let run = |state: &str, asks: bool| {
+            let spec = crate::spec::TaskSpec::new("x");
+            let (origin, budget) = (crate::record::Origin::External, Default::default());
+            let new = TaskRecord::queued(
+                "t".into(),
+                "p".into(),
+                "w".into(),
+                &spec,
+                origin,
+                budget,
+                vec![],
+            );
+            let mut stored = serde_json::to_value(new).unwrap();
+            stored["state"] = state.into();
+            if asks {
+                stored["question"] = serde_json::json!({"id": "q", "asked_ms": 1, "request": {
+                    "action": "a", "summary": "s", "risk": "observe", "input": {},
+                    "class": "c", "preview": "p"}});
+            }
+            serde_json::from_value::<TaskRecord>(stored).unwrap()
+        };
+        let (live, over, asking) = (
+            run("running", false),
+            run("failed", false),
+            run("waiting", true),
+        );
+        let ended_asking = run("cancelled", true);
+        for (state, owner, blocked, runs, want) in [
+            (W::Todo, "ann", None, vec![], Todo),
+            (W::Todo, "ann", Some("why"), vec![&over], Todo),
+            (W::Todo, PERSON, Some("why"), vec![], Ask),
+            (W::Doing, "ann", None, vec![&live], Doing),
+            (W::Doing, "ann", None, vec![&over], Doing),
+            (W::Doing, "ann", Some("why"), vec![&over], Stopped),
+            (W::Doing, "ann", Some("why"), vec![&over, &live], Doing),
+            (W::Doing, "ann", Some("why"), vec![], Doing),
+            (W::Doing, "ann", Some(""), vec![&over], Doing),
+            (W::Doing, PERSON, Some("why"), vec![&over], Ask),
+            (W::Doing, "ann", None, vec![&asking], Ask),
+            (W::Doing, "ann", Some("why"), vec![&ended_asking], Stopped),
+            (W::Done, PERSON, Some("why"), vec![&asking], Done),
+        ] {
+            let mut w = item("w-1", state, 1.0);
+            w.owner = Some(owner.into());
+            w.blocked = blocked.map(str::to_string);
+            let got = w.status(runs.iter().copied());
+            assert_eq!(got, want, "{state:?} {owner} {blocked:?} {}", runs.len());
+        }
     }
 
     #[test]

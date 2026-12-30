@@ -3,7 +3,7 @@
 // behind it; a change shows before the runtime answers, and goes back if it is refused.
 
 import { dayFrom, readDue } from "./due.js";
-import { viewOf } from "./state.js";
+import { needsYou, viewOf } from "./state.js";
 import { latestRun } from "./destination.js";
 
 const LAST = "ark.plan.last";
@@ -140,7 +140,7 @@ export class PlanStore {
   items() {
     return [...this.parts.values()].flatMap((part) => part.items
       .filter((w) => !this.removing.has(w.id) && this.shows(part, w.owner))
-      .map((w) => ({ ...w, project: part.project, place: part.place, away: !!part.away, boardName: boardNameOf(part, w), status: status(w, part.tasks), question: question(w, part.tasks), stopped: stopped(w, part.tasks), run: latestRun(w, (id) => part.tasks[id]) })));
+      .map((w) => ({ ...w, project: part.project, place: part.place, away: !!part.away, boardName: boardNameOf(part, w), ...shownAs(statusOf(w, part.tasks)), question: question(w, part.tasks), run: latestRun(w, (id) => part.tasks[id]) })));
   }
 
   /// Whether a task is still there, shown under the picked project or not.
@@ -222,7 +222,7 @@ export class PlanStore {
     const at = () => part[kind].findIndex((x) => x.id === thing.id);
     const before = part[kind][at()];
     if (!before) return false;
-    const shown = { ...before, ...next };
+    const shown = { ...before, status: undefined, ...next };
     let refused = false;
     this.changes++;
     part[kind][at()] = shown;
@@ -363,17 +363,16 @@ export const startOn = (day) => `${day}T09:00[${Intl.DateTimeFormat().resolvedOp
 const live = (w, tasks) => (w.tasks || []).map((id) => tasks[id]).filter((t) => t && !viewOf(t).ended);
 const question = (w, tasks) => live(w, tasks).find((t) => t.question && !t.question.answer)?.question || null;
 
-/// `todo`, `doing`, `ask` (it waits for the person) or `done`.
-function status(w, tasks) {
-  if (w.state === "done") return "done";
-  if (question(w, tasks) || (w.blocked && w.owner === PERSON)) return "ask";
-  return stopped(w, tasks) ? "todo" : w.state;
+/// The runtime's `status`: todo, doing, ask, stopped or done. A change it has not answered yet
+/// has none, nor has an older computer's task: the runtime's rule, for those alone.
+function statusOf(w, tasks) {
+  if (w.status) return w.status;
+  if (needsYou(w, (id) => tasks[id], PERSON)) return "ask";
+  return w.state === "doing" && !!w.blocked && !!w.tasks?.length && !live(w, tasks).length ? "stopped" : w.state;
 }
 
-/// Its run ended without finishing it, and nothing works on it now.
-function stopped(w, tasks) {
-  return w.state === "doing" && !!w.blocked && w.owner !== PERSON && !!w.tasks?.length && !live(w, tasks).length;
-}
+/// The board has no lane for a stopped task: it is to do, and says it stopped.
+const shownAs = (status) => ({ status: status === "stopped" ? "todo" : status, stopped: status === "stopped" });
 
 /// The host's own refusals are plain sentences; anything else did not reach it.
 function words(error) {

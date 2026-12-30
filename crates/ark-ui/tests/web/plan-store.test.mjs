@@ -87,3 +87,9 @@ test("a task keeps its description, and its board's name has its own field", asy
   assert.equal(store.items()[0].note, "The whole brief.");
   assert.equal(store.items()[0].boardName, "Trip");
 });
+
+test("the task says the runtime's status, and a stopped one is to do", async () => {
+  const { store } = await open(() => ({ boards: [], items: [{ ...task("A"), state: "doing", status: "stopped" }], tasks: {} }));
+  const [w] = store.items();
+  assert.deepEqual([w.status, w.stopped], ["todo", true]);
+});

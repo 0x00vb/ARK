@@ -5191,8 +5191,8 @@ async fn the_phone_gets_200_tasks_with_the_open_ones_first() {
     let items = task_items(&runtime).await;
     println!("tasks.list with 250 tasks: {:?}", started.elapsed());
     assert_eq!(items.len(), 200);
-    assert!(items[..150].iter().all(|i| i["state"] != "done"));
-    assert!(items[150..].iter().all(|i| i["state"] == "done"));
+    assert!(items[..150].iter().all(|i| i["status"] != "done"));
+    assert!(items[150..].iter().all(|i| i["status"] == "done"));
 }
 
 #[tokio::test]

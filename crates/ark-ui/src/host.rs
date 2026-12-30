@@ -550,12 +550,24 @@ fn board_view(o: &ark_interact::ark_orchestrate::Orchestrator) -> Value {
     board_json(o.boards(), items, tasks, o.colleagues())
 }
 
+/// A board item as it is kept, and its `status`.
+fn item_json(
+    item: &ark_interact::ark_orchestrate::WorkItem,
+    tasks: &[(String, ark_interact::ark_orchestrate::TaskRecord)],
+) -> Value {
+    let runs = tasks.iter().filter(|(id, _)| item.tasks.contains(id));
+    let mut shown = json!(item);
+    shown["status"] = json!(item.status(runs.map(|(_, run)| run)));
+    shown
+}
+
 fn board_json(
     boards: Vec<ark_interact::ark_orchestrate::board::Board>,
     items: Vec<ark_interact::ark_orchestrate::WorkItem>,
     tasks: Vec<(String, ark_interact::ark_orchestrate::TaskRecord)>,
     agents: Vec<ark_interact::ark_orchestrate::AgentRecord>,
 ) -> Value {
+    let items: Vec<Value> = items.iter().map(|item| item_json(item, &tasks)).collect();
     let tasks: serde_json::Map<String, Value> = tasks
         .into_iter()
         .map(|(id, task)| {
@@ -6456,7 +6468,13 @@ impl Host {
                     other => anyhow::bail!("there is no board operation `{other}`"),
                 };
                 match self.control_on(&o, control).await? {
-                    ControlOutcome::Work(work) => Ok(serde_json::to_value(*work)?),
+                    ControlOutcome::Work(work) => {
+                        let runs = work.tasks.iter();
+                        let runs: Vec<_> = runs
+                            .filter_map(|id| o.task(id).map(|run| (id.clone(), run)))
+                            .collect();
+                        Ok(item_json(&work, &runs))
+                    }
                     ControlOutcome::Board(board) => Ok(serde_json::to_value(*board)?),
                     _ => Ok(json!({})),
                 }

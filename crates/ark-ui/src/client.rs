@@ -76,13 +76,10 @@ pub(crate) async fn tasks(host: &Arc<Host>) -> anyhow::Result<Value> {
             continue;
         };
         for item in board["items"].as_array().into_iter().flatten() {
-            let run = item["tasks"].as_array().and_then(|tasks| tasks.last());
-            let run = run.and_then(Value::as_str);
             let row = json!({
                 "id": item["id"], "projectId": id, "project": name,
                 "title": item["title"], "note": item["note"].as_str().unwrap_or_default(),
-                "state": item["state"], "owner": item["owner"], "blocked": item["blocked"],
-                "run": run.map_or(Value::Null, |run| board["tasks"][run]["state"].clone()),
+                "status": item["status"], "owner": item["owner"], "blocked": item["blocked"],
                 "due": item["due"], "updatedMs": item["updated_ms"],
             });
             if item["state"] == "done" {

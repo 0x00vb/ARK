@@ -33,7 +33,8 @@ pub trait ServeContract: Send + Sync {
     fn name(&self) -> &str;
 
     /// Arguments that serve on the Unix socket `socket` and accept the saved tokens. The
-    /// program makes the socket mode 0600 and answers HTTP on it.
+    /// program makes the socket mode 0600 and answers HTTP on it, with 2xx on `GET /health`
+    /// without a token.
     fn serve_args(&self, socket: &str) -> Vec<String>;
 
     /// Arguments that make a token named `token` and print it on standard output.
@@ -190,10 +191,6 @@ pub async fn setup(
     })
 }
 
-/// The lock that setting up, starting and removing share: a folder of process ids in `$q`. Each
-/// adds its own, then leaves with `result=busy` if another one is alive.
-/// Whether process `$1` is the program: `$b` as the command itself (after its
-/// interpreter when it is a script), then its word `$serve_word`, with the socket among its words.
 /// Sets `$serve_word` for `script` and the ones it runs: the first word the program serves with.
 fn with_verb(contract: &dyn ServeContract, script: &str) -> String {
     let verb = contract
@@ -207,12 +204,16 @@ fn with_verb(contract: &dyn ServeContract, script: &str) -> String {
     )
 }
 
+/// Whether process `$1` is the program: `$b` as the command itself (after its
+/// interpreter when it is a script), then its word `$serve_word`, with the socket among its words.
 macro_rules! alive {
     () => {
         r#"alive() { kill -0 "$1" 2>/dev/null || return 1; c=$({ tr '\0' ' ' < "/proc/$1/cmdline" || LC_ALL=en_US.UTF-8 ps -o command= -p "$1"; } 2>/dev/null); case $c in "$b $serve_word"*"$sock"*|"${c%% *} $b $serve_word"*"$sock"*) ;; *) return 1;; esac; }"#
     };
 }
 
+/// The lock that setting up, starting and removing share: a folder of process ids in `$q`. Each
+/// adds its own, then leaves with `result=busy` if another one is alive.
 macro_rules! lock {
     () => {
         r#"say() { echo "result=$1"; exit 0; }
@@ -728,13 +729,14 @@ sync
 mv -f "$t" "$d/$new" || exit 1
 # A run cut short may have left the socket hidden, or one that answered late unmarked.
 [ -e "$sock" ] || mv -f "$sock~" "$sock" 2>/dev/null
-[ "$was" = "$new" ] || [ "$was" = "$good" ] || [ "$(readlink "$b.run")" != "$was" ] || ! live || ! answers 0 || { point "$was" "$b.good"; good=$was; }
+[ "$was" = "$new" ] || [ "$was" = "$good" ] || { [ -n "$good" ] && [ "$(readlink "$b.run")" != "$was" ]; } || ! live || ! answers 0 || { point "$was" "$b.good"; good=$was; }
 [ "$was" = "$new" ] && live && ! answers 0 && say starting
-# `<name>.run` names what was last started: only that may become good by answering.
+# `<name>.run` names what was last started: only that may become good by answering, unless there
+# is no good one to go back to.
 # Runs build $1: 0 proved, 1 it ended or did not start, 3 alive and silent.
 up() {
   u=$1; shift
-  [ "$(readlink "$b.run")" != "$u" ] || rm -f "$b.run"
+  [ "$(readlink "$b")" = "$u" ] || [ "$(readlink "$b.run")" != "$u" ] || rm -f "$b.run"
   point "$u" "$b"
   # An old socket must not answer for this start; it is put back if nothing was started.
   command -v curl >/dev/null 2>&1 || mv -f "$sock" "$sock~" 2>/dev/null
@@ -1357,6 +1359,8 @@ mod swap_tests {
         fail: &'static str,
         curl: bool,
         cut: u32,
+        /// The waits of a start that answers, cut short.
+        quick: bool,
     }
 
     impl There {
@@ -1382,6 +1386,7 @@ mod swap_tests {
                 fail: "",
                 curl: true,
                 cut: 0,
+                quick: false,
             }
         }
 
@@ -1400,6 +1405,10 @@ mod swap_tests {
             if !self.curl {
                 wait = wait.replace("command -v curl", "false");
                 swap = swap.replace("command -v curl", "false");
+            }
+            if self.quick {
+                assert!(swap.contains("sleep 5\n"));
+                swap = swap.replace("sleep 5\n", "sleep 1\n");
             }
             Command::new("sh")
                 .args([
@@ -1608,14 +1617,15 @@ mod swap_tests {
         let third = NEW.replace("new", "third");
         let bad = format!("{DIES}# another\n");
         // "stale" has the run link already naming the build, as an earlier start of it leaves.
-        for mode in ["reboot", "live", "no curl", "stale"] {
+        // With each, more cuts than its run changes files: `cell` fails when that is not so.
+        for (mode, last) in [("reboot", 21), ("live", 14), ("no curl", 16), ("stale", 14)] {
             for first in [NEW, DIES] {
                 // Each cell is a computer of its own. 15 at a time: many more run out of processes.
-                for from in (1..=30).step_by(5) {
+                for from in (1..=last).step_by(5) {
                     std::thread::scope(|all| {
                         for next in [first, third.as_str(), bad.as_str()] {
-                            for cut in from..from + 5 {
-                                all.spawn(move || cell(mode, first, next, cut));
+                            for cut in from..(from + 5).min(last + 1) {
+                                all.spawn(move || cell(mode, first, next, cut, last));
                             }
                         }
                     });
@@ -1625,10 +1635,11 @@ mod swap_tests {
     }
 
     /// Cuts the run of `first` at its `cut`th change of a file, then runs `next` whole.
-    fn cell(mode: &str, first: &str, next: &str, cut: u32) {
+    fn cell(mode: &str, first: &str, next: &str, cut: u32, last: u32) {
         let at = format!("{mode}, cut {cut}, {first:?} then {next:?}");
         let mut there = There::new();
         there.curl = mode != "no curl";
+        there.quick = true;
         if mode == "reboot" {
             // A plain file, as an older install left it.
             std::fs::create_dir_all(&there.p.dir).unwrap();
@@ -1647,7 +1658,7 @@ mod swap_tests {
         if !there.run(first).is_empty() {
             return;
         }
-        assert!(cut < 30, "{at}: cuts short of the last step");
+        assert!(cut < last, "{at}: cuts short of the last step");
         let other = (mode == "reboot").then(|| there.reboot());
         let now = there.bin();
         assert!(now == OLD || now == first, "{at}: {now}");
@@ -1763,6 +1774,29 @@ mod swap_tests {
         assert_eq!(there.run(DIES), "result=restored");
         assert_eq!(there.bin(), late);
         assert_eq!(there.good().as_deref(), Some(late));
+    }
+
+    #[test]
+    fn the_first_program_of_a_computer_stays_up_when_its_install_was_cut_and_the_next_is_bad() {
+        std::thread::scope(|all| {
+            for cut in 1..=12 {
+                all.spawn(move || {
+                    let mut there = There::new();
+                    there.quick = true;
+                    there.cut = cut;
+                    let whole = !there.run(NEW).is_empty();
+                    let pid = there.home.path().join("pid");
+                    if whole || !pid.exists() {
+                        return;
+                    }
+                    there.cut = 0;
+                    assert_eq!(there.run(DIES), "result=restored", "cut {cut}");
+                    let pid = std::fs::read_to_string(pid).unwrap();
+                    sh("kill -0 $1", pid.trim(), "");
+                    assert_eq!(there.bin(), NEW, "cut {cut}");
+                });
+            }
+        });
     }
 
     #[test]

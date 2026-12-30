@@ -62,10 +62,10 @@ crates/ark-store/src/lib.rs|compare_put_records_impl|393
 crates/ark-ui/src/desktop.rs|run|211
 crates/ark-ui/src/host.rs|apply_client_mutation|353
 crates/ark-ui/src/host.rs|resource_basics|590
-crates/ark-ui/src/host.rs|resource_work|419
+crates/ark-ui/src/host.rs|resource_work|385
 crates/ark-ui/src/host.rs|resource_more|515
-crates/ark-ui/src/host.rs|own_call|1271
-crates/ark-ui/src/host.rs|chat_call|392
+crates/ark-ui/src/host.rs|own_call|1208
+crates/ark-ui/src/host.rs|chat_call|364
 crates/ark-ui/src/host/copying.rs|copy_call|275
 crates/ark-ui/src/host/copying.rs|place_bring|274
 crates/ark-ui/src/host/held.rs|held_route|571

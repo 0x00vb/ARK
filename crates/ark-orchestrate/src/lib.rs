@@ -79,8 +79,9 @@ pub use record::{
 };
 pub use schedule::{
     all_tasks, projects_with_work, scheduled_projects, stored_turn_chat, tasks_where,
-    try_projects_with_work, try_scheduled_projects, try_tasks_where, IfMissed, ScheduleBudget,
-    ScheduleChange, ScheduleRecord, ScheduleState, When, MAX_CONTINUATIONS,
+    try_projects_with_work, try_recent_tasks_where, try_scheduled_projects, try_tasks_where,
+    IfMissed, ScheduleBudget, ScheduleChange, ScheduleRecord, ScheduleState, When,
+    MAX_CONTINUATIONS,
 };
 pub use spec::{
     AgentSpec, Budget, TaskSpec, STANDING_MAX_CHARS, UNATTENDED_MINUTES, UNATTENDED_MODEL_CALLS,

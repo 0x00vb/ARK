@@ -1044,8 +1044,23 @@ pub fn try_tasks_where(
     store: &ark_store::Store,
     keep: impl Fn(&serde_json::Value) -> bool,
 ) -> Result<Vec<crate::TaskRecord>, crate::OrchError> {
-    store
-        .list_records(crate::orchestrator::TASK, None)?
+    read_tasks(store.list_records(crate::orchestrator::TASK, None)?, keep)
+}
+
+/// [`try_tasks_where`] over only what is not finished and what finished at `since_ms` or later.
+pub fn try_recent_tasks_where(
+    store: &ark_store::Store,
+    since_ms: u64,
+    keep: impl Fn(&serde_json::Value) -> bool,
+) -> Result<Vec<crate::TaskRecord>, crate::OrchError> {
+    read_tasks(store.tasks_open_or_since(since_ms)?, keep)
+}
+
+fn read_tasks(
+    records: Vec<serde_json::Value>,
+    keep: impl Fn(&serde_json::Value) -> bool,
+) -> Result<Vec<crate::TaskRecord>, crate::OrchError> {
+    records
         .into_iter()
         .filter(|v| keep(v))
         .map(|v| serde_json::from_value(v).map_err(crate::OrchError::from))

@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- The waiting list stays as fast as on the first day: it reads what is unfinished and the last 7 days, not every task ever run (`ark_store::Store::records_in_states`, which nothing called, is now `tasks_open_or_since`).
 - One damaged task record no longer stops Work from loading: it is skipped, logged with its id and left in the store, and its item is given to nobody else.
 - When ARK's account service cannot be reached, everything waiting for it gets that answer
   together, not after one 20-second wait each. Checking the account and Sign in always ask again.

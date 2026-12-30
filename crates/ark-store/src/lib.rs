@@ -528,6 +528,8 @@ impl Store {
              CREATE INDEX IF NOT EXISTS section_rows ON records(scope,
                  json_extract(json,'$.section'), json_extract(json,'$.seq') DESC, id)
                  WHERE kind='section_row';
+             CREATE INDEX IF NOT EXISTS tasks_by_finish ON records(
+                 json_extract(json,'$.finished_ms')) WHERE kind='orch_task';
              CREATE INDEX IF NOT EXISTS events_by_stream ON events(stream, seq);",
             )?;
             migrate_research_state(&db)?;
@@ -1748,27 +1750,21 @@ impl Store {
         Ok(())
     }
 
-    /// Records in the selected states, optionally restricted to a recent numeric timestamp.
-    pub fn records_in_states(
-        &self,
-        kind: &str,
-        field: &str,
-        states: &[&str],
-        time_field: &str,
-        since_ms: u64,
-    ) -> Result<Vec<serde_json::Value>> {
+    /// Every task not finished, and every one finished at `since_ms` or later, oldest update first.
+    /// Read through `tasks_by_finish`, so older history costs nothing.
+    pub fn tasks_open_or_since(&self, since_ms: u64) -> Result<Vec<serde_json::Value>> {
         let db = self.db.lock().unwrap();
-        let mut statement = db.prepare("SELECT json FROM records WHERE kind=?1 AND json_extract(json,?2) IN (SELECT value FROM json_each(?3)) AND json_extract(json,?4)>=?5 ORDER BY updated_at,id")?;
-        let rows = statement.query_map(
-            rusqlite::params![
-                kind,
-                format!("$.{field}"),
-                serde_json::to_string(states)?,
-                format!("$.{time_field}"),
-                since_ms.min(i64::MAX as u64) as i64
-            ],
-            |row| row.get::<_, String>(0),
+        let mut statement = db.prepare(
+            "SELECT json FROM (\
+             SELECT json,updated_at,rowid AS n FROM records INDEXED BY tasks_by_finish \
+             WHERE kind='orch_task' AND json_extract(json,'$.finished_ms') IS NULL \
+             UNION ALL \
+             SELECT json,updated_at,rowid FROM records INDEXED BY tasks_by_finish \
+             WHERE kind='orch_task' AND json_extract(json,'$.finished_ms')>=?1\
+             ) ORDER BY updated_at,n",
         )?;
+        let since = since_ms.min(i64::MAX as u64) as i64;
+        let rows = statement.query_map([since], |row| row.get::<_, String>(0))?;
         collect(rows)
     }
 

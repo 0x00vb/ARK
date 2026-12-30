@@ -337,10 +337,12 @@ fn list_at(engine: &Engine, labels: &Labels, now: u64) -> Vec<Item> {
 /// `all`: also what was read, and the ends of the person's own turns, with their [`Done`].
 fn try_list_at(engine: &Engine, labels: &Labels, now: u64, all: bool) -> anyhow::Result<Vec<Item>> {
     // Only tasks that can make an item are read in full: an open question, a finish in the
-    // window, or a schedule's runs (its latest run decides).
+    // window, or a schedule's runs (its latest run decides). Work finished before the window is
+    // not even read from the store.
     // Open colleagues and continuations too (only those): whether a request has ended
     // depends on work still going.
-    let tasks = ark_orchestrate::try_tasks_where(&engine.store, |v| {
+    let since = now.saturating_sub(KEPT_MS);
+    let tasks = ark_orchestrate::try_recent_tasks_where(&engine.store, since, |v| {
         !v["question"].is_null()
             || !v["schedule"].is_null()
             || (v["finished_ms"].is_null()

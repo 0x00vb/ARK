@@ -4,14 +4,13 @@
 
 import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { resolve, sep } from "node:path";
 
-const { webkit } = createRequire(import.meta.url)("playwright-core");
+import { webkit } from "./browser.mjs";
 const root = resolve(import.meta.dirname, "../../web");
 const site = resolve(import.meta.dirname, "../../../../../ark-site/assets/mascot");
 const TYPES = { css: "text/css", js: "text/javascript", webp: "image/webp" };

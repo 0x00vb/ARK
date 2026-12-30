@@ -3,11 +3,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import http from "node:http";
-import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
 
 // `ARK_UI_BROWSER=chromium` uses the engine behind WebView2 on Windows.
-const engine = createRequire(import.meta.url)("playwright-core")[process.env.ARK_UI_BROWSER || "webkit"];
+import { engine } from "./browser.mjs";
 const web = new URL("../../web/", import.meta.url);
 let browser, server, page;
 

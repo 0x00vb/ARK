@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { before, after, test } from "node:test";
-import { createRequire } from "node:module";
 import { readFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
 
-const { webkit } = createRequire(import.meta.url)("playwright-core");
+import { webkit } from "./browser.mjs";
 const root = fileURLToPath(new URL("../../web/", import.meta.url));
 let browser;
 before(async () => { browser = await webkit.launch({ headless: true }); });

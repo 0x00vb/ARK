@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {createServer} from 'node:http';
 import {readFile,mkdir} from 'node:fs/promises';
 import {resolve,sep} from 'node:path';
-const {webkit}=createRequire(import.meta.url)('playwright-core');
+import { webkit } from "./browser.mjs";
 const root=resolve(import.meta.dirname,'../../web');let browser;
 before(async()=>{browser=await webkit.launch();});after(async()=>{await browser?.close();});
 async function fixture(run,{coarse=false,artifact=false}={}){

@@ -1,9 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { ICONS } from '../../web/js/icons.js';
-const { webkit } = createRequire(import.meta.url)('playwright-core');
+import { webkit } from "./browser.mjs";
 
 test('all navigation icons render within the shared viewport', async () => {
   const browser = await webkit.launch();

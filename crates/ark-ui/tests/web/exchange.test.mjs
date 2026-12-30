@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
 
-const { webkit } = createRequire(import.meta.url)("playwright-core");
+import { webkit } from "./browser.mjs";
 const root = resolve(process.env.ARK_UI_WEB_ROOT || fileURLToPath(new URL("../../web/", import.meta.url)));
 const shots = process.env.ARK_UI_SHOTS || "";
 const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html" };

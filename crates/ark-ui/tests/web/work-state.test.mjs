@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
 import { watchErrors } from "./page-errors.mjs";
 
-const { webkit } = createRequire(import.meta.url)("playwright-core");
+import { webkit } from "./browser.mjs";
 const root = resolve(process.env.ARK_UI_WEB_ROOT || fileURLToPath(new URL("../../web/", import.meta.url)));
 let browser;
 before(async () => { browser = await webkit.launch({ headless: true }); });

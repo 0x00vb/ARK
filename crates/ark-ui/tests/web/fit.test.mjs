@@ -3,13 +3,12 @@
 // enough to hit and do not cover each other. The real page over a mocked host.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { createRequire } from "node:module";
 import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
 import { watchErrors } from "./page-errors.mjs";
 
-const { webkit } = createRequire(import.meta.url)("playwright-core");
+import { webkit } from "./browser.mjs";
 const root = resolve(process.env.ARK_UI_WEB_ROOT || fileURLToPath(new URL("../../web/", import.meta.url)));
 const shots = process.env.ARK_UI_SHOTS;
 let browser;

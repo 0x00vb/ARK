@@ -5,10 +5,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import http from "node:http";
-import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
 
-const { webkit } = createRequire(import.meta.url)("playwright-core");
+import { webkit } from "./browser.mjs";
 const web = new URL("../../web/", import.meta.url);
 let browser, server, page;
 

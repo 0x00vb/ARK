@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import test from 'node:test';
-import { webkit } from 'playwright-core';
+import { webkit } from "./browser.mjs";
 
 test('product control tokens give close buttons compact geometry without competing hit areas', async () => {
   const css=await readFile(resolve(import.meta.dirname,'../../web/app.css'),'utf8');

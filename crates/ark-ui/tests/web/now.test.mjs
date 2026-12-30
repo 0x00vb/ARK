@@ -4,13 +4,12 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { createRequire } from "node:module";
 import { resolve, sep } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { watchErrors } from "./page-errors.mjs";
 
-const engine = createRequire(import.meta.url)("playwright-core")[process.env.ARK_UI_BROWSER || "webkit"];
+import { engine } from "./browser.mjs";
 const root = resolve(process.env.ARK_UI_WEB_ROOT || fileURLToPath(new URL("../../web/", import.meta.url)));
 let browser;
 before(async () => { browser = await engine.launch(process.env.ARK_UI_BROWSER ? { channel: "chrome" } : {}); });

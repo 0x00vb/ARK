@@ -6,7 +6,7 @@
 //
 // Each scenario guards a rendering bug found while dogfooding. Exit code 0 means it held.
 
-import { chromium, webkit } from "playwright-core";
+import { engine } from "./browser.mjs";
 import assert from "node:assert/strict";
 
 const [scenario, url] = process.argv.slice(2);
@@ -5390,7 +5390,6 @@ if (!run) {
   console.error(`unknown scenario ${scenario}`);
   process.exit(2);
 }
-const engine = process.env.ARK_UI_BROWSER === "chromium" ? chromium : webkit;
 const browser = await engine.launch();
 const errors = [];
 try {

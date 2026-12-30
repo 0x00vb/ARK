@@ -2,7 +2,6 @@
 // R22: a runtime behind a proxy offers no notifications row on Devices.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -103,7 +102,7 @@ let server;
 let base;
 
 before(async () => {
-  const { webkit } = createRequire(import.meta.url)("playwright-core");
+  const { webkit } = await import("./browser.mjs");
   browser = await webkit.launch({ headless: true });
   server = createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");

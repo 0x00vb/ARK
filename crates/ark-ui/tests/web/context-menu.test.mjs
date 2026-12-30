@@ -3,7 +3,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve, extname } from 'node:path';
 import test from 'node:test';
-import { webkit } from 'playwright-core';
+import { webkit } from "./browser.mjs";
 
 test('shared context menu stays in the window and closes on scroll, resize, Tab and outside click', async () => {
   const root = resolve(import.meta.dirname, '../../web');

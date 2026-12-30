@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { createRequire } from "node:module";
 import { readFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
 
-const { chromium, webkit } = createRequire(import.meta.url)("playwright-core");
+import { engine } from "./browser.mjs";
 const root = resolve(process.env.ARK_UI_WEB_ROOT || fileURLToPath(new URL("../../web/", import.meta.url)));
 let browser;
-before(async () => { browser = await (process.env.ARK_UI_BROWSER === "chromium" ? chromium : webkit).launch({ headless: true, ...(process.env.ARK_UI_BROWSER_PATH ? { executablePath: process.env.ARK_UI_BROWSER_PATH } : {}) }); });
+before(async () => { browser = await engine.launch({ headless: true, ...(process.env.ARK_UI_BROWSER_PATH ? { executablePath: process.env.ARK_UI_BROWSER_PATH } : {}) }); });
 after(async () => { await browser?.close(); });
 
 async function fixture(run, { boot = false, searchProjects = false, holdHello = false, rpcOverrides = {} } = {}) {

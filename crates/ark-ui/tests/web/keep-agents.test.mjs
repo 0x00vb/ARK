@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { test } from "node:test";
-import { webkit } from "playwright-core";
+import { webkit } from "./browser.mjs";
 const root = resolve(import.meta.dirname, "../../web");
 
 async function fixture(view, run) {

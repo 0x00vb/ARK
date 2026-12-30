@@ -4,10 +4,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import http from "node:http";
-import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
 
-const engine = createRequire(import.meta.url)("playwright-core")[process.env.ARK_UI_BROWSER || "webkit"];
+import { engine } from "./browser.mjs";
 const web = new URL("../../web/", import.meta.url);
 // The host's own words, so this cannot drift from what is sent.
 const serve = await readFile(new URL("../../src/serve.rs", import.meta.url), "utf8");

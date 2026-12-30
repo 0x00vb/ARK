@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
-const { webkit } = createRequire(import.meta.url)("playwright-core");
+import { webkit } from "./browser.mjs";
 const css = await readFile(new URL("../../web/app.css", import.meta.url), "utf8");
 const html = await readFile(new URL("../../web/index.html", import.meta.url), "utf8");
 

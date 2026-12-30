@@ -176,6 +176,12 @@ report "$(scan "a reqwest client made outside ark-os: start from ark_os::http::b
   'reqwest::Client::(new|builder)\(' \
   'crates/ark-os/src/http.rs|' $rust_src)"
 
+# 3c. One home for a test's browser: tests/web/browser.mjs starts it, and again when it hangs.
+# shellcheck disable=SC2046
+report "$(scan "a test browser started outside browser.mjs: import webkit or engine from it" \
+  'playwright-core' \
+  'crates/ark-ui/tests/web/browser.mjs|' $(git ls-files 'crates/ark-ui/tests/web/*.mjs'))"
+
 # 4. The page keeps no state tables: the runtime sends the state view (state_view.rs, js/state.js).
 page=$(find crates/ark-ui/web/js -name '*.js' -not -name state.js)
 # shellcheck disable=SC2086

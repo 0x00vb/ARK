@@ -48,7 +48,7 @@ test('no palette uses a cyan colour', async () => {
 });
 
 test('selected text is visible on every palette and stays readable', async () => {
-  const { webkit } = await import('playwright-core');
+  const { webkit } = await import("./browser.mjs");
   const css = await readFile(resolve(import.meta.dirname, '../../web/app.css'), 'utf8');
   const lum = ([r, g, b]) => { const f = v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
   const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
@@ -89,7 +89,7 @@ test('every palette sets the variables the classic palettes set', async () => {
 });
 
 test('text, secondary text, status colours and button labels read on every palette', async () => {
-  const { webkit } = await import('playwright-core');
+  const { webkit } = await import("./browser.mjs");
   const css = await readFile(resolve(WEB, 'app.css'), 'utf8');
   const browser = await webkit.launch();
   try {
@@ -157,7 +157,7 @@ section.render(document.getElementById("host"));
 }
 
 test('Settings lists every palette, applies it, keeps it and sorts it into light or dark', async () => {
-  const { webkit } = await import('playwright-core');
+  const { webkit } = await import("./browser.mjs");
   const { server, url } = await serve();
   const browser = await webkit.launch();
   try {
@@ -216,7 +216,7 @@ test('Settings lists every palette, applies it, keeps it and sorts it into light
 });
 
 test('Settings still lists every light palette when the theme script is missing', async () => {
-  const { webkit } = await import('playwright-core');
+  const { webkit } = await import("./browser.mjs");
   const { server, url } = await serve();
   const browser = await webkit.launch();
   try {
@@ -228,7 +228,7 @@ test('Settings still lists every light palette when the theme script is missing'
 });
 
 test('no palette name is clipped in the grid at the widths Settings gives it', async () => {
-  const { webkit } = await import('playwright-core');
+  const { webkit } = await import("./browser.mjs");
   const { server, url } = await serve();
   const browser = await webkit.launch();
   try {

@@ -661,11 +661,10 @@ impl Orchestrator {
                 let listed = !model.contains(':')
                     || ark_runtime::worker::parse_spec(model).is_some()
                     || models.validate_selection(model).await.is_ok()
-                    || model.starts_with("ollama:")
-                        && models
-                            .validate_selection(&format!("{model}:latest"))
-                            .await
-                            .is_ok();
+                    || models
+                        .validate_selection(&format!("{model}:latest"))
+                        .await
+                        .is_ok();
                 if !listed || ready.is_err() {
                     let model = model.strip_prefix("agent:").unwrap_or(model);
                     return Err(MoveRefusal::Model {

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `ark_orchestrate::OrchError` has a new variant, `InProgress`: a run works on the item.
+
 ### Added
 
 - A paired phone can mark a task done, reopen it, hand it to an agent of its project or continue a stopped one (`task.change`, protocol 1.16).
@@ -20,7 +24,6 @@
 
 ### Breaking
 
-- `OrchError::InProgress` is new: a run works on the item.
 - `ark_proc::Start` has a new field, `owner`; `Refused::Limit` names the caller's own commands, and `Refused::Full` is new.
 
 ### Added

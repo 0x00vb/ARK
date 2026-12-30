@@ -724,6 +724,25 @@ impl Host {
                         "the resource location does not match its chat"
                     )));
                 }
+                // Words for work in progress carry no request id, so they do not cross (ADR
+                // 0170): they go as a task of their own, which the agent takes next.
+                let message = params["operation"]["kind"] == "message_agent";
+                let operation = if message {
+                    let input = &params["operation"]["input"];
+                    let mut task = json!({ "objective": input["text"] });
+                    for key in ["thread", "context"] {
+                        if let Some(value) = input.get(key) {
+                            task[key] = value.clone();
+                        }
+                    }
+                    json!({ "kind": "submit_task", "input": {
+                        "agent": input["agent"],
+                        "request_id": uuid::Uuid::new_v4().simple().to_string(),
+                        "task": task,
+                    } })
+                } else {
+                    params["operation"].clone()
+                };
                 let answer = self
                     .on_place(
                         &chat,
@@ -731,12 +750,14 @@ impl Host {
                         json!({
                             "session": reference.location.session,
                             "ref": reference,
-                            "operation": params["operation"],
+                            "operation": operation,
                         }),
                     )
                     .await;
                 Some(if params["operation"]["kind"] == "agent_command" {
                     answer.map_err(|error| super::placed::older(&chat.place, error))
+                } else if message {
+                    answer.map(|_| json!({ "delivered": false }))
                 } else {
                     answer
                 })

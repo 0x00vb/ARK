@@ -3112,6 +3112,84 @@ async fn the_persons_work_on_the_team_is_done_from_any_window() {
     }
 }
 
+/// ADR 0147: the chat of an agent on another computer does from this window what a local one
+/// does: it draws, lists its chats in Recent chats, takes a message, takes one more while the
+/// agent works, and is stopped and resumed. On the joined runtime ("cloud") and on another
+/// computer ("scout").
+#[tokio::test(flavor = "multi_thread", worker_threads = 6)]
+async fn the_chat_of_a_team_agent_works_from_the_window_as_a_local_one() {
+    let t = team().await;
+    let listed = team_listed(&t).await;
+    for name in ["cloud", "scout"] {
+        let row = named(&listed, name)[0];
+        let op = async |operation: &str, input: Value| {
+            t.a.call(
+                "resource",
+                json!({
+                    "ref": { "location": row["location"], "kind": "project", "id": "" },
+                    "operation": { "kind": operation, "input": input },
+                }),
+            )
+            .await
+        };
+        let done = async |operation: &str, input: Value| {
+            op(operation, input)
+                .await
+                .unwrap_or_else(|e| panic!("{name} {operation}: {e}"))
+        };
+        done("graph", json!({})).await;
+        done("schedules", json!({})).await;
+        done("orch_events", json!({ "after": 0, "limit": 50 })).await;
+        done("agent_conversations", json!({ "agent": name })).await;
+        let thread = done("agent_conversation_start", json!({ "agent": name })).await
+            ["conversation"]
+            .clone();
+        let sent = done(
+            "submit_task",
+            json!({ "agent": name, "request_id": "hi", "task": { "objective": "Hi", "thread": thread } }),
+        )
+        .await;
+        done("task", json!({ "task": sent["task"] })).await;
+        if let Err(e) = op("task_call", json!({ "task": sent["task"], "call": "none" })).await {
+            assert!(!e.to_string().contains("not open"), "{name} task_call: {e}");
+        }
+
+        // The message box sends this while the agent works.
+        let added = done(
+            "message_agent",
+            json!({ "agent": name, "text": "and the totals too", "thread": thread }),
+        )
+        .await;
+        assert_eq!(added["delivered"], false, "{name}: {added}");
+        assert!(
+            until(30, async || done("graph", json!({}))
+                .await
+                .to_string()
+                .contains("and the totals too"))
+            .await,
+            "{name}: the words are work of the agent"
+        );
+
+        let recent = json!({ "agent": name, "project": row["project"] });
+        let mut chats = Value::Null;
+        assert!(
+            until(30, async || {
+                chats =
+                    t.a.call("agent_chats", recent.clone())
+                        .await
+                        .unwrap_or_else(|e| panic!("{name} agent_chats: {e}"));
+                chats
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|c| c["id"] == thread))
+            })
+            .await,
+            "{name}: the chat is in Recent chats: {chats}"
+        );
+        done("cancel_task", json!({ "task": sent["task"] })).await;
+        done("resume_agent", json!({ "agent": name })).await;
+    }
+}
+
 /// A member hears the output of the Terminals it opened, never those another computer opened.
 #[tokio::test(flavor = "multi_thread", worker_threads = 6)]
 async fn a_member_hears_only_its_own_terminals() {

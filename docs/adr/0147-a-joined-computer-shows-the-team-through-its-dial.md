@@ -97,3 +97,21 @@ agent's browser, while joined. A compromised member has the same on the other jo
 The computer's own rules still hold: paths stay in the project folder, settings, permissions and
 sign-ins stay closed, a step is allowed once or not at all, and no runtime secret reaches the
 shell (ADR 0148). Leave ends it.
+
+## Amendment (2026-12-29): a message while the agent works
+
+The message box sends `message_agent` while an agent works. It does not cross (ADR 0170: no
+request id, so a repeat could run twice), so on an agent of the team it answered "That operation
+is not open to a computer that joined".
+
+| Part | Decision |
+|---|---|
+| The window | For a chat held on another computer it sends the words as `submit_task` with a new request id, the same `thread` and `context`, and answers `delivered: false` ("Saved for `<name>`'s next task"). The agent takes it after the work in progress |
+| Scope | Unchanged. `message_agent` stays refused to a member and to a hub, so another computer's words still never join a turn that may use the Vault (ADR 0179) |
+
+The rest of a chat (graph, schedules, a task and its calls, Recent chats, resume) crosses under
+ADR 0170.
+
+Check: `tests/hub.rs` `the_chat_of_a_team_agent_works_from_the_window_as_a_local_one`, through a
+real dial, on a cloud agent and on another computer's. It fails without this amendment at
+`message_agent`. Not proven here: a real Desktop against aiark.dev.

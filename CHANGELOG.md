@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- A message sent while an agent on ARK Cloud or another computer works no longer answers "That operation is not open to a computer that joined". The agent takes it as its next task (ADR 0147).
+
 ## [0.82.0] - 2026-12-29
 
 ### Breaking

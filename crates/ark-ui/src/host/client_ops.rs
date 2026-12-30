@@ -239,7 +239,7 @@ impl Host {
         else {
             return Ok((
                 "no_longer_applicable",
-                "That task is gone. Refresh the list.",
+                "That task is gone, or its computer is not answering.",
             ));
         };
         let done = item["state"] == "done";

@@ -460,7 +460,7 @@ when the phone cannot open the chat. Marking as seen and clearing are not offere
 
 Protocol 1.15 adds `GET /client/v1/tasks` (capability `tasks.list`): the tasks of the Tasks page, as it
 words them, at most 200, open ones before done ones, those kept on a linked computer included, each once.
-A linked computer that does not answer in the page's time (3 seconds) is left out. It is read only. `status` is `todo`, `doing`, `ask` (it waits for the
-person), `stopped` (its run ended without finishing it) or `done`, decided by the runtime. `blocked`
-says why a task cannot go on. Grouping by date is the client's. A board that cannot be read is
-left out. Like `done`, a hub token is refused.
+A linked computer that does not answer in the page's time (3 seconds) is left out. It is read only.
+`status` is `todo`, `doing`, `ask` (it waits for the person), `stopped` (its run ended without
+finishing it) or `done`, decided by the runtime. `blocked` says why a task cannot go on. Grouping by
+date is the client's. A board that cannot be read is left out. Like `done`, a hub token is refused.

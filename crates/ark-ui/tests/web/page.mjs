@@ -3705,11 +3705,10 @@ scenarios.places_away = async (page) => {
 // Settings › Computers (ADR 0052): the hosts of the ssh config to pick; a setup that cannot
 // connect names its step and offers Try again; an address asks for a code.
 scenarios.computers = async (page) => {
-  // The chip of an empty chat offers Add a computer, which opens the section.
-  const chip = page.locator("#place-chip");
-  await chip.waitFor();
-  await chip.click();
-  await page.locator(".places-pop").getByText("Add a computer").click();
+  // With no other computer there is nothing to choose: no chip, and Settings adds the first one.
+  await page.locator("#input").waitFor();
+  assert.equal(await page.locator("#place-chip").isVisible(), false);
+  await page.evaluate(() => window.ark.openSettings("computers"));
   const host = page.getByRole("button", { name: "closed-box" });
   await host.waitFor();
   await shot(page, "computers-empty");
@@ -3862,6 +3861,7 @@ scenarios["computer-switch"] = computerSwitch;
 
 async function agentConversations(page, fromNewChat = false) {
   await page.locator("#app.ready").waitFor();
+  const agentRow = (name) => page.locator(`#agents .agent-btn[data-name="${name}"]`);
   if (fromNewChat) {
     await page.locator("#new-agent").click();
     await page.locator('.view[data-view="agent-chat"]:visible textarea').waitFor();
@@ -3869,7 +3869,6 @@ async function agentConversations(page, fromNewChat = false) {
     assert.equal(await page.locator('textarea:visible').count(), 1);
     assert.equal((await page.evaluate(() => window.ark.call("graph"))).tasks.length, 0);
     assert.equal((await page.evaluate(() => window.ark.call("agents"))).length, 0);
-    assert.equal(await page.getByRole("combobox", { name: "Responsible agent" }).inputValue(), "");
     const composer = page.locator('.view[data-view="agent-chat"]:visible textarea');
     await composer.fill("GENERAL START PRIVATE FIRST");
     await composer.press("Enter");
@@ -3911,20 +3910,20 @@ async function agentConversations(page, fromNewChat = false) {
   } else {
     const composer = page.locator("#input");
     await finished(page, () => composer.fill("Create a source agent").then(() => composer.press("Enter")));
-    await page.getByRole("button", { name: "Chat with source", exact: true }).click();
+    await agentRow("source").click();
   }
-  const source = fromNewChat ? page.locator('.view[data-view="agent-chat"]:visible textarea') : page.getByRole("textbox", { name: "Ask source", exact: true });
+  const source = fromNewChat ? page.locator('.view[data-view="agent-chat"]:visible textarea') : page.getByRole("textbox", { name: "Ask Source", exact: true });
   await source.fill(`${fromNewChat ? "source\n" : ""}Create a colleague and send a review brief. PRIVATE SOURCE SECRET`);
   await source.press("Enter");
-  await page.getByRole("button", { name: "Chat with colleague", exact: true }).waitFor();
+  await agentRow("colleague").waitFor();
   await page.waitForFunction(async () => (await window.ark.call("graph")).tasks.some(task => task.owner === "colleague" && task.state === "done"));
-  assert.equal(await page.getByRole("button", { name: "Chat with source", exact: true }).count(), 1);
-  assert.equal(await page.getByRole("button", { name: "Chat with colleague", exact: true }).count(), 1);
+  assert.equal(await agentRow("source").count(), 1);
+  assert.equal(await agentRow("colleague").count(), 1);
   assert.equal(await page.locator('.dk-kept-row').count(), 0);
   const original = await page.evaluate(async () => (await window.ark.call("agents")).find(agent => agent.name === "colleague"));
-  await page.getByRole("button", { name: "Chat with colleague", exact: true }).click();
+  await agentRow("colleague").click();
   await page.locator('.dk-agent-chat .answer').filter({ hasText: "BRIEF RECEIVED" }).waitFor();
-  const child = page.getByRole("textbox", { name: "Ask colleague", exact: true });
+  const child = page.getByRole("textbox", { name: "Ask Colleague", exact: true });
   await child.fill("Continue this review tomorrow");
   await child.press("Enter");
   await page.locator('.dk-agent-chat .answer').filter({ hasText: "FOLLOWUP RECEIVED" }).waitFor();
@@ -3932,12 +3931,13 @@ async function agentConversations(page, fromNewChat = false) {
   assert.equal(current.scope, original.scope);
   assert.equal(current.session, original.session);
   await page.keyboard.press("Meta+Shift+f");
-  const search = page.getByRole("combobox", { name: "Search chats and agents" });
+  const search = page.getByRole("combobox", { name: "Search or add a task" });
   await search.fill("incoming documents");
   await page.locator('#chat-search-results[aria-busy="false"]').waitFor();
-  assert.equal(await page.getByRole("option").count(), 1);
+  // The one match, beside the offer to add what was typed as a task.
+  assert.equal(await page.getByRole("option").filter({ hasNotText: "Add task" }).count(), 1);
   await search.press("Enter");
-  assert.equal(await page.getByRole("textbox", { name: "Ask colleague", exact: true }).count(), 1);
+  assert.equal(await page.getByRole("textbox", { name: "Ask Colleague", exact: true }).count(), 1);
   const records = await page.evaluate(async () => ({ agents: await window.ark.call("agents"), sessions: await window.ark.call("sessions") }));
   assert.equal(records.agents.length, 2);
   assert.equal(records.sessions.filter(session => session.turns > 0).length, fromNewChat ? 0 : 1);

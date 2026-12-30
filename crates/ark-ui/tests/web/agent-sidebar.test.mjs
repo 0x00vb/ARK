@@ -2249,12 +2249,46 @@ test("with every project shown the rows are grouped under their project's name; 
     assert.deepEqual(await heads.allTextContents(), ["Folder A", "Folder B", "Folder D", "Folder E", "Folder F"]);
     await page.locator("#agents-scope").click();
     await page.getByRole("menuitem", { name: "Folder B" }).click();
-    await page.waitForFunction(() => !document.querySelector("#agents .agents-head"));
+    await page.waitForFunction(() => document.querySelector("#agents").textContent && [...document.querySelectorAll("#agents .agents-head:not([data-leaving])")].map((head) => head.textContent).join() === "Folder B");
   }, { agents: agentRows(8), pins: [["c", "Editor"]] });
   await fixture(async (page) => {
     assert.equal(await page.locator("#agents .agents-head").count(), 0);
   }, { agents: agentRows(5, { projects: ["a"], twin: false }) });
 });
+
+test("a project's name shows only that project, and again shows all; the menu agrees", () => fixture(async (page) => {
+  const heads = page.locator("#agents .agents-head:not([data-leaving])");
+  const label = page.getByRole("button", { name: "Folder B", exact: true });
+  const rows = () => page.locator("#agents .agent-item:not([data-leaving])").count();
+  await label.waitFor();
+  const all = await rows();
+  const checked = async () => {
+    await page.locator("#agents-scope").click();
+    const name = await page.locator('.context-menu [aria-current="true"]').textContent();
+    await page.keyboard.press("Escape");
+    return name;
+  };
+  await label.click();
+  assert.deepEqual(await heads.allTextContents(), ["Folder B"]);
+  assert.equal(await label.getAttribute("aria-pressed"), "true");
+  assert.ok(await rows() < all);
+  assert.match(await checked(), /Folder B/);
+  await label.click();
+  assert.equal(await rows(), all);
+  assert.match(await checked(), /All/);
+  for (const key of ["Enter", "Space"]) {
+    await label.focus();
+    await page.keyboard.press(key);
+    assert.deepEqual(await heads.allTextContents(), ["Folder B"], `${key} on ${await page.evaluate(() => document.activeElement.outerHTML.slice(0, 120))}`);
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Folder B");
+    await page.keyboard.press(key);
+    assert.equal(await rows(), all);
+  }
+  await label.click();
+  await label.click();
+  await page.waitForFunction(() => !document.querySelector("#agents [data-leaving]"));
+  assert.equal(await rows(), all);
+}, { agents: agentRows(8), pins: [["c", "Editor"]] }));
 
 test("a tile's chats at work come after the tiles with its face, and the arrows reach them", () => fixture(async (page) => {
   const live = page.locator('#agents .agent-item[data-agent="a/Builder"] .agent-live-row');

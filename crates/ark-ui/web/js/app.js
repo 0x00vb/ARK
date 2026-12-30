@@ -2571,7 +2571,7 @@ function keys(e) {
       if (pane.isOpen && !document.activeElement?.closest("#pane")) return pane.close();
       return views.get(state.view)?.ctl?.cancel?.();
     }
-    if (!mod && e.key.length === 1 && !e.target.closest("input, textarea, [contenteditable], .pane, .popover")) views.get(state.view)?.ctl?.focusInput?.();
+    if (!mod && typed(e)) views.get(state.view)?.ctl?.focusInput?.();
     if (mod && key === "b") { e.preventDefault(); toggleSidebar(); }
     return;
   }
@@ -2589,7 +2589,12 @@ function keys(e) {
     if (pane.isOpen && !document.activeElement?.closest("#pane")) return pane.close();
   }
   // Typing anywhere goes to the composer.
-  if (!mod && e.key.length === 1 && !e.target.closest("input, textarea, [contenteditable], .pane, .popover")) composer.focus();
+  if (!mod && typed(e)) composer.focus();
+}
+
+/// A character typed outside any field. Space on a button presses it instead.
+function typed(e) {
+  return e.key.length === 1 && !e.target.closest(e.key === " " ? "button, input, textarea, [contenteditable], .pane, .popover" : "input, textarea, [contenteditable], .pane, .popover");
 }
 
 function toggleSidebar() {

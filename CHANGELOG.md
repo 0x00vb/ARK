@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- In the sidebar, a click on a project's name shows only that project; a second click shows all again. Works with Enter and Space too.
+
 ### Changed
 
 - A program's tasks for one agent run at once: each takes a chat of its own that is free, else a new one. Before, they waited for each other.

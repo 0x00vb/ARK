@@ -101,6 +101,7 @@ function writePins(runtime, pins) {
 }
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const EASE = "cubic-bezier(0.23, 1, 0.32, 1)";
 
 
 /// A chat shows under its agent while it matters: at work, waiting, with something not seen, or
@@ -648,17 +649,21 @@ export class Sidebar {
   }
 
   /// With every project shown and more than one among them, the rows under the tiles are grouped
-  /// by project, each group under its name. `heads` names the group that starts at a key.
+  /// by project, each group under its name. A picked project's name tops the list. `heads` names
+  /// the project that starts at a key.
   byProject(entries) {
     const projectIds = new Set(entries.filter((entry) => !entry.ark && !entry.group).map((entry) => projectOf(entry).id));
     const heads = new Map();
-    if (this.scope() || projectIds.size < 2) return { entries, heads };
-    const names = new Map(this.projects().map((p) => [p.id, p.detail ? `${p.name} · ${p.detail}` : p.name]));
+    const title = (p) => (p.detail ? `${p.name} · ${p.detail}` : p.name);
+    const picked = this.agentView ? this.picked() : null;
+    if (picked) heads.set(entries[0].key, { id: picked.id, name: title(picked) });
+    if (picked || projectIds.size < 2) return { entries, heads };
+    const names = new Map(this.projects().map((p) => [p.id, title(p)]));
     const name = (entry) => (entry.group ? "" : names.get(projectOf(entry).id) || projectOf(entry).name);
     const id = (entry) => (entry.group ? "" : projectOf(entry).id);
     const rows = entries.slice(this.tiles).sort((a, b) => name(a).localeCompare(name(b)) || id(a).localeCompare(id(b)));
     rows.forEach((entry, i) => {
-      if (!entry.group && (i === 0 || id(entry) !== id(rows[i - 1]))) heads.set(entry.key, name(entry));
+      if (!entry.group && (i === 0 || id(entry) !== id(rows[i - 1]))) heads.set(entry.key, { id: id(entry), name: name(entry) });
     });
     return { entries: [...entries.slice(0, this.tiles), ...rows], heads };
   }
@@ -680,6 +685,7 @@ export class Sidebar {
     if (this.online) for (const entry of agents) if (hasChats(entry) && this.wants(entry)) void this.readChats(entry);
     const entries = this.withLive(agents);
     const focused = this.list.contains(document.activeElement) ? document.activeElement.closest(".agent-btn")?.dataset.key : null;
+    const focusedHead = this.list.contains(document.activeElement) ? document.activeElement.closest(".agents-head-btn") : null;
     const seen = new Set();
     let previous = null;
     const place = (element) => {
@@ -687,29 +693,33 @@ export class Sidebar {
       if (next !== element) this.list.insertBefore(element, next);
       previous = element;
     };
-    for (const [key, head] of this.heads) if (!heads.has(key)) { head.remove(); this.heads.delete(key); }
+    const headed = new Set([...heads.values()].map((head) => head.id));
+    for (const [id, head] of this.heads) if (!headed.has(id)) { this.heads.delete(id); this.drop(head); }
     entries.forEach((entry, index) => {
       let item = this.items.get(entry.key);
       const fresh = !item;
       if (fresh) {
         item = this.item(entry.key);
+        item.dataset.id = entry.key;
         this.items.set(entry.key, item);
       }
       this.paint(item, entry, entry.chat ? "live" : index < this.tiles ? "tile" : "row");
       if (heads.has(entry.key)) {
-        const head = this.heads.get(entry.key) || h("div.agents-head", { role: "heading", "aria-level": "3" });
-        head.textContent = heads.get(entry.key);
-        this.heads.set(entry.key, head);
+        const { id, name } = heads.get(entry.key);
+        const head = this.heads.get(id) || this.head(id);
+        head.firstElementChild.textContent = name;
+        head.firstElementChild.setAttribute("aria-pressed", String(this.scope() === id));
+        this.heads.set(id, head);
         place(head);
       }
       place(item);
-      if (fresh && this.drawn) this.enter(item);
+      if (fresh && this.drawn && !this.moving) this.enter(item);
       seen.add(entry.key);
     });
     for (const [key, item] of this.items) {
       if (seen.has(key)) continue;
       this.items.delete(key);
-      this.leave(item);
+      this.drop(item);
     }
     for (const old of this.list.querySelectorAll(".agent-item.placeholder")) old.remove();
     if (this.placeholders && this.agents === null) {
@@ -722,6 +732,7 @@ export class Sidebar {
     this.paintCurrent();
     this.rove(focused ? this.button(focused) : null);
     if (focused) this.button(focused)?.focus({ preventScroll: true });
+    focusedHead?.focus({ preventScroll: true });
     $("#reveal-sidebar")?.toggleAttribute("data-attention", entries.some((entry) => this.mark(entry) === "asking"));
   }
 
@@ -897,16 +908,71 @@ export class Sidebar {
     for (const button of buttons) button.tabIndex = button === stop ? 0 : -1;
   }
 
+  /// A project's name over its agents: a click shows only that project, a second one all again.
+  head(id) {
+    const button = h("button.agents-head-btn", { type: "button" });
+    button.addEventListener("click", () => {
+      const next = this.scope() === id ? null : this.projects().find((p) => p.id === id);
+      if (next !== undefined) this.move(() => this.pick(next));
+    });
+    const head = h("div.agents-head", { role: "heading", "aria-level": "3" }, button);
+    head.dataset.id = `head:${id}`;
+    return head;
+  }
+
+  /// A change of project as one movement: what goes fades where it was, what stays slides to its
+  /// new place. It starts from what is on screen, so a second click turns it around.
+  move(change) {
+    const look = () => new Map([...this.list.querySelectorAll(":scope > [data-id]:not([data-leaving])")].map((element) => [element.dataset.id, element]));
+    const snap = (element) => ({ rect: element.getBoundingClientRect(), opacity: Number(getComputedStyle(element).opacity) });
+    const before = new Map([...this.list.querySelectorAll(":scope > [data-id]")].map((element) => [element.dataset.id, snap(element)]));
+    for (const element of [...this.list.children]) {
+      for (const animation of element.getAnimations()) animation.cancel();
+      if (element.hasAttribute("data-leaving")) element.remove();
+    }
+    this.moving = true;
+    change();
+    this.moving = false;
+    const gone = [...this.list.querySelectorAll(":scope > [data-leaving]")];
+    for (const element of gone) element.style.position = "absolute";
+    const box = this.list.getBoundingClientRect();
+    const timing = { duration: 200, easing: EASE };
+    for (const element of gone) {
+      const { rect, opacity } = before.get(element.dataset.id);
+      Object.assign(element.style, { left: `${rect.left - box.left}px`, top: `${rect.top - box.top}px`, width: `${rect.width}px`, height: `${rect.height}px`, margin: "0" });
+      element.animate([{ opacity }, { opacity: 0 }], { ...timing, fill: "forwards" }).onfinish = () => element.remove();
+    }
+    const still = reducedMotion();
+    for (const [id, element] of look()) {
+      const was = before.get(id);
+      const rect = element.getBoundingClientRect();
+      const x = was ? was.rect.left - rect.left : 0;
+      const y = was ? was.rect.top - rect.top : 0;
+      const moved = x !== 0 || y !== 0;
+      const opacity = !was || (still && moved) ? 0 : was.opacity;
+      if (!moved && opacity === 1) continue;
+      const slide = moved && !still;
+      element.animate([{ opacity, ...(slide ? { transform: `translate(${x}px, ${y}px)` } : {}) }, { opacity: 1, ...(slide ? { transform: "none" } : {}) }], timing);
+    }
+  }
+
+  /// Takes an element out of the list; during a `move` it stays for that to fade.
+  drop(element) {
+    if (!this.moving) return void this.leave(element);
+    element.dataset.leaving = "";
+    element.inert = true;
+  }
+
   enter(item) {
-    if (reducedMotion()) return void item.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
-    item.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
+    if (reducedMotion()) return void item.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: EASE });
+    item.animate([{ opacity: 0, transform: "translateY(4px)" }, { opacity: 1, transform: "none" }], { duration: 200, easing: EASE });
   }
 
   leave(item) {
     item.dataset.leaving = "";
     item.inert = true;
     const done = () => item.remove();
-    const animation = item.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: "cubic-bezier(0.23, 1, 0.32, 1)" });
+    const animation = item.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: EASE });
     animation.onfinish = done;
     animation.oncancel = done;
   }

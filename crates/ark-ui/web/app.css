@@ -564,7 +564,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .agents-scroll::-webkit-scrollbar { display: none; }
 /* The list fades under the foot instead of cutting a row in half. */
 .agents-scroll { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
-.agents { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; }
+.agents { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; }
 .agent-item { position: relative; min-width: 0; flex: 0 0 calc((100% - 2px) / 2); display: flex; }
 .agent-item[data-kind="row"] { flex-basis: 100%; }
 .agent-item[data-kind="row"]:first-of-type, .agent-item[data-kind="tile"] + .agent-item[data-kind="row"] { margin-top: 14px; }
@@ -599,7 +599,11 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 @keyframes live-spin { to { rotate: 360deg; } }
 @media (pointer: coarse) { .agent-live-row { min-height: 44px; } }
 /* With every project shown, each group of rows sits under its project's name. */
-.agents-head { flex-basis: 100%; min-width: 0; padding: 14px 12px 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; color: var(--text-3); }
+.agents-head { flex-basis: 100%; min-width: 0; padding: 14px 12px 2px; font-size: 12px; font-weight: 500; color: var(--text-3); }
+.agents-head-btn { display: block; width: fit-content; max-width: calc(100% + 12px); margin: -2px -6px; padding: 2px 6px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background-color var(--ark-dur-1) var(--ease), scale var(--ark-dur-1) var(--ease); }
+@media (hover: hover) { .agents-head-btn:hover { background: var(--hover); } }
+.agents-head-btn:active { scale: 0.97; }
+.agents-head-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 1px; }
 .agents-head + .agent-item[data-kind="row"] { margin-top: 0; }
 .agent-when { flex: none; font-size: 12px; line-height: 19px; color: var(--text-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .agent-when[data-ask], .agent-sub[data-ask] { color: var(--warn); }

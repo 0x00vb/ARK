@@ -104,6 +104,7 @@
 - A command that begins with `(`, a comment or a shell word such as `setopt` runs, instead of the answer that it is not installed.
 - Agents are now told to wait for a long command on the command itself, which answers the moment it ends, and not with a fixed pause of up to 15 minutes.
 - A new chat, another chat or another project chosen while ARK’s latest chat is still opening stays on screen: the late one no longer replaces it.
+- Adding a computer checks that the new program answers there; if it does not, the one that was there runs again.
 - A task that goes on after a restart no longer hands a colleague the same work a second time: the hand-over made before the stop is the answer.
 - A trace now has a first-token time for a reply that only calls tools or starts by thinking, with Claude and with API and Ollama models. Codex and OpenCode send nothing that ARK reads before the reply ends.
 - Settings on a narrow screen: a row whose title and controls do not fit on one line puts the controls under the title, so nothing runs past the edge or gets squeezed.

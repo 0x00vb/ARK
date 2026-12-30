@@ -171,7 +171,9 @@ pub async fn setup(
     progress(Step::Install);
     let installed = session.install(contract, &facts, plan.build).await?;
     progress(Step::Start);
-    let started = session.start(contract, &facts, installed).await?;
+    // An install has already restarted it.
+    let mut started = session.start(contract, &facts, false).await?;
+    started.restarted |= installed;
     let token = match plan.token {
         Some(name) => {
             progress(Step::Pair);
@@ -622,21 +624,72 @@ if [ -x \"$b\" ]; then
 fi
 exit 0";
 
-const INSTALL: &str = "set -e
-d=$1; n=$2; want=$3
-mkdir -p \"$d\"
-chmod 700 \"$d\"
-t=\"$d/.$n.new\"
-cat > \"$t\"
-h=
-if command -v sha256sum >/dev/null 2>&1; then h=1; got=$(sha256sum \"$t\" | cut -d ' ' -f 1)
-elif command -v shasum >/dev/null 2>&1; then h=1; got=$(shasum -a 256 \"$t\" | cut -d ' ' -f 1); fi
-if [ -n \"$h\" ]; then
-  if [ \"$got\" != \"$want\" ]; then rm -f \"$t\"; echo \"the copy that arrived does not match\" >&2; exit 3; fi
+/// Puts the program there and runs it, in one script that finishes on that computer even when
+/// ssh drops. Its last line is `result=` and one of `swapped`, `mismatch` (nothing changed),
+/// `busy` (another one is at it), `restored` (the new one did not answer; the old one runs
+/// again), `refused` (the service command failed) or `down` (it did not answer). The lock is
+/// a folder of process ids: each adds its own, then leaves if another one is alive.
+const SWAP: &str = "d=$1; n=$2; want=$3; size=$4; state=$5; socks=$6; sock=$7; wait=$8; start=$9; text=${10}
+shift 10
+say() { echo \"result=$1\"; exit 0; }
+t=\"$d/.$n.new.$$\"; q=\"$d/.$n.lock\"
+trap 'rm -f \"$t\" \"$q/$$\"; rmdir \"$q\" 2>/dev/null' EXIT
+mkdir -p \"$d\" \"$state\" \"$socks\" && chmod 700 \"$d\" \"$state\" \"$socks\" && cat > \"$t\" || exit 1
+[ $(wc -c < \"$t\") -eq \"$size\" ] || say mismatch
+if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum \"$t\")
+elif command -v shasum >/dev/null 2>&1; then h=$(shasum -a 256 \"$t\")
+else h=$want; fi
+[ \"${h%% *}\" = \"$want\" ] || say mismatch
+chmod 755 \"$t\" || exit 1
+trap '' HUP PIPE
+mkdir -p \"$q\" && ( : > \"$q/$$\" ) 2>/dev/null || say busy
+for o in \"$q\"/*; do
+  o=${o##*/}
+  [ \"$o\" = \"$$\" ] && continue
+  if kill -0 \"$o\" 2>/dev/null && [ -z \"$(find \"$q/$o\" -mmin +10 2>/dev/null)\" ]; then say busy; fi
+  rm -f \"$q/$o\"
+done
+find \"$d\" -name \".$n.new.*\" -mmin +60 -exec rm -f {} \\;
+had=
+if [ -e \"$d/$n\" ] && ! cmp -s \"$t\" \"$d/$n\"; then cp -p \"$d/$n\" \"$d/$n.previous\" || exit 1; had=1; fi
+mv -f \"$t\" \"$d/$n\" || exit 1
+up() {
+  rm -f \"$sock\"
+  out=$(trap - HUP PIPE; printf %s \"$text\" | sh -c \"$start\" sh \"$@\" 2>&1) || return 1
+  case $(sh -c \"$wait\" sh \"$sock\") in up*) return 0;; esac
+  return 2
+}
+up \"$@\" && say swapped
+code=$?; why=$out
+if [ -n \"$had\" ]; then
+  cp -p \"$d/$n.previous\" \"$t\" && mv -f \"$t\" \"$d/$n\" && up \"$@\" && say restored
 fi
-chmod 755 \"$t\"
-if [ -e \"$d/$n\" ]; then mv -f \"$d/$n\" \"$d/$n.previous\"; fi
-mv -f \"$t\" \"$d/$n\"";
+echo \"$why\" >&2
+[ $code = 1 ] && say refused
+say down";
+
+/// The script that runs the service there, its arguments, its input, and whether systemd runs it.
+fn service(
+    contract: &dyn ServeContract,
+    p: &Paths,
+    facts: &Facts,
+    restart: bool,
+) -> (&'static str, Vec<String>, String, bool) {
+    let flag = if restart { "1" } else { "0" }.to_string();
+    if facts.os == "macos" && facts.gui {
+        let args = [&p.agent_dir, &p.agent, &p.label, &flag, &p.pid, &p.bin];
+        let args = args.into_iter().cloned().collect();
+        (LAUNCHD, args, agent_text(contract, p), false)
+    } else if facts.systemd {
+        let args = [&p.unit_dir, &p.unit, &p.unit_name, &flag];
+        let args = args.into_iter().cloned().collect();
+        (UNIT, args, unit_text(contract, p), true)
+    } else {
+        let mut args = vec![p.pid.clone(), p.log.clone(), flag, p.bin.clone()];
+        args.extend(program(contract, p, contract.serve_args(&p.socket)));
+        (BACKGROUND, args, String::new(), false)
+    }
+}
 
 const UNIT: &str = "set -e
 dir=$1; f=$2; u=$3; r=$4
@@ -645,7 +698,7 @@ t=\"$f.new\"
 cat > \"$t\"
 if [ -f \"$f\" ] && cmp -s \"$t\" \"$f\"; then rm -f \"$t\"; else mv -f \"$t\" \"$f\"; r=1; systemctl --user daemon-reload; fi
 systemctl --user enable \"$u\" >/dev/null 2>&1 || true
-if [ \"$r\" = 1 ]; then systemctl --user restart \"$u\"; echo restarted
+if [ \"$r\" = 1 ]; then systemctl --user reset-failed \"$u\" >/dev/null 2>&1 || true; systemctl --user restart \"$u\"; echo restarted
 elif systemctl --user is-active --quiet \"$u\"; then echo running
 else systemctl --user start \"$u\"; echo restarted; fi";
 
@@ -795,31 +848,61 @@ impl Session {
             return Ok(false);
         }
         let p = Paths::new(&facts.home, &name);
+        self.socket_fits(&p)?;
+        let size = std::fs::metadata(&build.path).map(|m| m.len()).unwrap_or(0);
+        let (start, start_args, text, systemd) = service(contract, &p, facts, true);
+        let size = size.to_string();
+        let mut args: Vec<&str> = vec![
+            &p.dir,
+            &name,
+            &want,
+            &size,
+            &p.state,
+            &p.sock_dir,
+            &p.socket,
+            WAIT,
+            start,
+            &text,
+        ];
+        args.extend(start_args.iter().map(String::as_str));
         let ran = self
-            .script(
-                step,
-                INSTALL,
-                &[&p.dir, &name, &want],
-                Input::File(&build.path),
-                secs(600),
-            )
+            .script(step, SWAP, &args, Input::File(&build.path), secs(600))
             .await?;
-        if ran.code == Some(3) {
-            return Err(Failure::new(
-                step,
-                Kind::BuildMismatch,
-                format!(
-                    "The copy that reached {} did not match; nothing was installed",
-                    self.name()
-                ),
-            ));
-        }
-        if !ran.ok() {
-            return Err(Failure::new(
-                step,
-                Kind::Failed,
-                format!("Could not install on {}: {}", self.name(), ran.last_line()),
-            ));
+        let result = ran.stdout.lines().last().unwrap_or("").trim();
+        let there = self.name();
+        let stop = |step, kind, words: String| Err(Failure::new(step, kind, words));
+        match result {
+            "result=swapped" => {}
+            "result=mismatch" => {
+                let words =
+                    format!("The copy that reached {there} did not match; nothing was installed");
+                return stop(step, Kind::BuildMismatch, words);
+            }
+            "result=busy" => {
+                let words = format!("{there} is already being set up; try again in a minute");
+                return stop(step, Kind::Failed, words);
+            }
+            "result=restored" => {
+                let words = format!(
+                    "The new version on {there} did not start; the one that was there runs again"
+                );
+                return stop(Step::Start, Kind::NotStarted, words);
+            }
+            "result=refused" | "result=down" => {
+                let mut f = if result == "result=refused" {
+                    self.failed(Step::Start, "Could not start on", &ran)
+                } else {
+                    Failure::new(
+                        Step::Start,
+                        Kind::NotStarted,
+                        format!("The service on {} did not start", self.name()),
+                    )
+                };
+                f.kind = Kind::NotStarted;
+                f.log = self.service_log(&p, systemd).await;
+                return Err(f);
+            }
+            _ => return Err(self.failed(step, "Could not install on", &ran)),
         }
         let ran = self
             .run_words(
@@ -862,17 +945,7 @@ impl Session {
         let step = Step::Start;
         let name = checked_name(contract, step)?;
         let p = Paths::new(&facts.home, &name);
-        if p.socket.len() > SOCKET_MAX || p.socket.contains(':') {
-            return Err(Failure::new(
-                step,
-                Kind::Failed,
-                format!(
-                    "The home folder on {} is too long for a socket: {}",
-                    self.name(),
-                    p.socket
-                ),
-            ));
-        }
+        self.socket_fits(&p)?;
         let ran = self
             .script(
                 step,
@@ -885,52 +958,11 @@ impl Session {
         if !ran.ok() {
             return Err(self.failed(step, "Could not start on", &ran));
         }
-        let flag = if restart { "1" } else { "0" };
         let screen = facts.os == "macos" && facts.gui;
-        let (ran, systemd) = if screen {
-            let text = agent_text(contract, &p);
-            let ran = self
-                .script(
-                    step,
-                    LAUNCHD,
-                    &[
-                        p.agent_dir.as_str(),
-                        p.agent.as_str(),
-                        p.label.as_str(),
-                        flag,
-                        p.pid.as_str(),
-                        p.bin.as_str(),
-                    ],
-                    Input::Bytes(text.as_bytes()),
-                    secs(60),
-                )
-                .await?;
-            (ran, false)
-        } else if facts.systemd {
-            let unit = unit_text(contract, &p);
-            let ran = self
-                .script(
-                    step,
-                    UNIT,
-                    &[
-                        p.unit_dir.as_str(),
-                        p.unit.as_str(),
-                        p.unit_name.as_str(),
-                        flag,
-                    ],
-                    Input::Bytes(unit.as_bytes()),
-                    secs(60),
-                )
-                .await?;
-            (ran, true)
-        } else {
-            let mut args = vec![p.pid.clone(), p.log.clone(), flag.into(), p.bin.clone()];
-            args.extend(program(contract, &p, contract.serve_args(&p.socket)));
-            let ran = self
-                .script(step, BACKGROUND, &args, Input::None, secs(30))
-                .await?;
-            (ran, false)
-        };
+        let (script, args, text, systemd) = service(contract, &p, facts, restart);
+        let ran = self
+            .script(step, script, &args, Input::Bytes(text.as_bytes()), secs(60))
+            .await?;
         if !ran.ok() {
             let mut f = self.failed(step, "Could not start on", &ran);
             f.kind = Kind::NotStarted;
@@ -1036,6 +1068,21 @@ impl Session {
         }
     }
 
+    fn socket_fits(&self, p: &Paths) -> Result<(), Failure> {
+        if p.socket.len() <= SOCKET_MAX && !p.socket.contains(':') {
+            return Ok(());
+        }
+        Err(Failure::new(
+            Step::Start,
+            Kind::Failed,
+            format!(
+                "The home folder on {} is too long for a socket: {}",
+                self.name(),
+                p.socket
+            ),
+        ))
+    }
+
     fn failed(&self, step: Step, what: &str, ran: &crate::ssh::Ran) -> Failure {
         Failure::new(
             step,
@@ -1067,6 +1114,189 @@ impl Session {
         };
         ran.map(|r| r.stdout.lines().map(str::to_string).collect())
             .unwrap_or_default()
+    }
+}
+
+/// The real swap and systemd scripts in a temporary home, with a fake `systemctl` and wait.
+#[cfg(all(test, unix))]
+mod swap_tests {
+    use super::*;
+    use std::io::Write as _;
+    use std::process::{Child, Command, Stdio};
+
+    const OLD: &str = "#!/bin/sh\n: > \"$SOCK\"\n# old\n";
+    const NEW: &str = "#!/bin/sh\n: > \"$SOCK\"\n# new\n";
+    const DIES: &str = "#!/bin/sh\nexit 0\n";
+    const FAKE_WAIT: &str = "[ -f \"$1\" ] && echo up 600 || echo down";
+
+    /// Writes `text` from a child, so no test thread holds a file that another one runs.
+    fn sh(script: &str, arg: &str, text: &str) -> String {
+        let mut child = Command::new("sh")
+            .args(["-c", script, "sh", arg])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    struct There {
+        home: tempfile::TempDir,
+        p: Paths,
+    }
+
+    impl There {
+        fn new() -> There {
+            let home = tempfile::tempdir().unwrap();
+            let p = Paths::new(home.path().to_str().unwrap(), "x");
+            let fake = home.path().join("systemctl");
+            sh(
+                "cat > \"$1\" && chmod 755 \"$1\"",
+                fake.to_str().unwrap(),
+                "#!/bin/sh\ncase $2 in restart|start) sleep \"${SLOW:-0}\"; exec \"$HOME/.local/share/x/x\";; esac\n",
+            );
+            There { home, p }
+        }
+
+        /// The script, told to expect `build`; its input is left open.
+        fn spawn(&self, build: &str, slow: &str) -> Child {
+            let p = &self.p;
+            let sum = sh(
+                "if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi",
+                "",
+                build,
+            );
+            let size = build.len().to_string();
+            let path = std::env::var("PATH").unwrap();
+            Command::new("sh")
+                .args(["-c", SWAP, "sh", &p.dir, "x", &sum[..64], &size])
+                .args([&p.state, &p.sock_dir, &p.socket])
+                .args([FAKE_WAIT, UNIT, "[unit]\n"])
+                .args([&p.unit_dir, &p.unit, &p.unit_name])
+                .arg("1")
+                .env("HOME", self.home.path())
+                .env("PATH", format!("{}:{path}", self.home.path().display()))
+                .env("SOCK", &p.socket)
+                .env("SLOW", slow)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        }
+
+        fn send(&self, build: &str, sent: &str, slow: &str) -> Child {
+            let mut child = self.spawn(build, slow);
+            let mut input = child.stdin.take().unwrap();
+            input.write_all(sent.as_bytes()).unwrap();
+            child
+        }
+
+        fn run(&self, build: &str) -> String {
+            result(self.send(build, build, "0"))
+        }
+
+        fn bin(&self) -> String {
+            std::fs::read_to_string(&self.p.bin).unwrap()
+        }
+
+        fn previous(&self) -> Option<String> {
+            std::fs::read_to_string(format!("{}.previous", self.p.bin)).ok()
+        }
+
+        fn answers(&self) -> bool {
+            std::path::Path::new(&self.p.socket).exists()
+        }
+    }
+
+    fn result(child: Child) -> String {
+        let out = child.wait_with_output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn a_first_install_then_a_good_build_keeps_the_old_one() {
+        let there = There::new();
+        assert_eq!(there.run(OLD), "result=swapped");
+        assert_eq!((there.bin().as_str(), there.previous()), (OLD, None));
+        assert_eq!(there.run(NEW), "result=swapped");
+        assert_eq!(there.bin(), NEW);
+        assert_eq!(there.previous().as_deref(), Some(OLD));
+        assert!(!std::path::Path::new(&format!("{}/.x.lock", there.p.dir)).exists());
+    }
+
+    #[test]
+    fn a_build_that_exits_at_once_brings_the_old_one_back() {
+        let there = There::new();
+        assert_eq!(there.run(DIES), "result=down");
+        assert_eq!(there.run(OLD), "result=swapped");
+        assert_eq!(there.run(DIES), "result=restored");
+        assert_eq!(there.bin(), OLD);
+        assert!(there.answers());
+    }
+
+    #[test]
+    fn a_wrong_or_short_copy_changes_nothing() {
+        let there = There::new();
+        there.run(OLD);
+        for sent in [NEW.replace("new", "bad"), NEW[..5].to_string()] {
+            assert_eq!(result(there.send(NEW, &sent, "0")), "result=mismatch");
+            assert_eq!(there.bin(), OLD);
+        }
+    }
+
+    #[test]
+    fn a_script_cut_before_the_rename_leaves_the_old_one() {
+        let there = There::new();
+        there.run(OLD);
+        let mut child = there.spawn(NEW, "0");
+        let input = child.stdin.take();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        drop(input);
+        assert_eq!(there.bin(), OLD);
+        assert_eq!(there.run(NEW), "result=swapped");
+        assert_eq!(there.previous().as_deref(), Some(OLD));
+    }
+
+    #[test]
+    fn it_brings_the_old_one_back_with_ssh_gone() {
+        let there = There::new();
+        there.run(OLD);
+        let mut child = there.send(DIES, DIES, "1");
+        drop(child.stdout.take());
+        drop(child.stderr.take());
+        child.wait().unwrap();
+        assert_eq!(there.bin(), OLD);
+        assert!(there.answers());
+    }
+
+    #[test]
+    fn a_second_run_leaves_and_a_dead_ones_lock_does_not_block() {
+        let there = There::new();
+        there.run(OLD);
+        let first = there.send(NEW, NEW, "3");
+        for _ in 0..200 {
+            if there.bin() == NEW {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(there.run(DIES), "result=busy");
+        assert_eq!(result(first), "result=swapped");
+        assert_eq!(there.bin(), NEW);
+        let lock = format!("{}/.x.lock", there.p.dir);
+        std::fs::create_dir_all(&lock).unwrap();
+        std::fs::write(format!("{lock}/999999999"), "").unwrap();
+        assert_eq!(there.run(OLD), "result=swapped");
     }
 }
 

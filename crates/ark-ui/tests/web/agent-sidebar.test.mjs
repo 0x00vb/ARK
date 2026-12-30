@@ -3739,3 +3739,30 @@ test("a task given to You on another computer's board comes to this computer", (
     assert.ok(await boardCall(page, control, (c) => c.op === "remove" && c.project === "laptop/a"), "gone there");
   }, { board: far, held: { "held-1": { runtime: "laptop", project: "a" } }, agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: true, session: "held-1" }] });
 });
+
+for (const width of [1180, 390]) test(`a row says its agent waits for a command, and for how long, at ${width}`, async () => {
+  const waiting = { words: "Waiting for a command", since_ms: Date.now() - 4 * 60_000 - 5000 };
+  const team = agentRows(12, { working: ["Ops"] }).map((row) => (row.name === "Ops" ? { ...row, waiting } : row));
+  await fixture(async (page) => {
+    if (width === 390) {
+      await page.locator("#reveal-sidebar").click();
+      await page.locator('.app[data-drawer="open"]').waitFor();
+    }
+    const row = page.locator('#agents .agent-item[data-kind="row"]', { hasText: "Ops" });
+    await row.scrollIntoViewIfNeeded();
+    if (shots) {
+      await mkdir(shots, { recursive: true });
+      await page.mouse.move(0, 0);
+      for (const theme of ["dark", "light"]) {
+        await page.evaluate((mode) => window.arkTheme.setMode(mode), theme);
+        await page.waitForTimeout(300);
+        await page.screenshot({ path: resolve(shots, `sidebar-waiting-${width}-${theme}.png`), animations: "disabled" });
+      }
+    }
+    assert.equal(await row.locator(".agent-sub").textContent(), "Waiting for a command, 4 min");
+    assert.equal(await row.locator(".agent-sub").evaluate((el) => el.scrollWidth - el.clientWidth), 0, "the minutes are not cut off");
+    // The minutes move in place: the same element, and no new list.
+    await row.locator("[data-wait-since]").evaluate((el) => { window.kept = el; el.dataset.waitSince -= 60_000; });
+    await page.waitForFunction(() => window.kept.isConnected && window.kept.textContent === "Waiting for a command, 5 min", null, { timeout: 8000 });
+  }, { width, coarse: width === 390, agents: team });
+});

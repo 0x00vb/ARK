@@ -45,8 +45,15 @@ pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
             .iter()
             .filter(|task| !task.state.is_final() && task.state != TaskState::Suspended)
         {
+            // The phone has no field to tick from, so its step says the minutes so far.
+            let step = host.waiting_of(&task.id).map(|w| {
+                let now = OffsetDateTime::now_utc().unix_timestamp();
+                let min = (now - w["since_ms"].as_i64().unwrap_or(0) / 1000) / 60;
+                let words = w["words"].as_str().unwrap_or_default();
+                format!("{words}, {} min", min.max(0))
+            });
             active.push(
-                json!({ "id": task.id, "title": task.objective, "step": task_display(task),
+                json!({ "id": task.id, "title": task.objective, "step": step.as_deref().unwrap_or(task_display(task)),
                 "teammate": entry.agent.name, "computer": "This computer", "elapsedSeconds": 0,
                 "phase": "working", "chatId": entry.id() }),
             );

@@ -1168,6 +1168,13 @@ impl Orchestrator {
         RuleBook::new(&self.inner.engine.store)
     }
 
+    /// The call `task` is in now, when it runs here.
+    pub fn step(&self, task: &str) -> Option<Step> {
+        let st = self.inner.state.lock().unwrap();
+        let mut steps = st.agents.values().filter_map(|a| a.step.as_ref());
+        steps.find(|s| s.task == task).cloned()
+    }
+
     /// The live graph: agents, tasks, edges, sessions, capacity.
     pub fn graph(&self) -> crate::Graph {
         crate::graph::build(&self.inner)
@@ -5849,7 +5856,12 @@ impl Inner {
                     HarnessEvent::Context { report } if report.role == "reason" => {
                         a.record.last_context = Some(report.clone());
                     }
-                    HarnessEvent::ToolResult { .. } => a.record.usage.tool_calls += 1,
+                    HarnessEvent::ToolResult { action, .. } => {
+                        a.record.usage.tool_calls += 1;
+                        // A command call that ended is waited for no longer.
+                        a.step
+                            .take_if(|s| s.action == *action && action.starts_with("process."));
+                    }
                     HarnessEvent::Step { .. } => a.record.usage.steps += 1,
                     HarnessEvent::ToolCall { action, input, .. } => {
                         a.step = Some(Step {

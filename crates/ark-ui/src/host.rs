@@ -2707,6 +2707,24 @@ impl Host {
         s.project = Some(ix.project().clone());
     }
 
+    /// What `task` waits for now: the words every client shows, and since when.
+    pub(crate) fn waiting_of(&self, task: &str) -> Option<Value> {
+        let step = self.orchs.list().iter().find_map(|o| o.step(task))?;
+        let words = self.labels.waiting(&step.action, &step.input)?;
+        Some(json!({ "words": words, "since_ms": step.since_ms }))
+    }
+
+    /// `chats`, each at work with what it waits for: another computer shows them.
+    fn chats_with_waits(&self, chats: impl serde::Serialize) -> anyhow::Result<Value> {
+        let mut chats = serde_json::to_value(chats)?;
+        for chat in chats.as_array_mut().into_iter().flatten() {
+            if let Some(wait) = chat["running"].as_str().and_then(|t| self.waiting_of(t)) {
+                chat["waiting"] = wait;
+            }
+        }
+        Ok(chats)
+    }
+
     /// The graph, each agent with `doing`: what it does now in words, as the terminal's
     /// `/agents` shows it (`ark_interact::orchestration::doing`).
     fn graph_with_doing(&self, g: &ark_interact::ark_orchestrate::Graph) -> anyhow::Result<Value> {
@@ -4468,9 +4486,9 @@ impl Host {
             O::AgentConversations if !s("project").is_empty() => {
                 self.project_agent_conversations(&s("project"), &s("agent"))
             }
-            O::AgentConversations => Ok(serde_json::to_value(
-                self.resource_orchestrator(&r).await?.threads(&s("agent"))?,
-            )?),
+            O::AgentConversations => {
+                self.chats_with_waits(self.resource_orchestrator(&r).await?.threads(&s("agent"))?)
+            }
             O::AgentFolder => {
                 let o = self.resource_orchestrator(&r).await?;
                 let change = Self::folder_change(input.get("path"), false)?;

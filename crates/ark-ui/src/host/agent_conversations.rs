@@ -655,6 +655,7 @@ impl Host {
                     "state": agent.state,
                     "asking": asking,
                     "running": agent.running,
+                    "waiting": agent.running.iter().find_map(|t| self.waiting_of(t)),
                     "updated_ms": agent.updated_ms,
                     "preview": preview,
                     "program": agent.on_program(),

@@ -4,7 +4,8 @@
 // answered here. A row opens its work beside Now, in the panel Tasks uses: its ticket, else what
 // the run says (ADR 0183). Reading a row does not take it away; only Clear does.
 
-import { h, icon, clip, duration, agentFace } from "./dom.js";
+import { h, icon, clip, duration, agentFace, waitingWords } from "./dom.js";
+import { waitOf } from "./sidebar.js";
 import { approvalCard } from "./conversation.js";
 import { emptyState } from "./empty.js";
 import { dayFrom, dueWords, readDue } from "./due.js";
@@ -78,6 +79,11 @@ function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
     const a = agents.find((x) => x.name === name && (!project || x.project === project));
     return h("span.now-face", name ? agentFace(name, size, a?.look || "") : icon("check"));
   };
+  // Under the work: what its agent waits for, then who it is, unless the title says it.
+  const saidOf = ({ agent, title }) => {
+    const who = agent.title || agent.name, wait = waitOf(agent);
+    return [wait && waitingWords(wait), title === who ? "" : wait ? ` · ${who}` : who].filter(Boolean);
+  };
   const nameOf = (project, name) => agents.find((x) => x.name === name && (!project || x.project === project))?.title || name || "";
 
   /// This computer's questions with everything they ask about, then the other computers'.
@@ -112,7 +118,7 @@ function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
     return h("div.now-ask", { "data-id": q.id, "data-away": q.away ? "true" : null, "data-drawn": drawnAs(q) }, face((q.where && a?.project) || q.project, q.agent), card);
   }
 
-  const line = ({ id, mark, title, sub, end, open, task }) => h("button.now-row", { type: "button", "data-id": id, "data-task": task ? "" : null, onclick: open }, mark, h("span.now-text", h("span.now-title", title), sub ? h("span.now-sub", sub) : null), end);
+  const line = ({ id, mark, title, sub, end, open, task }) => h("button.now-row", { type: "button", "data-id": id, "data-task": task ? "" : null, onclick: open }, mark, h("span.now-text", h("span.now-title", title), sub?.length ? h("span.now-sub", sub) : null), end);
 
   /// What it said. A runtime from before ADR 0183 sends one line, which may only repeat the title.
   const said = (n) => n.done ? n.done.said : /^(Done|Did not finish): /.test(n.line) ? "" : n.line;
@@ -279,7 +285,7 @@ function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
   function draw() {
     const v = read();
     panel.draw();
-    const signature = JSON.stringify([v.asked.map((q) => [q.id, drawnAs(q)]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.id, w.title, w.agent.title]), v.today.map((w) => [w.id, w.title, w.due]), waiting.done.map((n) => [key(n), n.done, agentOf(agents, n)?.title]), v.days.flatMap((d) => d.rows.flat().map(key)), [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
+    const signature = JSON.stringify([v.asked.map((q) => [q.id, drawnAs(q)]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.id, w.title, w.agent.title, waitOf(w.agent)]), v.today.map((w) => [w.id, w.title, w.due]), waiting.done.map((n) => [key(n), n.done, agentOf(agents, n)?.title]), v.days.flatMap((d) => d.rows.flat().map(key)), [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
     if (signature === painted) return mark(v.working);
     painted = signature;
     const focused = col.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null;
@@ -299,7 +305,7 @@ function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
     ]);
     section("work", "Working", v.working.map((row) => line({
       id: row.id, mark: face(row.agent.project, row.agent.name), title: clip(row.title, 90),
-      sub: row.title === (row.agent.title || row.agent.name) ? "" : row.agent.title || row.agent.name,
+      sub: saidOf(row),
       end: h("span.agent-live-state", { "data-state": "working", role: "img", "aria-label": "Working" }), open: () => show(working(row)),
     })));
     section("today", "Today", v.today.map((w) => line({ id: w.id, task: true, mark: h("span.now-time", readDue(w.due).day < dayFrom(0) ? icon("alert") : readDue(w.due).at || icon("schedule")), title: w.title, end: w.owner && w.owner !== "user" ? face(w.project, w.owner, 24) : null, open: () => showTicket(w) })));
@@ -332,6 +338,8 @@ function now(el, ark, { store, side, waiting, approvals, decide, loadAgents }) {
   document.addEventListener("ark:scope", redraw);
   for (const name of ["ark:approval", "ark:approval_closed"]) offs.push(ark.on(name, () => queueMicrotask(redraw)));
   for (const name of ["ark:turn_finished", "ark:working"]) offs.push(ark.on(name, soon));
+  // What an agent waits for changes with its calls; the sidebar's read of the agents is shared.
+  offs.push(ark.on("ark:agents", () => el.hidden || loadAgents().then((all) => { agents = all.filter((a) => !a.program); redraw(); }, () => {})));
   store.recall();
   agents = store.agents;
   void refresh();

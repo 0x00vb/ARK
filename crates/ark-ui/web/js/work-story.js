@@ -1,9 +1,9 @@
 // What is known of one piece of work, under its properties: what the agent does now, while it
 // works, then its comments and activity, oldest first. Nothing to show is nothing drawn.
 
-import { h, icon, agentFace, ago } from "./dom.js";
+import { h, icon, agentFace, ago, waitingWords } from "./dom.js";
 import { linked } from "./links.js";
-import { liveLine } from "./sidebar.js";
+import { liveLine, waitOf } from "./sidebar.js";
 import { PERSON } from "./plan-store.js";
 
 // This close to the end, the person is reading the newest.
@@ -27,11 +27,12 @@ export function workStory() {
 
   function drawNow(agent, title) {
     const said = agent ? liveLine(agent, title) : null;
-    const next = said ? `${said.words}\n${said.when}` : "";
+    const wait = agent && waitOf(agent);
+    const next = wait ? JSON.stringify(wait) : said ? `${said.words}\n${said.when}` : "";
     if (next === line) return;
     line = next;
     doing.hidden = !said;
-    doing.replaceChildren(...(said ? [h("span.agent-live-state", { "data-state": "working", "aria-hidden": "true" }), h("span.work-doing", said.words), h("time", said.when)] : []));
+    doing.replaceChildren(...(said ? [h("span.agent-live-state", { "data-state": "working", "aria-hidden": "true" }), h("span.work-doing", wait ? waitingWords(wait) : said.words), wait ? null : h("time", said.when)].filter(Boolean) : []));
   }
 
   /// `agent` is the one at work now, else null. `log`: `[{ at_ms, by, text, kind? }]`.

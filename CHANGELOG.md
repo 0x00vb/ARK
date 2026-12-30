@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- While an agent waits for a command it started, its row in the sidebar and in Now says so and for how long ("Waiting for a command, 4 min"), instead of only "Working".
 - A question's "Open chat" on Now opens the agent of the question's own project, not one of the same name in another.
 - Deleting a task has the same Undo on its card, its panel and in Tasks, and closing the page during it no longer brings the task back. Assigning a task on the board moves it to its new owner's computer.
 - A chat that an agent set to Ask first opens says Ask first, not Auto.

@@ -157,6 +157,21 @@ impl Labels {
             .unwrap_or_else(|| default_label(action, input))
     }
 
+    /// What an agent waits for while a call about a command it started runs, never the
+    /// command's text. `None` for any other call.
+    pub fn waiting(&self, action: &str, input: &Value) -> Option<String> {
+        match action {
+            PROCESS_START => {
+                let said = command_said(input.get("command")?.as_str()?).1;
+                Some(checking(said, &serde_json::json!({ "wait": 1 })))
+            }
+            PROCESS_LIST if input.get("id").is_some() && input.get("wait").is_some() => {
+                Some(self.call_label(action, input))
+            }
+            _ => None,
+        }
+    }
+
     pub fn result_detail(&self, action: &str, ok: bool, summary: &str) -> String {
         self.labelers
             .iter()
@@ -1405,6 +1420,20 @@ mod tests {
         assert_eq!(l.call_label("process.list", &id), "Checking on a command");
         let wait = json!({ "id": "p1", "wait": 60 });
         assert_eq!(l.call_label("process.list", &wait), "Waiting for a command");
+        assert_eq!(
+            l.waiting("process.list", &wait).as_deref(),
+            Some("Waiting for a command")
+        );
+        assert_eq!(l.waiting("process.list", &id), None);
+        assert_eq!(l.waiting("files.read", &wait), None);
+        for (command, words) in [
+            ("cargo test -p x", "Waiting for the tests"),
+            ("sed -n 1p a.rs", "Waiting for a command"),
+            ("scripts/turn.sh web", "Waiting for a command"),
+        ] {
+            let start = json!({ "command": command });
+            assert_eq!(l.waiting("process.start", &start).as_deref(), Some(words));
+        }
         assert_eq!(l.call_label("process.stop", &id), "Stopping a command");
         assert_eq!(
             l.result_detail("process.start", true, "p1 grep \"a: b\" x: ended, exit 0"),

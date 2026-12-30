@@ -4,7 +4,7 @@
 // The rail beside the list holds the places: chats, the person's work, their sections and
 // plugins, the app's views and the person (profile, which opens Settings).
 
-import { h, icon, clear, $, agentFace, ago } from "./dom.js";
+import { h, icon, clear, $, agentFace, ago, waitingWords } from "./dom.js";
 import { bindContextMenu, contextMenu } from "./context-menu.js";
 import { draggable } from "./drag.js";
 import { registry } from "./ext.js";
@@ -138,6 +138,9 @@ function stateLine(entry, mark) {
   const n = entry.live.length;
   return n > 1 ? `${n} working` : n === 1 ? "Working" : null;
 }
+
+/// What an agent waits for, when it has one chat at work: with more, it is not known which one waits.
+export const waitOf = (entry) => (entry.live?.length > 1 ? null : entry.waiting) || null;
 
 /// What one piece of an agent's work does now, as its rows here say it: the chat at work, when
 /// `title` does not name it already, how far its parts are, and how long ago the agent changed.
@@ -803,7 +806,9 @@ export class Sidebar {
     const ring = listed ? null : mark;
     const sub0 = entry.twin ? where : kind === "row" ? (!said && !listed && stateLine(entry, mark)) || entry.preview : null;
     const sub = given && sub0 ? cap(sub0, 120) : sub0;
-    const signature = JSON.stringify([kind, label, sub, mark, ring, when, entry.ark ? this.nav.arkFaceKey?.() ?? "" : entry.group ? entry.members.map((m) => m.look) : entry.look]);
+    // One chat at work waits for a command: the line says so, also with that chat listed below.
+    const waiting = kind === "row" && !entry.twin && mark === "working" && waitOf(entry);
+    const signature = JSON.stringify([kind, label, sub, waiting, mark, ring, when, entry.ark ? this.nav.arkFaceKey?.() ?? "" : entry.group ? entry.members.map((m) => m.look) : entry.look]);
     item.dataset.kind = kind;
     button.dataset.name = label.toLocaleLowerCase();
     if (button.dataset.signature !== signature) {
@@ -812,13 +817,13 @@ export class Sidebar {
         h("span.agent-face-box", this.face(entry, FACE[kind]),
           ring ? h("span.agent-mark", { "data-mark": ring }, mark === "asking" ? icon("alert") : null) : null),
         h("span.agent-text", h("span.agent-name", label), when ? h("span.agent-when", when) : null,
-          sub ? h("span.agent-sub", { "data-ask": mark === "asking" && !said && !entry.twin ? "" : null }, sub) : null));
+          sub || waiting ? h("span.agent-sub", { "data-ask": mark === "asking" && !said && !entry.twin ? "" : null }, waiting ? waitingWords(waiting) : sub) : null));
     }
     const move = this.paintMove(item, entry);
     // An agent whose computer is not answering (ADR 0139) is dimmed; its label says so.
     const away = Boolean(entry.place) && entry.online === false;
     item.toggleAttribute("data-away", away);
-    const words = [label, move, entry.twin ? (given ? cap(where, 60) : where) : null, mark === "asking" ? "needs you" : mark === "working" ? "working" : null, away ? `${entry.place} is not answering` : null];
+    const words = [label, move, entry.twin ? (given ? cap(where, 60) : where) : null, mark === "asking" ? "needs you" : waiting ? waiting.words : mark === "working" ? "working" : null, away ? `${entry.place} is not answering` : null];
     button.setAttribute("aria-label", words.filter(Boolean).join(", "));
     button.title = entry.twin ? `${label}\n${given ? cap(where, 60) : where}` : label;
     button.setAttribute("aria-disabled", String(!this.online));

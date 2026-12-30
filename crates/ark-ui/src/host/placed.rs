@@ -434,6 +434,7 @@ impl Host {
                 "own_folder": placed.own_folder,
                 // Its chats at work, as its computer says: none when it was not asked or did not
                 // answer, so the sidebar shows no more than "Working".
+                "waiting": work.iter().flat_map(|w| &w.1).find_map(|t| t.get("waiting")),
                 "live": work.map(|w| w.1),
                 "place": placed.place,
                 // Its computer answers: an agent of one that does not is shown dimmed.
@@ -819,12 +820,16 @@ impl Host {
             .iter()
             .filter(|t| t["asking"] == true || !t["running"].is_null())
             .map(|t| {
-                json!({
+                let mut chat = json!({
                     "id": t["id"],
                     "title": t["title"],
                     "asking": t["asking"] == true,
                     "default": t["default"] == true,
-                })
+                });
+                if !t["waiting"].is_null() {
+                    chat["waiting"] = t["waiting"].clone();
+                }
+                chat
             })
             .collect();
         live.sort_by_key(|t| t["asking"] != true);

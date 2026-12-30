@@ -636,6 +636,8 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 /* A tile has two lines for its name, so names that share a start stay apart. */
 .agent-item[data-kind="tile"] .agent-name { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 .agent-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; color: var(--text-3); }
+/* The minutes of a wait are never cut off: the line takes a second one. */
+.agent-sub:has([data-wait]) { white-space: normal; }
 /* Working: a small spinner on the face's lower right, no words. Needs you: an alert badge in
    its place. Both wear a ring of the sidebar's colour so they read on any face, light or dark. */
 .agent-mark {

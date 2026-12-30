@@ -1913,6 +1913,7 @@ function refreshAgentsSoon() {
   agentsTimer = setTimeout(() => {
     agentsTimer = 0;
     sidebar.refresh();
+    dispatchExt("ark:agents");
   }, 250);
 }
 

@@ -128,6 +128,19 @@ export function duration(ms) {
   const rest = Math.floor((s % big) / small);
   return rest ? `${Math.floor(s / big)}${unit} ${rest}${part}` : `${Math.floor(s / big)}${unit}`;
 }
+/// "Waiting for a command, 4 min". The minutes change in place: no list is drawn again for them.
+const waited = (words, since) => {
+  const min = Math.floor((Date.now() - since) / 60000);
+  return min > 0 ? `${words}, ${min} min` : words;
+};
+let waitTimer = null;
+export function waitingWords({ words, since_ms }) {
+  waitTimer ||= setInterval(() => document.querySelectorAll("[data-wait-since]").forEach((el) => {
+    const text = waited(el.dataset.wait, el.dataset.waitSince);
+    if (el.textContent !== text) el.textContent = text;
+  }), 5000);
+  return h("span", { "data-wait": words, "data-wait-since": since_ms }, waited(words, since_ms));
+}
 export function ago(iso) {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
   if (s < 60) return "now";

@@ -282,8 +282,9 @@ mod tests {
     use ark_ui::{Access, ArkUi};
     use std::sync::Arc;
 
-    /// Writes `out.md` in the project folder, slowly, as the file tools do.
-    struct Put;
+    /// Writes `out.md` in the project folder, slowly, as the file tools do. With a signal, it
+    /// writes only once the test gives it.
+    struct Put(Option<Arc<tokio::sync::Notify>>);
 
     #[async_trait::async_trait]
     impl Adapter for Put {
@@ -305,7 +306,10 @@ mod tests {
             if action == "files.change" {
                 return Ok(ActionOutput::json(json!({ "changed": true })));
             }
-            tokio::time::sleep(Duration::from_millis(600)).await;
+            match &self.0 {
+                Some(go) => go.notified().await,
+                None => tokio::time::sleep(Duration::from_millis(600)).await,
+            }
             let root = ctx.workspace.clone().expect("a folder");
             std::fs::write(root.join("out.md"), "the report").unwrap();
             let mut out = ActionOutput::json(json!({ "wrote": "out.md" }));
@@ -318,10 +322,14 @@ mod tests {
     /// A runtime whose agent writes `out.md` when the objective says "make the report", else
     /// only answers.
     async fn serve(dir: &std::path::Path) -> (String, String) {
-        serve_on(dir, "127.0.0.1:0").await
+        serve_on(dir, "127.0.0.1:0", None).await
     }
 
-    async fn serve_on(dir: &std::path::Path, addr: &str) -> (String, String) {
+    async fn serve_on(
+        dir: &std::path::Path,
+        addr: &str,
+        held: Option<Arc<tokio::sync::Notify>>,
+    ) -> (String, String) {
         let model = MockProvider::new("m", vec![]).with_fallback(|req| {
             let asks = req.messages.iter().any(|m| m.content.contains("change it"));
             if asks && !req.messages.iter().any(|m| m.tool_call_id.is_some()) {
@@ -360,7 +368,7 @@ mod tests {
         let provider: Arc<dyn ark_model::Provider> = Arc::new(model);
         let ark = Ark::builder()
             .store_root(dir)
-            .tool(Arc::new(Put))
+            .tool(Arc::new(Put(held)))
             .profile(
                 AgentProfile::builder()
                     .core_actions(["files.put", "files.change"])
@@ -515,7 +523,8 @@ mod tests {
     #[tokio::test]
     async fn waiting_past_the_timeout_exits_124_and_the_job_goes_on() {
         let dir = tempfile::tempdir().unwrap();
-        let (url, token) = serve(dir.path()).await;
+        let go = Arc::new(tokio::sync::Notify::new());
+        let (url, token) = serve_on(dir.path(), "127.0.0.1:0", Some(go.clone())).await;
         let runtime = Runtime::open(&url, &token).await.unwrap();
         let id = runtime
             .start("scribe", "make the report", &["out.md".into()], None, None)
@@ -534,6 +543,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(code, 124);
+        go.notify_one();
         let (read, state) = runtime.get(&id, true, None).await.unwrap();
         assert_eq!(state, Read::Ended("completed".into()), "{read}");
     }
@@ -543,7 +553,7 @@ mod tests {
     async fn a_job_is_reached_over_a_unix_socket() {
         let dir = tempfile::tempdir().unwrap();
         let socket = tempfile::tempdir().unwrap().keep().join("ark.sock");
-        let (url, token) = serve_on(dir.path(), &format!("unix:{}", socket.display())).await;
+        let (url, token) = serve_on(dir.path(), &format!("unix:{}", socket.display()), None).await;
         assert!(url.starts_with("unix:"), "{url}");
         let code = job(
             &JobCommand::Start {

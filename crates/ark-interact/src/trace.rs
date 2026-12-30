@@ -543,6 +543,7 @@ pub fn decision_word(d: ApprovalDecision) -> &'static str {
         ApprovalDecision::AllowSession => "allowed for session",
         ApprovalDecision::AllowAlways => "allowed in this project",
         ApprovalDecision::Deny => "denied",
+        ApprovalDecision::Unanswered => "not answered in time",
     }
 }
 

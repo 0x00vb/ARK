@@ -77,11 +77,30 @@ pub enum ApprovalDecision {
     AllowAlways,
     /// Do not run it.
     Deny,
+    /// Nobody answered in time: not run, and nobody said no (ADR 0188). Only the runtime
+    /// gives it; a person cannot answer with it.
+    Unanswered,
+}
+
+/// What the agent is told when nobody answered its question.
+pub const UNANSWERED: &str = "Nobody answered, so this did not run. Do not ask for it again or try to get the same result by a way around this permission. Do only what is already allowed, or go on with the rest. At the end, say what waits and why.";
+
+/// The same for a change that was cut short: its first try may have happened.
+pub const UNANSWERED_CUT_SHORT: &str = "Nobody answered, so this was not run again; the first try may have happened. Do not ask for it again or try to get the same result by a way around this permission. Do only what is already allowed, or go on with the rest. At the end, say what waits and why.";
+
+/// What the model is told of a call that was not allowed. `again`: it is a change that was cut
+/// short, so its first try may have happened.
+pub(crate) fn refusal(decision: ApprovalDecision, again: bool) -> &'static str {
+    match decision {
+        ApprovalDecision::Unanswered if again => UNANSWERED_CUT_SHORT,
+        ApprovalDecision::Unanswered => UNANSWERED,
+        _ => "denied: the user declined this action. Do not retry it; continue from read-only evidence or ask the user.",
+    }
 }
 
 impl ApprovalDecision {
     pub fn allows(&self) -> bool {
-        !matches!(self, ApprovalDecision::Deny)
+        !matches!(self, ApprovalDecision::Deny | ApprovalDecision::Unanswered)
     }
 }
 
@@ -201,8 +220,8 @@ impl ApprovalGate {
         if request.ask_each_time {
             // Only this call, whatever the answer said.
             return match settle(self.approver.decide(request).await) {
-                ApprovalDecision::Deny => ApprovalDecision::Deny,
-                _ => ApprovalDecision::AllowOnce,
+                d if d.allows() => ApprovalDecision::AllowOnce,
+                refused => refused,
             };
         }
         if self.grants.lock().unwrap().contains(&request.class) {
@@ -465,6 +484,13 @@ mod tests {
             .check_settled(&req("other"), |_| ApprovalDecision::Deny)
             .await;
         assert_eq!(said, ApprovalDecision::Deny);
+        // Nobody answered stays that, even for a call that is asked about each time.
+        let mut each = req("other");
+        each.ask_each_time = true;
+        let gate = ApprovalGate::new(Arc::new(FixedApprover(ApprovalDecision::Unanswered)));
+        let said = gate.check(&each).await;
+        assert_eq!(said, ApprovalDecision::Unanswered);
+        assert!(!said.allows());
     }
 
     #[test]

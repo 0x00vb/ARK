@@ -56,7 +56,7 @@ crates/ark-orchestrate/src/orchestrator.rs|spawn_record_of|222
 crates/ark-orchestrate/src/orchestrator.rs|attempt|797
 crates/ark-orchestrate/src/orchestrator/admission.rs|try_admit_work_context|447
 crates/ark-orchestrate/src/tools.rs|run|469
-crates/ark-runtime/src/harness.rs|ask_inner|1253
+crates/ark-runtime/src/harness.rs|ask_inner|1247
 crates/ark-runtime/src/harness.rs|handle_meta|237
 crates/ark-store/src/lib.rs|compare_put_records_impl|393
 crates/ark-ui/src/desktop.rs|run|211

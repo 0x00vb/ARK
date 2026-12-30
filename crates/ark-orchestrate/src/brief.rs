@@ -287,6 +287,7 @@ mod tests {
             reported: false,
             question: None,
             decisions: Vec::new(),
+            missed: Vec::new(),
             ran_out: false,
             looped: false,
             previous_run: None,

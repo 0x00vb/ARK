@@ -352,6 +352,8 @@ impl Inner {
                     task.started_ms = None;
                     task.reported = false;
                     task.max_attempts = task.attempts.saturating_add(1);
+                    // The person asked for it again: what nobody answered is asked anew.
+                    task.missed.clear();
                     tx.put_record(TASK, id, &serde_json::to_value(&task)?)?;
                     Ok::<_, OrchError>((task, data, event))
                 })?;

@@ -349,6 +349,17 @@ pub struct Question {
     pub answer: Option<ApprovalDecision>,
 }
 
+/// A call that did not run because nobody answered its question.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Missed {
+    /// The question that closed; empty when the call was refused without asking.
+    pub question: String,
+    /// The call's digest ([`Decision::key_of`]).
+    pub call: String,
+    pub request: ApprovalRequest,
+    pub closed_ms: u64,
+}
+
 /// An answer the person gave in a task. When the process stops under the task, the run that
 /// continues it takes the answer for the same call instead of asking again (`carry`); a pause, a
 /// retry or a new run asks again.
@@ -672,6 +683,9 @@ pub struct TaskRecord {
     /// The answers given in this task, for its later runs ([`Decision`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decisions: Vec<Decision>,
+    /// The questions nobody answered in time: what did not run (ADR 0188).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missed: Vec<Missed>,
     /// The run ended on its step limit or a stall before the agent answered on its own: the
     /// work may not be done ([`ark_runtime::HarnessOutcome::ran_out`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -893,6 +907,7 @@ impl TaskRecord {
             reported: false,
             question: None,
             decisions: Vec::new(),
+            missed: Vec::new(),
             ran_out: false,
             looped: false,
             previous_run: spec.previous_run.as_deref().map(str::to_string),

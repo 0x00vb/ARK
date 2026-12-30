@@ -229,3 +229,4 @@ Local integration decisions:
 - [0182-an-html-file-is-drawn-in-a-frame-that-reaches-nothing](0182-an-html-file-is-drawn-in-a-frame-that-reaches-nothing.md)
 - [0183-what-was-done-stays-until-it-is-cleared](0183-what-was-done-stays-until-it-is-cleared.md)
 - [0186-an-agent-splits-its-task-over-its-own-chats](0186-an-agent-splits-its-task-over-its-own-chats.md)
+- [0188-a-question-nobody-answers-closes](0188-a-question-nobody-answers-closes.md)

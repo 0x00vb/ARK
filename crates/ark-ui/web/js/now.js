@@ -106,8 +106,10 @@ function now(el, ark, { store, side, waiting, approvals, decide }) {
       try { await q.answer(decision); } catch (error) {
         card.classList.remove("decided");
         for (const b of card.querySelectorAll("button")) b.disabled = false;
-        const gone = /already answered|no longer (pending|waiting)/i.test(String(error?.message ?? error));
-        ark.toast(gone ? "Already answered" : "Not answered. Try again.");
+        const said = String(error?.message ?? error);
+        const closed = said.match(/This question closed\. Nothing ran\./);
+        const gone = /already answered|no longer (pending|waiting)|waits for no answer/i.test(said);
+        ark.toast(closed ? closed[0] : gone ? "Already answered" : "Not answered. Try again.");
       }
     });
     const a = askedBy(q);

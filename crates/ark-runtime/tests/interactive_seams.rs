@@ -171,6 +171,34 @@ async fn approval_gate_allows_and_remembers_session_grants() {
 }
 
 #[tokio::test]
+async fn a_question_nobody_answered_is_not_told_to_the_model_as_a_refusal() {
+    let saves = Arc::new(AtomicUsize::new(0));
+    let (_d, engine, project) = setup(saves.clone());
+    let gate = Arc::new(ApprovalGate::new(Arc::new(Always(
+        ApprovalDecision::Unanswered,
+        Arc::default(),
+    ))));
+    let mock = Arc::new(MockProvider::new(
+        "m",
+        tools_then(vec![call("c1", "notes.save")], "Saving still waits."),
+    ));
+    let p: Arc<dyn Provider> = mock.clone();
+    let h = Harness::new(ModelRouter::single(p))
+        .planner(false)
+        .critic(false)
+        .approvals(Some(gate));
+    h.ask(&engine, &profile(), &project, "save the notes", |_| {})
+        .await
+        .unwrap();
+    assert_eq!(saves.load(Ordering::SeqCst), 0);
+    let told = &mock.recorded()[1].messages;
+    assert!(told
+        .iter()
+        .any(|m| m.content.contains("Nobody answered, so this did not run")));
+    assert!(!told.iter().any(|m| m.content.contains("declined")));
+}
+
+#[tokio::test]
 async fn denied_approval_does_not_run_and_tells_the_model() {
     let saves = Arc::new(AtomicUsize::new(0));
     let (_d, engine, project) = setup(saves.clone());

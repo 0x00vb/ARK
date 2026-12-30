@@ -26,7 +26,7 @@ use ark_model::{estimate_tokens, Completion, Message, ToolDef, Usage};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::approval::{preview_call, ApprovalDecision, ApprovalGate, ApprovalRequest};
+use crate::approval::{preview_call, refusal, ApprovalDecision, ApprovalGate, ApprovalRequest};
 use crate::budget::WorkingSet;
 use crate::cancel::{self, CancelToken};
 use crate::catalog::{self, MetaToolConfig};
@@ -1613,15 +1613,9 @@ impl Harness {
                             cancelled = true;
                             break;
                         }
-                        ApprovalReply::Decided {
-                            decision: ApprovalDecision::Deny,
-                            ..
-                        } => {
+                        ApprovalReply::Decided { decision, .. } if !decision.allows() => {
                             refused_call = true;
-                            round.push(Message::tool_result(
-                                call,
-                                "denied: the user declined this action. Do not retry it; continue from read-only evidence or ask the user.",
-                            ));
+                            round.push(Message::tool_result(call, refusal(decision, again)));
                             continue;
                         }
                         ApprovalReply::Decided { invocation, .. } => {
@@ -2595,7 +2589,7 @@ impl Harness {
         let Some(decision) = self.cancellable(gate.check(&request)).await else {
             return Ok(ApprovalReply::Cancelled);
         };
-        if decision == ApprovalDecision::Deny {
+        if !decision.allows() {
             context.engine.deny_pending(context.project, &invocation)?;
         }
         on_event(HarnessEvent::ApprovalResolved {

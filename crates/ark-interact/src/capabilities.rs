@@ -198,8 +198,8 @@ impl Approver for TurnOnComputer {
         ask.preview = "Allow ARK to use the apps on this computer".into();
         ask.summary = String::new();
         match self.inner.decide(&ask).await {
-            ApprovalDecision::Deny => ApprovalDecision::Deny,
-            _ => ApprovalDecision::AllowOnce,
+            d if d.allows() => ApprovalDecision::AllowOnce,
+            refused => refused,
         }
     }
 }

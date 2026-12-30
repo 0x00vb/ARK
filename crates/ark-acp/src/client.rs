@@ -949,6 +949,44 @@ mod tests {
         assert!(error.contains("unrecognized permission request"), "{error}");
     }
 
+    #[tokio::test]
+    async fn a_question_nobody_answered_rejects_the_programs_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let keep = |_: Value| {};
+        let on_event = |_: HarnessEvent| {};
+        let gate = ark_runtime::ApprovalGate::new(std::sync::Arc::new(ark_runtime::FixedApprover(
+            ark_runtime::ApprovalDecision::Unanswered,
+        )));
+        let job = WorkerJob {
+            brief: "Test it",
+            folder: &root,
+            model: None,
+            approvals: Some(std::sync::Arc::new(gate)),
+            allow_mutate: true,
+            cancel: ark_runtime::cancel::CancelToken::new(),
+            kept: None,
+            keep: &keep,
+            on_event: &on_event,
+        };
+        let answer = Turn::new(&root, "Fake", false)
+            .permission(
+                &json!({
+                    "toolCall": { "kind": "execute", "title": "x",
+                        "rawInput": { "command": "npm test" } },
+                    "options": [
+                        { "kind": "allow_once", "optionId": "yes" },
+                        { "kind": "reject_once", "optionId": "no" }
+                    ]
+                }),
+                &job,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(answer["optionId"], "no");
+    }
+
     #[test]
     fn requests_name_the_file_or_the_command() {
         let dir = tempfile::tempdir().unwrap();

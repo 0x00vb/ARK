@@ -39,7 +39,7 @@ impl Installer {
             plan.tool.label, plan.tool.says
         );
         ask.preview = format!("Install {}", plan.tool.label);
-        self.inner.decide(&ask).await != ApprovalDecision::Deny
+        self.inner.decide(&ask).await.allows()
     }
 
     /// A start whose program is missing and installable asks Install first, installs it, then

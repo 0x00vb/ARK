@@ -3949,3 +3949,167 @@ async fn a_ticket_stays_doing_while_the_persons_own_run_is_still_going() {
     let column = o.work_item(&receipt.work).unwrap().state();
     assert_eq!(column, crate::board::WorkState::Doing);
 }
+
+const WAIT: u64 = unanswered::AFTER_MS;
+
+/// A running task that asked, the answer its run waits for, and when it asked.
+async fn asked(
+    o: &Orchestrator,
+    id: &str,
+) -> (tokio::sync::oneshot::Receiver<ApprovalDecision>, u64) {
+    o.inner.move_task(id, TaskEvent::Start, |_| {}).unwrap();
+    let (_, answer) = o.inner.ask(id, "first", &open_question().request).await;
+    (answer, o.task(id).unwrap().question.unwrap().asked_ms)
+}
+
+#[tokio::test]
+async fn a_question_nobody_answers_closes_and_nothing_is_allowed() {
+    let (_dir, o, id) = moves_fixture().await;
+    let (mut answer, at) = asked(&o, &id).await;
+    o.inner.close_unanswered(at + WAIT - 1);
+    assert!(o.task(&id).unwrap().question.is_some());
+    o.tick_schedules(at + WAIT).await;
+    assert_eq!(answer.try_recv().unwrap(), ApprovalDecision::Unanswered);
+    let t = o.task(&id).unwrap();
+    assert!(t.question.is_none() && t.decisions.is_empty());
+    assert_eq!(t.missed.len(), 1);
+    let late = o.answer(&id, ApprovalDecision::AllowOnce).unwrap_err();
+    assert!(late.to_string().contains(unanswered::CLOSED), "{late}");
+}
+
+#[tokio::test]
+async fn an_answer_in_the_last_moment_stands() {
+    let (_dir, o, id) = moves_fixture().await;
+    let (mut answer, at) = asked(&o, &id).await;
+    o.inner.close_unanswered(at + WAIT - 1);
+    o.answer(&id, ApprovalDecision::AllowOnce).unwrap();
+    o.inner.close_unanswered(at + WAIT);
+    assert_eq!(answer.try_recv().unwrap(), ApprovalDecision::AllowOnce);
+    assert!(o.task(&id).unwrap().missed.is_empty());
+}
+
+#[tokio::test]
+async fn a_question_for_work_from_another_computer_closes_too() {
+    let (_dir, o, id) = moves_fixture().await;
+    o.inner.update_task(&id, |t| t.from_computer = true);
+    let (mut answer, at) = asked(&o, &id).await;
+    o.inner.close_unanswered(at + WAIT);
+    assert_eq!(answer.try_recv().unwrap(), ApprovalDecision::Unanswered);
+}
+
+#[tokio::test]
+async fn a_question_does_not_close_under_a_person_who_writes_in_its_chat() {
+    let (_dir, o, id) = moves_fixture().await;
+    let (mut answer, at) = asked(&o, &id).await;
+    let later = o
+        .inner
+        .create_task("first", TaskSpec::new("and also"), Origin::External, None)
+        .unwrap();
+    o.inner.update_task(&later, |t| {
+        t.person = true;
+        t.created_ms = at + WAIT - 2 * 60 * 1000;
+    });
+    o.inner.close_unanswered(at + WAIT);
+    assert!(answer.try_recv().is_err());
+    o.inner.close_unanswered(at + 2 * WAIT - 2 * 60 * 1000);
+    assert_eq!(answer.try_recv().unwrap(), ApprovalDecision::Unanswered);
+}
+
+#[tokio::test]
+async fn a_scheduled_runs_question_waits_for_the_next_time() {
+    let (_dir, o, id) = moves_fixture().await;
+    let schedule = o
+        .schedule(
+            "first",
+            TaskSpec::new("daily"),
+            crate::When::every_minutes(120),
+        )
+        .unwrap();
+    let (mut answer, at) = asked(&o, &id).await;
+    o.inner
+        .update_task(&id, |t| t.schedule = Some(schedule.id.clone()));
+    o.inner.close_unanswered(at + WAIT);
+    assert!(answer.try_recv().is_err());
+    o.inner.close_unanswered(at + 120 * 60 * 1000);
+    assert_eq!(answer.try_recv().unwrap(), ApprovalDecision::Unanswered);
+}
+
+#[tokio::test]
+async fn after_one_miss_the_run_is_not_asked_again() {
+    let (_dir, o, id) = moves_fixture().await;
+    let (_answer, at) = asked(&o, &id).await;
+    o.inner.close_unanswered(at + WAIT);
+    let on_behalf = OnBehalf {
+        orch: o.inner.clone(),
+        agent: "first".into(),
+        task: id.clone(),
+        gate: Arc::new(ApprovalGate::new(Arc::new(ark_runtime::FixedApprover(
+            ApprovalDecision::AllowOnce,
+        )))),
+        outside: false,
+        follows_auto: None,
+    };
+    let same = open_question().request;
+    let mut other = same.clone();
+    other.input = serde_json::json!({"n": 2});
+    for request in [&same, &other] {
+        assert_eq!(
+            on_behalf.decide(request).await,
+            ApprovalDecision::Unanswered
+        );
+    }
+    let t = o.task(&id).unwrap();
+    assert_eq!((t.missed.len(), t.usage.asked), (2, 1));
+    let mut capability = same.clone();
+    capability.action = "acquire_capability".into();
+    assert!(!o.inner.refuse_missed(&id, &capability));
+}
+
+#[tokio::test]
+async fn a_question_older_than_a_restart_closes() {
+    let (_dir, ark, project) = fixture();
+    let build = || {
+        Orchestrator::builder(&ark, &project)
+            .models(test_models())
+            .build()
+            .unwrap()
+    };
+    let o = build();
+    o.spawn(AgentSpec::new("first")).await.unwrap();
+    let id = o
+        .inner
+        .create_task("first", TaskSpec::new("work"), Origin::External, None)
+        .unwrap();
+    let (_, at) = asked(&o, &id).await;
+    drop(o);
+    let o = build();
+    o.tick_schedules(at + WAIT).await;
+    let t = o.task(&id).unwrap();
+    assert!(t.question.is_none());
+    assert_eq!(t.missed.len(), 1);
+}
+
+#[tokio::test]
+async fn a_window_answer_is_not_stored_before_its_work_is_done() {
+    let (_dir, ark, project) = fixture();
+    let build = || {
+        Orchestrator::builder(&ark, &project)
+            .models(test_models())
+            .build()
+            .unwrap()
+    };
+    let o = build();
+    o.spawn(AgentSpec::new("first")).await.unwrap();
+    let id = o
+        .inner
+        .create_task("first", TaskSpec::new("work"), Origin::External, None)
+        .unwrap();
+    let _waiting = asked(&o, &id).await;
+    let card = serde_json::to_value(open_question().request).unwrap();
+    assert!(o.answer_card(&id, &card, ApprovalDecision::AllowOnce));
+    // A later write of the record, while the sign-in or install still runs.
+    o.inner.update_task(&id, |_| {});
+    drop(o);
+    let question = build().task(&id).unwrap().question.unwrap();
+    assert_eq!(question.answer, None);
+}

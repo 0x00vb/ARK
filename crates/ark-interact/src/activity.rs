@@ -188,6 +188,9 @@ pub fn describe(
                     .tone(Tone::Muted)
             }
             ApprovalDecision::Deny => Activity::new(K::Approval, "denied").tone(Tone::Warning),
+            ApprovalDecision::Unanswered => {
+                Activity::new(K::Approval, "not answered in time").tone(Tone::Warning)
+            }
         },
         HarnessEvent::Capability { action, detail } => {
             Activity::new(K::Capability, labels.capability_label(action))

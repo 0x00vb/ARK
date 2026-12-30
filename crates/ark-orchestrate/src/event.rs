@@ -81,6 +81,10 @@ pub enum EventKind {
         task: String,
         question: String,
         decision: ark_runtime::ApprovalDecision,
+        /// Nobody answered in time. `decision` then says `deny`, so an older reader takes it
+        /// as not allowed (ADR 0188).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unanswered: bool,
     },
     Message {
         from: String,
@@ -198,6 +202,21 @@ pub enum EventKind {
 }
 
 impl EventKind {
+    pub(crate) fn answered(
+        task: &str,
+        question: &str,
+        decision: ark_runtime::ApprovalDecision,
+    ) -> Self {
+        use ark_runtime::ApprovalDecision::{Deny, Unanswered};
+        let unanswered = decision == Unanswered;
+        EventKind::Answered {
+            task: task.to_string(),
+            question: question.to_string(),
+            decision: if unanswered { Deny } else { decision },
+            unanswered,
+        }
+    }
+
     /// The task this event belongs to, when it belongs to one.
     pub fn task(&self) -> Option<&str> {
         match self {

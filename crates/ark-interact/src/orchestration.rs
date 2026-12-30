@@ -994,8 +994,14 @@ pub fn event_line(k: &EventKind) -> Option<(String, Tone)> {
             format!("waiting for your answer: {}", clip(preview, 80)),
             Tone::Warning,
         ),
-        EventKind::Answered { decision, .. } => (
-            if decision.allows() {
+        EventKind::Answered {
+            decision,
+            unanswered,
+            ..
+        } => (
+            if *unanswered {
+                "nobody answered in time".into()
+            } else if decision.allows() {
                 "you allowed it".into()
             } else {
                 "you declined it".into()

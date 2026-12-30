@@ -1156,12 +1156,15 @@ async fn a_question_survives_a_restart_and_its_answer_runs_the_call_once() {
         cut_short: false,
         items: Vec::new(),
     };
+    // Asked just now: an old question closes when ARK starts (ADR 0188).
+    let since_1970 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let asked_ms = since_1970.unwrap().as_millis() as u64;
     r.left_open(
         "t-dead0005",
         "waiting",
         json!({
             "waiting_on": "your answer",
-            "question": { "id": "q-1", "request": request, "asked_ms": 5 },
+            "question": { "id": "q-1", "request": request, "asked_ms": asked_ms },
             "tool_calls": [{ "id": "c0", "action": "doc.save", "ok": null }]
         }),
     );

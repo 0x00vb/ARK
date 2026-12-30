@@ -69,6 +69,7 @@ mod resolution;
 mod results;
 pub use resolution::{WorkFailure, WorkRunRef};
 mod threads;
+mod unanswered;
 pub use exchange::{known, said, Known, Said};
 pub use threads::{
     agent_chat_scope, agent_threads, agent_threads_with, latest_thread_preview, person_tasks,
@@ -319,6 +320,16 @@ fn asks_the_person(tasks: &HashMap<String, TaskRt>, id: &str) -> bool {
             let above = |t: &&TaskRt| t.record.parent.as_deref().and_then(|p| tasks.get(p));
             std::iter::successors(Some(t), above).any(|t| t.record.id == id)
         })
+}
+
+/// `t` as it is stored. An answer a window gave to a run that still waits is not stored: the
+/// sign-in or install it starts is not done, so after a restart the person is asked again.
+fn on_disk(t: &TaskRt) -> TaskRecord {
+    let mut r = t.record.clone();
+    if let Some(q) = r.question.as_mut().filter(|_| t.answer.is_some()) {
+        q.answer = None;
+    }
+    r
 }
 
 /// How often a run that waits for the person is looked at.
@@ -919,6 +930,9 @@ impl Orchestrator {
         }
         if asks_it || decision == ApprovalDecision::Deny {
             q.answer = Some(decision);
+        } else if q.open() {
+            // The person is here: the question's time starts again while its work runs.
+            q.asked_ms = now_ms();
         }
         true
     }
@@ -930,6 +944,9 @@ impl Orchestrator {
         decision: ApprovalDecision,
     ) -> Result<(), OrchError> {
         self.inner.require_execution_control(task)?;
+        if decision == ApprovalDecision::Unanswered {
+            return Err(OrchError::NotAllowed("that is not an answer".into()));
+        }
         let inner = &self.inner;
         let (live, question, answered) = {
             let mut st = inner.state.lock().unwrap();
@@ -938,12 +955,24 @@ impl Orchestrator {
                 .get_mut(task)
                 .ok_or_else(|| OrchError::UnknownTask(task.into()))?;
             let stopped = t.stop.as_ref().is_some_and(|s| *s != Stop::Suspend);
+            let closed = t
+                .record
+                .missed
+                .iter()
+                .any(|m| expected.is_none_or(|id| m.question == id));
             let q = t
                 .record
                 .question
                 .as_mut()
+                .filter(|q| expected.is_none_or(|id| !closed || q.id == id))
                 .filter(|_| !stopped && !t.record.state.is_final())
-                .ok_or_else(|| OrchError::NotAllowed(format!("task {task} waits for no answer")))?;
+                .ok_or_else(|| {
+                    OrchError::NotAllowed(if closed {
+                        unanswered::CLOSED.into()
+                    } else {
+                        format!("task {task} waits for no answer")
+                    })
+                })?;
             if expected.is_some_and(|expected| q.id != expected) {
                 return Err(OrchError::NotAllowed(
                     "that approval is no longer pending".into(),
@@ -969,11 +998,7 @@ impl Orchestrator {
                 q.answer = Some(decision);
             }
         });
-        inner.emit(EventKind::Answered {
-            task: task.to_string(),
-            question: question.id,
-            decision,
-        });
+        inner.emit(EventKind::answered(task, &question.id, decision));
         answered.notify_one();
         Ok(())
     }
@@ -2815,6 +2840,7 @@ impl Inner {
     /// waits for it, so a pause or a change made meanwhile is never undone. See
     /// [`crate::schedule`] for the rules.
     async fn tick_schedules(&self, now: u64) -> Vec<String> {
+        self.close_unanswered(now);
         if let Err(error) = crate::agent_change::expire(&self.engine.store, now) {
             tracing::warn!(%error, "could not delete the agent change records past their time");
         }
@@ -2967,13 +2993,13 @@ impl Inner {
 
     /// Change a task under the lock, then store it.
     fn update_task(&self, id: &str, f: impl FnOnce(&mut TaskRecord)) -> Option<TaskRecord> {
-        let rec = {
+        let (rec, kept) = {
             let mut st = self.state.lock().unwrap();
             let t = st.tasks.get_mut(id)?;
             f(&mut t.record);
-            t.record.clone()
+            (t.record.clone(), on_disk(t))
         };
-        self.save_task(&rec);
+        self.save_task(&kept);
         Some(rec)
     }
 
@@ -2986,15 +3012,15 @@ impl Inner {
         pick: impl FnOnce(&TaskRecord) -> TaskEvent,
         f: impl FnOnce(&mut TaskRecord),
     ) -> Result<TaskRecord, NotMoved> {
-        let rec = {
+        let (rec, kept) = {
             let mut st = self.state.lock().unwrap();
             let t = st.tasks.get_mut(id).ok_or(NotMoved::Unknown)?;
             let event = pick(&t.record);
             t.record.apply(event).map_err(NotMoved::Refused)?;
             f(&mut t.record);
-            t.record.clone()
+            (t.record.clone(), on_disk(t))
         };
-        self.save_task(&rec);
+        self.save_task(&kept);
         Ok(rec)
     }
 
@@ -4551,9 +4577,16 @@ impl Inner {
     /// that is gone allows nothing.
     fn settle(&self, task: &str, question: &str, decision: ApprovalDecision) -> ApprovalDecision {
         let mut st = self.state.lock().unwrap();
-        st.tasks
-            .get_mut(task)
-            .and_then(|t| t.record.question.as_mut())
+        let Some(t) = st.tasks.get_mut(task) else {
+            return ApprovalDecision::Deny;
+        };
+        // The clock closed it first: nobody answered, which is not the person's no.
+        if t.record.missed.iter().any(|m| m.question == question) {
+            return ApprovalDecision::Unanswered;
+        }
+        t.record
+            .question
+            .as_mut()
             .filter(|q| q.id == question)
             .map_or(ApprovalDecision::Deny, |q| {
                 use ApprovalDecision::{AllowOnce, AllowSession, Deny};
@@ -4578,11 +4611,7 @@ impl Inner {
         if ours {
             self.update_task(task, |t| t.question = None);
         }
-        self.emit(EventKind::Answered {
-            task: task.to_string(),
-            question: question.to_string(),
-            decision,
-        });
+        self.emit(EventKind::answered(task, question, decision));
         self.unpark(task, &[ANSWER.to_string()]).await;
     }
 
@@ -5901,6 +5930,8 @@ impl Inner {
                 }
             }
         }
+        // Stored as `on_disk` says: a window answer whose work is not done is left out.
+        let save = save.and_then(|_| self.state.lock().unwrap().tasks.get(task).map(on_disk));
         if let Some(r) = save {
             self.save_task(&r);
         }
@@ -7962,6 +7993,10 @@ impl Approver for OnBehalf {
         if !r.ask_each_time && self.gate.is_granted(&r.class) {
             return self.gate.check(&r).await;
         }
+        // Nobody answered this, or an earlier one while the person is still away.
+        if self.orch.refuse_missed(&self.task, &r) {
+            return ApprovalDecision::Unanswered;
+        }
         let (question, mut answer) = self.orch.ask(&self.task, &self.agent, &r).await;
         let decision = tokio::select! {
             biased;
@@ -7980,7 +8015,9 @@ impl Approver for OnBehalf {
             } => ApprovalDecision::AllowOnce,
         };
         self.orch.answered(&self.task, &question, decision).await;
-        self.orch.decided(&self.task, &r, decision);
+        if decision != ApprovalDecision::Unanswered {
+            self.orch.decided(&self.task, &r, decision);
+        }
         decision
     }
 }

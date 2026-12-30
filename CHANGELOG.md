@@ -17,6 +17,7 @@
 
 ### Fixed
 
+- Work that did not finish leaves "Needs you" and its count once you go on in its chat and that finishes.
 - While an agent works, the box says what Enter does: "Add to this job, or ⌘↩ to do it next" ("Add to this job" on a phone or a narrow window).
 - With a project picked, Now still shows what needs you in every project, so it no longer says nothing does while its count says 1; who is working, today and what was done follow the pick.
 - A chat with an agent on another computer shows the parts of a split job, one line each that opens it.

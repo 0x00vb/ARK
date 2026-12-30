@@ -8306,6 +8306,9 @@ impl Host {
             }
             self.notify_soon();
         }
+        if ok && !cancelled && ark_interact::attention::settle_chat(&self.engine, &session) > 0 {
+            self.emit(json!({ "kind": "attention" }));
+        }
         let event = json!({
             "kind": "turn_finished",
             "session": session,

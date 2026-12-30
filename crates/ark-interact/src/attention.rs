@@ -682,6 +682,21 @@ pub fn seen_chat(engine: &Engine, chat: &str) -> usize {
         .count()
 }
 
+/// A turn in `chat` finished: work that failed there before no longer needs the person, who
+/// went on with it. Returns how many items it was.
+pub fn settle_chat(engine: &Engine, chat: &str) -> usize {
+    let items = list(engine, &Labels::default());
+    items
+        .iter()
+        .filter(|i| i.kind == Kind::Failed)
+        .filter(|i| {
+            let task = i.task.as_deref().and_then(|id| stored_task(engine, id));
+            task.is_some_and(|t| t.thread.as_deref() == Some(chat))
+        })
+        .filter(|i| clear(engine, i).is_ok())
+        .count()
+}
+
 /// The record kind of an item a notification went out for (ADR 0047): kept so a restart or a
 /// second process does not send it again.
 pub const NOTIFIED: &str = "attention_notified";

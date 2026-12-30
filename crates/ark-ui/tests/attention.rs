@@ -2,7 +2,7 @@
 //! window (`attention`) and the terminal (`/waiting`). Questions come from live agents; failures
 //! and results are records written as the orchestrator writes them.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -75,7 +75,14 @@ fn model() -> Arc<MockProvider> {
 }
 
 async fn open(dir: &std::path::Path, saves: Arc<AtomicUsize>) -> Arc<Host> {
-    let provider: Arc<dyn ark_model::Provider> = model();
+    open_on(dir, saves, model()).await
+}
+
+async fn open_on(
+    dir: &std::path::Path,
+    saves: Arc<AtomicUsize>,
+    provider: Arc<dyn ark_model::Provider>,
+) -> Arc<Host> {
     let ark = Ark::builder()
         .store_root(dir)
         .tool(Arc::new(Notes { saves }))
@@ -351,6 +358,80 @@ async fn a_failure_clears_when_the_same_chat_works_later() {
         ids(&list(&host).await),
         vec![format!("failed/bad-b/{}", now - 4_000)]
     );
+}
+
+/// The model of [`model`], refusing every call while `down`.
+struct Breaks {
+    down: Arc<AtomicBool>,
+    model: Arc<MockProvider>,
+}
+
+#[async_trait::async_trait]
+impl ark_model::Provider for Breaks {
+    fn describe(&self) -> String {
+        self.model.describe()
+    }
+    async fn complete(
+        &self,
+        system: &str,
+        messages: &[ark_model::Message],
+        tools: &[ark_model::ToolDef],
+    ) -> ark_model::Result<Completion> {
+        if self.down.load(Ordering::SeqCst) {
+            return Err(ark_model::ProviderError::Api {
+                provider: "mock".into(),
+                detail: "it is down".into(),
+            });
+        }
+        self.model.complete(system, messages, tools).await
+    }
+}
+
+async fn turn(host: &Arc<Host>, chat: &str, text: &str) {
+    let mut rx = host.subscribe();
+    host.call("chat_send", json!({ "session": chat, "text": text }))
+        .await
+        .unwrap();
+    wait_for(&mut rx, "the turn's end", |v| v["kind"] == "turn_finished").await;
+}
+
+/// Work that failed in an agent's chat, then Continue there: once that finishes, nothing needs the
+/// person, in the list and in the count made from it.
+#[tokio::test]
+async fn a_failed_turn_leaves_the_list_once_continue_finishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let down = Arc::new(AtomicBool::new(false));
+    let provider = Arc::new(Breaks {
+        down: down.clone(),
+        model: model(),
+    });
+    let host = open_on(dir.path(), Arc::new(AtomicUsize::new(0)), provider).await;
+    chat_in(&host, "books").await;
+    project_call(
+        &host,
+        "spawn_agent",
+        json!({ "spec": { "name": "scribe" } }),
+    )
+    .await
+    .unwrap();
+    let chat = asking_chat(&host, "scribe").await;
+    down.store(true, Ordering::SeqCst);
+    let mut rx = host.subscribe();
+    project_call(
+        &host,
+        "submit_task",
+        json!({ "agent": "scribe", "task": { "objective": "close the week", "thread": chat } }),
+    )
+    .await
+    .unwrap();
+    wait_for(&mut rx, "the failure", |v| v["kind"] == "attention").await;
+    let failed = list(&host).await;
+    assert_eq!(failed.len(), 1, "{failed:#?}");
+    assert_eq!(failed[0]["kind"], "failed", "{failed:#?}");
+    down.store(false, Ordering::SeqCst);
+    turn(&host, &chat, "Continue").await;
+    let left = list(&host).await;
+    assert!(left.iter().all(|i| i["kind"] != "failed"), "{left:#?}");
 }
 
 /// A question in a project that is not current, answered from the terminal by its number. The

@@ -118,6 +118,7 @@ mod tests {
             ("tokens", "token_create"),
             ("tokens", "computer_invite"),
             ("tokens", "computer_remove"),
+            ("agent create or delete", "home_computer"),
             ("agent create or delete", "agent_move"),
             ("agent create or delete", "agent_end"),
             ("agent permissions", "agent_change_undo"),

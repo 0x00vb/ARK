@@ -532,6 +532,7 @@ mod tests {
             "token_create",
             "computer_invite",
             "computer_remove",
+            "home_computer",
             "attention_answer",
             "attention_go",
             "push_add",

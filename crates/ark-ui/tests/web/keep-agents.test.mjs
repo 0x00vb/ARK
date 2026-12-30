@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
+import { resolve, sep } from "node:path";
+import { test } from "node:test";
+import { webkit } from "playwright-core";
+const root = resolve(import.meta.dirname, "../../web");
+
+async function fixture(view, run) {
+  const server = createServer(async (req, res) => {
+    const path = new URL(req.url, "http://fixture").pathname;
+    if (path === "/") return res.end('<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/app.css"><body><div id="toast"></div><section id="settings"></section>');
+    const file = resolve(root, path.slice(1));
+    if (!file.startsWith(root + sep)) { res.writeHead(404); return res.end(); }
+    res.setHeader("content-type", path.endsWith(".css") ? "text/css" : "text/javascript");
+    try { res.end(await readFile(file)); } catch { res.writeHead(404); res.end(); }
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const browser = await webkit.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 700 } });
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
+    await page.evaluate(async (view) => {
+      const { registerComputers } = await import("/js/computers.js");
+      window.sent = [];
+      await registerComputers({
+        on: () => () => {}, toast() {},
+        call: async (method, params) => {
+          if (method === "computers") return { can_add: true, computers: [], home: view.home, account_hub: view.account };
+          if (method === "places") return { places: view.places.map((name) => ({ name })) };
+          if (method === "computer_hosts") return [];
+          if (method === "computer_tailnet") return { state: "on", computers: [] };
+          if (method === "home_computer") window.sent.push(params.place);
+          return {};
+        },
+        setting: (s) => { s.render(document.querySelector("#settings")); },
+      });
+    }, view);
+    await run(page);
+  } finally { await browser.close(); server.closeAllConnections(); await new Promise((done) => server.close(done)); }
+}
+
+test("the choice is shown, saved, and undone by This computer", () => fixture({ places: ["studio"], home: null }, async (page) => {
+  const keep = page.getByLabel("Keep agents on");
+  await keep.selectOption("studio");
+  await keep.selectOption("");
+  assert.deepEqual(await page.evaluate(() => window.sent), ["studio", null]);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "fits at 390 px");
+}));
+
+test("signed in to the account, the choice is still there", () => fixture({ places: ["studio"], home: "studio", account: true }, async (page) => {
+  const keep = page.getByLabel("Keep agents on");
+  await keep.waitFor();
+  assert.equal(await keep.inputValue(), "studio");
+  assert.equal(await page.getByLabel("Computer", { exact: true }).count(), 0);
+}));
+
+test("with no other computer there is nothing to choose", () => fixture({ places: [], home: null }, async (page) => {
+  await page.getByLabel("Computer", { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("Keep agents on").count(), 0);
+}));

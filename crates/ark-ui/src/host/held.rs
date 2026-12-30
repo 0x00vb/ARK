@@ -1086,6 +1086,7 @@ impl Host {
             "hello"
             | "places"
             | "computers"
+            | "home_computer"
             | "computer_hosts"
             | "computer_tailnet"
             | "computer_tailnet_on"

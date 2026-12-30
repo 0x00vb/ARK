@@ -30,12 +30,40 @@ function section(el, ark) {
   const add = h("div.plugin-list.computer-add");
   const invite = h("div.computer-invite", { hidden: true });
   const why = h("p.plugin-why", { role: "status" });
+  // Where the person's agents are kept: one stored choice.
+  const keep = h("div.plugin-list", { hidden: true });
+  // The signed-in account lists the computers itself (ADR 0147).
+  let accountHub = false;
   // The setup running, if any: `{target, step, failure}`.
   let setup = null;
   // A computer behind a router joins by running one command there (ADR 0138): what the app
   // says that command is, when this runtime takes computers that dial out to it.
   let joinCommand = null;
   let inviteEnds = null;
+
+  const drawKeep = async (chosen) => {
+    const places = (await ark.call("places").catch(() => null))?.places || [];
+    const names = places.map((p) => p.name);
+    if (chosen && !names.includes(chosen)) names.push(chosen);
+    clear(keep);
+    keep.hidden = !names.length;
+    if (keep.hidden) return;
+    const select = h("select", { "aria-label": "Keep agents on" },
+      h("option", { value: "" }, "This computer"),
+      ...names.map((name) => h("option", { value: name }, name)));
+    select.value = chosen || "";
+    select.onchange = async () => {
+      try {
+        await ark.call("home_computer", { place: select.value || null });
+        chosen = select.value;
+        why.textContent = "";
+      } catch (e) {
+        select.value = chosen || "";
+        why.textContent = e.message || String(e);
+      }
+    };
+    keep.append(settingRow("Keep agents on", null, select));
+  };
 
   const drawList = async () => {
     let v;
@@ -50,8 +78,10 @@ function section(el, ark) {
     }
     joinCommand = v.can_invite && v.join_command ? v.join_command : null;
     // The signed-in account lists the computers and the team in its own place (ADR 0147).
-    el.hidden = Boolean(v.account_hub);
-    if (v.account_hub) {
+    accountHub = Boolean(v.account_hub);
+    await drawKeep(v.home);
+    el.hidden = accountHub && keep.hidden;
+    if (accountHub) {
       clear(list);
       clear(add);
       return;
@@ -164,6 +194,7 @@ function section(el, ark) {
   };
 
   const drawAdd = async () => {
+    if (accountHub) return;
     clear(add);
     if (setup) {
       const at = STEPS.findIndex(([k]) => k === setup.step);
@@ -270,7 +301,7 @@ function section(el, ark) {
     drawAdd();
   });
 
-  el.append(list, add, why);
+  el.append(keep, list, add, why);
   // The add row knows whether a command can be offered once the list was read.
   drawList().then(() => { if (!el.hidden) drawAdd(); });
   return { refresh: () => drawList(), dispose: () => { off(); offJoined(); clearTimeout(inviteEnds); } };
@@ -279,6 +310,8 @@ function section(el, ark) {
 /// Offer the section when the app lets the person add computers.
 export async function registerComputers(ark) {
   const v = await ark.call("computers").catch(() => null);
-  if (!v?.can_add || v.account_hub) return;
+  if (!v?.can_add) return;
+  // Signed in to the account there is nothing to add here: only where agents are kept.
+  if (v.account_hub && !v.home && !(await ark.call("places").catch(() => null))?.places?.length) return;
   ark.setting({ id: "computers", title: "Computers", icon: "server", builtin: true, render: (el) => section(el, ark) });
 }

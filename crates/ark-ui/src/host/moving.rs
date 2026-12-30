@@ -824,3 +824,130 @@ impl Host {
         }
     }
 }
+
+// ---- "Keep agents on: <computer>" ----
+
+/// The one stored choice, and the agents already sent there.
+const HOME: &str = "home_computer";
+const HOMED: &str = "home_done";
+
+/// A new agent is left alone this long: whoever made it is still giving it its schedule.
+const SETTLE_MS: u64 = 3_000;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Home {
+    place: String,
+    since_ms: u64,
+}
+
+fn clock_ms() -> u64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    since.map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Sends the agents made here to the chosen computer, when it answers and they are idle.
+pub(super) async fn keep_home(host: std::sync::Weak<Host>) {
+    let mut pause = RETRY.0;
+    loop {
+        tokio::time::sleep(pause).await;
+        let Some(host) = host.upgrade() else { return };
+        pause = match host.send_home().await {
+            true => RETRY.0,
+            false => (pause * 2).min(RETRY.1),
+        };
+    }
+}
+
+impl Host {
+    pub(super) fn home_computer(&self) -> Option<String> {
+        self.moves::<Home>(HOME).pop().map(|h| h.place)
+    }
+
+    /// The person chose where agents are kept; no `place` is this computer. It holds for
+    /// what is made from now on.
+    pub(super) fn set_home_computer(&self, place: Option<&str>) -> anyhow::Result<Value> {
+        let place = place.filter(|p| !p.is_empty());
+        match place {
+            None => {
+                self.engine.store.delete_record(HOME, HOME)?;
+            }
+            Some(place) if self.home_computer().as_deref() == Some(place) => {}
+            Some(place) => {
+                anyhow::ensure!(
+                    self.links.state(place).is_some(),
+                    "no computer called {place}"
+                );
+                let home = Home {
+                    place: place.into(),
+                    since_ms: clock_ms(),
+                };
+                let row = serde_json::to_value(&home)?;
+                self.engine.store.put_record(HOME, HOME, "", &row)?;
+            }
+        }
+        Ok(json!({ "home": place }))
+    }
+
+    /// One round. `false` when a move was refused, so the next round waits longer.
+    async fn send_home(self: &Arc<Self>) -> bool {
+        let Some(home) = self.moves::<Home>(HOME).pop() else {
+            return true;
+        };
+        // It does not answer: the agent works here, held by nothing, until it does.
+        if self.links.state(&home.place) != Some(State::Ok) {
+            return true;
+        }
+        let Ok(projects) = self.engine.store.list_projects() else {
+            return false;
+        };
+        let mut all_went = true;
+        for project in projects {
+            let id = project.id.as_str();
+            if !self.top_project(id).is_ok_and(|top| top.id == project.id) {
+                continue;
+            }
+            let Ok(o) = self.siblings.project_orchestrator(&project.id) else {
+                continue;
+            };
+            for agent in o.agents() {
+                let settled = agent.created_ms + SETTLE_MS <= clock_ms();
+                // This computer's screen and signed-in browser do not move.
+                let tied = agent
+                    .spec
+                    .tools
+                    .iter()
+                    .any(|t| t.starts_with("computer") || t.starts_with("browser"));
+                if agent.created_ms <= home.since_ms
+                    || !settled
+                    || tied
+                    || !agent.running.is_empty()
+                    || agent.state == AgentState::Terminated
+                    || self.placed_get(id, &agent.name).is_some()
+                {
+                    continue;
+                }
+                // Sent once: an agent the person brings back stays.
+                let once = format!("{id}:{}:{}", agent.name, agent.created_ms);
+                let sent = self.engine.store.get_record(HOMED, &once);
+                if !matches!(sent, Ok(None)) {
+                    continue;
+                }
+                let ask = json!({ "project": id, "agent": &agent.name, "place": &home.place });
+                let said = self.agent_move(&ask).await;
+                // Begun, even if it waits: the move goes on by itself from here.
+                let begun = said.is_ok() || matches!(self.move_of(id, &agent.name), Ok(Some(_)));
+                if begun {
+                    let row = json!({ "at": clock_ms() });
+                    if let Err(error) = self.engine.store.put_record(HOMED, &once, id, &row) {
+                        tracing::warn!(%error, "could not note a move home");
+                    }
+                }
+                if let Err(error) = said {
+                    tracing::debug!(%error, agent = %agent.name, "not moved yet");
+                    all_went = false;
+                }
+            }
+        }
+        all_went
+    }
+}

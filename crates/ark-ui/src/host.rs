@@ -1638,6 +1638,7 @@ impl Host {
             host.links.subscribe(),
             host.move_waits.clone(),
         ));
+        tokio::spawn(moving::keep_home(Arc::downgrade(&host)));
         // A joined computer's chat changed: phones following its agents read it again.
         tokio::spawn(forward_computer_news(
             Arc::downgrade(&host),
@@ -5815,8 +5816,11 @@ impl Host {
                     // page does not list them a second time (ADR 0147).
                     "account_hub": self.account_hubs.load(std::sync::atomic::Ordering::SeqCst) > 0,
                     "computers": c.map(|c| c.list()).unwrap_or_default(),
+                    // "Keep agents on": `null` is this computer.
+                    "home": self.home_computer(),
                 }))
             }
+            "home_computer" => self.set_home_computer(params["place"].as_str()),
             // A code a computer trades to join this runtime, and when it ends (ADR 0138).
             "computer_invite" => {
                 let c = self

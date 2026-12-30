@@ -2166,3 +2166,84 @@ async fn a_delete_is_not_undone_while_another_of_the_name_lives_here() {
     assert!(rows.len() == 1 && rows[0]["place"].is_null(), "{rows:?}");
     assert!(world.has(1, "scout").is_none());
 }
+
+// ---- "Keep agents on: <computer>" ----
+
+async fn keep_on(world: &World, place: Value) {
+    let said = world
+        .a()
+        .call("home_computer", json!({ "place": place }))
+        .await;
+    said.unwrap();
+}
+
+async fn make(world: &World, spec: Value) {
+    resource_call(
+        world.a(),
+        "project",
+        "spawn_agent",
+        "",
+        json!({ "spec": spec }),
+    )
+    .await
+    .unwrap();
+}
+
+async fn lives_there(world: &World) {
+    until("scout to move to the other computer", async || {
+        world.quiet()
+            && World::rows(world.a())
+                .await
+                .iter()
+                .any(|r| r["place"] == "vps")
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_agent_and_its_schedule_go_to_the_chosen_computer() {
+    let world = World::new().await;
+    keep_on(&world, json!("vps")).await;
+    let said = world.a().call("computers", json!({})).await.unwrap();
+    assert_eq!(said["home"], "vps");
+    let schedule = furnished(&world).await;
+    lives_there(&world).await;
+    assert_eq!(world.runners(&schedule), [1]);
+
+    // Brought back by the person, it is not sent away again.
+    ended(&world, None).await;
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert_eq!(world.runners(&schedule), [0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_made_while_the_chosen_computer_is_away_moves_when_it_answers() {
+    let mut world = World::new().await;
+    keep_on(&world, json!("vps")).await;
+    world.b = None;
+    make(&world, json!({ "name": "scout" })).await;
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert!(world.quiet(), "{:?}", world.records(0, "agent_move"));
+    assert!(world.has(0, "scout").is_some_and(|h| !h.away));
+
+    world.open_b();
+    lives_there(&world).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_needs_this_screen_or_was_made_before_stays() {
+    let world = World::new().await;
+    make(&world, json!({ "name": "old" })).await;
+    keep_on(&world, json!("vps")).await;
+    make(
+        &world,
+        json!({ "name": "clicker", "tools": ["computer.click"] }),
+    )
+    .await;
+    make(&world, json!({ "name": "scout" })).await;
+    lives_there(&world).await;
+    let rows = world.a().call("agents", json!({"all":true})).await.unwrap();
+    for name in ["old", "clicker"] {
+        assert!(row_of(&rows, name).unwrap()["place"].is_null(), "{rows}");
+    }
+}

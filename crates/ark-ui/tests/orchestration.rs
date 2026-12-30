@@ -2486,8 +2486,13 @@ async fn waiting_ticket(
     rx: &mut tokio::sync::broadcast::Receiver<Value>,
 ) -> (Value, Value) {
     let chat = asking_chat(host, "scribe").await;
-    waiting_task(host, rx, &chat, "save the notes").await;
-    let work = on_project(host, "work_list", json!({})).await["items"][0]["id"].clone();
+    let item = on_project(host, "board_add", json!({ "title": "Notes" })).await;
+    let work = item["id"].clone();
+    let task = json!({ "objective": "save the notes", "thread": chat, "item": work });
+    host.call("submit_task", json!({ "agent": "scribe", "task": task }))
+        .await
+        .unwrap();
+    wait_for(rx, "agent approval", |v| v["kind"] == "approval").await;
     let shown = on_project(host, "work_get", json!({ "work": work })).await;
     (work, shown["item"]["questions"][0]["id"].clone())
 }

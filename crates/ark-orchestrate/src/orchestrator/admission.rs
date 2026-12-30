@@ -607,15 +607,13 @@ impl Inner {
                     }
                     conversation.clone()
                 } else {
-                    let header = SessionRecord::new_chat(
-                        self.project.id.clone(),
-                        NewChat {
-                            model: Some(model.clone()),
-                            title: spec.objective.trim().to_string(),
-                            work_item: Some(item.id.clone()),
-                            ..NewChat::default()
-                        },
-                    );
+                    let chat = NewChat {
+                        model: Some(model.clone()),
+                        title: spec.objective.trim().to_string(),
+                        work_item: Some(item.id.clone()),
+                        ..NewChat::default()
+                    };
+                    let header = SessionRecord::new_chat(self.project.id.clone(), chat);
                     tx.create_session(header.id.as_str(), &serde_json::to_value(&header)?)?;
                     let conversation = header.id.to_string();
                     if item.conversation.is_none() { item.conversation = Some(conversation.clone()); }

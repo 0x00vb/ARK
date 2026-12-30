@@ -54,7 +54,7 @@ crates/ark-orchestrate/src/conversation_tests.rs|work_contexts_isolate_state_and
 crates/ark-orchestrate/src/orchestrator.rs|load|273
 crates/ark-orchestrate/src/orchestrator.rs|spawn_record_of|222
 crates/ark-orchestrate/src/orchestrator.rs|attempt|804
-crates/ark-orchestrate/src/orchestrator/admission.rs|try_admit_work_context|454
+crates/ark-orchestrate/src/orchestrator/admission.rs|try_admit_work_context|453
 crates/ark-orchestrate/src/tools.rs|run|469
 crates/ark-runtime/src/harness.rs|ask_inner|1253
 crates/ark-runtime/src/harness.rs|handle_meta|237
@@ -67,8 +67,8 @@ crates/ark-ui/src/host.rs|resource_more|515
 crates/ark-ui/src/host.rs|own_call|1208
 crates/ark-ui/src/host.rs|chat_call|364
 crates/ark-ui/src/host/copying.rs|copy_call|275
-crates/ark-ui/src/host/copying.rs|place_bring|274
-crates/ark-ui/src/host/held.rs|held_route|557
+crates/ark-ui/src/host/copying.rs|place_bring|267
+crates/ark-ui/src/host/held.rs|held_route|550
 crates/ark-ui/src/native_push.rs|http_registration_surface|250
 crates/ark-ui/src/serve.rs|handle|2326
 '

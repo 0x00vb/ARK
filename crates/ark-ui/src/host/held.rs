@@ -636,6 +636,20 @@ impl Host {
             .collect()
     }
 
+    /// `place_bring`, as the window asked for it on `chat`.
+    async fn bring_asked(&self, chat: &HeldChat, params: &Value) -> anyhow::Result<Value> {
+        if let Some(why) = self.unreachable(chat) {
+            anyhow::bail!(why);
+        }
+        let choices: HashMap<String, String> =
+            serde_json::from_value(params["choices"].clone()).unwrap_or_default();
+        let big = params["big"].as_bool().unwrap_or(false);
+        let r = self.place_bring(chat, &choices, big).await;
+        // Also when it failed: what it did bring can be undone.
+        self.emit_held_summary(chat);
+        r
+    }
+
     /// The calls a window makes on its chat, when that chat is held elsewhere. `None`: not a
     /// held chat's call; the host answers it as usual.
     pub(super) async fn held_route(
@@ -979,21 +993,7 @@ impl Host {
             }
             "place_bring" => {
                 let chat = self.held_for(params, "session")?;
-                let choices: HashMap<String, String> =
-                    serde_json::from_value(params["choices"].clone()).unwrap_or_default();
-                let big = params["big"].as_bool().unwrap_or(false);
-                Some(
-                    async {
-                        if let Some(why) = self.unreachable(&chat) {
-                            anyhow::bail!(why);
-                        }
-                        let r = self.place_bring(&chat, &choices, big).await;
-                        // Also when it failed: what it did bring can be undone.
-                        self.emit_held_summary(&chat);
-                        r
-                    }
-                    .await,
-                )
+                Some(self.bring_asked(&chat, params).await)
             }
             "place_undo" => {
                 let chat = self.held_for(params, "session")?;

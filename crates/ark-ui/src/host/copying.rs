@@ -22,7 +22,7 @@ use ark_sdk::prelude::*;
 use base64::Engine as _;
 use serde_json::{json, Value};
 
-use super::{brought, Host};
+use super::{brought, brought::Bring, Host};
 use crate::copy::{self, Changes, Manifest, Side};
 
 /// One part of a stream, decoded: well under what one call may carry (`upload::MAX_CALL`), and
@@ -62,6 +62,26 @@ impl Host {
             .entry(name)
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
             .clone()
+    }
+
+    /// Both sides agree on what a bring did: this side keeps it, and nothing of it is pending.
+    fn bring_settled(
+        &self,
+        project: &ProjectId,
+        key: &str,
+        receipt: &str,
+        plan: &Manifest,
+        settled: &[String],
+        start: brought::Start,
+    ) -> anyhow::Result<()> {
+        let mut manifest = Manifest::load(&self.engine.store, key)?;
+        Self::record_plan(&mut manifest, plan, settled);
+        manifest.save(&self.engine.store, key)?;
+        brought::settled(&self.engine, project, key, start)?;
+        let _ = self.engine.store.delete_record(RECEIPT_KIND, receipt);
+        let _ = self.engine.store.delete_record(BRING_PENDING_KIND, key);
+        self.files_changed(project, settled);
+        Ok(())
     }
 
     fn record_plan(manifest: &mut Manifest, plan: &Manifest, paths: &[String]) {
@@ -702,13 +722,7 @@ impl Host {
                         "the interrupted transfer remains pending until its remote settlement is acknowledged"
                     })?;
                 if answer["ok"] == true {
-                    let mut manifest = Manifest::load(&self.engine.store, &key)?;
-                    Self::record_plan(&mut manifest, &plan, &settled);
-                    manifest.save(&self.engine.store, &key)?;
-                    brought::settled(&self.engine, &project.id, &key, start)?;
-                    let _ = self.engine.store.delete_record(RECEIPT_KIND, &receipt);
-                    let _ = self.engine.store.delete_record(BRING_PENDING_KIND, &key);
-                    self.files_changed(&project.id, &settled);
+                    self.bring_settled(&project.id, &key, &receipt, &plan, &settled, start)?;
                     return Ok(json!({
                         "written": applied.written, "deleted": applied.deleted,
                         "refused": applied.refused, "kept_mine": [], "waiting": [],
@@ -826,15 +840,7 @@ impl Host {
                 let paths: Vec<String> = take.iter().chain(&gone).cloned().collect();
                 applied = tokio::task::spawn_blocking(move || {
                     let tar = std::fs::File::open(&f)?;
-                    let bring = brought::Bring::begin(
-                        engine,
-                        pid,
-                        copy,
-                        &d,
-                        &planned,
-                        paths.iter(),
-                        start,
-                    )?;
+                    let bring = Bring::begin(engine, pid, copy, &d, &planned, paths.iter(), start)?;
                     let how = copy::How(Side::Origin, Some(&seen));
                     let r = copy::apply_asked(&d, tar, how, &|rel| bring.asked(rel));
                     let _ = std::fs::remove_file(&f);
@@ -870,13 +876,7 @@ impl Host {
             }
             anyhow::ensure!(answer["ok"] == true, "invalid settlement response");
             their_epoch += 1;
-            let mut m = Manifest::load(&self.engine.store, &key)?;
-            Self::record_plan(&mut m, &plan, &settled);
-            m.save(&self.engine.store, &key)?;
-            brought::settled(&self.engine, &project.id, &key, start)?;
-            let _ = self.engine.store.delete_record(RECEIPT_KIND, &receipt);
-            let _ = self.engine.store.delete_record(BRING_PENDING_KIND, &key);
-            self.files_changed(&project.id, &settled);
+            self.bring_settled(&project.id, &key, &receipt, &plan, &settled, start)?;
         } else if start.going_on {
             brought::trim(&self.engine, &project.id, &key, &dir, start)?;
         }

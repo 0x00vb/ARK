@@ -1697,7 +1697,8 @@ const feed = { seq: 0, booting: false, early: [] };
 function receive(msg) {
   if (typeof msg.seq !== "number") return onEvent(msg);
   if (feed.booting) return void feed.early.push(msg);
-  if (msg.seq <= feed.seq) return;
+  // `hello` does not carry the waiting list, so an `attention` it covers is still news.
+  if (msg.seq <= feed.seq) return void (msg.kind === "attention" && waiting.refresh());
   if (feed.seq && msg.seq > feed.seq + 1) {
     feed.seq = msg.seq;
     waiting.refresh();

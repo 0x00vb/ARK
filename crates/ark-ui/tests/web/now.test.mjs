@@ -268,6 +268,7 @@ test("the list is read when what waits may have changed, not for another chat or
     emit({ kind: "orch", event: { type: "task_started" } });
   }), 0);
   assert.equal(await readsAfter(() => emit({ kind: "attention" })), 1);
+  assert.equal(await readsAfter(() => emit({ kind: "attention", seq: 0 })), 1, "sent while the page booted");
   assert.ok(await readsAfter(() => emit({ kind: "resync" })) >= 1, "events were lost");
   assert.equal(await readsAfter(() => emit({ kind: "connected" })), 1);
   assert.equal(await readsAfter(() => page.evaluate(() => document.querySelector("#notifications").click())), 1);

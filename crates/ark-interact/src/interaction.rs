@@ -1332,7 +1332,8 @@ impl Interaction {
 
     fn mark_seen(&self) {
         if crate::attention::seen_chat(self.engine(), self.session.id().as_str()) > 0 {
-            self.marked.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.marked
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 

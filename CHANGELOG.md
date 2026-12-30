@@ -25,6 +25,7 @@
 
 ### Changed
 
+- A run that had a question close says first what did not run ("Not done: nobody answered in time"), and a scheduled run that fails that way no longer counts toward pausing its schedule.
 - A question nobody answers closes after 10 minutes, or 10 minutes after your last message in that chat; a scheduled run waits until its next time. Nothing runs and nothing is granted, the agent goes on with the rest, and a late tap says "This question closed. Nothing ran."
 - A finished row of Now shows its whole answer in the side panel, not in place. Two running works of one agent are two rows.
 - Told to read "my Gmail", Slack or WhatsApp, an agent is told where the person's accounts are: an installed app when the Computer is on, else the signed-in browser, where the person signs in once. A connection says it does only what its line says, so Mail, which sends, is not offered to read mail.

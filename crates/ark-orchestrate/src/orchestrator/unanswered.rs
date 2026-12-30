@@ -50,6 +50,49 @@ fn closes_at(st: &State, task: &TaskRecord, asked: u64) -> u64 {
     next.unwrap_or_else(|| asked.max(last_message(st, task)) + AFTER_MS)
 }
 
+/// What did not run because nobody answered, for the person and whoever asked for the work. A
+/// call allowed since is left out.
+fn not_done(task: &TaskRecord) -> Option<String> {
+    let allowed = |m: &&Missed| {
+        let same = |d: &Decision| d.key == m.call && d.decision.allows();
+        task.decisions.iter().any(same)
+    };
+    let lines: Vec<String> = task
+        .missed
+        .iter()
+        .filter(|m| !allowed(m))
+        .map(|m| match m.request.action.as_str() {
+            // The draft stays: clearing it is an action nobody allowed.
+            "computer.send" => format!(
+                "- Not sent: {}. The draft may still be in the app.",
+                m.request.preview
+            ),
+            _ => format!("- {}", m.request.preview),
+        })
+        .collect();
+    let list = lines.join("\n");
+    (!list.is_empty())
+        .then(|| ark_store::scrub_text(&format!("Not done: nobody answered in time.\n{list}")))
+}
+
+impl Final {
+    /// Keep how a run ended on its record, saying first what did not run.
+    pub(super) fn keep_in(&self, task: &mut TaskRecord) {
+        task.result = self.result.clone();
+        task.error = self.error.clone();
+        let cancelled = self.end == Some(Outcome::Cancelled);
+        let Some(list) = not_done(task).filter(|_| !cancelled) else {
+            return;
+        };
+        match (&mut task.result, &mut task.error) {
+            (Some(result), _) => *result = format!("{list}\n\n{result}"),
+            // After the error: its first words say what kind of stop it was.
+            (None, Some(error)) => *error = format!("{error}\n\n{list}"),
+            (None, None) => task.result = Some(list),
+        }
+    }
+}
+
 fn miss(task: &mut TaskRecord, question: &str, request: &ApprovalRequest, now: u64) {
     let call = Decision::key_of(&request.action, &request.input);
     task.missed.retain(|m| m.call != call);

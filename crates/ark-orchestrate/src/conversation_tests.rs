@@ -4113,3 +4113,85 @@ async fn a_window_answer_is_not_stored_before_its_work_is_done() {
     let question = build().task(&id).unwrap().question.unwrap();
     assert_eq!(question.answer, None);
 }
+
+/// A run whose question closed, then ended with `end`.
+async fn ended_unanswered(o: &Orchestrator, id: &str, action: &str, end: Final) {
+    let (_answer, at) = asked(o, id).await;
+    o.inner.close_unanswered(at + WAIT);
+    o.inner.update_task(id, |t| {
+        t.missed[0].request.action = action.to_string();
+    });
+    o.inner.finish(id, end).await;
+}
+
+#[tokio::test]
+async fn a_run_says_first_what_did_not_run() {
+    let (_dir, o, id) = moves_fixture().await;
+    let end = Final::done("I did the rest.".into());
+    ended_unanswered(&o, &id, "write.once", end).await;
+    assert_eq!(
+        o.task(&id).unwrap().result.unwrap(),
+        "Not done: nobody answered in time.\n- write.once()\n\nI did the rest."
+    );
+}
+
+#[tokio::test]
+async fn a_message_nobody_allowed_is_listed_as_not_sent() {
+    let (_dir, o, id) = moves_fixture().await;
+    ended_unanswered(&o, &id, "computer.send", Final::failed("no reply")).await;
+    let error = o.task(&id).unwrap().error.unwrap();
+    assert!(error.starts_with("no reply"), "{error}");
+    assert!(error.contains("- Not sent: write.once()"), "{error}");
+}
+
+#[tokio::test]
+async fn a_call_allowed_later_is_not_listed() {
+    let (_dir, o, id) = moves_fixture().await;
+    let (_answer, at) = asked(&o, &id).await;
+    o.inner.close_unanswered(at + WAIT);
+    o.inner.update_task(&id, |t| {
+        t.decisions.push(crate::record::Decision {
+            key: t.missed[0].call.clone(),
+            decision: ApprovalDecision::AllowOnce,
+            attempt: t.attempts,
+            carry: false,
+        });
+    });
+    o.inner.finish(&id, Final::done("Done.".into())).await;
+    assert_eq!(o.task(&id).unwrap().result.unwrap(), "Done.");
+}
+
+#[tokio::test]
+async fn a_scheduled_run_nobody_answered_is_not_one_of_the_failures() {
+    let (_dir, o, schedule) = schedule_fixture().await;
+    for _ in 0..3 {
+        let id = o
+            .inner
+            .create_task("first", TaskSpec::new("work"), Origin::External, None)
+            .unwrap();
+        o.inner
+            .update_task(&id, |t| t.schedule = Some(schedule.clone()));
+        o.inner
+            .change(&schedule, |s| {
+                s.last_task = Some(id.clone());
+                Ok(())
+            })
+            .unwrap();
+        let (_answer, at) = asked(&o, &id).await;
+        // Past the schedule's next time, which is when a run's question closes.
+        o.inner.close_unanswered(at + 1000 * WAIT);
+        o.inner.finish(&id, Final::failed("no report")).await;
+    }
+    let s = o.schedule_record(&schedule).unwrap();
+    assert_eq!(s.failures(), 0);
+    assert!(!s.paused());
+}
+
+#[tokio::test]
+async fn a_record_without_unanswered_questions_loads() {
+    let (_dir, o, id) = moves_fixture().await;
+    let stored = serde_json::to_value(o.task(&id).unwrap()).unwrap();
+    assert!(stored.get("missed").is_none());
+    let read: TaskRecord = serde_json::from_value(stored).unwrap();
+    assert!(read.missed.is_empty());
+}

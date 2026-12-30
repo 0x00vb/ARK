@@ -736,7 +736,7 @@ impl Inner {
                                 if let Some(value) = tx.get_record(TASK, last)? {
                                     let last: TaskRecord = serde_json::from_value(value)?;
                                     if last.state.is_final() {
-                                        let count = if last.state == TaskState::Failed { Count::Failure } else { Count::Success };
+                                        let count = Count::of(&last);
                                         current.apply(ScheduleEvent::RunEnded { run: last.id, count, first: false, partial: Partial::Unchanged })?;
                                     }
                                 }

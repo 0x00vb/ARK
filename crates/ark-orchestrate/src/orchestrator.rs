@@ -2544,6 +2544,7 @@ impl Inner {
         } else {
             match run.state {
                 TaskState::Failed if run.daily_capped() || continuing => Count::Skip,
+                TaskState::Failed if !run.missed.is_empty() => Count::Skip,
                 // Paused by the person while it ran: their choice, not a failure of the run.
                 TaskState::Failed if s.paused() && partial.is_some() => Count::Skip,
                 TaskState::Failed => Count::Failure,
@@ -2918,11 +2919,7 @@ impl Inner {
             if let Some(l) =
                 last.filter(|l| l.state.is_final() && Some(l.id.as_str()) != s.counted())
             {
-                let count = if l.state == TaskState::Failed {
-                    Count::Failure
-                } else {
-                    Count::Success
-                };
+                let count = Count::of(&l);
                 if let Err(r) = s.apply(ScheduleEvent::RunEnded {
                     run: l.id.clone(),
                     count,
@@ -6104,8 +6101,7 @@ impl Inner {
                     if let Err(refused) = task.record.apply(TaskEvent::End(end)) {
                         refused.report(id);
                     }
-                    task.record.result = f.result.clone();
-                    task.record.error = f.error.clone();
+                    f.keep_in(&mut task.record);
                     task.record.waiting_on = None;
                     task.record.finished_ms = Some(now_ms());
                     if task.record.submission.is_none() {

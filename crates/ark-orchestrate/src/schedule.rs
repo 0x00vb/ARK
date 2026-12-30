@@ -20,7 +20,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::cron::Cron;
-use crate::record::now_ms;
+use crate::record::{now_ms, TaskRecord, TaskState};
 use crate::spec::{Budget, TaskSpec};
 
 /// The record kind schedules are stored under, per project.
@@ -547,6 +547,18 @@ pub(crate) enum Count {
     Failure,
     Success,
     Skip,
+}
+
+impl Count {
+    /// A run counted after the fact. One that failed with a question nobody answered is not a
+    /// failure of the schedule (ADR 0188).
+    pub(crate) fn of(run: &TaskRecord) -> Count {
+        match run.state {
+            TaskState::Failed if run.missed.is_empty() => Count::Failure,
+            TaskState::Failed => Count::Skip,
+            _ => Count::Success,
+        }
+    }
 }
 
 /// What a run that ended does to `partial` and the continuations.

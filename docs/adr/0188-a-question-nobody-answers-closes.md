@@ -25,3 +25,12 @@ held an agent for 210 minutes.
 
 - Web: an answer to a closed question says "This question closed. Nothing ran."
 - iPhone: the card leaves with the next event; it shows the runtime's words on a late tap.
+
+## What a run says after
+
+- A run that ends with closed questions says so first, on its result: "Not done: nobody answered
+  in time." and each call. Every client and whoever delegated the work read that one text.
+- A scheduled run that fails with a closed question is not one of the three failures that pause
+  the schedule.
+- A drafted message is listed as not sent. It is not cleared: that would run an action nobody
+  allowed.

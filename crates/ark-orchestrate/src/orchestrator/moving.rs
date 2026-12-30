@@ -504,11 +504,7 @@ impl Orchestrator {
             // The last run is counted here: the other computer does not have its task.
             let last = s.last_task.as_ref().and_then(|t| self.task(t));
             if let Some(l) = last.filter(|l| Some(l.id.as_str()) != s.counted()) {
-                let count = if l.state == TaskState::Failed {
-                    Count::Failure
-                } else {
-                    Count::Success
-                };
+                let count = Count::of(&l);
                 s.apply(ScheduleEvent::RunEnded {
                     run: l.id,
                     count,

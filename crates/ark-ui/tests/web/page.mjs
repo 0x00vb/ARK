@@ -2734,6 +2734,7 @@ async function capabilities(page) {
   await page.locator("#open-settings:not([hidden])").waitFor();
   await page.evaluate(() => window.ark.openSettings());
   assert.equal(await page.locator('.settings-list .nav-row', { hasText: /^Connections$/ }).count(), 0);
+  await page.waitForFunction(() => window.ark.summary()?.location);
   const tools = await page.evaluate(async () => (await window.ark.call("tools")).map((t) => t.name));
   assert.ok(tools.includes("web.search"), tools.join(","));
 }
@@ -5299,6 +5300,8 @@ try {
   }
   await page.goto(url);
   if (scenario !== "startup-extension-failure") await page.locator("#input").waitFor();
+  // `ready` and `startup-extension-failure` look at the page while it starts; the rest use it started.
+  if (!["ready", "startup-extension-failure"].includes(scenario)) await page.locator("#app.ready").waitFor();
   await run(page);
   if (scenario !== "startup-extension-failure") assert.deepEqual(errors, [], "the page threw");
   console.log(`${scenario}: ok`);

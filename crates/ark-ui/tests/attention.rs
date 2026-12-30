@@ -627,7 +627,10 @@ async fn done_work_says_what_it_left_and_stays_until_it_is_cleared() {
     let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
     let (b, chat) = chat_in(&host, "books").await;
     let now = now_ms();
-    let secret = format!("Sent with key sk-ant-{}", "a1B2c3D4e5F6g7H8".repeat(4));
+    let secret = format!(
+        "## Sent\n\nIt went out with key sk-ant-{}",
+        "a1B2c3D4e5F6g7H8".repeat(4)
+    );
     let wrote = json!([
         "report.md",
         "../../outside.txt",
@@ -689,6 +692,13 @@ async fn done_work_says_what_it_left_and_stays_until_it_is_cleared() {
         vec![posted.clone(), format!("finished/turn/{}", now - 200)]
     );
     let left = &all[0]["done"];
+    assert!(
+        left["said"]
+            .as_str()
+            .unwrap()
+            .starts_with("## Sent\n\nIt went"),
+        "its lines are kept: {left}"
+    );
     assert_eq!(left["files"], json!(["report.md", "data/sales.csv"]));
     assert_eq!(
         (left["ran_ms"].as_u64(), &left["seen"]),
@@ -713,6 +723,13 @@ async fn done_work_says_what_it_left_and_stays_until_it_is_cleared() {
         "{opened}"
     );
     assert!(list(&host).await.is_empty());
+    let read = done(&host).await;
+    assert_eq!(ids(&read), ids(&all));
+    assert_eq!(read[0]["done"]["seen"], true);
+
+    // Also after a restart.
+    drop(host);
+    let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
     let read = done(&host).await;
     assert_eq!(ids(&read), ids(&all));
     assert_eq!(read[0]["done"]["seen"], true);

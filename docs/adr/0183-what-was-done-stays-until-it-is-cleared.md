@@ -16,6 +16,7 @@ only the title of the request, though the task keeps the answer, its files and i
 |---|---|
 | Read and cleared | The mark gains `seen: true`. A mark without it is a cleared item, as every mark written before. Opening an item or its chat writes `seen`; only Clear writes a clear, and `attention_restore` turns it back into `seen` |
 | Two lists over the same records | `attention` is what waits: questions, failures and results nobody read. `attention` with `done: true` adds what was read and the ends of the person's own turns and schedules, for 7 days. Counts, notifications, `/waiting` and the phone read the first |
+| The person's own turns | Listed as read, never as new: they asked in that chat, and its answer is there. Now counts only what was reported to them |
 | What work left | `Item.done`: the start of the answer (500 characters, secrets hidden), the files it wrote inside its folder, the agent's chat, the time it ran, and whether it was read. Computed from the task each time. Nothing of it is stored |
 | Linked computers | A link reads its computer with `done: true`. `Links::items()` gives only what waits, without `done`; `Links::done()` gives all. A computer that joined this one never gets `done` |
 

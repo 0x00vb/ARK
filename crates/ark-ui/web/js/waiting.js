@@ -282,6 +282,8 @@ export class Waiting {
     const at = rows.findIndex((r) => r.dataset.id === k);
     const had = at >= 0 && rows[at].contains(document.activeElement);
     this.open.delete(k);
+    // A list asked for before this does not bring it back.
+    this.gen++;
     const listed = this.done.some((x) => key(x) === k);
     this.done = this.done.filter((x) => key(x) !== k);
     this.items = this.items.filter((x) => key(x) !== k);

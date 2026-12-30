@@ -48,7 +48,7 @@ async function fixture(run, { width = 1180, coarse = false, list = items() } = {
     summary: () => summary, projects: () => [summary.project], sessions: () => [], agents: () => agents, transcript: () => [], groups: () => [],
     places: () => ({ here: "This computer", places: [] }), plugins: () => [], computers: () => [], context: () => ({ total: 0, budget: 64000 }), dictation_status: () => ({ status: "unavailable" }),
     folder_sections: () => ({ sections: [], offers: [] }), folder_plugins: () => ({ plugins: [] }), folder_documents: () => ({ documents: [], more: 0 }), folder_board: () => ({ boards: [], items: [] }), folder_schedule: () => [],
-    attention_all: (p) => { assert.equal(p.done, true); return { items: control.items.filter((i) => !i.cleared), notes: [], away: control.away }; },
+    attention_all: async (p) => { assert.equal(p.done, true); const listed = structuredClone(control.items.filter((i) => !i.cleared)); if (control.hold) { const hold = control.hold; control.hold = null; control.held = true; await hold; } return { items: listed, notes: [], away: control.away }; },
     attention_open: ({ id }) => { const i = find(id); if (i.done) i.done.seen = true; return { ...i, text: control.text?.[id] ?? (id.includes("sales") ? REPORT : i.done?.said) }; },
     attention_clear: ({ id }) => { find(id).cleared = true; return {}; },
     attention_restore: ({ id }) => { find(id).cleared = false; find(id).done.seen = true; return {}; },
@@ -155,9 +155,24 @@ test("Clear takes a chat's row out with its earlier ones, and Undo puts them bac
   await site.locator(":scope > .now-clear").focus();
   await page.keyboard.press("Enter");
   await site.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Clear: Three posts for New Year", "the keyboard goes on to the next");
   assert.deepEqual(calls.filter((c) => c.method === "attention_clear").map((c) => c.params.id).sort(), ["finished/menu/1", "finished/menu0/1"]);
   await page.locator("#toast").getByRole("button", { name: "Undo" }).click();
   await row(page, "Put the new prices").waitFor();
+}));
+
+test("a list asked for before a clear does not bring the row back", () => fixture(async (page, { control, emit }) => {
+  let release;
+  control.hold = new Promise((ok) => { release = ok; });
+  emit({ kind: "attention" });
+  while (!control.held) await page.waitForTimeout(20);
+  const old = row(page, "Answer the supplier");
+  await old.locator(".now-clear").focus();
+  await page.keyboard.press("Enter");
+  await old.waitFor({ state: "detached" });
+  release();
+  await page.waitForTimeout(150);
+  assert.equal(await old.count(), 0);
 }));
 
 test("work that did not finish is under Needs you, in plain words, with the way on", () => fixture(async (page, { calls }) => {

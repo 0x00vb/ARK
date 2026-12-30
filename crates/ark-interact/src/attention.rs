@@ -23,6 +23,7 @@ use crate::approval::{approval_choices, approval_title, Choice};
 use crate::fmt::clip;
 use crate::labels::Labels;
 use crate::report::{Cell, Report, Row, Table, Tone};
+use ark_os::text::cut;
 use ark_os::time::now_ms;
 use ark_sdk::prelude::ark_runtime::scrub_text as scrub;
 
@@ -478,17 +479,17 @@ fn try_list_at(engine: &Engine, labels: &Labels, now: u64, all: bool) -> anyhow:
             None => clip(&t.objective, 80),
         };
         let said = match kind {
-            Kind::Failed => clip(&scrub(t.error.as_deref().unwrap_or("did not finish")), SAID),
+            Kind::Failed => cut(&scrub(t.error.as_deref().unwrap_or("did not finish")), SAID),
             _ if t.state == TaskState::Failed => t.stopped_early().unwrap_or_default().to_string(),
             _ => match t.result.as_deref().map(str::trim) {
-                Some(r) if !r.is_empty() => clip(&scrub(r), SAID),
+                Some(r) if !r.is_empty() => cut(&scrub(r), SAID),
                 _ => ark_orchestrate::EMPTY_ANSWER.to_string(),
             },
         };
         let line = match kind {
             Kind::Failed if !t.reply => format!("Did not finish: {title}"),
             // The agent's own message: the notice says what it said, as the chat shows it.
-            _ if t.state == TaskState::Failed || t.reply || ended => said.clone(),
+            _ if t.state == TaskState::Failed || t.reply || ended => clip(&said, SAID),
             _ => format!("Done: {title}"),
         };
         let done = all.then(|| {

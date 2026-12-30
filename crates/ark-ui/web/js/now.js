@@ -106,6 +106,11 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
     else if (a) void ark.openAgentChat(a.name, { project: a.project });
   }
 
+  function flip(id) {
+    if (!unfolded.delete(id)) unfolded.add(id);
+    draw();
+  }
+
   async function toggle(n) {
     const k = key(n);
     if (open.has(k)) { open.delete(k); return draw(); }
@@ -124,6 +129,10 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
 
   async function clearAll(items) {
     for (const n of items) open.delete(key(n));
+    // From the keyboard, Clear goes on to the next row's, or the last one's.
+    const rows = [...col.querySelectorAll(".now-clear")], from = rows.indexOf(document.activeElement);
+    const next = rows.slice(from + 1).concat(rows.slice(0, Math.max(from, 0)).reverse()).map((b) => b.closest(".now-item")).find((r) => !items.some((n) => key(n) === r.dataset.id));
+    if (from >= 0) next?.querySelector(":scope > .now-clear").focus({ preventScroll: true });
     await Promise.all(items.map((n) => waiting.clear(n)));
     // An older runtime cannot put it back.
     if (items.every((n) => n.done)) ark.toast("Cleared", { action: { label: "Undo", run: () => void waiting.restore(items) } });
@@ -161,13 +170,13 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
     const words = failed ? plainFailure(said(n))?.text || said(n) : gist(said(n));
     const when = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date(n.at_ms));
     const away = waiting.away.has(n.runtime), unread = !n.done?.seen, items = [n, ...more], body = `now-${k}`;
-    const earlier = more.length ? h("button.now-link", { type: "button", "aria-expanded": String(unfolded.has(k)), onclick: () => { unfolded[unfolded.has(k) ? "delete" : "add"](k); draw(); } }, unfolded.has(k) ? "Hide earlier" : `${more.length} earlier`) : null;
+    const earlier = more.length ? h("button.now-link", { type: "button", "aria-expanded": String(unfolded.has(k)), onclick: () => { flip(k); } }, unfolded.has(k) ? "Hide earlier" : `${more.length} earlier`) : null;
     const chat = opened || failed ? h("button.btn.small", { type: "button", onclick: () => openChat(n) }, "Open chat") : null;
     const retry = failed && n.task && at(n) && !away ? h("button.btn.small.primary", { type: "button", onclick: (e) => void again(n, e.currentTarget) }, "Try again") : null;
     return h("article.now-item", { "data-id": k, "data-kind": n.kind, "data-unread": unread ? "true" : null, "data-away": away ? "true" : null },
       n.agent ? face(agentOf(n)?.project, n.agent) : h("span.now-face", icon(failed ? "alert" : "check")),
       h("div.now-body",
-        h("button.now-open", { type: "button", "aria-expanded": failed ? null : String(opened), "aria-controls": failed ? null : body, disabled: away, onclick: () => (failed ? openChat(n) : void toggle(n)) },
+        h("button.now-open", { type: "button", "aria-expanded": failed ? null : String(opened), "aria-controls": opened && text != null ? body : null, disabled: away, onclick: () => (failed ? openChat(n) : void toggle(n)) },
           h("span.now-head", h("span.now-title", clip(n.title, 160)), h("span.now-meta", nameIn(n), h("time", { datetime: new Date(n.at_ms).toISOString() }, when), unread ? h("span.now-dot", { role: "img", "aria-label": "New" }) : null)),
           words && !(opened && text != null) ? h("span.now-said", words) : null),
         opened && text != null ? h("div.now-full.prose", { id: body, html: markdown(text) }) : null,
@@ -202,10 +211,11 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
 
   function draw() {
     const v = read();
-    const signature = JSON.stringify([v.asked.map((q) => [q.id, q.away]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.agent.name, w.agent.project, w.doing]), v.today.map((w) => [w.id, w.title, w.due]), waiting.done.map((n) => [key(n), n.done?.seen, agentOf(n)?.title]), [...open], [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
+    const signature = JSON.stringify([v.asked.map((q) => [q.id, q.away]), v.waits.map((w) => [w.id, w.title, w.blocked]), v.working.map((w) => [w.agent.name, w.agent.project, w.doing]), v.today.map((w) => [w.id, w.title, w.due]), waiting.done.map((n) => [key(n), n.done, agentOf(n)?.title]), [...open], [...unfolded], [...waiting.away], waiting.loaded, store.loaded, !agents.length]);
     if (signature === painted) return;
     painted = signature;
     const focused = col.contains(document.activeElement) ? document.activeElement.closest("[data-id]")?.dataset.id : null;
+    const onClear = document.activeElement?.matches(".now-clear");
     const kept = new Map([...col.querySelectorAll(".now-ask")].map((row) => [row.dataset.id, row]));
     // Calm only when there is nothing for the person to do, a task due today or before included.
     const quiet = !v.asked.length && !v.waits.length && !v.failed.length && !v.today.length;
@@ -230,9 +240,11 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
       const all = unfolded.has(day), shown = all ? rows : rows.slice(0, ROWS);
       const words = { [dayFrom(0)]: "Done today", [dayFrom(-1)]: "Done yesterday" }[day] || dueWords(day);
       section(`done:${day}`, words, [...shown.map(([latest, ...more]) => doneRow(latest, more)),
-        rows.length > ROWS ? h("button.now-link.now-all", { type: "button", "data-id": day, onclick: () => { unfolded[all ? "delete" : "add"](day); draw(); } }, all ? "Show less" : `${rows.length - ROWS} more`) : null].filter(Boolean));
+        rows.length > ROWS ? h("button.now-link.now-all", { type: "button", "data-id": day, onclick: () => { flip(day); } }, all ? "Show less" : `${rows.length - ROWS} more`) : null].filter(Boolean));
     }
-    if (focused) (col.querySelector(`[data-id="${CSS.escape(focused)}"] button, button[data-id="${CSS.escape(focused)}"]`) || col.querySelector("button"))?.focus({ preventScroll: true });
+    const held = focused && onClear && col.querySelector(`[data-id="${CSS.escape(focused)}"] > .now-clear`);
+    if (held) held.focus({ preventScroll: true });
+    else if (focused) (col.querySelector(`[data-id="${CSS.escape(focused)}"] button, button[data-id="${CSS.escape(focused)}"]`) || col.querySelector("button"))?.focus({ preventScroll: true });
   }
 
   async function refresh() {

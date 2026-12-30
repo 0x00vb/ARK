@@ -3,8 +3,9 @@
 //! A computer that joins a runtime gives it a hub token ([`crate::access::Tokens::create_hub`]),
 //! never an owner token. With it the runtime follows the computer, holds chats there, sends
 //! the person's messages to its agents, hands work on, and answers what this computer asked.
-//! It cannot change settings, permissions, tools, sign-ins, keys or tokens. On a chat this
-//! computer anchors for the hub it does the person's work as they do here (ADR 0170).
+//! It cannot change settings, saved permissions, tools, sign-ins, keys or tokens. It may set an
+//! agent's permission (ADR 0181, "Another computer of the person"). On a chat this computer
+//! anchors for the hub it does the person's work as they do here (ADR 0170).
 //!
 //! | Rule | Why |
 //! |---|---|

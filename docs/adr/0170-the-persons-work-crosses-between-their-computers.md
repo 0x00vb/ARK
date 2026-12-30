@@ -17,7 +17,7 @@ The refusal protected nothing. The same caller already opened a Terminal and wro
 | Topic | Rule |
 |---|---|
 | Work crosses | Agents, tasks, notes, schedules, folders, files, terminals, processes and browsers are read and changed from any of the person's computers, in both directions |
-| What stays | What a computer trusts and shows: saved permissions, skills, tools, extensions, sign-ins, keys, settings, the screen. Approvals from another computer stay once or no |
+| What stays | What a computer trusts and shows: saved permissions, skills, tools, extensions, sign-ins, keys, settings, the screen. Approvals from another computer stay once or no. An agent's own permission is not one of these: see the amendment below |
 | One list | `hub_scope::crosses` is a `match` over `ResourceOperationKind` with no wildcard. A new operation does not compile until someone decides |
 | Where | A change needs a chat this computer anchors for the hub, as Files and the Terminal do. Reads and messages stay open on any chat the hub holds |
 | Same call, same words | `folder_board` and `folder_schedule` take `place` for every operation. `BoardNew` and `ScheduleSet` are new; `BoardRename` takes a whole `change`. `read_only` is gone from both answers |
@@ -41,7 +41,16 @@ answer would run twice. A message to an agent goes as `SubmitTask`, which has on
 | Option | Why not |
 |---|---|
 | Add `terminate_agent` to the lists | The next operation would fail the same way |
-| Let every operation cross | Permissions and the screen are what a computer decides for itself |
+| Let every operation cross | Saved permissions and the screen are what a computer decides for itself (an agent's own permission: see the amendment below) |
 
 A schedule from another computer sets who, what and when. Its limits and the files it must leave
 (ADR 0154, 0159) are set where it runs: a call that carries them is refused.
+
+## Amendment 2026-12-30: an agent's permission
+
+The "What stays" row and the rejected option above are about what a computer saves as trusted.
+They do not cover an agent's own permission: ADR 0181, "Another computer of the person", says the
+runtime this computer joined may set it.
+
+The other way, as tested on 2026-12-30 (commit 86bdd2a2, not merged): a joined computer could also
+save a new agent in Auto on the hub and on a third computer, and turn an Ask-first agent to Auto.

@@ -91,16 +91,20 @@ impl ProcessTool {
         Ok(ActionOutput::json(out).with_command(vec![now.command.clone()]))
     }
 
-    fn list(&self, input: &Json) -> Result<ActionOutput, AdapterError> {
+    async fn list(&self, input: &Json) -> Result<ActionOutput, AdapterError> {
         if let Some(id) = input
             .get("id")
             .and_then(Json::as_str)
             .filter(|s| !s.is_empty())
         {
-            let info = self
-                .0
-                .get(id)
-                .ok_or_else(|| bad(LIST, format!("there is no process `{id}`")))?;
+            let info = match input.get("wait").and_then(Json::as_u64) {
+                Some(secs) => {
+                    let wait = Duration::from_secs(secs.min(MAX_WAIT));
+                    self.0.wait_end(id, wait).await
+                }
+                None => self.0.get(id),
+            }
+            .ok_or_else(|| bad(LIST, format!("there is no process `{id}`")))?;
             let mut out = info_json(&info);
             out["output"] = json!(self.0.output(id, READ_TAIL).unwrap_or_default());
             return Ok(ActionOutput::json(out));
@@ -190,13 +194,17 @@ impl Adapter for ProcessTool {
             })),
             ActionDescriptor::new(
                 LIST,
-                "The project processes: each one's state and address. With `id`, that one with the end of its output (errors, the address).",
+                "The project processes: each one's state and address. With `id`, that one with the end of its output (errors, the address). If a command must end before your next step, add `wait`.",
                 RiskTier::Observe,
             )
             .volatile()
+            .waits()
             .with_input_schema(json!({
                 "type": "object",
-                "properties": { "id": { "type": "string" } }
+                "properties": {
+                    "id": { "type": "string" },
+                    "wait": { "type": "integer", "description": format!("with `id`: seconds to wait for it to end, at most {MAX_WAIT}") }
+                }
             })),
             ActionDescriptor::new(
                 STOP,
@@ -219,7 +227,7 @@ impl Adapter for ProcessTool {
     ) -> ark_tools::Result<ActionOutput> {
         match action {
             START => self.start(&input, ctx).await,
-            LIST => self.list(&input),
+            LIST => self.list(&input).await,
             STOP => self.stop(&input).await,
             _ => Err(AdapterError::UnknownAction(action.into())),
         }
@@ -245,7 +253,7 @@ pub fn distill() -> ark_runtime::distill::Distiller {
         }
         if state_of(out) == Some(State::Running) && action == START {
             t.push_str(
-                "; no address answers yet (process.list with its id shows its output later)",
+                "; no address answers yet (process.list with its id shows its output later; add `wait` to answer when it ends)",
             );
         }
         if let Some(o) = out.get("output").and_then(Json::as_str).map(str::trim_end) {
@@ -277,6 +285,66 @@ fn line(p: &Json) -> String {
         _ => "running".into(),
     });
     t
+}
+
+#[cfg(all(test, unix))]
+mod wait_tests {
+    use super::*;
+    use crate::Shell;
+    use std::time::Instant;
+
+    async fn run(command: &str) -> (tempfile::TempDir, ProcessTool, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = Shell::fixed("/bin/sh", std::env::vars_os().collect());
+        let processes = Processes::with_shell(dir.path().join("store"), shell).unwrap();
+        let start = Start {
+            command: command.into(),
+            ..Default::default()
+        };
+        let id = processes.start(dir.path(), &start).await.unwrap().id;
+        (dir, ProcessTool(processes), id)
+    }
+
+    async fn state(tool: &ProcessTool, input: Json) -> Json {
+        let answer = tokio::time::timeout(Duration::from_secs(20), tool.list(&input));
+        answer.await.unwrap().unwrap().output["state"].clone()
+    }
+
+    #[tokio::test]
+    async fn a_wait_answers_when_the_command_ends() {
+        let (_dir, tool, id) = run("sleep 1").await;
+        assert_eq!(
+            state(&tool, json!({ "id": id, "wait": 60 })).await,
+            "exited"
+        );
+        assert!(tool.actions().iter().any(|a| a.waits));
+    }
+
+    #[tokio::test]
+    async fn a_wait_answers_at_its_limit_and_no_wait_at_once() {
+        let (_dir, tool, id) = run("sleep 60").await;
+        let at = Instant::now();
+        assert_eq!(state(&tool, json!({ "id": id })).await, "running");
+        assert!(at.elapsed() < Duration::from_secs(1));
+        let at = Instant::now();
+        assert_eq!(
+            state(&tool, json!({ "id": id, "wait": 1 })).await,
+            "running"
+        );
+        assert!(at.elapsed() >= Duration::from_secs(1));
+        tool.0.stop_all().await;
+    }
+
+    #[tokio::test]
+    async fn a_stop_ends_a_wait() {
+        let (_dir, tool, id) = run("sleep 60").await;
+        let stop = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            tool.0.stop(&id).await;
+        };
+        let (state, ()) = tokio::join!(state(&tool, json!({ "id": id, "wait": 60 })), stop);
+        assert_eq!(state, "stopped");
+    }
 }
 
 #[cfg(test)]
@@ -342,7 +410,7 @@ mod distill_tests {
         let out = json!({"id": "p1", "command": "npm run dev", "folder": "", "state": "running"});
         assert_eq!(
             distilled(START, out),
-            "p1 npm run dev: running; no address answers yet (process.list with its id shows its output later)"
+            "p1 npm run dev: running; no address answers yet (process.list with its id shows its output later; add `wait` to answer when it ends)"
         );
     }
 }

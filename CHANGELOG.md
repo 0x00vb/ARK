@@ -4,6 +4,7 @@
 
 ### Changed
 
+- An agent can wait for a command to end with one check, not many; the step says "Waiting for…".
 - A step that checks on a running command says which, where known: the tests or the build.
 
 ## [0.85.0] - 2026-12-30

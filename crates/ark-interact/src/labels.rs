@@ -496,7 +496,16 @@ impl ToolLabeler for ProcessNames {
         }
         let id = input.get("id")?.as_str()?;
         let command = self.0.upgrade()?.get(id)?.command;
-        Some(command_said(&command).1.into())
+        Some(checking(command_said(&command).1, input))
+    }
+}
+
+/// A check's words; one given a `wait` says it waits.
+fn checking(said: &str, input: &Value) -> String {
+    if input.get("wait").and_then(Value::as_u64).is_some() {
+        said.replacen("Checking on", "Waiting for", 1)
+    } else {
+        said.into()
     }
 }
 
@@ -924,7 +933,7 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
         ),
         PROCESS_LIST => match s("id") {
             "" => "Checking on the commands".into(),
-            _ => CHECKING.into(),
+            _ => checking(CHECKING, input),
         },
         PROCESS_STOP => "Stopping a command".into(),
         ark_exec::RUN => purpose(input).map_or_else(|| "Running code".into(), |p| clip(&p, 80)),
@@ -1394,6 +1403,8 @@ mod tests {
         let l = Labels::new(Vec::new());
         let id = json!({ "id": "p1" });
         assert_eq!(l.call_label("process.list", &id), "Checking on a command");
+        let wait = json!({ "id": "p1", "wait": 60 });
+        assert_eq!(l.call_label("process.list", &wait), "Waiting for a command");
         assert_eq!(l.call_label("process.stop", &id), "Stopping a command");
         assert_eq!(
             l.result_detail("process.start", true, "p1 grep \"a: b\" x: ended, exit 0"),
@@ -1770,6 +1781,9 @@ mod tests {
             };
             let id = processes.start(dir.path(), &start).await.unwrap().id;
             assert_eq!(label(&id), said, "{command}");
+            let waiting = l.call_label("process.list", &json!({ "id": id, "wait": 60 }));
+            let expected = said.replace("Checking on", "Waiting for");
+            assert_eq!(waiting, expected, "{command}");
         }
         assert_eq!(label("gone"), "Checking on a command");
         processes.stop_all().await;

@@ -62,7 +62,9 @@ async function fixture(run, { width = 1180, coarse = false, list = items(), team
     if (path === "/session") return json({ signed_in: true, pairing: false });
     if (path === "/events") { res.writeHead(200, { "content-type": "text/event-stream" }); res.write(": ready\n\n"); stream = res; return; }
     if (path === "/rpc") {
-      let body = ""; for await (const chunk of req) body += chunk;
+      let body = "";
+      // The page may close while it asks.
+      try { for await (const chunk of req) body += chunk; } catch { return; }
       const { method, params } = JSON.parse(body);
       calls.push({ method, params });
       try { return json({ ok: true, result: rpc[method] ? await rpc[method](params) : null }); } catch (error) { return json({ ok: false, error: error.message }); }

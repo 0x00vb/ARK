@@ -3740,8 +3740,8 @@ test("a task on the board of a chat's computer, with no agent of this folder the
     await page.locator(".popover.open [role=menuitemradio]", { hasText: "In progress" }).click();
     const changed = await boardCall(page, control, (c) => c.op === "change");
     assert.deepEqual([changed?.project, changed?.input.change.state], ["laptop/a", "doing"]);
-    await page.locator(".bd-card", { hasText: "Call the bank" }).focus();
-    await page.keyboard.press("Backspace");
+    await page.getByRole("button", { name: "More work actions" }).click();
+    await page.locator(".bd-p-delete").click();
     await page.locator("#toast button", { hasText: "Undo" }).waitFor();
     await page.reload();
     assert.equal((await boardCall(page, control, (c) => c.op === "remove"))?.project, "laptop/a");

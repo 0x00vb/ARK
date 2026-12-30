@@ -6270,7 +6270,9 @@ impl Host {
                 }
                 match self.approvals.lock().unwrap().remove(&id) {
                     Some((shown, reply)) => {
-                        let _ = reply.send(decision);
+                        reply
+                            .send(decision)
+                            .map_err(|_| anyhow::anyhow!("that approval is no longer pending"))?;
                         if decision == ApprovalDecision::Deny {
                             let request = &shown["request"];
                             if let (Some(task), Some(class)) =

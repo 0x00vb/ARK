@@ -1181,11 +1181,99 @@ async fn a_question_survives_a_restart_and_its_answer_runs_the_call_once() {
     assert!(m.texts().is_empty());
 
     o.answer("t-dead0005", ApprovalDecision::AllowOnce).unwrap();
+    assert!(o
+        .answer("t-dead0005", ApprovalDecision::AllowAlways)
+        .is_err());
     let done = o.wait("t-dead0005").await.unwrap();
     assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
     assert_eq!(r.runs.load(Ordering::SeqCst), 1);
     assert_eq!(asked.load(Ordering::SeqCst), 0, "the kept answer was used");
     assert!(m.texts()[0].contains("the person allowed it"));
+}
+
+/// A window's card, answered "Always allow" when the test taps it.
+struct Card(Arc<Notify>);
+#[async_trait::async_trait]
+impl Approver for Card {
+    async fn decide(&self, _: &ApprovalRequest) -> ApprovalDecision {
+        self.0.notified().await;
+        ApprovalDecision::AllowAlways
+    }
+}
+
+/// A task whose question waits, with `approver` as the window.
+async fn asking(
+    approver: Arc<dyn Approver>,
+) -> (Restarts, Orchestrator, Arc<ApprovalGate>, String) {
+    let r = Restarts::new();
+    let m = Script::new(
+        "m",
+        vec![
+            calls(vec![("doc.save", json!({"text": "a"}))]),
+            answer("end"),
+        ],
+    );
+    let gate = Arc::new(ApprovalGate::new(approver));
+    let o = r.orch(&m, Some(gate.clone()));
+    o.spawn(AgentSpec::new("w").model("m").tools(["doc.*"]))
+        .await
+        .unwrap();
+    let id = o.submit("w", TaskSpec::new("save a")).unwrap();
+    while o.questions().is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    (r, o, gate, id)
+}
+
+fn said(o: &Orchestrator, id: &str, d: ApprovalDecision) -> Result<(), String> {
+    o.answer(id, d).map_err(|e| e.to_string())
+}
+
+#[tokio::test]
+async fn the_first_answer_to_a_question_wins_and_a_later_one_keeps_nothing() {
+    use ApprovalDecision::{AllowAlways, AllowOnce, Deny};
+    for (first, second) in [
+        (Deny, AllowAlways),
+        (AllowAlways, Deny),
+        (AllowOnce, AllowOnce),
+    ] {
+        let (r, o, gate, id) = asking(Arc::new(Nobody(Default::default()))).await;
+        said(&o, &id, first).unwrap();
+        assert_eq!(said(&o, &id, second), Err("Already answered".into()));
+        o.wait(&id).await.unwrap();
+        assert_eq!(
+            gate.is_granted("doc.save"),
+            first == AllowAlways,
+            "{first:?}"
+        );
+        assert_eq!(
+            r.runs.load(Ordering::SeqCst) == 1,
+            first != Deny,
+            "{first:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_window_tap_after_another_client_said_no_changes_nothing() {
+    let tap = Arc::new(Notify::new());
+    let (r, o, gate, id) = asking(Arc::new(Card(tap.clone()))).await;
+    said(&o, &id, ApprovalDecision::Deny).unwrap();
+    tap.notify_one();
+    o.wait(&id).await.unwrap();
+    assert!(!gate.is_granted("doc.save"));
+    assert_eq!(r.runs.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn an_answer_after_the_task_was_cancelled_is_refused_and_keeps_nothing() {
+    let (r, o, gate, id) = asking(Arc::new(Nobody(Default::default()))).await;
+    o.cancel(&id).unwrap();
+    assert!(said(&o, &id, ApprovalDecision::AllowAlways).is_err());
+    o.wait(&id).await.unwrap();
+    assert!(!gate.is_granted("doc.save"));
+    assert_eq!(r.runs.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

@@ -4,6 +4,7 @@
 
 ### Breaking
 
+- `ark_orchestrate::OrchError` has a new variant, `AlreadyAnswered`.
 - `ark_orchestrate::OrchError` has a new variant, `InProgress`: a run works on the item.
 - `ark_ui::copy`: `changes` takes a `Side`, `apply` takes a `How`, and `Applied` has a new field, `gone`.
 
@@ -22,6 +23,7 @@
 
 ### Fixed
 
+- A question answered in one place stays answered: a second answer from another window or phone changes nothing and no longer keeps "Always allow" after a "Not now". An answer that arrives while ARK is closing is refused and the question stays open.
 - The waiting list stays as fast as on the first day: it reads what is unfinished and the last 7 days, not every task ever run (`ark_store::Store::records_in_states`, which nothing called, is now `tasks_open_or_since`).
 - One damaged task record no longer stops Work from loading: it is skipped, logged with its id and left in the store, and its item is given to nobody else.
 - When ARK's account service cannot be reached, everything waiting for it gets that answer

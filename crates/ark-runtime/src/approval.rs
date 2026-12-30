@@ -188,9 +188,19 @@ impl ApprovalGate {
     /// Resolve a request: a granted class passes without asking; otherwise the approver
     /// decides, and an `AllowSession` answer is remembered.
     pub async fn check(&self, request: &ApprovalRequest) -> ApprovalDecision {
+        self.check_settled(request, |answered| answered).await
+    }
+
+    /// [`check`](Self::check) for a question that can also be answered elsewhere: `settle`
+    /// turns the approver's answer into the one that stands, before anything is kept.
+    pub async fn check_settled(
+        &self,
+        request: &ApprovalRequest,
+        settle: impl FnOnce(ApprovalDecision) -> ApprovalDecision + Send,
+    ) -> ApprovalDecision {
         if request.ask_each_time {
             // Only this call, whatever the answer said.
-            return match self.approver.decide(request).await {
+            return match settle(self.approver.decide(request).await) {
                 ApprovalDecision::Deny => ApprovalDecision::Deny,
                 _ => ApprovalDecision::AllowOnce,
             };
@@ -213,7 +223,7 @@ impl ApprovalGate {
         if just_declined {
             return ApprovalDecision::Deny;
         }
-        let decision = self.approver.decide(request).await;
+        let decision = settle(self.approver.decide(request).await);
         if sign_in && decision == ApprovalDecision::Deny {
             let mut declined = self.declined.lock().unwrap();
             declined.insert(request.class.clone(), Instant::now());

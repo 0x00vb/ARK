@@ -902,18 +902,24 @@ impl Orchestrator {
                 .tasks
                 .get_mut(task)
                 .ok_or_else(|| OrchError::UnknownTask(task.into()))?;
+            let stopped = t.stop.as_ref().is_some_and(|s| *s != Stop::Suspend);
             let q = t
                 .record
                 .question
-                .clone()
-                .filter(|q| q.open() && !t.record.state.is_final())
+                .as_mut()
+                .filter(|_| !stopped && !t.record.state.is_final())
                 .ok_or_else(|| OrchError::NotAllowed(format!("task {task} waits for no answer")))?;
             if expected.is_some_and(|expected| q.id != expected) {
                 return Err(OrchError::NotAllowed(
                     "that approval is no longer pending".into(),
                 ));
             }
-            (t.answer.take(), q, t.answered.clone())
+            if !q.open() {
+                return Err(OrchError::AlreadyAnswered);
+            }
+            // Settled under the state lock: only this answer goes on (see `Inner::settle`).
+            q.answer = Some(decision);
+            (t.answer.take(), q.clone(), t.answered.clone())
         };
         if let Some(tx) = live {
             if tx.send(decision).is_ok() {
@@ -4486,12 +4492,28 @@ impl Inner {
     pub(crate) fn close_question(&self, task: &str) -> bool {
         let mut st = self.state.lock().unwrap();
         st.tasks.get_mut(task).is_some_and(|t| {
-            let waits = t.answer.take().is_some();
+            let open = t.record.question.as_ref().is_some_and(Question::open);
+            let waits = open && t.answer.take().is_some();
             if waits {
                 t.record.question = None;
             }
             waits
         })
+    }
+
+    /// The answer that stands for `question`, asked by a window at the same time as by the
+    /// task: the first one settled, else `decision`. Every answer is settled under the state
+    /// lock alone, with no other lock taken while it is held, so it cannot deadlock. A question
+    /// that is gone allows nothing.
+    fn settle(&self, task: &str, question: &str, decision: ApprovalDecision) -> ApprovalDecision {
+        let mut st = self.state.lock().unwrap();
+        st.tasks
+            .get_mut(task)
+            .and_then(|t| t.record.question.as_mut())
+            .filter(|q| q.id == question)
+            .map_or(ApprovalDecision::Deny, |q| {
+                *q.answer.get_or_insert(decision)
+            })
     }
 
     /// The person answered the question the task's run waits on.
@@ -7802,7 +7824,7 @@ impl Approver for OnBehalf {
         let (question, mut answer) = self.orch.ask(&self.task, &self.agent, &r).await;
         let decision = tokio::select! {
             biased;
-            d = self.gate.check(&r) => d,
+            d = self.gate.check_settled(&r, |d| self.orch.settle(&self.task, &question, d)) => d,
             Ok(d) = &mut answer => {
                 // Answered through the orchestrator (another client, the terminal).
                 self.gate.remember(&r, d);

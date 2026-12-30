@@ -105,6 +105,9 @@ pub enum OrchError {
     /// A run works on the item: it changes hands or status when that ends.
     #[error("{0}")]
     InProgress(String),
+    /// An earlier answer settled the question: this one changed nothing and kept no grant.
+    #[error("Already answered")]
+    AlreadyAnswered,
     /// An item's description was written longer than it holds; nothing was saved.
     #[error("a description holds at most {limit} characters; shorten it")]
     DescriptionTooLong { limit: usize },

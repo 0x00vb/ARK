@@ -145,8 +145,8 @@ pub enum Refused {
     },
     /// The same owner runs too many already: these.
     Limit(Vec<String>),
-    /// Too many run on this computer, for everyone.
-    Full(usize),
+    /// Too many run on this computer, for everyone. These are the same owner's.
+    Full(Vec<String>),
     /// The folder is not inside the project, or does not exist.
     Folder(String),
     Spawn(std::io::Error),
@@ -178,9 +178,14 @@ impl std::fmt::Display for Refused {
                 yours.len(),
                 yours.join(", ")
             ),
-            Refused::Full(n) => write!(
+            Refused::Full(yours) if yours.is_empty() => write!(
                 f,
-                "{n} commands run already on this computer, most of them not yours. Wait for one of yours to end, or try again in a minute; do not stop one you did not start"
+                "{TOTAL} commands run already on this computer, none of them yours. Try again in a minute; do not stop one you did not start"
+            ),
+            Refused::Full(yours) => write!(
+                f,
+                "{TOTAL} commands run already on this computer. Yours: {}. Wait for one of those to end, or try again in a minute; do not stop one you did not start",
+                yours.join(", ")
             ),
             Refused::Folder(why) => write!(f, "{why}"),
             Refused::Spawn(e) => write!(f, "could not start: {e}"),
@@ -499,7 +504,7 @@ impl Processes {
                 return Err(Refused::Limit(yours));
             }
             if running().count() >= TOTAL {
-                return Err(Refused::Full(TOTAL));
+                return Err(Refused::Full(yours));
             }
         }
         let env = self.inner.shell.env().await;

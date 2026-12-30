@@ -211,10 +211,12 @@ async fn at_most_forty_run_on_the_computer() {
         owner: Some("new".into()),
         ..start("sleep 399")
     };
-    assert!(matches!(
-        p.start(dir.path(), &one).await,
-        Err(Refused::Full(40))
-    ));
+    let refused = p.start(dir.path(), &one).await.unwrap_err();
+    assert!(matches!(&refused, Refused::Full(yours) if yours.is_empty()));
+    assert!(
+        refused.to_string().contains("none of them yours"),
+        "{refused}"
+    );
     p.stop_all().await;
 }
 

@@ -139,6 +139,7 @@ struct Fake {
     name: &'static str,
     actions: Vec<ActionDescriptor>,
     ran: Arc<Mutex<Vec<String>>>,
+    owners: Arc<Mutex<Vec<Option<String>>>>,
     after: After,
 }
 
@@ -153,8 +154,14 @@ impl Adapter for Fake {
     fn actions(&self) -> Vec<ActionDescriptor> {
         self.actions.clone()
     }
-    async fn run(&self, action: &str, _: Value, _: &RunCtx<'_>) -> ark_tools::Result<ActionOutput> {
+    async fn run(
+        &self,
+        action: &str,
+        _: Value,
+        ctx: &RunCtx<'_>,
+    ) -> ark_tools::Result<ActionOutput> {
         self.ran.lock().unwrap().push(action.to_string());
+        self.owners.lock().unwrap().push(ctx.owner.clone());
         let after = self.after.lock().unwrap().take();
         if let Some(act) = after {
             act.await;
@@ -187,6 +194,8 @@ struct World {
     o: Orchestrator,
     m: Arc<Model>,
     ran: Arc<Mutex<Vec<String>>>,
+    /// Who made each call in `ran`.
+    owners: Arc<Mutex<Vec<Option<String>>>>,
     asked: Arc<Mutex<Vec<String>>>,
     after: After,
 }
@@ -197,6 +206,7 @@ fn world(hold: bool) -> World {
 
 fn world_with(hold: bool, wait: bool) -> World {
     let ran = Arc::new(Mutex::new(Vec::new()));
+    let owners = Arc::new(Mutex::new(Vec::new()));
     let asked = Arc::new(Mutex::new(Vec::new()));
     let after = After::default();
     let m = Arc::new(Model {
@@ -241,6 +251,7 @@ fn world_with(hold: bool, wait: bool) -> World {
             name,
             actions,
             ran: ran.clone(),
+            owners: owners.clone(),
             after: after.clone(),
         }));
     }
@@ -262,6 +273,7 @@ fn world_with(hold: bool, wait: bool) -> World {
         o,
         m,
         ran,
+        owners,
         asked,
         after,
     }
@@ -338,6 +350,32 @@ async fn the_owners_sequence_in_an_auto_chat_asks_nothing() {
         .unwrap();
     assert_eq!(w.ran(), strs(&REPLAY));
     assert_eq!(w.asked(), Vec::<String>::new());
+}
+
+/// The limit of running commands is per chat, so each call says whose it is.
+#[tokio::test]
+async fn a_call_names_the_chat_it_is_made_in_and_the_same_one_next_time() {
+    let w = world(false);
+    w.agent("ceo", |s| s.allow_mutate(true)).await;
+    w.agent("cto", |s| s.allow_mutate(true)).await;
+    let (one, two) = (
+        w.chat("ceo", ExecutionMode::Auto),
+        w.chat("ceo", ExecutionMode::Auto),
+    );
+    for spec in [
+        said("zzrun").thread(&one),
+        said("zzrun").thread(&two),
+        said("zzrun again").thread(&one),
+    ] {
+        w.o.run("ceo", spec).await.unwrap();
+    }
+    w.o.run("cto", said("zzrun")).await.unwrap();
+    let owners = w.owners.lock().unwrap().clone();
+    assert_eq!(owners.len(), 4);
+    assert!(owners.iter().all(Option::is_some), "{owners:?}");
+    assert_eq!(owners[0], owners[2]);
+    let different: std::collections::HashSet<_> = owners.iter().collect();
+    assert_eq!(different.len(), 3, "{owners:?}");
 }
 
 #[tokio::test]

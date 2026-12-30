@@ -71,6 +71,7 @@ impl ProcessTool {
                 .and_then(Json::as_u64)
                 .and_then(|p| u16::try_from(p).ok()),
             open: input.get("open").and_then(Json::as_str).map(str::to_string),
+            owner: ctx.owner.clone(),
         };
         let wait = input
             .get("wait")

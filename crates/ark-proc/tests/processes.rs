@@ -171,21 +171,76 @@ async fn the_same_command_in_the_same_folder_is_one_process() {
 }
 
 #[tokio::test]
-async fn at_most_eight_run_at_once() {
+async fn one_chat_runs_eight_at_once_and_takes_no_room_from_another() {
     let dir = tempfile::tempdir().unwrap();
     let p = service(dir.path());
+    let by = |owner: &str, cmd: &str| Start {
+        owner: Some(owner.into()),
+        ..start(cmd)
+    };
+    let mut first = Vec::new();
     for i in 0..8 {
-        p.start(dir.path(), &start(&format!("sleep 30{i}")))
-            .await
-            .unwrap();
+        let cmd = format!("sleep 30{i}");
+        first.push(p.start(dir.path(), &by("a", &cmd)).await.unwrap().id);
     }
-    assert!(matches!(
-        p.start(dir.path(), &start("sleep 309")).await,
-        Err(Refused::Limit(8))
-    ));
+    // It hears its own commands, never another's.
+    let other = p.start(dir.path(), &by("b", "sleep 310")).await.unwrap();
+    let refused = p
+        .start(dir.path(), &by("a", "sleep 309"))
+        .await
+        .unwrap_err();
+    assert!(matches!(&refused, Refused::Limit(yours) if *yours == first));
+    assert!(!refused.to_string().contains(&format!("{},", other.id)));
     p.stop_all().await;
     assert!(p.start(dir.path(), &start("sleep 309")).await.is_ok());
     p.stop_all().await;
+}
+
+#[tokio::test]
+async fn at_most_forty_run_on_the_computer() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = service(dir.path());
+    for i in 0..40 {
+        let one = Start {
+            owner: Some(format!("w{}", i / 8)),
+            ..start(&format!("sleep 3{i:02}"))
+        };
+        p.start(dir.path(), &one).await.unwrap();
+    }
+    let one = Start {
+        owner: Some("new".into()),
+        ..start("sleep 399")
+    };
+    assert!(matches!(
+        p.start(dir.path(), &one).await,
+        Err(Refused::Full(40))
+    ));
+    p.stop_all().await;
+}
+
+#[tokio::test]
+async fn the_output_of_an_ended_command_outlives_the_commands_of_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = service(dir.path());
+    let run = |owner: &str, cmd: String| {
+        let one = Start {
+            owner: Some(owner.into()),
+            ..start(&cmd)
+        };
+        let p = &p;
+        let root = dir.path().to_path_buf();
+        async move {
+            let id = p.start(&root, &one).await.unwrap().id;
+            p.wait_end(&id, Duration::from_secs(10)).await.unwrap();
+            id
+        }
+    };
+    let mine = run("a", "echo mine".into()).await;
+    for i in 0..12 {
+        run("b", format!("echo {i}")).await;
+    }
+    assert!(p.get(&mine).is_some());
+    assert_eq!(p.list().len(), 1 + 9, "eight ended of b, and its last");
 }
 
 #[tokio::test]
@@ -435,6 +490,27 @@ mod answers {
         fn read(&self, id: &ark_core::ArtifactId) -> ark_tools::Result<Vec<u8>> {
             Err(ark_tools::AdapterError::ArtifactNotFound(id.to_string()))
         }
+    }
+
+    /// Two agents' chats through the tool: each has its own eight.
+    #[tokio::test]
+    async fn each_chat_has_its_own_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = ark_proc::ProcessTool(service(dir.path()));
+        let blobs = NoBlobs;
+        let start = async |owner: &str, secs: usize| {
+            let mut ctx = RunCtx::new(&blobs).with_owner(Some(owner.into()));
+            ctx.workspace = Some(dir.path().to_path_buf());
+            let input = serde_json::json!({ "command": format!("sleep {secs}"), "wait": 0 });
+            tool.run(ark_proc::START, input, &ctx).await
+        };
+        for i in 0..8 {
+            start("ceo", 300 + i).await.unwrap();
+        }
+        let refused = start("ceo", 308).await.err().unwrap().to_string();
+        assert!(refused.contains("8 of your commands"), "{refused}");
+        start("cto", 309).await.unwrap();
+        tool.0.stop_all().await;
     }
 
     async fn answer(command: &str, wait: u64) -> String {

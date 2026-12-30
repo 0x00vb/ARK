@@ -39,9 +39,11 @@ pub use tool::{distill, ProcessTool, LIST, START, STOP};
 
 /// Output kept per process, for the window and the agent.
 const KEEP: usize = 256 * 1024;
-/// Processes running at once in one runtime.
+/// Processes that one owner (a chat) runs at once.
 const LIMIT: usize = 8;
-/// Exited processes kept in the list.
+/// Processes that run at once for everyone. Also how many ended ones stay in the list.
+const TOTAL: usize = 40;
+/// Ended processes of one owner kept in the list.
 const KEEP_EXITED: usize = 8;
 /// From SIGTERM to SIGKILL.
 const STOP_GRACE: Duration = Duration::from_secs(5);
@@ -112,6 +114,23 @@ pub struct Start {
     pub port: Option<u16>,
     /// A path (or local address) to show the person once ready.
     pub open: Option<String>,
+    /// The chat it is started from: each has a limit of its own. `None`: the person, or ARK.
+    pub owner: Option<String>,
+}
+
+/// Drop the oldest ended ones among `these`, past the `keep` newest.
+fn forget(procs: &mut Vec<Arc<Proc>>, keep: usize, these: impl Fn(&Proc) -> bool) {
+    let ended = |p: &Proc| these(p) && !p.running();
+    let mut drop = procs
+        .iter()
+        .filter(|p| ended(p))
+        .count()
+        .saturating_sub(keep);
+    procs.retain(|p| {
+        let goes = drop > 0 && ended(p);
+        drop -= usize::from(goes);
+        !goes
+    });
 }
 
 /// Why a start did not start anything.
@@ -124,8 +143,10 @@ pub enum Refused {
         /// Why the last install of that tool failed (exit, end of its output), when one did.
         failed: Option<String>,
     },
-    /// Too many run already.
-    Limit(usize),
+    /// The same owner runs too many already: these.
+    Limit(Vec<String>),
+    /// Too many run on this computer, for everyone.
+    Full(usize),
     /// The folder is not inside the project, or does not exist.
     Folder(String),
     Spawn(std::io::Error),
@@ -151,7 +172,16 @@ impl std::fmt::Display for Refused {
                 f,
                 "`{program}` is not installed on this computer, and ARK does not know how to install it. Tell the person what is missing."
             ),
-            Refused::Limit(n) => write!(f, "{n} processes run already; stop one first (process.list)"),
+            Refused::Limit(yours) => write!(
+                f,
+                "{} of your commands run already: {}. Wait for one to end (process.list with its id and `wait`), or stop one you no longer need",
+                yours.len(),
+                yours.join(", ")
+            ),
+            Refused::Full(n) => write!(
+                f,
+                "{n} commands run already on this computer, most of them not yours. Wait for one of yours to end, or try again in a minute; do not stop one you did not start"
+            ),
             Refused::Folder(why) => write!(f, "{why}"),
             Refused::Spawn(e) => write!(f, "could not start: {e}"),
             Refused::Empty => write!(f, "`command` is the command line to run"),
@@ -165,6 +195,7 @@ struct Proc {
     command: String,
     root: PathBuf,
     folder: String,
+    owner: Option<String>,
     pid: u32,
     started: SystemTime,
     port: Option<u16>,
@@ -457,16 +488,19 @@ impl Processes {
         if let Some(same) = self.running_like(root, &folder, &command) {
             return Ok(same);
         }
-        let running = self
-            .inner
-            .procs
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|p| p.running())
-            .count();
-        if running >= LIMIT {
-            return Err(Refused::Limit(LIMIT));
+        {
+            let procs = self.inner.procs.lock().unwrap();
+            let running = || procs.iter().filter(|p| p.running());
+            let yours: Vec<String> = running()
+                .filter(|p| p.owner == req.owner)
+                .map(|p| p.id.clone())
+                .collect();
+            if yours.len() >= LIMIT {
+                return Err(Refused::Limit(yours));
+            }
+            if running().count() >= TOTAL {
+                return Err(Refused::Full(TOTAL));
+            }
         }
         let env = self.inner.shell.env().await;
         if let Some(program) = shell::program_of(&command) {
@@ -518,6 +552,7 @@ impl Processes {
             command,
             root: root.to_path_buf(),
             folder,
+            owner: req.owner.clone(),
             pid,
             started: SystemTime::now(),
             port: req.port,
@@ -534,16 +569,8 @@ impl Processes {
         {
             let mut procs = self.inner.procs.lock().unwrap();
             procs.push(proc.clone());
-            // Forget the oldest that ended, past what is kept.
-            let ended: Vec<String> = procs
-                .iter()
-                .filter(|p| !p.running())
-                .map(|p| p.id.clone())
-                .collect();
-            if ended.len() > KEEP_EXITED {
-                let drop: Vec<&String> = ended.iter().take(ended.len() - KEEP_EXITED).collect();
-                procs.retain(|p| !drop.contains(&&p.id));
-            }
+            forget(&mut procs, KEEP_EXITED, |p| p.owner == req.owner);
+            forget(&mut procs, TOTAL, |_| true);
         }
         self.record();
         let _ = self.inner.events.send(Event::Started {

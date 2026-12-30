@@ -589,6 +589,7 @@ impl Ark {
         let engine = Arc::new(
             engine
                 .for_work(session.work_of(session.turn_count()))
+                .owned_by(owner)
                 .continuing(works),
         );
         let harness = harness

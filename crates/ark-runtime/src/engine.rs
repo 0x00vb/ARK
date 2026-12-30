@@ -60,6 +60,8 @@ pub struct Engine {
     /// The work this engine's calls are made for ([`Invocation::work`]), set by
     /// [`for_work`](Engine::for_work). Kept by the engines scoped from it.
     work: Option<String>,
+    /// Who makes this engine's calls ([`owned_by`](Engine::owned_by)).
+    owner: Option<String>,
     /// Earlier runs of that work this one continues ([`continuing`](Engine::continuing)).
     continues: Vec<String>,
     /// What the agent said when it made the calls this engine runs ([`narrating`](Engine::narrating)).
@@ -194,6 +196,7 @@ impl Engine {
             pictures: Arc::default(),
             shown: Arc::default(),
             work: None,
+            owner: None,
             continues: Vec::new(),
             narration: None,
             guard: None,
@@ -219,6 +222,7 @@ impl Engine {
             pictures: self.pictures.clone(),
             shown: self.shown.clone(),
             work: self.work.clone(),
+            owner: self.owner.clone(),
             continues: self.continues.clone(),
             narration: self.narration.clone(),
             guard: self.guard.clone(),
@@ -252,6 +256,7 @@ impl Engine {
             pictures: self.pictures.clone(),
             shown: self.shown.clone(),
             work: Some(work.into()),
+            owner: self.owner.clone(),
             continues: self.continues.clone(),
             narration: self.narration.clone(),
             guard: self.guard.clone(),
@@ -275,6 +280,12 @@ impl Engine {
             }
         });
         e
+    }
+
+    /// This engine, telling the tools who makes its calls ([`RunCtx::owner`](ark_tools::RunCtx)).
+    pub fn owned_by(mut self, owner: impl Into<String>) -> Engine {
+        self.owner = Some(owner.into());
+        self
     }
 
     /// This engine, telling the tools its work continues `works`, runs of it that stopped
@@ -1364,6 +1375,7 @@ impl Engine {
         let ctx = RunCtx::new(&blobs)
             .with_workspace(self.workspace_dir(project)?)
             .with_work(self.work.clone(), self.continues.clone())
+            .with_owner(self.owner.clone())
             .with_invocation(inv.id.as_str())
             .with_project(project.as_str())
             .with_commit_fence(fence)

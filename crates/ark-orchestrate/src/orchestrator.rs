@@ -5146,7 +5146,8 @@ impl Inner {
             self.engine.for_work(id).scoped_for(&scope, registry)
         } else {
             self.engine.scoped_for(&scope, registry)
-        };
+        }
+        .owned_by(owner_name);
         // The person sets whether an agent acts without asking, and that holds whoever sent the
         // work, a program outside ARK included (ADR 0163). An agent that asks gets no Auto
         // through another: not through a group, nor by work handed on in Ask first (ADR 0175).

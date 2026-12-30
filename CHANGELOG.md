@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `ark_proc::Start` has a new field, `owner`; `Refused::Limit` names the caller's own commands, and `Refused::Full` is new.
+
 ### Added
 
 - An agent can split a task over new chats of its own and join the results: up to 4 parts at once. They do no more than the chat they came from, and spend from its limit (ADR 0186).
@@ -13,6 +17,7 @@
 
 ### Fixed
 
+- Agents no longer refuse each other's commands: each chat runs up to 8 at once (40 on the computer), where 8 was the limit for everyone, and a refused one is told to wait or stop its own. The output of an ended command is no longer lost to other agents' commands.
 - Agents are now told to write to you, progress notes included, in the language of your latest message or their brief, unless told otherwise.
 
 ## [0.86.0] - 2026-12-30

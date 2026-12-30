@@ -272,6 +272,7 @@ async fn only_a_server_ark_started_is_offered() {
         folder: String::new(),
         port: Some(free),
         open: None,
+        owner: None,
     };
     let info = p
         .far

@@ -113,6 +113,9 @@ pub struct RunCtx<'a> {
     /// The work this call is made for (a conversation's turn), when the caller names one. An
     /// adapter that creates records of its own (a task) can keep it on them.
     pub work: Option<String>,
+    /// Who makes the call: the chat, or an agent's chat (`per_agent::Owner::name`). Stable from
+    /// one turn to the next, so an adapter can tell one's things from another's.
+    pub owner: Option<String>,
     /// Earlier work this call's work continues: runs of it that stopped before they finished.
     /// An adapter can take up a record they left open instead of making another.
     pub continues: Vec<String>,
@@ -133,6 +136,7 @@ impl<'a> RunCtx<'a> {
             blobs,
             workspace: None,
             work: None,
+            owner: None,
             continues: Vec::new(),
             invocation: None,
             project: None,
@@ -147,6 +151,11 @@ impl<'a> RunCtx<'a> {
     pub fn with_work(mut self, work: Option<String>, continues: Vec<String>) -> Self {
         self.work = work;
         self.continues = continues;
+        self
+    }
+    /// Name who makes this call.
+    pub fn with_owner(mut self, owner: Option<String>) -> Self {
+        self.owner = owner;
         self
     }
     /// Name the durable invocation which owns this call.

@@ -35,11 +35,12 @@ fn reply(text: &str, name: &str, args: Value) -> Completion {
 /// "zzloop": varied reads without end. "zzwork": 30 varied reads, then the answer. "zzshort": 2
 /// reads, then the answer. "zzsame": the same read without end. "zzwait": 8 identical waits, then
 /// the answer. "zzchange" and "zzgo on": a change, then reads without end. "zzsplit": a "zzwork"
-/// part, then the answer. Any other request is background work.
+/// part ("zzsplit same": a "zzsame" part), then the answer. Any other request is background work.
 struct Model {
     seen: Mutex<Vec<usize>>,
     loops: Mutex<usize>,
-    /// What each call of "zzchange", "zzgo on" and "zzsplit" was given.
+    /// What each call of "zzchange", "zzgo on" and "zzsplit" was given: for a "zzsplit" call
+    /// after its part, what the part came back with.
     briefs: Mutex<Vec<String>>,
     /// Called at the start of each model call.
     probe: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -88,8 +89,15 @@ impl Provider for Model {
             }
         }
         if said.contains("zzsplit") {
-            self.briefs.lock().unwrap().push(said);
-            let part = json!({ "to": "ceo", "objective": "zzwork part", "context": "all of it" });
+            let objective = if said.contains("zzsplit same") {
+                "zzsame part"
+            } else {
+                "zzwork part"
+            };
+            let told = messages.iter().rev().find(|m| m.tool_name.is_some());
+            let given = told.map_or(said, |m| m.content.clone());
+            self.briefs.lock().unwrap().push(given);
+            let part = json!({ "to": "ceo", "objective": objective, "context": "all of it" });
             return Ok(match results {
                 0 => reply("", "agents.delegate", part),
                 _ => reply("work done", "", json!({})),
@@ -490,6 +498,54 @@ async fn a_part_that_crosses_the_daily_cap_ends_the_run_it_was_split_from() {
         1,
         "the run asks the model nothing more"
     );
+}
+
+#[tokio::test]
+async fn a_part_does_not_start_once_the_daily_cap_is_reached_and_its_run_hears_why() {
+    // The run's first call spends the whole day, without crossing it.
+    let w = world_with(Some(15)).await;
+    let (_, run) = scheduled(&w, "ceo", TaskSpec::new("zzsplit scheduled")).await;
+    let part = w.o.wait(&run.children[0]).await.unwrap();
+    assert_eq!(*w.m.loops.lock().unwrap(), 0, "the part asked the model");
+    assert_eq!(part.state, TaskState::Failed);
+    assert!(
+        part.error
+            .as_deref()
+            .is_some_and(|e| e.starts_with("Daily token limit reached")),
+        "{:?}",
+        part.error
+    );
+    let told = w.m.briefs.lock().unwrap().last().cloned().unwrap();
+    assert!(told.contains(&part.error.unwrap()), "{told}");
+}
+
+#[tokio::test]
+async fn a_part_of_a_scheduled_run_is_watched_for_loops_within_what_the_run_has_left() {
+    let w = world().await;
+    let (_, run) = scheduled(&w, "ceo", TaskSpec::new("zzsplit same")).await;
+    let part = w.o.wait(&run.children[0]).await.unwrap();
+    assert_eq!(*w.m.loops.lock().unwrap(), 3, "as a scheduled run");
+    assert!(part.looped);
+    // No more than the run had left after the call that split it.
+    let left = Budget::unattended();
+    assert_eq!(part.budget.max_tokens, left.max_tokens.map(|n| n - 15));
+    assert_eq!(
+        part.budget.max_model_calls,
+        left.max_model_calls.map(|n| n - 1)
+    );
+}
+
+#[tokio::test]
+async fn a_part_of_a_persons_task_is_not_ended_by_the_loop_check() {
+    let w = world().await;
+    let chat = w.o.start_thread("ceo").unwrap();
+    let run =
+        w.o.run("ceo", said("zzsplit same").thread(&chat))
+            .await
+            .unwrap();
+    let part = w.o.wait(&run.children[0]).await.unwrap();
+    assert_eq!(*w.m.loops.lock().unwrap(), 6);
+    assert!(!part.looped);
 }
 
 #[tokio::test]

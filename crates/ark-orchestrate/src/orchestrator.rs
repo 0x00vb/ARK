@@ -4821,13 +4821,14 @@ impl Inner {
                 item,
             )
         };
-        let unattended = task.schedule.is_some();
+        let unattended = Self::is_scheduled(&self.state.lock().unwrap(), id);
         let mut task = task;
         if unattended {
             if let Some(error) = self.daily_limit_reached(&agent) {
                 return Attempt::Fatal(error);
             }
-            task.budget = crate::Budget::resolve(&task.budget, &agent.spec.budget);
+            let own = crate::Budget::resolve(&task.budget, &agent.spec.budget);
+            task.budget = Self::within_run(&self.state.lock().unwrap(), id, own);
             let resolved = task.budget.clone();
             self.update_task(id, |t| t.budget = resolved);
         }
@@ -5679,11 +5680,7 @@ impl Inner {
         {
             let mut st = self.state.lock().unwrap();
             parent = Self::split_from(&st, task);
-            // A part of a scheduled run is scheduled work, though only the run says so.
-            let scheduled = st
-                .tasks
-                .get(parent.as_deref().unwrap_or(task))
-                .is_some_and(|t| t.record.schedule.is_some());
+            let scheduled = Self::is_scheduled(&st, task);
             if let Some(t) = st.tasks.get_mut(task) {
                 let r = &mut t.record;
                 match &ev {
@@ -7446,15 +7443,60 @@ impl Inner {
             .flatten()
     }
 
+    /// Whether `task` is scheduled work: by its own schedule, or that of the run it is a part of.
+    fn is_scheduled(st: &State, task: &str) -> bool {
+        let run = Self::split_from(st, task);
+        st.tasks
+            .get(run.as_deref().unwrap_or(task))
+            .is_some_and(|t| t.record.schedule.is_some())
+    }
+
+    /// `budget`, and for a part never more than its run has left.
+    fn within_run(st: &State, task: &str, budget: crate::Budget) -> crate::Budget {
+        fn least<T: Ord>(a: Option<T>, b: Option<T>) -> Option<T> {
+            a.into_iter().chain(b).min()
+        }
+        let run = Self::split_from(st, task).and_then(|run| st.tasks.get(&run));
+        let (Some(run), Some(part)) = (run.map(|t| &t.record), st.tasks.get(task)) else {
+            return budget;
+        };
+        // Tokens are one pot for the run and its parts; this part's own are not gone from it.
+        let others = Self::tokens_spent(st, run) - part.record.usage.new_tokens();
+        let (max, used) = (&run.budget, &run.usage);
+        crate::Budget {
+            max_steps: least(
+                budget.max_steps,
+                max.max_steps.map(|n| n.saturating_sub(used.steps as usize)),
+            ),
+            max_tokens: least(
+                budget.max_tokens,
+                max.max_tokens.map(|n| n.saturating_sub(others)),
+            ),
+            max_model_calls: least(
+                budget.max_model_calls,
+                max.max_model_calls
+                    .map(|n| n.saturating_sub(used.model_calls)),
+            ),
+            // A limit on silence, not on the whole run: nothing of it is used up.
+            timeout_secs: least(budget.timeout_secs, max.timeout_secs),
+            ..budget
+        }
+    }
+
+    /// What `t` and its parts have spent.
+    fn tokens_spent(st: &State, t: &TaskRecord) -> u64 {
+        let parts = t.children.iter().filter(|c| Self::is_piece_in(st, c));
+        t.usage.new_tokens()
+            + parts
+                .filter_map(|c| Some(st.tasks.get(c)?.record.usage.new_tokens()))
+                .sum::<u64>()
+    }
+
     /// What is over `task`'s token limit: what it and its parts have spent, when that is more.
     fn tokens_over(st: &State, task: &str) -> Option<String> {
         let t = &st.tasks.get(task)?.record;
         let max = t.budget.max_tokens?;
-        let parts = t.children.iter().filter(|c| Self::is_piece_in(st, c));
-        let spent = t.usage.new_tokens()
-            + parts
-                .filter_map(|c| Some(st.tasks.get(c)?.record.usage.new_tokens()))
-                .sum::<u64>();
+        let spent = Self::tokens_spent(st, t);
         (spent > max).then(|| format!("tokens: {spent} of {max}"))
     }
 

@@ -221,7 +221,7 @@ pub async fn models(e: &Endpoint) -> Listing {
 }
 
 async fn fetch_models(e: &Endpoint) -> Listing {
-    let mut req = reqwest::Client::new()
+    let mut req = ark_os::http::client()
         .get(format!("{}/models", e.base_url))
         .timeout(Duration::from_secs(3));
     if let Some(key) = e.api_key() {

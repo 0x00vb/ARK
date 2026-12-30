@@ -169,6 +169,13 @@ report "$(scan "now_ms or clip defined again: call ark_os::time::now_ms or ark_o
 crates/ark-os/src/time.rs|
 crates/ark-os/src/text.rs|" $rust_all)"
 
+# 3b. One home for HTTP clients: a plain reqwest client reads every certificate of the computer
+# again, about 100 ms each time.
+# shellcheck disable=SC2086
+report "$(scan "a reqwest client made outside ark-os: start from ark_os::http::builder or client" \
+  'reqwest::Client::(new|builder)\(' \
+  'crates/ark-os/src/http.rs|' $rust_src)"
+
 # 4. The page keeps no state tables: the runtime sends the state view (state_view.rs, js/state.js).
 page=$(find crates/ark-ui/web/js -name '*.js' -not -name state.js)
 # shellcheck disable=SC2086

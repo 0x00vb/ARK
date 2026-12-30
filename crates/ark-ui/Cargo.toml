@@ -20,7 +20,7 @@ desktop = ["dep:mac-notification-sys", "dep:tauri", "dep:tauri-plugin-dialog", "
 desktop-updater = ["desktop", "dep:tauri-plugin-updater", "dep:minisign-verify"]
 
 [dependencies]
-ark-os.workspace = true
+ark-os = { workspace = true, features = ["http"] }
 futures.workspace = true
 ark-account.workspace = true
 ark-reach.workspace = true

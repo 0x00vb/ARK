@@ -215,6 +215,7 @@ name = "ark-account"
 version = "0.88.0"
 dependencies = [
  "ark-connect",
+ "ark-os",
  "async-trait",
  "base64 0.22.1",
  "futures",
@@ -317,6 +318,7 @@ name = "ark-client"
 version = "0.88.0"
 dependencies = [
  "anyhow",
+ "ark-os",
  "ark-protocol",
  "futures",
  "reqwest 0.12.28",
@@ -506,6 +508,8 @@ dependencies = [
  "dirs",
  "dunce",
  "libc",
+ "reqwest 0.12.28",
+ "rustls-native-certs",
  "tempfile",
  "tokio",
  "windows-sys 0.61.2",

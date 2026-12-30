@@ -751,7 +751,7 @@ async fn redeem(url: &str, code: &str) -> anyhow::Result<(String, String)> {
         parsed.scheme() == "https" || (local && parsed.scheme() == "http"),
         "The address must start with https:// (the code and the session travel over it)"
     );
-    let res = reqwest::Client::new()
+    let res = ark_os::http::client()
         .post(format!("{url}/session"))
         .header("Origin", parsed.origin().ascii_serialization())
         .json(&json!({ "code": code.trim(), "name": "ARK" }))

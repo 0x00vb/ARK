@@ -381,7 +381,7 @@ mod tests {
             }
             seen
         });
-        let ddg = DuckDuckGo::at(reqwest::Client::new(), format!("http://{addr}/html/"));
+        let ddg = DuckDuckGo::at(ark_os::http::client(), format!("http://{addr}/html/"));
         let hits = ddg.search("barberías trenque lauquen", 5).await.unwrap();
         assert_eq!(hits.len(), 2);
         let e = ddg.search("again", 5).await.unwrap_err().to_string();

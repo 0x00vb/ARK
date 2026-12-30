@@ -7,7 +7,7 @@ rust-version.workspace = true
 description = "Optional local speech-to-text provider for ARK."
 
 [dependencies]
-ark-os.workspace = true
+ark-os = { workspace = true, features = ["http"] }
 ark-ui.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true

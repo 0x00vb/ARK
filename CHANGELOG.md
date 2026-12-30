@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- A new network connection no longer reads the computer's certificates again: 0.6 ms instead of 106, and no wait in line when many start together (`ark_os::http`). A certificate added while ARK runs counts after a restart.
 - A message to a chat on another computer keeps its pictures, its mode and `queue`. One that cannot go is refused and nothing is sent.
 - A task from outside that waited for another now opens its own chat if the program's chat is busy when it can start, instead of waiting its turn there. It keeps the same permissions.
 - A task stays "In progress" while any of its runs works, your own included; your chat cannot move it then. Cancelling your run before it starts puts it back in "To do".

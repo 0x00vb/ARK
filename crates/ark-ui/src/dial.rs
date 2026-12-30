@@ -626,7 +626,7 @@ pub async fn join(
     let _ = tokens.revoke(&token_name);
     let token = tokens.create_hub(&token_name)?;
     let answer = async {
-        let res = reqwest::Client::new()
+        let res = ark_os::http::client()
             .post(format!("{url}{JOIN_PATH}"))
             .json(&serde_json::json!({ "code": code.trim(), "name": name, "token": token }))
             .timeout(Duration::from_secs(20))
@@ -1000,7 +1000,7 @@ impl HubOthers {
         let m = membership(&self.store, self.secrets.as_ref())
             .filter(|m| !m.removed)
             .ok_or("this computer has not joined a runtime")?;
-        let res = reqwest::Client::new()
+        let res = ark_os::http::client()
             .post(format!("{}{REACH_PATH}", m.url))
             .bearer_auth(&m.credential)
             .json(&body)

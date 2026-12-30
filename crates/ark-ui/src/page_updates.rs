@@ -276,7 +276,7 @@ impl PageUpdates {
 
     async fn fetch_and_stage(&self) -> anyhow::Result<Option<String>> {
         https(&self.config.endpoint)?;
-        let client = reqwest::Client::builder()
+        let client = ark_os::http::builder()
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if https(attempt.url().as_str()).is_ok() {

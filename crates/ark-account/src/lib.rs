@@ -222,7 +222,7 @@ impl Account {
     /// The account as the keychain left it. No network: [`refresh`](Account::refresh) checks
     /// it with the service.
     pub fn new(service: Service, secrets: Arc<dyn Secrets>) -> Self {
-        let http = reqwest::Client::builder()
+        let http = ark_os::http::builder()
             .timeout(Duration::from_secs(20))
             .build()
             .unwrap_or_default();

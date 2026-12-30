@@ -73,7 +73,7 @@ async fn local_human_recovery_requires_current_review_and_returns_unverified() {
         .serve_background("127.0.0.1:0")
         .await
         .unwrap();
-    let client = reqwest::Client::new();
+    let client = ark_os::http::client();
     let rpc = |method: &'static str, params: serde_json::Value| {
         client
             .post(format!("http://127.0.0.1:{}/rpc", served.port))

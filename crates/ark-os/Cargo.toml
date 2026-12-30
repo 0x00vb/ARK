@@ -6,7 +6,13 @@ license.workspace = true
 rust-version.workspace = true
 description = "What differs between operating systems, behind one API: folders, finding and starting programs, stopping a process with everything it started, opening links and files, file writes, local time."
 
+[features]
+# HTTP clients: only for the crates that call the network.
+http = ["dep:reqwest", "dep:rustls-native-certs"]
+
 [dependencies]
+reqwest = { workspace = true, optional = true }
+rustls-native-certs = { version = "0.8", optional = true }
 tokio = { workspace = true }
 dirs = "7"
 dunce = "1"

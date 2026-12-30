@@ -240,7 +240,7 @@ async fn a_computer_credential_reaches_only_the_dial() {
     let hub = hub(a.path()).await;
     let code = invite(&hub).await;
     let m = join(b.path(), &hub.url, &code, "macbook").await.unwrap();
-    let http = reqwest::Client::builder()
+    let http = ark_os::http::builder()
         .timeout(Duration::from_secs(5))
         .build()
         .unwrap();
@@ -500,7 +500,7 @@ async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
         .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
         .unwrap()
         .token;
-    let http = reqwest::Client::new();
+    let http = ark_os::http::client();
     let get = |path: String| {
         let (http, phone, url) = (http.clone(), phone.clone(), hub.url.clone());
         async move {
@@ -510,8 +510,10 @@ async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
                 .send()
                 .await
                 .unwrap();
-            assert!(res.status().is_success(), "{path}: {}", res.status());
-            res.json::<Value>().await.unwrap()
+            let status = res.status();
+            let body = res.text().await.unwrap();
+            assert!(status.is_success(), "{path}: {status} {body}");
+            serde_json::from_str::<Value>(&body).unwrap()
         }
     };
     let agents = get("/client/v1/agents".into()).await;
@@ -657,7 +659,7 @@ async fn the_phone_lists_and_changes_a_linked_computers_tasks() {
         .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
         .unwrap()
         .token;
-    let http = reqwest::Client::new();
+    let http = ark_os::http::client();
     let get = async |path: &str| {
         let res = http
             .get(format!("{}{path}", hub.url))
@@ -756,7 +758,7 @@ async fn a_phone_downloads_a_result_of_a_mirrored_agent() {
         .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
         .unwrap()
         .token;
-    let http = reqwest::Client::new();
+    let http = ark_os::http::client();
     let get = |path: String| {
         let (http, phone, url) = (http.clone(), phone.clone(), hub.url.clone());
         async move {
@@ -914,7 +916,7 @@ async fn a_phone_hears_when_a_joined_computers_agent_works() {
         .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
         .unwrap()
         .token;
-    let http = reqwest::Client::new();
+    let http = ark_os::http::client();
     let agents: Value = http
         .get(format!("{}/client/v1/agents", hub.url))
         .bearer_auth(&phone)
@@ -1062,7 +1064,7 @@ async fn a_handoff_across_computers_ends_with_one_notice() {
         .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
         .unwrap()
         .token;
-    let http = reqwest::Client::new();
+    let http = ark_os::http::client();
     let get = |path: String| {
         let (http, phone, url) = (http.clone(), phone.clone(), hub.url.clone());
         async move {
@@ -1179,7 +1181,7 @@ async fn reach_needs_a_running_turn_the_hub_started_there() {
     let m = join(dirs[1].path(), &hub.url, &code, "laptop")
         .await
         .unwrap();
-    let http = reqwest::Client::new();
+    let http = ark_os::http::client();
     for body in [
         json!({ "op": "list", "task": "t-notmine", "project": "p" }),
         json!({ "op": "start", "task": "", "project": "p", "to": "builder", "place": "desk" }),
@@ -1217,7 +1219,7 @@ async fn a_hub_refuses_a_join_that_offers_anything_but_a_hub_token() {
     let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let hub = hub(a.path()).await;
     let code = invite(&hub).await;
-    let http = reqwest::Client::new();
+    let http = ark_os::http::client();
     // An owner token, as a computer older than hub tokens sends, and shapes that only look
     // like a hub token.
     let owner = Tokens::in_store(b.path()).create("hub old").unwrap();
@@ -1387,7 +1389,7 @@ async fn a_hub_token_opens_the_hubs_calls_and_nothing_an_owner_has() {
             "{method}: {e}"
         );
     }
-    let http = reqwest::Client::builder()
+    let http = ark_os::http::builder()
         .timeout(Duration::from_secs(30))
         .build()
         .unwrap();
@@ -2437,7 +2439,7 @@ async fn a_computer_holds_four_event_streams_and_the_owner_still_gets_one() {
     let refused = refused.expect("a fifth stream is refused");
     assert!(open.len() <= 4 && refused <= 4, "{} open", open.len());
     // The owner's own stream on the hub still opens.
-    let owner = reqwest::Client::new()
+    let owner = ark_os::http::client()
         .get(format!("{}/health", t.hub.url))
         .send()
         .await
@@ -3594,7 +3596,7 @@ async fn a_phone_terminal_on_a_mirror_project_opens_on_its_computer_without_a_co
         .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
         .unwrap()
         .token;
-    let http = reqwest::Client::new();
+    let http = ark_os::http::client();
     let post = |path: &str, body: Value| {
         let (http, phone, url) = (http.clone(), phone.clone(), a.hub.url.clone());
         let path = path.to_string();

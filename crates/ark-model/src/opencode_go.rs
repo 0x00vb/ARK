@@ -47,7 +47,7 @@ impl OpenCodeGo {
             ));
         }
         let http = HttpConfig::default();
-        let client = reqwest::Client::builder()
+        let client = ark_os::http::builder()
             .connect_timeout(http.connect_timeout)
             .read_timeout(http.idle_timeout)
             .redirect(reqwest::redirect::Policy::none())
@@ -208,7 +208,7 @@ async fn models() -> std::result::Result<Vec<String>, String> {
 }
 
 async fn fetch_models(url: &str) -> std::result::Result<Vec<String>, String> {
-    let client = reqwest::Client::builder()
+    let client = ark_os::http::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| "Could not create the model client.".to_string())?;
@@ -564,7 +564,7 @@ mod tests {
             let (base, ready, closed) = silent_stream().await;
             let mut original = provider(&base);
             if !cancel {
-                original.client = reqwest::Client::builder()
+                original.client = ark_os::http::builder()
                     .read_timeout(Duration::from_millis(100))
                     .build()
                     .unwrap();

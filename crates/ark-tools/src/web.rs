@@ -484,7 +484,7 @@ pub fn public_client() -> reqwest::Client {
 
 /// A credential-bearing request must not be redirected away from its configured endpoint.
 pub fn public_client_no_redirect() -> reqwest::Client {
-    reqwest::Client::builder()
+    ark_os::http::builder()
         .timeout(Duration::from_secs(20))
         .connect_timeout(Duration::from_secs(10))
         .dns_resolver(Arc::new(PublicOnly))
@@ -496,7 +496,7 @@ pub fn public_client_no_redirect() -> reqwest::Client {
 }
 
 fn client(private: bool) -> reqwest::Client {
-    let mut b = reqwest::Client::builder()
+    let mut b = ark_os::http::builder()
         .timeout(Duration::from_secs(20))
         .connect_timeout(Duration::from_secs(10));
     if !private {
@@ -685,7 +685,7 @@ mod tests {
 
     #[test]
     fn the_keyless_order_follows_the_variable() {
-        let client = reqwest::Client::new();
+        let client = ark_os::http::client();
         let names = |order: &str| -> Vec<String> {
             keyless(&client, order).iter().map(|b| b.name()).collect()
         };

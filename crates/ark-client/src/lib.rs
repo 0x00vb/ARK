@@ -163,7 +163,7 @@ impl Client {
     /// near end of an SSH tunnel.
     pub fn new(url: &str, token: &str) -> Client {
         let addr = url.trim_end_matches('/').to_string();
-        let builder = reqwest::Client::builder()
+        let builder = ark_os::http::builder()
             .connect_timeout(std::time::Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none());
         let (base, builder) = match addr.strip_prefix("unix:") {

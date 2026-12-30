@@ -380,7 +380,7 @@ fn subscription(st: cli::CliStatus, advertised: Option<Vec<ModelOption>>) -> Bac
 
 async fn ollama_models() -> std::result::Result<Vec<String>, String> {
     let host = std::env::var("OLLAMA_HOST").unwrap_or_else(|_| "http://localhost:11434".into());
-    let client = reqwest::Client::new();
+    let client = ark_os::http::client();
     let resp = client
         .get(format!("{host}/api/tags"))
         .timeout(Duration::from_secs(2))

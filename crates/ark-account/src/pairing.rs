@@ -63,7 +63,7 @@ impl RuntimePairingVerifier {
         Ok(Self {
             issuer,
             jwks_url,
-            client: reqwest::Client::builder()
+            client: ark_os::http::builder()
                 .timeout(std::time::Duration::from_secs(10))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()

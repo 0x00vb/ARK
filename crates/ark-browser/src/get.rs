@@ -836,7 +836,7 @@ impl Getter {
             "getting the browser"
         );
         let network = |cause: String| Failure::new(GetError::Network, cause);
-        let client = reqwest::Client::builder()
+        let client = ark_os::http::builder()
             .connect_timeout(self.bounds.connect)
             .redirect(reqwest::redirect::Policy::none())
             .https_only(self.source.https_only())

@@ -51,11 +51,11 @@ impl HttpConfig {
     /// A client with these limits. The idle timeout applies to every read, so a stream that
     /// goes silent fails instead of hanging; a long stream that keeps producing is fine.
     pub fn client(&self) -> reqwest::Client {
-        reqwest::Client::builder()
+        ark_os::http::builder()
             .connect_timeout(self.connect_timeout)
             .read_timeout(self.idle_timeout)
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
+            .unwrap_or_default()
     }
 }
 
@@ -289,7 +289,7 @@ mod tests {
     #[tokio::test]
     async fn an_unreachable_model_is_waited_for_then_given_up() {
         // A local server that is not running refuses at once: not waited for.
-        let refused = reqwest::Client::new()
+        let refused = ark_os::http::client()
             .get("http://127.0.0.1:9/")
             .send()
             .await
@@ -297,7 +297,7 @@ mod tests {
         let refused = ProviderError::Http(refused);
         assert!(refused.is_transient() && !refused.is_unreachable());
         // An address nothing answers (a network that is gone): it times out.
-        let gone = reqwest::Client::builder()
+        let gone = ark_os::http::builder()
             .connect_timeout(Duration::from_millis(200))
             .build()
             .unwrap()

@@ -3620,7 +3620,7 @@ async fn native_work_followups_keep_the_assigned_agent_and_retry_one_durable_eff
     })
     .await
     .unwrap();
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = ark_os::http::builder().no_proxy().build().unwrap();
     let base = format!("http://127.0.0.1:{}/client/v1", served.port);
     let hello: Value = client
         .get(format!("{base}/hello"))
@@ -3816,7 +3816,7 @@ async fn native_general_work_followups_keep_the_same_conversation_and_admission(
         .unwrap();
     let owner = Client::new(&format!("http://127.0.0.1:{}", served.port), &owner);
     let receipt = resource_call(&owner,"project","work_admit","",json!({"request_id":"initial-general-work","target":{"kind":"general","model":null},"task":{"objective":"Initial general work"}})).await.unwrap();
-    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let client = ark_os::http::builder().no_proxy().build().unwrap();
     let base = format!("http://127.0.0.1:{}/client/v1", served.port);
     let hello: Value = client
         .get(format!("{base}/hello"))

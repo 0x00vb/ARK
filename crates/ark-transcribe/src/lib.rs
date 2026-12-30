@@ -112,7 +112,7 @@ impl LocalWhisper {
             downloaded: Some(0),
             total: Some(MODEL_BYTES),
         };
-        let response = reqwest::Client::builder()
+        let response = ark_os::http::builder()
             .connect_timeout(std::time::Duration::from_secs(15))
             .timeout(std::time::Duration::from_secs(5 * 60))
             .build()?

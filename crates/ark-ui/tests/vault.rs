@@ -60,7 +60,7 @@ async fn open(dir: &Path, model: Arc<MockProvider>, secrets: Arc<MemorySecrets>)
 
 /// One `/rpc` call, as the window's page makes it.
 async fn rpc(served: &Served, method: &str, params: Value) -> Value {
-    reqwest::Client::new()
+    ark_os::http::client()
         .post(format!("http://127.0.0.1:{}/rpc", served.port))
         .bearer_auth(&served.token)
         .json(&json!({ "method": method, "params": params }))

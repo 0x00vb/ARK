@@ -8,7 +8,7 @@ description = "ARK tool layer: the Adapter/Registry orchestration boundary, subp
 
 [dependencies]
 ark-core.workspace = true
-ark-os.workspace = true
+ark-os = { workspace = true, features = ["http"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

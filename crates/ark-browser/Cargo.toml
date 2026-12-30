@@ -13,7 +13,7 @@ test-hooks = []
 
 [dependencies]
 ark-core.workspace = true
-ark-os.workspace = true
+ark-os = { workspace = true, features = ["http"] }
 ark-tools.workspace = true
 ark-runtime.workspace = true
 serde.workspace = true

@@ -8,6 +8,7 @@ description = "HTTP and event-stream client for an ARK runtime."
 
 [dependencies]
 anyhow.workspace = true
+ark-os = { workspace = true, features = ["http"] }
 ark-protocol.workspace = true
 futures.workspace = true
 reqwest.workspace = true

@@ -81,6 +81,7 @@ flowchart LR
     ark_files --> ark_browser
     ark_runtime --> ark_browser
     ark_interact --> ark_cli
+    ark_os --> ark_client
     ark_protocol --> ark_client
     ark_runtime --> ark_computer
     ark_runtime --> ark_connect
@@ -117,7 +118,7 @@ Arrows point from a dependency to its user; an edge a longer path already implie
 | Crate | Main types |
 |---|---|
 | `ark-protocol` | Additive external-client DTOs, protocol versions, decimal-string counters, schema and golden fixtures. It contains no transport or product decisions. |
-| `ark-os` | what differs between operating systems behind one API: `dirs`, `find`, `fs` (`write_atomic`), `open`, `ports`, `process` (start, stop a process group, a child environment without the runtime's secrets), `shell`, `time` |
+| `ark-os` | what differs between operating systems behind one API: `dirs`, `find`, `fs` (`write_atomic`), `http` (clients that share one reading of the certificates), `open`, `ports`, `process` (start, stop a process group, a child environment without the runtime's secrets), `shell`, `time` |
 | `ark-core` | `Artifact`, `ArtifactKind` (+ `Other(String)`), `ActionDescriptor`, `RiskTier`, `Reuse`, `Invocation`, `Capability`, `CapabilityCatalog`, `EvidenceCard`, `ResearchState`, `WorkspaceContext`, `Focus`, `RuleSet`, `RuleBinding`. No tool or domain name. |
 | `ark-model` | `Provider`, `Completion`, `Usage`, `ProviderError`, `RetryPolicy`, `MockProvider`; Anthropic, OpenAI, Ollama, `CliModel` (Claude Code, Codex), `catalog`; `Capacity`, `Limiter`; `SubscriptionRuntime`, `ManagedSession` |
 | `ark-store` | `Store`: content-addressed blobs (blake3), SQLite metadata (WAL), Tantivy full-text index |

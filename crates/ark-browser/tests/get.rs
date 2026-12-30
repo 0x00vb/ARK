@@ -20,6 +20,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 enum Mode {
     /// The whole archive, or the part a range asks for.
     Whole,
+    /// The whole archive to the first request, then [`Mode::Silent`].
+    WholeOnce,
     /// The whole archive in pieces, one every few milliseconds.
     Slow,
     /// Half the archive, then nothing.
@@ -80,7 +82,14 @@ async fn serve(body: Vec<u8>) -> Server {
                 if let Some(from) = from {
                     ranges.lock().unwrap().push(format!("bytes={from}-"));
                 }
-                let mode = *mode.lock().unwrap();
+                let mode = {
+                    let mut set = mode.lock().unwrap();
+                    let now = *set;
+                    if now == Mode::WholeOnce {
+                        *set = Mode::Silent;
+                    }
+                    now
+                };
                 if mode == Mode::Silent {
                     tokio::time::sleep(Duration::from_secs(3600)).await;
                     return;
@@ -291,15 +300,10 @@ async fn a_wrong_hash_never_unpacks_or_runs_anything() {
         return;
     };
     f.pin.sha256 = "0".repeat(64).leak();
-    let getter = f.getter(1, bounds());
-    let _ = getter.look(false);
     // The first answer is whole and wrong. The retry then waits for an answer that never
     // comes, so no archive of a later attempt is on disk when it is looked at.
-    until("the first request", || {
-        f.server.gets.load(Ordering::SeqCst) >= 1
-    })
-    .await;
-    f.server.set(Mode::Silent);
+    f.server.set(Mode::WholeOnce);
+    let getter = f.getter(1, bounds());
     until("the retry", || {
         let _ = getter.look(false);
         f.server.gets.load(Ordering::SeqCst) >= 2

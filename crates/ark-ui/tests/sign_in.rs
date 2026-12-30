@@ -221,7 +221,7 @@ struct Hub {
 
 impl Hub {
     async fn call(&self, method: &str, params: Value) -> Value {
-        reqwest::Client::new()
+        ark_os::http::client()
             .post(&self.url)
             .bearer_auth(&self.token)
             .json(&json!({ "method": method, "params": params }))

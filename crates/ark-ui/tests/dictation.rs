@@ -46,7 +46,7 @@ fn app(dir: &std::path::Path) -> App {
 }
 
 async fn rpc(url: &str, token: &str, method: &str, params: Value) -> Value {
-    reqwest::Client::new()
+    ark_os::http::client()
         .post(format!("{url}/rpc"))
         .bearer_auth(token)
         .json(&json!({ "method": method, "params": params }))

@@ -7,6 +7,7 @@ rust-version.workspace = true
 description = "An optional ARK Account on this computer: sign in through the browser, stay signed in, and ask what ARK Cloud allows. Local ARK needs no account."
 
 [dependencies]
+ark-os = { workspace = true, features = ["http"] }
 ark-connect.workspace = true
 serde.workspace = true
 serde_json.workspace = true

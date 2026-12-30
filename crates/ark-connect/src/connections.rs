@@ -109,7 +109,7 @@ impl Connections {
                 root: root.to_path_buf(),
                 catalog,
                 secrets,
-                http: reqwest::Client::builder()
+                http: ark_os::http::builder()
                     .timeout(Duration::from_secs(30))
                     .build()
                     .unwrap_or_default(),

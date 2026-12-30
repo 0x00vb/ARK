@@ -1151,7 +1151,7 @@ mod tests {
                 Duration::from_secs(3600),
             )
             .unwrap();
-        let client = reqwest::Client::new();
+        let client = ark_os::http::client();
         let base = format!("http://127.0.0.1:{port}");
         let url = format!("{base}/client/v1/push");
         let input = request();

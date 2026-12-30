@@ -208,7 +208,7 @@ async fn browser(url: &str) -> String {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
     let back = format!("{}?code=c0de&state={}", q["redirect_uri"], q["state"]);
-    let no_follow = reqwest::Client::builder()
+    let no_follow = ark_os::http::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .unwrap();

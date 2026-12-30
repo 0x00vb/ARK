@@ -105,7 +105,7 @@ impl ApiKeys {
                 return Err(ConnectError::Provider("Paste a valid key first.".into()));
             }
             if let Some(endpoint) = endpoint {
-                let response = reqwest::Client::builder()
+                let response = ark_os::http::builder()
                     .timeout(Duration::from_secs(15))
                     .redirect(reqwest::redirect::Policy::none())
                     .build()?
@@ -192,7 +192,7 @@ impl ApiKeys {
         if provider == "opencode-go" {
             return Err(ConnectError::Provider("OpenCode Go access is checked on the first task. Listing models does not verify a key.".into()));
         }
-        let client = reqwest::Client::builder()
+        let client = ark_os::http::builder()
             .timeout(Duration::from_secs(15))
             .build()?;
         // Checked where the model calls go: a base the app set, the provider's base URL

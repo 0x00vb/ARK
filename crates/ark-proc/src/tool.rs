@@ -17,8 +17,8 @@ pub const STOP: &str = "process.stop";
 /// How long a start waits for ready unless the agent asks for less or more, and the most.
 const WAIT: u64 = 30;
 const MAX_WAIT: u64 = 300;
-/// Output the agent gets with a start: a command that has ended gives its result, one that
-/// still runs only shows that it lives. Then what `process.list {id}` gives.
+/// Output the agent gets of a command that has ended, and of one that still runs: with its
+/// start, only enough to show that it lives, and with `process.list {id}`.
 const RESULT: usize = 8_000;
 const START_TAIL: usize = 2_000;
 const READ_TAIL: usize = 6_000;
@@ -60,11 +60,8 @@ impl ProcessTool {
                 .to_string()
         };
         let command = s("command");
-        if direct_desktop_automation(&command) {
-            return Err(bad(
-                START,
-                "project processes do not open or control desktop apps; use the Computer capability",
-            ));
+        if let Some(why) = direct_desktop_automation(&command) {
+            return Err(bad(START, why));
         }
         let req = Start {
             command,
@@ -138,9 +135,14 @@ impl ProcessTool {
     }
 }
 
+const NO_APPS: &str =
+    "project processes do not open or control desktop apps; use the Computer capability";
+const NO_VIEWER: &str =
+    "project processes do not open a picture in a viewer; read it with files.read";
+
 /// A usability guard for the common mistake seen in the WhatsApp trace. Project processes are
 /// intentionally not a sandbox, so this rejects direct forms only and makes no security claim.
-fn direct_desktop_automation(command: &str) -> bool {
+fn direct_desktop_automation(command: &str) -> Option<&'static str> {
     fn executable(word: &str) -> &str {
         word.rsplit('/').next().unwrap_or(word)
     }
@@ -156,7 +158,9 @@ fn direct_desktop_automation(command: &str) -> bool {
             at += 1;
         }
     }
-    match words.get(at).map(|w| executable(w)) {
+    let refused = match words.get(at).map(|w| executable(w)) {
+        // A viewer window helps nobody: the next step would be to look at it, which asks the person.
+        Some("open") if only_shows_a_picture(&lower) => return Some(NO_VIEWER),
         Some("osascript") => true,
         Some("open") => words[at + 1..]
             .iter()
@@ -168,7 +172,19 @@ fn direct_desktop_automation(command: &str) -> bool {
                     && (rest.contains(" -a ") || rest.contains(" --application ")))
         }
         _ => false,
-    }
+    };
+    refused.then_some(NO_APPS)
+}
+
+/// For an `open` command in lower case: one command, on a picture file, not only revealing it (`-R`).
+fn only_shows_a_picture(command: &str) -> bool {
+    let last = command.trim_end_matches(['"', '\'']);
+    [".png", ".jpg", ".jpeg", ".gif", ".webp"]
+        .iter()
+        .any(|end| last.ends_with(end))
+        && !command.contains([';', '&', '|', '<', '>', '\n'])
+        && !command.contains("://")
+        && !command.split_whitespace().any(|w| w == "-r")
 }
 
 #[async_trait]
@@ -386,7 +402,7 @@ mod guard_tests {
             "sh -c 'open -a WhatsApp'",
             "/bin/zsh -c '/usr/bin/osascript -e x'",
         ] {
-            assert!(direct_desktop_automation(command), "{command}");
+            assert!(direct_desktop_automation(command).is_some(), "{command}");
         }
         for command in [
             "cargo test",
@@ -394,7 +410,34 @@ mod guard_tests {
             "openapi generate",
             "echo osascript",
         ] {
-            assert!(!direct_desktop_automation(command), "{command}");
+            assert!(direct_desktop_automation(command).is_none(), "{command}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod picture_guard_tests {
+    use super::direct_desktop_automation;
+
+    #[test]
+    fn opening_a_picture_points_to_files_read() {
+        for command in [
+            "open a.png",
+            "open -a Preview a.png",
+            "/usr/bin/open 'out/My Shot.JPG'",
+        ] {
+            let why = direct_desktop_automation(command);
+            assert!(why.is_some_and(|w| w.contains("files.read")), "{command}");
+        }
+        for command in [
+            "open https://x",
+            "open https://x/a.png",
+            "open .",
+            "open -R a.png",
+            "open a.png && npm test",
+            "npm run open",
+        ] {
+            assert_eq!(direct_desktop_automation(command), None, "{command}");
         }
     }
 }

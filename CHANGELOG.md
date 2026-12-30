@@ -8,6 +8,10 @@
 - An agent can wait for a command to end with one check, not many; the step says "Waiting for…".
 - A step that checks on a running command says which, where known: the tests or the build.
 
+### Fixed
+
+- An agent that wants to look at a picture of the project no longer opens it in Preview and then asks you to let it see the screen: the command is refused and it reads the file itself, which asks nobody.
+
 ## [0.85.0] - 2026-12-30
 
 ### Added

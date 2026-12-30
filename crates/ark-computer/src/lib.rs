@@ -2111,7 +2111,7 @@ impl Adapter for Computer {
                     "type": "object", "required": ["app"],
                     "properties": { "app": app(), "path": { "type": "string", "description": "menu names joined by >, e.g. File > Export as PDF…" } }
                 })),
-            ActionDescriptor::new(SEE, "a picture of an app's window, for when computer.look shows little (a canvas, a game, a video app); computer.point then clicks a spot in it", RiskTier::Mutate)
+            ActionDescriptor::new(SEE, "a picture of an app's window if computer.look shows little (canvas, game, video); computer.point clicks in it. For image files, files.read", RiskTier::Mutate)
                 .volatile()
                 .grant_per(GRANT, &[]).ask_once_a_turn()
                 .with_input_schema(json!({ "type": "object", "required": ["app"], "properties": { "app": app() } })),

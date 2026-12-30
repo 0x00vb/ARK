@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
+import { watchErrors } from "./page-errors.mjs";
 
 const { webkit } = createRequire(import.meta.url)("playwright-core");
 const root = resolve(process.env.ARK_UI_WEB_ROOT || fileURLToPath(new URL("../../web/", import.meta.url)));
@@ -107,7 +108,7 @@ async function fixture(run, outcome = "success", runtime = "fixture") {
       try { return await go(...args); } finally { leaving--; }
     };
   }
-  page.on("pageerror", error => errors.push(error.message));
+  watchErrors(page, errors);
   const settle = async () => {
     let previous = -1;
     for (let i = 0; i < 100; i++) {

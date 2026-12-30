@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { readFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
+import { watchErrors } from "./page-errors.mjs";
 
 const { webkit } = createRequire(import.meta.url)("playwright-core");
 const root = resolve(process.env.ARK_UI_WEB_ROOT || fileURLToPath(new URL("../../web/", import.meta.url)));
@@ -101,7 +102,7 @@ async function fixture(run, { detached = false, empty = false, coarse = false, r
   const context = await browser.newContext({ viewport: { width: 1180, height: 800 }, hasTouch: coarse });
   const page = await context.newPage();
   page.setDefaultTimeout(7000);
-  page.on("pageerror", error => errors.push(error.message));
+  watchErrors(page, errors);
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html${detached ? "?detached=chat-b" : ""}`);
     await page.locator(ARK_WORKING).waitFor();

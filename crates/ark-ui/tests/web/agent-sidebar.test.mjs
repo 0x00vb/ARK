@@ -8,6 +8,7 @@ import { readFile, mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
+import { watchErrors } from "./page-errors.mjs";
 
 const { webkit } = createRequire(import.meta.url)("playwright-core");
 const root = resolve(process.env.ARK_UI_WEB_ROOT || fileURLToPath(new URL("../../web/", import.meta.url)));
@@ -227,14 +228,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
     agent_move: (params) => { control.moved = params; for (const row of agents) if (row.name === params.agent) { delete row.move; delete row.also_on; } return { agent: params.agent, place: null, session: null }; },
     agent_end: ({ agent }) => { agents.splice(agents.findIndex((row) => row.name === agent), 1); return {}; },
   };
-  page.on("pageerror", (error) => errors.push(error.message));
-  // WebKit reports a request cut off by a reload as a page error.
-  const reload = page.reload.bind(page);
-  page.reload = async () => {
-    const before = errors.length;
-    await reload();
-    errors.push(...errors.splice(before).filter((words) => !/\/rpc due to access control checks/.test(words)));
-  };
+  watchErrors(page, errors);
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, "http://fixture");

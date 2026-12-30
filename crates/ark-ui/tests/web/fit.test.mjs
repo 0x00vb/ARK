@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
+import { watchErrors } from "./page-errors.mjs";
 
 const { webkit } = createRequire(import.meta.url)("playwright-core");
 const root = resolve(process.env.ARK_UI_WEB_ROOT || fileURLToPath(new URL("../../web/", import.meta.url)));
@@ -53,7 +54,7 @@ async function open(run, { coarse = false } = {}) {
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
+  watchErrors(page, errors);
   await page.addInitScript(() => { Date.now = () => Date.parse("2026-10-29T12:00:00Z"); });
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());

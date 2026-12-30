@@ -8,6 +8,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
+import { watchErrors } from "./page-errors.mjs";
 
 const { webkit } = createRequire(import.meta.url)("playwright-core");
 const root = resolve(process.env.ARK_UI_WEB_ROOT || fileURLToPath(new URL("../../web/", import.meta.url)));
@@ -138,14 +139,7 @@ async function fixture(run, { width = 1440, theme = null, agents = AGENTS } = {}
   };
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
-    page.on("pageerror", (error) => errors.push(error.message));
-    // WebKit reports a request cut off by a reload as a page error.
-    const reload = page.reload.bind(page);
-    page.reload = async () => {
-      const before = errors.length;
-      await reload();
-      errors.push(...errors.splice(before).filter((words) => !/\/rpc due to access control checks/.test(words)));
-    };
+    watchErrors(page, errors);
     await start();
     await run(page, { calls, fail, land: open, drop: (project) => { const old = stream; stream = null; open(project); old.end(); }, reload: async () => { await page.reload(); await start(); }, gone: (name) => { rows = rows.filter((r) => r.name !== name); } });
     assert.deepEqual(errors, []);

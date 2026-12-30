@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { resolve, sep } from "node:path";
+import { watchErrors } from "./page-errors.mjs";
 
 const { webkit } = createRequire(import.meta.url)("playwright-core");
 const root = resolve(process.env.ARK_UI_WEB_ROOT || fileURLToPath(new URL("../../web/", import.meta.url)));
@@ -104,7 +105,7 @@ async function fixture(run, { results = [EDIT, NEW, DROP], answer = "Done. The t
   const context = await browser.newContext({ viewport: { width, height: 820 }, deviceScaleFactor: shots ? 2 : 1, colorScheme: theme });
   await context.addInitScript((mode) => localStorage.setItem("ark-theme", mode), theme);
   const page = await context.newPage(); page.setDefaultTimeout(5000);
-  page.on("pageerror", (error) => errors.push(error.message));
+  watchErrors(page, errors);
   try {
     await page.goto(`http://127.0.0.1:${server.address().port}/index.html`);
     await page.locator(".turn .answer").waitFor();
@@ -180,7 +181,7 @@ test("Undo is still offered after the window is loaded again, and brings back wh
   disk.now.set("src/total.js", "a1");
   await button(page, "Restore total.js").click();
   await button(page, "Undo restore of total.js").waitFor();
-  await page.evaluate(() => location.reload());
+  await page.reload();
   await page.locator(".turn .answer").waitFor();
   await open(page);
   await button(page, "Undo restore of total.js").click();

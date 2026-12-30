@@ -302,6 +302,7 @@ impl App {
             labels: Labels::new(labelers),
             status: self.status,
             on_project: self.on_project,
+            marked: Default::default(),
             pricing: self.pricing.or_else(Pricing::from_env),
             keys: Vec::new(),
             history: Vec::new(),
@@ -861,6 +862,7 @@ impl Siblings {
             labels: self.labels.clone(),
             status: self.status.clone(),
             on_project: self.on_project.clone(),
+            marked: Default::default(),
             pricing: self.pricing,
             keys: self.keys.clone(),
             history: Vec::new(),
@@ -1070,6 +1072,8 @@ pub struct Interaction {
     commands: Vec<Arc<dyn Command>>,
     labels: Labels,
     status: Vec<(String, StatusFn)>,
+    /// Opening a chat marked something seen, and no window was told yet.
+    marked: std::sync::atomic::AtomicBool,
     on_project: Option<ProjectHook>,
     pricing: Option<Pricing>,
     keys: Vec<(String, String)>,
@@ -1322,8 +1326,20 @@ impl Interaction {
         self.session = s;
         self.reset_turn_state();
         self.refresh_names();
-        crate::attention::seen_chat(self.engine(), self.session.id().as_str());
+        self.mark_seen();
         Ok(true)
+    }
+
+    fn mark_seen(&self) {
+        if crate::attention::seen_chat(self.engine(), self.session.id().as_str()) > 0 {
+            self.marked.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Whether `resume` or `set_project` changed what waits since the last call.
+    pub fn take_marked(&self) -> bool {
+        self.marked
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Reads this chat again when another run wrote turns to it since it was opened: a turn on the
@@ -1531,7 +1547,7 @@ impl Interaction {
             Some(s) => {
                 self.session = s;
                 self.reset_turn_state();
-                crate::attention::seen_chat(self.engine(), self.session.id().as_str());
+                self.mark_seen();
             }
             None => self.new_session()?,
         }

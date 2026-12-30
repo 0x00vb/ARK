@@ -2685,6 +2685,9 @@ impl Host {
     /// Call with the current conversation's interaction.
     async fn refresh_with(&self, ix: &Interaction) {
         self.cur().note(ix);
+        if ix.take_marked() {
+            self.emit(json!({ "kind": "attention" }));
+        }
         self.follow_orchestrator(ix.orchestrator());
         let context = ix.context_view().await.ok();
         let kept_out = ix.kept_out().unwrap_or_default();
@@ -6289,9 +6292,7 @@ impl Host {
             "command" => {
                 let line = s("line");
                 let mut ix = self.idle().await?;
-                let before = ix.session().id().as_str().to_string();
                 let reply = ix.execute(&line).await;
-                let moved = ix.session().id().as_str() != before;
                 self.refresh_with(&ix).await;
                 drop(ix);
                 if let Some(Effect::Submit(text)) = &reply.effect {
@@ -6303,10 +6304,6 @@ impl Host {
                         self.held_open(chat).await?;
                         return Ok(Some(serde_json::to_value(reply)?));
                     }
-                }
-                // `/resume` and `/project` mark what was posted there as seen.
-                if moved {
-                    self.seen();
                 }
                 // A list read while a held chat is shown leaves it shown.
                 if self.held.lock().unwrap().is_none() {
@@ -6706,8 +6703,6 @@ impl Host {
                     ix.new_session()
                 })
                 .await
-                // Its project's latest chat was opened on the way.
-                .inspect(|_| self.seen())
             }
             "open_session" => {
                 let id = s("id");
@@ -7034,10 +7029,9 @@ impl Host {
     /// was live in the background is brought forward without `Interaction::resume`, and a
     /// project opens on its latest chat, so this runs after every move to another chat.
     fn seen(&self) {
-        // Opening a chat or a project already marked it (`Interaction`), so no count here says
-        // whether anything changed.
-        ark_interact::attention::seen_chat(&self.engine, &self.session_id());
-        self.emit(json!({ "kind": "attention" }));
+        if ark_interact::attention::seen_chat(&self.engine, &self.session_id()) > 0 {
+            self.emit(json!({ "kind": "attention" }));
+        }
     }
 
     /// Move the windows to another chat. A chat running a turn stays live in the background and

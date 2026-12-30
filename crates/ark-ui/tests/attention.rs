@@ -790,44 +790,63 @@ async fn a_chat_opened_reads_its_results_and_a_cleared_one_stays_cleared() {
     assert_eq!(read[0]["done"]["seen"], true);
 }
 
-/// A window reads the list on `attention`, not again for the chat it moves to: every change a
-/// move or a rename makes to it sends one.
+/// How many times a window reads the list because of one call: once for each `attention`.
+async fn reads(host: &Arc<Host>, method: &str, params: Value) -> usize {
+    let mut rx = host.subscribe();
+    host.call(method, params).await.unwrap();
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .filter(|v| v["kind"] == "attention")
+        .count()
+}
+
 #[tokio::test]
-async fn a_move_or_a_rename_sends_attention() {
+async fn a_move_sends_attention_only_when_the_list_changed() {
     let dir = tempfile::tempdir().unwrap();
     let host = open(dir.path(), Arc::new(AtomicUsize::new(0))).await;
     let (b, chat) = chat_in(&host, "books").await;
+    let mut quiet = vec![chat.clone()];
+    for _ in 0..4 {
+        host.call("new_session", json!({})).await.unwrap();
+        let mut rx = host.subscribe();
+        host.call("send", json!({ "text": "hi" })).await.unwrap();
+        wait_for(&mut rx, "the turn's end", |v| v["kind"] == "turn_finished").await;
+        let s = host.call("summary", json!({})).await.unwrap();
+        quiet.push(s["session"]["id"].as_str().unwrap().to_string());
+    }
+    let mut n = 0;
+    for id in &quiet {
+        n += reads(&host, "open_session", json!({ "id": id })).await;
+    }
+    assert_eq!(n, 0, "5 chats with nothing waiting");
+
+    let result = |id: &str| {
+        let report = json!({ "report_to": chat });
+        put(dir.path(), &task(id, &b, "done", now_ms(), report));
+        post(dir.path(), &chat, id);
+    };
+    result("one");
+    let n = reads(&host, "open_session", json!({ "id": chat })).await;
+    assert_eq!(n, 1, "a result was seen");
+
     host.call("new_session", json!({})).await.unwrap();
-    let mut rx = host.subscribe();
-    let mut sent =
-        move || std::iter::from_fn(|| rx.try_recv().ok()).any(|v| v["kind"] == "attention");
+    result("two");
+    let line = json!({ "line": format!("/resume {chat}") });
+    assert_eq!(reads(&host, "command", line).await, 1, "a typed command");
 
-    put(
-        dir.path(),
-        &task("one", &b, "done", now_ms(), json!({ "report_to": chat })),
-    );
-    post(dir.path(), &chat, "one");
-    sent();
-    host.call("open_session", json!({ "id": chat }))
+    let (c, only) = chat_in(&host, "other").await;
+    host.call("switch_project", json!({ "name": "books" }))
         .await
         .unwrap();
-    assert!(sent(), "a result was seen");
+    let report = json!({ "report_to": only });
+    put(dir.path(), &task("three", &c, "done", now_ms(), report));
+    post(dir.path(), &only, "three");
+    let n = reads(&host, "new_session", json!({ "project": c })).await;
+    assert_eq!(n, 1, "the project's latest chat was opened on the way");
 
-    host.call("new_session", json!({})).await.unwrap();
-    sent();
-    command(&host, &format!("/resume {chat}")).await;
-    assert!(sent(), "a typed command opened it");
-    host.call("new_session", json!({ "project": b }))
-        .await
-        .unwrap();
-    assert!(sent(), "the project's latest chat was opened on the way");
-
-    host.call("rename_session", json!({ "id": chat, "title": "Ledger" }))
-        .await
-        .unwrap();
-    assert!(sent(), "a row names its chat");
-    host.call("rename_project", json!({ "id": b, "name": "accounts" }))
-        .await
-        .unwrap();
-    assert!(sent(), "a row names its project");
+    let title = json!({ "id": chat, "title": "Ledger" });
+    let n = reads(&host, "rename_session", title).await;
+    assert_eq!(n, 1, "a row names its chat");
+    let name = json!({ "id": b, "name": "accounts" });
+    let n = reads(&host, "rename_project", name).await;
+    assert_eq!(n, 1, "a row names its project");
 }

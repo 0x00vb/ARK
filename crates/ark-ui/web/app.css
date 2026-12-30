@@ -591,6 +591,7 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .agent-live-model > * { width: 14px; height: 14px; }
 .agent-live-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-live-row[aria-current="true"] { font-weight: 500; }
+.agent-live-parts { flex: none; font-size: 12px; font-weight: 400; color: var(--text-2); white-space: nowrap; }
 .agent-live-state { width: 16px; height: 16px; }
 .agent-live-state[data-state="working"]::before { content: ""; width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--hair); border-top-color: var(--accent); animation: live-spin 0.8s linear infinite; }
 .agent-live-state[data-state="new"]::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
@@ -3228,6 +3229,9 @@ button.ticket-property:disabled { cursor: default; }
 .xline:active { scale: 0.98; }
 .xline:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; border-radius: 6px; }
 .xline.xnew { animation: xfade 160ms var(--ease) both; }
+/* Parts of a chat's work: one line each. */
+.xparts { display: flex; flex-direction: column; align-items: flex-start; }
+.xpart { margin-top: 2px; }
 .xwho { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 .xwho .chat-face { flex: none; }
 .xname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

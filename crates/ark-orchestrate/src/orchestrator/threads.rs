@@ -220,6 +220,8 @@ pub struct ThreadPart {
     pub id: String,
     pub title: String,
     pub state: PartState,
+    /// The task that split its work into this part: the turn its line shows under.
+    pub turn: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -315,6 +317,7 @@ fn parts_of(
             id: chat.to_string(),
             title: clip_title(task.objective.trim()),
             state: PartState::of(task),
+            turn: parent.to_string(),
         });
     }
     let parts = parts.into_iter().map(|(chat, (_, list))| (chat, list));

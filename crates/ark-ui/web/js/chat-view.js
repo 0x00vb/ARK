@@ -23,8 +23,10 @@ import { Thread, takeKeys } from "./conversation.js";
 import { Composer } from "./composer.js";
 import { createChatSurface } from "./chat-surface.js";
 import { exchangeLine, exchangeView } from "./exchange.js";
+import { h } from "./dom.js";
 
 const NEAR_END = 80;
+const PART_SAID = { working: "Working", needs_you: "Needs you", done: "Done", failed: "Failed", stopped: "Stopped" };
 
 /// Sent on the window when a view drew or took away a question's card. A question a view shows
 /// has no second card in the tray over the composer: one question, one card.
@@ -361,6 +363,8 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   // ---- what agents said to each other ------------------------------------------------------
   const LINES_EVERY = 1000;
   let lines = new Map();
+  // The parts this chat last split its work into.
+  let parts = [];
   let drawnLines = new Map();
   let reads = 0;
   let open = null;
@@ -374,6 +378,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     for (const [turnKey, entry] of views) {
       const turn = String(turnKey).startsWith("task:") ? String(turnKey).slice(5) : null;
       const line = turn && lines.get(turn);
+      drawParts(entry.view.el, parts.filter((part) => part.turn === turn));
       const there = entry.view.el.querySelector(":scope > .xline");
       const sig = line ? JSON.stringify([line.label, line.count, line.failed]) : "";
       if (!line) { there?.remove(); continue; }
@@ -388,13 +393,42 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     }
   }
 
+  /// One line per part under the turn that made them; a click opens the part's chat.
+  function drawParts(el, list) {
+    const there = el.querySelector(":scope > .xparts");
+    const sig = list.length ? JSON.stringify(list.map((part) => [part.id, part.title, part.state])) : "";
+    if ((there?.dataset.sig || "") === sig) return;
+    // A line in use keeps the focus when its state changes.
+    const focused = there?.contains(document.activeElement) ? document.activeElement.dataset.part : null;
+    there?.remove();
+    if (!list.length) return;
+    const box = h("div.xparts", list.map((part) => {
+      const line = { turn: part.turn, label: `${part.title} · ${PART_SAID[part.state]}` };
+      const button = exchangeLine(line, () => {
+        const t = target();
+        if (t) base.openAgentChat?.(t.agent, { project: t.project, conversation: part.id });
+      });
+      button.classList.add("xpart");
+      button.dataset.part = part.id;
+      return button;
+    }));
+    box.dataset.sig = sig;
+    el.append(box);
+    if (focused) box.querySelector(`[data-part="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+    if (thread.stick) thread.scroll();
+  }
+
   async function loadLines() {
     const t = target();
     // A chat on another computer: its agents' exchanges are kept there, out of this call's reach.
     if (!exchanges || disposed || !t || base.remoteResource) return;
-    let rows;
+    let rows, chats;
     try {
-      rows = await base.call("exchange_lines", { project: t.project, agent: t.agent, session: t.session || "" });
+      [rows, chats] = await Promise.all([
+        base.call("exchange_lines", { project: t.project, agent: t.agent, session: t.session || "" }),
+        // A new chat has no parts yet.
+        t.session ? base.call("agent_chats", { project: t.project, agent: t.agent }) : [],
+      ]);
     } catch (error) {
       console.warn("ark: could not read what agents said to each other", error);
       return;
@@ -404,6 +438,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
     if (disposed || !now || now.project !== t.project || now.agent !== t.agent || (now.session || "") !== (t.session || "")) return;
     reads++;
     lines = new Map(rows.map((row) => [row.turn, row]));
+    parts = (Array.isArray(chats) && chats.find((chat) => chat.id === t.session)?.parts) || [];
     decorate();
   }
 
@@ -424,6 +459,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
   function refreshExchanges() {
     open?.close();
     lines = new Map();
+    parts = [];
     drawnLines = new Map();
     reads = 0;
     decorate();
@@ -451,7 +487,7 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
       sink: (error) => console.warn("ark: could not read an exchange", error),
       onClose: () => {
         open = null;
-        const again = surface.querySelector(`.xline[data-turn="${CSS.escape(line.turn)}"]`) || opener;
+        const again = surface.querySelector(`.xline:not(.xpart)[data-turn="${CSS.escape(line.turn)}"]`) || opener;
         if (again?.isConnected) again.focus({ preventScroll: true });
       },
     });

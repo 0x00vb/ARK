@@ -113,6 +113,13 @@ const ASK_AGAIN = 60_000;
 const URGENCY = { asking: 0, working: 1, new: 2 };
 const SAID = { asking: "needs you", working: "working", new: "new" };
 const liveChats = (entry) => (Array.isArray(entry.live) ? entry.live : []).map((chat) => ({ ...chat, mark: chat.asking ? "asking" : "working" }));
+/// "3 parts, 1 done", while a part of the chat works or asks; else nothing.
+function partsSaid(parts) {
+  if (!parts?.some((part) => part.state === "working" || part.state === "needs_you")) return "";
+  const count = (state) => parts.filter((part) => part.state === state).length;
+  const ended = ["failed", "stopped"].filter(count).map((state) => `, ${count(state)} ${state}`);
+  return `${parts.length} ${parts.length === 1 ? "part" : "parts"}, ${count("done")} done${ended.join("")}`;
+}
 const usedAt = (chat) => (chat.updated_at ? Date.parse(chat.updated_at) : Infinity);
 /// A group and an agent program have one chat, which their own row opens.
 const hasChats = (entry) => !entry.group && !entry.program && !entry.chat;
@@ -594,10 +601,13 @@ export class Sidebar {
     const known = new Map((this.recent.get(entry.key)?.rows || []).map((chat) => [chat.id, chat]));
     const live = new Map(liveChats(entry).map((chat) => [chat.id, chat]));
     for (const chat of live.values()) known.set(chat.id, { ...known.get(chat.id), ...chat });
-    const all = [...known.values()].map((chat) => {
+    // A part an agent handed itself has no row: the chat it came from speaks for it.
+    const all = [...known.values()].filter((chat) => !chat.part_of).map((chat) => {
       // The listing of agents is the newer word on what is at work.
       const work = Array.isArray(entry.live) ? live.get(chat.id)?.mark : chat.mark;
-      return { ...chat, mark: work || (unseen.has(chat.id) ? "new" : null) };
+      // A chat that left `live` has no part at work, whatever an earlier read said.
+      const parts = Array.isArray(entry.live) ? live.get(chat.id)?.parts : chat.parts;
+      return { ...chat, mark: work || (unseen.has(chat.id) ? "new" : null), progress: partsSaid(parts) };
     });
     const now = Date.now();
     let chats = all.filter((chat) => chat.mark || (chat.turns !== 0 && Number.isFinite(usedAt(chat)) && now - usedAt(chat) < RECENT))
@@ -608,7 +618,7 @@ export class Sidebar {
       const byId = new Map(all.map((chat) => [chat.id, chat]));
       const before = this.shown.get(entry.key) || [];
       if (chats.map((chat) => chat.id).join() !== before.map((row) => row.chat.id).join()) this.stale = true;
-      chats = before.map((row) => byId.get(row.chat.id) || { ...row.chat, mark: null });
+      chats = before.map((row) => byId.get(row.chat.id) || { ...row.chat, mark: null, progress: "" });
     }
     const rows = chats.map((chat) => ({ key: `live:${entry.key}:${chat.id}`, agent: entry, chat, label: chat.title || "Chat", underTile }));
     this.shown.set(entry.key, rows);
@@ -846,7 +856,7 @@ export class Sidebar {
     // The chat's own model, else the one its agent runs on. Without a maker in it, no icon.
     const own = entry.chat.model || (entry.agent.ark ? "" : entry.agent.model) || "";
     const spec = own.includes(":") ? own.replace(":", " ") : "";
-    const signature = JSON.stringify(["live", entry.label, mark, entry.underTile, entry.agent.look, spec, !!registry.modelPicker]);
+    const signature = JSON.stringify(["live", entry.label, mark, entry.underTile, entry.agent.look, spec, !!registry.modelPicker, entry.chat.progress]);
     item.dataset.kind = "live";
     item.dataset.agent = entry.agent.key;
     button.classList.add("agent-live-row");
@@ -861,9 +871,10 @@ export class Sidebar {
           entry.underTile ? h("span.agent-live-face", agentFace(entry.agent.name, 18, entry.agent.look)) : null,
           h("span.agent-live-model", (spec && registry.modelPicker?.mark?.(spec)) || null)),
         h("span.agent-live-title", entry.label),
+        entry.chat.progress ? h("span.agent-live-parts", entry.chat.progress) : null,
         h("span.agent-live-state", { "data-state": mark || null, "aria-hidden": "true" }, mark === "asking" ? icon("alert") : null));
     }
-    const words = [entry.label, entry.agent.label, SAID[mark]];
+    const words = [entry.label, entry.chat.progress, entry.agent.label, SAID[mark]];
     button.setAttribute("aria-label", words.filter(Boolean).join(", "));
     button.title = `${entry.label}\n${entry.agent.label}`;
     button.setAttribute("aria-disabled", String(!this.online));

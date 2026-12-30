@@ -6821,6 +6821,108 @@ async fn undo_of_a_file_gone_on_both_sides_is_done() {
     assert_eq!(undone["left"], 0, "{undone}");
 }
 
+/// T1: a bring cut after two of four files, a retry that fails, a good one: Undo takes all four.
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_of_a_cut_bring_takes_every_file_after_a_failed_retry() {
+    let work = tempfile::tempdir().unwrap();
+    let names = ["f1", "f2", "f3", "f4"];
+    for name in names {
+        std::fs::write(work.path().join(name), "base\n").unwrap();
+    }
+    let (dirs, a, _b, folder) = sent_there(work.path()).await;
+    let projects = a.call("projects", json!({})).await.unwrap();
+    let project = projects
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == "two-sides")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let location = a.call("summary", json!({})).await.unwrap()["location"].clone();
+    let key = format!("{project}:{}", location["runtime"].as_str().unwrap());
+    let store = ark_store::Store::open(dirs[0].path()).unwrap();
+    let get = |kind: &str| store.get_record(kind, &key).unwrap().unwrap();
+    let sent = get("copy_manifest");
+    for name in names {
+        std::fs::write(folder.join(name), "there\n").unwrap();
+    }
+    a.call("place_bring", json!({})).await.unwrap();
+    // As a stop after two files leaves it: all four noted, two applied.
+    let mut manifest = get("copy_manifest");
+    for name in &names[2..] {
+        std::fs::write(work.path().join(name), "base\n").unwrap();
+        manifest["entries"][*name] = sent["entries"][*name].clone();
+    }
+    let mut record = get("copy_brought");
+    record["cut"] = json!(true);
+    let put = |kind: &str, value: &serde_json::Value| {
+        store.put_record(kind, &key, &key, value).unwrap();
+    };
+    put("copy_brought", &record);
+    put("copy_manifest", &json!("unreadable"));
+    a.call("place_bring", json!({})).await.unwrap_err();
+    put("copy_manifest", &manifest);
+    for name in &names[2..] {
+        std::fs::write(folder.join(name), "there still\n").unwrap();
+    }
+    a.call("place_bring", json!({})).await.unwrap();
+    for name in &names[2..] {
+        let now = std::fs::read_to_string(work.path().join(name)).unwrap();
+        assert_eq!(now, "there still\n", "{name}");
+    }
+    let undone = a.call("place_undo", json!({})).await.unwrap();
+    assert_eq!(undone["left"], 0, "{undone}");
+    for name in names {
+        let now = std::fs::read_to_string(work.path().join(name)).unwrap();
+        assert_eq!(now, "base\n", "{name}");
+    }
+}
+
+/// T1: a bring that failed in its download is not the one before going on.
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_after_a_failed_download_takes_only_the_retry() {
+    let work = tempfile::tempdir().unwrap();
+    for name in ["f1", "f2"] {
+        std::fs::write(work.path().join(name), "base\n").unwrap();
+    }
+    let (dirs, a, _b, folder) = sent_there(work.path()).await;
+    std::fs::write(folder.join("f1"), "there\n").unwrap();
+    a.call("place_bring", json!({})).await.unwrap();
+    std::fs::write(folder.join("f2"), "there\n").unwrap();
+    let uploads = dirs[0].path().join("uploads");
+    let _ = std::fs::remove_dir_all(&uploads);
+    std::fs::write(&uploads, "").unwrap();
+    a.call("place_bring", json!({})).await.unwrap_err();
+    std::fs::remove_file(&uploads).unwrap();
+    a.call("place_bring", json!({})).await.unwrap();
+    a.call("place_undo", json!({})).await.unwrap();
+    let read = |name: &str| std::fs::read_to_string(work.path().join(name)).unwrap();
+    assert_eq!(
+        (read("f1"), read("f2")),
+        ("there\n".into(), "base\n".into())
+    );
+}
+
+/// T2: a mode changed since the bring is a change too.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_leaves_a_file_whose_mode_changed() {
+    use std::os::unix::fs::PermissionsExt;
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("a.txt"), "base\n").unwrap();
+    let (_dirs, a, _b, folder) = sent_there(work.path()).await;
+    std::fs::write(folder.join("a.txt"), "there\n").unwrap();
+    a.call("place_bring", json!({})).await.unwrap();
+    let shut = std::fs::Permissions::from_mode(0o600);
+    std::fs::set_permissions(work.path().join("a.txt"), shut).unwrap();
+    let undone = a.call("place_undo", json!({})).await.unwrap();
+    assert_eq!(undone["left"], 1, "{undone}");
+    let now = std::fs::read_to_string(work.path().join("a.txt")).unwrap();
+    assert_eq!(now, "there\n");
+}
+
 /// S3: a bring that changes nothing leaves the Undo of the one before.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]

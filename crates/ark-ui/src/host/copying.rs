@@ -661,10 +661,8 @@ impl Host {
         let key = self.copy_key(place, &project.id)?;
         let lock = self.copy_lock("origin", &key);
         let _guard = lock.lock().await;
-        let pending = self.engine.store.get_record(BRING_PENDING_KIND, &key)?;
-        // A choice, or a bring that was cut, is the last bring going on.
-        let going_on = !choices.is_empty() || pending.is_some();
-        if let Some(pending) = pending {
+        let start = brought::start(&self.engine, &key, !choices.is_empty())?;
+        if let Some(pending) = self.engine.store.get_record(BRING_PENDING_KIND, &key)? {
             let stream = pending["stream"].as_str().unwrap_or("");
             let receipt = format!("{key}:bring:{stream}");
             if let Some(done) = self.engine.store.get_record(RECEIPT_KIND, &receipt)? {
@@ -834,7 +832,7 @@ impl Host {
                         &d,
                         &planned,
                         paths.iter(),
-                        going_on,
+                        start,
                     )?;
                     let how = copy::How(Side::Origin, Some(&seen));
                     let r = copy::apply_asked(&d, tar, how, &|rel| bring.asked(rel));
@@ -877,7 +875,7 @@ impl Host {
             let _ = self.engine.store.delete_record(RECEIPT_KIND, &receipt);
             let _ = self.engine.store.delete_record(BRING_PENDING_KIND, &key);
             self.files_changed(&project.id, &settled);
-        } else if going_on {
+        } else if start.going_on {
             brought::trim(&self.engine, &project.id, &key, &dir)?;
         }
         // This computer's version of a file changed on both sides goes there, where its own is

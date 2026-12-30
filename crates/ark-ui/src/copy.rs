@@ -712,8 +712,7 @@ pub fn apply_first(
 pub const CHANGED: &str = "it changed after it was compared";
 
 /// Whether `rel` is still as the comparison saw it: the same contents, or still not there. What
-/// is left is the moment from this look to the rename or removal: a save in it is lost, unless
-/// `before` reads the file after it lands.
+/// is left is the moment from this look to the rename or removal: a save in it is lost.
 fn as_seen(root: &Path, rel: &str, seen: Option<&Manifest>) -> Result<(), String> {
     let Some(seen) = seen else { return Ok(()) };
     let what = |e: &Entry| (e.sha256.clone(), e.link.clone());

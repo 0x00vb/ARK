@@ -2,10 +2,10 @@
 //! added and deleted in a project here. One record, written before the files are touched, so a
 //! bring that stopped half way can be undone too. The versions stay: ARK removes none.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write as _;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ark_interact::held::HeldChat;
 use ark_sdk::prelude::*;
@@ -19,9 +19,20 @@ use crate::copy::{self, Entry, Manifest};
 /// Kept under the copy's key: one per project and computer.
 const BROUGHT_KIND: &str = "copy_brought";
 
-#[derive(Serialize, Deserialize)]
+/// Times each key's record was forgotten: a bring that started before writes none. Held while
+/// writing, so a forgotten record does not come back.
+static FORGOTTEN: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+
+fn forgotten() -> MutexGuard<'static, BTreeMap<String, u64>> {
+    FORGOTTEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[derive(Default, Serialize, Deserialize)]
 struct Brought {
     files: Vec<File>,
+    /// The bring that noted them did not end well: the next one goes on from it.
+    #[serde(default)]
+    cut: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -40,29 +51,43 @@ struct Before {
     version: Option<ArtifactId>,
 }
 
-/// By contents and link, as `copy::same`.
-fn what(entry: Option<&Entry>) -> Option<(&str, Option<&str>)> {
-    entry.map(|e| (e.sha256.as_str(), e.link.as_deref()))
+/// By contents and link, and on Unix the mode.
+fn what(entry: Option<&Entry>) -> Option<(&str, Option<&str>, u32)> {
+    let mode = |e: &Entry| if cfg!(unix) { e.mode } else { 0 };
+    entry.map(|e| (e.sha256.as_str(), e.link.as_deref(), mode(e)))
 }
 
-fn load(engine: &Engine, key: &str) -> anyhow::Result<Vec<File>> {
+fn load(engine: &Engine, key: &str) -> anyhow::Result<Brought> {
     let Some(found) = engine.store.get_record(BROUGHT_KIND, key)? else {
-        return Ok(Vec::new());
+        return Ok(Brought::default());
     };
-    match serde_json::from_value::<Brought>(found) {
-        Ok(brought) => Ok(brought.files),
-        Err(e) => {
-            tracing::warn!("the record of the last bring is damaged, so it has no Undo: {e}");
-            Ok(Vec::new())
-        }
-    }
+    Ok(serde_json::from_value(found).unwrap_or_else(|e| {
+        tracing::warn!("the record of the last bring is damaged, so it has no Undo: {e}");
+        Brought::default()
+    }))
 }
 
-fn save(engine: &Engine, project: &ProjectId, key: &str, files: Vec<File>) -> anyhow::Result<()> {
-    if files.is_empty() {
+/// What holds when a bring starts, before its download.
+#[derive(Clone, Copy)]
+pub(super) struct Start {
+    /// A choice, or a cut bring: this one is the last bring going on.
+    pub(super) going_on: bool,
+    /// How often the record was forgotten until now.
+    forgets: u64,
+}
+
+pub(super) fn start(engine: &Engine, key: &str, chosen: bool) -> anyhow::Result<Start> {
+    Ok(Start {
+        going_on: chosen || load(engine, key)?.cut,
+        forgets: forgotten().get(key).copied().unwrap_or(0),
+    })
+}
+
+fn save(engine: &Engine, project: &ProjectId, key: &str, brought: &Brought) -> anyhow::Result<()> {
+    if brought.files.is_empty() {
         engine.store.delete_record(BROUGHT_KIND, key)?;
     } else {
-        let value = serde_json::to_value(Brought { files })?;
+        let value = serde_json::to_value(brought)?;
         engine
             .store
             .put_record(BROUGHT_KIND, key, project.as_str(), &value)?;
@@ -87,9 +112,10 @@ pub(super) fn trim(
     key: &str,
     dir: &Path,
 ) -> anyhow::Result<()> {
-    let mut files = load(engine, key)?;
-    files.retain(|f| !never_changed(dir, f));
-    save(engine, project, key, files)
+    let mut brought = load(engine, key)?;
+    brought.files.retain(|f| !never_changed(dir, f));
+    brought.cut = false;
+    save(engine, project, key, &brought)
 }
 
 /// What is at `rel`, its version kept.
@@ -115,9 +141,9 @@ pub(super) struct Bring {
     project: ProjectId,
     key: String,
     /// The record as it was: it stands when this bring changes nothing.
-    previous: Vec<File>,
-    /// This bring finishes a cut one, so `previous` is part of it.
-    going_on: bool,
+    previous: Brought,
+    /// Going on, `previous` is part of this bring.
+    start: Start,
     noted: Vec<File>,
     /// Every path asked for, with why it is not to be touched.
     asked: HashMap<String, Option<String>>,
@@ -132,7 +158,7 @@ impl Bring {
         dir: &Path,
         plan: &Manifest,
         paths: impl Iterator<Item = &'a String>,
-        going_on: bool,
+        start: Start,
     ) -> anyhow::Result<Bring> {
         let previous = load(&engine, &key)?;
         let (mut noted, mut asked) = (Vec::new(), HashMap::new());
@@ -148,8 +174,9 @@ impl Bring {
             // Still as the last one left it: what was there before that one stands.
             let now = what(before.as_ref().map(|b| &b.entry));
             if let Some(last) = previous
+                .files
                 .iter()
-                .find(|f| going_on && f.path == *path && what(f.after.as_ref()) == now)
+                .find(|f| start.going_on && f.path == *path && what(f.after.as_ref()) == now)
             {
                 before = last.before.clone();
             }
@@ -165,11 +192,11 @@ impl Bring {
             project,
             key,
             previous,
-            going_on,
+            start,
             noted,
             asked,
         };
-        bring.write()?;
+        bring.write(true)?;
         Ok(bring)
     }
 
@@ -185,10 +212,7 @@ impl Bring {
     /// After `apply`: the record keeps only what was really changed. `None`: it failed, so what
     /// is no longer as before is what it changed.
     pub(super) fn end(mut self, dir: &Path, applied: Option<&copy::Applied>) -> anyhow::Result<()> {
-        // Forgotten meanwhile (a turn started): it stays forgotten.
-        if load(&self.engine, &self.key)?.is_empty() {
-            return Ok(());
-        }
+        let cut = applied.is_none();
         match applied {
             Some(applied) => {
                 let changed: HashSet<&String> =
@@ -197,20 +221,31 @@ impl Bring {
             }
             None => self.noted.retain(|f| !never_changed(dir, f)),
         }
-        self.write()
+        self.write(cut)
     }
 
     /// The files noted now, over the previous ones when going on from them.
-    fn write(&self) -> anyhow::Result<()> {
+    fn write(&self, cut: bool) -> anyhow::Result<()> {
+        // Forgotten meanwhile (a turn started): it stays forgotten.
+        let forgotten = forgotten();
+        if forgotten.get(&self.key).copied().unwrap_or(0) != self.start.forgets {
+            return Ok(());
+        }
+        if self.noted.is_empty() {
+            return save(&self.engine, &self.project, &self.key, &self.previous);
+        }
         let mut files = self.noted.clone();
-        if files.is_empty() {
-            files = self.previous.clone();
-        } else if self.going_on {
+        if self.start.going_on {
             let new: HashSet<&String> = self.noted.iter().map(|f| &f.path).collect();
-            let older = self.previous.iter().filter(|f| !new.contains(&f.path));
+            let older = self
+                .previous
+                .files
+                .iter()
+                .filter(|f| !new.contains(&f.path));
             files.extend(older.cloned());
         }
-        save(&self.engine, &self.project, &self.key, files)
+        let brought = Brought { files, cut };
+        save(&self.engine, &self.project, &self.key, &brought)
     }
 }
 
@@ -312,7 +347,7 @@ impl Host {
             return 0;
         };
         match load(&self.engine, &key) {
-            Ok(files) => files.len(),
+            Ok(brought) => brought.files.len(),
             Err(e) => {
                 tracing::warn!("the last bring could not be read: {e}");
                 0
@@ -324,6 +359,8 @@ impl Host {
     pub(super) fn forget_brought(&self, chat: &HeldChat) {
         let project = ProjectId(chat.project.clone());
         let forgotten = self.copy_key(&chat.place, &project).and_then(|key| {
+            let mut forgotten = forgotten();
+            *forgotten.entry(key.clone()).or_default() += 1;
             self.engine.store.delete_record(BROUGHT_KIND, &key)?;
             Ok(())
         });
@@ -338,7 +375,7 @@ impl Host {
         let key = self.copy_key(&chat.place, &project)?;
         let lock = self.copy_lock("origin", &key);
         let _guard = lock.lock().await;
-        let found = load(&self.engine, &key)?;
+        let found = load(&self.engine, &key)?.files;
         anyhow::ensure!(!found.is_empty(), "there is nothing to undo");
         let dir = self.engine.workspace_dir(&project)?;
         let (engine, pid) = (self.engine.clone(), project.clone());
@@ -355,8 +392,10 @@ impl Host {
                 }
             }
             // Forgotten meanwhile (a turn started): it stays forgotten.
-            if !load(&engine, &key)?.is_empty() {
-                save(&engine, &pid, &key, failed)?;
+            let mut brought = load(&engine, &key)?;
+            if !brought.files.is_empty() {
+                brought.files = failed;
+                save(&engine, &pid, &key, &brought)?;
             }
             anyhow::Ok((done, left, error))
         })

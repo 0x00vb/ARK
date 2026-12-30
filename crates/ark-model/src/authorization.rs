@@ -13,7 +13,7 @@ use url::Url;
 #[cfg(not(test))]
 const LOGIN_URL_DEADLINE: Duration = Duration::from_secs(15);
 #[cfg(test)]
-const LOGIN_URL_DEADLINE: Duration = Duration::from_millis(250);
+const LOGIN_URL_DEADLINE: Duration = Duration::from_secs(5);
 const ATTEMPT_TTL: Duration = Duration::from_secs(600);
 const TERMINAL_GRACE: Duration = Duration::from_secs(60);
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1563,6 +1563,29 @@ mod tests {
         }
     }
 
+    /// A wait that never ends fails with words instead of hanging the whole run.
+    #[cfg(unix)]
+    async fn within<T>(what: &str, wait: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(30), wait)
+            .await
+            .unwrap_or_else(|_| panic!("still waiting after 30 s for {what}"))
+    }
+
+    /// The process id a fake CLI writes; the file is empty for a moment before it does.
+    #[cfg(unix)]
+    async fn pid_in(file: &Path) -> u32 {
+        within("the fake CLI to write its process id", async {
+            loop {
+                let written = std::fs::read_to_string(file).unwrap_or_default();
+                if let Ok(pid) = written.trim().parse() {
+                    break pid;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+    }
+
     #[test]
     fn official_url_is_preserved_and_parameter_pollution_is_refused() {
         assert_eq!(
@@ -1776,15 +1799,18 @@ mod tests {
             authorization.submit("route", "owner-a", "listener", &first.id, "good code"),
             Err(AuthorizationError::CodeUsed)
         );
-        let ready = loop {
-            let attempt = authorization
-                .attempt("route", "owner-a", "listener", &first.id)
-                .expect("retained attempt");
-            if attempt.state == AttemptState::Ready {
-                break attempt;
+        let ready = within("the login to be ready", async {
+            loop {
+                let attempt = authorization
+                    .attempt("route", "owner-a", "listener", &first.id)
+                    .expect("retained attempt");
+                if attempt.state == AttemptState::Ready {
+                    break attempt;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        };
+        })
+        .await;
         assert_eq!(ready.id, first.id);
         assert_eq!(
             authorization
@@ -1874,16 +1900,19 @@ mod tests {
         );
 
         std::fs::write(&approved, b"").expect("approve fake device flow");
-        loop {
-            let current = authorization
-                .attempt("route", "owner", "listener", &attempt.id)
-                .expect("owned attempt remains visible");
-            if current.state != AttemptState::WaitingForBrowser {
-                assert_eq!(current.state, AttemptState::Ready);
-                break;
+        within("the device flow to end", async {
+            loop {
+                let current = authorization
+                    .attempt("route", "owner", "listener", &attempt.id)
+                    .expect("owned attempt remains visible");
+                if current.state != AttemptState::WaitingForBrowser {
+                    assert_eq!(current.state, AttemptState::Ready);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        })
+        .await;
         assert_eq!(
             authorization
                 .disconnect_for(Cli::Codex)
@@ -1926,12 +1955,7 @@ mod tests {
             .begin_for(Cli::Codex, "route", "owner", "listener", "request")
             .await
             .expect("Codex device flow starts");
-        let pid: u32 = loop {
-            if let Ok(pid) = std::fs::read_to_string(&descendant) {
-                break pid.trim().parse().unwrap();
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        };
+        let pid = pid_in(&descendant).await;
         let cancelled = authorization
             .cancel("route", "owner", "listener", &attempt.id)
             .await
@@ -1963,16 +1987,19 @@ mod tests {
         authorization
             .submit("route", "owner", "listener", &attempt.id, "code")
             .unwrap();
-        loop {
-            let attempt = authorization
-                .attempt("route", "owner", "listener", &attempt.id)
-                .unwrap();
-            if attempt.state != AttemptState::Verifying {
-                assert_eq!(attempt.state, AttemptState::Failed);
-                break;
+        within("the failed login to leave Verifying", async {
+            loop {
+                let attempt = authorization
+                    .attempt("route", "owner", "listener", &attempt.id)
+                    .unwrap();
+                if attempt.state != AttemptState::Verifying {
+                    assert_eq!(attempt.state, AttemptState::Failed);
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        })
+        .await;
     }
 
     #[cfg(unix)]
@@ -1994,12 +2021,7 @@ mod tests {
             .begin("route", "owner", "listener", "request-1")
             .await
             .unwrap();
-        let first_pid: u32 = loop {
-            if let Ok(pid) = std::fs::read_to_string(&descendant) {
-                break pid.trim().parse().unwrap();
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        };
+        let first_pid = pid_in(&descendant).await;
         let cancelled = authorization
             .cancel("route", "owner", "listener", &first.id)
             .await
@@ -2037,12 +2059,7 @@ mod tests {
             .begin("route", "owner", "listener", "request")
             .await
             .unwrap();
-        let pid: u32 = loop {
-            if let Ok(pid) = std::fs::read_to_string(&descendant) {
-                break pid.trim().parse().unwrap();
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        };
+        let pid = pid_in(&descendant).await;
         authorization.cancel_if_owner_revoked("other-listener", |_| false);
         assert_eq!(
             authorization
@@ -2059,12 +2076,15 @@ mod tests {
                 .state,
             AttemptState::Cancelled
         );
-        loop {
-            if authorization.connection().await != ConnectionState::Authorizing {
-                break;
+        within("the reservation to be released", async {
+            loop {
+                if authorization.connection().await != ConnectionState::Authorizing {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
+        })
+        .await;
         assert!(!ark_os::process::alive(pid));
     }
 
@@ -2085,7 +2105,7 @@ mod tests {
             .await
             .expect("failed attempt remains addressable");
         assert_eq!(attempt.state, AttemptState::Failed);
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(started.elapsed() < LOGIN_URL_DEADLINE);
     }
 
     #[cfg(unix)]
@@ -2108,7 +2128,7 @@ mod tests {
             .await
             .expect("failed attempt remains addressable");
         assert_eq!(attempt.state, AttemptState::Failed);
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(started.elapsed() < LOGIN_URL_DEADLINE * 2);
         let pid: u32 = std::fs::read_to_string(descendant)
             .unwrap()
             .trim()

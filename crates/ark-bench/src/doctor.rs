@@ -19,6 +19,8 @@ use time::OffsetDateTime;
 pub const DETAIL_CHARS: usize = 120;
 /// A tool result this long after its call is a long wait.
 pub const LONG_WAIT_SECS: i64 = 120;
+/// How far past the wait it asked for a command may answer.
+const WAIT_SLACK_SECS: i64 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub enum Signature {
@@ -34,7 +36,8 @@ pub enum Signature {
     /// A one-line reply that says work was done, with no tool call.
     #[serde(rename = "claim.uncalled")]
     ClaimUncalled,
-    /// A tool whose result came more than [`LONG_WAIT_SECS`] after its call.
+    /// A tool whose result came more than [`LONG_WAIT_SECS`] after its call, past any wait it
+    /// asked for.
     #[serde(rename = "tool.long_wait")]
     ToolLongWait,
     /// More than 1 in 5 of a turn's tool calls repeated an earlier one.
@@ -246,7 +249,7 @@ fn steps(db: &Connection, since: Option<OffsetDateTime>, out: &mut Scan) -> Resu
          AND (json LIKE '%\"tool_call\"%' OR json LIKE '%\"tool_result\"%') ORDER BY seq",
     )?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
-    let mut open: HashMap<(String, String), (OffsetDateTime, String, String)> = HashMap::new();
+    let mut open = HashMap::new();
     for row in rows {
         let (at, json) = row?;
         let (Some(when), Ok(value)) = (instant(&at), serde_json::from_str::<Value>(&json)) else {
@@ -263,12 +266,15 @@ fn steps(db: &Connection, since: Option<OffsetDateTime>, out: &mut Scan) -> Resu
                 let what = event["input"]["command"]
                     .as_str()
                     .map_or_else(|| event["input"].to_string(), str::to_string);
-                open.insert(key, (when, text(event, "action").to_string(), what));
+                let action = text(event, "action").to_string();
+                if let Some(limit) = long_after(&action, &event["input"]) {
+                    open.insert(key, (when, limit, action, what));
+                }
             }
             "tool_result" => {
-                if let Some((start, action, what)) = open.remove(&key) {
+                if let Some((start, limit, action, what)) = open.remove(&key) {
                     let secs = (when - start).whole_seconds();
-                    if secs > LONG_WAIT_SECS && since.is_none_or(|s| when >= s) {
+                    if secs > limit && since.is_none_or(|s| when >= s) {
                         out.findings.push(Finding {
                             signature: Signature::ToolLongWait,
                             place: Place::Step {
@@ -285,6 +291,19 @@ fn steps(db: &Connection, since: Option<OffsetDateTime>, out: &mut Scan) -> Resu
         }
     }
     Ok(())
+}
+
+/// The seconds after which a call's result is a long wait. A wait the call asked for is not
+/// one; `None` when waiting is all the call does.
+fn long_after(action: &str, input: &Value) -> Option<i64> {
+    match action {
+        "browser.wait" | "agents.delegate" | "agents.wait" => None,
+        "process.start" | "process.list" => {
+            let asked = input["wait"].as_i64().unwrap_or(0);
+            Some(asked.saturating_add(WAIT_SLACK_SECS).max(LONG_WAIT_SECS))
+        }
+        _ => Some(LONG_WAIT_SECS),
+    }
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -677,6 +696,55 @@ mod tests {
         let out = serde_json::to_string(&scan(dir.path(), None).unwrap()).unwrap();
         assert!(out.contains("tool.long_wait"), "{out}");
         assert!(!out.contains(token), "{out}");
+    }
+
+    #[test]
+    fn a_wait_the_call_asked_for_is_not_a_long_wait() {
+        let call = |id: &str, action: &str, input: Value| {
+            json!({"type": "agent", "task": "t-1", "agent": "ceo",
+                   "event": {"type": "tool_call", "id": id, "action": action, "input": input}})
+        };
+        let dir = store(
+            &[],
+            &[
+                (
+                    "2026-12-25T05:00:00Z",
+                    call(
+                        "a",
+                        "process.start",
+                        json!({"command": "cargo test", "wait": 300}),
+                    ),
+                ),
+                (
+                    "2026-12-25T05:00:00Z",
+                    call("b", "process.list", json!({"id": "p1", "wait": 300})),
+                ),
+                (
+                    "2026-12-25T05:00:00Z",
+                    call("c", "browser.wait", json!({"seconds": 600})),
+                ),
+                (
+                    "2026-12-25T05:00:00Z",
+                    call("d", "agents.delegate", json!({"to": "engineer"})),
+                ),
+                (
+                    "2026-12-25T05:00:00Z",
+                    call(
+                        "e",
+                        "process.start",
+                        json!({"command": "stuck", "wait": 30}),
+                    ),
+                ),
+                ("2026-12-25T05:05:00Z", step("tool_result", "a", "")),
+                ("2026-12-25T05:05:00Z", step("tool_result", "b", "")),
+                ("2026-12-25T05:05:00Z", step("tool_result", "c", "")),
+                ("2026-12-25T05:05:00Z", step("tool_result", "d", "")),
+                ("2026-12-25T05:05:00Z", step("tool_result", "e", "")),
+            ],
+        );
+        let found = scan(dir.path(), None).unwrap().findings;
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].detail, "300s: stuck");
     }
 
     #[test]

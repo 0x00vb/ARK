@@ -201,7 +201,7 @@ ark-bench doctor --store path/to/meta.db --json          # one finding per line
 | `stall.nudged` | any other turn the next message only pushed |
 | `turn.dead` | a turn that never finished, with turns after it |
 | `claim.uncalled` | a one-line reply that says work was done ("Opened", "Listo"), with no tool call |
-| `tool.long_wait` | a tool result more than 2 minutes after its call |
+| `tool.long_wait` | a tool result more than 2 minutes after its call. Not counted: the wait a command asked for (plus 10 s), `browser.wait`, waiting for another agent |
 | `calls.repeated` | the same call twice in a turn |
 | `provider.retry` | the model provider was asked again |
 | `answer.empty` | a finished turn with no answer |

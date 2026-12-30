@@ -3,6 +3,7 @@
 //! page calls; nothing here keeps state of its own.
 
 use ark_interact::{AgentChat, AgentCommand, AgentCommandCall, Reply};
+use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 
 use ark_interact::ark_orchestrate::{AgentState, Due, OrchError, TaskState};
@@ -31,6 +32,14 @@ pub(super) struct Attached {
 type Outcome = Result<(&'static str, &'static str), ClientMutationError>;
 
 const SAME: (&str, &str) = ("no_longer_applicable", "It was already like that");
+
+/// One task as its board lists it, and where that board is (`place` empty: this computer).
+pub(crate) struct ClientTask {
+    pub project: String,
+    pub project_name: String,
+    pub place: String,
+    pub item: Value,
+}
 
 /// The one thing a `task.change` asks: `{state: "done"|"open"}` or `{agent}`.
 enum TaskAsk<'a> {
@@ -145,32 +154,62 @@ impl Host {
         }
     }
 
-    /// The project and the row of the task `id`, as the page lists it.
-    async fn client_task(
-        self: &Arc<Self>,
-        id: &str,
-    ) -> Result<Option<(String, Value)>, ClientMutationError> {
-        let projects = self.client_projects().map_err(ClientMutationError::Store)?;
-        for (project, _) in projects {
-            let project = json!(project).as_str().unwrap_or_default().to_string();
-            let call = json!({ "project": project, "op": "list" });
-            let Ok(board) = self.call("folder_board", call).await else {
-                continue;
-            };
-            let mut items = board["items"].as_array().into_iter().flatten();
-            if let Some(item) = items.find(|item| item["id"] == id) {
-                return Ok(Some((project, item.clone())));
-            }
-        }
-        Ok(None)
+    /// Every task the Tasks page lists, each once: each project's board here, and the one on each
+    /// linked computer its agents are placed on. All are asked at once, and one that does not
+    /// answer in the page's time is left out.
+    pub(crate) async fn client_tasks(self: &Arc<Self>) -> anyhow::Result<Vec<ClientTask>> {
+        let placed: BTreeSet<(String, String)> = self
+            .placed_all()
+            .into_iter()
+            .filter(|p| p.record.state != AgentState::Terminated)
+            .map(|p| (p.project, p.place))
+            .collect();
+        let projects = self.client_projects()?;
+        let boards = projects.iter().flat_map(|(project, name)| {
+            let linked = placed.iter().filter(move |(of, _)| of == project);
+            std::iter::once("")
+                .chain(linked.map(|(_, place)| place.as_str()))
+                .map(move |place| async move {
+                    let call = json!({ "project": project, "op": "list", "place": place });
+                    let board = self.call("folder_board", call).await.ok()?;
+                    let items = board["items"].as_array()?.clone();
+                    Some(items.into_iter().map(move |item| ClientTask {
+                        project: project.clone(),
+                        project_name: name.clone(),
+                        place: place.to_string(),
+                        item,
+                    }))
+                })
+        });
+        let mut seen = HashSet::new();
+        Ok(futures::future::join_all(boards)
+            .await
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|task| seen.insert(task.item["id"].to_string()))
+            .collect())
     }
 
-    /// Who may take a task of `project`: an agent of that project. `Some` says why not.
+    /// Who may take a task of `project`: an agent of that project, on the computer that keeps
+    /// the task (`place`, empty for this one). `Some` says why not.
     fn client_cannot_take(
         &self,
         project: &str,
+        place: &str,
         name: &str,
     ) -> Result<Option<&'static str>, ClientMutationError> {
+        if !place.is_empty() {
+            let there = self.placed_all().into_iter().any(|p| {
+                p.project == project
+                    && p.place == place
+                    && p.record.name == name
+                    && p.record.state != AgentState::Terminated
+                    && p.record.is_colleague()
+            });
+            return Ok((!there)
+                .then_some("That agent does not work where this task is. Choose another one."));
+        }
         let agents = self.client_agents().map_err(ClientMutationError::Store)?;
         let mut named = agents
             .iter()
@@ -187,7 +226,17 @@ impl Host {
     /// `task.change`: the board's own change of one task, as the page makes it.
     async fn client_change_task(self: &Arc<Self>, target: &str, input: &Value) -> Outcome {
         let ask = task_ask(input).ok_or(ClientMutationError::Unsupported)?;
-        let Some((project, item)) = self.client_task(target).await? else {
+        let tasks = self
+            .client_tasks()
+            .await
+            .map_err(ClientMutationError::Store)?;
+        let Some(ClientTask {
+            project,
+            place,
+            item,
+            ..
+        }) = tasks.into_iter().find(|task| task.item["id"] == target)
+        else {
             return Ok((
                 "no_longer_applicable",
                 "That task is gone. Refresh the list.",
@@ -206,7 +255,7 @@ impl Host {
             TaskAsk::Open if !done => return Ok(SAME),
             TaskAsk::Open => state("todo"),
             TaskAsk::Give(agent) => {
-                if let Some(why) = self.client_cannot_take(&project, agent)? {
+                if let Some(why) = self.client_cannot_take(&project, &place, agent)? {
                     return Ok(("refused", why));
                 }
                 let live = matches!(item["status"].as_str(), Some("doing" | "ask"));
@@ -227,7 +276,7 @@ impl Host {
                 }
             }
         };
-        let call = json!({ "project": project, "op": op, "input": change });
+        let call = json!({ "project": project, "place": place, "op": op, "input": change });
         match self.call("folder_board", call).await {
             Ok(_) => Ok(("completed", "Saved")),
             Err(error) => {

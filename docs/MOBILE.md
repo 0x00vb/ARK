@@ -458,9 +458,9 @@ Protocol1.14 adds `GET /client/v1/done` (capability `attention.done`): what each
 Desktop's list (ADR 0183), newest first, at most 100, linked computers included. `chatId` is null
 when the phone cannot open the chat. Marking as seen and clearing are not offered yet.
 
-Protocol 1.15 adds `GET /client/v1/tasks` (capability `tasks.list`): the tasks of this computer's own
-projects as the Tasks page words them, at most 200, open ones before done ones. Tasks kept on a linked
-computer are not here yet. It is read only. `status` is `todo`, `doing`, `ask` (it waits for the
+Protocol 1.15 adds `GET /client/v1/tasks` (capability `tasks.list`): the tasks of the Tasks page, as it
+words them, at most 200, open ones before done ones, those kept on a linked computer included, each once.
+A linked computer that does not answer in the page's time (3 seconds) is left out. It is read only. `status` is `todo`, `doing`, `ask` (it waits for the
 person), `stopped` (its run ended without finishing it) or `done`, decided by the runtime. `blocked`
-says why a task cannot go on. Grouping by date is the client's. A project that cannot answer is
+says why a task cannot go on. Grouping by date is the client's. A board that cannot be read is
 left out. Like `done`, a hub token is refused.

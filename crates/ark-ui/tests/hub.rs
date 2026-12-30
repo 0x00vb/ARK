@@ -485,6 +485,140 @@ async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
     );
 }
 
+/// The phone's tasks are the page's: a linked computer's are listed once and changed there, and
+/// one that stops answering holds nothing up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_phone_lists_and_changes_a_linked_computers_tasks() {
+    use sha2::{Digest, Sha256};
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let hub = hub(a.path()).await;
+    let code = invite(&hub).await;
+    // The laptop has a thread of its own, so it can stop answering while it stays linked.
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let (wake, woken) = std::sync::mpsc::channel::<()>();
+    let (dir, url) = (b.path().to_path_buf(), hub.url.clone());
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let laptop = computer(&dir).await;
+            let spec = json!({ "spec": { "name": "scout", "title": "Scout" } });
+            project_call(&laptop, "spawn_agent", spec).await;
+            join(&dir, &url, &code, "macbook").await.unwrap();
+            let _ = stopped.await;
+            let _ = woken.recv();
+        });
+    });
+    let links = hub.host.links();
+    assert!(
+        until(30, async || links.state("macbook")
+            == Some(ark_interact::links::State::Ok))
+        .await
+    );
+    let mut project = String::new();
+    assert!(
+        until(30, async || {
+            let rows = hub.owner.call("agents", json!({ "all": true })).await;
+            let rows = rows.unwrap();
+            let mut rows = rows.as_array().unwrap().iter();
+            let scout = rows.find(|r| r["name"] == "scout");
+            project = scout
+                .and_then(|r| r["project"].as_str())
+                .unwrap_or_default()
+                .into();
+            !project.is_empty()
+        })
+        .await
+    );
+    let add = async |place: &str, title: &str| {
+        let input = json!({ "title": title });
+        let call = json!({ "project": project, "place": place, "op": "add", "input": input });
+        let item = hub.owner.call("folder_board", call).await.unwrap();
+        item["id"].as_str().unwrap().to_string()
+    };
+    let bank = add("macbook", "Call the bank").await;
+    let logs = add("macbook", "Read the logs").await;
+
+    let phone = Tokens::in_store(a.path())
+        .issue_external_client("owner", "Phone", "phone", Duration::from_secs(3600))
+        .unwrap()
+        .token;
+    let http = reqwest::Client::new();
+    let get = async |path: &str| {
+        let res = http
+            .get(format!("{}{path}", hub.url))
+            .bearer_auth(&phone)
+            .send()
+            .await
+            .unwrap();
+        assert!(res.status().is_success(), "{path}: {}", res.status());
+        res.json::<Value>().await.unwrap()
+    };
+    let tasks = async || {
+        let list = get("/client/v1/tasks").await;
+        list["items"].as_array().unwrap().clone()
+    };
+    let row = |rows: &[Value], id: &str| {
+        let found: Vec<_> = rows.iter().filter(|r| r["id"] == id).collect();
+        assert_eq!(found.len(), 1, "listed once: {rows:?}");
+        found[0].clone()
+    };
+    let listed = tasks().await;
+    assert_eq!(row(&listed, &bank)["projectId"], project.as_str());
+    row(&listed, &logs);
+
+    let epoch = get("/client/v1/hello").await["mutationEpoch"].clone();
+    let change = async |counter: &str, target: &str, input: Value| {
+        let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap()));
+        let mutation = json!({
+            "epoch": epoch, "counter": counter, "operation": "task.change", "target": target,
+            "inputDigest": digest, "input": input,
+        });
+        let res = http
+            .post(format!("{}/client/v1/mutations", hub.url))
+            .bearer_auth(&phone)
+            .json(&mutation)
+            .send()
+            .await
+            .unwrap();
+        res.json::<Value>().await.unwrap()
+    };
+    let done = change("1", &bank, json!({ "state": "done" })).await;
+    assert_eq!(done["status"], "completed", "{done}");
+    assert_eq!(row(&tasks().await, &bank)["status"], "done");
+    let given = change("2", &logs, json!({ "agent": "scout" })).await;
+    assert_eq!(given["status"], "completed", "{given}");
+    assert_eq!(row(&tasks().await, &logs)["owner"], "scout");
+
+    let here = hub.owner.call("projects", json!({})).await.unwrap();
+    let here = here
+        .as_array()
+        .unwrap()
+        .iter()
+        .find_map(|p| p["id"].as_str().filter(|id| *id != project))
+        .expect("the hub has a project of its own")
+        .to_string();
+    let call = json!({ "project": here, "op": "add", "input": { "title": "Water the plants" } });
+    let local = hub.owner.call("folder_board", call).await.unwrap();
+    let local = local["id"].as_str().unwrap();
+    stop.send(()).unwrap();
+    let asked = std::time::Instant::now();
+    let listed = tasks().await;
+    assert!(
+        asked.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        asked.elapsed()
+    );
+    row(&listed, local);
+    assert!(
+        listed.iter().all(|r| r["id"] != logs.as_str()),
+        "{listed:?}"
+    );
+    wake.send(()).unwrap();
+}
+
 /// S5: a file an agent on a joined computer made opens on the phone through the hub, by the id
 /// the phone has for that chat.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -3032,3 +3032,87 @@ async fn only_an_agent_with_nobody_to_ask_is_told_it_changes_things_alone() {
         assert!(!asks.contains(free), "{asks}");
     }
 }
+
+/// An agent with nobody to hand work to, whose one model may run eight calls at once.
+async fn alone(f: &Fixture, replies: Vec<Completion>) -> (Orchestrator, Arc<Script>) {
+    let m = Script::with("m", replies, Duration::from_millis(150), None);
+    let o = orch(
+        f,
+        vec![("m", m.clone())],
+        vec![("m", Capacity::concurrent(8))],
+    );
+    o.spawn(AgentSpec::new("solo").model("m")).await.unwrap();
+    (o, m)
+}
+
+#[tokio::test]
+async fn an_agent_splits_to_two_chats_that_run_at_once() {
+    let f = fixture();
+    let (o, m) = alone(
+        &f,
+        vec![
+            calls(vec![
+                delegate("solo", "Read part A"),
+                delegate("solo", "Read part B"),
+            ]),
+            answer("PIECE-ONE"),
+            answer("PIECE-TWO"),
+            answer("joined"),
+        ],
+    )
+    .await;
+    let done = o.run("solo", TaskSpec::new("Read both")).await.unwrap();
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    assert_eq!(done.children.len(), 2);
+    assert!(m.peak.load(Ordering::SeqCst) >= 2, "both ran together");
+    let last = m.texts().pop().unwrap();
+    assert!(last.contains("PIECE-ONE") && last.contains("PIECE-TWO"));
+    let (a, b) = (
+        o.task(&done.children[0]).unwrap(),
+        o.task(&done.children[1]).unwrap(),
+    );
+    assert_eq!((a.owner.as_str(), b.owner.as_str()), ("solo", "solo"));
+    assert_ne!(a.thread, b.thread, "each in its own chat");
+    assert_ne!(a.thread, done.thread);
+}
+
+#[tokio::test]
+async fn a_piece_cannot_split() {
+    let f = fixture();
+    let (o, _) = alone(
+        &f,
+        vec![
+            calls(vec![delegate("solo", "the part")]),
+            calls(vec![delegate("solo", "a part of the part")]),
+            answer("did it myself"),
+            answer("done"),
+        ],
+    )
+    .await;
+    let done = o.run("solo", TaskSpec::new("go")).await.unwrap();
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    let piece = o.task(&done.children[0]).unwrap();
+    assert_eq!(piece.result.as_deref(), Some("did it myself"));
+    assert!(piece.children.is_empty());
+    assert_eq!(o.tasks().len(), 2);
+}
+
+#[tokio::test]
+async fn a_fifth_piece_waits_or_is_refused() {
+    let f = fixture();
+    let five = ["one", "two", "three", "four", "five"]
+        .map(|x| delegate("solo", x))
+        .to_vec();
+    let mut replies = vec![calls(five)];
+    replies.extend((0..4).map(|_| answer("part")));
+    replies.push(answer("done"));
+    let (o, _) = alone(&f, replies).await;
+    let done = o.run("solo", TaskSpec::new("go")).await.unwrap();
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    assert_eq!(done.children.len(), 4);
+    let node = o.graph().task(&done.id).unwrap().clone();
+    assert_eq!(
+        node.tool_calls.iter().filter(|c| c.ok == Some(false)).count(),
+        1
+    );
+}

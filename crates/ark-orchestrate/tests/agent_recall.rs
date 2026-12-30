@@ -239,7 +239,7 @@ async fn a_task_another_agent_delegated_gets_neither_memory_nor_recall() {
         .iter()
         .filter(|s| {
             s.text.contains("Remember the tone for the launch")
-                && !s.tools.iter().any(|t| t.contains("agents.delegate"))
+                && s.text.contains("You are the agent \"w\"")
         })
         .collect();
     assert!(!theirs.is_empty(), "{seen:#?}");

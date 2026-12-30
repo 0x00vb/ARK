@@ -274,8 +274,8 @@ async fn a_coordinator_delegates_in_parallel_and_synthesizes() {
     );
     assert!(!a_text.contains("RESULT-B"));
     assert!(
-        !a_text.contains("agents.delegate"),
-        "readers cannot delegate"
+        !a_text.contains("Your contacts"),
+        "readers have nobody else to ask"
     );
 
     // Each agent has its own working state.
@@ -3101,10 +3101,15 @@ async fn a_piece_cannot_split() {
 async fn a_fifth_piece_waits_or_is_refused() {
     let f = fixture();
     let five = ["one", "two", "three", "four", "five"]
-        .map(|x| delegate("solo", x))
+        .map(|x| {
+            (
+                "agents.delegate",
+                json!({"to": "solo", "objective": x, "context": "brief", "wait": false}),
+            )
+        })
         .to_vec();
     let mut replies = vec![calls(five)];
-    replies.extend((0..4).map(|_| answer("part")));
+    replies.extend((0..8).map(|_| answer("part")));
     replies.push(answer("done"));
     let (o, _) = alone(&f, replies).await;
     let done = o.run("solo", TaskSpec::new("go")).await.unwrap();

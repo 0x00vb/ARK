@@ -610,10 +610,16 @@ impl Adapter for AgentTools {
         }
         if !self.delegates.is_empty() {
             let names: Vec<&str> = self.delegates.iter().map(|(n, _)| n.as_str()).collect();
+            let mut what = "hand a self-contained task to another agent and get its result; independent tasks can be delegated in one reply and run in parallel".to_string();
+            let mut to = json!({ "type": "string", "enum": names });
+            if names.contains(&self.agent.as_str()) {
+                what.push_str(". Split only if two or more parts need nothing from each other, each takes many steps, and no two change the same file. Otherwise do it yourself. Send all parts in one reply; each brief stands alone.");
+                to["description"] = json!("Your own name: runs in a new chat of you, in parallel.");
+            }
             v.push(
                 ActionDescriptor::new(
                     DELEGATE,
-                    "hand a self-contained task to another agent and get its result; independent tasks can be delegated in one reply and run in parallel",
+                    what,
                     RiskTier::Observe,
                 )
                 .volatile()
@@ -621,7 +627,7 @@ impl Adapter for AgentTools {
                     "type": "object",
                     "required": ["to", "objective"],
                     "properties": {
-                        "to": { "type": "string", "enum": names },
+                        "to": to,
                         "objective": { "type": "string", "description": "what the agent must achieve" },
                         "title": title_property(),
                         "context": { "type": "string", "description": "only what it needs to know; it does not see your conversation" },

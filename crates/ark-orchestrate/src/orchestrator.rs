@@ -83,6 +83,8 @@ pub use work_snapshot::{WorkEntry, WorkPage, WorkTemplate};
 pub(crate) const AGENT: &str = "orch_agent";
 pub(crate) const TASK: &str = "orch_task";
 const MESSAGE: &str = "orch_message";
+/// Unfinished parts one task may have in new chats of its own agent.
+const MAX_OPEN_PIECES: usize = 4;
 
 /// Runs agents and tasks in one project. Cheap to clone; clones share everything.
 #[derive(Clone)]
@@ -4691,9 +4693,9 @@ impl Inner {
             who.push('\n');
             who.push_str(line);
         }
-        if !delegates.is_empty() {
+        if delegates.iter().any(|(n, _)| *n != spec.name) {
             who.push_str("\nYour contacts:\n");
-            for (n, r) in delegates {
+            for (n, r) in delegates.iter().filter(|(n, _)| *n != spec.name) {
                 who.push_str(&format!("- {n}: {}\n", if r.is_empty() { "-" } else { r }));
             }
             who.push_str("Colleagues receive your brief and artifacts, never this conversation. Use agents.start for an independent conversation and return immediately. Use agents.delegate only when this turn needs its result; delegate independent subtasks together.");
@@ -4862,6 +4864,10 @@ impl Inner {
             .map(|(n, r, _, _)| (n.clone(), r.clone()))
             .collect();
         delegates.sort();
+        // Itself, last: it may split the task over new chats of it, once.
+        if !agent.on_program() && !self.is_piece(id) {
+            delegates.push((spec.name.clone(), "you, in a new chat".into()));
+        }
         let mut contacts: Vec<(String, String)> = roster
             .iter()
             .filter(|(n, _, s, _)| self.reach_allowed(owner, id, n) && *s != AgentState::Terminated)
@@ -6304,6 +6310,11 @@ impl Inner {
         delegates: &[String],
         query: &str,
     ) -> Result<String, String> {
+        // Its own name is among them when it may split this task.
+        let named = query.trim().trim_start_matches('@');
+        if named.eq_ignore_ascii_case(from) && delegates.iter().any(|d| d == from) {
+            return Ok(from.to_string());
+        }
         let st = self.state.lock().unwrap();
         Self::named_among(&st, from, query, |n| delegates.iter().any(|d| d == n))
     }
@@ -7216,13 +7227,45 @@ impl Inner {
         to: &str,
         spec: TaskSpec,
     ) -> Result<String, OrchError> {
+        // An agent naming itself splits its task: a piece, run in a new chat of it.
+        let piece = to == from_agent;
+        // Held until the piece is a task, so pieces asked for at once are counted one by one.
+        static SPLITTING: Mutex<()> = Mutex::new(());
+        let _splitting = piece.then(|| SPLITTING.lock().unwrap());
+        let mut new_chat_for = None;
         {
             let mut st = self.state.lock().unwrap();
             let from = st
                 .agents
                 .get(from_agent)
                 .ok_or_else(|| OrchError::UnknownAgent(from_agent.into()))?;
-            if !from.record.spec.may_delegate(to) {
+            if piece {
+                if from.record.on_program() {
+                    return Err(OrchError::NotAllowed(format!(
+                        "{from_agent} keeps one conversation; it does the whole task there"
+                    )));
+                }
+                if Self::is_piece_in(&st, from_task) {
+                    return Err(OrchError::NotAllowed(
+                        "a part of a split task is not split again; do it yourself".into(),
+                    ));
+                }
+                let open = st
+                    .tasks
+                    .iter()
+                    .filter(|(id, t)| {
+                        t.record.parent.as_deref() == Some(from_task)
+                            && !t.record.state.is_final()
+                            && Self::is_piece_in(&st, id)
+                    })
+                    .count();
+                if open >= MAX_OPEN_PIECES {
+                    return Err(OrchError::NotAllowed(format!(
+                        "{MAX_OPEN_PIECES} parts of this task are unfinished; wait for one"
+                    )));
+                }
+                new_chat_for = Some(from.record.clone());
+            } else if !from.record.spec.may_delegate(to) {
                 return Err(OrchError::NotAllowed(format!(
                     "{from_agent} may not delegate to {to}"
                 )));
@@ -7232,7 +7275,8 @@ impl Inner {
             }
             // An agent up this chain is busy waiting for it: delegating to it would wait on
             // itself.
-            let mut cur = Some(from_task.to_string());
+            // A piece is the agent's own, in another chat: nothing there waits on itself.
+            let mut cur = (!piece).then(|| from_task.to_string());
             while let Some(t) = cur {
                 let Some(rt) = st.tasks.get(&t) else { break };
                 if rt.record.owner == to {
@@ -7255,6 +7299,14 @@ impl Inner {
             }
             t.delegations += 1;
         }
+        let mut spec = spec;
+        if let Some(agent) = new_chat_for {
+            spec.thread = Some(if self.outside(from_task) {
+                self.asking_chat(&ProjectId(agent.scope.clone()), ark_core::ExecutionMode::Manual)?
+            } else {
+                self.new_chat(&agent)?.id().to_string()
+            });
+        }
         let id = self.create_task(
             to,
             spec,
@@ -7272,6 +7324,18 @@ impl Inner {
         });
         self.start(&id)?;
         Ok(id)
+    }
+
+    /// Whether `task` is a part an agent handed to itself.
+    pub(crate) fn is_piece(&self, task: &str) -> bool {
+        Self::is_piece_in(&self.state.lock().unwrap(), task)
+    }
+
+    fn is_piece_in(st: &State, task: &str) -> bool {
+        st.tasks.get(task).is_some_and(|t| {
+            t.record.parent.is_some()
+                && matches!(&t.record.origin, Origin::Agent { agent, .. } if *agent == t.record.owner)
+        })
     }
 
     /// Wait for tasks `parent` delegated, giving back its capacity meanwhile.

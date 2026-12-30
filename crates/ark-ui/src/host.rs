@@ -957,6 +957,8 @@ pub struct Host {
     move_waits: Arc<tokio::sync::Notify>,
     /// An agent was made or ended a task, or the choice of where to keep them changed.
     home_waits: Arc<tokio::sync::Notify>,
+    /// Why the chosen computer did not take an agent, by the agent's key. Never stored.
+    home_refused: std::sync::Mutex<std::collections::HashMap<String, String>>,
     /// One team change at a time (`team.rs`), so two calls never make the same thing twice.
     team_lock: tokio::sync::Mutex<()>,
     /// Chats currently allowed to operate each worker setup terminal. Several windows may
@@ -1603,6 +1605,7 @@ impl Host {
             moving: Mutex::new(Default::default()),
             move_waits: Arc::default(),
             home_waits: Arc::default(),
+            home_refused: Default::default(),
             worker_setup_owners: Mutex::new(Default::default()),
             copy_locks: Mutex::new(Default::default()),
             computers: Default::default(),
@@ -5852,7 +5855,8 @@ impl Host {
                     "computers": c.map(|c| c.list()).unwrap_or_default(),
                     // "Keep agents on": `null` is this computer.
                     "home": self.home_computer(),
-                "here": self.home_here(),
+                    "here": self.home_here(),
+                    "stays": self.home_stays(),
                 }))
             }
             "home_computer" => {

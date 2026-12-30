@@ -831,6 +831,22 @@ impl Host {
 const HOME: &str = "home_computer";
 const HOMED: &str = "home_done";
 
+/// Why an agent stays on this computer whatever was chosen.
+#[derive(Clone, Copy)]
+enum Stays {
+    Screen,
+    OwnFolder,
+}
+
+impl Stays {
+    fn words(self) -> &'static str {
+        match self {
+            Self::Screen => "Uses this computer's screen",
+            Self::OwnFolder => "Has its own folder",
+        }
+    }
+}
+
 /// A new agent is left alone this long: whoever made it is still giving it its schedule.
 const SETTLE_MS: u64 = 3_000;
 
@@ -889,6 +905,7 @@ impl Host {
         match place {
             None => {
                 self.engine.store.delete_record(HOME, HOME)?;
+                self.home_refused.lock().unwrap().clear();
             }
             Some(place) if !all && self.home_computer().as_deref() == Some(place) => {}
             Some(place) => {
@@ -902,15 +919,31 @@ impl Host {
                 };
                 let row = serde_json::to_value(&home)?;
                 self.engine.store.put_record(HOME, HOME, "", &row)?;
+                self.home_refused.lock().unwrap().clear();
             }
         }
         self.home_waits.notify_one();
-        Ok(json!({ "home": place, "here": self.home_here() }))
+        Ok(json!({ "home": place, "here": self.home_here(), "stays": self.home_stays() }))
     }
 
     /// Whether the choice may send this agent, whenever it was made.
     fn may_go(&self, found: &super::agent_conversations::ClientAgent) -> bool {
+        self.still_here(found) && self.why_stays(found).is_none()
+    }
+
+    /// Whether the choice still has something to say about this agent: not one that ended,
+    /// is away, or was sent once (an agent the person brings back stays).
+    fn still_here(&self, found: &super::agent_conversations::ClientAgent) -> bool {
         let (id, agent) = (found.project.id.as_str(), &found.agent);
+        let once = homed_key(id, &agent.name, agent.created_ms);
+        agent.state != AgentState::Terminated
+            && self.placed_get(id, &agent.name).is_none()
+            && matches!(self.engine.store.get_record(HOMED, &once), Ok(None))
+    }
+
+    /// What ties an agent to this computer.
+    fn why_stays(&self, found: &super::agent_conversations::ClientAgent) -> Option<Stays> {
+        let agent = &found.agent;
         // This computer's screen and signed-in browser do not move.
         let tied = agent
             .spec
@@ -922,13 +955,39 @@ impl Host {
             self.engine.store.get_project(&ProjectId(agent.scope.clone())),
             Ok(Some(scope)) if scope.workspace.is_none()
         );
-        // Sent once: an agent the person brings back stays.
-        let once = homed_key(id, &agent.name, agent.created_ms);
-        !tied
-            && !own_folder
-            && agent.state != AgentState::Terminated
-            && self.placed_get(id, &agent.name).is_none()
-            && matches!(self.engine.store.get_record(HOMED, &once), Ok(None))
+        if tied {
+            Some(Stays::Screen)
+        } else if own_folder {
+            Some(Stays::OwnFolder)
+        } else {
+            None
+        }
+    }
+
+    /// The agents the choice does not send, and why. One that only waits to be idle is not
+    /// among them.
+    pub(super) fn home_stays(&self) -> Vec<Value> {
+        if self.home_computer().is_none() {
+            return Vec::new();
+        }
+        let refused = self.home_refused.lock().unwrap().clone();
+        let agents = self.client_agents().unwrap_or_default();
+        let why = |found: &super::agent_conversations::ClientAgent| {
+            let (id, agent) = (found.project.id.as_str(), &found.agent);
+            let why = match self.why_stays(found) {
+                Some(stays) => stays.words().to_string(),
+                None => refused
+                    .get(&homed_key(id, &agent.name, agent.created_ms))?
+                    .clone(),
+            };
+            Some(json!({ "project": id, "agent": &agent.name,
+                "title": &agent.spec.title, "why": why }))
+        };
+        agents
+            .iter()
+            .filter(|found| self.still_here(found))
+            .filter_map(why)
+            .collect()
     }
 
     /// How many agents made before the choice could still go.
@@ -978,8 +1037,14 @@ impl Host {
                     tracing::warn!(%error, "could not note a move home");
                 }
             }
+            let mut refused = self.home_refused.lock().unwrap();
+            refused.remove(&once);
             if let Err(error) = said {
                 tracing::debug!(%error, agent = %agent.name, "not moved yet");
+                // Kept to say why it is still here, unless the choice changed meanwhile.
+                if !begun && self.home_computer().as_deref() == Some(home.place.as_str()) {
+                    refused.insert(once, error.to_string());
+                }
             }
         }
         again

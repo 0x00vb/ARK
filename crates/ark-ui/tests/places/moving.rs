@@ -2246,6 +2246,38 @@ async fn an_agent_that_needs_this_screen_or_was_made_before_stays() {
     for name in ["old", "clicker"] {
         assert!(row_of(&rows, name).unwrap()["place"].is_null(), "{rows}");
     }
+    // Only the one tied here has a reason: "old" was made before the choice.
+    let stays = stays(&world).await;
+    let clicker = [(json!("clicker"), json!("Uses this computer's screen"))];
+    assert_eq!(stays, clicker);
+}
+
+/// Who the choice says stays here, and why.
+async fn stays(world: &World) -> Vec<(Value, Value)> {
+    let said = world.a().call("computers", json!({})).await.unwrap();
+    let rows = said["stays"].as_array().unwrap();
+    rows.iter()
+        .map(|r| (r["agent"].clone(), r["why"].clone()))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_says_why_an_agent_stays_until_the_choice_changes() {
+    let mut world = World::new().await;
+    make(&world, json!({ "name": "scout" })).await;
+    let lacking = |r: &mut Value| r["spec"]["model"] = json!("ollama:no-such-model:1b");
+    rewrite(&mut world, 0, "orch_agent", "scout", lacking).await;
+    keep_all_on(&world).await;
+    until("the refusal to be said", async || {
+        !stays(&world).await.is_empty()
+    })
+    .await;
+    let said = stays(&world).await;
+    let why = said[0].1.as_str().unwrap();
+    assert!(why.contains("ollama no-such-model 1b"), "{said:?}");
+
+    keep_on(&world, Value::Null).await;
+    assert_eq!(stays(&world).await, []);
 }
 
 async fn keep_all_on(world: &World) -> Value {
@@ -2293,6 +2325,7 @@ async fn a_working_agent_made_before_the_choice_goes_after_its_task_ends() {
     keep_all_on(&world).await;
     tokio::time::sleep(Duration::from_secs(6)).await;
     assert!(world.quiet(), "{:?}", world.records(0, "agent_move"));
+    assert_eq!(stays(&world).await, [], "waiting to be idle is no reason");
     assert!(world.has(0, "scout").is_some_and(|h| !h.away));
 
     lives_there(&world).await;
@@ -2335,6 +2368,8 @@ async fn an_agent_with_a_folder_of_its_own_stays_with_its_files() {
     keep_on(&world, json!("vps")).await;
     let said = world.a().call("computers", json!({})).await.unwrap();
     assert_eq!(said["here"], 1, "only the one that can go is offered");
+    let digger = [(json!("digger"), json!("Has its own folder"))];
+    assert_eq!(stays(&world).await, digger);
 
     keep_all_on(&world).await;
     lives_there(&world).await;

@@ -18,6 +18,7 @@
 
 ### Fixed
 
+- Settings › Computers says how many agents stay on this computer, and why, beside "Keep agents on".
 - Agents no longer refuse each other's commands: each chat runs up to 8 at once (40 on the computer), where 8 was the limit for everyone, and a refused one is told to wait or stop its own. The output of an ended command is no longer lost to other agents' commands.
 - Agents are now told to write to you, progress notes included, in the language of your latest message or their brief, unless told otherwise.
 - A browser screenshot asked for with an open no longer hangs for 30 s: browser actions run one after another.

@@ -32,7 +32,7 @@ function section(el, ark) {
   const invite = h("div.computer-invite", { hidden: true });
   const why = h("p.plugin-why", { role: "status" });
   // Where the person's agents are kept: one stored choice.
-  const keep = h("div.plugin-list", { hidden: true });
+  const keep = h("div.plugin-list.keep-agents", { hidden: true });
   // The signed-in account lists the computers itself (ADR 0147).
   let accountHub = false;
   // The setup running, if any: `{target, step, failure}`.
@@ -42,7 +42,7 @@ function section(el, ark) {
   let joinCommand = null;
   let inviteEnds = null;
 
-  const drawKeep = async (chosen, here) => {
+  const drawKeep = async (chosen, here, stays) => {
     const places = (await ark.call("places").catch(() => null))?.places || [];
     const names = places.map((p) => p.name);
     if (chosen && !names.includes(chosen)) names.push(chosen);
@@ -60,8 +60,10 @@ function section(el, ark) {
       button.onclick = async () => {
         button.disabled = true;
         try {
-          await ark.call("home_computer", { place: chosen, all: true });
+          const said = await ark.call("home_computer", { place: chosen, all: true });
           button.remove();
+          move = null;
+          tell(said?.stays);
           why.textContent = "";
         } catch (e) {
           button.disabled = false;
@@ -71,11 +73,43 @@ function section(el, ark) {
       move = button;
       choice.before(button);
     };
+    // Who the choice does not send, and why: a press shows them under the row.
+    let told = null;
+    let rows = [];
+    const shut = () => {
+      for (const row of rows) row.remove();
+      rows = [];
+      told?.setAttribute("aria-expanded", "false");
+    };
+    const tell = (stays = []) => {
+      shut();
+      told?.remove();
+      told = null;
+      if (!stays.length) return;
+      const button = h("button.btn.ghost.small", { type: "button", "aria-expanded": "false" },
+        stays.length === 1 ? "1 stays here" : `${stays.length} stay here`);
+      button.onclick = () => {
+        if (rows.length) return shut();
+        rows = stays.map((s) => settingRow(s.title || s.agent, s.why));
+        keep.append(...rows);
+        button.setAttribute("aria-expanded", "true");
+        button.focus(); // WebKit does not focus a pressed button, and Escape needs it.
+      };
+      told = button;
+      (move || choice).before(button);
+    };
+    keep.onkeydown = (e) => {
+      if (e.key !== "Escape" || !rows.length) return;
+      e.stopPropagation();
+      shut();
+      told.focus();
+    };
     choice.onchange = async () => {
       try {
         const said = await ark.call("home_computer", { place: choice.value || null });
         chosen = choice.value;
         offer(said?.here);
+        tell(said?.stays);
         why.textContent = "";
       } catch (e) {
         choice.value = chosen || "";
@@ -84,6 +118,7 @@ function section(el, ark) {
     };
     keep.append(settingRow("Keep agents on", null, choice));
     offer(here);
+    tell(stays);
   };
 
   const drawList = async () => {
@@ -100,7 +135,7 @@ function section(el, ark) {
     joinCommand = v.can_invite && v.join_command ? v.join_command : null;
     // The signed-in account lists the computers and the team in its own place (ADR 0147).
     accountHub = Boolean(v.account_hub);
-    await drawKeep(v.home, v.here);
+    await drawKeep(v.home, v.here, v.stays);
     el.hidden = accountHub && keep.hidden;
     if (accountHub) {
       clear(list);

@@ -26,14 +26,14 @@ async function fixture(view, run) {
       await registerComputers({
         on: () => () => {}, toast() {},
         call: async (method, params) => {
-          if (method === "computers") return { can_add: true, computers: [], home: view.home, here: view.here, account_hub: view.account };
+          if (method === "computers") return { can_add: true, computers: [], home: view.home, here: view.here, stays: view.stays, account_hub: view.account };
           if (method === "places") return { places: view.places.map((name) => ({ name })) };
           if (method === "computer_hosts") return [];
           if (method === "computer_tailnet") return { state: "on", computers: [] };
           if (method === "home_computer") {
             if (view.fail) throw new Error("Could not save");
             window.sent.push(params.all ? params : params.place);
-            return { here: params.place && !params.all ? view.here : 0 };
+            return { here: params.place && !params.all ? view.here : 0, stays: params.place ? view.stays : [] };
           }
           return {};
         },
@@ -92,6 +92,41 @@ test("choosing a computer offers to move what is here", () => fixture({ places: 
 test("with nothing to move there is no button", () => fixture({ places: ["studio"], home: "studio", here: 0 }, async (page) => {
   await page.getByLabel("Keep agents on").waitFor();
   assert.equal(await page.getByRole("button", { name: /^Move / }).count(), 0);
+}));
+
+const stays = [
+  { project: "p", agent: "clicker", title: "Clicker", why: "Uses this computer's screen" },
+  { project: "p", agent: "digger", title: "", why: "Has its own folder" },
+];
+
+test("with no agent staying there is no button", () => fixture({ places: ["studio"], home: "studio", stays: [] }, async (page) => {
+  await page.getByLabel("Keep agents on").waitFor();
+  assert.equal(await page.getByRole("button", { name: /stays? here$/ }).count(), 0);
+}));
+
+test("the agents that stay are counted, and a press says why", () => fixture({ places: ["studio"], home: "studio", stays }, async (page) => {
+  const told = page.getByRole("button", { name: "2 stay here" });
+  await told.waitFor();
+  assert.equal(await told.getAttribute("aria-expanded"), "false");
+  assert.equal(await page.getByText("Has its own folder").count(), 0);
+  await told.click();
+  assert.equal(await told.getAttribute("aria-expanded"), "true");
+  for (const words of ["Clicker", "Uses this computer's screen", "digger", "Has its own folder"]) {
+    await page.getByText(words, { exact: true }).waitFor();
+  }
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "fits at 390 px");
+  await page.keyboard.press("Escape");
+  await page.getByText("Has its own folder").waitFor({ state: "detached" });
+  assert.equal(await told.getAttribute("aria-expanded"), "false");
+  assert.ok(await told.evaluate((b) => b === document.activeElement), "focus is back");
+}));
+
+test("choosing a computer says who stays, and This computer takes it away", () => fixture({ places: ["studio"], home: null, stays: stays.slice(0, 1) }, async (page) => {
+  await choose(page, "studio");
+  const told = page.getByRole("button", { name: "1 stays here" });
+  await told.waitFor();
+  await choose(page, "This computer");
+  await told.waitFor({ state: "detached" });
 }));
 
 test("with no other computer there is nothing to choose", () => fixture({ places: [], home: null }, async (page) => {

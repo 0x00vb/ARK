@@ -96,4 +96,5 @@ changes the project's own folder, files or other agents. Over a link it arrives 
 ## Amendment (2026-12-30): "Keep agents on"
 
 The person picks one computer in Settings › Computers (`home_computer` `{place, since_ms}`), and a sweep moves each agent made after the choice there with the move above, once, when it is idle, never one that needs this computer's screen or signed-in browser.
+The same section says how many agents stay and why (screen or browser, own folder, or the words of a refused move, kept in memory only).
 `home_computer {place, all: true}` stores `since_ms: 0`, so the same sweep also takes the agents made before; an agent the person brought back stays.

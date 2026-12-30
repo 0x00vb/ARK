@@ -159,18 +159,22 @@ pub fn program_of(command: &str) -> Option<String> {
         "cd", "export", "source", ".", "exec", "env", "set", "unset", "eval", "if", "for", "while",
         "case", "until", "{", "[[", "!", "time", "nohup", "sudo", "trap", "ulimit", "umask",
         "alias", "setopt", "unsetopt", "shopt", "declare", "typeset", "local", "function", "wait",
-        "command", "builtin", "pushd", "popd", ":",
+        "command", "builtin", "pushd", "popd", ":", "exit", "return", "break", "shift", "read",
+        "type", "hash", "autoload", "emulate",
     ];
     let is_setting = |w: &&str| w.contains('=') && !w.starts_with(['=', '-']);
     let mut words = command
-        .split_whitespace()
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .flat_map(str::split_whitespace)
         .skip_while(|w| is_setting(w) && !w.contains(['$', '`', '"', '\'', '\\', ';', '&', '|']));
     let word = words.next().filter(|w| !is_setting(w))?;
+    // `ffmpeg<in`: the program ends where a redirection begins.
+    let word = word.split(['<', '>']).next().unwrap_or(word);
     let word = word.trim_matches(|c| c == '"' || c == '\'');
     if word.is_empty()
         || SHELL_WORDS.contains(&word)
-        || word.contains(['$', '`', ';', '&', '|', '(', ')', '<', '>'])
-        || word.starts_with('#')
+        || word.contains(['$', '`', ';', '&', '|', '(', ')'])
     {
         return None;
     }
@@ -206,6 +210,8 @@ mod tests {
             program_of("./bin/server --port 3").as_deref(),
             Some("./bin/server")
         );
+        assert_eq!(program_of("# tests\nnpm test").as_deref(), Some("npm"));
+        assert_eq!(program_of("ffmpeg<in.mov").as_deref(), Some("ffmpeg"));
         assert_eq!(program_of("cd web && npm run dev"), None);
         assert_eq!(program_of("$HOME/bin/x"), None);
         for the_shell_decides in [
@@ -217,7 +223,7 @@ mod tests {
             "(cd web && npm run dev)",
             "setopt no_nomatch; ls",
             "until curl -s localhost; do sleep 1; done",
-            "# the tests\nnpm test",
+            "exit 1",
         ] {
             assert_eq!(program_of(the_shell_decides), None, "{the_shell_decides}");
         }

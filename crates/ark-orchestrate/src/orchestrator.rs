@@ -149,7 +149,7 @@ impl<'a> OrchestratorBuilder<'a> {
         self
     }
     /// Tasks running at once across all accounts
-    /// (default [`ark_model::capacity::TASKS_AT_ONCE`]).
+    /// (default [`ark_model::capacity::tasks_at_once`]).
     pub fn max_parallel(mut self, n: usize) -> Self {
         self.max_parallel = n.max(1);
         self
@@ -350,7 +350,7 @@ impl Orchestrator {
             models: None,
             configure: None,
             approvals: None,
-            max_parallel: ark_model::capacity::TASKS_AT_ONCE,
+            max_parallel: ark_model::capacity::tasks_at_once(),
             daily_tokens: UNATTENDED_TOKENS_PER_DAY,
             profiles: Vec::new(),
         }

@@ -41,8 +41,14 @@ pub use tool::{distill, ProcessTool, LIST, START, STOP};
 const KEEP: usize = 256 * 1024;
 /// Processes that one owner (a chat) runs at once.
 const LIMIT: usize = 8;
-/// Processes that run at once for everyone. Also how many ended ones stay in the list.
+/// Ended processes kept in the list for everyone, and the most that run at once.
 const TOTAL: usize = 40;
+
+/// Processes that run at once for everyone: two per GiB of memory this process may use, at least
+/// what one owner may run.
+fn total() -> usize {
+    (2 * ark_os::memory::gib() as usize).clamp(LIMIT, TOTAL)
+}
 /// Ended processes of one owner kept in the list.
 const KEEP_EXITED: usize = 8;
 /// From SIGTERM to SIGKILL.
@@ -145,8 +151,11 @@ pub enum Refused {
     },
     /// The same owner runs too many already: these.
     Limit(Vec<String>),
-    /// Too many run on this computer, for everyone. These are the same owner's.
-    Full(Vec<String>),
+    /// `total` run on this computer, for everyone. `yours` are the same owner's.
+    Full {
+        total: usize,
+        yours: Vec<String>,
+    },
     /// The folder is not inside the project, or does not exist.
     Folder(String),
     Spawn(std::io::Error),
@@ -178,13 +187,13 @@ impl std::fmt::Display for Refused {
                 yours.len(),
                 yours.join(", ")
             ),
-            Refused::Full(yours) if yours.is_empty() => write!(
+            Refused::Full { total, yours } if yours.is_empty() => write!(
                 f,
-                "{TOTAL} commands run already on this computer, none of them yours. Try again in a minute; do not stop one you did not start"
+                "{total} commands run already on this computer, none of them yours. Try again in a minute; do not stop one you did not start"
             ),
-            Refused::Full(yours) => write!(
+            Refused::Full { total, yours } => write!(
                 f,
-                "{TOTAL} commands run already on this computer. Yours: {}. Wait for one of those to end, or try again in a minute; do not stop one you did not start",
+                "{total} commands run already on this computer. Yours: {}. Wait for one of those to end, or try again in a minute; do not stop one you did not start",
                 yours.join(", ")
             ),
             Refused::Folder(why) => write!(f, "{why}"),
@@ -249,6 +258,8 @@ impl Proc {
 
 struct Inner {
     dir: PathBuf,
+    /// See [`total`].
+    total: usize,
     shell: Shell,
     procs: Mutex<Vec<Arc<Proc>>>,
     events: broadcast::Sender<Event>,
@@ -306,6 +317,7 @@ impl Processes {
         Some(Processes {
             inner: Arc::new(Inner {
                 dir,
+                total: total(),
                 shell,
                 procs: Mutex::new(Vec::new()),
                 events,
@@ -314,6 +326,11 @@ impl Processes {
                 install_failures: Mutex::new(Default::default()),
             }),
         })
+    }
+
+    /// How many run at once for everyone here.
+    pub fn at_once(&self) -> usize {
+        self.inner.total
     }
 
     /// Every event from now on.
@@ -503,8 +520,9 @@ impl Processes {
             if yours.len() >= LIMIT {
                 return Err(Refused::Limit(yours));
             }
-            if running().count() >= TOTAL {
-                return Err(Refused::Full(yours));
+            let total = self.inner.total;
+            if running().count() >= total {
+                return Err(Refused::Full { total, yours });
             }
         }
         let env = self.inner.shell.env().await;

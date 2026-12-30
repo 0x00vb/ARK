@@ -30,12 +30,15 @@ pub struct Capacity {
     pub max_sessions: usize,
 }
 
-/// How many tasks run at once. An account keeps as many vendor sessions open: with fewer, a task
+/// How many tasks run at once: one per GiB of memory this process may use, 4 to 16, as each holds
+/// a context and runs commands. An account keeps as many vendor sessions open: with fewer, a task
 /// that runs a command would lose its session and send its whole context again.
-pub const TASKS_AT_ONCE: usize = 16;
+pub fn tasks_at_once() -> usize {
+    ark_os::memory::gib().clamp(4, 16) as usize
+}
 
 fn default_sessions() -> usize {
-    TASKS_AT_ONCE
+    tasks_at_once()
 }
 
 impl Capacity {

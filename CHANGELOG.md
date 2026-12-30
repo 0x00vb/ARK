@@ -14,7 +14,7 @@
 
 ### Changed
 
-- Up to 16 agent tasks run at once, not 8. A subscription's limit of 8 now counts the requests under way, so a task that waits for a command no longer keeps another in the queue.
+- Up to 16 agent tasks run at once, not 8: one per GB of memory ARK may use, at least 4. A subscription's limit of 8 now counts the requests under way, so a task that waits for a command no longer keeps another in the queue.
 - Work that another agent hands over no longer waits while the agent works in its first chat: it takes a free chat, else a new one, that does no more than the first.
 
 ### Fixed
@@ -26,7 +26,7 @@
 - A trace now has a first-token time for a reply that only calls tools or starts by thinking, with Claude and with API and Ollama models. Codex and OpenCode send nothing that ARK reads before the reply ends.
 - Settings on a narrow screen: a row whose title and controls do not fit on one line puts the controls under the title, so nothing runs past the edge or gets squeezed.
 - Settings › Computers says how many agents stay on this computer, and why, beside "Keep agents on".
-- Agents no longer refuse each other's commands: each chat runs up to 8 at once (40 on the computer), where 8 was the limit for everyone, and a refused one is told to wait or stop its own. The output of an ended command is no longer lost to other agents' commands.
+- Agents no longer refuse each other's commands: each chat runs up to 8 at once (on the computer 2 per GB of memory ARK may use, 8 to 40), where 8 was the limit for everyone, and a refused one is told to wait or stop its own. The output of an ended command is no longer lost to other agents' commands.
 - Agents are now told to write to you, progress notes included, in the language of your latest message or their brief, unless told otherwise.
 - A browser screenshot asked for with an open no longer hangs for 30 s: browser actions run one after another.
 

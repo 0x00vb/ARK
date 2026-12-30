@@ -197,10 +197,10 @@ async fn one_chat_runs_eight_at_once_and_takes_no_room_from_another() {
 }
 
 #[tokio::test]
-async fn at_most_forty_run_on_the_computer() {
+async fn the_computer_has_a_limit_for_all_chats() {
     let dir = tempfile::tempdir().unwrap();
     let p = service(dir.path());
-    for i in 0..40 {
+    for i in 0..p.at_once() {
         let one = Start {
             owner: Some(format!("w{}", i / 8)),
             ..start(&format!("sleep 3{i:02}"))
@@ -212,7 +212,7 @@ async fn at_most_forty_run_on_the_computer() {
         ..start("sleep 399")
     };
     let refused = p.start(dir.path(), &one).await.unwrap_err();
-    assert!(matches!(&refused, Refused::Full(yours) if yours.is_empty()));
+    assert!(matches!(&refused, Refused::Full { yours, .. } if yours.is_empty()));
     assert!(
         refused.to_string().contains("none of them yours"),
         "{refused}"

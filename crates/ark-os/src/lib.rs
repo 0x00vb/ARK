@@ -12,6 +12,7 @@
 //! | [`open`] | a link or a file in the person's default app, never through a shell |
 //! | [`ports`] | the TCP ports this runtime listens on itself |
 //! | [`fs`] | replacing a file atomically; names every OS accepts; files only their owner reads; folders only their owner changes |
+//! | [`memory`] | how much memory this process may use, a container's cap included |
 //! | [`time`] | the current Unix time; the local UTC offset |
 //! | [`region`] | the country the computer is set to, for how numbers are written |
 //! | [`shell`] | the person's interactive shell, for a terminal |
@@ -22,6 +23,7 @@
 pub mod dirs;
 pub mod find;
 pub mod fs;
+pub mod memory;
 pub mod open;
 pub mod ports;
 pub mod process;

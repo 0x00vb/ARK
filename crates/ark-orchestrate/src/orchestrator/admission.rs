@@ -676,7 +676,7 @@ impl Inner {
                     None
                 };
                 let task = if let Some(agent) = &agent {
-                    if work::blocking_task(&data.tasks, &item, &agent.name).is_some() {
+                    if work::claimable(&data.tasks, &data.damaged, &item, &agent.name).is_err() {
                         return Ok((None, false, None, None, None));
                     }
                     let task_id = format!("t-{}", uuid::Uuid::new_v4().simple());

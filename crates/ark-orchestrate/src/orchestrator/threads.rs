@@ -526,18 +526,14 @@ pub fn agent_threads_with(
     Ok(out)
 }
 
-/// Every task of `project`, oldest first, in one read. A record that does not read is skipped,
-/// so one damaged record hides nothing else.
+/// Every task of `project`, oldest first, in one read ([`TaskRecord::listed`]).
 pub fn project_tasks(engine: &Engine, project: &str) -> Result<Vec<TaskRecord>, OrchError> {
-    let mut tasks: Vec<TaskRecord> = Vec::new();
-    for value in engine.store.list_records(TASK, Some(project))? {
-        match serde_json::from_value::<TaskRecord>(value) {
-            Ok(task) => tasks.push(task),
-            Err(error) => {
-                tracing::warn!(%error, project, "skipped a task record that does not read")
-            }
-        }
-    }
+    let mut tasks: Vec<TaskRecord> = engine
+        .store
+        .list_records(TASK, Some(project))?
+        .into_iter()
+        .filter_map(|v| TaskRecord::listed(v).ok())
+        .collect();
     tasks.sort_by_key(|t| t.created_ms);
     Ok(tasks)
 }

@@ -1539,8 +1539,8 @@ impl Orchestrator {
                         1001,
                     )?
                     .into_iter()
-                    .map(serde_json::from_value::<TaskRecord>)
-                    .collect::<Result<Vec<_>, _>>()?;
+                    .filter_map(|v| TaskRecord::listed(v).ok())
+                    .collect::<Vec<_>>();
                 if schedules.len() > 1000 || tasks.len() > 1000 {
                     return Err(OrchError::NotAllowed(
                         "the calendar has too many executions; choose a shorter period".into(),
@@ -3067,7 +3067,7 @@ impl Inner {
                 );
             }
             for v in store.list_records(TASK, Some(self.project.id.as_str()))? {
-                let Ok(mut r) = serde_json::from_value::<TaskRecord>(v) else {
+                let Ok(mut r) = TaskRecord::listed(v) else {
                     continue;
                 };
                 if r.run.is_some() {
@@ -3904,7 +3904,7 @@ impl Inner {
                         let w = data.items.get_mut(item).ok_or_else(|| {
                             OrchError::NotAllowed(format!("no board item `{item}`"))
                         })?;
-                        work::claimable(&data.tasks, w, owner)?;
+                        work::claimable(&data.tasks, &data.damaged, w, owner)?;
                         w.tasks.push(id.clone());
                         w.owner = Some(owner.to_string());
                         if w.state() != WorkState::Doing {

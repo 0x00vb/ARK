@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- One damaged task record no longer stops Work from loading: it is skipped, logged with its id and left in the store, and its item is given to nobody else.
 - When ARK's account service cannot be reached, everything waiting for it gets that answer
   together, not after one 20-second wait each. Checking the account and Sign in always ask again.
 - Work that did not finish leaves "Needs you" and its count once you go on in its chat and that finishes.

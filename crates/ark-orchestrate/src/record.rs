@@ -719,6 +719,16 @@ fn yes() -> bool {
 }
 
 impl TaskRecord {
+    /// A stored record as a list reads it: one that does not read is skipped with a warning, so
+    /// it hides nothing else. `Err` is its id. A read of one task by id stays strict.
+    pub(crate) fn listed(value: serde_json::Value) -> Result<Self, String> {
+        Self::deserialize(&value).map_err(|error| {
+            let id = value["id"].as_str().unwrap_or("?").to_string();
+            tracing::warn!(task = %id, %error, "skipped a task record that does not read");
+            id
+        })
+    }
+
     /// A turn of a chat with the agent: the person's own, a group chat's member turn, or work
     /// handed on from another computer. Not delegated or started by an agent, scheduled, Work,
     /// a board item's, or work already handed off by `work.later` (ADR 0118) or opened by

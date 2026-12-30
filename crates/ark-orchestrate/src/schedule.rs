@@ -1027,10 +1027,17 @@ pub fn tasks_where(
     store: &ark_store::Store,
     keep: impl Fn(&serde_json::Value) -> bool,
 ) -> Vec<crate::TaskRecord> {
-    try_tasks_where(store, keep).unwrap_or_else(|error| {
-        tracing::error!(%error, "could not read retained tasks");
-        Vec::new()
-    })
+    match store.list_records(crate::orchestrator::TASK, None) {
+        Ok(records) => records
+            .into_iter()
+            .filter(|v| keep(v))
+            .filter_map(|v| crate::TaskRecord::listed(v).ok())
+            .collect(),
+        Err(error) => {
+            tracing::error!(%error, "could not read retained tasks");
+            Vec::new()
+        }
+    }
 }
 
 pub fn try_tasks_where(

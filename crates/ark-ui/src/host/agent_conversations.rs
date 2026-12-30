@@ -230,12 +230,7 @@ impl Host {
         thread: Option<&str>,
     ) -> anyhow::Result<Vec<TaskRecord>> {
         let mut tasks = Vec::new();
-        for value in self
-            .engine
-            .store
-            .list_records("orch_task", Some(entry.project.id.as_str()))?
-        {
-            let task: TaskRecord = serde_json::from_value(value)?;
+        for task in project_tasks(&self.engine, entry.project.id.as_str())? {
             anyhow::ensure!(
                 task.project == entry.project.id.as_str(),
                 "task belongs to another project"

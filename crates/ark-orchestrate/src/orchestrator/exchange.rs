@@ -80,16 +80,13 @@ pub fn known(store: &Store, project: &str) -> Result<HashMap<String, Known>, Orc
 /// work with no agent behind it and notes saved before their words were kept are not here.
 pub fn said(store: &Store, project: &str) -> Result<Vec<Said>, OrchError> {
     let sessions = known(store, project)?;
-    let mut tasks: HashMap<String, TaskRecord> = HashMap::new();
-    for value in store.list_records(TASK, Some(project))? {
-        match serde_json::from_value::<TaskRecord>(value) {
-            Ok(t) if t.project == project => {
-                tasks.insert(t.id.clone(), t);
-            }
-            Ok(_) => {}
-            Err(error) => tracing::warn!(project, "skipping a damaged task record: {error}"),
-        }
-    }
+    let tasks: HashMap<String, TaskRecord> = store
+        .list_records(TASK, Some(project))?
+        .into_iter()
+        .filter_map(|v| TaskRecord::listed(v).ok())
+        .filter(|t| t.project == project)
+        .map(|t| (t.id.clone(), t))
+        .collect();
     let lane = |task: &str| -> Option<String> {
         let t = tasks.get(task)?;
         let session = sessions.get(&t.owner)?.session.as_deref();

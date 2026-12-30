@@ -1235,3 +1235,42 @@ async fn a_long_plugin_is_read_whole_and_one_read_in_part_is_not_changed() {
         assert_eq!(store.plugin_offers(scope).unwrap().len(), 1);
     }
 }
+
+#[tokio::test]
+async fn a_damaged_task_record_does_not_stop_work() {
+    let f = fixture(Script::new("chat", vec![]));
+    let writer = Script::new("writer", vec![answer("one"), answer("two")]);
+    let o = orch(&f, vec![("writer", writer.clone())]);
+    o.spawn(AgentSpec::new("writer").model("writer"))
+        .await
+        .unwrap();
+    let mut ran = Vec::new();
+    for title in ["Good", "Damaged"] {
+        let w = o.add_work(PERSON, title, WorkChange::default()).unwrap();
+        let t = o
+            .submit("writer", TaskSpec::new(title).item(&w.id))
+            .unwrap();
+        o.wait(&t).await.unwrap();
+        ran.push((w.id, t));
+    }
+    drop(o);
+    let store = &f.ark.engine().store;
+    let junk = json!({ "id": ran[1].1, "junk": 1 });
+    store
+        .put_record("orch_task", &ran[1].1, f.project.id.as_str(), &junk)
+        .unwrap();
+
+    let o = orch(&f, vec![("writer", writer)]);
+    assert_eq!(o.work_item(&ran[0].0).unwrap().state(), WorkState::Done);
+    o.add_work(PERSON, "More", WorkChange::default()).unwrap();
+    assert_eq!(
+        store.get_record("orch_task", &ran[1].1).unwrap(),
+        Some(junk)
+    );
+    // Its run may still be going, so its item is given to nobody.
+    let err = o
+        .submit("writer", TaskSpec::new("again").item(&ran[1].0))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("damaged"), "{err}");
+}

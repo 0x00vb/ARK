@@ -8,6 +8,8 @@ pub(super) struct WorkData {
     pub boards: HashMap<String, Board>,
     pub items: HashMap<String, WorkItem>,
     pub tasks: HashMap<String, TaskRecord>,
+    /// Ids of task records that do not read. Such a run may still be going ([`claimable`]).
+    pub damaged: std::collections::HashSet<String>,
     agents: HashMap<String, AgentRecord>,
 }
 
@@ -23,11 +25,15 @@ impl WorkData {
             .into_iter()
             .map(|value| serde_json::from_value::<WorkItem>(value).map(|w| (w.id.clone(), w)))
             .collect::<Result<_, _>>()?;
-        let tasks = tx
-            .list_records(TASK)?
-            .into_iter()
-            .map(|value| serde_json::from_value::<TaskRecord>(value).map(|t| (t.id.clone(), t)))
-            .collect::<Result<_, _>>()?;
+        // Skipping is safe here: no task record is written back from what was not read, and
+        // a skipped run still holds its item (`claimable`).
+        let (mut tasks, mut damaged) = (HashMap::new(), std::collections::HashSet::new());
+        for value in tx.list_records(TASK)? {
+            match TaskRecord::listed(value) {
+                Ok(t) => drop(tasks.insert(t.id.clone(), t)),
+                Err(id) => drop(damaged.insert(id)),
+            }
+        }
         let agents: HashMap<String, AgentRecord> = tx
             .list_records(AGENT)?
             .into_iter()
@@ -44,6 +50,7 @@ impl WorkData {
             boards,
             items,
             tasks,
+            damaged,
             agents,
         })
     }
@@ -210,28 +217,24 @@ impl WorkData {
 
 pub(super) fn claimable(
     tasks: &HashMap<String, TaskRecord>,
+    damaged: &std::collections::HashSet<String>,
     item: &WorkItem,
     owner: &str,
 ) -> Result<(), OrchError> {
-    if let Some(task) = blocking_task(tasks, item, owner) {
+    if let Some(id) = item.tasks.iter().find(|id| damaged.contains(*id)) {
+        return Err(OrchError::InProgress(format!(
+            "{} has a run whose saved record is damaged ({id}); pick another item",
+            item.id
+        )));
+    }
+    let mut runs = item.tasks.iter().rev().filter_map(|id| tasks.get(id));
+    if let Some(task) = runs.find(|task| !task.state.is_final() && task.owner != owner) {
         return Err(OrchError::InProgress(format!(
             "{} is being worked on by {} ({}); wait for it or pick another item",
             item.id, task.owner, task.id
         )));
     }
     Ok(())
-}
-
-pub(super) fn blocking_task<'a>(
-    tasks: &'a HashMap<String, TaskRecord>,
-    item: &WorkItem,
-    owner: &str,
-) -> Option<&'a TaskRecord> {
-    item.tasks
-        .iter()
-        .rev()
-        .filter_map(|id| tasks.get(id))
-        .find(|task| !task.state.is_final() && task.owner != owner)
 }
 
 fn changed(item: &WorkItem, by: &str) -> EventKind {
@@ -302,7 +305,7 @@ impl Inner {
                     let event = if let Some(item) =
                         task.item.as_ref().and_then(|id| data.items.get_mut(id))
                     {
-                        claimable(&data.tasks, item, &task.owner)?;
+                        claimable(&data.tasks, &data.damaged, item, &task.owner)?;
                         item.blocked = None;
                         if item.state() != WorkState::Doing {
                             item.move_to(WorkState::Doing, None);

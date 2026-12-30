@@ -654,7 +654,7 @@ impl Adapter for AgentTools {
             v.push(
                 ActionDescriptor::new(
                     MESSAGE,
-                    "send a short note to another agent; to give it work, use agents.start",
+                    "send a short note to another agent; to give it work, or to reach one on another computer, use agents.start",
                     RiskTier::Observe,
                 )
                 .volatile()
@@ -2954,6 +2954,32 @@ mod tests {
                 other => panic!("{kind}: {:?}", other.map(|o| o.output)),
             }
         }
+    }
+
+    #[test]
+    fn a_note_says_before_the_call_that_it_does_not_reach_another_computer() {
+        let tools = AgentTools {
+            orch: std::sync::Weak::new(),
+            agent: "alfred".into(),
+            task: "t".into(),
+            delegates: Vec::new(),
+            contacts: Vec::new(),
+            can_create: true,
+            schedule: None,
+            comes_back: false,
+            opens_chat: false,
+            lists_agents: None,
+            manages_agents: None,
+            moves_agents: None,
+            reaches_agents: None,
+        };
+        let offered = tools.actions();
+        let note = offered.iter().find(|a| a.name == MESSAGE).unwrap();
+        assert!(
+            note.summary.contains("another computer, use agents.start"),
+            "{}",
+            note.summary
+        );
     }
 
     #[test]

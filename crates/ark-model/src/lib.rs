@@ -446,7 +446,8 @@ pub(crate) fn hits_from(reply: &serde_json::Value, limit: usize) -> Vec<WebHit> 
 }
 
 /// Receives incremental answer text while a streaming completion arrives. It is called from
-/// inside the provider's future, so it must be cheap and must not block.
+/// inside the provider's future, so it must be cheap and must not block. An empty piece only
+/// marks that the reply started, once: it is not text shown.
 pub type TextSink<'a> = &'a (dyn Fn(&str) + Send + Sync);
 
 /// A model backend. One required method; everything else is translation inside the impl.

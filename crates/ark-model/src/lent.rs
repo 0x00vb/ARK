@@ -592,6 +592,39 @@ mod tests {
         assert_eq!(call.messages().unwrap()[0].pictures, vec![picture]);
     }
 
+    /// Starts a reply, sends no text, and cannot go on.
+    struct Starting;
+
+    #[async_trait]
+    impl Lender for Starting {
+        async fn offers(&self) -> Vec<Offer> {
+            Vec::new()
+        }
+
+        async fn complete(&self, _call: &Call, on_text: TextSink<'_>) -> Result<Completion> {
+            on_text("");
+            Err(ProviderError::Away {
+                words: "stopped".into(),
+                choose: true,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lent_reply_that_only_started_still_goes_to_the_next_computer() {
+        let next = Arc::new(Scripted {
+            calls: Mutex::new(Vec::new()),
+            reply: Completion::default(),
+        });
+        let model = LentModel::new("claude:sonnet").unwrap();
+        let lenders: Vec<Arc<dyn Lender>> = vec![Arc::new(Starting), next.clone()];
+        model
+            .run_on(lenders, "sys", &[Message::user("hi")], &[], &|_| {})
+            .await
+            .unwrap();
+        assert_eq!(next.calls.lock().unwrap().len(), 1);
+    }
+
     #[tokio::test]
     async fn no_lender_says_away() {
         let model = LentModel::new("codex:default").unwrap();

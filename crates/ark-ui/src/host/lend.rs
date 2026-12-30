@@ -448,7 +448,7 @@ impl HubLender {
             }
             match Event::from_json(&value) {
                 Some(Event::Text(t)) => {
-                    shown = true;
+                    shown |= !t.is_empty();
                     on_text(&t);
                 }
                 Some(Event::Done(c)) => return Ok(c),

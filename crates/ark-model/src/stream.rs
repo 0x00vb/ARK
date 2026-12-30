@@ -78,9 +78,9 @@ impl AnthropicFold {
         match ev["type"].as_str().unwrap_or_default() {
             "message_start" => {
                 self.start_usage = ev["message"]["usage"].clone();
+                on_text("");
             }
             "content_block_start" => {
-                on_text("");
                 let block = &ev["content_block"];
                 if block["type"] == "tool_use" {
                     let idx = ev["index"].as_u64().unwrap_or(0) as usize;
@@ -159,6 +159,7 @@ impl AnthropicFold {
 /// Folds OpenAI chat-completions streaming chunks into a completion.
 #[derive(Default)]
 pub(crate) struct OpenAiFold {
+    started: bool,
     content: String,
     /// Tool calls by index: (id, name, partial arguments).
     tools: Vec<(u64, String, String, String)>,
@@ -177,7 +178,9 @@ impl OpenAiFold {
             });
         }
         // Any chunk, a tool call's or reasoning's too, marks when the reply started.
-        on_text("");
+        if !std::mem::replace(&mut self.started, true) {
+            on_text("");
+        }
         let delta = &chunk["choices"][0]["delta"];
         if let Some(t) = delta.get("content").and_then(|c| c.as_str()) {
             if !t.is_empty() {
@@ -242,6 +245,7 @@ impl OpenAiFold {
 /// Folds Ollama `/api/chat` NDJSON chunks into a completion.
 #[derive(Default)]
 pub(crate) struct OllamaFold {
+    started: bool,
     content: String,
     tool_calls: Vec<ToolCall>,
     usage: Option<(u64, u64)>,
@@ -255,7 +259,9 @@ impl OllamaFold {
                 detail: err.to_string(),
             });
         }
-        on_text("");
+        if !std::mem::replace(&mut self.started, true) {
+            on_text("");
+        }
         let msg = &chunk["message"];
         if let Some(t) = msg.get("content").and_then(|c| c.as_str()) {
             if !t.is_empty() {
@@ -594,11 +600,18 @@ mod tests {
         let starts = std::sync::Mutex::new(Vec::new());
         let sink = |t: &str| starts.lock().unwrap().push(t.to_string());
         let tool = json!({"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"a","name":"clock__now"}});
-        AnthropicFold::default().feed(&tool, &sink).unwrap();
+        let mut anthropic = AnthropicFold::default();
+        let start = json!({"type":"message_start","message":{}});
+        anthropic.feed(&start, &sink).unwrap();
         let call = json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a"}]}}]});
-        OpenAiFold::default().feed(&call, &sink).unwrap();
         let thinking = json!({"message":{"content":"","thinking":"hm"},"done":false});
-        OllamaFold::default().feed(&thinking, &sink).unwrap();
+        let (mut openai, mut ollama) = (OpenAiFold::default(), OllamaFold::default());
+        // Three chunks each: one empty piece for the whole reply.
+        for _ in 0..3 {
+            anthropic.feed(&tool, &sink).unwrap();
+            openai.feed(&call, &sink).unwrap();
+            ollama.feed(&thinking, &sink).unwrap();
+        }
         assert_eq!(*starts.lock().unwrap(), ["", "", ""]);
     }
 

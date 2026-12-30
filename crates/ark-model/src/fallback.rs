@@ -187,7 +187,7 @@ impl Provider for Fallback {
         self.ask(|l| async move {
             let streamed = std::sync::atomic::AtomicBool::new(false);
             let sink = |t: &str| {
-                streamed.store(true, std::sync::atomic::Ordering::Relaxed);
+                streamed.fetch_or(!t.is_empty(), std::sync::atomic::Ordering::Relaxed);
                 on_text(t);
             };
             let r = l.complete_streaming(system, messages, tools, &sink).await;
@@ -305,6 +305,40 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(backup.1.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// Starts a reply, sends no text, and fails.
+    struct Starting;
+
+    #[async_trait]
+    impl Provider for Starting {
+        fn describe(&self) -> String {
+            "starting".into()
+        }
+        async fn complete(&self, _s: &str, _m: &[Message], _t: &[ToolDef]) -> Result<Completion> {
+            Err(no_reply())
+        }
+        async fn complete_streaming(
+            &self,
+            _s: &str,
+            _m: &[Message],
+            _t: &[ToolDef],
+            on_text: TextSink<'_>,
+        ) -> Result<Completion> {
+            on_text("");
+            Err(no_reply())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_only_started_still_goes_to_the_next_model() {
+        let backup = Arc::new(Answering("b", Default::default()));
+        let chain = Fallback::new(vec![Arc::new(Starting), backup]);
+        let c = chain
+            .complete_streaming("", &[Message::user("hi")], &[], &|_| {})
+            .await
+            .unwrap();
+        assert_eq!(c.content, "from b");
     }
 
     #[tokio::test]

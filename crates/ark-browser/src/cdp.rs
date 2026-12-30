@@ -17,6 +17,8 @@ use tracing::subscriber::NoSubscriber;
 
 /// How long a command may take before the browser counts as stuck.
 const COMMAND_TIME: Duration = Duration::from_secs(30);
+/// How long a browser may take to say where to connect.
+const START_WAIT: Duration = Duration::from_secs(30);
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
 
@@ -273,10 +275,10 @@ impl Chrome {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true);
-        let child = cmd
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("could not start {}: {e}", bin.display()))?;
-        let ws = wait_for_port(&port_file).await?;
+        let ws = wait_for_port(&port_file, &mut child).await?;
         let devtools = ws
             .split(['/', ':'])
             .filter_map(|part| part.parse().ok())
@@ -784,17 +786,27 @@ async fn keep_no_passwords(profile: &Path) -> Result<(), String> {
         .map_err(failed)
 }
 
-async fn wait_for_port(file: &Path) -> Result<String, String> {
-    for _ in 0..200 {
+async fn wait_for_port(file: &Path, child: &mut tokio::process::Child) -> Result<String, String> {
+    let deadline = tokio::time::Instant::now() + START_WAIT;
+    while tokio::time::Instant::now() < deadline {
         if let Ok(text) = tokio::fs::read_to_string(file).await {
             let mut lines = text.lines();
             if let (Some(port), Some(path)) = (lines.next(), lines.next()) {
                 return Ok(format!("ws://127.0.0.1:{}{}", port.trim(), path.trim()));
             }
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // A launcher that hands over to another process ends with success: keep waiting.
+        match child.try_wait() {
+            Ok(Some(status)) if !status.success() => {
+                return Err(format!("the browser crashed while starting ({status})"));
+            }
+            _ => tokio::time::sleep(Duration::from_millis(50)).await,
+        }
     }
-    Err("the browser did not start within 10 s".into())
+    Err(format!(
+        "the browser did not start within {} s",
+        START_WAIT.as_secs()
+    ))
 }
 
 /// An installed Chromium-family browser: `ARK_BROWSER_BIN` when it is a file, else Chrome,
@@ -1145,5 +1157,39 @@ mod queue_tests {
         assert_eq!(kept[0]["method"], "Fetch.requestPaused");
         assert_eq!(kept[1]["method"], "Target.attachedToTarget");
         assert!(kept.len() < 200, "{}", kept.len());
+    }
+}
+
+#[cfg(all(test, unix))]
+mod start_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// Why a launch of this shell script, standing in for the browser, fails.
+    async fn failure(script: &str) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("browser");
+        std::fs::write(&bin, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        match Chrome::launch_with(&bin, &dir.path().join("profile"), true, &[]).await {
+            Ok(_) => panic!("a script is not a browser"),
+            Err(e) => e,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_browser_that_crashes_while_starting_is_said_to_have_crashed() {
+        let error = failure("exit 3").await;
+        assert!(error.contains("crashed"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_start_slower_than_ten_seconds_is_waited_for() {
+        // Writes where to connect after 11 s; nothing listens there, so the connection fails.
+        let error = failure(
+            "sleep 11; printf '1\\n/devtools\\n' > \"${1#--user-data-dir=}/DevToolsActivePort\"; sleep 5",
+        )
+        .await;
+        assert!(error.contains("could not connect"), "{error}");
     }
 }

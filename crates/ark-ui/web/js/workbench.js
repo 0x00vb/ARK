@@ -8,6 +8,7 @@
 //   processes what agents started, with output and Stop (processes.js), when the app offers it;
 //             not in the side pane menu: it opens when an agent starts one, or from the palette
 
+import { notCopied } from "./places.js";
 import { ask } from "./ask.js";
 import { h, icon, clear } from "./dom.js";
 import { KIND_ICON } from "./file.js";
@@ -111,7 +112,7 @@ function terminal(el, params, ark) {
       info = await ark.windowCall("project_terminal_open", { ...input, big: true });
     }
     if (info.busy) throw new Error(`Work is running in this project on ${place}`);
-    if (info.refused?.length) ark.toast(`Not copied to ${place}: ${info.refused.map(([path]) => path).join(", ")}`);
+    if (info.refused?.length) ark.toast(notCopied(place, info.refused));
     return info;
   };
   reopen.onclick = async () => {

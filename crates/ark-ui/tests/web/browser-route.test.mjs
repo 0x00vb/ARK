@@ -39,6 +39,7 @@ async function fixture({ computer, remoteResource = false, destinationBrowser = 
   const exports = {
     "./dom.js": { h, icon: () => "", clear: () => {} },
     "./ask.js": { ask: async () => true },
+    "./places.js": { notCopied: () => "" },
     "./term-write.js": { terminalKeys: () => ({ write: () => {}, restart: () => {} }) },
     "./term-local.js": { clipboardWrites: () => () => {}, copyButton: () => h("button"), dropOnTerminal() {} },
     "./file.js": { KIND_ICON: {} },

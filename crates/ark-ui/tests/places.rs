@@ -2609,6 +2609,26 @@ async fn a_look_from_an_earlier_epoch_is_ignored() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_file_deleted_on_both_sides_is_settled_by_a_send_and_by_a_bring() {
+    let work = tempfile::tempdir().unwrap();
+    for name in ["sent.txt", "brought.txt", "stays.txt"] {
+        std::fs::write(work.path().join(name), "base\n").unwrap();
+    }
+    let (_dirs, a, _b, folder) = sent_there(work.path()).await;
+    for (name, call) in [("sent.txt", "new_session"), ("brought.txt", "place_bring")] {
+        std::fs::remove_file(folder.join(name)).unwrap();
+        std::fs::remove_file(work.path().join(name)).unwrap();
+        let r = a.call(call, json!({ "place": "vps" })).await.unwrap();
+        let c = a.call("place_changes", json!({})).await.unwrap();
+        assert_eq!(c["count"], 0, "after {call}: {r} {c}");
+        assert!(
+            r["copy"]["kept_back"].as_array().is_none_or(Vec::is_empty),
+            "{r}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_same_contents_on_both_sides_ask_nothing() {
     let work = tempfile::tempdir().unwrap();
     std::fs::write(work.path().join("chapter.txt"), "base\n").unwrap();

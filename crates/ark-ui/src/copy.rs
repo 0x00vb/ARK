@@ -499,9 +499,9 @@ pub fn both_changed(
 }
 
 /// Whether `rel` here is what the other side has in `now`: nothing to choose or keep back.
-pub fn same(dir: &Path, now: &Manifest, rel: &str) -> bool {
-    matches!((entry(dir, rel), now.entries.get(rel)),
-        (Ok(Some(a)), Some(b)) if a.sha256 == b.sha256 && a.link == b.link)
+pub fn same(here: &Manifest, now: &Manifest, rel: &str) -> bool {
+    matches!((here.entries.get(rel), now.entries.get(rel)),
+        (Some(a), Some(b)) if a.sha256 == b.sha256 && a.link == b.link)
 }
 
 // ---- sending ----------------------------------------------------------------------------------
@@ -664,6 +664,9 @@ pub struct How<'a>(pub Side, pub Option<&'a Manifest>);
 pub struct Applied {
     pub written: Vec<String>,
     pub deleted: Vec<String>,
+    /// Planned deletions of files that were not here: taken all the same.
+    #[serde(default)]
+    pub gone: Vec<String>,
     /// A path and why it was not taken, in plain words.
     pub refused: Vec<(String, String)>,
 }
@@ -710,7 +713,8 @@ fn as_seen(root: &Path, rel: &str, seen: Option<&Manifest>) -> Result<(), String
 }
 
 /// Why a key file here is not taken from the stream.
-const KEPT: &str = "it holds keys: the file here stays as it is";
+const IN_THE_WAY: &str = "a folder or a link is in the way";
+const KEPT: &str = "it holds keys: the one already in place stays";
 
 /// What one entry did.
 enum Took {
@@ -779,7 +783,7 @@ fn take(
         }
         match remove(&root, &rel, how.1, before) {
             Ok(true) => done.deleted.push(rel),
-            Ok(false) => {}
+            Ok(false) => done.gone.push(rel),
             Err(why) => done.refused.push((rel, why)),
         }
     }
@@ -822,16 +826,16 @@ fn take_entry<R: Read>(
     let here = std::fs::symlink_metadata(&dest).ok();
     if let Some(m) = &here {
         if m.is_symlink() && kind != T::Symlink {
-            return Err("it is a link here; nothing is written through a link".into());
+            return Err(IN_THE_WAY.into());
         }
         if m.is_dir() && kind != T::Directory {
-            return Err("it is a folder here".into());
+            return Err(IN_THE_WAY.into());
         }
         if !m.is_dir() && kind == T::Directory {
-            return Err("it is a file here, not a folder".into());
+            return Err(IN_THE_WAY.into());
         }
         if !(m.is_file() || m.is_dir() || m.is_symlink()) {
-            return Err("it is not a file here".into());
+            return Err(IN_THE_WAY.into());
         }
     }
     if kind == T::Directory {
@@ -990,7 +994,7 @@ fn remove(
         Err(e) => return Err(e.to_string()),
     };
     if m.is_dir() {
-        return Err("it is a folder here".into());
+        return Err(IN_THE_WAY.into());
     }
     as_seen(root, rel, seen)?;
     if m.is_file() {
@@ -1039,18 +1043,12 @@ fn is_git(rel: &str) -> bool {
 fn parents(root: &Path, rel: &str) -> Result<(), String> {
     let parts: Vec<&str> = rel.split('/').collect();
     let mut p = root.to_path_buf();
-    for (i, part) in parts[..parts.len().saturating_sub(1)].iter().enumerate() {
+    for part in &parts[..parts.len().saturating_sub(1)] {
         p.push(part);
-        let shown = parts[..=i].join("/");
         match std::fs::symlink_metadata(&p) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e.to_string()),
-            Ok(m) if m.is_symlink() => {
-                return Err(format!(
-                    "`{shown}` is a link here; nothing is written through a link"
-                ))
-            }
-            Ok(m) if !m.is_dir() => return Err(format!("`{shown}` is a file here, not a folder")),
+            Ok(m) if !m.is_dir() => return Err(IN_THE_WAY.into()),
             Ok(_) => {}
         }
     }

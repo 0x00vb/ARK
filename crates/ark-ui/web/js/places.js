@@ -123,7 +123,7 @@ export class Places {
       const copy = r.copy || {};
       if (copy.busy) this.api.toast(`Work runs in this project on ${place}: ${this.here}'s changes go with the next chat`);
       else if (copy.kept_back?.length) this.api.toast(`${files(copy.kept_back.length)} changed on ${place} too: kept as they are there`);
-      if (copy.refused?.length) this.api.toast(`Not copied to ${place}: ${copy.refused.map(([path]) => path).join(", ")}`);
+      if (copy.refused?.length) this.api.toast(notCopied(place, copy.refused));
       await this.api.call("send", { text, images: images.map((i) => i.path) });
       for (const image of images) if (image.url) URL.revokeObjectURL(image.url);
     } catch (e) {
@@ -231,6 +231,12 @@ export class Places {
     this.summary = { ...this.summary, changes: msg.count };
     this.renderLine();
   }
+}
+
+/// One line for what the other computer refused: the first path, how many more, and why.
+export function notCopied(place, [[path, why], ...more]) {
+  const rest = more.length ? ` and ${more.length.toLocaleString()} more` : "";
+  return `Not copied to ${place}: ${path}${rest} (${why})`;
 }
 
 function files(n) {

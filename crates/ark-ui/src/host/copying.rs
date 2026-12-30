@@ -70,12 +70,6 @@ impl Host {
         }
     }
 
-    /// `base` with `paths` as they are in `dir` now: what a comparison saw.
-    fn seen_now(mut base: Manifest, dir: &Path, paths: &[String]) -> anyhow::Result<Manifest> {
-        Self::record_plan(&mut base, &copy::scan(dir, paths)?, paths);
-        Ok(base)
-    }
-
     /// `sent` without what the other side refused: that was not sent.
     fn taken(mut sent: Vec<String>, applied: &copy::Applied) -> Vec<String> {
         sent.retain(|path| !applied.refused.iter().any(|(refused, _)| refused == path));
@@ -266,7 +260,8 @@ impl Host {
                     let _ = std::fs::remove_file(&file);
                     let applied = applied?;
                     // What was here already counts as taken too.
-                    let sent = packed.entries.keys().chain(&applied.deleted).cloned();
+                    let deleted = applied.deleted.iter().chain(&applied.gone);
+                    let sent = packed.entries.keys().chain(deleted).cloned();
                     let touched = Host::taken(sent.collect(), &applied);
                     Host::record_plan(&mut m, &packed, &touched);
                     m.save(&engine.store, &key)?;
@@ -496,7 +491,9 @@ impl Host {
         look["plan"] = json!(plan);
         if !base.entries.is_empty() {
             let dir = self.engine.workspace_dir(&project.id)?;
-            look["paths"] = json!(copy::changes(&dir, base, Side::Origin)?.all());
+            let base = base.clone();
+            let mine = move || copy::changes(&dir, &base, Side::Origin);
+            look["paths"] = json!(tokio::task::spawn_blocking(mine).await??.all());
         }
         self.links.chat(place, "copy_state", look).await
     }
@@ -537,7 +534,12 @@ impl Host {
                 anyhow::Ok((sel.files, Vec::new(), Vec::new(), sel.git, ask))
             } else {
                 let mut theirs = remote.all();
-                theirs.retain(|path| !copy::same(&d, &now, path));
+                let here = copy::scan(&d, &theirs)?;
+                // Deleted on both sides is no conflict: the send settles it.
+                theirs.retain(|path| {
+                    !copy::same(&here, &now, path)
+                        && (here.entries.contains_key(path) || !remote.deleted.contains(path))
+                });
                 let plan = copy::plan_send(&d, &base, &theirs)?;
                 anyhow::Ok((plan.files, plan.deleted, plan.kept_back, false, None))
             }
@@ -593,11 +595,16 @@ impl Host {
     /// those files changed here too (each needs a choice).
     /// `plan`: a bring follows, and what it sends back replaces nothing changed after this.
     pub(super) async fn place_changes(&self, chat: &HeldChat, plan: bool) -> anyhow::Result<Value> {
+        Ok(self.compare(chat, plan).await?.0)
+    }
+
+    /// [`Self::place_changes`], and the files here as that one reading found them.
+    async fn compare(&self, chat: &HeldChat, plan: bool) -> anyhow::Result<(Value, Manifest)> {
         // A computer's own project (ADR 0139): its files live there only.
         if chat.mirror {
-            return Ok(
-                json!({ "count": 0, "changes": Changes::default(), "both": [], "too_big": false }),
-            );
+            let none =
+                json!({ "count": 0, "changes": Changes::default(), "both": [], "too_big": false });
+            return Ok((none, Manifest::default()));
         }
         let project = self.held_project(chat)?;
         let key = self.copy_key(&chat.place, &project.id)?;
@@ -606,20 +613,24 @@ impl Host {
         let remote: Changes = serde_json::from_value(state["changes"].clone()).unwrap_or_default();
         let dir = self.engine.workspace_dir(&project.id)?;
         let now: Manifest = serde_json::from_value(state["now"].clone()).unwrap_or_default();
-        let (remote, both) = tokio::task::spawn_blocking(move || {
+        let (remote, both, seen) = tokio::task::spawn_blocking(move || {
             let remote = copy::without_keys(&dir, remote);
             let mut both = copy::both_changed(&dir, &remote, &base)?;
-            both.retain(|path| !copy::same(&dir, &now, path));
-            anyhow::Ok((remote, both))
+            let here = copy::scan(&dir, &both)?;
+            let mut seen = base;
+            Host::record_plan(&mut seen, &here, &both);
+            both.retain(|path| !copy::same(&here, &now, path));
+            anyhow::Ok((remote, both, seen))
         })
         .await??;
-        Ok(json!({
+        let found = json!({
             "count": remote.all().len(),
             "changes": remote,
             "both": both,
             "too_big": remote.over_limit(),
             "epoch": state["epoch"],
-        }))
+        });
+        Ok((found, seen))
     }
 
     fn held_project(&self, chat: &HeldChat) -> anyhow::Result<Project> {
@@ -659,6 +670,7 @@ impl Host {
                     .written
                     .iter()
                     .chain(&applied.deleted)
+                    .chain(&applied.gone)
                     .cloned()
                     .collect();
                 let plan: Manifest = match serde_json::from_value(pending["manifest"].clone()) {
@@ -726,7 +738,7 @@ impl Host {
             }
             let _ = self.engine.store.delete_record(BRING_PENDING_KIND, &key);
         }
-        let state = self.place_changes(chat, true).await?;
+        let (state, seen) = self.compare(chat, true).await?;
         if state["too_big"] == true && !big {
             return Ok(
                 json!({ "ask": { "bytes": state["changes"]["bytes"], "files": state["count"] } }),
@@ -734,9 +746,6 @@ impl Host {
         }
         let remote: Changes = serde_json::from_value(state["changes"].clone())?;
         let both = strings(&state["both"]);
-        // What the comparison saw here: the last bring or send, and the files changed on both.
-        let base = Manifest::load(&self.engine.store, &key)?;
-        let seen = Self::seen_now(base, &dir, &remote.all())?;
         let mut their_epoch = state["epoch"].as_u64().unwrap_or(0);
         let choice = |p: &str| choices.get(p).map(String::as_str);
         let waits: Vec<String> = both
@@ -830,7 +839,8 @@ impl Host {
                     &serde_json::to_value(&applied)?,
                 )?;
             }
-            let taken = plan.entries.keys().chain(&applied.deleted).cloned();
+            let deleted = applied.deleted.iter().chain(&applied.gone);
+            let taken = plan.entries.keys().chain(deleted).cloned();
             let settled = Self::taken(taken.collect(), &applied);
             if !Self::plan_matches(&dir, &plan, &settled)? {
                 let _ = self.engine.store.delete_record(RECEIPT_KIND, &receipt);

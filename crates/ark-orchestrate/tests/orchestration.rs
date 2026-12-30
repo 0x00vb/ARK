@@ -3277,3 +3277,36 @@ async fn the_free_chat_is_used_again() {
     assert_eq!(chat(2), chat(0), "the first chat is free again");
     assert_eq!(chat(3), chat(1), "no third chat");
 }
+
+#[tokio::test]
+async fn a_part_names_the_chat_it_came_from() {
+    let f = fixture();
+    let (o, _) = alone(
+        &f,
+        vec![
+            calls(vec![part("one"), part("two")]),
+            answer("part"),
+            answer("part"),
+            answer("joined"),
+        ],
+    )
+    .await;
+    let done = o.run("solo", TaskSpec::new("go")).await.unwrap();
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    let parts: Vec<String> = done
+        .children
+        .iter()
+        .map(|c| o.task(c).unwrap().thread.unwrap())
+        .collect();
+    let threads = o.threads("solo").unwrap();
+    let from: Vec<_> = threads.iter().filter(|t| !t.parts.is_empty()).collect();
+    assert_eq!(from.len(), 1, "one chat split");
+    assert_eq!(from[0].part_of, None);
+    assert_eq!(from[0].parts.len(), 2);
+    for id in &parts {
+        let chat = threads.iter().find(|t| &t.id == id).unwrap();
+        assert_eq!(chat.part_of.as_ref(), Some(&from[0].id));
+        let line = from[0].parts.iter().find(|p| &p.id == id).unwrap();
+        assert_eq!(line.state, ark_orchestrate::PartState::Done);
+    }
+}

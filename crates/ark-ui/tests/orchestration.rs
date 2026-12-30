@@ -3321,3 +3321,77 @@ async fn acting_alone_changes_keep_the_agents_chats_and_its_running_turn() {
     .unwrap();
     finished_task(&host, &json!(task)).await;
 }
+
+/// A chat that split shows as one live chat, with its parts on it, and asks when a part does.
+#[tokio::test]
+async fn live_shows_the_chat_not_its_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let split = Arc::new(MockProvider::new("m", vec![]).with_fallback(|req| {
+        let text = req
+            .messages
+            .iter()
+            .rev()
+            .find(|m| m.role == ark_sdk::prelude::ark_model::Role::User)
+            .map_or("", |m| m.content.as_str());
+        let answered = req
+            .messages
+            .iter()
+            .any(|m| m.role == ark_sdk::prelude::ark_model::Role::Tool);
+        let say = |content: &str, tool_calls: Vec<ToolCall>| Completion {
+            content: content.into(),
+            tool_calls,
+            usage: Usage::default(),
+        };
+        let call = |id: &str, name: &str, arguments: Value| ToolCall {
+            id: id.into(),
+            name: name.into(),
+            arguments,
+        };
+        let part = |id: &str, objective: &str| {
+            let input = json!({ "to": "scribe", "objective": objective, "context": "brief" });
+            call(id, "agents.delegate", input)
+        };
+        if answered {
+            say("Done.", vec![])
+        } else if text.contains("zzsave") {
+            say("", vec![call("c", "notes.save", json!({}))])
+        } else if text.contains("zzread") {
+            say("Read.", vec![])
+        } else {
+            say("", vec![part("a", "zzsave"), part("b", "zzread")])
+        }
+    }));
+    let host = open_with(dir.path(), Arc::new(AtomicUsize::new(0)), split).await;
+    host.call(
+        "spawn_agent",
+        json!({ "spec": { "name": "scribe", "tools": ["notes.*"] } }),
+    )
+    .await
+    .unwrap();
+    let chat = asking_chat(&host, "scribe").await;
+    host.call(
+        "submit_task",
+        json!({ "agent": "scribe", "task": { "objective": "zzsplit", "thread": chat } }),
+    )
+    .await
+    .unwrap();
+    let mut live = Value::Null;
+    for _ in 0..500 {
+        let all = host.call("agents", json!({ "all": true })).await.unwrap();
+        let row = all
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["name"] == "scribe");
+        live = row.unwrap()["live"].clone();
+        let states = live.to_string();
+        if states.contains("needs_you") && states.contains("done") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(live.as_array().map(Vec::len), Some(1), "{live}");
+    assert_eq!(live[0]["id"], chat.as_str(), "{live}");
+    assert_eq!(live[0]["asking"], true, "{live}");
+    assert_eq!(live[0]["parts"].as_array().map(Vec::len), Some(2), "{live}");
+}

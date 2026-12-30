@@ -1,7 +1,8 @@
 use super::*;
 use ark_interact::ark_orchestrate::{
     agent_threads, agent_threads_with, latest_thread_preview, persons_own, project_tasks,
-    AgentRecord, AgentState, AgentThread, OrchError, Origin, TaskRecord, TaskSpec, TaskState,
+    AgentRecord, AgentState, AgentThread, OrchError, Origin, PartState, TaskRecord, TaskSpec,
+    TaskState,
 };
 use ark_interact::state_view;
 use ark_sdk::prelude::ark_runtime::session::SessionRecord;
@@ -619,7 +620,17 @@ impl Host {
             } else {
                 agent_threads_with(&self.engine, agent, &tasks_in[project])?
                     .into_iter()
-                    .filter(|t| t.running.is_some() || t.asking)
+                    // A part has no row: its chat stands for it, and asks when it does.
+                    .filter(|t| t.part_of.is_none())
+                    .map(|mut t| {
+                        t.asking |= t.parts.iter().any(|p| p.state == PartState::NeedsYou);
+                        t
+                    })
+                    .filter(|t| {
+                        t.running.is_some()
+                            || t.asking
+                            || t.parts.iter().any(|p| p.state == PartState::Working)
+                    })
                     .collect()
             };
             live.sort_by_key(|t| !t.asking);
@@ -652,6 +663,7 @@ impl Host {
                         "title": t.title,
                         "asking": t.asking,
                         "default": t.default,
+                        "parts": t.parts,
                     })).collect::<Vec<_>>(),
                 }),
             ));

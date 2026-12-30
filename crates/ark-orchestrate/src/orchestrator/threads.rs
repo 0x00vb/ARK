@@ -204,6 +204,121 @@ pub struct AgentThread {
     /// The model picked for this chat alone; `None` when it runs on the agent's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The chat this one is a part of: its row is that chat's. `None` for every other chat, and
+    /// for a part the person has written in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_of: Option<String>,
+    /// The parts this chat last split its work into, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<ThreadPart>,
+}
+
+/// A part of a chat's work, as its line shows it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ThreadPart {
+    /// The part's own chat.
+    pub id: String,
+    pub title: String,
+    pub state: PartState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PartState {
+    Working,
+    NeedsYou,
+    Done,
+    Failed,
+    Stopped,
+}
+
+impl PartState {
+    fn of(task: &TaskRecord) -> Self {
+        match task.state {
+            TaskState::Done => Self::Done,
+            TaskState::Failed => Self::Failed,
+            TaskState::Cancelled | TaskState::Suspended => Self::Stopped,
+            _ if task.question.as_ref().is_some_and(Question::open) => Self::NeedsYou,
+            _ => Self::Working,
+        }
+    }
+}
+
+/// Whether `task` is a part an agent handed to itself.
+pub(super) fn is_piece(task: &TaskRecord) -> bool {
+    task.parent.is_some()
+        && matches!(&task.origin, Origin::Agent { agent, .. } if *agent == task.owner)
+}
+
+/// The chats of `agent` that hold a part and nothing the person wrote: they are no chats of
+/// their own.
+fn part_chats<'a>(agent: &str, tasks: &'a [TaskRecord]) -> std::collections::HashSet<&'a str> {
+    let mut parts = std::collections::HashSet::new();
+    let mut written = std::collections::HashSet::new();
+    for task in tasks.iter().filter(|t| t.owner == agent) {
+        let Some(chat) = task.thread.as_deref() else {
+            continue;
+        };
+        if is_piece(task) {
+            parts.insert(chat);
+        } else if task.continues.is_none() {
+            written.insert(chat);
+        }
+    }
+    parts.retain(|chat| !written.contains(chat));
+    parts
+}
+
+/// Per chat: the chat it is a part of, and the parts it last split into.
+type Parts = (HashMap<String, String>, HashMap<String, Vec<ThreadPart>>);
+
+fn parts_of(
+    engine: &Engine,
+    agent: &AgentRecord,
+    tasks: &[TaskRecord],
+) -> Result<Parts, OrchError> {
+    let session = agent.session.as_deref();
+    let hidden = part_chats(&agent.name, tasks);
+    let mut part_of = HashMap::new();
+    // Per chat: the task that split last, and its parts.
+    let mut parts: HashMap<String, (&str, Vec<ThreadPart>)> = HashMap::new();
+    // The chat each splitting task ran in.
+    let mut from: HashMap<&str, Option<String>> = HashMap::new();
+    for task in tasks
+        .iter()
+        .filter(|t| t.owner == agent.name && is_piece(t))
+    {
+        let (Some(chat), Some(parent)) = (task.thread.as_deref(), task.parent.as_deref()) else {
+            continue;
+        };
+        if !from.contains_key(parent) {
+            let ran_in = engine
+                .store
+                .get_record(TASK, parent)?
+                .map(serde_json::from_value::<TaskRecord>)
+                .transpose()?
+                .and_then(|p| own_thread(&p, session).or(session).map(str::to_string));
+            from.insert(parent, ran_in);
+        }
+        let Some(source) = from[parent].clone() else {
+            continue;
+        };
+        if hidden.contains(chat) {
+            part_of.insert(chat.to_string(), source.clone());
+        }
+        let (last, list) = parts.entry(source).or_insert((parent, Vec::new()));
+        if *last != parent {
+            *last = parent;
+            list.clear();
+        }
+        list.push(ThreadPart {
+            id: chat.to_string(),
+            title: clip_title(task.objective.trim()),
+            state: PartState::of(task),
+        });
+    }
+    let parts = parts.into_iter().map(|(chat, (_, list))| (chat, list));
+    Ok((part_of, parts.collect()))
 }
 
 /// The conversation of its own `task` runs in, when that is not the agent's default one
@@ -373,6 +488,7 @@ pub fn agent_threads_with(
     }
     let session = record.session.as_deref();
     let objectives = chat_names(record, tasks);
+    let (part_of, mut parts) = parts_of(engine, record, tasks)?;
     let mut out = Vec::new();
     for s in Session::list(engine, Some(&ProjectId(record.scope.clone())))? {
         let id = s.id.as_str();
@@ -400,6 +516,8 @@ pub fn agent_threads_with(
             asking: task.is_some_and(|t| t.question.as_ref().is_some_and(Question::open)),
             default,
             model: s.model.clone(),
+            part_of: part_of.get(id).cloned(),
+            parts: parts.remove(id).unwrap_or_default(),
         });
     }
     Ok(out)
@@ -421,11 +539,12 @@ pub fn project_tasks(engine: &Engine, project: &str) -> Result<Vec<TaskRecord>, 
     Ok(tasks)
 }
 
-/// The person's own of `project`'s tasks (not Work's or another agent's).
+/// The person's own of `project`'s tasks (not Work's or another agent's), and the parts agents
+/// handed to themselves.
 pub fn persons_own(project: &str, mut tasks: Vec<TaskRecord>) -> Vec<TaskRecord> {
     tasks.retain(|task| {
         task.project == project
-            && matches!(task.origin, Origin::External)
+            && (matches!(task.origin, Origin::External) || is_piece(task))
             && task.conversation.is_none()
             && task.run.is_none()
             && task.submission.is_none()
@@ -492,9 +611,13 @@ pub fn latest_thread_preview(
     agent: &AgentRecord,
     tasks: &[TaskRecord],
 ) -> Result<Option<String>, OrchError> {
+    // A part's words are not the agent's latest: the chat it came from speaks for it.
+    let parts = part_chats(&agent.name, tasks);
     let latest = Session::list(engine, Some(&ProjectId(agent.scope.clone())))?
         .into_iter()
-        .find(|s| is_conversation(s, &agent.scope) && s.turn_count > 0);
+        .find(|s| {
+            is_conversation(s, &agent.scope) && s.turn_count > 0 && !parts.contains(s.id.as_str())
+        });
     let Some(latest) = latest else {
         return Ok(None);
     };

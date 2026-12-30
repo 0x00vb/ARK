@@ -73,7 +73,7 @@ mod threads;
 pub use exchange::{known, said, Known, Said};
 pub use threads::{
     agent_chat_scope, agent_threads, agent_threads_with, latest_thread_preview, person_tasks,
-    persons_own, project_tasks, AgentThread,
+    persons_own, project_tasks, AgentThread, PartState, ThreadPart,
 };
 mod work;
 mod work_snapshot;
@@ -7458,10 +7458,9 @@ impl Inner {
     }
 
     fn is_piece_in(st: &State, task: &str) -> bool {
-        st.tasks.get(task).is_some_and(|t| {
-            t.record.parent.is_some()
-                && matches!(&t.record.origin, Origin::Agent { agent, .. } if *agent == t.record.owner)
-        })
+        st.tasks
+            .get(task)
+            .is_some_and(|t| threads::is_piece(&t.record))
     }
 
     /// Wait for tasks `parent` delegated, giving back its capacity meanwhile.

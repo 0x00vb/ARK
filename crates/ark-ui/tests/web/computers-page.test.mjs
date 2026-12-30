@@ -1,0 +1,104 @@
+// Settings › Computers: a computer that cannot be connected says why in plain words, with the one
+// button that helps, and removing one asks in place as a tool server does.
+// Pictures: ARK_COMPUTERS_EVIDENCE=<folder>.
+
+import assert from "node:assert/strict";
+import { before, after, test } from "node:test";
+import { createRequire } from "node:module";
+import { readFile, mkdir } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { resolve, sep } from "node:path";
+
+const { webkit } = createRequire(import.meta.url)("playwright-core");
+const root = fileURLToPath(new URL("../../web/", import.meta.url));
+let browser;
+before(async () => { browser = await webkit.launch({ headless: true }); });
+after(async () => { await browser?.close(); });
+
+const NAME = "build-server-in-the-basement.example.com";
+const FIXTURE = `import { registerComputers } from "/js/computers.js";
+import { registerPlugins } from "/js/plugins.js";
+const listeners = {};
+window.calls = [];
+window.emit = (kind, m) => listeners[kind](m);
+const answers = {
+  computers: { can_add: true, computers: [{ name: "studio", target: "studio", state: "ok", linger: true }] },
+  computer_hosts: [], computer_tailnet: { state: "on", computers: [] }, places: { places: [] },
+  plugins: [{ name: "files", command: "files-server", args: [], running: true, tools: [] }],
+};
+const sections = {};
+const ark = {
+  call: async (method, params) => { window.calls.push([method, params || {}]); return answers[method] ?? {}; },
+  on: (kind, f) => { listeners[kind] = f; return () => {}; },
+  setting: (s) => { sections[s.id] = s; },
+  toast: () => {},
+};
+await registerComputers(ark);
+await registerPlugins(ark);
+sections[new URLSearchParams(location.search).get("section")].render(document.querySelector("#section"));`;
+
+async function fixture(run, { section = "computers", width = 1000, theme = "light" } = {}) {
+  const page = await browser.newPage({ viewport: { width, height: 700 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    assert.equal(url.origin, "http://ark.test");
+    if (url.pathname === "/fixture") return route.fulfill({ contentType: "text/html", body: `<html data-theme="${theme}"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/app.css"><body style="overflow:auto"><div id="section" style="padding:16px"></div><script type="module" src="/fixture.js"></script>` });
+    if (url.pathname === "/fixture.js") return route.fulfill({ contentType: "text/javascript", body: FIXTURE });
+    const path = resolve(root, `.${url.pathname}`);
+    assert(path.startsWith(resolve(root) + sep));
+    return route.fulfill({ contentType: path.endsWith(".css") ? "text/css" : "text/javascript", body: await readFile(path) });
+  });
+  try {
+    await page.goto(`http://ark.test/fixture?section=${section}`);
+    await run(page);
+    assert.deepEqual(errors, []);
+  } finally { await page.close(); }
+}
+
+async function shot(page, name) {
+  const folder = process.env.ARK_COMPUTERS_EVIDENCE;
+  if (!folder) return;
+  await mkdir(folder, { recursive: true });
+  await page.screenshot({ path: resolve(folder, `${name}.png`) });
+}
+
+/// The add row's setup fails as the runtime reports it.
+async function fail(page, cause, terminal = false) {
+  await page.getByRole("textbox", { name: "Computer" }).fill(`me@${NAME}`);
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.locator(".computer-steps").waitFor();
+  await page.evaluate(([target, cause, terminal]) => window.emit("ark:computer_setup", {
+    target, failure: { step: "connect", cause, terminal, words: "ssh: Host key verification failed" },
+  }), [`me@${NAME}`, cause, terminal]);
+  await page.locator(".computer-failure").waitFor();
+}
+
+const CAUSES = [
+  ["host_key_changed", false, /identity of .* changed/, ["Cancel"]],
+  ["needs_terminal", true, /does not know/, ["Answer in a terminal", "Cancel"]],
+  ["auth_refused", true, /did not accept/, ["Answer in a terminal", "Cancel"]],
+  ["name_not_found", false, /No computer called/, ["Change the name", "Cancel"]],
+  ["unreachable", false, /does not answer/, ["Try again", "Cancel"]],
+  ["failed", false, /Could not set up/, ["Try again", "Cancel"]],
+];
+for (const [cause, terminal, words, buttons] of CAUSES) {
+  test(`a setup that fails with ${cause} says it plainly`, () => fixture(async (page) => {
+    await fail(page, cause, terminal);
+    const said = page.locator(".computer-failure");
+    assert.match(await said.locator("p").textContent(), words);
+    assert.deepEqual(await said.getByRole("button").allTextContents(), buttons);
+    assert.doesNotMatch(await page.locator("#section").innerText(), /\bssh\b|host key/i);
+  }));
+}
+
+test("a name that is not found goes back to the field to change it", () => fixture(async (page) => {
+  await fail(page, "name_not_found");
+  await page.getByRole("button", { name: "Change the name" }).click();
+  const field = page.getByRole("textbox", { name: "Computer" });
+  await field.waitFor();
+  await page.waitForFunction(() => document.activeElement?.classList.contains("computer-target"));
+  assert.equal(await field.inputValue(), `me@${NAME}`);
+}));

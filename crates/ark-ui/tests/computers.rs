@@ -243,6 +243,33 @@ fn any(seen: &std::sync::Mutex<Vec<Value>>, f: impl Fn(&Value) -> bool) -> Optio
     seen.lock().unwrap().iter().find(|v| f(v)).cloned()
 }
 
+/// A setup that fails names its cause, which the window says in its own words. No Docker: the
+/// name `.invalid` never resolves.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_setup_that_fails_names_its_cause() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("ssh_config");
+    std::fs::write(&config, "").unwrap();
+    let (a, _) = ArkUi::new(app(dir.path()))
+        .computers(ComputerSetup {
+            contract: Arc::new(Server { writer: false }),
+            build: Arc::new(|_| Err(anyhow::anyhow!("never reached"))),
+            secrets: Arc::new(MemorySecrets::default()),
+            ssh_config: Some(config),
+        })
+        .open()
+        .await
+        .unwrap();
+    let seen = record(&a);
+    a.call("computer_add", json!({ "target": "nowhere.invalid" }))
+        .await
+        .unwrap();
+    let failed = |v: &Value| v["kind"] == "computer_setup" && !v["failure"].is_null();
+    until("the failure", 60, async || any(&seen, failed).is_some()).await;
+    let end = any(&seen, failed).unwrap();
+    assert_eq!(end["failure"]["cause"], "name_not_found", "{end}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_runs_on_a_computer_added_over_ssh() {
     if std::env::var_os("ARK_TEST_SSH").is_none() {

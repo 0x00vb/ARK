@@ -522,6 +522,8 @@ pub(crate) fn kind_of(stderr: &str) -> Kind {
         || s.contains("no supported authentication methods")
     {
         Kind::AuthRefused
+    } else if s.contains("could not resolve hostname") {
+        Kind::NameNotFound
     } else {
         Kind::Unreachable
     }
@@ -586,6 +588,10 @@ mod tests {
         assert_eq!(
             kind_of("ssh: connect to host 127.0.0.1 port 9: Connection refused\n"),
             Kind::Unreachable
+        );
+        assert_eq!(
+            kind_of("ssh: Could not resolve hostname nas: nodename nor servname provided\n"),
+            Kind::NameNotFound
         );
         assert_eq!(last_line(unknown), "Host key verification failed.");
         assert_eq!(

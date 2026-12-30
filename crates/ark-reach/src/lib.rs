@@ -85,7 +85,8 @@ pub enum Step {
 }
 
 /// What kind of failure, so the window can offer the right next action.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// `ssh` needs the person: a host key it has not seen.
     /// The app runs [`Failure::terminal`] in a terminal once, then tries again.
@@ -96,7 +97,9 @@ pub enum Kind {
     /// passphrase or a touch). [`Failure::terminal`] adds ARK's own key there
     /// ([`ssh::ark_key`]) after the password once, and checks that it works.
     AuthRefused,
-    /// No answer: name not found, refused, timed out, connection closed.
+    /// No computer has this name.
+    NameNotFound,
+    /// No answer: refused, timed out, connection closed.
     Unreachable,
     /// The computer runs a system ARK has no build for.
     Unsupported,

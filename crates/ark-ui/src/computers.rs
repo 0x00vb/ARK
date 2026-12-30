@@ -511,13 +511,15 @@ impl Computers {
                 Ok(name) => emit(
                     json!({ "kind": "computer_setup", "target": key, "done": true, "name": name }),
                 ),
-                Err((step, words, terminal)) => {
+                Err((step, cause, words, terminal)) => {
+                    // The window says the cause in its own words; ssh's are for the log.
+                    tracing::warn!(computer = %key, %step, ?cause, %words, "computer setup failed");
                     if let Some(t) = &terminal {
                         me.terminals.lock().unwrap().insert(key.clone(), t.clone());
                     }
                     emit(json!({
                         "kind": "computer_setup", "target": key,
-                        "failure": { "step": step, "words": words, "terminal": terminal.is_some() },
+                        "failure": { "step": step, "cause": cause, "words": words, "terminal": terminal.is_some() },
                     }))
                 }
             }
@@ -531,8 +533,9 @@ impl Computers {
         target: &Target,
         token_name: &str,
         emit: &Arc<dyn Fn(Value) + Send + Sync>,
-    ) -> Result<String, (String, String, Option<Vec<String>>)> {
-        let fail = |step: &str, words: String| (step.to_string(), words, None);
+    ) -> Result<String, (String, ark_reach::Kind, String, Option<Vec<String>>)> {
+        let fail =
+            |step: &str, words: String| (step.to_string(), ark_reach::Kind::Failed, words, None);
         let ssh = Ssh::system(self.setup.ssh_config.clone())
             .ok_or_else(|| fail("connect", "This computer has no ssh".into()))?;
         let dir = self
@@ -549,7 +552,7 @@ impl Computers {
             if let Some(last) = f.log.last() {
                 words = format!("{words}: {last}");
             }
-            (step, words, f.terminal)
+            (step, f.kind, words, f.terminal)
         };
         let key = target.to_string();
         let step = |s: ark_reach::Step| {

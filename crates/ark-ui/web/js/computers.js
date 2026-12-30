@@ -25,6 +25,21 @@ const STATE = {
   too_old: "Runs an older version",
 };
 
+// What a failed setup says for each cause ark-reach names, and the one button that helps: none
+// where only the person can, away from here. A changed identity is a safety stop.
+const FAILED = {
+  host_key_changed: [(name) => `The identity of ${name} changed, so ARK stopped. Check with whoever looks after it before you connect again.`, null],
+  needs_terminal: [(name) => `This computer does not know ${name} yet. Check its identity to go on.`, "terminal"],
+  auth_refused: [(name) => `${name} did not accept this computer's key.`, "terminal"],
+  name_not_found: [(name) => `No computer called ${name} was found. Check the name.`, "rename"],
+  unreachable: [(name) => `${name} does not answer. Check that it is on and online.`, "again"],
+  unsupported: [(name) => `ARK cannot run on the system ${name} has.`, null],
+  forwarding_refused: [(name) => `${name} does not allow the connection ARK needs.`, "again"],
+  build_mismatch: [() => "The copy of ARK to install was not the right one, so nothing was sent.", "again"],
+  not_started: [(name) => `ARK was installed on ${name} but did not start.`, "again"],
+  failed: [(name) => `Could not set up ${name}.`, "again"],
+};
+
 function section(el, ark) {
   el.classList.add("plugins");
   const list = h("div.plugin-list");
@@ -249,7 +264,7 @@ function section(el, ark) {
     }
   };
 
-  const drawAdd = async () => {
+  const drawAdd = async (typed = "") => {
     if (accountHub) return;
     clear(add);
     if (setup) {
@@ -259,12 +274,16 @@ function section(el, ark) {
       add.append(h("div.computer-setup", h("div.computer-setup-head", icon("server"), h("span", setup.target)), steps));
       if (setup.failure) {
         const f = setup.failure;
-        const again = h("button.btn.small.primary", { type: "button", onclick: () => start(setup.target) }, "Try again");
-        const fix = f.terminal
-          ? h("button.btn.small", { type: "button", onclick: () => answer(setup.target, () => start(setup.target)) }, "Answer in a terminal")
-          : null;
+        const target = setup.target;
+        // Without a cause the call itself was refused, in words written for the person.
+        const [say, button] = f.cause ? FAILED[f.cause] || FAILED.failed : [() => f.words, "again"];
+        const press = (label, onclick) => h("button.btn.small.primary", { type: "button", onclick }, label);
+        const help = button === "terminal" && f.terminal ? press("Answer in a terminal", () => answer(target, () => start(target)))
+          : button === "rename" ? press("Change the name", () => { setup = null; drawAdd(target); })
+            : button ? press("Try again", () => start(target))
+              : null;
         const cancel = h("button.btn.ghost.small", { type: "button", onclick: () => { setup = null; drawAdd(); } }, "Cancel");
-        add.append(h("div.computer-failure", h("p", f.words), h("div.computer-actions", fix, again, cancel)));
+        add.append(h("div.computer-failure", h("p", say(target.split("@").pop())), h("div.computer-actions", help, cancel)));
       }
       return;
     }
@@ -309,6 +328,10 @@ function section(el, ark) {
       if (net.state === "missing") {
         return add.append(h("div.computer-hosts", h("a.btn.small.computer-host", { href: "https://tailscale.com/download" }, "Get Tailscale")));
       }
+    if (typed) {
+      field.value = typed;
+      field.focus();
+    }
       if (net.state === "off") {
         const on = h("button.btn.small", { type: "button", onclick: async () => {
           on.disabled = true;

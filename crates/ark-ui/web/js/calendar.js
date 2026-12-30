@@ -235,7 +235,7 @@ export function calendarView(el, file, sourceLabel = 'Source', options = {}) {
   }
   const sized = new ResizeObserver(() => {
     if (!root.clientWidth || (root.clientWidth < NARROW) === narrow) return;
-    narrow = !narrow; draw();
+    narrow = !narrow; requestAnimationFrame(draw);
   });
   narrow = root.clientWidth > 0 && root.clientWidth < NARROW;
   sized.observe(root);

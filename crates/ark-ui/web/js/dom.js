@@ -84,8 +84,9 @@ export function askInPlace(button, act, { also, asked } = {}) {
       if (sure() && e.relatedTarget !== button && e.relatedTarget !== also) set(false);
     });
   }
-  // Pressing the other choice must not blur the question away before the click lands.
-  also?.addEventListener("mousedown", (e) => e.preventDefault());
+  // A press must not blur the question away before its click lands: WebKit takes the focus from
+  // a pressed button, the asking one too.
+  for (const el of [button, also]) el?.addEventListener("mousedown", (e) => e.preventDefault());
 }
 
 export const esc = (s) =>

@@ -3213,3 +3213,67 @@ async fn a_piece_never_does_more_than_its_task() {
         assert_eq!(session.model(), Some("m"), "the chat's model");
     }
 }
+
+/// A lead with one colleague `w` on `model`.
+async fn lead_and_w(
+    f: &Fixture,
+    model: &str,
+    lead: Vec<Completion>,
+    w: Vec<Completion>,
+) -> (Orchestrator, Arc<Script>) {
+    let l = Script::new("l", lead);
+    let m = Script::with("m", w, Duration::from_millis(150), None);
+    let o = orch(
+        f,
+        vec![("l", l), ("m", m.clone())],
+        vec![("m", Capacity::concurrent(8))],
+    );
+    o.spawn(AgentSpec::new("w").model(model)).await.unwrap();
+    o.spawn(AgentSpec::new("lead").model("l").delegates_to(["w"]))
+        .await
+        .unwrap();
+    (o, m)
+}
+
+#[tokio::test]
+async fn work_from_a_colleague_takes_another_chat_when_the_first_works() {
+    let f = fixture();
+    let (o, m) = lead_and_w(
+        &f,
+        "m",
+        vec![
+            calls(vec![delegate("w", "one"), delegate("w", "two")]),
+            answer("done"),
+        ],
+        vec![answer("ONE"), answer("TWO")],
+    )
+    .await;
+    let done = o.run("lead", TaskSpec::new("go")).await.unwrap();
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    let a = o.task(&done.children[0]).unwrap();
+    let b = o.task(&done.children[1]).unwrap();
+    assert_ne!(a.thread, b.thread);
+    assert_eq!(m.peak.load(Ordering::SeqCst), 2, "both at once");
+}
+
+#[tokio::test]
+async fn the_free_chat_is_used_again() {
+    let f = fixture();
+    let (o, _) = lead_and_w(
+        &f,
+        "m",
+        vec![
+            calls(vec![delegate("w", "one"), delegate("w", "two")]),
+            calls(vec![delegate("w", "three"), delegate("w", "four")]),
+            answer("done"),
+        ],
+        vec![answer("1"), answer("2"), answer("3"), answer("4")],
+    )
+    .await;
+    let done = o.run("lead", TaskSpec::new("go")).await.unwrap();
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    let chat = |i: usize| o.task(&done.children[i]).unwrap().thread;
+    assert_ne!(chat(1), chat(0));
+    assert_eq!(chat(2), chat(0), "the first chat is free again");
+    assert_eq!(chat(3), chat(1), "no third chat");
+}

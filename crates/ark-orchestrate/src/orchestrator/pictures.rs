@@ -186,4 +186,31 @@ mod tests {
             .contains("only with a message the person sends"),);
         assert_eq!(o.tasks().len(), 1, "only the lead's own task exists");
     }
+
+    #[tokio::test]
+    async fn a_refused_part_makes_no_chat_and_a_stopped_task_hands_nothing_over() {
+        let (_dir, o, task) = pair().await;
+        let scope = ProjectId(o.agent("lead").unwrap().scope);
+        let chats = || {
+            o.inner
+                .engine
+                .store
+                .list_sessions(Some(&scope))
+                .unwrap()
+                .len()
+        };
+        let before = chats();
+        let hand = |to: &str, spec| o.inner.delegate("lead", &task, to, spec);
+        for spec in [TaskSpec::new(" "), TaskSpec::new("x").after(["t-none"])] {
+            assert!(hand("lead", spec).is_err());
+        }
+        assert_eq!(chats(), before);
+
+        // A stop that lands between the checks of a hand-over and its save.
+        o.inner.stop(&task, Stop::Cancel);
+        for to in ["lead", "w"] {
+            assert!(hand(to, TaskSpec::new("x")).is_err(), "to {to}");
+        }
+        assert_eq!(o.tasks().len(), 1);
+    }
 }

@@ -595,3 +595,60 @@ async fn a_cancelled_task_leaves_nothing_behind() {
         "folder copies removed"
     );
 }
+
+/// An agent on a program holds one conversation: a second task from a colleague waits for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_conversation_agents_still_wait() {
+    let s = setup();
+    let delegate = |i: usize, objective: &str| ark_model::ToolCall {
+        id: format!("c{i}"),
+        name: "agents.delegate".into(),
+        arguments: json!({ "to": "w", "objective": objective, "context": "context for w" }),
+    };
+    let turn = |content: &str, tool_calls| ark_model::Completion {
+        content: content.into(),
+        tool_calls,
+        usage: ark_model::Usage::measured(100, 20),
+    };
+    let lead = ark_model::MockProvider::new(
+        "l",
+        vec![
+            turn("", vec![delegate(0, "one"), delegate(1, "two")]),
+            turn("done", vec![]),
+        ],
+    );
+    let ark = Ark::builder()
+        .store_root(&s.store)
+        .provider(Arc::new(lead))
+        .planner(false)
+        .critic(false)
+        .workers_with(catalog())
+        .build()
+        .unwrap();
+    let project = ark.find_or_create_project("p", "").unwrap();
+    let o = Orchestrator::builder(&ark, &project)
+        .approvals(Arc::new(ApprovalGate::new(Arc::new(Nobody(Arc::new(
+            AtomicUsize::new(0),
+        ))))))
+        .build()
+        .unwrap();
+    o.spawn(AgentSpec::new("w").model("agent:fake"))
+        .await
+        .unwrap();
+    o.spawn(AgentSpec::new("lead").model("l").delegates_to(["w"]))
+        .await
+        .unwrap();
+    let id = o.submit("lead", TaskSpec::new("go")).unwrap();
+    let mut children = vec![];
+    for _ in 0..200 {
+        children = o.task(&id).map(|t| t.children).unwrap_or_default();
+        if children.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(children.len(), 2, "{:?}", o.task(&id));
+    let a = o.task(&children[0]).unwrap();
+    let b = o.task(&children[1]).unwrap();
+    assert_eq!(a.thread, b.thread);
+}

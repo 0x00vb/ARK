@@ -34,11 +34,12 @@ fn reply(text: &str, name: &str, args: Value) -> Completion {
 /// "zzkeep": note, nudge, call, answer. "zzclose <tool>": a call with text, then a short line.
 /// "zzloop": varied reads without end. "zzwork": 30 varied reads, then the answer. "zzshort": 2
 /// reads, then the answer. "zzsame": the same read without end. "zzwait": 8 identical waits, then
-/// the answer. "zzchange" and "zzgo on": a change, then reads without end. Any other request is background work.
+/// the answer. "zzchange" and "zzgo on": a change, then reads without end. "zzsplit": a "zzwork"
+/// part, then the answer. Any other request is background work.
 struct Model {
     seen: Mutex<Vec<usize>>,
     loops: Mutex<usize>,
-    /// What each call of "zzchange" and "zzgo on" was given.
+    /// What each call of "zzchange", "zzgo on" and "zzsplit" was given.
     briefs: Mutex<Vec<String>>,
     /// Called at the start of each model call.
     probe: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -85,6 +86,14 @@ impl Provider for Model {
                     reply("", tool, json!({ "path": format!("p{}", *n) }))
                 });
             }
+        }
+        if said.contains("zzsplit") {
+            self.briefs.lock().unwrap().push(said);
+            let part = json!({ "to": "ceo", "objective": "zzwork part", "context": "all of it" });
+            return Ok(match results {
+                0 => reply("", "agents.delegate", part),
+                _ => reply("work done", "", json!({})),
+            });
         }
         if said.contains("zzchange") || said.contains("zzgo on") {
             self.briefs.lock().unwrap().push(said);
@@ -463,6 +472,24 @@ async fn a_run_that_crosses_the_daily_cap_stops_there_and_is_not_continued() {
     assert_eq!(w.o.schedule_runs(&sid, 20).len(), 1, "no continuation");
     let schedule = w.o.schedules().remove(0);
     assert_eq!(schedule.failures(), 0, "not a failure of the schedule");
+}
+
+#[tokio::test]
+async fn a_part_that_crosses_the_daily_cap_ends_the_run_it_was_split_from() {
+    let w = world_with(Some(100)).await;
+    let (_, run) = scheduled(&w, "ceo", TaskSpec::new("zzsplit scheduled")).await;
+    assert!(
+        run.error
+            .as_deref()
+            .is_some_and(|e| e.starts_with("Daily token limit reached")),
+        "{:?}",
+        run.error
+    );
+    assert_eq!(
+        w.m.briefs.lock().unwrap().len(),
+        1,
+        "the run asks the model nothing more"
+    );
 }
 
 #[tokio::test]

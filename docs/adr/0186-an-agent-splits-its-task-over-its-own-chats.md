@@ -21,8 +21,12 @@ other agents, and a person had to make those first.
 | What it spends | It counts against the task it was split from: at that task's token limit the task ends, and its parts with it. A part of a scheduled run counts in the day's limit |
 | When | The tool says it: parts that need nothing from each other, take many steps and change different files |
 
+| Work from another agent | While the first chat of an agent has unfinished work, a colleague's task runs in a free chat opened for such work, else a new one: the mode of the first chat or less, and its model. When the first chat is free it runs there, as before |
+| What still waits | The person's message in a chat, a task that names its chat or waits for others, and a run of a schedule: it goes on from what its last run said |
+
 ## Consequences
 
-- Stopping the task stops its parts.
+- Stopping the task stops its parts. A task that has stopped hands nothing over: checked under the lock that saves the new task.
+- At the day's limit the run a part was split from ends too.
 - The parts share the project's folder. Two terminal commands can still collide there: work on the same files, a build or a commit is one part.
 - Every agent now has `agents.delegate`, also one with no contacts.

@@ -3786,6 +3786,17 @@ impl Inner {
         self.create_run(owner, spec, origin, parent, None)
     }
 
+    /// Whether `spec` says what to do, and waits only for tasks that exist.
+    fn complete(st: &State, spec: &TaskSpec) -> Result<(), OrchError> {
+        if spec.objective.trim().is_empty() {
+            return Err(OrchError::NotAllowed("a task needs an objective".into()));
+        }
+        match spec.after.iter().find(|d| !st.tasks.contains_key(*d)) {
+            Some(unknown) => Err(OrchError::UnknownTask(unknown.clone())),
+            None => Ok(()),
+        }
+    }
+
     fn create_run(
         &self,
         owner: &str,
@@ -3800,11 +3811,7 @@ impl Inner {
                 .agents
                 .get(owner)
                 .ok_or_else(|| OrchError::UnknownAgent(owner.into()))?;
-            for d in &spec.after {
-                if !st.tasks.contains_key(d) {
-                    return Err(OrchError::UnknownTask(d.clone()));
-                }
-            }
+            Self::complete(&st, &spec)?;
             (a.record.spec.budget.clone(), a.record.clone())
         };
         if agent.state == AgentState::Terminated {
@@ -3814,12 +3821,21 @@ impl Inner {
         if let Some(thread) = &spec.thread {
             self.check_thread(&agent, thread)?;
         }
-        if spec.objective.trim().is_empty() {
-            return Err(OrchError::NotAllowed("a task needs an objective".into()));
-        }
         // Held until the task is saved, so two tasks sent at once do not take the same free chat.
         let _choosing = self.choosing.lock().unwrap();
-        let spec = self.mark_outside(&agent, spec, &origin)?;
+        let mut spec = self.mark_outside(&agent, spec, &origin)?;
+        // A colleague's work does not wait behind the agent's first chat: it takes a free one.
+        // Work that waits for other work, and an agent with one conversation, stay as they are.
+        if let Origin::Agent { agent: from, .. } = &origin {
+            if *from != agent.name
+                && spec.thread.is_none()
+                && spec.after.is_empty()
+                && spec.outside.is_empty()
+                && !agent.on_program()
+            {
+                spec.thread = self.beside_first_chat(&agent)?;
+            }
+        }
         let dest = self
             .scope_of(owner)
             .ok_or_else(|| OrchError::UnknownAgent(owner.into()))?;
@@ -3871,6 +3887,13 @@ impl Inner {
                         "the sending turn stopped or its contact changed".into(),
                     ));
                 }
+            }
+            // Under the lock a stop takes: a task that stops leaves no part of it behind.
+            let ended = |t: &TaskRt| t.record.state.is_final() || t.stop.is_some();
+            if parent.and_then(|p| st.tasks.get(p)).is_some_and(ended) {
+                return Err(OrchError::NotAllowed(
+                    "the task that hands this over has stopped".into(),
+                ));
             }
             let mut made_board = None;
             let linked = self.engine.store.transact_records::<_, OrchError>(
@@ -4063,15 +4086,12 @@ impl Inner {
     fn cancel_tree(&self, id: &str, stop: Stop) {
         let mut todo = vec![id.to_string()];
         while let Some(t) = todo.pop() {
-            let children = {
-                let st = self.state.lock().unwrap();
-                st.tasks
-                    .get(&t)
-                    .map(|x| x.record.children.clone())
-                    .unwrap_or_default()
-            };
+            // Stopped first: from then on it gets no more children.
             self.stop(&t, stop.clone());
-            todo.extend(children);
+            let st = self.state.lock().unwrap();
+            if let Some(stopped) = st.tasks.get(&t) {
+                todo.extend(stopped.record.children.iter().cloned());
+            }
         }
     }
 
@@ -5651,12 +5671,13 @@ impl Inner {
         let mut over = None;
         let mut save = None;
         let mut over_today = None;
+        let parent;
         // The task a part was split from, when what the part spends puts it over its limit.
         let mut parent_over = None;
         let mut unattended_tokens = 0u64;
         {
             let mut st = self.state.lock().unwrap();
-            let parent = Self::split_from(&st, task);
+            parent = Self::split_from(&st, task);
             // A part of a scheduled run is scheduled work, though only the run says so.
             let scheduled = st
                 .tasks
@@ -5742,7 +5763,9 @@ impl Inner {
             }
             if matches!(ev, HarnessEvent::ModelCall { .. }) {
                 over = Self::tokens_over(&st, task).or(over);
-                parent_over = parent.and_then(|p| Some((Self::tokens_over(&st, &p)?, p)));
+                parent_over = parent
+                    .clone()
+                    .and_then(|p| Some((Self::tokens_over(&st, &p)?, p)));
             }
             if let Some(a) = st.agents.get_mut(agent) {
                 match &ev {
@@ -5800,8 +5823,11 @@ impl Inner {
         if let Some((limit, parent)) = parent_over {
             self.limit(&parent, limit);
         }
-        if let Some(limit) = over.or(over_today) {
+        if let Some(limit) = over {
             self.limit(task, limit);
+        }
+        if let Some(limit) = over_today {
+            self.limit(parent.as_deref().unwrap_or(task), limit);
         }
     }
 
@@ -6544,37 +6570,91 @@ impl Inner {
         Ok(spec)
     }
 
+    /// The chats of `agent` with an unfinished task in them.
+    fn busy_chats(&self, agent: &str) -> std::collections::HashSet<String> {
+        let st = self.state.lock().unwrap();
+        st.tasks
+            .values()
+            .filter(|t| t.record.owner == agent && !t.record.state.is_final())
+            .filter_map(|t| t.record.thread.clone())
+            .collect()
+    }
+
+    /// The newest chat of `agent` that had work of `kind` and has nothing unfinished now.
+    fn free_chat(&self, agent: &AgentRecord, kind: impl Fn(&TaskRecord) -> bool) -> Option<String> {
+        let busy = self.busy_chats(&agent.name);
+        let st = self.state.lock().unwrap();
+        st.tasks
+            .values()
+            .map(|t| &t.record)
+            .filter(|t| t.owner == agent.name && kind(t))
+            .filter_map(|t| Some((t.created_ms, t.thread.clone()?)))
+            .filter(|(_, t)| !busy.contains(t) && Some(t) != agent.session.as_ref())
+            .max()
+            .map(|(_, thread)| thread)
+    }
+
     /// A chat of `agent` kept for `program` with no unfinished task in it, else a new one.
     fn free_outside_thread(&self, agent: &AgentRecord, program: &str) -> Result<String, OrchError> {
-        let busy: std::collections::HashSet<String> = {
-            let st = self.state.lock().unwrap();
-            st.tasks
-                .values()
-                .filter(|t| t.record.owner == agent.name && !t.record.state.is_final())
-                .filter_map(|t| t.record.thread.clone())
-                .collect()
-        };
         let known = self.outside_thread(&agent.name, program)?;
-        if !busy.contains(&known) {
+        if !self.busy_chats(&agent.name).contains(&known) {
             return Ok(known);
         }
-        let free = {
-            let st = self.state.lock().unwrap();
-            st.tasks
-                .values()
-                .filter(|t| t.record.owner == agent.name && t.record.outside == program)
-                .filter_map(|t| Some((t.record.created_ms, t.record.thread.clone()?)))
-                .filter(|(_, t)| !busy.contains(t) && Some(t) != agent.session.as_ref())
-                .max()
-                .map(|(_, thread)| thread)
-        };
-        match free {
+        match self.free_chat(agent, |t| t.outside == program) {
             Some(thread) => Ok(thread),
             None => self.asking_chat(
                 &ProjectId(agent.scope.clone()),
                 ark_core::ExecutionMode::Manual,
             ),
         }
+    }
+
+    /// Where a colleague's work goes while the first chat of `agent` has unfinished work: a
+    /// free chat opened for such work before, else a new one. `None` when the first is free.
+    fn beside_first_chat(&self, agent: &AgentRecord) -> Result<Option<String>, OrchError> {
+        let working = self.state.lock().unwrap().tasks.values().any(|t| {
+            let t = &t.record;
+            t.owner == agent.name
+                && !t.state.is_final()
+                && t.submission.is_none()
+                && (t.thread.is_none() || t.thread == agent.session)
+        });
+        if !working {
+            return Ok(None);
+        }
+        let first = match &agent.session {
+            Some(chat) => Session::open(&self.engine, chat)?,
+            None => None,
+        };
+        let free = self.free_chat(agent, |t| {
+            t.outside.is_empty()
+                && matches!(&t.origin, Origin::Agent { agent: from, .. } if *from != agent.name)
+        });
+        // A chat that was deleted is not one to take.
+        if let Some(thread) = free.filter(|t| self.check_thread(agent, t).is_ok()) {
+            return Ok(Some(thread));
+        }
+        let chat = self.chat_like(agent, first.as_ref())?;
+        Ok(Some(chat.id().to_string()))
+    }
+
+    /// A new chat of `agent` beside `from`: its mode, or less, and its model and effort.
+    pub(super) fn chat_like(
+        &self,
+        agent: &AgentRecord,
+        from: Option<&Session>,
+    ) -> Result<Session, OrchError> {
+        let mut chat = self.new_chat(agent)?;
+        if let Some(from) = from {
+            if agent.spec.allow_mutate {
+                let mode = from.execution_mode();
+                chat.set_execution_mode(&self.engine, chat.execution_mode_revision(), mode)?;
+            }
+            if let Some(model) = from.model() {
+                chat.set_model(&self.engine, model.to_string())?;
+            }
+        }
+        Ok(chat)
     }
 
     /// The chat of `agent` kept for `program`: the one its earlier work or schedule used,
@@ -7250,6 +7330,8 @@ impl Inner {
         let mut new_chat_for = None;
         {
             let mut st = self.state.lock().unwrap();
+            // Before a chat is made for it and it counts as handed over.
+            Self::complete(&st, &spec)?;
             let from = st
                 .agents
                 .get(from_agent)
@@ -7325,17 +7407,10 @@ impl Inner {
                 None => None,
             };
             // As the chat it was split from: its mode, or less, and its model and effort.
-            let mut chat = self.new_chat(&agent)?;
-            let mode = match &asked_in {
-                _ if self.outside(from_task) => Some(ark_core::ExecutionMode::Manual),
-                Some(from) if agent.spec.allow_mutate => Some(from.execution_mode()),
-                _ => None,
-            };
-            if let Some(mode) = mode {
-                chat.set_execution_mode(&self.engine, chat.execution_mode_revision(), mode)?;
-            }
-            if let Some(model) = asked_in.as_ref().and_then(Session::model) {
-                chat.set_model(&self.engine, model.to_string())?;
+            let mut chat = self.chat_like(&agent, asked_in.as_ref())?;
+            if self.outside(from_task) {
+                let revision = chat.execution_mode_revision();
+                chat.set_execution_mode(&self.engine, revision, ark_core::ExecutionMode::Manual)?;
             }
             spec.thread = Some(chat.id().to_string());
         }

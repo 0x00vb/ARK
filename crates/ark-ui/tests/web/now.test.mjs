@@ -38,14 +38,14 @@ const items = () => [
   item("old", "mia", 30, "Answer the supplier", "I wrote to the mill: 200 kg on Monday, same price.", { done: { seen: true } }, 1),
 ];
 
-async function fixture(run, { width = 1180, coarse = false, list = items() } = {}) {
+async function fixture(run, { width = 1180, coarse = false, list = items(), team = agents } = {}) {
   const calls = [], errors = [], control = { items: list, away: [] };
   let stream;
   const summary = { name: "ARK", tagline: "", model: "mock", grants: [], project: { id: "a", name: "Shop", current: true }, session: { id: "s0", title: "Chat", turns: 1 }, location: { runtime: "fixture", project: "a", session: "s0" }, execution_mode: "auto", execution_mode_revision: 0 };
   const find = (id) => control.items.find((i) => i.id === id);
   const rpc = {
     hello: () => ({ summary, ui: {}, commands: [], seq: 0, working: [], approvals: [], runtime: "fixture", file_kinds: { md: "markdown", xlsx: "sheet", png: "image" } }),
-    summary: () => summary, projects: () => [summary.project], sessions: () => [], agents: () => agents, transcript: () => [], groups: () => [],
+    summary: () => summary, projects: () => [summary.project], sessions: () => [], agents: () => team, transcript: () => [], groups: () => [],
     places: () => ({ here: "This computer", places: [] }), plugins: () => [], computers: () => [], context: () => ({ total: 0, budget: 64000 }), dictation_status: () => ({ status: "unavailable" }),
     folder_sections: () => ({ sections: [], offers: [] }), folder_plugins: () => ({ plugins: [] }), folder_documents: () => ({ documents: [], more: 0 }), folder_board: () => ({ boards: [], items: [] }), folder_schedule: () => [],
     attention_all: async (p) => { assert.equal(p.done, true); const listed = structuredClone(control.items.filter((i) => !i.cleared)); if (control.hold) { const hold = control.hold; control.hold = null; control.held = true; await hold; } return { items: listed, notes: [], away: control.away }; },
@@ -118,8 +118,8 @@ const row = (page, title) => page.locator(".now-item", { has: page.locator(".now
 test("a row says what was asked, what the agent answered, its files and when, with no click", () => fixture(async (page, { opened }) => {
   const sales = row(page, "Close the week");
   assert.match(await sales.locator(".now-said").textContent(), /^Sales went up 12% against last week\.[^|$]+$/, "its sentences, not its marks, titles or tables");
-  assert.deepEqual(await sales.locator(".now-file").allTextContents(), ["week-52", "week-52"]);
-  assert.equal(await sales.locator(".now-more-files").textContent(), "1 more", "code it changed is a number");
+  assert.deepEqual(await sales.locator(".now-file").allTextContents(), ["week-52.xlsx", "week-52.md"], "one name twice is told apart");
+  assert.equal(await sales.locator(".now-more-files").textContent(), "1 more file", "code it changed is a number");
   assert.match(await sales.locator(".now-meta").textContent(), /^Mia11:55/);
   assert.equal(await row(page, "Put the new prices").locator(".now-more-files").textContent(), "6 files");
   assert.deepEqual(await page.locator(".now-group h2").allTextContents(), ["Needs you", "Done today", "Done yesterday"]);
@@ -139,6 +139,7 @@ test("reading opens the whole answer in place, keeps the row and takes its dot",
   assert.equal(await sales.locator(".now-open").evaluate((el) => el === document.activeElement), true, "the focus stays on the row");
   assert.equal(await sales.locator(".now-file").count(), 3);
   assert.equal(await sales.locator(".now-took").textContent(), "Took 4m 10s");
+  await page.evaluate(() => document.activeElement.blur());
   await shoot(page, "now-open");
   await sales.getByRole("button", { name: "Open chat" }).click();
   assert.deepEqual(await opened(), [["chat", "c-sales"]]);
@@ -146,6 +147,16 @@ test("reading opens the whole answer in place, keeps the row and takes its dot",
   await sales.locator(".now-full").waitFor({ state: "detached" });
   assert.equal(calls.filter((c) => c.method === "attention_clear").length, 0);
   assert.equal(await sales.count(), 1);
+}));
+
+test("a number of files opens the row, and Show less closes it", () => fixture(async (page) => {
+  const site = row(page, "Put the new prices");
+  await site.getByRole("button", { name: "6 files" }).click();
+  await site.locator(".now-full").waitFor();
+  assert.equal(await site.locator(".now-file").count(), 6);
+  assert.equal(await page.evaluate(() => !!document.activeElement.closest(".now-item") && document.activeElement.matches(":focus-visible")), false);
+  await site.getByRole("button", { name: "Show less" }).click();
+  await site.locator(".now-full").waitFor({ state: "detached" });
 }));
 
 test("Clear takes a chat's row out with its earlier ones, and Undo puts them back", () => fixture(async (page, { calls }) => {
@@ -157,6 +168,7 @@ test("Clear takes a chat's row out with its earlier ones, and Undo puts them bac
   await site.waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Clear: Three posts for New Year", "the keyboard goes on to the next");
   assert.deepEqual(calls.filter((c) => c.method === "attention_clear").map((c) => c.params.id).sort(), ["finished/menu/1", "finished/menu0/1"]);
+  await shoot(page, "now-undo");
   await page.locator("#toast").getByRole("button", { name: "Undo" }).click();
   await row(page, "Put the new prices").waitFor();
 }));
@@ -195,6 +207,7 @@ test("work on another computer opens the agent's chat and files here", () => fix
   control.away = ["studio"];
   emit({ kind: "attention", linked: true });
   await page.locator('.now-item[data-away="true"]').waitFor();
+  await shoot(page, "now-away");
   assert.equal(await ads.locator(".now-open").isDisabled(), true);
   assert.equal(await ads.locator(".now-clear").count(), 0);
 }));
@@ -211,6 +224,7 @@ test("an older computer's work shows what it sends, and no Undo it cannot do", (
 test("a busy day folds, and an answer cannot run in the page", () => fixture(async (page) => {
   assert.equal(await page.locator(".now-item").count(), 6);
   await page.getByRole("button", { name: "3 more" }).click();
+  await shoot(page, "now-day");
   assert.equal(await page.locator(".now-item").count(), 9);
   await page.locator(".now-open").first().click();
   await page.locator(".now-full").waitFor();
@@ -225,7 +239,15 @@ test("on a phone each row fits, and Clear is in sight at a finger's size", () =>
   await shoot(page, "now-390");
 }, { width: 390, coarse: true }));
 
+test("a question and who is working come before what was done", () => fixture(async (page, { emit }) => {
+  emit({ kind: "approval", id: 7, session: "s-mia", project: "a", line: "Send the invoice to Ada", request: { agent: "mia", action: "mail.send" }, choices: [{ label: "Allow", decision: "allow_once" }, { label: "Not now", decision: "deny" }] });
+  await page.locator(".now-ask").getByRole("button", { name: "Allow", exact: true }).waitFor();
+  assert.deepEqual(await page.locator(".now-group h2").allTextContents(), ["Needs you", "Working", "Done today", "Done yesterday"]);
+  await shoot(page, "now-asks");
+}, { team: agents.map((a) => (a.name === "leo" ? { ...a, state: "working", running: [{ title: "Write the menu for January" }], live: [{ title: "Write the menu for January" }] } : a)) }));
+
 test("nothing done and nothing asked is calm", () => fixture(async (page) => {
   await page.getByText("Nothing needs you").waitFor();
+  await shoot(page, "now-empty");
   assert.equal(await page.locator(".now-group").count(), 0);
 }, { list: [] }));

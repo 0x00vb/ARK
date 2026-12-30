@@ -3445,6 +3445,7 @@ button.ticket-property:disabled { cursor: default; }
 .now-open:focus-visible { outline-offset: 5px; }
 .now-link { min-height: 28px; margin-left: -8px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font: 13px var(--font); cursor: pointer; }
 .now-acts > .now-link, .now-files > * + .now-link { margin-left: 0; }
+.now-files:not(:has(> .now-file)) { margin-top: -6px; }
 .now-all { margin-left: 52px; }
 .now-earlier { width: 100%; }
 .now-earlier .now-item { padding-inline: 0; }

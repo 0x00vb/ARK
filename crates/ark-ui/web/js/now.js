@@ -155,13 +155,16 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
     const total = files.length + (n.done?.more_files || 0);
     if (!total) return end && h("div.now-files", end);
     const shown = all ? [...made, ...files.filter((path) => !made.includes(path))] : made.slice(0, FILES);
-    const left = total - shown.length;
+    const left = total - shown.length, names = shown.map(shownName);
+    const count = `${left} ${shown.length ? "more " : ""}${left === 1 ? "file" : "files"}`;
     return h("div.now-files",
-      shown.map((path) => h("button.now-file", { type: "button", title: path, "aria-label": `Open ${path.split("/").pop()}`, onclick: () => {
+      shown.map((path, i) => h("button.now-file", { type: "button", title: path, "aria-label": `Open ${path.split("/").pop()}`, onclick: () => {
         const where = at(n);
         if (where) ark.at(where).openFile(path); else openChat(n);
-      } }, icon(KIND_ICON[kindOf(path)]), h("span", shownName(path)))),
-      left ? h("span.now-more-files", shown.length ? `${left} more` : left === 1 ? "1 file" : `${left} files`) : null, end);
+      } }, icon(KIND_ICON[kindOf(path)]),
+        // Two files of one name are told apart by their ending.
+        h("span", names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : path.split("/").pop()))),
+      left ? all || waiting.away.has(n.runtime) ? h("span.now-more-files", count) : h("button.now-link.now-more-files", { type: "button", onclick: () => void toggle(n) }, count) : null, end);
   }
 
   /// One finished item. `more`: earlier ones of its chat that day.
@@ -180,8 +183,9 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
           h("span.now-head", h("span.now-title", clip(n.title, 160)), h("span.now-meta", nameIn(n), h("time", { datetime: new Date(n.at_ms).toISOString() }, when), unread ? h("span.now-dot", { role: "img", "aria-label": "New" }) : null)),
           words && !(opened && text != null) ? h("span.now-said", words) : null),
         opened && text != null ? h("div.now-full.prose", { id: body, html: markdown(text) }) : null,
-        filesOf(n, opened, chat ? null : earlier),
-        chat ? h("div.now-acts", retry, chat, earlier, opened && n.done?.ran_ms >= 1000 ? h("span.now-took", `Took ${duration(n.done.ran_ms)}`) : null) : null,
+        filesOf(n, opened || failed, chat ? null : earlier),
+        chat ? h("div.now-acts", retry, chat, earlier, opened && n.done?.ran_ms >= 1000 ? h("span.now-took", `Took ${duration(n.done.ran_ms)}`) : null,
+          opened ? h("button.now-link", { type: "button", onclick: () => void toggle(n) }, "Show less") : null) : null,
         unfolded.has(k) ? h("div.now-earlier", more.map((m) => doneRow(m))) : null),
       away ? null : h("button.icon-btn.small.now-clear", { type: "button", title: "Clear", "aria-label": `Clear: ${n.title}`, onclick: () => void clearAll(items) }, icon("x")));
   }

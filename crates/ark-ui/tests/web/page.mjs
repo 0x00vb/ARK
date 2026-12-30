@@ -1360,7 +1360,7 @@ async function board(page) {
   await page.locator(".bd-card", { hasText: "Pick a title" }).focus();
   await page.keyboard.press("Backspace");
   assert.equal(await page.locator(".bd-card", { hasText: "Pick a title" }).count(), 0);
-  await page.locator(".bd-undo-btn").click();
+  await page.locator("#toast button", { hasText: "Undo" }).click();
   await page.locator(".bd-card", { hasText: "Pick a title" }).waitFor();
   assert.ok((await server()).includes("todo:Pick a title"));
 

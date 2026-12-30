@@ -21,6 +21,7 @@ import { emptyState } from "./empty.js";
 import { asking as askingOn, running as runningOn, openTask as openTaskOn, needsYou as needsYouOn, viewOf } from "./state.js";
 import { dayFrom, dueWords, isLate, readDue } from "./due.js";
 import { destination, goToChat, latestRun } from "./destination.js";
+import { removeTask } from "./task-form.js";
 
 const COLUMNS = [
   { state: "todo", label: "To do" },
@@ -30,7 +31,6 @@ const COLUMNS = [
 const PERSON = "user";
 const ticketDrafts = new Map();
 const DONE_SHOWN = 5;
-const UNDO_MS = 5000;
 
 export function boardColumn(state, label, count = h("span.bd-count")) {
   const list = h("div.bd-list", { "data-state": state });
@@ -62,7 +62,6 @@ const sharedStore = {
 };
 
 const store = sharedStore;
-const loadShared = () => load();
 const item = (id) => store.items.find((w) => w.id === id);
 const task = (id) => store.tasks[id];
 const openTask = (w) => openTaskOn(w, task);
@@ -108,14 +107,29 @@ function ordered(items) {
     || (a.state === "done" ? (b.done_ms || 0) - (a.done_ms || 0) : (a.rank - b.rank) || (a.created_ms - b.created_ms)));
 }
 
+/// The store Tasks and Notes use: a ticket is changed and deleted there, on the computer that keeps it.
+let plan;
+
+async function held(id) {
+  const find = () => plan.items(true).find((w) => w.id === id);
+  if (!find()) await plan.refresh();
+  if (!find()) await plan.readOne(store.project);
+  const found = find();
+  if (!found) store.ark.toast("Not saved. Try again.");
+  return found;
+}
+
+/// True, or the ticket as made anew when its new owner is on another computer.
 async function change(id, ch) {
-  try {
-    upsert(await store.ark.call("board_change", { item: id, change: ch }));
-    store.changed({ quiet: true });
-  } catch (e) {
-    store.ark.toast(e.message);
-    load();
-  }
+  const w = await held(id);
+  const done = w && await plan.change(w, ch);
+  await load();
+  return done;
+}
+
+async function remove(id) {
+  const w = await held(id);
+  if (w) removeTask(plan, store.ark, w);
 }
 
 /// A board as the runtime has it now: in its place, or first when it is new.
@@ -128,8 +142,11 @@ function upsertBoard(b) {
 const boardOf = (id) => store.boards.find((b) => b.id === id);
 const itemsOn = (id) => store.items.filter((w) => w.board === id);
 
-export function registerBoard(ark) {
+export function registerBoard(ark, shared) {
   store.ark = ark;
+  plan = shared;
+  store.removing = plan.removing;
+  plan.on(() => store.changed());
   ark.on("ark:orch", (m) => {
     const ev = m.event || {};
     if (m.ref || (ev.project && store.project && ev.project !== store.project)) return;
@@ -260,11 +277,6 @@ export function boardView(el, params, context = null) {
   const boardOf = id => store.boards.find(b => b.id === id);
   const itemsOn = id => store.items.filter(w => w.board === id);
   const upsert = w => { const at = store.items.findIndex(x => x.id === w.id); if (at < 0) store.items.push(w); else store.items[at] = w; };
-  const load = context ? context.load : loadShared;
-  const change = async (id, update) => {
-    try { upsert(await store.ark.call("board_change", { item: id, change: update })); store.changed({ quiet: true }); }
-    catch (error) { store.ark.toast(error.message); await load(); }
-  };
   const ark = store.ark;
   el.classList.add("bd");
   const v = {
@@ -311,12 +323,10 @@ export function boardView(el, params, context = null) {
   };
   const head = h("div.bd-head", aggregate ? null : goal, needsChip, aggregate ? null : moreBtn);
   const cols = h("div.bd-cols");
-  const undo = h("div.bd-undo", { role: "status" });
-  undo.hidden = true;
   // No item yet: the pet over the input, in place of three mostly blank columns.
   const stage = emptyState({ pose: "organizes" });
   stage.hidden = true;
-  const main = h("div.bd-main", head, stage, cols, undo);
+  const main = h("div.bd-main", head, stage, cols);
   const detail = h("div.bd-detail");
   detail.hidden = true;
   el.append(main, detail);
@@ -573,33 +583,6 @@ export function boardView(el, params, context = null) {
     change(w.id, ch);
   }
 
-  function remove(w) {
-    store.removing.add(w.id);
-    if (store.openItem === w.id) close();
-    render({ animate: false });
-    clear(undo);
-    const label = h("span", `Deleted “${clip(w.title, 40)}”`);
-    const back = h("button.bd-undo-btn", { type: "button" }, "Undo");
-    undo.append(label, back);
-    undo.hidden = false;
-    let done = false;
-    const finish = (keep) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      undo.hidden = true;
-      store.removing.delete(w.id);
-      if (keep) return render({ animate: false });
-      ark.call("board_remove", { item: w.id }).catch((e) => { ark.toast(e.message); load(); });
-      store.items = store.items.filter((x) => x.id !== w.id);
-      render({ animate: false });
-    };
-    const timer = setTimeout(() => finish(false), UNDO_MS);
-    back.onclick = () => finish(true);
-    store.undoing = () => finish(false);
-  }
-  store.remove = remove;
-
   // Keys on a card. Moves made with keys do not animate: they are repeated often.
   function cardKeys(e, w) {
     if (e.target.closest("textarea, input")) return;
@@ -608,7 +591,7 @@ export function boardView(el, params, context = null) {
     const ci = COLUMNS.findIndex((c) => c.state === w.state);
     if (e.key === "Enter") { e.preventDefault(); return choose(w); }
     if (e.key === " ") { e.preventDefault(); return toggleDone(w); }
-    if (e.key === "Backspace" || e.key === "Delete") { e.preventDefault(); return remove(w); }
+    if (e.key === "Backspace" || e.key === "Delete") { e.preventDefault(); return remove(w.id); }
     if (e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
       e.preventDefault();
       const to = COLUMNS[ci + (e.key === "ArrowLeft" ? -1 : 1)];
@@ -782,18 +765,8 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
       if (alive && own === generation) ark.toast(error.message);
     }
   }
-  async function change(key, update) {
-    try {
-      const changed = await ark.call("board_change", { item: key, change: update });
-      const at = panel.items.findIndex((work) => work.id === changed.id);
-      if (at === -1) panel.items.push(changed);
-      else panel.items[at] = changed;
-      draw();
-    } catch (error) {
-      ark.toast(error.message);
-      loadPanel();
-    }
-  }
+  // Moved to another computer, it is no longer on this board.
+  const edit = async (key, update) => { if ((await change(key, update))?.id) gone(); };
   el.classList.add("bd-panel");
   let alive = true, generation = 0;
   let id = params?.id;
@@ -808,7 +781,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
     editing = null;
     const w = item(id);
     const t = title.value.trim();
-    if (w && t && t !== w.title) change(id, { title: t });
+    if (w && t && t !== w.title) edit(id, { title: t });
     else if (w) title.value = w.title;
   });
   const note = h("textarea.bd-p-note", { rows: 2, placeholder: "Add a note", "aria-label": "Note" });
@@ -817,7 +790,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
   note.addEventListener("blur", () => {
     editing = null;
     const w = item(id);
-    if (w && note.value !== (w.note || "")) change(id, { note: note.value });
+    if (w && note.value !== (w.note || "")) edit(id, { note: note.value });
   });
   const segs = h("div.bd-p-states");
   const meta = h("div.bd-p-meta");
@@ -835,11 +808,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
   const resized = new ResizeObserver(() => { fitTitle(); fitNote(); });
   resized.observe(el);
 
-  del.onclick = () => {
-    const w = item(id);
-    if (w) ark.call("board_remove", { item: w.id }).then(gone).catch((error) => ark.toast(error.message));
-  };
-
+  del.onclick = () => { if (item(id)) { void remove(id); gone(); } };
 
   function draw() {
     if (!alive) return;
@@ -855,7 +824,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
     if (editing !== "note") { note.value = w.note || ""; fitNote(); }
 
     clear(segs);
-    segs.append(ticketProperty(ark, { label: "Status", value: COLUMNS.find(column => column.state === w.state)?.label || w.state, mark: statusMark(w.state), entries: COLUMNS.map(column => ({ label: column.label, current: w.state === column.state, run: () => w.state !== column.state && change(id, { state: column.state }) })) }));
+    segs.append(ticketProperty(ark, { label: "Status", value: COLUMNS.find(column => column.state === w.state)?.label || w.state, mark: statusMark(w.state), entries: COLUMNS.map(column => ({ label: column.label, current: w.state === column.state, run: () => w.state !== column.state && edit(id, { state: column.state }) })) }));
 
     // Who has it, and handing it to an agent: the one action here that starts work.
     clear(meta);
@@ -863,18 +832,18 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
     const pendingDraft = ticketDrafts.get(`${ark.location?.runtime || ""}:${ark.location?.project || w.project}:${w.id}`);
     const pendingSend = pendingDraft?.attempt || pendingDraft?.sending;
     meta.append(ticketProperty(ark, { label: "Assigned to", value: w.owner ? ownerName(w.owner) : "No owner", mark: avatar(w.owner) || h("span.bd-avatar.none"), disabled: !!busy || !!pendingSend, title: pendingSend ? "Retry the pending message before changing owner" : busy ? `${busy[1].owner} is working on it` : "Change owner", entries: [
-      { label: "No owner", current: !w.owner, run: () => change(id, { owner: "" }) },
-      { label: "You", current: w.owner === PERSON, run: () => change(id, { owner: PERSON }) },
-      ...panel.agents.map(agent => ({ label: agent.title || agent.name, sub: clip(agent.role, 40), current: w.owner === agent.name, run: () => change(id, { owner: agent.name }) })),
+      { label: "No owner", current: !w.owner, run: () => edit(id, { owner: "" }) },
+      { label: "You", current: w.owner === PERSON, run: () => edit(id, { owner: PERSON }) },
+      ...panel.agents.map(agent => ({ label: agent.title || agent.name, sub: clip(agent.role, 40), current: w.owner === agent.name, run: () => edit(id, { owner: agent.name }) })),
     ] }));
     const due = ticketProperty(ark, { label: "Due", value: w.due ? dueWords(w.due) : "No due date", mark: icon("schedule"), entries: [
-      { label: "No due date", current: !w.due, run: () => change(id, { due: "" }) },
-      ...[["Today", 0], ["Tomorrow", 1], ["In a week", 7]].map(([label, days]) => ({ label, sub: dueWords(dayFrom(days), true), current: w.due === dayFrom(days), run: () => change(id, { due: dayFrom(days) }) })),
+      { label: "No due date", current: !w.due, run: () => edit(id, { due: "" }) },
+      ...[["Today", 0], ["Tomorrow", 1], ["In a week", 7]].map(([label, days]) => ({ label, sub: dueWords(dayFrom(days), true), current: w.due === dayFrom(days), run: () => edit(id, { due: dayFrom(days) }) })),
       { label: "Pick a date", run: () => setTimeout(() => {
         const input = h("input.sched-input", { type: "date", value: readDue(w.due)?.day || dayFrom(0), "aria-label": "Due date" });
         const menu = ark.popover(due.firstElementChild, [input], { end: true });
-        input.onkeydown = (e) => { if (e.key === "Enter" && input.value) { menu.close(); change(id, { due: input.value }); } };
-        input.onblur = () => { if (input.value && input.value !== (readDue(w.due)?.day || dayFrom(0))) change(id, { due: input.value }); };
+        input.onkeydown = (e) => { if (e.key === "Enter" && input.value) { menu.close(); edit(id, { due: input.value }); } };
+        input.onblur = () => { if (input.value && input.value !== (readDue(w.due)?.day || dayFrom(0))) edit(id, { due: input.value }); };
         input.focus();
       }) },
     ] });
@@ -890,7 +859,7 @@ function itemPanel(el, params, ark, gone, store = sharedStore) {
     if (asking(w)) blocked.append(h("div.bd-p-ask", icon("alert"), h("span", `${ownerName(w.owner)} is waiting for your answer`)));
     if (w.blocked && w.state !== "done") {
       blocked.append(h("div.bd-p-why", h("span", w.blocked),
-        h("button.bd-p-x", { type: "button", title: "Not blocked", "aria-label": "Not blocked", onclick: () => change(id, { blocked: "" }) }, icon("x"))));
+        h("button.bd-p-x", { type: "button", title: "Not blocked", "aria-label": "Not blocked", onclick: () => edit(id, { blocked: "" }) }, icon("x"))));
     }
 
     // The work done on it: each task, its answer and what it made.

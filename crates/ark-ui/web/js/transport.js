@@ -176,6 +176,10 @@ export function connect() {
   // In the window on a runtime it visits: the window's title bar and a way back. In a
   // browser, or a window opened only on that runtime (`run_window`), neither.
   const inWindow = !!window.__TAURI__;
+  // A call made while the page closes (a delete still waiting on its Undo) has to arrive.
+  let leaving = false;
+  window.addEventListener?.("pagehide", () => (leaving = true));
+  window.addEventListener?.("pageshow", () => (leaving = false));
   return {
     kind: "browser",
     shell: inWindow ? "desktop" : "browser",
@@ -201,7 +205,7 @@ export function connect() {
     },
     async call(method, params = {}) {
       await ready;
-      const r = await fetch("/rpc", { method: "POST", headers, body: JSON.stringify({ method, params }) });
+      const r = await fetch("/rpc", { method: "POST", headers, body: JSON.stringify({ method, params }), keepalive: leaving });
       if (r.status === 401) {
         // Leaving for the entry: the call never settles, so nothing flashes an error.
         if (await enter()) return new Promise(() => {});

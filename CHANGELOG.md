@@ -23,6 +23,7 @@
 
 ### Fixed
 
+- Deleting a task has the same Undo on its card, its panel and in Tasks, and closing the page during it no longer brings the task back. Assigning a task on the board moves it to its new owner's computer.
 - A chat that an agent set to Ask first opens says Ask first, not Auto.
 - The title of a chat made for work is cut at the same 80 characters as every other title.
 - A new network connection no longer reads the computer's certificates again: 0.6 ms instead of 106, and no wait in line when many start together (`ark_os::http`). A certificate added while ARK runs counts after a restart.

@@ -86,7 +86,10 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
       return structuredClone(conversations[`${input.project || ref.location.project}:${input.agent}`] || [{ id: `default-${input.agent}`, title: input.agent, updated_at: iso(HOUR), turns: 0, running: null, asking: false, default: true }]);
     }
     if (key === "project:agent_conversation_start") return { conversation: `new-${input.agent}` };
-    if (key === "project:board") return board;
+    // The chat's own board: the computer the chat is on keeps it.
+    const place = ref.location.runtime === "fixture" ? undefined : ref.location.runtime;
+    if (key === "project:board") return place ? rpc.folder_board({ project: ref.location.project, place, op: "list" }) : board;
+    if (key === "project:board_change" || key === "project:board_remove") return rpc.folder_board({ project: ref.location.project, place, op: operation.kind.slice(6), input });
     // The real host refuses a chat resource with no chat: the Schedules view never takes this path.
     if (scheds && (key.startsWith("project:schedule") || key === "project:unschedule") && !ref.location.session) throw Error("missing field `session`");
     if (scheds && key.startsWith("project:schedule") || scheds && key === "project:unschedule") {
@@ -3678,3 +3681,61 @@ test("a chat renamed elsewhere shows at once; what agents do does not read ARK's
   await emit({ kind: "approval_closed", id: "q-a" });
   await list.locator('.agent-live-state[data-state="asking"]').waitFor({ state: "detached" });
 }, { general: renamed }));
+
+// One delete and one change for a ticket, wherever it is shown.
+const ticket = (owner = "user") => boardOf([{ id: "w-1", title: "Call the bank", owner }]);
+const openBoard = async (page) => {
+  await page.evaluate(() => window.ark.openPanel("board", { board: "list" }));
+  await page.locator(".bd-card", { hasText: "Call the bank" }).waitFor();
+};
+const DELETES = {
+  "its card": async (page) => {
+    await openBoard(page);
+    await page.locator(".bd-card", { hasText: "Call the bank" }).focus();
+    await page.keyboard.press("Backspace");
+  },
+  "its panel on the board": async (page) => {
+    await openBoard(page);
+    await page.locator(".bd-card", { hasText: "Call the bank" }).click();
+    await page.getByRole("button", { name: "More work actions" }).click();
+    await page.locator(".bd-p-delete").click();
+  },
+  "its panel in Tasks": async (page) => {
+    await openSchedules(page);
+    await openTask(page, "Call the bank");
+    await more(page, "Delete");
+  },
+};
+for (const [from, remove] of Object.entries(DELETES)) {
+  const data = ticket();
+  test(`a task deleted from ${from} can be undone`, () => fixture(async (page, { control }) => {
+    control.boards = data;
+    await remove(page);
+    await page.locator("#toast button", { hasText: "Undo" }).click();
+    await page.waitForTimeout(300);
+    assert.deepEqual((control.boardCalls || []).filter((c) => c.op === "remove"), []);
+  }, { board: data.a, scheds: {} }));
+  const closed = ticket();
+  test(`a task deleted from ${from} stays deleted when the page closes during the Undo`, () => fixture(async (page, { control }) => {
+    control.boards = closed;
+    await remove(page);
+    await page.locator("#toast button", { hasText: "Undo" }).waitFor({ timeout: 1000 }).catch(() => {});
+    await page.reload();
+    assert.ok(await boardCall(page, control, (c) => c.op === "remove"), "the delete was sent");
+  }, { board: closed.a, scheds: {} }));
+}
+
+test("a task given to You on another computer's board comes to this computer", () => {
+  const far = ticket("Scout").a;
+  return fixture(async (page, { control }) => {
+    control.boards = { a: { boards: [], items: [], tasks: {} }, "laptop/a": far };
+    await page.evaluate(() => window.ark.call("open_session", { id: "held-1" }));
+    await page.waitForFunction(() => window.ark.summary().session.id === "held-1");
+    await openBoard(page);
+    await page.locator(".bd-card", { hasText: "Call the bank" }).click();
+    await page.getByRole("button", { name: /^Assigned to:/ }).click();
+    await page.locator(".popover.open [role=menuitemradio]", { hasText: "You" }).click();
+    assert.ok(await boardCall(page, control, (c) => c.op === "add" && c.project === "a"), "made here");
+    assert.ok(await boardCall(page, control, (c) => c.op === "remove" && c.project === "laptop/a"), "gone there");
+  }, { board: far, held: { "held-1": { runtime: "laptop", project: "a" } }, agents: [...agentRows(3), { project: "a", project_name: "Folder A", name: "Scout", title: "", role: "", state: "idle", asking: false, running: [], updated_ms: now, preview: "", program: false, place: "laptop", online: true, session: "held-1" }] });
+});

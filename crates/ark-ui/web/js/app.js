@@ -2796,10 +2796,10 @@ async function bootOnce(again) {
       waiting.openById(id);
     });
     // The project's board, when the app runs agents.
-    registerBoard(window.ark);
-    boardWaiting((count) => sidebar.setBoardWaiting(count));
     registerCalendar(window.ark);
     registerWork();
+    registerBoard(window.ark, work);
+    boardWaiting((count) => sidebar.setBoardWaiting(count));
   }
   if (detachedWindow) {
     secondaryChats.get(detachedSession)?.dispose();

@@ -233,8 +233,10 @@ async function fixture(run, { viewport = { width: 1100, height: 760 }, scheme = 
   const project = { id: "a", name: "Notes", workspace: "/notes" };
   const chats = [{ id: "chat-a", title: "First draft", project: "a" }, { id: "chat-b", title: "Second draft", project: "a" }];
   let current = chats[0];
-  const summary = (chat = current) => ({ name: "Notes", tagline: "", model: "mock", grants: [], project, session: { ...chat, turns: 0 }, location: { runtime: "fixture", project: "a", session: chat.id }, execution_mode: "auto", execution_mode_revision: 0 });
+  const summary = (chat = current) => ({ name: "Notes", tagline: "", model: "mock", grants: [], project, session: { ...chat, turns: 0 }, location: { runtime: "fixture", project: "a", session: chat.id }, ...(far.state ? { place: { name: "laptop", state: far.state } } : {}), execution_mode: "auto", execution_mode_revision: 0 });
   const agents = [];
+  // The computer the chat is on, when a test puts it on another one.
+  const far = {};
   const boards = [];
   const errors = [], calls = [], uploads = new Map(), events = new Set();
   let pending = 0;
@@ -337,7 +339,7 @@ async function fixture(run, { viewport = { width: 1100, height: 760 }, scheme = 
       } });
       window.ark.refreshSidebar();
     });
-    await run(page, { calls, settle, agents });
+    await run(page, { calls, settle, agents, far, summary, emit: (message) => { for (const stream of events) stream.write(`data: ${JSON.stringify(message)}\n\n`); } });
     await settle();
     assert.deepEqual(errors, []);
   } catch (error) {
@@ -590,5 +592,22 @@ test("a message on its way is announced", () => fixture(async (page) => {
   assert.equal(await first(page).locator(".first-status").innerText(), "Sending");
   await answer(page, true);
   await page.waitForFunction(() => !document.querySelector("#no-agents .first-status").textContent);
+}));
+
+test("a chat whose computer is away asks it nothing, and reads once when it is back", () => fixture(async (page, { calls, settle, far, summary, emit }) => {
+  await settle();
+  const asked = () => ["transcript", "context", "dictation_status"].map((method) => calls.filter((c) => c.method === method).length);
+  const since = async (before) => { await settle(); return asked().map((n, i) => n - before[i]); };
+  let before = asked();
+  far.state = "down";
+  emit({ kind: "resync" });
+  await page.locator('#composer[data-away="true"]').waitFor({ state: "attached" });
+  // The turns are answered by the copy here.
+  assert.deepEqual(await since(before), [1, 0, 0]);
+  before = asked();
+  far.state = "ok";
+  emit({ kind: "summary", summary: summary() });
+  await page.locator('#composer[data-away="false"]').waitFor({ state: "attached" });
+  assert.deepEqual(await since(before), [0, 1, 1]);
 }));
 }

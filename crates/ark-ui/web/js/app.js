@@ -131,7 +131,15 @@ const api = {
   call: (method, params = {}) => resourceMethod(method, params)
     ? scopedApi(currentLocation()).call(method, params)
     : transport.call(method, params),
-  windowCall: (method, params = {}) => transport.call(method, params),
+  // What only the chat's computer can answer is not asked while it is away: the refusal it
+  // would send is given here. `transcript` is asked: the copy here answers it.
+  windowCall: (method, params = {}) => {
+    const place = state.summary?.place;
+    return (method === "context" || method === "dictation_status") && placeAway(state.summary)
+      && (params.place ?? place.name) === place.name
+      ? Promise.reject(new Error("That computer is not answering"))
+      : transport.call(method, params);
+  },
   ext: (name, params = {}) => transport.call("ext", { name, params }),
   runAction: (action, input = {}, approved = false) => scopedApi(currentLocation()).runAction(action, input, approved),
   setFocus: (focus) => scopedApi(currentLocation()).setFocus(focus),
@@ -426,6 +434,11 @@ const AWAY = new Set(["down", "refused", "too_old", "gone"]);
 
 /// Pictures waiting in a chat's composer while another chat is shown, by chat.
 const imageStash = new Map();
+
+/// Whether the chat `summary` names runs on a computer that does not answer now.
+function placeAway(summary) {
+  return !!summary?.place && summary.place.state !== "ok";
+}
 
 function activeSummary() {
   return secondaryChats.get(activeSession)?.summary || state.summary;
@@ -1580,6 +1593,7 @@ function applySummary(s) {
   const changed = s.session.id !== state.sessionId;
   const projectChanged = s.project?.id !== state.summary?.project?.id;
   const runtimeChanged = !!state.summary && s.location?.runtime !== state.summary?.location?.runtime;
+  const wasAway = placeAway(state.summary);
   if (projectChanged || runtimeChanged) { viewRequest++; pane?.setWorkspace(null); pane?.setExpanded(false); rememberedConversation = null; }
   state.summary = s;
   if (!isReady && validLocation(s.location)) {
@@ -1626,12 +1640,17 @@ function applySummary(s) {
   places?.show(s, state.running);
   composer.dictation.routeChanged();
   // A chat on a computer that does not answer reads only.
-  const away = !!s.place && s.place.state !== "ok";
+  const away = placeAway(s);
   $("#composer").dataset.away = String(away);
   // Not by keyboard either.
   $("#input").readOnly = away;
   $("#send").disabled = away;
   document.title = s.session.title ? `${s.session.title} · ${s.name}` : s.name;
+  // Its computer is back: what was not asked meanwhile is read once.
+  if (wasAway && !away && !changed) {
+    refreshRing();
+    void composer.dictation.check();
+  }
   return changed;
 }
 
@@ -1643,7 +1662,7 @@ async function loadSession() {
   if (turns.length) thread.renderStored(turns, { hasMore: turns.length === 30 });
   // A chat on a computer that does not answer is not empty: its turns are there. The line
   // above the composer says so.
-  else if (!(state.summary?.place && state.summary.place.state !== "ok")) showWelcome();
+  else if (!placeAway(state.summary)) showWelcome();
   thread.scroll(true);
   sidebar.refresh(state.sessionId);
   refreshRing();
@@ -1663,7 +1682,7 @@ function setRing(used, budget) {
 
 async function refreshRing() {
   try {
-    const v = await transport.call("context");
+    const v = await api.windowCall("context");
     setRing(v.total, v.budget);
   } catch {}
 }

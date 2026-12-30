@@ -1,3 +1,14 @@
+# Core 0.87.0: an agent splits its work, more work at once, and no agent refuses another's commands (2026-12-30)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.87.0 (2026-12-30), over v0.86.0 |
+| Asked | The owner: several agents looked hung, because 8 commands were the limit for the whole app |
+| Change | `CHANGELOG.md` 0.87.0 |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit |
+| Limits | One slow account can hold every place, so the others queue; simulated runs cost 3.7% more, since every agent can split its task |
+| Not verified | A live model that splits its task, 4 tasks with a browser on a computer with 1 GB |
+
 # Core 0.86.0: agents take fewer steps, and a failed step says what to do next (2026-12-30)
 
 | Item | State |

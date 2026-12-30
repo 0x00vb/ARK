@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.87.0] - 2026-12-30
+
 ### Breaking
 
 - `ark_proc::Start` has a new field, `owner`; `Refused::Limit` names the caller's own commands, and `Refused::Full` is new.

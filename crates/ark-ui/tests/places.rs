@@ -4494,32 +4494,34 @@ async fn a_moved_agents_folder_is_a_folder_on_its_computer() {
 }
 
 /// An Ollama that lists one model, so that a computer's model list does not depend on this Mac.
-async fn fake_ollama() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    std::env::set_var(
-        "OLLAMA_HOST",
-        format!("http://{}", listener.local_addr().unwrap()),
-    );
-    tokio::spawn(async move {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        while let Ok((mut socket, _)) = listener.accept().await {
-            tokio::spawn(async move {
-                let mut buf = [0u8; 2048];
-                let _ = socket.read(&mut buf).await;
+/// One for the whole binary, on its own thread: `OLLAMA_HOST` is the process's, and a listener of
+/// one test's runtime would be gone under another test that reads it.
+fn fake_ollama() {
+    static UP: std::sync::Once = std::sync::Once::new();
+    UP.call_once(|| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        std::env::set_var(
+            "OLLAMA_HOST",
+            format!("http://{}", listener.local_addr().unwrap()),
+        );
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for mut socket in listener.incoming().flatten() {
+                let _ = socket.read(&mut [0u8; 2048]);
                 let body = r#"{"models":[{"name":"tiny:1b"}]}"#;
                 let reply = format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                     body.len()
                 );
-                let _ = socket.write_all(reply.as_bytes()).await;
-            });
-        }
+                let _ = socket.write_all(reply.as_bytes());
+            }
+        });
     });
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_move_keeps_a_model_the_computer_offers() {
-    fake_ollama().await;
+    fake_ollama();
     let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
     let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;

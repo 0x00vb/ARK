@@ -445,7 +445,7 @@ pub(crate) async fn backends() -> Vec<Backend> {
 /// What this computer would lend: its own Claude Code, Codex and OpenCode sign-ins and their accounts,
 /// whether or not they are ready. Never a key, an endpoint or a local model.
 pub async fn lendable() -> Vec<Offer> {
-    crate::catalog::own()
+    crate::catalog::own(None)
         .await
         .into_iter()
         .filter(|b| b.kind == BackendKind::Subscription && lendable_provider(&b.provider))

@@ -1543,7 +1543,7 @@ async fn the_way_out_stays_when_the_computer_is_removed() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_model_the_other_computer_lacks_refuses_the_way_out_only() {
-    fake_ollama().await;
+    fake_ollama();
     for (model, words) in [
         ("ollama:no-such-model:1b", "ollama no-such-model 1b"),
         ("nowhere:big", "nowhere big"),

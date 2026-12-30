@@ -26,6 +26,7 @@
 
 ### Fixed
 
+- Moving an agent asks the other computer only about the model it uses, so slow AI programs there no longer leave the move waiting. ARK also no longer says a store it has just closed is held by another writer.
 - A plugin's screen with something under its calendar no longer draws it over the month: the screen scrolls.
 - While an agent waits for a command it started, its row in the sidebar and in Now says so and for how long ("Waiting for a command, 4 min"), instead of only "Working".
 - A question's "Open chat" on Now opens the agent of the question's own project, not one of the same name in another.

@@ -66,7 +66,7 @@ pub(crate) mod test_env {
 pub use anthropic::Anthropic;
 pub use capacity::{Capacity, CapacitySnapshot, Limited, Limiter};
 pub use catalog::{
-    catalog, default_model, is_chat_model, Backend, BackendKind, ModelOption, PROVIDERS,
+    catalog, catalog_of, default_model, is_chat_model, Backend, BackendKind, ModelOption, PROVIDERS,
 };
 pub use cli::{Cli, CliModel, CliStatus};
 pub use endpoints::{is_provider, Endpoint};

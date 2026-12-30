@@ -292,7 +292,7 @@ pub struct Store {
     location: Option<StoreLocation>,
     /// Full-text index. `None` if it failed to open (search then unavailable).
     search: Option<index::SearchIndex>,
-    _writer: std::sync::Arc<writer::WriterLock>,
+    _writer: writer::WriterLock,
 }
 
 #[cfg(unix)]

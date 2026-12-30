@@ -154,20 +154,57 @@ pub fn default_model(backends: &[Backend]) -> Option<String> {
 /// Check every backend. Runs the checks at once; a slow or missing one costs at most a few
 /// seconds and never fails the listing.
 pub async fn catalog() -> Vec<Backend> {
-    let (mut out, lent) = tokio::join!(own(), crate::lent::backends());
+    let (mut out, lent) = tokio::join!(own(None), crate::lent::backends());
     out.extend(lent);
     out
 }
 
+/// The part of [`catalog`] that one provider (or one of its accounts) offers. Only that one is
+/// asked, so checking a model does not wait for every program on this computer.
+pub async fn catalog_of(provider: &str) -> Vec<Backend> {
+    if provider == crate::lent::PROVIDER {
+        return crate::lent::backends().await;
+    }
+    own(Some(provider)).await
+}
+
 /// What this machine itself offers: the part of the catalog that needs no joined computer.
-pub(crate) async fn own() -> Vec<Backend> {
-    let named = crate::endpoints::endpoints();
+pub(crate) async fn own(only: Option<&str>) -> Vec<Backend> {
+    // An account is asked through the program or service it is of.
+    let of = only.map(|only| {
+        let accounts = crate::accounts::list().unwrap_or_default();
+        let account = accounts.into_iter().find(|a| a.id == only);
+        account.map_or_else(|| only.to_string(), |a| a.provider)
+    });
+    let wanted = |provider: &str| of.as_deref().is_none_or(|of| of == provider);
+    let status = |cli: Cli| {
+        let ask = wanted(cli.name());
+        async move {
+            if ask {
+                return cli::status(cli).await;
+            }
+            cli::CliStatus {
+                cli,
+                installed: false,
+                signed_in: false,
+                detail: String::new(),
+                identity: None,
+            }
+        }
+    };
+    let mut named = crate::endpoints::endpoints();
+    named.retain(|e| wanted(&e.name));
     let (claude, codex, codex_models, opencode, ollama, named) = tokio::join!(
-        cli::status(Cli::Claude),
-        cli::status(Cli::Codex),
-        cli::codex_models(),
+        status(Cli::Claude),
+        status(Cli::Codex),
         async {
-            let status = cli::status(Cli::Opencode).await;
+            match wanted("codex") {
+                true => cli::codex_models().await,
+                false => None,
+            }
+        },
+        async {
+            let status = status(Cli::Opencode).await;
             let models = if status.signed_in {
                 cli::opencode_models().await
             } else {
@@ -175,7 +212,12 @@ pub(crate) async fn own() -> Vec<Backend> {
             };
             (status, models)
         },
-        ollama_models(),
+        async {
+            match wanted("ollama") {
+                true => ollama_models().await,
+                false => Err(String::new()),
+            }
+        },
         futures::future::join_all(named.iter().map(crate::endpoints::backend))
     );
     let mut out = vec![
@@ -242,11 +284,16 @@ pub(crate) async fn own() -> Vec<Backend> {
             step: None,
         });
     }
-    out.push(crate::opencode_go::backend().await);
+    if wanted(crate::opencode_go::NAME) {
+        out.push(crate::opencode_go::backend().await);
+    }
     out.extend(named);
     match crate::accounts::list() {
         Ok(accounts) => {
-            let extra = futures::stream::iter(accounts.into_iter().map(|account| {
+            let asked = accounts
+                .into_iter()
+                .filter(|a| only.is_none_or(|only| a.id == only));
+            let extra = futures::stream::iter(asked.map(|account| {
                 let base = out.iter().find(|b| b.provider == account.provider).cloned();
                 async move {
                     let mut backend = base?;
@@ -304,6 +351,7 @@ pub(crate) async fn own() -> Vec<Backend> {
         }
         Err(error) => tracing::warn!(error = %error, "model accounts could not be listed"),
     }
+    out.retain(|b| only.is_none_or(|only| b.provider == only));
     without_retired(&mut out);
     for b in &mut out {
         with_options(b);

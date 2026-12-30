@@ -281,7 +281,8 @@ impl ModelResolver for Models {
         if self.named.contains_key(spec) {
             return Ok(());
         }
-        let catalog = ark_model::catalog().await;
+        let provider = spec.split_once(':').map_or(spec, |(provider, _)| provider);
+        let catalog = ark_model::catalog_of(provider).await;
         validate_catalog_selection(&catalog, spec)
     }
 

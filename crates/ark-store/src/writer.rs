@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::fs::{OpenOptions, TryLockError};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Mutex, OnceLock};
 
 use ark_os::lock::Locked;
 
@@ -16,21 +16,38 @@ use crate::{Result, StoreError};
 /// The lock file in a store's root.
 pub const LOCK_FILE: &str = "runtime.lock";
 
-/// Held while any handle of this process has the store open.
-pub(crate) type WriterLock = Locked;
+/// One handle's share of this process's lock on a store.
+pub(crate) struct WriterLock {
+    key: PathBuf,
+}
 
-fn held() -> &'static Mutex<HashMap<PathBuf, Weak<WriterLock>>> {
-    static HELD: OnceLock<Mutex<HashMap<PathBuf, Weak<WriterLock>>>> = OnceLock::new();
+/// Each store this process has open: its locked file and how many handles share it. A count under
+/// one mutex, so the file is closed before anyone can find the store free and lock it again.
+fn held() -> &'static Mutex<HashMap<PathBuf, (Locked, usize)>> {
+    static HELD: OnceLock<Mutex<HashMap<PathBuf, (Locked, usize)>>> = OnceLock::new();
     HELD.get_or_init(Default::default)
+}
+
+impl Drop for WriterLock {
+    fn drop(&mut self) {
+        let mut held = held().lock().unwrap();
+        if let Some((_, handles)) = held.get_mut(&self.key) {
+            *handles -= 1;
+            if *handles == 0 {
+                held.remove(&self.key);
+            }
+        }
+    }
 }
 
 /// The lock on the store at `root` (an existing directory), shared with this process's other
 /// handles on it.
-pub(crate) fn acquire(root: &Path) -> Result<Arc<WriterLock>> {
+pub(crate) fn acquire(root: &Path) -> Result<WriterLock> {
     let key = std::fs::canonicalize(root)?;
     let mut held = held().lock().unwrap();
-    if let Some(lock) = held.get(&key).and_then(Weak::upgrade) {
-        return Ok(lock);
+    if let Some((_, handles)) = held.get_mut(&key) {
+        *handles += 1;
+        return Ok(WriterLock { key });
     }
     let mut file = OpenOptions::new()
         .read(true)
@@ -55,10 +72,8 @@ pub(crate) fn acquire(root: &Path) -> Result<Arc<WriterLock>> {
     file.rewind()?;
     write!(file, "{}", std::process::id())?;
     file.flush()?;
-    let lock = Arc::new(Locked(file));
-    held.retain(|_, w| w.strong_count() > 0);
-    held.insert(key, Arc::downgrade(&lock));
-    Ok(lock)
+    held.insert(key.clone(), (Locked(file), 1));
+    Ok(WriterLock { key })
 }
 
 #[cfg(test)]
@@ -94,6 +109,33 @@ mod tests {
         assert!(b.get_record("k", "1").unwrap().is_some());
         drop((a, b));
         Store::open(dir.path()).unwrap();
+    }
+
+    #[test]
+    fn a_store_closed_on_one_thread_opens_on_another() {
+        let dir = tempfile::tempdir().unwrap();
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    for _ in 0..20_000 {
+                        super::acquire(dir.path()).map(drop).unwrap();
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn a_closed_store_opens_while_a_copy_of_its_lock_file_is_still_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = super::acquire(dir.path()).unwrap();
+        // What a program being started holds between its fork and its exec.
+        let _copy = super::held().lock().unwrap()[&lock.key]
+            .0
+            .try_clone()
+            .unwrap();
+        drop(lock);
+        super::acquire(dir.path()).unwrap();
     }
 
     #[cfg(unix)]

@@ -315,7 +315,7 @@ export class PlanStore {
     this.changed();
   }
 
-  /// Hands a task to an agent. With a time ahead it starts then; else it starts now.
+  /// Hands a task to an agent. One to do with a time ahead starts then; else it starts now.
   async give(item, agent) {
     if (item.project !== agent.project) return false;
     if ((item.place || "") !== (agent.place || "")) {
@@ -323,7 +323,7 @@ export class PlanStore {
       return !!made && this.give(made, agent);
     }
     const due = readDue(item.due);
-    if (due && due.day > dayFrom(0)) return this.change(item, { owner: agent.name, ...(due.at ? {} : { due: startOn(due.day) }) });
+    if (item.state === "todo" && due && due.day > dayFrom(0)) return this.change(item, { owner: agent.name, ...(due.at ? {} : { due: startOn(due.day) }) });
     if (!await this.over("items", item, { owner: agent.name, state: "doing", blocked: null }, () => this.op(item, "give", { item: item.id, agent: agent.name }))) return false;
     void this.readOne(item.project, item.place);
     return true;

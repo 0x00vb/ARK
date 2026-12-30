@@ -363,6 +363,7 @@ async fn forward_attention(
                 .emit("ark:sections", json!({ "project": ev.project }));
         }
         if let EventKind::Posted { session, post, .. } = &ev.kind {
+            host.chat_changed(session);
             if post.kind == ark_sdk::prelude::ark_runtime::PostKind::Message {
                 tokio::spawn(host.clone().group_posted(session.clone(), post.clone()));
             }

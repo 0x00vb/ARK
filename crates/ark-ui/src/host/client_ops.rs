@@ -213,9 +213,9 @@ impl Host {
                 if live && item["owner"] == agent {
                     return Ok(SAME);
                 }
-                // A task for a later day changes hands and starts then, as on the page.
+                // One to do on a later day changes hands and starts then, as on the page.
                 let due = item["due"].as_str().and_then(Due::parse);
-                match due.filter(Due::ahead) {
+                match due.filter(|due| item["state"] == "todo" && due.ahead()) {
                     Some(due) => {
                         let mut change = json!({ "owner": agent });
                         if let Some(start) = due.start() {

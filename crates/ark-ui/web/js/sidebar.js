@@ -179,7 +179,7 @@ export class Sidebar {
     this.hidden = hiddenProjects();
     this.items = new Map();
     this.gen = 0;
-    /// Counts what can change ARK's chat list: a chat event, or a connection that came back.
+    /// Counts what can change ARK's chat list: a chat event, or a connection or the person that came back.
     this.chatChanges = 0;
     this.clickGen = 0;
     this.drawn = false;
@@ -206,6 +206,8 @@ export class Sidebar {
     this.list.addEventListener("focusin", (event) => this.rove(event.target.closest(".agent-btn")));
     addEventListener("focus", () => {
       this.paintProfile();
+      // Another program may have written a chat while the window was away.
+      this.chatChanges++;
       void this.refresh({ reorder: true });
     });
   }
@@ -638,7 +640,8 @@ export class Sidebar {
   /// Reads an open agent's chats again when something happened in it. What was read stays until
   /// the answer comes, also when none comes.
   async readChats(entry) {
-    const about = entry.ark ? `${this.chatChanges}:${[...this.working]}` : JSON.stringify([entry.updated_ms, entry.live, entry.online]);
+    const asks = this.attention.filter((item) => !item.request?.agent).map((item) => item.id);
+    const about = entry.ark ? `${this.chatChanges}:${[...this.working]}:${asks}` : JSON.stringify([entry.updated_ms, entry.live, entry.online]);
     const had = this.recent.get(entry.key);
     if (entry.online === false || (had?.about === about && !(had.again <= Date.now()))) return had?.reading;
     const mine = { about, rows: had?.rows };

@@ -3653,4 +3653,8 @@ test("a chat renamed elsewhere shows at once; what agents do does not read ARK's
     await page.waitForTimeout(300);
   }
   assert.equal(reads() - before, 0);
+  await emit({ kind: "approval", id: "q-a", session: "chat-a", request: { action: "send_mail", summary: "Send the plan", risk: "external_effect", input: {}, class: "mail", preview: "" } });
+  await list.locator('.agent-live-state[data-state="asking"]').waitFor();
+  await emit({ kind: "approval_closed", id: "q-a" });
+  await list.locator('.agent-live-state[data-state="asking"]').waitFor({ state: "detached" });
 }, { general: renamed }));

@@ -5530,7 +5530,9 @@ async fn the_phone_changes_a_task_by_the_pages_rules() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     // A run that ended without finishing: under way, with a reason and nothing running.
-    let unfinished = json!({"state": "doing", "blocked": "It did not finish."});
+    // Its day is still to come: Continue starts it now all the same.
+    let unfinished =
+        json!({"state": "doing", "blocked": "It did not finish.", "due": "2999-01-01"});
     board("change", json!({"item": task, "change": unfinished})).await;
     assert_eq!(row(task.clone()).await["status"], "stopped");
     assert_eq!(

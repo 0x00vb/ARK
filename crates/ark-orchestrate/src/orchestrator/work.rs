@@ -173,7 +173,7 @@ impl WorkData {
                     .filter_map(|id| self.tasks.get(id))
                     .find(|task| !task.state.is_final())
                 {
-                    return Err(OrchError::NotAllowed(format!(
+                    return Err(OrchError::InProgress(format!(
                         "{} is working on it ({}); cancel that task first",
                         task.owner, task.id
                     )));

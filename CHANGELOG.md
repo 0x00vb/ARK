@@ -5,16 +5,17 @@
 ### Breaking
 
 - `ark_orchestrate::OrchError` has a new variant, `InProgress`: a run works on the item.
+- `ark_ui::copy`: `changes` takes a `Side`, `apply` takes a `How`, and `Applied` has a new field, `gone`.
 
 ### Added
 
 - A paired phone can mark a task done, reopen it, hand it to an agent of its project or continue a stopped one (`task.change`, protocol 1.16).
-- A paired phone can read every project's tasks: `GET /client/v1/tasks` (`tasks.list`, protocol 1.15).
+- A paired phone can read the tasks of the computer it is paired with: `GET /client/v1/tasks` (`tasks.list`, protocol 1.15).
 - The sidebar puts an agent that needs you first, after ARK and your pins, when the list is made; nobody jumps only for asking. A split chat says "2 of 4", so its name has room. An agent whose working chats are listed under it no longer repeats "Working".
 
 ### Fixed
 
-- A send or bring back no longer replaces or deletes a file that changed while it ran: it asks Keep or Take. A bring back that stopped halfway no longer asks about the files it had already brought.
+- A send or bring back no longer replaces or deletes a file that changed while it ran: it asks Keep or Take. For a send, the other computer needs this version too. A bring back that stopped halfway no longer asks about the files it had already brought.
 - A file the other computer cannot take (a folder or a link is in the way) is named, not counted as sent, and no longer stops the terminal there from opening. Equal copies ask nothing.
 - Files that hold keys (`.env`, `*.pem`, `*.key`, SSH keys and the like) that git does not track stay on the computer where the project lives: they are not sent to another computer, and nothing brought back replaces or deletes them (ADR 0052).
 - Settings: the "Keep agents on" card no longer touches the computer card below it.

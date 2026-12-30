@@ -10,6 +10,7 @@
 
 ### Added
 
+- A row of Now (Working, Today, waiting or finished) opens its work beside Now, in the panel Tasks uses: the ticket, or what the run says when it has none. It shows what the agent does now and the ticket's comments and activity.
 - A paired phone is told when a chat's last turn stopped halfway and can go on (`canContinue` on a chat read, protocol 1.17): sending "Continue" goes on, as in the window.
 - Search finds finished work by what was asked, the answer or a file name, and opens its chat. Every typed word must be in a row, in any order; `-` and `_` count as spaces. Finished work is kept 7 days.
 - In the sidebar, what failed or stopped goes on a second line under its chat.
@@ -19,6 +20,7 @@
 
 ### Changed
 
+- A finished row of Now shows its whole answer in the side panel, not in place. Two running works of one agent are two rows.
 - Told to read "my Gmail", Slack or WhatsApp, an agent is told where the person's accounts are: an installed app when the Computer is on, else the signed-in browser, where the person signs in once. A connection says it does only what its line says, so Mail, which sends, is not offered to read mail.
 
 ### Fixed

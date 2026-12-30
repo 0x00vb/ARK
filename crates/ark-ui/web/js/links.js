@@ -2,6 +2,8 @@
 // `target="_blank"` click or `window.open` there would do nothing: everything goes through
 // `openOutside`, which the app points at the window's opener (`setOpener`).
 
+import { h } from "./dom.js";
+
 let opener = (url) => window.open(url, "_blank", "noopener");
 
 /// Where `openOutside` sends a web address. The app sets it once, from its transport.
@@ -75,3 +77,9 @@ export function openPlaces(doc, open) {
     if (isPlace(a.dataset.place)) { const [view, section] = placeOf(a.dataset.place); open(view, section, a); }
   });
 }
+
+/// Plain words with their web addresses as links.
+export const linked = (text) => text.split(/(https?:\/\/[^\s<>]+)/).flatMap((part, i) => {
+  const { url, rest } = i % 2 ? splitUrl(part) : { url: "", rest: part };
+  return [url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url) : "", rest].filter(Boolean);
+});

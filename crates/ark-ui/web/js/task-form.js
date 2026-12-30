@@ -5,7 +5,8 @@
 import { h, clear, icon, agentFace } from "./dom.js";
 import { contextMenu } from "./context-menu.js";
 import { drawnOffset } from "./md-inline.js";
-import { splitUrl } from "./links.js";
+import { linked } from "./links.js";
+import { workStory } from "./work-story.js";
 import { ticketProperty } from "./ticket.js";
 import { dayFrom, dueWords, isLate, readDue, writeDue } from "./due.js";
 import { draggable } from "./drag.js";
@@ -73,11 +74,6 @@ export function timeFields(t, { kinds, wholeDay = false, changed }) {
   return h("div.sched-time", parts);
 }
 
-/// The words with their web addresses as links.
-const linked = (text) => text.split(/(https?:\/\/[^\s<>]+)/).flatMap((part, i) => {
-  const { url, rest } = i % 2 ? splitUrl(part) : { url: "", rest: part };
-  return [url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url) : "", rest].filter(Boolean);
-});
 /// A screen reader has the box's words already: of its copy it gets only the links.
 const unread = (part) => part.nodeType ? part : h("span", { "aria-hidden": "true" }, part);
 
@@ -132,9 +128,9 @@ export function headActions({ chat, menu = [] }) {
 
 /// One thing's panel: its words, its properties, what it needs, then its runs. `head` holds the
 /// buttons the pane shows beside its Close.
-export function detailsForm({ label, words, chips, need = null, why, actions = null, runs = null, head }) {
+export function detailsForm({ label, words, chips, need = null, why = null, actions = null, below = null, runs = null, head }) {
   const box = h("div.task-panel", { role: "group", "aria-label": label },
-    words, h("div.ticket-properties", { role: "group", "aria-label": "Properties" }, chips), need, why, actions, runs);
+    words, h("div.ticket-properties", { role: "group", "aria-label": "Properties" }, chips), need, why, actions, below, runs);
   box.head = head;
   return box;
 }
@@ -154,7 +150,10 @@ const unfinished = (w) => w.state === "done" && !!w.log?.length && !w.log.some((
 /// The panel of `task`, or of a new one when it is null. `start`: `{ words, agent, time }`.
 /// `store` keeps it. `repeat(agent, words, time)` saves one that repeats. `leave(made)` closes;
 /// `saved(task)` hears a change the runtime took, with the new task when it moved computers.
-export function taskForm({ store, ark, task = null, start = {}, repeat = null, note = null, leave, saved = () => {} }) {
+/// `chat()` opens the chat the view knows the work is in, `below` goes under the properties, and
+/// `live(task)` is its agent as it is now.
+export function taskForm({ store, ark, task = null, start = {}, repeat = null, note = null, chat = null, below = null,
+  live = (t) => store.agent(t.project, t.owner), leave, saved = () => {} }) {
   // The task as it is, and the words typed and not saved yet: nothing else is state.
   let now = task;
   const typed = task ? { ...store.draft(task.id) } : { title: "", note: "", ...(start.words ? { title: start.words } : store.draft("new")) };
@@ -305,8 +304,18 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
   }
 
   const runs = h("div");
+  const story = task ? workStory() : null;
+  /// What the work says of itself changes on its own, apart from the form.
+  function tell() {
+    const project = now.project, find = (name) => store.agent(project, name);
+    story.draw({ title: now.title, log: now.log || [], find,
+      agent: now.status === "doing" && now.owner && now.owner !== PERSON ? live(now) || null : null });
+    box.toggleAttribute("data-away", !!now.away);
+  }
+
   function draw() {
     const agent = owner();
+    if (now) tell(); else story?.element.remove();
     // Redrawn only when it changes: a menu stays on the chip it opened from.
     const seen = JSON.stringify([now && [now.status, now.state, now.due, now.stopped, now.blocked, now.question, now.runs?.map((w) => [w.id, w.status, w.stopped])], agent?.name, agent?.online, fresh.time, people().map((a) => a && [a.project, a.name, a.title, a.look])]);
     ready();
@@ -315,7 +324,7 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
     drawChips();
     drawNeed(agent);
     head.replaceChildren(...headActions({
-      chat: task && agent ? () => void openChat(ark, agent, now) : null,
+      chat: chat || (task && agent ? () => void openChat(ark, agent, now) : null),
       menu: !task || far ? [] : [
         agent && takes(agent) && now.status === "todo" && !now.stopped ? { label: "Start now", icon: "play", run: async () => { if (await store.give({ ...now, due: null }, agent)) saved(now); } } : null,
         { label: "Delete", icon: "trash", danger: true, run: () => { removeTask(store, ark, now); leave(null); } },
@@ -360,9 +369,10 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
   }
   const box = detailsForm({
     label: task ? task.title : "New task", words: fields.map(([, , words]) => words), chips: properties, need, why, head,
-    actions: main && h("div.task-actions", main), runs,
+    actions: main && h("div.task-actions", main), below: [below, story?.element], runs,
   });
   box.classList.add("task-form");
+  box.tabIndex = -1;
   if (far) box.dataset.away = "true";
   const keys = (e) => {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (task) void commit(); return leave(null); }

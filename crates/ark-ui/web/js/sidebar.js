@@ -139,6 +139,15 @@ function stateLine(entry, mark) {
   return n > 1 ? `${n} working` : n === 1 ? "Working" : null;
 }
 
+/// What one piece of an agent's work does now, as its rows here say it: the chat at work, when
+/// `title` does not name it already, how far its parts are, and how long ago the agent changed.
+export function liveLine(entry, title) {
+  const chats = liveChats(entry);
+  const chat = chats.length === 1 ? chats[0] : chats.find((c) => c.title === title);
+  const words = [chat?.title !== title && chat?.title, partsSaid(chat?.parts)?.short].filter(Boolean).join(" · ");
+  return { words: words || "Working", when: entry.updated_ms ? ago(entry.updated_ms) : "" };
+}
+
 /// The person's own views; an app's views sit at the bottom of the rail.
 const MAIN = ["now", "plan", "notes"];
 /// Documents is reached from the palette and from links, and listed nowhere.

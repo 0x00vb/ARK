@@ -92,7 +92,7 @@ async function fixture(run, { width = 1180, coarse = false, list = items(), team
       window.ark.at = (where) => ({ ...at(where), openFile: (path) => window.opened.push(["file", path, where.project, where.session]) });
       return window.ark.openView("now");
     });
-    await page.locator(".now-item, .now-calm").first().waitFor();
+    await page.locator(".now-item, .now-calm, .now-row").first().waitFor();
     await run(page, { calls, control, emit: (m) => stream.write(`data: ${JSON.stringify(m)}\n\n`), opened: () => page.evaluate(() => window.opened) });
     assert.deepEqual(errors, []);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0, "nothing is wider than the window");
@@ -195,35 +195,34 @@ test("a row says what was asked, what the agent answered, its files and when, wi
   assert.deepEqual(await opened(), [["file", "reports/week-52.xlsx", "a", "c-sales"]], "read in its agent's folder");
 }));
 
-test("reading opens the whole answer in place, keeps the row and takes its dot", () => fixture(async (page, { calls, opened }) => {
-  const sales = row(page, "Close the week");
+test("reading opens the whole answer beside Now, keeps the row and takes its dot", () => fixture(async (page, { calls, opened }) => {
+  const sales = row(page, "Close the week"), pane = page.locator("#pane");
   assert.equal(await sales.locator(".now-dot").count(), 1);
   await sales.locator(".now-open").focus();
   await page.keyboard.press("Enter");
-  await sales.locator(".now-full table").waitFor();
+  await pane.locator(".now-full table").waitFor();
   await sales.locator(".now-dot").waitFor({ state: "detached" });
-  assert.equal(await sales.locator(".now-open").getAttribute("aria-expanded"), "true");
-  assert.equal(await sales.locator(".now-open").evaluate((el) => el === document.activeElement), true, "the focus stays on the row");
-  assert.equal(await sales.locator(".now-file").count(), 3);
-  assert.equal(await sales.locator(".now-took").textContent(), "Took 4m 10s");
-  await page.evaluate(() => document.activeElement.blur());
-  await shoot(page, "now-open");
-  await sales.getByRole("button", { name: "Open chat" }).click();
+  assert.equal(await sales.getAttribute("aria-current"), "true");
+  assert.equal(await pane.locator(".task-panel-title").textContent(), "Close the week and tell me how sales went");
+  assert.equal(await pane.locator(".now-file").count(), 3);
+  assert.equal(await pane.locator(".now-took").textContent(), "Took 4m 10s");
+  assert.equal(await sales.locator(".now-full").count(), 0, "the answer has one place");
+  await shoot(page, "now-finished");
+  await pane.getByRole("button", { name: "Open chat" }).click();
   assert.deepEqual(await opened(), [["chat", "c-sales"]]);
-  await sales.locator(".now-open").click();
-  await sales.locator(".now-full").waitFor({ state: "detached" });
+  await pane.locator(".task-panel").focus();
+  await page.keyboard.press("Escape");
+  await pane.locator(".task-panel").waitFor({ state: "detached" });
+  assert.equal(await sales.locator(".now-open").evaluate((el) => el === document.activeElement), true, "the focus goes back to the row");
+  assert.equal(await sales.getAttribute("aria-current"), null);
   assert.equal(calls.filter((c) => c.method === "attention_clear").length, 0);
   assert.equal(await sales.count(), 1);
 }));
 
-test("a number of files opens the row, and Show less closes it", () => fixture(async (page) => {
-  const site = row(page, "Put the new prices");
-  await site.getByRole("button", { name: "6 files" }).click();
-  await site.locator(".now-full").waitFor();
-  assert.equal(await site.locator(".now-file").count(), 6);
-  assert.equal(await page.evaluate(() => !!document.activeElement.closest(".now-item") && document.activeElement.matches(":focus-visible")), false);
-  await site.getByRole("button", { name: "Show less" }).click();
-  await site.locator(".now-full").waitFor({ state: "detached" });
+test("a number of files opens the panel with all of them", () => fixture(async (page) => {
+  await row(page, "Put the new prices").getByRole("button", { name: "6 files" }).click();
+  await page.locator("#pane .now-full").waitFor();
+  assert.equal(await page.locator("#pane .now-file").count(), 6);
 }));
 
 test("Clear takes a chat's row out with its earlier ones, and Undo puts them back", () => fixture(async (page, { calls }) => {
@@ -269,13 +268,15 @@ test("work on another computer opens the agent's chat and files here", () => fix
   const ads = row(page, "Three posts");
   await ads.locator(".now-file").first().click();
   await ads.locator(".now-open").click();
-  await ads.getByRole("button", { name: "Open chat" }).click();
+  await page.locator("#pane").getByRole("button", { name: "Open chat" }).click();
   assert.deepEqual(await opened(), [["file", "posts/new-year.png", "far", "held-rex"], ["agent", "rex", "held-rex"]]);
   control.away = ["studio"];
   emit({ kind: "attention", linked: true });
   await page.locator('.now-item[data-away="true"]').waitFor();
   await shoot(page, "now-away");
-  assert.equal(await ads.locator(".now-open").isDisabled(), true);
+  await page.locator("#pane .task-panel[data-away]").waitFor();
+  assert.equal((await page.locator("#pane .now-full").textContent()).trim(), "I wrote three posts and made a picture for each one.", "what was last known");
+  assert.equal(await page.locator("#pane").getByRole("button", { name: "Open chat" }).count(), 0);
   assert.equal(await ads.locator(".now-clear").count(), 0);
 }));
 
@@ -294,7 +295,7 @@ test("a busy day folds, and an answer cannot run in the page", () => fixture(asy
   await shoot(page, "now-day");
   assert.equal(await page.locator(".now-item").count(), 9);
   await page.locator(".now-open").first().click();
-  await page.locator(".now-full").waitFor();
+  await page.locator("#pane .now-full").waitFor();
   await page.waitForTimeout(100);
   assert.equal(await page.evaluate(() => window.ran), undefined);
 }, { list: Array.from({ length: 9 }, (_, i) => item(`n${i}`, "mia", i, `Work ${i}`, '<img src=x onerror="window.ran=1"><script>window.ran=1</script>')) }));
@@ -311,7 +312,7 @@ test("a question and who is working come before what was done", () => fixture(as
   await page.locator(".now-ask").getByRole("button", { name: "Allow", exact: true }).waitFor();
   assert.deepEqual(await page.locator(".now-group h2").allTextContents(), ["Needs you", "Working", "Done today", "Done yesterday"]);
   await shoot(page, "now-asks");
-}, { team: agents.map((a) => (a.name === "leo" ? { ...a, state: "working", running: [{ title: "Write the menu for January" }], live: [{ title: "Write the menu for January" }] } : a)) }));
+}, { team: agents.map((a) => (a.name === "leo" ? { ...a, state: "working", running: ["t-menu"], live: [{ id: "c-menu", title: "Write the menu for January" }] } : a)) }));
 
 test("with a project picked, what needs you shows from every project and the count matches; the rest follows the pick", () => fixture(async (page, { emit }) => {
   await page.evaluate(() => {
@@ -366,3 +367,132 @@ test("the list is read when what waits may have changed, not for another chat or
   assert.equal(await readsAfter(() => emit({ kind: "connected" })), 1);
   assert.equal(await readsAfter(() => page.evaluate(() => document.querySelector("#notifications").click())), 1);
 }));
+
+// Work at hand: Mia on two tickets, Leo on a chat of the person's own with no ticket.
+const DAYKEY = `${noon.getFullYear()}-${String(noon.getMonth() + 1).padStart(2, "0")}-${String(noon.getDate()).padStart(2, "0")}`;
+const step = (min, by, text, kind) => ({ at_ms: Date.now() - min * MIN, by, text, ...(kind ? { kind } : {}) });
+const ticket = (id, title, owner, task, extra = {}) => ({ id, board: "b1", title, note: "", state: "doing", status: "doing", owner, tasks: [task], created_ms: at(60), log: [], ...extra });
+const work = () => ({
+  items: [
+    ticket("w-pay", "Fix the pay button", "mia", "t-pay", { log: [
+      step(30, "user", "gave it to mia"),
+      step(20, "mia", "The button posts twice. I am reading https://example.com/forms before changing it.", "comment"),
+      step(8, "mia", "moved it to Working"),
+    ] }),
+    ticket("w-notes", "Write the release notes", "mia", "t-notes"),
+    { id: "w-mill", board: "b1", title: "Call the mill", note: "", state: "todo", status: "todo", owner: "user", due: DAYKEY, tasks: [], created_ms: at(90), log: [] },
+    { id: "w-ask", board: "b1", title: "Pick a supplier", note: "", state: "doing", status: "ask", owner: "leo", blocked: "Which of the two?", tasks: [], created_ms: at(95), log: [] },
+  ],
+});
+const busy = () => agents.map((a) => a.name === "mia" ? { ...a, state: "running", running: ["t-pay", "t-notes"], updated_ms: Date.now() - 4 * MIN, live: [{ id: "c-pay", title: "Fix the pay button" }, { id: "c-notes", title: "Write the release notes" }] }
+  : a.name === "leo" ? { ...a, state: "running", running: ["t-own"], updated_ms: Date.now() - MIN, live: [{ id: "c-own", title: "Why is the oven slow?" }] } : a);
+function working(run, options = {}) {
+  const data = work();
+  const board = ({ project, place }) => ({ boards: [{ id: "b1", goal: "Tasks" }], tasks: {}, items: project === "a" && !place ? structuredClone(data.items) : [] });
+  return fixture(async (page, more) => {
+    await page.locator(".now-row", { hasText: "Fix the pay button" }).waitFor();
+    const changed = () => more.emit({ kind: "orch", event: { type: "board_changed", project: "a" } });
+    await run(page, { ...more, data, changed });
+  }, { team: busy(), board, list: [], ...options });
+}
+const workRow = (page, title) => page.getByRole("region", { name: "Working" }).locator(".now-row", { hasText: title });
+const panel = (page) => page.locator("#pane .task-panel");
+const titleOf = (page) => panel(page).locator(".task-panel-title").evaluate((el) => el.value ?? el.textContent);
+
+test("each work of an agent is a row, and a click opens its ticket beside Now", () => working(async (page, { opened }) => {
+  assert.equal(await page.getByRole("region", { name: "Working" }).locator(".now-row").count(), 3);
+  await workRow(page, "Fix the pay button").click();
+  await panel(page).waitFor();
+  assert.equal(await titleOf(page), "Fix the pay button");
+  assert.equal(await page.locator("[data-view='now']").first().isVisible(), true);
+  assert.equal(await workRow(page, "Fix the pay button").getAttribute("aria-current"), "true");
+  assert.match(await panel(page).locator(".work-now").textContent(), /^Working4m$/);
+  await workRow(page, "Write the release notes").click();
+  await page.waitForFunction(() => document.querySelector("#pane .task-panel-title")?.value === "Write the release notes");
+  assert.equal(await panel(page).count(), 1);
+  assert.equal(await panel(page).locator(".work-log").isHidden(), true, "nothing to show, nothing shown");
+  await page.locator("#pane").getByRole("button", { name: "Open chat" }).click();
+  assert.deepEqual((await opened()).map((o) => o.slice(0, 2)), [["agent", "mia"]]);
+}));
+
+test("comments and activity read oldest first, and new ones arrive on their own", () => working(async (page, { data, changed }) => {
+  await workRow(page, "Fix the pay button").click();
+  await panel(page).locator(".work-comment").waitFor();
+  const kinds = () => panel(page).locator(".work-log > li").evaluateAll((all) => all.map((li) => li.className));
+  assert.deepEqual(await kinds(), ["work-step", "work-comment", "work-step"]);
+  assert.equal(await panel(page).locator(".work-comment .work-by").textContent(), "Mia");
+  assert.equal(await panel(page).locator(".work-comment a").getAttribute("href"), "https://example.com/forms");
+  assert.match(await panel(page).locator(".work-step").first().textContent(), /^You gave it to mia30m$/);
+  await shoot(page, "now-ticket");
+  // At the end, it follows.
+  const pane = page.locator("#pane .pane-body");
+  const say = (i) => data.items[0].log.push(step(0, "mia", `Part ${i}: ${"a long sentence about what changed. ".repeat(6)}`, "comment"));
+  for (let i = 1; i <= 6; i++) say(i);
+  changed();
+  await panel(page).locator(".work-comment").nth(6).waitFor();
+  await pane.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  say(7); changed();
+  await panel(page).locator(".work-comment").nth(7).waitFor();
+  assert.ok(await pane.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight < 2), "the newest is in sight");
+  // Reading above, it stays put.
+  await pane.evaluate((el) => el.scrollTo(0, 0));
+  say(8); changed();
+  await panel(page).locator(".work-comment").nth(8).waitFor();
+  assert.equal(await pane.evaluate((el) => el.scrollTop), 0);
+}));
+
+test("work with no ticket opens the same panel from the run, with nothing to edit", () => working(async (page, { opened }) => {
+  await workRow(page, "Why is the oven slow?").click();
+  await panel(page).waitFor();
+  assert.equal(await titleOf(page), "Why is the oven slow?");
+  assert.equal(await panel(page).locator("textarea, input").count(), 0);
+  assert.deepEqual(await panel(page).locator(".ticket-property-value").allTextContents(), ["Working", "Leo"]);
+  assert.match(await panel(page).locator(".work-now").textContent(), /^Working1m$/);
+  await shoot(page, "now-run");
+  await page.locator("#pane").getByRole("button", { name: "Open chat" }).click();
+  assert.deepEqual((await opened()).map((o) => o.slice(0, 2)), [["agent", "leo"]]);
+}));
+
+test("a row of today and one that waits open their ticket beside Now, and Close gives the focus back", () => working(async (page) => {
+  const today = page.getByRole("region", { name: "Today" }).locator(".now-row");
+  await today.focus();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#pane .task-panel-title")?.value === "Call the mill");
+  await page.locator("#close-pane").click();
+  await panel(page).waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.activeElement?.classList.contains("now-row"));
+  await page.getByRole("region", { name: "Needs you" }).locator(".now-row").click();
+  await page.waitForFunction(() => document.querySelector("#pane .task-panel-title")?.value === "Pick a supplier");
+  assert.equal(await panel(page).locator(".task-need p").textContent(), "Which of the two?");
+  assert.equal(await page.locator(".now-col").isVisible(), true, "Now stays where it is");
+}));
+
+test("Escape on the row closes the panel, and a ticket deleted meanwhile takes it away", () => working(async (page, { data, changed }) => {
+  await workRow(page, "Fix the pay button").click();
+  await panel(page).waitFor();
+  await workRow(page, "Fix the pay button").focus();
+  await page.keyboard.press("Escape");
+  await panel(page).waitFor({ state: "detached" });
+  await workRow(page, "Fix the pay button").click();
+  await panel(page).waitFor();
+  data.items.splice(0, 1);
+  changed();
+  await panel(page).waitFor({ state: "detached" });
+}));
+
+const LONG = "Supercalifragilisticexpialidocious_".repeat(8);
+test("on a phone the panel fits, long words included", () => working(async (page, { data, changed }) => {
+  await workRow(page, "Fix the pay button").click();
+  data.items[0].log.push(step(0, "mia", `${LONG} https://example.com/${LONG}`, "comment"), step(0, "mia", `finished ${LONG}`));
+  changed();
+  await panel(page).locator(".work-comment").nth(1).waitFor();
+  assert.ok(await page.locator("#pane .pane-body").evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await shoot(page, "now-ticket-long-390");
+}, { width: 390, coarse: true }));
+
+test("pictures of the panel on a phone", () => working(async (page) => {
+  await workRow(page, "Fix the pay button").click();
+  await panel(page).locator(".work-comment").waitFor();
+  await page.waitForTimeout(300);
+  await shoot(page, "now-ticket-390");
+}, { width: 390, coarse: true }));

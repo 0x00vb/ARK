@@ -33,6 +33,8 @@ export class Side {
 
   put(element) {
     this.host.replaceChildren(element);
+    // Another thing starts at its top, not where the one before was read to.
+    this.host.closest(".pane-body")?.scrollTo(0, 0);
     this.actions.replaceChildren(...(element.head ? [element.head] : []));
   }
 

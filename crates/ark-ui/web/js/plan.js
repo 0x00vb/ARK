@@ -13,8 +13,9 @@ import { openOutside } from "./links.js";
 import { dateInZone, joinCalendars, minuteOfDay, startOfDate } from "./calendar-data.js";
 import { dayFrom, readDue, writeDue } from "./due.js";
 import { scheduleTone, viewOf } from "./state.js";
-import { detailsForm, firstHour, growing, headActions, manyBoards, openChat, runsList, taskCard, taskForm, taskRow, timeFields, timeMenu, STATES } from "./task-form.js";
+import { detailsForm, firstHour, growing, headActions, manyBoards, openChat, runsList, taskCard, taskRow, timeFields, timeMenu, STATES } from "./task-form.js";
 import { ticketProperty } from "./ticket.js";
+import { ticketPanel } from "./ticket-panel.js";
 
 // Deletes still in their Undo time, or whose window closed before the host heard: sent again at
 // the next load so a deleted schedule never comes back paused.
@@ -84,17 +85,22 @@ function plan(el, ark, deps, params) {
   const nav = h("div.sched-nav");
   const connect = h("button.btn.ghost.small", { type: "button", hidden: true });
   const views = h("div.segs", { role: "group", "aria-label": "View" }, VIEWS.map(([id, label]) => h("button.seg", { type: "button", "data-shows": id, onclick: () => setView(id) }, label)));
-  const side = deps.side;
   const board = h("div.sched-calendar", { hidden: true });
   const body = h("div.plan-body", list, lanes, board, tray);
   el.append(h("div.sched-head", nav, connect, views, add), body);
   const starts = new Map();
-  let rows = [], agents = [], down = new Set(), downPlaces = new Set(), open = null, loaded = false, alive = true, gen = 0;
-  let view = "list", calendar = null, folders = false, shown = null, opener = null, painted = "[]", fails = 0, retry = null;
+  let rows = [], agents = [], down = new Set(), downPlaces = new Set(), loaded = false, alive = true, gen = 0;
+  let view = "list", calendar = null, folders = false, shown = null, painted = "[]", fails = 0, retry = null;
   const ranges = new Map(), last = new Map(Object.entries(readLast()[deps.runtime()] || {}));
   const noteStarts = (list) => { for (const s of list) if (s.item) starts.set(s.id, s.item); };
 
   const call = (project, kind, input, place) => deps.folder(project, OPS[kind], input, place);
+  const detail = ticketPanel(el, {
+    side: deps.side, store, ark, loadAgents: deps.loadAgents, repeat,
+    find: (id) => store.once().find((w) => w.id === id) || taskById(id),
+    redraw: () => { if (alive) draw(); },
+    back: (was, kept) => { if (kept) void loadCalendar(); focusRow(kept?.id || was?.task?.id || was?.row?.id); },
+  });
 
   /// The latest load wins; on the first one, rows appear as each folder answers.
   async function load() {
@@ -151,7 +157,7 @@ function plan(el, ark, deps, params) {
     if (!fails || !alive) return;
     retry = setTimeout(() => {
       if (!alive || el.hidden) return;
-      if (open || document.hidden) again(); else void refresh();
+      if (detail.shown || document.hidden) again(); else void refresh();
     }, Math.min(60000, 500 * 2 ** fails));
   }
 
@@ -164,12 +170,12 @@ function plan(el, ark, deps, params) {
     el.dataset.shows = onCalendar ? "calendar" : view;
     for (const b of views.children) b.setAttribute("aria-pressed", String(b.dataset.shows === view));
     list.hidden = view !== "list"; lanes.hidden = view !== "board"; board.hidden = !onCalendar; nav.hidden = !onCalendar;
-    open = null;
+    detail.clear();
     if (onCalendar && !calendar) {
       calendar = calendarView(board, { data: joinCalendars([], tz, "Plan") }, "", {
         head: nav, mode: view, range: (from, to) => { shown = { from, to }; queueMicrotask(() => void loadCalendar()); },
         onMode: (mode) => { if (mode !== view) setView(mode); },
-        select: (event, button) => { opener = button; pick(event); },
+        select: (event, button) => pick(event, button),
         slot: (date, at) => create({ date, at }),
         face: (event) => event.agent ? agentFace(event.agent, 16, lookOf(event)) : null,
         drag: (event) => { const task = taskOf(event); return task && !task.away ? { target: dropTarget, drop: (to) => void moved(task, to) } : null; },
@@ -223,7 +229,7 @@ function plan(el, ark, deps, params) {
   }
 
   const dropping = { target: dropTarget, on: (task, to) => void moved(task, to) };
-  const openTask = (task) => { opener = document.activeElement; open = { task }; draw(); if (!task.away) focusWords(); };
+  const openTask = (task, from) => detail.show({ task }, { focus: task.away ? null : "words", from });
 
   /// What a schedule does shows once, as the schedule; its run shows beside the tasks only while
   /// it is on, waits for the person, or ended today.
@@ -338,16 +344,15 @@ function plan(el, ark, deps, params) {
     } finally { connect.disabled = false; }
   }
   // Back from the sign-in page, or from the calendar app: read it again.
-  const onFocus = () => { if (view !== "list" && !el.hidden && !open) void loadCalendar(); };
+  const onFocus = () => { if (view !== "list" && !el.hidden && !detail.shown) void loadCalendar(); };
   window.addEventListener("focus", onFocus);
 
-  function pick(event) {
+  function pick(event, from) {
     const task = taskOf(event);
-    if (task) { open = { task }; draw(); if (!task.away) focusWords(); return; }
+    if (task) return openTask(task, from);
     const row = event.delivery === "agent_run" && rows.find((r) => r.id === event.source_record && r.project === event.origin.project);
-    open = row ? editing(row) : { event };
-    draw();
-    (side.element?.querySelector(".btn, textarea") || side.element)?.focus();
+    detail.show(row ? editing(row) : { event, build: () => card(event) }, { from });
+    (deps.side.element?.querySelector(".btn, textarea") || deps.side.element)?.focus();
   }
 
   /// What is not a schedule: when it is, and the one thing to do with it.
@@ -366,61 +371,27 @@ function plan(el, ark, deps, params) {
       event.place ? h("p.sched-says", event.place) : null,
       event.agent ? h("div.sched-who", agentFace(event.agent, 20, lookOf(event)), h("span", event.agent)) : null,
       action ? h("div.task-actions", h("button.btn.primary.small", { type: "button", onclick: action[1] }, action[0])) : null);
-    box.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); leave(); } };
+    box.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); detail.close(); } };
     return box;
   }
 
-  function leave() {
-    const id = open?.row?.id;
-    open = null; draw();
-    if (view !== "list") (opener?.isConnected ? opener : nav.querySelector("h2") || add)?.focus();
-    else (list.querySelector(`[data-id="${CSS.escape(id || "")}"]`) || actionNow()).focus();
+  function editing(r) {
+    const f = {
+      row: { ...r, runtime: deps.runtime() }, words: r.objective, time: formWhen(r.when),
+      known: agents.some((a) => a.project === r.project && a.name === r.agent), build: () => form(f),
+    };
+    return f;
   }
-
-  const editing = (r) => ({
-    row: { ...r, runtime: deps.runtime() }, words: r.objective, time: formWhen(r.when),
-    known: agents.some((a) => a.project === r.project && a.name === r.agent),
-  });
   /// Whether it can be paused, run or deleted now: its computer answers.
   const acts = (r) => !r.away;
 
   function focusRow(id) {
-    if (view !== "list") return (lanes.querySelector(`[data-id="${CSS.escape(id || "")}"]`) || (opener?.isConnected ? opener : add)).focus();
+    if (view !== "list") return (lanes.querySelector(`[data-id="${CSS.escape(id || "")}"]`) || (detail.opener?.isConnected ? detail.opener : nav.querySelector("h2") || add))?.focus();
     (list.querySelector(`.sched-row[data-id="${CSS.escape(id || "")}"], [data-id="${CSS.escape(id || "")}"] .task-open`) || actionNow()).focus();
   }
 
-  /// The form of what is open. A new task's words are kept while the list changes behind it.
-  let made = null;
-  function openForm() {
-    if (open.event || open.row) {
-      if (made?.of !== open) made = { of: open, element: open.event ? card(open.event) : form(open) };
-      return made.element;
-    }
-    const task = open.task && (store.once().find((w) => w.id === open.task.id) || taskById(open.task.id));
-    // Hidden while it moves to another computer: the panel stays for the answer.
-    if (open.task && !task) {
-      if (store.removing.has(open.task.id) && made?.of === open) return made.element;
-      if (!made?.element.orphan?.()) return null;
-      open = {};
-    }
-    if (made?.of !== open) made = { of: open, element: taskForm({ store, ark, task, start: open.start, repeat, saved: (next) => followed(task, next), leave: (kept) => { const id = kept?.id || open?.task?.id; open = null; draw(); if (kept) void loadCalendar(); focusRow(id); } }) };
-    else made.element.update?.(task);
-    return made.element;
-  }
-
-  function followed(task, next) {
-    if (next.id === task.id || open?.task?.id !== task.id) return;
-    open = { task: next };
-    draw();
-    side.element?.querySelector(".task-who")?.focus();
-  }
-
   function draw(note) {
-    const element = open ? openForm() : null;
-    if (open && !element) open = null;
-    // Words not saved yet stay with the view while another one is on screen.
-    if (open && !el.hidden) side.show(el, element, () => { open = null; made = null; if (alive) draw(); });
-    if (!open) { made = null; side.hide(el); }
+    detail.draw();
     const bare = view === "list" && loaded && store.loaded && !note && !down.size && !groups().length;
     add.hidden = bare;
     if (view === "board") drawLanes();
@@ -484,14 +455,12 @@ function plan(el, ark, deps, params) {
       h("span.sched-main",
         h("span.sched-what", r.objective),
         h(`span.sched-when${tone ? `.${tone}` : ""}`, [r.says, state, known && !r.away && r.last_run?.says !== state ? r.last_run?.says : ""].filter(Boolean).join(" · "))));
-    b.onclick = () => { open = editing(r); draw(); if (!r.away) focusWords(); };
+    b.onclick = () => detail.show(editing(r), { focus: r.away ? null : "words" });
     b.onkeydown = (e) => {
       if ((e.key === "Delete" || e.key === "Backspace") && acts(r)) { e.preventDefault(); void remove(r); }
     };
     return b;
   }
-
-  const focusWords = () => requestAnimationFrame(() => side.element?.querySelector("textarea")?.focus());
 
   /// A schedule in the task's panel: its words, its agent and its time. Each change saves.
   function form(f) {
@@ -555,7 +524,7 @@ function plan(el, ark, deps, params) {
     });
     if (far) panel.dataset.away = "true";
     const keys = (e) => {
-      if (e.key === "Escape") { e.preventDefault(); if (!far) void commit(); leave(); }
+      if (e.key === "Escape") { e.preventDefault(); if (!far) void commit(); detail.close(); }
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void commit(); }
     };
     panel.onkeydown = keys;
@@ -613,7 +582,7 @@ function plan(el, ark, deps, params) {
   async function act(r, kind) {
     try { await call(r.project, kind, { schedule: r.id }, r.place); }
     catch { ark.toast(`${FAILED[kind]} Try again.`); return; }
-    open = null;
+    detail.clear();
     await refresh();
     focusRow(r.id);
   }
@@ -625,7 +594,7 @@ function plan(el, ark, deps, params) {
     catch { ark.toast("It could not be deleted. Try again."); return; }
     savePending([...pending().filter((p) => !sameRow(p, entry)), entry]);
     undoing.add(r.id);
-    rows = rows.filter((x) => x.id !== r.id); open = null; draw(); void loadCalendar();
+    rows = rows.filter((x) => x.id !== r.id); detail.clear(); draw(); void loadCalendar();
     (list.querySelectorAll(".sched-row")[Math.min(index, rows.length - 1)] ?? list.querySelector(".empty-action"))?.focus();
     let undone = false;
     const undo = async () => {
@@ -676,10 +645,9 @@ function plan(el, ark, deps, params) {
   };
   /// `on`: the moment picked on the calendar, `{ date, at, words }`.
   function create(on = null) {
-    opener = null;
     const people = store.mine();
-    open = { isNew: true, start: { words: on?.words || "", agent: on?.words && people.length === 1 ? people[0] : null, time: on ? { kind: "once", date: on.date, at: on.at } : { kind: "none" } } };
-    draw(); focusWords();
+    const start = { words: on?.words || "", agent: on?.words && people.length === 1 ? people[0] : null, time: on ? { kind: "once", date: on.date, at: on.at } : { kind: "none" } };
+    detail.show({ isNew: true, start }, { focus: "words", from: null });
   }
   // New on a day ahead means that day.
   add.onclick = () => create(view === "day" && calendar.date() > today() ? { date: calendar.date() } : null);
@@ -706,9 +674,9 @@ function plan(el, ark, deps, params) {
   return {
     refresh,
     show: refresh,
-    hide() { side.hide(el); },
+    hide() { detail.hide(); },
     update: take,
-    dispose() { alive = false; side.hide(el); offStore(); clearTimeout(calendarTimer); clearTimeout(retry); calendar?.dispose(); window.removeEventListener("focus", onFocus); document.removeEventListener("keydown", onKey); window.removeEventListener("pagehide", onHide); document.removeEventListener("ark:scope", onScope); },
+    dispose() { alive = false; detail.dispose(); offStore(); clearTimeout(calendarTimer); clearTimeout(retry); calendar?.dispose(); window.removeEventListener("focus", onFocus); document.removeEventListener("keydown", onKey); window.removeEventListener("pagehide", onHide); document.removeEventListener("ark:scope", onScope); },
   };
 }
 

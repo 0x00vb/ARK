@@ -183,7 +183,8 @@ impl Adapter for Files {
                     entries.push(json!({ "path": crate::relative(&root, &dir), "bytes": bytes }));
                 } else if !dir.exists() {
                     return Err(AdapterError::Tool(format!(
-                        "nothing named `{rel}` in the project; list the root (no path) to see what it has"
+                        "nothing named `{rel}` in the project; list the root (no path) to see what it has{}",
+                        meant(&root, &rel)
                     )));
                 }
                 walk(&root, &dir, 0, 2, &mut entries);
@@ -202,7 +203,15 @@ impl Adapter for Files {
                         "version": "", "text": why, "more": false,
                     })));
                 }
-                let (file, bytes) = crate::open_with_bytes(&root, &rel).map_err(tool)?;
+                let (file, bytes) = crate::open_with_bytes(&root, &rel).map_err(|e| {
+                    let gone = crate::inside(&root, &rel).is_ok_and(|p| !p.exists());
+                    let hint = if gone {
+                        meant(&root, &rel)
+                    } else {
+                        String::new()
+                    };
+                    AdapterError::Tool(format!("{e}{hint}"))
+                })?;
                 let w = Window {
                     sheet: Some(s("sheet")).filter(|x| !x.is_empty()),
                     range: Some(s("range")).filter(|x| !x.is_empty()),
@@ -528,6 +537,78 @@ fn walk(root: &Path, dir: &Path, depth: usize, max: usize, out: &mut Vec<Json>) 
         }
     }
 }
+
+/// ". Did you mean: a, b" for a path with nothing there: up to [`MEANT`] real paths, the same
+/// name elsewhere first, then like names, then what sits in the nearest folder that does
+/// exist. Links are left out, so nothing outside the project is named. Empty when none.
+fn meant(root: &Path, rel: &str) -> String {
+    let Ok(top) = crate::inside(root, "") else {
+        return String::new();
+    };
+    let wanted = Path::new(rel.trim().trim_start_matches("./").trim_end_matches('/'));
+    let lower = |s: Option<&std::ffi::OsStr>| s.map(|s| s.to_string_lossy().to_lowercase());
+    let name = lower(wanted.file_name()).unwrap_or_default();
+    let stem = lower(wanted.file_stem()).unwrap_or_default();
+    let near = wanted
+        .ancestors()
+        .skip(1)
+        .map(|a| top.join(a))
+        .find(|a| a.is_dir())
+        .unwrap_or_else(|| top.clone());
+    let mut found = Vec::new();
+    let mut left = NAMED_ENTRIES;
+    let started = std::time::Instant::now();
+    let mut folders = std::collections::VecDeque::from([top.clone()]);
+    'walk: while let Some(folder) = folders.pop_front() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if left == 0 || started.elapsed() > NAMED_TIME {
+                break 'walk;
+            }
+            left -= 1;
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() || skipped(&entry.file_name().to_string_lossy()) {
+                continue;
+            }
+            let path = entry.path();
+            let other = lower(path.file_stem()).unwrap_or_default();
+            let alike = stem.chars().count() >= 3
+                && other.chars().count() >= 3
+                && (other.contains(&stem) || stem.contains(&other));
+            let rank = if lower(path.file_name()).as_deref() == Some(name.as_str()) {
+                Some(0)
+            } else if other == stem {
+                Some(1)
+            } else if alike {
+                Some(2)
+            } else if folder == near {
+                Some(3)
+            } else {
+                None
+            };
+            if let Some(rank) = rank {
+                let slash = if kind.is_dir() { "/" } else { "" };
+                found.push((rank, format!("{}{slash}", crate::relative(&top, &path))));
+            }
+            if kind.is_dir() {
+                folders.push_back(path);
+            }
+        }
+    }
+    found.sort();
+    let names: Vec<String> = found.into_iter().take(MEANT).map(|(_, p)| p).collect();
+    if names.is_empty() {
+        String::new()
+    } else {
+        format!(". Did you mean: {}", names.join(", "))
+    }
+}
+
+const MEANT: usize = 5;
 
 /// The text files under `root` that name the text file `rel`, as `fields` in `import fields`,
 /// and whether some were not looked at. Empty when more than [`NAMED_FILES`] do: then the name
@@ -1253,5 +1334,39 @@ mod tests {
         .is_err());
         assert!(e.contains("a document takes"), "{e}");
         assert!(run(root, READ, json!({"path": "../x"})).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_wrong_path_names_the_real_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir_all(root.join("docs/deep")).unwrap();
+        std::fs::create_dir_all(root.join(".secret")).unwrap();
+        std::fs::write(root.join("docs/deep/plan.md"), "x").unwrap();
+        std::fs::write(root.join(".secret/plan.md"), "x").unwrap();
+        std::fs::write(dir.path().join("plan.md"), "x").unwrap();
+        for n in 0..9 {
+            std::fs::write(root.join(format!("docs/plan-{n}.md")), "x").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path(), root.join("docs/out")).unwrap();
+        for (action, path) in [(READ, "docs/plan.md"), (LIST, "docs/deeper")] {
+            let said = run(&root, action, json!({ "path": path }))
+                .await
+                .err()
+                .unwrap();
+            let (_, names) = said.split_once("Did you mean: ").expect(&said);
+            assert!(names.split(", ").count() <= 5, "{said}");
+            assert!(
+                !names.contains(".secret") && !names.contains("out"),
+                "{said}"
+            );
+            let real = if action == READ {
+                "docs/deep/plan.md"
+            } else {
+                "docs/deep/"
+            };
+            assert!(names.starts_with(real), "{said}");
+        }
     }
 }

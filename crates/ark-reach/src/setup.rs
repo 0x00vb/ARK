@@ -1649,26 +1649,44 @@ mod swap_tests {
         assert_eq!((there.bin().as_str(), there.kept()), (OLD, 1));
     }
 
-    #[test]
-    fn after_a_cut_between_any_two_steps_a_build_that_answered_or_the_new_one_answers() {
+    /// After a cut between any two steps, a build that answered or the new one answers. `last` is
+    /// more cuts than a run in `mode` changes files: `cell` fails when that is not so.
+    fn table(mode: &str, last: u32) {
         let third = NEW.replace("new", "third");
         let bad = format!("{DIES}# another\n");
-        // "stale" has the run link already naming the build, as an earlier start of it leaves.
-        // With each, more cuts than its run changes files: `cell` fails when that is not so.
-        for (mode, last) in [("reboot", 21), ("live", 14), ("no curl", 16), ("stale", 14)] {
-            for first in [NEW, DIES] {
-                // Each cell is a computer of its own. 15 at a time: many more run out of processes.
-                for from in (1..=last).step_by(5) {
-                    std::thread::scope(|all| {
-                        for next in [first, third.as_str(), bad.as_str()] {
-                            for cut in from..(from + 5).min(last + 1) {
-                                all.spawn(move || cell(mode, first, next, cut, last));
-                            }
+        for first in [NEW, DIES] {
+            // Each cell is a computer of its own. 15 at a time: many more run out of processes.
+            for from in (1..=last).step_by(5) {
+                std::thread::scope(|all| {
+                    for next in [first, third.as_str(), bad.as_str()] {
+                        for cut in from..(from + 5).min(last + 1) {
+                            all.spawn(move || cell(mode, first, next, cut, last));
                         }
-                    });
-                }
+                    }
+                });
             }
         }
+    }
+
+    #[test]
+    fn a_build_answers_after_a_reboot_between_any_two_steps() {
+        table("reboot", 21);
+    }
+
+    #[test]
+    fn a_build_answers_after_a_cut_between_any_two_steps() {
+        table("live", 14);
+    }
+
+    #[test]
+    fn a_build_answers_after_a_cut_where_there_is_no_curl() {
+        table("no curl", 16);
+    }
+
+    /// The run link already names the build, as an earlier start of it leaves.
+    #[test]
+    fn a_build_answers_after_a_cut_with_an_old_run_link() {
+        table("stale", 14);
     }
 
     /// Cuts the run of `first` at its `cut`th change of a file, then runs `next` whole.

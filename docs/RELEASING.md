@@ -50,8 +50,8 @@ flowchart LR
 Consumer integration page cases are optional when no consumer source is supplied. Release
 qualification for a consumer change sets `ARK_UI_AGENT_CONSUMER` and
 `ARK_UI_FILE_VIEWER_FIXTURE` to that consumer's `ui` directory, including during fresh-clone
-verification. A standalone Core checkout reports these cases skipped rather than depending
-on an unpublished consumer. Other page cases still run normally.
+verification. Without them these cases are ignored, so a standalone Core checkout reports them
+skipped rather than depending on an unpublished consumer. Other page cases still run normally.
 
 `scripts/ci.sh` prints the seconds each step took and the total, so the slow step is named by every run.
 It runs, in order: `cargo fmt --check`, the fast version and release-state check,

@@ -351,10 +351,9 @@ async fn drive_app(scenario: &str, script: Vec<Completion>, chunk: Duration, age
         ui = ui.accent("#335eb7");
     }
     if scenario == "file-viewer-consumer" {
-        let Some(root) = std::env::var_os("ARK_UI_FILE_VIEWER_FIXTURE").map(PathBuf::from) else {
-            eprintln!("skipped: ARK_UI_FILE_VIEWER_FIXTURE must name the consumer's ui folder");
-            return;
-        };
+        let root = PathBuf::from(
+            std::env::var_os("ARK_UI_FILE_VIEWER_FIXTURE").expect("ARK_UI_FILE_VIEWER_FIXTURE"),
+        );
         let mut pending = vec![root.clone()];
         while let Some(dir) = pending.pop() {
             for entry in std::fs::read_dir(dir).unwrap() {
@@ -385,10 +384,9 @@ async fn drive_app(scenario: &str, script: Vec<Completion>, chunk: Duration, age
         scenario,
         "agent-conversations-consumer" | "named-agent-chat"
     ) {
-        let Some(root) = std::env::var_os("ARK_UI_AGENT_CONSUMER").map(PathBuf::from) else {
-            eprintln!("skipped: ARK_UI_AGENT_CONSUMER must name the consumer's ui folder");
-            return;
-        };
+        let root = PathBuf::from(
+            std::env::var_os("ARK_UI_AGENT_CONSUMER").expect("ARK_UI_AGENT_CONSUMER"),
+        );
         let mut pending = vec![root.clone()];
         while let Some(dir) = pending.pop() {
             for entry in std::fs::read_dir(dir).unwrap() {
@@ -410,7 +408,7 @@ async fn drive_app(scenario: &str, script: Vec<Completion>, chunk: Duration, age
         } else {
             b"import './agents.js'; import './agent-chat.js'; window.ark.extensionReady('agent-proof-entry');"
         };
-        ui = ui.asset("models.js", b"export const choice = {}; export const modelName = value => value; export function picker() { throw Error('No model catalog in this fixture'); }".as_slice())
+        ui = ui.asset("models.js", b"export const choice = {}; export const modelName = value => value; export const modelMark = () => null; export const here = () => true; export function picker() { throw Error('No model catalog in this fixture'); }".as_slice())
             .asset("agent-proof-entry.js", entry)
             .stylesheet("desktop.css").stylesheet("product.css").stylesheet("brand.css")
             .extension_script("agent-proof-entry.js");
@@ -573,6 +571,7 @@ async fn advanced_file_viewers_use_snapshots_and_keep_source_recovery() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs ARK_UI_FILE_VIEWER_FIXTURE: the ui folder of the app"]
 async fn a_consumer_file_viewer_reads_real_snapshots_in_its_frame() {
     drive("file-viewer-consumer", vec![], Duration::ZERO).await;
 }
@@ -1766,11 +1765,13 @@ async fn private_skills_work_through_the_real_page_and_scoped_host() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs ARK_UI_AGENT_CONSUMER: the ui folder of the app"]
 async fn consumer_agent_creation_handoff_search_and_followup_use_real_host_records() {
     drive_app("agent-conversations-consumer", vec![], Duration::ZERO, true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs ARK_UI_AGENT_CONSUMER: the ui folder of the app"]
 async fn new_chat_uses_general_without_creating_agents_and_keeps_work_conversations_private() {
     drive_app("named-agent-chat", vec![], Duration::ZERO, true).await;
 }

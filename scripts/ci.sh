@@ -64,25 +64,28 @@ page_tests=${ARK_UI_PAGE_TESTS:-}
 unset ARK_UI_PAGE_TESTS
 # Each page test opens its own WebKit against its own port, so they run side by side.
 page_jobs=${ARK_PAGE_TEST_JOBS:-4}
+# The tests that open a page. Without ARK_UI_PAGE_TESTS they check nothing, so they are left out
+# and counted as skipped, not passed.
+page_set='package(ark-ui) & (binary(page) | ((binary(places) | binary(links)) & test(/^the_window_/)) | (kind(lib) & test(desktop_notification)))'
 # cargo-nextest runs the tests of every crate side by side (.config/nextest.toml); cargo test runs
 # one test program after another.
 if cargo nextest --version >/dev/null 2>&1; then
   step "tests"
-  run cargo nextest run --workspace --locked ${RUST_TEST_THREADS:+--test-threads "$RUST_TEST_THREADS"}
+  run cargo nextest run --workspace --locked -E "not ($page_set)" ${RUST_TEST_THREADS:+--test-threads "$RUST_TEST_THREADS"}
   step "doc tests"
   run cargo test --workspace --locked --doc
   # --workspace: the same programs the step above built, not a second build with other features.
   page_scenarios() {
-    cargo nextest run --workspace --locked --test-threads "$page_jobs" \
-      -E 'package(ark-ui) & (binary(page) | (kind(lib) & test(desktop_notification)))'
+    cargo nextest run --workspace --locked --test-threads "$page_jobs" -E "$page_set" ${ARK_UI_AGENT_CONSUMER:+--run-ignored all}
   }
 else
   step "tests"
   run cargo test --workspace --locked ${RUST_TEST_THREADS:+-- --test-threads "$RUST_TEST_THREADS"}
   page_scenarios() {
     status=0
-    cargo test -p ark-ui --test page --locked -- --test-threads 1 || status=$?
+    cargo test -p ark-ui --test page --locked -- --test-threads 1 ${ARK_UI_AGENT_CONSUMER:+--include-ignored} || status=$?
     cargo test -p ark-ui --lib --locked desktop_notification || status=$?
+    cargo test -p ark-ui --test places --test links --locked the_window_ -- --test-threads 1 || status=$?
     return "$status"
   }
 fi

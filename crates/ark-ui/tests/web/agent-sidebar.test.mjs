@@ -2731,9 +2731,29 @@ test("parts have no row of their own; their chat's row counts them while one wor
 test("a part that failed is counted in the short words and in the heard ones", () => fixture(async (page) => {
   const chats = chatsOf(page, "b/Writer");
   await chats.nth(2).waitFor();
-  assert.equal(await chats.nth(0).locator(".agent-live-parts").textContent(), "1 of 3");
+  assert.equal(await chats.nth(0).locator(".agent-live-parts").textContent(), "1 of 3, 1 failed");
   assert.equal(await chats.nth(0).getAttribute("aria-label"), "Letter, 3 parts, 1 done, 1 failed, Writer, working");
 }, splitWork(["done", "failed", "working"])));
+
+const longSplit = splitWork(["done", "failed", "working"]);
+longSplit.conversations["b:Writer"][0].title = longSplit.agents.find((row) => row.name === "Writer").live[0].title = "Count the stock in the shop";
+for (const [theme, width] of [["light", 390], ["dark", 390], ["light", 1180], ["dark", 1180]]) {
+  test(`a split chat with a failed part keeps its name in ${theme} at ${width} px`, () => fixture(async (page) => {
+    if (width < 900) {
+      await page.locator("#reveal-sidebar").click();
+      await page.locator('.app[data-drawer="open"]').waitFor();
+      await page.waitForTimeout(500);
+    }
+    const chats = chatsOf(page, "b/Writer");
+    await chats.nth(2).waitFor();
+    const title = await chats.nth(0).locator(".agent-live-title").boundingBox();
+    const parts = await chats.nth(0).locator(".agent-live-parts").boundingBox();
+    const row = await chats.nth(0).boundingBox();
+    assert.ok(parts.y >= title.y + title.height - 1, `progress is under the name: ${parts.y} ${title.y}`);
+    assert.ok(title.width >= row.width - 110, `the name has the row: ${title.width} of ${row.width}`);
+    await shot(page, `split-failed-${theme}-${width}`);
+  }, { ...longSplit, theme, width }));
+}
 
 test("a chat whose parts all ended says nothing about them", () => fixture(async (page) => {
   await chatsOf(page, "b/Writer").nth(2).waitFor();

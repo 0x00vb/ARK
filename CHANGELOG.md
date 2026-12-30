@@ -9,11 +9,11 @@
 
 ### Added
 
+- The sidebar puts an agent that needs you first, after ARK and your pins, when the list is made; nobody jumps only for asking. A split chat says "2 of 4", so its name has room; what failed or stopped goes on a second line. An agent whose working chats are listed under it no longer repeats "Working".
 - Agents are told before they try that a note does not reach another computer: `agents.start` does.
 - `ark.log` says when the runtime opened and closed, with its version and why it closed (an update, quit, or the system); `ark_ui::Host::closing` names the reason.
 - A paired phone can mark a task done, reopen it, hand it to an agent of its project or continue a stopped one (`task.change`, protocol 1.16).
 - A paired phone can read the tasks of the Tasks page, linked computers included: `GET /client/v1/tasks` (`tasks.list`, protocol 1.15). `task.change` works on each of them.
-- The sidebar puts an agent that needs you first, after ARK and your pins, when the list is made; nobody jumps only for asking. A split chat says "2 of 4", so its name has room. An agent whose working chats are listed under it no longer repeats "Working".
 
 ### Fixed
 

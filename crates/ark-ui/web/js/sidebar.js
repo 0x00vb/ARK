@@ -113,12 +113,13 @@ const ASK_AGAIN = 60_000;
 const URGENCY = { asking: 0, working: 1, new: 2 };
 const SAID = { asking: "needs you", working: "working", new: "new" };
 const liveChats = (entry) => (Array.isArray(entry.live) ? entry.live : []).map((chat) => ({ ...chat, mark: chat.asking ? "asking" : "working" }));
-/// "1 of 3" to see and "3 parts, 1 done" to hear, while a part of the chat works or asks.
+/// "1 of 3" to see and "3 parts, 1 done" to hear, while a part of the chat works or asks. What
+/// failed or stopped is seen too, on a line of its own (`ended`) so the chat keeps its name.
 function partsSaid(parts) {
   if (!parts?.some((part) => part.state === "working" || part.state === "needs_you")) return null;
   const count = (state) => parts.filter((part) => part.state === state).length;
   const ended = ["failed", "stopped"].filter(count).map((state) => `, ${count(state)} ${state}`).join("");
-  return { short: `${count("done")} of ${parts.length}`, full: `${parts.length} ${parts.length === 1 ? "part" : "parts"}, ${count("done")} done${ended}` };
+  return { short: `${count("done")} of ${parts.length}${ended}`, ended: !!ended, full: `${parts.length} ${parts.length === 1 ? "part" : "parts"}, ${count("done")} done${ended}` };
 }
 const usedAt = (chat) => (chat.updated_at ? Date.parse(chat.updated_at) : Infinity);
 /// A group and an agent program have one chat, which their own row opens.
@@ -883,13 +884,16 @@ export class Sidebar {
     button.dataset.name = entry.label.toLocaleLowerCase();
     if (button.dataset.signature !== signature) {
       button.dataset.signature = signature;
-      button.replaceChildren(
+      const title = h("span.agent-live-title", entry.label);
+      const progress = entry.chat.progress;
+      const parts = progress ? h("span.agent-live-parts", progress.short) : null;
+      button.replaceChildren(...[
         h("span.agent-live-lead", { "aria-hidden": "true" },
           entry.underTile ? h("span.agent-live-face", agentFace(entry.agent.name, 18, entry.agent.look)) : null,
           h("span.agent-live-model", (spec && registry.modelPicker?.mark?.(spec)) || null)),
-        h("span.agent-live-title", entry.label),
-        ...(entry.chat.progress ? [h("span.agent-live-parts", entry.chat.progress.short)] : []),
-        h("span.agent-live-state", { "data-state": mark || null, "aria-hidden": "true" }, mark === "asking" ? icon("alert") : null));
+        ...(progress?.ended ? [h("span.agent-live-text", title, parts)] : [title, parts]),
+        h("span.agent-live-state", { "data-state": mark || null, "aria-hidden": "true" }, mark === "asking" ? icon("alert") : null),
+      ].filter(Boolean));
     }
     const words = [entry.label, entry.chat.progress?.full, entry.agent.label, SAID[mark]];
     button.setAttribute("aria-label", words.filter(Boolean).join(", "));

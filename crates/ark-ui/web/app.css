@@ -590,6 +590,8 @@ kbd { font: 11px var(--font); color: var(--text-3); }
 .agent-live-model:empty { display: none; }
 .agent-live-model > * { width: 14px; height: 14px; }
 .agent-live-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-live-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.agent-live-text > .agent-live-title { flex: none; }
 .agent-live-row[aria-current="true"] { font-weight: 500; }
 .agent-live-parts { flex: none; font-size: 12px; font-weight: 400; color: var(--text-2); white-space: nowrap; }
 .agent-live-state { width: 16px; height: 16px; }

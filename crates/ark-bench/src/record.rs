@@ -48,7 +48,9 @@ pub struct PrefixTracker {
 }
 
 impl PrefixTracker {
-    const KEEP: usize = 6;
+    /// More than one workload's agents send in parallel: a provider forgets after minutes, not after
+    /// a few requests, and a smaller window made the result depend on which agent asked first.
+    const KEEP: usize = 32;
 
     /// Longest common prefix, in estimated tokens, between `rendered` and any recent request.
     /// Then remember `rendered`.
@@ -298,5 +300,10 @@ mod tests {
             100
         );
         assert_eq!(t.observe("c".repeat(400)), 0);
+        // Requests of other agents in between do not make it forget the first.
+        for other in 0..12 {
+            t.observe(format!("{other} {}", "d".repeat(400)));
+        }
+        assert_eq!(t.observe("c".repeat(400)), 100);
     }
 }

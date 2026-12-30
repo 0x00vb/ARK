@@ -15,8 +15,8 @@ use ark_runtime::{
 use ark_tools::{ActionOutput, Adapter, Registry, RunCtx};
 use serde_json::{json, Value};
 
-/// `slow.read` sleeps 200 ms and records when it started and finished; `slow.write` records
-/// its turn in the same log.
+/// `slow.read` sleeps 200 ms (10 s for a key that starts with "long") and records when it started
+/// and finished; `slow.write` records its turn in the same log.
 struct Slow {
     log: Arc<Mutex<Vec<String>>>,
     runs: Arc<AtomicUsize>,
@@ -44,7 +44,8 @@ impl Adapter for Slow {
         let k = input["k"].as_str().unwrap_or("").to_string();
         self.log.lock().unwrap().push(format!("start {action} {k}"));
         if action != "slow.write" {
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            let ms = if k.starts_with("long") { 10_000 } else { 200 };
+            tokio::time::sleep(Duration::from_millis(ms)).await;
         }
         self.log.lock().unwrap().push(format!("end {action} {k}"));
         Ok(ActionOutput::json(json!({ "k": k })))
@@ -206,7 +207,7 @@ async fn identical_calls_in_one_reply_run_once() {
 #[tokio::test]
 async fn cancelling_stops_the_whole_batch() {
     let o = run(
-        &[("slow.read", "a"), ("slow.read", "b")],
+        &[("slow.read", "long a"), ("slow.read", "long b")],
         Some(Duration::from_millis(50)),
     )
     .await;
@@ -219,7 +220,7 @@ async fn cancelling_stops_the_whole_batch() {
         "nothing finished: {:?}",
         o.log
     );
-    assert!(o.ms < 200, "returned at the cancel, not after the reads");
+    assert!(o.ms < 5_000, "returned at the cancel, not after the reads");
 }
 
 /// A screenshot taken while the same page was still opening never got an answer from Chrome.

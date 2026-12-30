@@ -6688,3 +6688,277 @@ async fn the_parts_of_a_split_chat_on_the_linked_computer_are_read_from_there() 
     })
     .await;
 }
+
+/// Row 1: a path under what is a file here is refused alone; the rest is brought.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_path_under_a_file_here_is_refused_alone() {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("base.txt"), "base\n").unwrap();
+    let (_dirs, a, _b, folder) = sent_there(work.path()).await;
+    std::fs::write(work.path().join("docs"), "here\n").unwrap();
+    std::fs::create_dir(folder.join("docs")).unwrap();
+    std::fs::write(folder.join("docs/a.md"), "there\n").unwrap();
+    std::fs::write(folder.join("base.txt"), "there\n").unwrap();
+    let r = a.call("place_bring", json!({})).await.unwrap();
+    assert_eq!(r["written"], json!(["base.txt"]), "{r}");
+    assert_eq!(r["refused"][0][0], "docs/a.md", "{r}");
+    let summary = a.call("summary", json!({})).await.unwrap();
+    assert_eq!(summary["brought"], 1, "{summary}");
+}
+
+/// Row 2: what was saved between two brings is what Undo of the second goes back to.
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_of_a_bring_going_on_keeps_what_was_saved_between() {
+    let work = tempfile::tempdir().unwrap();
+    let file = work.path().join("a.txt");
+    std::fs::write(&file, "base\n").unwrap();
+    let (_dirs, a, _b, folder) = sent_there(work.path()).await;
+    std::fs::write(folder.join("a.txt"), "first\n").unwrap();
+    a.call("place_bring", json!({})).await.unwrap();
+    std::fs::write(&file, "saved between\n").unwrap();
+    std::fs::write(folder.join("a.txt"), "second\n").unwrap();
+    a.call("place_bring", json!({ "choices": { "a.txt": "theirs" } }))
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "second\n");
+    a.call("place_undo", json!({})).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "saved between\n");
+}
+
+/// Row 4: a damaged record stops no bring.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_undo_record_stops_no_bring() {
+    let (dir_a, dir_b, work) = (
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+        tempfile::tempdir().unwrap(),
+    );
+    std::fs::write(work.path().join("a.txt"), "base\n").unwrap();
+    let (b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    a.call(
+        "add_project",
+        json!({ "name": "damaged", "path": work.path() }),
+    )
+    .await
+    .unwrap();
+    let local = a.call("summary", json!({})).await.unwrap()["location"].clone();
+    a.call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+    let remote = a.call("summary", json!({})).await.unwrap()["location"].clone();
+    let project = local["project"].as_str().unwrap();
+    let key = format!("{project}:{}", remote["runtime"].as_str().unwrap());
+    ark_store::Store::open(dir_a.path())
+        .unwrap()
+        .put_record("copy_brought", &key, project, &json!({ "nope": 1 }))
+        .unwrap();
+    let summary = a.call("summary", json!({})).await.unwrap();
+    assert_eq!(summary["brought"], 0, "{summary}");
+    assert!(a.call("place_undo", json!({})).await.is_err());
+    let folder = copy_folder(&b, "damaged").await;
+    std::fs::write(folder.join("a.txt"), "there\n").unwrap();
+    a.call("place_bring", json!({})).await.unwrap();
+    let summary = a.call("summary", json!({})).await.unwrap();
+    assert_eq!(summary["brought"], 1, "{summary}");
+}
+
+/// Row 6: a refused file was not brought.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_file_is_not_counted_as_brought() {
+    use std::os::unix::fs::PermissionsExt;
+    let work = tempfile::tempdir().unwrap();
+    let shut = work.path().join("shut");
+    std::fs::create_dir(&shut).unwrap();
+    for name in ["shut/gone.txt", "taken.txt"] {
+        std::fs::write(work.path().join(name), "base\n").unwrap();
+    }
+    let (_dirs, a, _b, folder) = sent_there(work.path()).await;
+    std::fs::remove_file(folder.join("shut/gone.txt")).unwrap();
+    std::fs::write(folder.join("taken.txt"), "there\n").unwrap();
+    // Its version can be read and kept; removing it is refused.
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let r = a.call("place_bring", json!({})).await;
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let r = r.unwrap();
+    assert_eq!(r["refused"][0][0], "shut/gone.txt", "{r}");
+    let summary = a.call("summary", json!({})).await.unwrap();
+    assert_eq!(summary["brought"], 1, "{summary}");
+}
+
+/// Row 8: a link pointed elsewhere or deleted goes back.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_puts_links_back() {
+    use std::os::unix::fs::symlink;
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("a.txt"), "a\n").unwrap();
+    std::fs::write(work.path().join("b.txt"), "b\n").unwrap();
+    symlink("a.txt", work.path().join("moved")).unwrap();
+    symlink("a.txt", work.path().join("deleted")).unwrap();
+    let (_dirs, a, _b, folder) = sent_there(work.path()).await;
+    std::fs::remove_file(folder.join("moved")).unwrap();
+    symlink("b.txt", folder.join("moved")).unwrap();
+    std::fs::remove_file(folder.join("deleted")).unwrap();
+    a.call("place_bring", json!({})).await.unwrap();
+    let summary = a.call("summary", json!({})).await.unwrap();
+    assert_eq!(summary["brought"], 2, "{summary}");
+    let undone = a.call("place_undo", json!({})).await.unwrap();
+    assert_eq!(undone["left"], 0, "{undone}");
+    for name in ["moved", "deleted"] {
+        let target = std::fs::read_link(work.path().join(name)).unwrap();
+        assert_eq!(target, std::path::Path::new("a.txt"), "{name}");
+    }
+}
+
+/// Row 9: nothing is restored through a link or onto a folder; both are left, and Undo ends.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_leaves_what_has_a_link_or_a_folder_in_the_way() {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::create_dir(work.path().join("sub")).unwrap();
+    std::fs::write(work.path().join("sub/f.txt"), "base\n").unwrap();
+    std::fs::write(work.path().join("gone.txt"), "base\n").unwrap();
+    let (_dirs, a, _b, folder) = sent_there(work.path()).await;
+    std::fs::remove_file(folder.join("sub/f.txt")).unwrap();
+    std::fs::remove_file(folder.join("gone.txt")).unwrap();
+    a.call("place_bring", json!({})).await.unwrap();
+    std::fs::create_dir(work.path().join("other")).unwrap();
+    std::fs::write(work.path().join("other/f.txt"), "other\n").unwrap();
+    let _ = std::fs::remove_dir(work.path().join("sub"));
+    std::os::unix::fs::symlink("other", work.path().join("sub")).unwrap();
+    // Left without its own `f.txt` seen through the link, as the bring left it.
+    std::fs::rename(
+        work.path().join("other/f.txt"),
+        work.path().join("other/kept"),
+    )
+    .unwrap();
+    std::fs::create_dir(work.path().join("gone.txt")).unwrap();
+    let undone = a.call("place_undo", json!({})).await.unwrap();
+    assert_eq!(undone["left"], 2, "{undone}");
+    assert!(!work.path().join("other/f.txt").exists());
+    let summary = a.call("summary", json!({})).await.unwrap();
+    assert_eq!(summary["brought"], 0, "{summary}");
+}
+
+/// Row 3: a bring from one computer leaves the Undo of another's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bring_from_another_computer_keeps_this_ones_undo() {
+    let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("a.txt"), "base\n").unwrap();
+    std::fs::write(work.path().join("b.txt"), "base\n").unwrap();
+    let (vps, vps_port, vps_token) = server(dirs[1].path(), Arc::new(AtomicUsize::new(0))).await;
+    let (nas, nas_port, nas_token) = server(dirs[2].path(), Arc::new(AtomicUsize::new(0))).await;
+    let (a, _) = ArkUi::new(app(dirs[0].path(), "A", Arc::new(AtomicUsize::new(0))))
+        .link("vps", &format!("http://127.0.0.1:{vps_port}"), &vps_token)
+        .link("nas", &format!("http://127.0.0.1:{nas_port}"), &nas_token)
+        .open()
+        .await
+        .unwrap();
+    until("the links to answer", async || {
+        ["vps", "nas"]
+            .iter()
+            .all(|n| a.links().state(n) == Some(ark_interact::links::State::Ok))
+    })
+    .await;
+    a.call(
+        "add_project",
+        json!({ "name": "both", "path": work.path() }),
+    )
+    .await
+    .unwrap();
+    let local = a.call("summary", json!({})).await.unwrap()["location"].clone();
+    let mut chats = Vec::new();
+    for (place, host, file) in [("vps", &vps, "a.txt"), ("nas", &nas, "b.txt")] {
+        a.call("new_session", json!({ "place": place }))
+            .await
+            .unwrap();
+        chats.push(a.call("summary", json!({})).await.unwrap()["session"]["id"].clone());
+        let folder = copy_folder(host, "both").await;
+        std::fs::write(folder.join(file), "there\n").unwrap();
+        a.call("place_bring", json!({})).await.unwrap();
+        a.call(
+            "add_project",
+            json!({ "name": "both", "path": work.path() }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            a.call("summary", json!({})).await.unwrap()["location"]["project"],
+            local["project"]
+        );
+    }
+    for chat in chats {
+        a.call("open_session", json!({ "id": chat })).await.unwrap();
+        a.call("place_undo", json!({})).await.unwrap();
+    }
+    for name in ["a.txt", "b.txt"] {
+        let now = std::fs::read_to_string(work.path().join(name)).unwrap();
+        assert_eq!(now, "base\n", "{name}");
+    }
+}
+
+/// Row 5: a bring that fails leaves the Undo of the one before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_bring_keeps_the_undo_before_it() {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("a.txt"), "base\n").unwrap();
+    let (dirs, a, _b, folder) = sent_there(work.path()).await;
+    std::fs::write(folder.join("a.txt"), "first\n").unwrap();
+    a.call("place_bring", json!({})).await.unwrap();
+    std::fs::write(folder.join("a.txt"), "second\n").unwrap();
+    // Nowhere here to put the download.
+    let uploads = dirs[0].path().join("uploads");
+    let _ = std::fs::remove_dir_all(&uploads);
+    std::fs::write(&uploads, "").unwrap();
+    a.call("place_bring", json!({})).await.unwrap_err();
+    let summary = a.call("summary", json!({})).await.unwrap();
+    assert_eq!(summary["brought"], 1, "{summary}");
+}
+
+/// After an Undo the next send takes what was put back there, and asks nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_send_after_an_undo_carries_what_was_put_back() {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("a.txt"), "base\n").unwrap();
+    std::fs::write(work.path().join("gone.txt"), "base\n").unwrap();
+    let (_dirs, a, _b, folder) = sent_there(work.path()).await;
+    std::fs::write(folder.join("a.txt"), "there\n").unwrap();
+    std::fs::write(folder.join("added.txt"), "there\n").unwrap();
+    std::fs::remove_file(folder.join("gone.txt")).unwrap();
+    a.call("place_bring", json!({})).await.unwrap();
+    a.call("place_undo", json!({})).await.unwrap();
+    let next = a
+        .call("new_session", json!({ "place": "vps" }))
+        .await
+        .unwrap();
+    assert_eq!(next["copy"]["kept_back"], json!([]), "{next}");
+    for name in ["a.txt", "gone.txt"] {
+        let there = std::fs::read_to_string(folder.join(name)).unwrap();
+        assert_eq!(there, "base\n", "{name}");
+    }
+    assert!(!folder.join("added.txt").exists());
+    let c = a.call("place_changes", json!({})).await.unwrap();
+    assert_eq!(c["both"], json!([]), "{c}");
+    assert_eq!(c["count"], 0, "{c}");
+}
+
+/// The work went on: the next message's turn takes the Undo away.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_turn_takes_the_undo_away() {
+    let work = tempfile::tempdir().unwrap();
+    std::fs::write(work.path().join("a.txt"), "base\n").unwrap();
+    let (_dirs, a, _b, folder) = sent_there(work.path()).await;
+    std::fs::write(folder.join("a.txt"), "there\n").unwrap();
+    a.call("place_bring", json!({})).await.unwrap();
+    let summary = a.call("summary", json!({})).await.unwrap();
+    assert_eq!(summary["brought"], 1, "{summary}");
+    a.call("send", json!({ "text": "go on" })).await.unwrap();
+    until("the Undo to go", async || {
+        a.call("summary", json!({})).await.unwrap()["brought"] == 0
+    })
+    .await;
+    assert!(a.call("place_undo", json!({})).await.is_err());
+}

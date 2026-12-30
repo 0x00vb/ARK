@@ -1001,14 +1001,19 @@ fn remove(
         before(rel).map_err(|err| format!("its version here could not be kept: {err}"))?;
     }
     std::fs::remove_file(&dest).map_err(|e| e.to_string())?;
-    let mut up = dest.parent();
+    remove_empty_folders(root, &dest);
+    Ok(true)
+}
+
+/// The folders under `root` that removing `gone` left empty go too.
+pub(crate) fn remove_empty_folders(root: &Path, gone: &Path) {
+    let mut up = gone.parent();
     while let Some(p) = up {
         if p == root || std::fs::remove_dir(p).is_err() {
             break;
         }
         up = p.parent();
     }
-    Ok(true)
 }
 
 // ---- paths and files --------------------------------------------------------------------------
@@ -1040,7 +1045,7 @@ fn is_git(rel: &str) -> bool {
 }
 
 /// Every folder on the way to `rel` in `root` is a real folder or not there yet.
-fn parents(root: &Path, rel: &str) -> Result<(), String> {
+pub(crate) fn parents(root: &Path, rel: &str) -> Result<(), String> {
     let parts: Vec<&str> = rel.split('/').collect();
     let mut p = root.to_path_buf();
     for part in &parts[..parts.len().saturating_sub(1)] {
@@ -1067,7 +1072,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 /// Permission bits only.
-pub(crate) fn mode_of(meta: &std::fs::Metadata) -> u32 {
+fn mode_of(meta: &std::fs::Metadata) -> u32 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

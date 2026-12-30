@@ -63,7 +63,7 @@
 
 ### Added
 
-- After files are brought from another computer, the line above the composer has Undo: it puts back what the bring changed, deleted or added. Files you changed since stay.
+- After files are brought from another computer, the line above the composer has Undo until your next message starts a turn: it puts back what the bring changed, deleted or added. Files you changed since stay.
 - A paired phone can mark a task done, reopen it, hand it to an agent of its project or continue a stopped one (`task.change`, protocol 1.16).
 - A paired phone can read the tasks of the computer it is paired with: `GET /client/v1/tasks` (`tasks.list`, protocol 1.15).
 - The sidebar puts an agent that needs you first, after ARK and your pins, when the list is made; nobody jumps only for asking. A split chat says "2 of 4", so its name has room. An agent whose working chats are listed under it no longer repeats "Working".

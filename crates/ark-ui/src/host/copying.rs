@@ -777,9 +777,6 @@ impl Host {
             .cloned()
             .collect();
         let mut applied = copy::Applied::default();
-        if !going_on && !(take.is_empty() && gone.is_empty() && waits.is_empty()) {
-            self.forget_brought(&project.id)?;
-        }
         if !take.is_empty() || !gone.is_empty() {
             let mut p = self.origin(place, &project);
             p["files"] = json!(take);
@@ -826,17 +823,24 @@ impl Host {
                     dir.clone(),
                     file.clone(),
                 );
-                let (from, planned, new) = (place.to_string(), plan.clone(), take.clone());
+                let (copy, planned) = (key.clone(), plan.clone());
+                let paths: Vec<String> = take.iter().chain(&gone).cloned().collect();
                 applied = tokio::task::spawn_blocking(move || {
                     let tar = std::fs::File::open(&f)?;
-                    brought::keep_unannounced(&engine, &pid, &d, &from, &planned, &new)?;
-                    let mut before =
-                        |rel: &str| brought::keep(&engine, &pid, &d, &from, &planned, rel);
+                    let bring = brought::Bring::begin(
+                        engine,
+                        pid,
+                        copy,
+                        &d,
+                        &planned,
+                        paths.iter(),
+                        going_on,
+                    )?;
                     let how = copy::How(Side::Origin, Some(&seen));
-                    let r = copy::apply(&d, tar, how, &mut before);
+                    let r = copy::apply(&d, tar, how, &mut |rel: &str| bring.kept(rel));
                     let _ = std::fs::remove_file(&f);
                     let applied = r?;
-                    brought::drop_refused(&engine, &pid, &applied.refused)?;
+                    bring.end(&applied)?;
                     anyhow::Ok(applied)
                 })
                 .await??;

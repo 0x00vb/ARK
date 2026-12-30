@@ -666,3 +666,11 @@ minutes with no byte.
 
 A file that by its name holds keys (`holds_keys`) stays on the computer where the project lives while git there does not track it: it is not sent, replaced or counted as changed, and what comes back for it is dropped.
 The copy has no rule of its own, so a key file made only there comes back once, and a file deleted where the project lives is deleted on the copy.
+
+## Amendment 2026-12-30: one Undo for a bring
+
+This Mac keeps one record per project and computer of what the last bring changed, deleted and added, written before the files are touched and again with only what changed.
+Undo puts a file or link back only while it is as the bring left it, through real folders; the rest stays and is counted.
+A bring that goes on keeps what was there before the earlier one only for a path still as that one left it.
+The record goes when the next message starts a turn in a chat of that computer and project. A damaged one is warned about, offers no Undo and stops no bring.
+It replaces the Results line that there is no single Undo yet.

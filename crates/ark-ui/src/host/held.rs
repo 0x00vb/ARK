@@ -1435,7 +1435,9 @@ impl Host {
                     l.running = ev["input"].as_str().map(str::to_string);
                     l.live.clear();
                 }
+                self.forget_brought(&chat);
                 self.emit(ev);
+                self.emit_held_summary(&chat);
                 self.emit_working();
             }
             "turn_finished" => {

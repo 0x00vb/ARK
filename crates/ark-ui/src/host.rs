@@ -8233,10 +8233,9 @@ impl Host {
         decision: ApprovalDecision,
     ) -> anyhow::Result<()> {
         let request = &shown["request"];
-        let first = request["task"].as_str().is_none_or(|task| {
-            self.orchs
-                .answer_card(task, &request["invocation"], decision)
-        });
+        let first = request["task"]
+            .as_str()
+            .is_none_or(|task| self.orchs.answer_card(task, request, decision));
         if first && reply.send(decision).is_ok() {
             return Ok(());
         }

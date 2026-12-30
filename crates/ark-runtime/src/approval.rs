@@ -209,7 +209,7 @@ impl ApprovalGate {
             return settle(ApprovalDecision::AllowSession);
         }
         if self.lasting_has(&request.class) {
-            return ApprovalDecision::AllowAlways;
+            return settle(ApprovalDecision::AllowAlways);
         }
         // A kept login the person just said no to is not asked about again at once.
         let sign_in = request.class.starts_with(SIGN_IN_GRANT);
@@ -447,6 +447,24 @@ mod tests {
         let fresh = ApprovalGate::new(approver.clone());
         fresh.keep_in(store, "p1");
         assert!(!fresh.is_granted("doc.save"));
+    }
+
+    /// A lasting yes that lands while the question is being stored is settled too: another
+    /// client's Not now stands.
+    #[tokio::test]
+    async fn a_lasting_grant_is_settled_like_any_answer() {
+        let approver = Arc::new(Counting(AtomicUsize::new(0), ApprovalDecision::AllowAlways));
+        let gate = ApprovalGate::new(approver);
+        gate.check(&req("doc.save")).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(dir.path()).unwrap());
+        gate.keep_in(store, "p");
+        gate.check(&req("other")).await;
+        gate.revoke_all();
+        let said = gate
+            .check_settled(&req("other"), |_| ApprovalDecision::Deny)
+            .await;
+        assert_eq!(said, ApprovalDecision::Deny);
     }
 
     #[test]

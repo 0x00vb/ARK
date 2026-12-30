@@ -888,12 +888,14 @@ impl Orchestrator {
         self.answer_current(task, Some(question), decision)
     }
 
-    /// A window's answer to the card of the call `invocation`, settled before the work it
-    /// starts (an install, a sign-in). False when another client answered first.
+    /// A window's answer to `card` (the request it shows), settled before the work it starts
+    /// (an install, a sign-in). It is the question's answer when the card asks what the question
+    /// asks, or says no: an Install before a start does not answer the start. False when another
+    /// client answered first, or the question the card was for is gone.
     pub fn answer_card(
         &self,
         task: &str,
-        invocation: &serde_json::Value,
+        card: &serde_json::Value,
         decision: ApprovalDecision,
     ) -> bool {
         let mut st = self.inner.state.lock().unwrap();
@@ -903,17 +905,21 @@ impl Orchestrator {
         // Another client takes the sender with its answer; a window leaves it, so the
         // second card of one call (Install, then the start) is answered too.
         let elsewhere = t.answer.is_none();
-        let asked = t.record.question.as_mut().filter(|q| {
-            serde_json::to_value(&q.request.invocation).is_ok_and(|i| i == *invocation)
-        });
-        match asked {
-            Some(q) if elsewhere && !q.open() => false,
-            Some(q) => {
-                q.answer = Some(decision);
-                true
-            }
-            None => true,
+        let Some(q) = t.record.question.as_mut() else {
+            return false;
+        };
+        let asks_it = card["action"] == q.request.action.as_str();
+        let same_call = match &q.request.invocation {
+            Some(i) => serde_json::to_value(i).is_ok_and(|i| i == card["invocation"]),
+            None => card["invocation"].is_null() && asks_it && card["input"] == q.request.input,
+        };
+        if !same_call || (elsewhere && !q.open()) {
+            return false;
         }
+        if asks_it || decision == ApprovalDecision::Deny {
+            q.answer = Some(decision);
+        }
+        true
     }
 
     fn answer_current(

@@ -673,12 +673,12 @@ impl OrchestratorSet {
     pub fn answer_card(
         &self,
         task: &str,
-        invocation: &serde_json::Value,
+        card: &serde_json::Value,
         decision: ApprovalDecision,
     ) -> bool {
         self.list()
             .iter()
-            .all(|o| o.answer_card(task, invocation, decision))
+            .all(|o| o.answer_card(task, card, decision))
     }
 
     /// Answer the question a task keeps, in whichever project it waits. Errs when no task

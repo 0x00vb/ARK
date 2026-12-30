@@ -3401,3 +3401,56 @@ async fn a_part_names_the_chat_it_came_from() {
         assert_eq!(line.state, ark_orchestrate::PartState::Done);
     }
 }
+
+/// A window's tap after the question is gone did not come first. A card of a task that is not
+/// this orchestrator's is not its to refuse.
+#[tokio::test]
+async fn a_window_card_whose_question_is_gone_is_not_first() {
+    let r = Restarts::new();
+    let m = Script::new(
+        "m",
+        vec![
+            calls(vec![("doc.save", json!({"text": "a"}))]),
+            answer("not saved"),
+        ],
+    );
+    let gate = Arc::new(ApprovalGate::new(Arc::new(Nobody(Arc::default()))));
+    let o = r.orch(&m, Some(gate));
+    o.spawn(AgentSpec::new("w").model("m").tools(["doc.*"]))
+        .await
+        .unwrap();
+    let id = o.submit("w", TaskSpec::new("save a")).unwrap();
+    for _ in 0..200 {
+        if !o.questions().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let asked = o.task(&id).unwrap().question.unwrap().request;
+    let card = serde_json::to_value(&asked).unwrap();
+    o.answer(&id, ApprovalDecision::Deny).unwrap();
+    o.wait(&id).await.unwrap();
+    assert!(!o.answer_card(&id, &card, ApprovalDecision::AllowOnce));
+    assert!(o.answer_card("no-such-task", &card, ApprovalDecision::AllowOnce));
+}
+
+/// With no invocation to tell two calls apart, the action and the input do: a late tap on the
+/// card of one call does not answer the question of another.
+#[tokio::test]
+async fn a_card_of_another_call_does_not_answer_a_question_without_invocation() {
+    let r = Restarts::new();
+    let card = |text: &str| {
+        json!({
+            "action": "doc.save", "summary": "save", "risk": "mutate",
+            "input": { "text": text }, "class": "doc.save", "preview": "doc.save"
+        })
+    };
+    let question = json!({ "id": "q-1", "request": card("b"), "asked_ms": 1 });
+    r.left_open("t-b", "waiting", json!({ "question": question }));
+    let o = r.orch(&Script::new("m", vec![]), None);
+    assert_eq!(o.questions().len(), 1);
+    assert!(!o.answer_card("t-b", &card("a"), ApprovalDecision::AllowOnce));
+    assert_eq!(o.questions().len(), 1, "still open");
+    assert!(o.answer_card("t-b", &card("b"), ApprovalDecision::AllowOnce));
+    assert!(o.questions().is_empty());
+}

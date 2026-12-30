@@ -8,6 +8,7 @@
 
 ### Changed
 
+- Agents are now told to ask for all the reads and searches that do not depend on each other in one reply, so a long task can take fewer steps.
 - A command that ended gives the agent up to 8,000 characters of output, not 2,000 (`process.start`) or 4,000 (the contained run): the start and the end, whole lines, and how many are missing between them. A process still running keeps 2,000.
 - An agent can wait for a command to end with one check, not many; the step says "Waiting for…".
 - A step that checks on a running command says which, where known: the tests or the build.

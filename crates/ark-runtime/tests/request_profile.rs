@@ -238,6 +238,10 @@ async fn requests_explain_how_to_reach_the_approval_gate() {
     ] {
         assert!(system.contains(line), "missing: {line}");
     }
+    // Each step resends the whole context, so reads that can go together should. Once: every
+    // lane sends this system text, the subscription ones inside their own wrapper.
+    let together = "Ask for all independent reads and searches in one reply.";
+    assert_eq!(system.matches(together).count(), 1, "{system}");
     // A sentence that every change needs approval made agents answer "I am read-only" in Auto,
     // where nothing asks (an owner's named agent, 2026-11-20, ADR 0129).
     assert!(!system.contains("need explicit human approval"));

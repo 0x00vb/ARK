@@ -2321,3 +2321,30 @@ async fn an_agent_working_when_the_chosen_computer_answers_moves_after_its_task_
 
     lives_there(&world).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_with_a_folder_of_its_own_stays_with_its_files() {
+    let world = World::new().await;
+    let folder = tempfile::tempdir().unwrap();
+    make(&world, json!({ "name": "digger" })).await;
+    let own =
+        json!({ "agent": "digger", "project": project_of(world.a()).await, "path": folder.path() });
+    world.a().call("agent_folder", own).await.unwrap();
+    make(&world, json!({ "name": "scout" })).await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    keep_on(&world, json!("vps")).await;
+    let said = world.a().call("computers", json!({})).await.unwrap();
+    assert_eq!(said["here"], 1, "only the one that can go is offered");
+
+    keep_all_on(&world).await;
+    lives_there(&world).await;
+    let rows = world
+        .a()
+        .call("agents", json!({ "all": true }))
+        .await
+        .unwrap();
+    assert!(
+        row_of(&rows, "digger").unwrap()["place"].is_null(),
+        "{rows}"
+    );
+}

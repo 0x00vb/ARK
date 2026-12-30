@@ -917,9 +917,15 @@ impl Host {
             .tools
             .iter()
             .any(|t| t.starts_with("computer") || t.starts_with("browser"));
+        // Its own folder does not travel (ADR 0114): it would arrive without its files.
+        let own_folder = !matches!(
+            self.engine.store.get_project(&ProjectId(agent.scope.clone())),
+            Ok(Some(scope)) if scope.workspace.is_none()
+        );
         // Sent once: an agent the person brings back stays.
         let once = homed_key(id, &agent.name, agent.created_ms);
         !tied
+            && !own_folder
             && agent.state != AgentState::Terminated
             && self.placed_get(id, &agent.name).is_none()
             && matches!(self.engine.store.get_record(HOMED, &once), Ok(None))
@@ -937,8 +943,8 @@ impl Host {
             .count()
     }
 
-    /// One round. `true` while something is still to go (not settled, busy or refused), so
-    /// another round is due without a new signal.
+    /// One round. `true` while an agent is not settled or works, so another round is due
+    /// without a new signal. A refused one waits for a signal: each try reads the whole project.
     async fn send_home(self: &Arc<Self>) -> bool {
         let Some(home) = self.moves::<Home>(HOME).pop() else {
             return false;
@@ -974,7 +980,6 @@ impl Host {
             }
             if let Err(error) = said {
                 tracing::debug!(%error, agent = %agent.name, "not moved yet");
-                again |= !begun;
             }
         }
         again

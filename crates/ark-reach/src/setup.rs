@@ -834,7 +834,7 @@ if command -v setsid >/dev/null 2>&1; then
 else
   nohup \"$@\" >> \"$log\" 2>&1 < /dev/null &
 fi
-echo $! > \"$pf\"
+echo $! > \"$pf\" || { kill $!; exit 1; }
 echo restarted"
 );
 
@@ -1321,10 +1321,50 @@ mod swap_tests {
     use std::io::Write as _;
     use std::process::{Child, Command, Stdio};
 
-    const OLD: &str =
-        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho old > \"$SOCK\"\nwhile :; do sleep 1; done\n# old\n";
-    const NEW: &str =
-        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho new > \"$SOCK\"\nwhile :; do sleep 1; done\n# new\n";
+    /// A stand-in serves until it is stopped. Second line of defence: it also ends when its folder
+    /// or the test run is gone (a killed run drops no guard). `scripts/test-leftovers.sh` turns that
+    /// off, to see what the guard alone leaves.
+    macro_rules! serves {
+        () => {
+            "while [ \"$ARK_KEEP_STANDINS\" ] || { [ -d \"${0%/*}\" ] && kill -0 ${ARK_TEST_RUN:-$$} 2>/dev/null; }; do sleep 1; done\n"
+        };
+    }
+
+    /// A test's own folder. When the test ends, also by a panic, every process started from it is
+    /// stopped, before the folder goes.
+    struct Home(tempfile::TempDir);
+
+    impl Home {
+        fn new() -> Home {
+            Home(tempfile::tempdir().unwrap())
+        }
+        fn path(&self) -> &std::path::Path {
+            self.0.path()
+        }
+    }
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            // Until none is left, as a script still running may start one more. Nothing here may
+            // panic: inside a panic that would abort the run.
+            let kill = "for _ in 1 2 3 4 5 6 7 8 9 10; do p=$(ps -axo pid=,command= | grep -F \"$1/\" | grep -v grep | awk '{print $1}'); [ -n \"$p\" ] || exit 0; kill -9 $p; sleep 0.1; done";
+            let _ = Command::new("sh")
+                .args(["-c", kill, "sh"])
+                .arg(self.path())
+                .output();
+        }
+    }
+
+    const OLD: &str = concat!(
+        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho old > \"$SOCK\"\n",
+        serves!(),
+        "# old\n"
+    );
+    const NEW: &str = concat!(
+        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\necho new > \"$SOCK\"\n",
+        serves!(),
+        "# new\n"
+    );
     const DIES: &str = "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nexit 0\n";
 
     /// Writes `text` from a child, so no test thread holds a file that another one runs.
@@ -1353,7 +1393,7 @@ mod swap_tests {
         rm() { command rm \"$@\"; r=$?; step; return $r; }\n";
 
     struct There {
-        home: tempfile::TempDir,
+        home: Home,
         p: Paths,
         limit: &'static str,
         fail: &'static str,
@@ -1365,7 +1405,7 @@ mod swap_tests {
 
     impl There {
         fn new() -> There {
-            let home = tempfile::tempdir().unwrap();
+            let home = Home::new();
             let p = Paths::new(home.path().to_str().unwrap(), "x");
             let fake = home.path().join("systemctl");
             sh(
@@ -1438,6 +1478,7 @@ mod swap_tests {
                 .env("PATH", format!("{}:{path}", self.home.path().display()))
                 .env("SOCK", &p.socket)
                 .env("SLOW", slow)
+                .env("ARK_TEST_RUN", std::process::id().to_string())
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -1488,14 +1529,6 @@ mod swap_tests {
         }
     }
 
-    /// The stand-ins serve until killed: without this every run leaves them behind.
-    impl Drop for There {
-        fn drop(&mut self) {
-            let kill = "ps -axo pid=,command= | grep -F \"$1/\" | grep -v grep | while read -r p _; do kill -9 $p; done 2>/dev/null || :";
-            sh(kill, self.home.path().to_str().unwrap(), "");
-        }
-    }
-
     fn result(child: Child) -> String {
         let out = child.wait_with_output().unwrap();
         String::from_utf8_lossy(&out.stdout).trim().to_string()
@@ -1524,8 +1557,10 @@ mod swap_tests {
 
     #[test]
     fn a_slow_first_start_is_waited_for() {
-        const SLOW: &str =
-            "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nsleep 2\n: > \"$SOCK\"\nwhile :; do sleep 1; done\n";
+        const SLOW: &str = concat!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nsleep 2\n: > \"$SOCK\"\n",
+            serves!()
+        );
         let there = There::new();
         there.run(OLD);
         assert_eq!(there.run(SLOW), "result=swapped");
@@ -1533,8 +1568,10 @@ mod swap_tests {
     }
 
     /// Answers nothing: no socket of an earlier one is left to answer for it.
-    const SILENT: &str =
-        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nrm -f \"$SOCK\"\nwhile :; do sleep 1; done\n";
+    const SILENT: &str = concat!(
+        "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nrm -f \"$SOCK\"\n",
+        serves!()
+    );
 
     #[test]
     fn a_silent_program_is_left_alone_and_does_not_block_the_next_build() {
@@ -1562,8 +1599,8 @@ mod swap_tests {
 
     #[test]
     fn a_new_one_that_converts_and_dies_once_stays() {
-        const READS_V1: &str = "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n[ -f \"$SOCK.v2\" ] && exit 1\n: > \"$SOCK\"\nwhile :; do sleep 1; done\n";
-        const ONCE: &str = "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n: > \"$SOCK.v2\"\n[ -f \"$SOCK.once\" ] || { : > \"$SOCK.once\"; exit 1; }\n: > \"$SOCK\"\nwhile :; do sleep 1; done\n";
+        const READS_V1: &str = concat!("#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n[ -f \"$SOCK.v2\" ] && exit 1\n: > \"$SOCK\"\n", serves!());
+        const ONCE: &str = concat!("#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n: > \"$SOCK.v2\"\n[ -f \"$SOCK.once\" ] || { : > \"$SOCK.once\"; exit 1; }\n: > \"$SOCK\"\n", serves!());
         let there = There::new();
         there.run(READS_V1);
         assert_eq!(there.run(ONCE), "result=swapped");
@@ -1712,7 +1749,7 @@ mod swap_tests {
 
     #[test]
     fn an_old_program_that_cannot_read_the_store_says_so() {
-        const READS_V1: &str = "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n[ -f \"$SOCK.v2\" ] && exit 1\n: > \"$SOCK\"\nwhile :; do sleep 1; done\n";
+        const READS_V1: &str = concat!("#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n[ -f \"$SOCK.v2\" ] && exit 1\n: > \"$SOCK\"\n", serves!());
         const CONVERTS: &str =
             "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n: > \"$SOCK.v2\"\nexit 1\n";
         let there = There::new();
@@ -1724,7 +1761,7 @@ mod swap_tests {
 
     #[test]
     fn starting_and_removing_wait_for_the_lock() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = Home::new();
         std::fs::write(dir.path().join(std::process::id().to_string()), "").unwrap();
         let script = format!("q=$1\n{}\necho ran", lock!());
         let out = sh(&script, dir.path().to_str().unwrap(), "");
@@ -1733,7 +1770,7 @@ mod swap_tests {
 
     #[test]
     fn the_background_way_starts_nothing_beside_a_live_one() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = Home::new();
         let at = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
         let (pid, log, bin) = (at("pid"), at("log"), at("deaf"));
         std::fs::write(&bin, "trap '' TERM\nsleep 30\n").unwrap();
@@ -1754,13 +1791,41 @@ mod swap_tests {
     }
 
     #[test]
+    fn the_background_way_leaves_nothing_running_that_it_could_not_record() {
+        let dir = Home::new();
+        let at = |name: &str| dir.path().join(name).to_str().unwrap().to_string();
+        let (pid, log, bin) = (at("pid"), at("log"), at("x"));
+        // The process number cannot be written, as on a full disk.
+        std::fs::create_dir(&pid).unwrap();
+        std::fs::write(&bin, serves!()).unwrap();
+        let out = Command::new("sh")
+            .args(["-c", BACKGROUND, "sh", &pid, &log, "1", &bin, "sock"])
+            .args(["/bin/sh", &bin, "sock"])
+            .env("HOME", dir.path())
+            .output()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let ps = Command::new("ps")
+            .args(["-axo", "command="])
+            .output()
+            .unwrap();
+        let left = String::from_utf8_lossy(&ps.stdout).contains(&format!("{bin} sock"));
+        assert!(!out.status.success() && !left, "left running: {left}");
+    }
+
+    #[test]
     fn a_program_that_answered_late_is_the_one_to_go_back_to() {
-        let refuses =
+        let refuses = concat!(
             "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n[ -f \"$HOME/v2\" ] && exit 1\n\
-            : > \"$SOCK\"\nwhile :; do sleep 1; done\n";
-        let late = "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n: > \"$HOME/v2\"\n\
+            : > \"$SOCK\"\n",
+            serves!()
+        );
+        let late = concat!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\n: > \"$HOME/v2\"\n\
             [ -f \"$HOME/up\" ] || { : > \"$HOME/up\"; sleep 4; }\n: > \"$SOCK\"\n\
-            while :; do sleep 1; done\n";
+            ",
+            serves!()
+        );
         let mut there = There::new();
         there.run(refuses);
         there.limit = "1";
@@ -1825,12 +1890,13 @@ mod swap_tests {
 
     #[test]
     fn the_background_way_waits_for_a_slow_stop() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = Home::new();
         let bin = dir.path().join("slow").to_str().unwrap().to_string();
-        let text = "trap 'sleep 25; exit' TERM\nwhile :; do sleep 1; done\n";
+        let text = concat!("trap 'sleep 25; exit' TERM\n", serves!());
         std::fs::write(&bin, text).unwrap();
         let mut old = Command::new("/bin/sh")
             .args([&bin, "sock"])
+            .env("ARK_TEST_RUN", std::process::id().to_string())
             .spawn()
             .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -1841,7 +1907,7 @@ mod swap_tests {
 
     #[test]
     fn a_process_that_only_names_the_program_is_left_alone() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = Home::new();
         let bin = dir.path().join("x").to_str().unwrap().to_string();
         let mine = format!("{bin}.log-of-mine");
         std::fs::write(&mine, "").unwrap();
@@ -1859,7 +1925,7 @@ mod swap_tests {
 
     #[test]
     fn the_program_is_known_by_its_serve_word_in_a_home_with_any_name() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = Home::new();
         let home = dir.path().join("José");
         std::fs::create_dir(&home).unwrap();
         let at = |name: &str| home.join(name).to_str().unwrap().to_string();

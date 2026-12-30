@@ -1,7 +1,7 @@
 use super::*;
 use ark_interact::ark_orchestrate::{
-    agent_threads, agent_threads_with, latest_thread_preview, person_tasks, AgentRecord,
-    AgentState, AgentThread, OrchError, Origin, TaskRecord, TaskSpec, TaskState,
+    agent_threads, agent_threads_with, latest_thread_preview, persons_own, project_tasks,
+    AgentRecord, AgentState, AgentThread, OrchError, Origin, TaskRecord, TaskSpec, TaskState,
 };
 use ark_interact::state_view;
 use ark_sdk::prelude::ark_runtime::session::SessionRecord;
@@ -604,13 +604,13 @@ impl Host {
             if !agent.is_colleague() {
                 continue;
             }
-            if !asking_in.contains_key(project) {
-                asking_in.insert(project.to_string(), self.asking_agents(project)?);
+            // The project's tasks, read once: who asks, and the person's own.
+            if !tasks_in.contains_key(project) {
+                let tasks = project_tasks(&self.engine, project)?;
+                asking_in.insert(project.to_string(), asking_agents(&tasks));
+                tasks_in.insert(project.to_string(), persons_own(project, tasks));
             }
             let asking = asking_in[project].contains(&agent.name);
-            if !tasks_in.contains_key(project) {
-                tasks_in.insert(project.to_string(), person_tasks(&self.engine, project)?);
-            }
             let preview = latest_thread_preview(&self.engine, agent, &tasks_in[project])?;
             // Its chats at work or waiting for the person, waiting first: read only for an agent
             // with work, so an idle store lists as fast as before.
@@ -658,27 +658,6 @@ impl Host {
         }
         rows.sort_by_key(|row| std::cmp::Reverse(row.0));
         Ok(Value::Array(rows.into_iter().map(|(_, row)| row).collect()))
-    }
-
-    /// The agents of `project` with a task that waits for the person's answer. A task record
-    /// that does not read is skipped, so one damaged record does not hide every agent.
-    fn asking_agents(&self, project: &str) -> anyhow::Result<HashSet<String>> {
-        let mut out = HashSet::new();
-        for value in self.engine.store.list_records("orch_task", Some(project))? {
-            match serde_json::from_value::<TaskRecord>(value) {
-                Ok(task)
-                    if !task.state.is_final()
-                        && task.question.as_ref().is_some_and(|q| q.open()) =>
-                {
-                    out.insert(task.owner);
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::warn!(%error, project, "skipped a task record that does not read")
-                }
-            }
-        }
-        Ok(out)
     }
 
     /// The conversations of `agent` in the top-level `project`, read from the store.
@@ -752,6 +731,15 @@ impl Host {
     }
 }
 
+/// The agents with a task that waits for the person's answer.
+fn asking_agents(tasks: &[TaskRecord]) -> HashSet<String> {
+    tasks
+        .iter()
+        .filter(|t| !t.state.is_final() && t.question.as_ref().is_some_and(|q| q.open()))
+        .map(|t| t.owner.clone())
+        .collect()
+}
+
 pub(crate) fn task_sender(task: &TaskRecord) -> &str {
     match &task.origin {
         Origin::External if task.opened => &task.owner,
@@ -809,5 +797,32 @@ mod tests {
         let task = MessageInput::parse(&input).unwrap().into_task();
         assert_eq!(task["input"]["request_id"], "r1");
         assert_eq!(task["input"]["task"]["objective"], "hi");
+    }
+
+    fn task(owner: &str, state: &str, answered: bool) -> TaskRecord {
+        let mut question = json!({"id":"q", "asked_ms":1, "request":{"action":"a", "summary":"s",
+            "risk":ark_sdk::prelude::RiskTier::Observe, "input":{}, "class":"c", "preview":"p"}});
+        if answered {
+            question["answer"] =
+                json!(ark_sdk::prelude::ark_runtime::approval::ApprovalDecision::AllowOnce);
+        }
+        serde_json::from_value(json!({
+            "id":owner, "project":"p", "owner":owner, "objective":"o", "context":"",
+            "origin":{"by":"agent", "agent":"lead", "task":"t0"}, "state":state, "created_ms":1,
+            "budget":ark_interact::ark_orchestrate::Budget::default(),
+            "usage":ark_interact::ark_orchestrate::Usage::default(), "model":"m", "question":question,
+        }))
+        .unwrap()
+    }
+
+    /// One read of the tasks serves the rows: a question in another agent's task still counts.
+    #[test]
+    fn an_agent_asks_while_a_task_of_any_origin_waits_for_an_answer() {
+        let tasks = [
+            task("asks", "running", false),
+            task("ended", "done", false),
+            task("answered", "running", true),
+        ];
+        assert_eq!(asking_agents(&tasks), HashSet::from(["asks".to_string()]));
     }
 }

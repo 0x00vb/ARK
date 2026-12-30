@@ -66,10 +66,11 @@ pub use graph::{AgentNode, ContextUse, Edge, EdgeKind, Graph, MessageEdge, TaskN
 pub use models::{AgentModels, ModelResolver, Models, ModelsBuilder, StoreLedger};
 pub use orchestrator::{
     agent_chat_scope, agent_threads, agent_threads_with, known, latest_thread_preview,
-    person_tasks, said, valid_name, AgentThread, GeneralWorkResult, GeneralWorkStart,
-    GeneralWorkState, GroupChange, Known, NamedProfile, Orchestrator, OrchestratorBuilder, Said,
-    WorkEntry, WorkFailure, WorkPage, WorkReceipt, WorkRunRef, WorkTarget, WorkTemplate,
-    EMPTY_ANSWER, INTERRUPTED, RESTARTED, UNATTENDED_TOKENS_PER_DAY, WAITING_PERSON, WAITING_TURN,
+    person_tasks, persons_own, project_tasks, said, valid_name, AgentThread, GeneralWorkResult,
+    GeneralWorkStart, GeneralWorkState, GroupChange, Known, NamedProfile, Orchestrator,
+    OrchestratorBuilder, Said, WorkEntry, WorkFailure, WorkPage, WorkReceipt, WorkRunRef,
+    WorkTarget, WorkTemplate, EMPTY_ANSWER, INTERRUPTED, RESTARTED, UNATTENDED_TOKENS_PER_DAY,
+    WAITING_PERSON, WAITING_TURN,
 };
 pub use participants::chat_participants;
 pub use record::{

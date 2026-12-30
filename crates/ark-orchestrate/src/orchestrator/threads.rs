@@ -405,26 +405,38 @@ pub fn agent_threads_with(
     Ok(out)
 }
 
-/// The person's own tasks in `project` (not Work's or another agent's), oldest
-/// first. Read once per project and passed to [`latest_thread_preview`].
-pub fn person_tasks(engine: &Engine, project: &str) -> Result<Vec<TaskRecord>, OrchError> {
+/// Every task of `project`, oldest first, in one read. A record that does not read is skipped,
+/// so one damaged record hides nothing else.
+pub fn project_tasks(engine: &Engine, project: &str) -> Result<Vec<TaskRecord>, OrchError> {
     let mut tasks: Vec<TaskRecord> = Vec::new();
     for value in engine.store.list_records(TASK, Some(project))? {
-        // A damaged task record names no chat; the session title stands.
-        let Ok(task) = serde_json::from_value::<TaskRecord>(value) else {
-            continue;
-        };
-        if task.project == project
-            && matches!(task.origin, Origin::External)
-            && task.conversation.is_none()
-            && task.run.is_none()
-            && task.submission.is_none()
-        {
-            tasks.push(task);
+        match serde_json::from_value::<TaskRecord>(value) {
+            Ok(task) => tasks.push(task),
+            Err(error) => {
+                tracing::warn!(%error, project, "skipped a task record that does not read")
+            }
         }
     }
     tasks.sort_by_key(|t| t.created_ms);
     Ok(tasks)
+}
+
+/// The person's own of `project`'s tasks (not Work's or another agent's).
+pub fn persons_own(project: &str, mut tasks: Vec<TaskRecord>) -> Vec<TaskRecord> {
+    tasks.retain(|task| {
+        task.project == project
+            && matches!(task.origin, Origin::External)
+            && task.conversation.is_none()
+            && task.run.is_none()
+            && task.submission.is_none()
+    });
+    tasks
+}
+
+/// [`persons_own`] of [`project_tasks`]. Read once per project and passed to
+/// [`latest_thread_preview`].
+pub fn person_tasks(engine: &Engine, project: &str) -> Result<Vec<TaskRecord>, OrchError> {
+    Ok(persons_own(project, project_tasks(engine, project)?))
 }
 
 /// What names each of `agent`'s conversations, by session id: what the person first asked in it,

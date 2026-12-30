@@ -69,7 +69,7 @@ const base = {
     // What a read returns is what the data was when it started.
     const answer = method === "exchange_lines" ? structuredClone(state.lines)
       : method === "exchange_talk" ? structuredClone({ with: [ceo, params.b === "cso" ? cso : cmo], messages: state.talks[params.b] || [] })
-      : method === "agent_chats" ? structuredClone(state.chats || [])
+      : method === "agent_chats" || method === "agent_conversations" ? structuredClone(state.chats || [])
       : {};
     const wait = method === "exchange_talk" && state.delays.length ? state.delays.shift() : state.delay;
     if (wait) await new Promise((ok) => setTimeout(ok, wait));
@@ -198,6 +198,18 @@ test("a click on a part's line opens the part's chat", async () => {
   const page = await openSplit();
   await page.locator(".xpart").nth(1).click();
   assert.deepEqual(await page.evaluate(() => state.opened), [["ceo", { project: "p", conversation: "p2" }]]);
+  await page.close();
+});
+
+test("a chat on another computer shows its parts and opens one there", async () => {
+  const page = await open({ setup: "base.remoteResource = true;" + splitChat, mount: false, wait: false });
+  await page.waitForSelector(".xpart");
+  assert.equal(await page.locator(".xpart").count(), 3);
+  assert.equal(await page.locator(".xline:not(.xpart)").count(), 0, "what agents said is kept over there");
+  await page.locator(".xpart").nth(1).click();
+  // No project: its id is the other computer's, and the window is already on it.
+  assert.deepEqual(await page.evaluate(() => state.opened), [["ceo", { conversation: "p2" }]]);
+  assert.deepEqual(page.errors, []);
   await page.close();
 });
 

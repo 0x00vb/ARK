@@ -125,6 +125,13 @@ fn model(who: &'static str) -> Arc<MockProvider> {
             let mut start = call("agents.start");
             start.arguments = json!({ "to": "Keeper", "objective": "file the notes" });
             (String::new(), vec![start])
+        } else if said("zzsplit") && !called {
+            let parts = ["first half", "second half"].map(|objective| ToolCall {
+                id: objective.into(),
+                name: "agents.delegate".into(),
+                arguments: json!({ "to": "scout", "objective": objective }),
+            });
+            (String::new(), parts.to_vec())
         } else if said("zzhand") && !called {
             let mut start = call("agents.start");
             start.arguments = json!({ "to": "Keeper", "objective": "Run the build" });
@@ -6506,4 +6513,30 @@ async fn the_vault_stays_here_and_a_far_question_takes_no_value() {
         .unwrap_err()
         .to_string();
     assert!(said.contains("not waiting on this computer"), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_parts_of_a_split_chat_on_the_linked_computer_are_read_from_there() {
+    let (dir_a, dir_b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (_b, port, token) = server(dir_b.path(), Arc::new(AtomicUsize::new(0))).await;
+    let a = linked(dir_a.path(), port, &token, Arc::new(AtomicUsize::new(0))).await;
+    let _ = moved_scout(&a, json!({"name":"scout"})).await;
+    let task = json!({"agent":"scout","task":{"objective":"zzsplit"}});
+    resource_call(&a, "project", "submit_task", "", task)
+        .await
+        .unwrap();
+    // The page names the project as the chat's location does: by its id over there.
+    let location = a.call("summary", json!({})).await.unwrap()["location"].clone();
+    let asked = json!({"project": location["project"], "agent": "scout"});
+    until("the two parts to be listed from B", async || {
+        resource_call(&a, "project", "agent_conversations", "", asked.clone())
+            .await
+            .is_ok_and(|rows| {
+                rows.as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|chat| chat["parts"].as_array().is_some_and(|p| p.len() == 2))
+            })
+    })
+    .await;
 }

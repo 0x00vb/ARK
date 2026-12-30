@@ -406,7 +406,8 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
       const line = { turn: part.turn, label: `${part.title} · ${PART_SAID[part.state]}` };
       const button = exchangeLine(line, () => {
         const t = target();
-        if (t) base.openAgentChat?.(t.agent, { project: t.project, conversation: part.id });
+        // On another computer the project's id is that computer's, and the window is on it.
+        if (t) base.openAgentChat?.(t.agent, { ...(base.remoteResource ? {} : { project: t.project }), conversation: part.id });
       });
       button.classList.add("xpart");
       button.dataset.part = part.id;
@@ -420,14 +421,15 @@ export function chatView(el, base, { submit, stop, call, placeholder = "", model
 
   async function loadLines() {
     const t = target();
-    // A chat on another computer: its agents' exchanges are kept there, out of this call's reach.
-    if (!exchanges || disposed || !t || base.remoteResource) return;
+    if (!exchanges || disposed || !t) return;
     let rows, chats;
     try {
       [rows, chats] = await Promise.all([
-        base.call("exchange_lines", { project: t.project, agent: t.agent, session: t.session || "" }),
+        // A chat on another computer: its agents' exchanges are kept there, out of this call's reach.
+        base.remoteResource ? [] : base.call("exchange_lines", { project: t.project, agent: t.agent, session: t.session || "" }),
         // A new chat has no parts yet.
-        t.session ? base.call("agent_chats", { project: t.project, agent: t.agent }) : [],
+        // This call goes where the chat is, so its parts are read on that computer.
+        t.session ? base.call("agent_conversations", { project: t.project, agent: t.agent }) : [],
       ]);
     } catch (error) {
       console.warn("ark: could not read what agents said to each other", error);

@@ -321,6 +321,13 @@ impl ActionDescriptor {
         self
     }
 
+    /// Whether a call with `input` waits. An action that takes an optional `wait` does only
+    /// when it is given: asking again and again without it is a loop.
+    pub fn waits_with(&self, input: &serde_json::Value) -> bool {
+        let optional = self.input_schema["properties"].get("wait").is_some();
+        self.waits && (!optional || input["wait"].as_u64().is_some_and(|secs| secs > 0))
+    }
+
     /// See [`ActionDescriptor::ends_with_short_reply`].
     pub fn ends_with_short_reply(mut self) -> Self {
         self.ends_with_short_reply = true;
@@ -499,6 +506,18 @@ mod tests {
                 .unwrap()
                 .waits
         );
+    }
+
+    #[test]
+    fn an_optional_wait_waits_only_when_given() {
+        let pause = ActionDescriptor::new("page.wait", "wait", RiskTier::Read).waits();
+        assert!(pause.waits_with(&serde_json::json!({ "seconds": 2 })));
+        let check = pause.with_input_schema(serde_json::json!({
+            "type": "object", "properties": { "wait": { "type": "integer" } }
+        }));
+        assert!(check.waits_with(&serde_json::json!({ "wait": 60 })));
+        assert!(!check.waits_with(&serde_json::json!({ "wait": 0 })));
+        assert!(!check.waits_with(&serde_json::json!({})));
     }
 
     #[test]

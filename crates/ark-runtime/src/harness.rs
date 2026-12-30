@@ -1432,7 +1432,7 @@ impl Harness {
                 // the same call.
                 let canonical = engine.canonical_input(project, call.arguments.clone());
                 let digest = call_digest(&call.name, &canonical);
-                if desc.waits {
+                if desc.waits_with(&canonical) {
                     tally.looping.fresh();
                 } else {
                     tally.looping.call(&call.name, &digest);
@@ -1736,7 +1736,10 @@ impl Harness {
             let only_waits = !completion.tool_calls.is_empty()
                 && completion.tool_calls.iter().all(|c| {
                     !catalog::is_meta_tool(&c.name)
-                        && engine.registry.descriptor(&c.name).is_some_and(|d| d.waits)
+                        && engine
+                            .registry
+                            .descriptor(&c.name)
+                            .is_some_and(|d| d.waits_with(&c.arguments))
                 });
             waiting_steps = if only_waits { waiting_steps + 1 } else { 0 };
             let late = steer::drain(&self.steer);

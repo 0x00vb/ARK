@@ -871,7 +871,7 @@ export class Sidebar {
           entry.underTile ? h("span.agent-live-face", agentFace(entry.agent.name, 18, entry.agent.look)) : null,
           h("span.agent-live-model", (spec && registry.modelPicker?.mark?.(spec)) || null)),
         h("span.agent-live-title", entry.label),
-        entry.chat.progress ? h("span.agent-live-parts", entry.chat.progress) : null,
+        ...(entry.chat.progress ? [h("span.agent-live-parts", entry.chat.progress)] : []),
         h("span.agent-live-state", { "data-state": mark || null, "aria-hidden": "true" }, mark === "asking" ? icon("alert") : null));
     }
     const words = [entry.label, entry.chat.progress, entry.agent.label, SAID[mark]];

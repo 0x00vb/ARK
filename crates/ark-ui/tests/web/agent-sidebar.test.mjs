@@ -2675,7 +2675,15 @@ test("a chat whose parts all ended says nothing about them", () => fixture(async
   await chatsOf(page, "b/Writer").nth(2).waitFor();
   assert.deepEqual(await rowTitles(page), ["Letter", "Garden plan", "Invoice"]);
   assert.equal(await page.locator("#agents .agent-live-parts").count(), 0);
+  assert.doesNotMatch((await chatsOf(page, "b/Writer").allTextContents()).join(), /null/);
 }, splitWork(["done", "done", "done"])));
+
+const endedSince = splitWork(["done", "working", "working"]);
+endedSince.agents = endedSince.agents.map((row) => (row.name === "Writer" ? { ...row, state: "idle", running: [], live: [] } : row));
+test("a chat that left the live list says nothing about parts an earlier read saw working", () => fixture(async (page) => {
+  await chatsOf(page, "b/Writer").nth(2).waitFor();
+  assert.equal(await page.locator("#agents .agent-live-parts").count(), 0);
+}, endedSince));
 
 test("a part that asks puts the needs-you mark on its chat's row", () => fixture(async (page) => {
   const chats = chatsOf(page, "b/Writer");

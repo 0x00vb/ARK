@@ -375,6 +375,7 @@ fn tools() -> Value {
                 "project": project,
                 "agent": text("Agent name."),
                 "task": text("What to do."),
+                "title": text("A short name for its ticket."),
                 "after": { "type": "array", "items": { "type": "string" }, "description": "Task ids that must finish first." },
             }),
             &["agent", "task"],

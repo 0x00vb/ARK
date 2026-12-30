@@ -114,6 +114,27 @@ impl Provider for Model {
                 ],
             ));
         }
+        if newest.contains("zzcomment") && !called("board.update") {
+            return Ok(reply(
+                "",
+                vec![(
+                    "board.update",
+                    json!({ "comment": "Reading the old plan." }),
+                )],
+            ));
+        }
+        if let Some((_, rest)) = newest.split_once("zzother:") {
+            if !called("board.update") {
+                let item = rest.split_whitespace().next().unwrap_or_default();
+                return Ok(reply(
+                    "",
+                    vec![(
+                        "board.update",
+                        json!({ "item": item, "comment": "Not mine." }),
+                    )],
+                ));
+            }
+        }
         if text.contains("zzmsg") && !called("agents.message") {
             return Ok(reply(
                 "",
@@ -351,4 +372,140 @@ async fn what_role_set_kept_in_a_turn_is_not_kept_again_as_memory() {
         .project_memories(&ProjectId(lead.scope))
         .unwrap()
         .is_empty());
+}
+
+fn outside(text: &str) -> TaskSpec {
+    let mut t = TaskSpec::new(text);
+    t.outside = "claude-code".into();
+    t
+}
+
+fn card_of(o: &Orchestrator, task: &str) -> WorkItem {
+    let item = o.task(task).unwrap().item;
+    o.board()
+        .into_iter()
+        .find(|c| Some(&c.id) == item.as_ref())
+        .expect("its ticket")
+}
+
+fn status(o: &Orchestrator, card: &WorkItem) -> board::TaskStatus {
+    let runs: Vec<TaskRecord> = card.tasks.iter().filter_map(|id| o.task(id)).collect();
+    card.status(runs.iter())
+}
+
+fn started(card: &WorkItem) -> usize {
+    let lines = card.log.iter();
+    lines.filter(|s| s.text.starts_with("started it")).count()
+}
+
+async fn until(what: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if what() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("never");
+}
+
+#[tokio::test]
+async fn work_sent_to_a_busy_agent_is_to_do_until_its_turn() {
+    let w = world().await;
+    w.o.spawn(AgentSpec::new("one").model("m")).await.unwrap();
+    let chat = w.o.start_thread("one").unwrap();
+    // Both in one conversation, so the second waits for the first.
+    let first =
+        w.o.submit("one", outside("Do part slow").thread(&chat))
+            .unwrap();
+    until(|| started(&card_of(&w.o, &first)) == 1).await;
+    let second =
+        w.o.submit("one", outside("And then this").thread(&chat))
+            .unwrap();
+    let waiting = card_of(&w.o, &second);
+    assert_eq!(waiting.state(), WorkState::Todo);
+    assert_eq!(status(&w.o, &waiting), board::TaskStatus::Todo);
+    // Both read the same chat, so the model holds each at the gate once.
+    w.m.gate.notify_one();
+    until(|| w.o.task(&first).unwrap().state.is_final()).await;
+    w.m.gate.notify_one();
+    settled(&w.o).await;
+    let done = card_of(&w.o, &second);
+    assert_eq!((done.state(), started(&done)), (WorkState::Done, 1));
+}
+
+#[tokio::test]
+async fn a_ticket_cancelled_before_its_run_started_is_done() {
+    let w = world().await;
+    let first = w.o.submit("h1", outside("Do part slow")).unwrap();
+    let second =
+        w.o.submit("h2", outside("Later").after([first.clone()]))
+            .unwrap();
+    w.o.cancel_and_wait(&second).await.unwrap();
+    assert_eq!(card_of(&w.o, &second).state(), WorkState::Done);
+    w.m.gate.notify_one();
+    settled(&w.o).await;
+}
+
+#[tokio::test]
+async fn work_from_outside_has_a_ticket_that_waits_works_and_ends() {
+    let w = world().await;
+    let first = w.o.submit("h1", outside("Do part slow")).unwrap();
+    let second =
+        w.o.submit(
+            "h2",
+            outside("Then the rest")
+                .title("The rest")
+                .after([first.clone()]),
+        )
+        .unwrap();
+    until(|| card_of(&w.o, &first).state() == WorkState::Doing).await;
+    let (one, two) = (card_of(&w.o, &first), card_of(&w.o, &second));
+    assert_eq!(one.title, "Do part slow");
+    assert_eq!(two.title, "The rest");
+    assert_eq!(one.owner.as_deref(), Some("h1"));
+    assert_eq!(one.board, two.board);
+    assert_eq!(w.o.boards().len(), 1);
+    assert_eq!(w.o.boards()[0].goal, board::FIRST_GOAL);
+    assert_eq!(status(&w.o, &one), board::TaskStatus::Doing);
+    assert_eq!(status(&w.o, &two), board::TaskStatus::Todo);
+    assert_eq!(two.state(), WorkState::Todo);
+    assert_eq!(started(&two), 0, "{two:?}");
+    w.m.gate.notify_one();
+    settled(&w.o).await;
+    for task in [&first, &second] {
+        let card = card_of(&w.o, task);
+        assert_eq!(card.state(), WorkState::Done);
+        assert_eq!(started(&card), 1, "{card:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_agent_comments_on_its_own_ticket_and_no_other() {
+    let w = world().await;
+    let task = w.o.submit("h1", outside("zzcomment on the plan")).unwrap();
+    settled(&w.o).await;
+    let card = card_of(&w.o, &task);
+    let said: Vec<_> = card
+        .log
+        .iter()
+        .filter(|s| s.kind == StepKind::Comment)
+        .map(|s| (s.by.as_str(), s.text.as_str()))
+        .collect();
+    assert_eq!(said, [("h1", "Reading the old plan.")]);
+    let briefs = w.m.requests.lock().unwrap().join("\n");
+    assert!(briefs.contains("Your ticket: use board.update `comment`"));
+
+    w.o.submit("h2", outside(&format!("zzother:{}", card.id)))
+        .unwrap();
+    settled(&w.o).await;
+    let results = w.m.results.lock().unwrap().clone();
+    assert!(
+        results.iter().any(|(_, text)| text.contains("owned by h1")),
+        "{results:?}"
+    );
+    let person = WorkChange::default().comment("Thanks.");
+    let after = w.o.change_work(board::PERSON, &card.id, person).unwrap();
+    assert_eq!(after.log.len(), card.log.len() + 1);
+    assert_eq!(after.state(), WorkState::Done);
+    assert_eq!(after.owner, card.owner);
 }

@@ -31,7 +31,7 @@ first call opens it.
 |---|---|
 | `team_setup` | make or change a team and give its first work. Only a goal is needed |
 | `team_status` | agents, who waits for you, the board, the program's tasks and schedules |
-| `send_task` | one agent, one task, now |
+| `send_task` | one agent, one task, now; `title` names it on the board |
 | `plan_work` | board items with owners, due times and what blocks them |
 | `get_result` | a task's result, waiting up to 50 seconds |
 | `schedule_task` | a task at set times; pause one |

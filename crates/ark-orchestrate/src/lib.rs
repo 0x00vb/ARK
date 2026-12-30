@@ -57,7 +57,9 @@ mod section_tools;
 mod spec;
 mod tools;
 
-pub use board::{names_the_person, BoardChange, Due, WorkChange, WorkItem, WorkState, WorkStep};
+pub use board::{
+    names_the_person, BoardChange, Due, StepKind, WorkChange, WorkItem, WorkState, WorkStep,
+};
 pub use brief::Brief;
 pub use contacts::{agent_contacts, mark_schedule_agents, AgentContact};
 pub use event::{EventKind, OrchEvent};

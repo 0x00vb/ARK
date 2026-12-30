@@ -120,7 +120,8 @@ impl Host {
             }
             "send" => {
                 let after = serde_json::from_value(params["after"].clone()).unwrap_or_default();
-                let task = team::send(&o, program, &text("agent"), &text("task"), after)?;
+                let (agent, work) = (text("agent"), text("task"));
+                let task = team::send(&o, program, &agent, &work, after, &text("title"))?;
                 self.team_changed();
                 Ok(json!({ "project": project, "task": task }))
             }

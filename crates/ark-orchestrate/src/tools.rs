@@ -2033,6 +2033,8 @@ pub(crate) struct BoardTools {
     pub writer: BoardWriter,
     /// The program this turn works for (ADR 0163), or empty.
     pub outside: String,
+    /// The ticket of the run these calls are made in.
+    pub item: Option<String>,
 }
 
 pub(crate) enum BoardWriter {
@@ -2041,6 +2043,44 @@ pub(crate) enum BoardWriter {
 }
 
 impl BoardTools {
+    fn update_item(&self, orch: &Orchestrator, input: &Value) -> ark_tools::Result<ActionOutput> {
+        let action = BOARD_UPDATE;
+        let opt = |k: &str| {
+            input
+                .get(k)
+                .and_then(Value::as_str)
+                .map(|x| x.trim().to_string())
+        };
+        let id = opt("item")
+            .filter(|id| !id.is_empty())
+            .or_else(|| self.item.clone())
+            .ok_or_else(|| AdapterError::bad_input(action, "name the `item`"))?;
+        let state =
+            match opt("state").filter(|x| !x.is_empty()) {
+                Some(x) => Some(WorkState::parse(&x).ok_or_else(|| {
+                    AdapterError::bad_input(action, "state is todo, doing or done")
+                })?),
+                None => None,
+            };
+        let change = WorkChange {
+            title: opt("title").filter(|n| !n.is_empty()),
+            note: opt("note"),
+            state,
+            owner: opt("owner"),
+            blocked: opt("blocked"),
+            due: opt("due"),
+            before: None,
+            board: None,
+            comment: opt("comment").filter(|words| !words.is_empty()),
+        };
+        let w = match &self.writer {
+            BoardWriter::Chat => orch.change_work(CHAT, &id, change),
+            BoardWriter::Agent(me) => orch.change_work_as_agent(me, &self.outside, &id, change),
+        }
+        .map_err(|e| AdapterError::bad_input(action, e.to_string()))?;
+        Ok(ActionOutput::json(json!({ "updated": item_json(&w) })))
+    }
+
     fn orch(&self) -> Option<Orchestrator> {
         Some(Orchestrator {
             inner: self.orch.upgrade()?,
@@ -2126,15 +2166,15 @@ impl Adapter for BoardTools {
                 BOARD_UPDATE,
                 match self.writer {
                     BoardWriter::Chat => "change a board item: its state, what blocks it (with owner user when only the person can unblock it; empty clears it), owner, note or title",
-                    BoardWriter::Agent(_) => "change a board item you own or nobody owns (then it is yours): state, blocked (owner user when only the person can unblock it), note, title. Owner: yourself, user, or empty to let it go",
+                    BoardWriter::Agent(_) => "change a board item you own or nobody owns (then it is yours): state, blocked (owner user when only the person can unblock it), note, title, or comment on it. Owner: yourself, user, or empty to let it go",
                 },
                 RiskTier::Observe,
             )
             .with_input_schema(json!({
                 "type": "object",
-                "required": ["item"],
                 "properties": {
-                    "item": { "type": "string", "description": "w-…" },
+                    "item": { "type": "string", "description": "w-…; without it, your run's ticket" },
+                    "comment": { "type": "string", "description": "what you are doing, for the person" },
                     "state": { "type": "string", "enum": ["todo", "doing", "done"] },
                     "blocked": { "type": "string" },
                     "due": { "type": "string", "description": "YYYY-MM-DD; empty clears it" },
@@ -2291,33 +2331,7 @@ impl Adapter for BoardTools {
                     json!({ "board": board.id, "goal": board.goal, "added": added }),
                 ))
             }
-            BOARD_UPDATE => {
-                let id = opt(&input, "item").unwrap_or_default();
-                let state = match opt(&input, "state").filter(|x| !x.is_empty()) {
-                    Some(x) => Some(WorkState::parse(&x).ok_or_else(|| {
-                        AdapterError::bad_input(action, "state is todo, doing or done")
-                    })?),
-                    None => None,
-                };
-                let change = WorkChange {
-                    title: opt(&input, "title").filter(|n| !n.is_empty()),
-                    note: opt(&input, "note"),
-                    state,
-                    owner: opt(&input, "owner"),
-                    blocked: opt(&input, "blocked"),
-                    due: opt(&input, "due"),
-                    before: None,
-                    board: None,
-                };
-                let w = match &self.writer {
-                    BoardWriter::Chat => orch.change_work(CHAT, &id, change),
-                    BoardWriter::Agent(me) => {
-                        orch.change_work_as_agent(me, &self.outside, &id, change)
-                    }
-                }
-                .map_err(bad)?;
-                Ok(ActionOutput::json(json!({ "updated": item_json(&w) })))
-            }
+            BOARD_UPDATE => self.update_item(&orch, &input),
             BOARD_WRITE => {
                 let id = opt(&input, "board").unwrap_or_default();
                 let board = orch

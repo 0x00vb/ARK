@@ -97,7 +97,7 @@ impl WorkData {
     }
 
     /// A card for work an agent handed on without naming an item (ADR 0134): on the board of
-    /// the request it serves, owned by the agent that does it, already in progress.
+    /// the request it serves, owned by the agent that does it. To do until its run starts.
     pub(super) fn card(
         &mut self,
         tx: &RecordTransaction<'_>,
@@ -111,12 +111,14 @@ impl WorkData {
         let board = self.ensure_board(tx, project, by, goal, None)?;
         let mut item = WorkItem::new(project, &board.id, by, &title);
         (item.title, item.note) = (title, note);
-        item.apply(WorkEvent::Start, false, 0)?;
         item.handed = true;
         item.owner = Some(owner.to_string());
         item.outside = task.outside.clone();
         item.tasks.push(task.id.clone());
-        item.step(owner, "started it");
+        // Work handed to another computer is under way already.
+        if task.started_ms.is_some() {
+            item.run_started(task)?;
+        }
         item.rank = self.rank(&item, None);
         tx.insert_record(WORK, &item.id, &serde_json::to_value(&item)?)?;
         self.items.insert(item.id.clone(), item.clone());
@@ -210,6 +212,9 @@ impl WorkData {
                 );
                 item.due = due;
             }
+        }
+        if let Some(words) = change.comment {
+            item.comment(by, &words)?;
         }
         Ok(())
     }
@@ -431,6 +436,10 @@ impl Inner {
                     }
                 }
                 TaskState::Failed => {
+                    // One that could not start was still tried: it shows as stopped.
+                    if task.started_ms.is_none() {
+                        item.apply(WorkEvent::Start, false, 0)?;
+                    }
                     let why = calm(task.error.as_deref().unwrap_or_default());
                     stop(item, task.stopped_early().unwrap_or(why).to_string())?;
                 }
@@ -446,6 +455,25 @@ impl Inner {
             tx.put_record(WORK, id, &serde_json::to_value(&item)?)?;
             tx.put_record(SETTLED, &receipt_id, &receipt)?;
             Ok(((), vec![changed(item, &task.owner)]))
+        })
+    }
+
+    /// The item of a run that starts now ([`WorkItem::run_started`]).
+    pub(super) fn run_starts(&self, task: &TaskRecord) -> Result<(), OrchError> {
+        let Some(id) = &task.item else {
+            return Ok(());
+        };
+        self.with_work(|data, tx| {
+            let Some(mut item) = data.items.get(id).cloned() else {
+                return Ok(((), vec![]));
+            };
+            if !item.run_started(task)? {
+                return Ok(((), vec![]));
+            }
+            item.rank = data.rank(&item, None);
+            tx.put_record(WORK, id, &serde_json::to_value(&item)?)?;
+            data.items.insert(id.clone(), item.clone());
+            Ok(((), vec![changed(&item, &task.owner)]))
         })
     }
 
@@ -575,7 +603,8 @@ impl Inner {
     ) -> Result<WorkItem, OrchError> {
         let timed = change.due.is_some();
         // A program's words in an item make it that program's (ADR 0163).
-        let outside = agent.filter(|_| change.title.is_some() || change.note.is_some());
+        let words = change.title.is_some() || change.note.is_some() || change.comment.is_some();
+        let outside = agent.filter(|_| words);
         let agent = agent.is_some();
         let item = self.with_work(|data, tx| {
             let mut item = data
@@ -596,7 +625,9 @@ impl Inner {
                             "`{id}` is owned by {whose}; change only items you own or nobody owns"
                         )));
                     }
-                    None if change.owner.is_none() => change.owner = Some(by.to_string()),
+                    None if change.owner.is_none() && !change.only_comments() => {
+                        change.owner = Some(by.to_string())
+                    }
                     _ => {}
                 }
                 crate::board::agent_owner(by, change.owner.as_deref())?;

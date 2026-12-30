@@ -861,6 +861,7 @@ fn runtime_label(action: &str, input: &Value) -> Option<String> {
             "doing" => format!("Moving {} to In progress", s("item")),
             "todo" => format!("Moving {} to To do", s("item")),
             _ if !s("blocked").is_empty() => format!("Marking {} blocked", s("item")),
+            _ if !s("comment").is_empty() => "Writing a comment".into(),
             _ => format!("Updating {} on the board", s("item")),
         },
         // An agent program's own steps, in its own words ("Read File"); what it changed in

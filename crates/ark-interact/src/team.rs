@@ -967,10 +967,13 @@ pub fn send(
     agent: &str,
     text: &str,
     after: Vec<String>,
+    title: &str,
 ) -> Result<String> {
     let text = text.trim();
     ensure!(!text.is_empty(), "say what to do");
     short("the task", text, DETAIL_CHARS)?;
+    let title = title.trim();
+    short("the task's title", title, TITLE_CHARS)?;
     ensure!(
         o.agent(agent)
             .is_some_and(|a| a.state != AgentState::Terminated),
@@ -983,7 +986,8 @@ pub fn send(
         open_outside(o) < OPEN_OUTSIDE_TASKS,
         "at most {OPEN_OUTSIDE_TASKS} unfinished tasks from outside"
     );
-    let task = work_of(o, program, agent, text.to_string()).after(after);
+    let mut task = work_of(o, program, agent, text.to_string()).after(after);
+    task.title = (!title.is_empty()).then(|| title.to_string());
     Ok(o.submit(agent, task)?)
 }
 

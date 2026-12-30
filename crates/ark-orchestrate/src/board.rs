@@ -14,7 +14,8 @@
 //! | A linked task that fails marks the item blocked, in calm words ([`calm`]) | the failure is seen where the work is tracked; its reason stays on the task |
 //! | The last open linked task finishing moves the item to `done` | done means done; the planner may move it back |
 //! | A worker's brief carries its item: title, note, the last steps | an agent continues work another agent or session left |
-//! | The log keeps the last [`LOG_KEPT`] steps | history is a summary, not a transcript |
+//! | The log keeps the last [`LOG_KEPT`] steps of activity | history is a summary, not a transcript |
+//! | Comments are kept apart, the last [`COMMENTS_KEPT`] | activity never pushes out what was said |
 
 use serde::{Deserialize, Serialize};
 
@@ -54,8 +55,14 @@ pub(crate) fn agent_owner(agent: &str, owner: Option<&str>) -> Result<(), crate:
     }
 }
 
-/// Steps kept in an item's log.
+/// Steps of activity kept in an item's log.
 pub const LOG_KEPT: usize = 30;
+
+/// Comments kept in an item's log, beside its activity.
+pub const COMMENTS_KEPT: usize = 50;
+
+/// The longest comment, in characters.
+pub const COMMENT: usize = 500;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -107,8 +114,7 @@ pub(crate) fn transition(
         (_, E::Move(_)) if working => return Err(Refused),
         (_, E::Move(to)) => to,
         (state, _) if working => state,
-        (S::Done, _) | (_, E::Finish | E::Close) => S::Done,
-        (S::Doing, E::Cancel { done: true }) => S::Done,
+        (S::Done, _) | (_, E::Finish | E::Close | E::Cancel { done: true }) => S::Done,
         (_, E::Cancel { .. }) => S::Todo,
     })
 }
@@ -185,6 +191,31 @@ pub struct WorkStep {
     /// An agent's name, [`PERSON`], or `chat` for the person's conversation.
     pub by: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "StepKind::is_activity")]
+    pub kind: StepKind,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StepKind {
+    /// What happened to the item.
+    #[default]
+    Activity,
+    /// What someone says about the work.
+    Comment,
+}
+
+impl StepKind {
+    fn is_activity(&self) -> bool {
+        *self == StepKind::Activity
+    }
+
+    fn kept(self) -> usize {
+        match self {
+            StepKind::Activity => LOG_KEPT,
+            StepKind::Comment => COMMENTS_KEPT,
+        }
+    }
 }
 
 /// The work toward one goal. Its items carry its id.
@@ -377,7 +408,7 @@ pub(crate) fn shown<'a>(item: &mut WorkItem, task: impl Fn(&str) -> Option<&'a T
     if let Some(words) = item.blocked.as_deref().and_then(stored) {
         item.blocked = Some(words.to_string());
     }
-    for step in &mut item.log {
+    for step in item.log.iter_mut().filter(|step| step.kind.is_activity()) {
         let text = step.text.strip_prefix("blocked: ").unwrap_or(&step.text);
         if let Some(words) = stored(text) {
             step.text = words.to_string();
@@ -536,14 +567,42 @@ impl WorkItem {
     }
 
     pub(crate) fn step(&mut self, by: &str, text: impl Into<String>) {
+        self.push(StepKind::Activity, by, clip(&text.into(), 300));
+    }
+
+    /// The one way a comment is made: secrets scrubbed, at most [`COMMENT`] characters of
+    /// whole words.
+    pub(crate) fn comment(&mut self, by: &str, words: &str) -> Result<(), crate::OrchError> {
+        let words = ark_runtime::scrub_text(words.trim());
+        if words.is_empty() {
+            return Err(crate::OrchError::NotAllowed("a comment needs words".into()));
+        }
+        let text = match words.char_indices().nth(COMMENT) {
+            None => words.as_str(),
+            Some((end, next)) => {
+                let head = &words[..end];
+                let at = match next.is_whitespace() {
+                    true => end,
+                    false => head.rfind(char::is_whitespace).unwrap_or(end),
+                };
+                words[..at].trim_end()
+            }
+        };
+        self.push(StepKind::Comment, by, text.to_string());
+        Ok(())
+    }
+
+    fn push(&mut self, kind: StepKind, by: &str, text: String) {
         self.log.push(WorkStep {
             at_ms: now_ms(),
             by: by.to_string(),
-            text: clip(&text.into(), 300),
+            text,
+            kind,
         });
-        let n = self.log.len();
-        if n > LOG_KEPT {
-            self.log.drain(..n - LOG_KEPT);
+        if self.log.iter().filter(|step| step.kind == kind).count() > kind.kept() {
+            if let Some(oldest) = self.log.iter().position(|step| step.kind == kind) {
+                self.log.remove(oldest);
+            }
         }
         self.updated_ms = now_ms();
     }
@@ -572,6 +631,23 @@ impl WorkItem {
         }
         self.state = next;
         Ok(())
+    }
+
+    /// A run of it really starts: it is in progress and says so, once. Whether it changed.
+    pub(crate) fn run_started(&mut self, run: &TaskRecord) -> Result<bool, Refused> {
+        let said = self.log.iter().any(|step| {
+            step.kind.is_activity()
+                && step.by == run.owner
+                && step.at_ms >= run.created_ms
+                && step.text.starts_with("started it")
+        });
+        if said {
+            return Ok(false);
+        }
+        self.apply(WorkEvent::Start, false, 0)?;
+        self.blocked = None;
+        self.step(&run.owner, "started it");
+        Ok(true)
     }
 
     pub(crate) fn set_state(
@@ -656,6 +732,9 @@ pub struct WorkChange {
     /// The board it goes on (an id); a new item without one goes on the latest board.
     #[serde(default)]
     pub board: Option<String>,
+    /// Words about the work, kept in its log ([`StepKind::Comment`]).
+    #[serde(default)]
+    pub comment: Option<String>,
 }
 
 impl WorkChange {
@@ -678,6 +757,23 @@ impl WorkChange {
     pub fn note(mut self, n: impl Into<String>) -> Self {
         self.note = Some(n.into());
         self
+    }
+    pub fn comment(mut self, words: impl Into<String>) -> Self {
+        self.comment = Some(words.into());
+        self
+    }
+
+    /// A comment and nothing else: it takes no item for its writer.
+    pub(crate) fn only_comments(&self) -> bool {
+        self.comment.is_some()
+            && self.title.is_none()
+            && self.note.is_none()
+            && self.state.is_none()
+            && self.owner.is_none()
+            && self.blocked.is_none()
+            && self.due.is_none()
+            && self.before.is_none()
+            && self.board.is_none()
     }
     pub fn title(mut self, t: impl Into<String>) -> Self {
         self.title = Some(t.into());
@@ -809,7 +905,7 @@ mod tests {
         row(Finish, false, [Some(D); 3]);
         row(Close, false, [Some(D); 3]);
         row(keep, false, [Some(T), Some(T), Some(D)]);
-        row(gone, false, [Some(T), Some(D), Some(D)]);
+        row(gone, false, [Some(D); 3]);
         for event in [Finish, Close, keep, gone] {
             row(event, true, [Some(T), Some(I), Some(D)]);
         }
@@ -872,6 +968,54 @@ mod tests {
             let got = w.status(runs.iter().copied());
             assert_eq!(got, want, "{state:?} {owner} {blocked:?} {}", runs.len());
         }
+    }
+
+    #[test]
+    fn activity_never_pushes_a_comment_out() {
+        let mut w = item("w-1", WorkState::Doing, 1.0);
+        w.comment("ann", "Starting with the prices.").unwrap();
+        for n in 0..100 {
+            w.step("ann", format!("step {n}"));
+        }
+        let said = |w: &WorkItem| {
+            w.log
+                .iter()
+                .filter(|s| s.kind == StepKind::Comment)
+                .map(|s| s.text.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(said(&w), ["Starting with the prices."]);
+        assert_eq!(w.log.len(), LOG_KEPT + 1);
+        for n in 0..=COMMENTS_KEPT {
+            w.comment("ann", &format!("note {n}")).unwrap();
+        }
+        assert_eq!(said(&w).len(), COMMENTS_KEPT);
+        assert_eq!(said(&w)[0], "note 1");
+        assert_eq!(w.log.len(), LOG_KEPT + COMMENTS_KEPT);
+    }
+
+    #[test]
+    fn a_comment_is_whole_words_without_secrets() {
+        let mut w = item("w-1", WorkState::Doing, 1.0);
+        w.comment("ann", &"word ".repeat(200)).unwrap();
+        let long = &w.log.last().unwrap().text;
+        assert!(long.len() <= COMMENT && long.ends_with("word"), "{long}");
+        let key = format!("sk-ant-api03-{}", "a1B2".repeat(20));
+        w.comment("ann", &format!("The key is {key}")).unwrap();
+        assert!(!w.log.last().unwrap().text.contains(&key));
+        assert!(w.comment("ann", "  ").is_err());
+    }
+
+    #[test]
+    fn a_step_saved_before_comments_reads_and_is_written_as_it_was() {
+        let old = serde_json::json!({ "at_ms": 1, "by": "ann", "text": "added it" });
+        let step: WorkStep = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(step.kind, StepKind::Activity);
+        assert_eq!(serde_json::to_value(&step).unwrap(), old);
+        let mut w = item("w-1", WorkState::Doing, 1.0);
+        w.comment("ann", "Stuck on the login.").unwrap();
+        let said = serde_json::to_value(w.log.last().unwrap()).unwrap();
+        assert_eq!(said["kind"], "comment");
     }
 
     #[test]

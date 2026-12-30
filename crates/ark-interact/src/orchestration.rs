@@ -7,8 +7,8 @@
 use anyhow::Context as _;
 use ark_orchestrate::board::{Board, PERSON};
 use ark_orchestrate::{
-    stopped_words, AgentState, BoardChange, Due, EventKind, Graph, OrchEvent, Origin, TaskNode,
-    TaskRecord, TaskState, WorkChange, WorkItem, WorkState, WAITING_TURN,
+    stopped_words, AgentState, BoardChange, Due, EventKind, Graph, OrchEvent, Origin, StepKind,
+    TaskNode, TaskRecord, TaskState, WorkChange, WorkItem, WorkState, WAITING_TURN,
 };
 use ark_sdk::prelude::ark_model::SessionState;
 use ark_sdk::prelude::ApprovalDecision;
@@ -1086,15 +1086,17 @@ pub fn event_line(k: &EventKind) -> Option<(String, Tone)> {
             Tone::Muted,
         ),
         EventKind::Work { item, by } => (
-            format!(
-                "{} {}: {}",
-                who(by),
-                item.log
-                    .last()
-                    .map(|s| s.text.as_str())
-                    .unwrap_or("changed"),
-                clip(&item.title, 60)
-            ),
+            match item.log.last() {
+                Some(said) if said.kind == StepKind::Comment => {
+                    format!("{} on {}: {}", who(by), clip(&item.title, 60), said.text)
+                }
+                step => format!(
+                    "{} {}: {}",
+                    who(by),
+                    step.map_or("changed", |s| s.text.as_str()),
+                    clip(&item.title, 60)
+                ),
+            },
             Tone::Normal,
         ),
         EventKind::WorkRemoved { title, .. } => (
@@ -1427,6 +1429,7 @@ pub async fn control(
                         due: Some(before.due.unwrap_or_default()),
                         before: None,
                         board: (before.board != work.board).then_some(before.board),
+                        comment: None,
                     };
                     let restored = o.change_work(PERSON, &item, back)?;
                     start_on_time(o, &restored, start)
@@ -1475,7 +1478,14 @@ pub async fn control(
             let w = o
                 .work_item(&item)
                 .ok_or_else(|| anyhow::anyhow!("no board item `{item}`"))?;
-            let task = o.submit(&agent, task_of(o, &w, &agent))?;
+            // A run of theirs that still waits is this start already.
+            let mut runs = w.tasks.iter().filter_map(|id| o.task(id));
+            let task = match runs
+                .find(|run| run.owner == agent && !run.state.is_final() && run.started_ms.is_none())
+            {
+                Some(run) => run.id,
+                None => o.submit(&agent, task_of(o, &w, &agent))?,
+            };
             drop_start(o, &w.id)?;
             ControlOutcome::Submitted { task }
         }

@@ -364,6 +364,76 @@ async fn the_same_setup_twice_makes_one_team() {
     assert_eq!(status["schedules"].as_array().unwrap().len(), 1);
 }
 
+#[tokio::test]
+async fn work_a_program_sends_is_one_ticket_without_its_name() {
+    let (host, dir, token) = runtime().await;
+    let mine = program(dir.path(), &token);
+    set(&mine, json!({ "agents": [{ "name": "a" }] }))
+        .await
+        .unwrap();
+    let task = team(
+        &mine,
+        json!({ "op": "send", "agent": "a", "task": "say it", "title": "Count lemons" }),
+    )
+    .await
+    .unwrap()["task"]
+        .clone();
+    finished(&mine, &task).await;
+    let hang = send(&mine, "a", "HANG").await;
+    team(
+        &mine,
+        json!({ "op": "send", "agent": "a", "task": "later", "after": [hang] }),
+    )
+    .await
+    .unwrap();
+    // Running, not only queued: its ticket has moved.
+    let mut status = Value::Null;
+    for _ in 0..500 {
+        status = team(&mine, json!({ "op": "status" })).await.unwrap();
+        if status["board"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w["state"] == "doing")
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let mut board: Vec<(&str, &str)> = status["board"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| (w["title"].as_str().unwrap(), w["state"].as_str().unwrap()))
+        .collect();
+    board.sort();
+    assert_eq!(
+        board,
+        [
+            ("Count lemons", "done"),
+            ("HANG", "doing"),
+            ("later", "todo")
+        ]
+    );
+    // Giving one again to the agent whose run waits for it starts no second run.
+    let project = host.call("summary", json!({})).await.unwrap()["location"]["project"].clone();
+    let list = json!({ "project": project, "op": "list" });
+    let ticket = host.call("folder_board", list.clone()).await.unwrap()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["title"] == "later")
+        .unwrap()
+        .clone();
+    let input = json!({ "item": ticket["id"], "agent": "a" });
+    let give = json!({ "project": project, "op": "give", "input": input });
+    host.call("folder_board", give).await.unwrap();
+    let items = host.call("folder_board", list).await.unwrap()["items"].clone();
+    for w in items.as_array().unwrap() {
+        assert_eq!(w["tasks"].as_array().unwrap().len(), 1, "{w}");
+    }
+}
+
 /// The person's own agents may act in Auto in their chats: a program gives them work, it does not
 /// rewrite what they are.
 #[tokio::test]
@@ -1082,7 +1152,8 @@ async fn a_program_sets_up_a_team_and_reads_its_work_over_mcp() {
         .tool("team_status", json!({ "project": "Startup" }))
         .await;
     assert_eq!(status["agents"].as_array().unwrap().len(), 4);
-    assert_eq!(status["board"].as_array().unwrap().len(), 4);
+    // The plan's tasks, and a ticket for each task sent with `send_task`.
+    assert_eq!(status["board"].as_array().unwrap().len(), 6);
     let id = status["schedules"][0]["schedule"].clone();
     mcp.tool(
         "schedule_task",

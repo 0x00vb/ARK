@@ -7,12 +7,15 @@
 - A chat is started by `Session::create` with a `NewChat`. `Session::start_named`, `start_named_model`, `start_with`, `Ark::start_named_session` and `start_named_session_model` are gone.
 - Removed, nothing used them: `ark_core::CapabilityCatalog::slugs`, `ark_model::Cli::install_blocker` (use `install_blocker_where`), `ark_model::cli::session_prompt` and `render_delta`, `ark_reach::Ssh::unshared`, `ark_runtime::distill::common_distiller` (use `DistillerSet::with_common`), `ark_store::Store::records_in_states`, and on a record transaction `create_execution_session`, `execution_invocation`, `quota_used`, `records_matching_states`, `records_states_after` and `records_matching_due`.
 - `ark_orchestrate::OrchError` has a new variant, `AlreadyAnswered`.
+- `ark_orchestrate::WorkStep` has a new field, `kind`, and `WorkChange` a new field, `comment`.
 
 ### Added
 
 - A Social plugin, in `examples/social-plugin`: your accounts, posts with their photos, videos and captions, and a calendar of them. A post says Published only with its link. It does not publish by itself yet.
 - A row of Now (Working, Today, waiting or finished) opens its work beside Now, in the panel Tasks uses: the ticket, or what the run says when it has none. It shows what the agent does now and the ticket's comments and activity.
 - A paired phone is told when a chat's last turn stopped halfway and can go on (`canContinue` on a chat read, protocol 1.17): sending "Continue" goes on, as in the window.
+- Work a program outside ARK sends (`send_task`, with an optional `title`) is a task on the board, in progress while it runs. It is To do until its run starts, as is work handed to an agent.
+- Agents say on their task what they are doing: comments, kept apart from its history. Agents on Claude Code or Codex do not yet.
 - Search finds finished work by what was asked, the answer or a file name, and opens its chat. Every typed word must be in a row, in any order; `-` and `_` count as spaces. Finished work is kept 7 days.
 - In the sidebar, what failed or stopped goes on a second line under its chat.
 - Agents are told before they try that a note does not reach another computer: `agents.start` does.

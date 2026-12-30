@@ -656,6 +656,7 @@ impl Orchestrator {
                 orch: Arc::downgrade(&self.inner),
                 writer: tools::BoardWriter::Chat,
                 outside: String::new(),
+                item: None,
             }),
             distiller: Some(tools::board_distiller()),
             on_demand: false,
@@ -4802,6 +4803,34 @@ impl Inner {
         p
     }
 
+    /// What a run that starts changes and says: its item moves, and the events go out.
+    fn tell_started(
+        &self,
+        task: &TaskRecord,
+        attempt: u32,
+        model: &str,
+        brief_tokens: u32,
+        rules: &Option<ark_runtime::rules::RuleSelection>,
+    ) {
+        if let Err(error) = self.run_starts(task) {
+            tracing::warn!(task = %task.id, %error, "could not move its item to in progress");
+        }
+        self.emit(EventKind::TaskStarted {
+            task: task.id.clone(),
+            agent: task.owner.clone(),
+            attempt,
+            model: model.to_string(),
+            brief_tokens,
+        });
+        if let Some(s) = rules.as_ref().filter(|s| !s.is_empty()) {
+            self.emit(EventKind::RulesApplied {
+                task: task.id.clone(),
+                applied: s.applied.clone(),
+                held_back: s.held_back,
+            });
+        }
+    }
+
     /// One harness turn for the task in the agent's project.
     async fn attempt(
         self: &Arc<Self>,
@@ -5048,6 +5077,7 @@ impl Inner {
                 orch: self.me.clone(),
                 writer: tools::BoardWriter::Agent(owner.to_string()),
                 outside: task.outside.clone(),
+                item: task.item.clone(),
             }));
             board.register(Arc::new(crate::section_tools::SectionTools {
                 orch: self.me.clone(),
@@ -5065,6 +5095,7 @@ impl Inner {
         }
         let board = board.filtered(|a| spec.tools.iter().any(|p| action_matches(p, a)));
         let board_offered = !board.adapters().is_empty();
+        let comments = may_comment(&task, &agent, &board);
         for a in board.adapters() {
             registry.register(a.clone());
         }
@@ -5244,6 +5275,9 @@ impl Inner {
             profile.distillers.push(d);
         }
         profile.core_actions.extend(per_agent_actions);
+        profile
+            .core_actions
+            .extend(comments.then(|| tools::BOARD_UPDATE.into()));
         // A run that continues an interrupted one gets the changes it already made, so it does
         // not make them twice.
         let mut done = if resumed && task.submission.is_some() {
@@ -5293,6 +5327,7 @@ impl Inner {
             item: item.as_ref(),
         }
         .render();
+        let brief = with_ticket_line(brief, comments);
         let brief_tokens = estimate_tokens(&brief);
         // Nobody wrote a continuation: its stored turn has no person's message (ADR 0126). The
         // stored turn is what people read (the chat, its title, search), so it holds the request,
@@ -5459,20 +5494,7 @@ impl Inner {
             }
         });
         self.sync_agent_state(owner);
-        self.emit(EventKind::TaskStarted {
-            task: id.to_string(),
-            agent: owner.to_string(),
-            attempt: attempt_no,
-            model: models.model.clone(),
-            brief_tokens,
-        });
-        if let Some(s) = selection.as_ref().filter(|s| !s.is_empty()) {
-            self.emit(EventKind::RulesApplied {
-                task: id.to_string(),
-                applied: s.applied.clone(),
-                held_back: s.held_back,
-            });
-        }
+        self.tell_started(&task, attempt_no, &models.model, brief_tokens, &selection);
 
         // A run that does nothing for too long trips the token, so the harness stops cleanly and
         // saves its state (ADR 0172).
@@ -7987,10 +8009,27 @@ fn from_elsewhere(st: &State, task: &str) -> bool {
     false
 }
 
-/// The board a hand-off without an item goes on, and who adds it (ADR 0134): work an agent
+/// Said in the brief of a run that has a ticket.
+const TICKET_LINE: &str = "Your ticket: use board.update `comment` when you start a part, the plan changes or you are stuck. One or two plain sentences, in the same step as other calls.";
+
+/// Whether a run is asked to say on its ticket what it does, and so has the call at hand.
+/// An agent program gets none of ARK's tools.
+fn may_comment(task: &TaskRecord, agent: &AgentRecord, board: &Registry) -> bool {
+    task.item.is_some() && !agent.on_program() && board.descriptor(tools::BOARD_UPDATE).is_some()
+}
+
+fn with_ticket_line(brief: String, comments: bool) -> String {
+    match comments {
+        true => format!("{brief}\n\n{TICKET_LINE}"),
+        false => brief,
+    }
+}
+
+/// The board a task without an item goes on, and who adds it (ADR 0134): work an agent
 /// starts or delegates, and work a turn hands on to later, gets a card on the board of the
 /// request it serves (the goal is that request's title), owned by the agent that does it. A part
 /// an agent hands to itself has none: it is the same work, and its chat shows it (ADR 0186).
+/// Work a program outside ARK sends goes on the project's first board, whatever it asks.
 fn card_goal(
     st: &State,
     spec: &TaskSpec,
@@ -8004,6 +8043,9 @@ fn card_goal(
         Origin::Agent { agent, .. } if agent == owner => return None,
         Origin::Agent { agent, task } => (task.as_str(), agent.clone()),
         Origin::External if spec.later => (spec.work.as_deref()?, owner.to_string()),
+        Origin::External if !spec.outside.is_empty() => {
+            return Some((board::FIRST_GOAL.into(), spec.outside.clone()))
+        }
         Origin::External => return None,
     };
     let root = Inner::conversation_root(st, from).ok()?;
@@ -8023,6 +8065,11 @@ fn derived_title(words: &str) -> (String, String) {
 /// brief as its description, else both from the brief.
 fn card_words(spec: &TaskSpec) -> (String, String) {
     let brief = ark_runtime::scrub_text(spec.objective.trim());
+    // The mark says who asked, not what the work is.
+    let brief = brief
+        .strip_prefix(&outside_mark(&spec.outside))
+        .unwrap_or(&brief)
+        .to_string();
     let (title, note) = match spec.title.as_deref().map(str::trim) {
         Some(title) if !title.is_empty() => {
             let title = ark_runtime::scrub_text(title);

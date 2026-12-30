@@ -69,6 +69,7 @@ const base = {
     // What a read returns is what the data was when it started.
     const answer = method === "exchange_lines" ? structuredClone(state.lines)
       : method === "exchange_talk" ? structuredClone({ with: [ceo, params.b === "cso" ? cso : cmo], messages: state.talks[params.b] || [] })
+      : method === "agent_chats" ? structuredClone(state.chats || [])
       : {};
     const wait = method === "exchange_talk" && state.delays.length ? state.delays.shift() : state.delay;
     if (wait) await new Promise((ok) => setTimeout(ok, wait));
@@ -168,6 +169,57 @@ test("a turn that reached other agents has one quiet line, the others have none"
   assert.deepEqual(page.errors, []);
   await page.close();
 });
+
+// The parts a chat split its work into (board/evidence/parallel-chats-20261230).
+const splitChat = `state.chats = [{ id: "s", parts: [
+  { id: "p1", title: "Compare prices", state: "working", turn: "t2" },
+  { id: "p2", title: "Check stock", state: "needs_you", turn: "t2" },
+  { id: "p3", title: "Draft the note", state: "done", turn: "t2" },
+] }];
+state.opened = [];
+base.openAgentChat = (agent, at) => state.opened.push([agent, at]);
+window.mount({ exchanges: () => ({ ...window.target, session: "s" }) });`;
+async function openSplit(options = {}) {
+  const page = await open({ ...options, setup: splitChat, mount: false, wait: false });
+  await page.waitForSelector(".xpart");
+  return page;
+}
+
+test("each part has a line under the turn that made it", async () => {
+  const page = await openSplit();
+  const inTurn = page.locator(".turn").nth(1).locator(".xpart");
+  assert.deepEqual(await inTurn.evaluateAll((lines) => lines.map((line) => line.getAttribute("aria-label"))), ["Compare prices · Working", "Check stock · Needs you", "Draft the note · Done"]);
+  assert.equal(await page.locator(".xpart").count(), 3, "no other turn has them");
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("a click on a part's line opens the part's chat", async () => {
+  const page = await openSplit();
+  await page.locator(".xpart").nth(1).click();
+  assert.deepEqual(await page.evaluate(() => state.opened), [["ceo", { project: "p", conversation: "p2" }]]);
+  await page.close();
+});
+
+test("a part's line in focus keeps the focus when its state changes", async () => {
+  const page = await openSplit();
+  await page.locator(".xpart").first().focus();
+  await page.evaluate(() => { state.chats[0].parts[0].state = "done"; window.emitOrch(); });
+  await page.waitForSelector('.xpart[aria-label="Compare prices · Done"]');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.part), "p1");
+  await page.close();
+});
+
+for (const theme of ["light", "dark"]) {
+  for (const width of [1200, 390]) {
+    test(`the part lines read in ${theme} at ${width} px`, async () => {
+      const page = await openSplit({ theme, width });
+      await page.waitForTimeout(400);
+      await shot(page, `parts-chat-${theme}-${width}`);
+      await page.close();
+    });
+  }
+}
 
 test("hover raises the line to text and a press scales it to 0.98", async () => {
   const page = await open();

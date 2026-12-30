@@ -2644,6 +2644,61 @@ for (const [theme, width] of [["light", 1180], ["dark", 1180], ["light", 760]]) 
   }, { agents: liveRows(), theme, width }));
 }
 
+// An agent's own parts (board/evidence/parallel-chats-20261230): no rows, counted on their chat's.
+const partsOf = (...states) => states.map((state, i) => ({ id: `p-${i}`, title: ["Compare prices", "Check stock", "Draft the note"][i], state, turn: "t1" }));
+const partChat = (id, title, hours, extra = {}) => ({ id, title, updated_at: iso(hours * HOUR), turns: 2, running: null, asking: false, default: false, ...extra });
+/// The person's chat split in three, two other chats, and the three parts, newer than all of them.
+function splitWork(states, asking = false) {
+  const parts = partsOf(...states);
+  const mine = { default: true, asking, mark: asking ? "asking" : null, parts };
+  const conversations = { "b:Writer": [
+    partChat("w-0", "Letter", 1, mine),
+    partChat("w-1", "Garden plan", 2),
+    partChat("w-2", "Invoice", 2.5, { parts: partsOf("done", "done", "done") }),
+    ...parts.map((part) => partChat(part.id, part.title, 0.1, { part_of: "w-0", asking: part.state === "needs_you" })),
+  ] };
+  const live = states.some((state) => state === "working" || state === "needs_you") ? [{ id: "w-0", title: "Letter", asking, default: true, parts }] : [];
+  const agents = liveRows().map((row) => (row.name === "Writer" ? { ...row, state: live.length ? "running" : "idle", asking, running: live.length ? ["t8"] : [], live } : row));
+  return { conversations, agents };
+}
+const rowTitles = (page) => chatsOf(page, "b/Writer").locator(".agent-live-title").allTextContents();
+
+test("parts have no row of their own; their chat's row counts them while one works", () => fixture(async (page) => {
+  const chats = chatsOf(page, "b/Writer");
+  await chats.nth(2).waitFor();
+  assert.deepEqual(await rowTitles(page), ["Letter", "Garden plan", "Invoice"]);
+  assert.deepEqual(await chats.locator(".agent-live-parts").allTextContents(), ["3 parts, 1 done"], "the chat whose parts all ended says nothing");
+  assert.equal(await chats.nth(0).getAttribute("aria-label"), "Letter, 3 parts, 1 done, Writer, working");
+}, splitWork(["done", "working", "working"])));
+
+test("a chat whose parts all ended says nothing about them", () => fixture(async (page) => {
+  await chatsOf(page, "b/Writer").nth(2).waitFor();
+  assert.deepEqual(await rowTitles(page), ["Letter", "Garden plan", "Invoice"]);
+  assert.equal(await page.locator("#agents .agent-live-parts").count(), 0);
+}, splitWork(["done", "done", "done"])));
+
+test("a part that asks puts the needs-you mark on its chat's row", () => fixture(async (page) => {
+  const chats = chatsOf(page, "b/Writer");
+  await chats.nth(2).waitFor();
+  assert.deepEqual(await rowTitles(page), ["Letter", "Garden plan", "Invoice"]);
+  assert.equal(await chats.nth(0).getAttribute("data-mark"), "asking");
+  assert.equal(await chats.nth(0).locator(".agent-live-parts").textContent(), "3 parts, 1 done");
+}, splitWork(["done", "needs_you", "working"], true)));
+
+for (const theme of ["light", "dark"]) {
+  for (const width of [1200, 390]) {
+    test(`the row of a split chat reads in ${theme} at ${width} px`, () => fixture(async (page) => {
+      if (width < 900) {
+        await page.locator("#reveal-sidebar").click();
+        await page.locator('.app[data-drawer="open"]').waitFor();
+        await page.waitForTimeout(500);
+      }
+      await chatsOf(page, "b/Writer").nth(2).waitFor();
+      await shot(page, `parts-sidebar-${theme}-${width}`);
+    }, { ...splitWork(["done", "needs_you", "working"], true), theme, width }));
+  }
+}
+
 test("⌘1 to ⌘9 count agents, not their chats at work", () => fixture(async (page) => {
   await page.locator("#agents .agent-live-row").first().waitFor();
   const agents = await page.locator("#agents .agent-btn:not(.agent-live-row)").evaluateAll((buttons) => buttons.map((b) => b.dataset.key));

@@ -5,6 +5,7 @@
 ### Added
 
 - An agent can split a task over new chats of its own and join the results: up to 4 parts at once. They do no more than the chat they came from, and spend from its limit (ADR 0186).
+- A split task shows in its chat: one line per part that opens it, and "3 parts, 1 done" on the chat's row in the sidebar. The parts add no rows of their own.
 
 ### Changed
 

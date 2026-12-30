@@ -1355,7 +1355,7 @@ const waitingFirst = (chats) => [...chats].sort((a, b) => (RANK[a.mark] ?? 2) - 
 /// call answers for every agent, whichever chat is shown: an agent on another computer is asked there.
 async function agentChats(entry) {
   const rows = await transport.call("agent_chats", { agent: entry.name, project: entry.project });
-  return waitingFirst((Array.isArray(rows) ? rows : []).map(row => ({ id: row.id, title: row.title || "Untitled chat", updated_at: row.updated_at, default: !!row.default, turns: row.turns || 0, model: row.model,
+  return waitingFirst((Array.isArray(rows) ? rows : []).map(row => ({ id: row.id, title: row.title || "Untitled chat", updated_at: row.updated_at, default: !!row.default, turns: row.turns || 0, model: row.model, part_of: row.part_of, parts: row.parts,
     mark: row.asking ? "asking" : row.running ? "working" : null })));
 }
 

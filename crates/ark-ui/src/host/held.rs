@@ -21,6 +21,7 @@ use ark_interact::held::{self, HeldChat};
 use ark_interact::links::State;
 use serde_json::{json, Value};
 
+use super::agent_conversations::MessageInput;
 use super::Host;
 
 /// What this runtime knows of a held chat while it runs: kept in memory only.
@@ -724,22 +725,14 @@ impl Host {
                         "the resource location does not match its chat"
                     )));
                 }
-                // Words for work in progress carry no request id, so they do not cross (ADR
-                // 0170): they go as a task of their own, which the agent takes next.
+                // Words for work in progress do not cross (ADR 0170): they go as a task of
+                // their own, which the agent takes next.
                 let message = params["operation"]["kind"] == "message_agent";
                 let operation = if message {
-                    let input = &params["operation"]["input"];
-                    let mut task = json!({ "objective": input["text"] });
-                    for key in ["thread", "context"] {
-                        if let Some(value) = input.get(key) {
-                            task[key] = value.clone();
-                        }
+                    match MessageInput::parse(&params["operation"]["input"]) {
+                        Ok(input) => input.into_task(),
+                        Err(refused) => return Some(Err(refused.into())),
                     }
-                    json!({ "kind": "submit_task", "input": {
-                        "agent": input["agent"],
-                        "request_id": uuid::Uuid::new_v4().simple().to_string(),
-                        "task": task,
-                    } })
                 } else {
                     params["operation"].clone()
                 };

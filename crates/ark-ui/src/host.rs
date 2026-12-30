@@ -52,7 +52,7 @@ use crate::resource::{
     ResourceAuthority, ResourceKind, ResourceLocation, ResourceOperation, ResourceOperationKind,
     ResourceRef, ResourceSubscribers,
 };
-use agent_conversations::thread_of;
+use agent_conversations::MessageInput;
 use ark_interact::activity::describe;
 use ark_interact::ark_orchestrate::{AgentSpec, Orchestrator, TaskSpec};
 use ark_interact::inspect::{
@@ -5041,28 +5041,22 @@ impl Host {
                     O::SuspendAgent => Control::Suspend { agent: s("agent") },
                     O::ResumeAgent => Control::Resume { agent: s("agent") },
                     O::TerminateAgent => Control::Terminate { agent: s("agent") },
-                    O::MessageAgent => match input.get("context") {
-                        None => Control::Message {
-                            agent: s("agent"),
-                            text: s("text"),
-                            thread: thread_of(&input)?,
-                        },
-                        Some(context) => {
-                            let context = context
-                                .as_str()
-                                .ok_or_else(|| anyhow::anyhow!("message context must be text"))?;
-                            anyhow::ensure!(
-                                context.len() <= ark_runtime::steer::MAX_STEERING_CONTEXT,
-                                "message context exceeds its size limit"
-                            );
-                            Control::MessageWithContext {
-                                agent: s("agent"),
-                                text: s("text"),
-                                context: context.into(),
-                                thread: thread_of(&input)?,
-                            }
+                    O::MessageAgent => {
+                        let message = MessageInput::parse(&input)?;
+                        match message.context {
+                            None => Control::Message {
+                                agent: message.agent,
+                                text: message.text,
+                                thread: message.thread,
+                            },
+                            Some(context) => Control::MessageWithContext {
+                                agent: message.agent,
+                                text: message.text,
+                                context,
+                                thread: message.thread,
+                            },
                         }
-                    },
+                    }
                     _ => unreachable!(),
                 };
                 match self.control_on(&o, control).await? {

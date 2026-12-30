@@ -106,7 +106,9 @@ is not open to a computer that joined".
 
 | Part | Decision |
 |---|---|
-| The window | For a chat held on another computer it sends the words as `submit_task` with a new request id, the same `thread` and `context`, and answers `delivered: false` ("Saved for `<name>`'s next task"). The agent takes it after the work in progress |
+| The window | For a chat held on another computer it sends the words as `submit_task` with the same `thread` and `context`, and answers `delivered: false` ("Saved for `<name>`'s next task"). The agent takes it after the work in progress. A send that fails answers its error |
+| A repeat | `message_agent` takes an optional `request_id`, as `submit_task` does. The window reuses it when the person sends the same words again, so a lost reply does not run them twice. Without one (an older window) each send gets a new id. A local message ignores it |
+| Whose turn | A crossed message is the person's turn, as any `submit_task` of theirs (`remember_turn`, ADR 0140) |
 | Scope | Unchanged. `message_agent` stays refused to a member and to a hub, so another computer's words still never join a turn that may use the Vault (ADR 0179) |
 
 The rest of a chat (graph, schedules, a task and its calls, Recent chats, resume) crosses under

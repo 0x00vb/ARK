@@ -3185,9 +3185,50 @@ async fn the_chat_of_a_team_agent_works_from_the_window_as_a_local_one() {
             .await,
             "{name}: the chat is in Recent chats: {chats}"
         );
+        // The reply was lost and the person sends it again: the same id, the same one task.
+        let again = json!({ "agent": name, "text": "send the report once", "request_id": "m1" });
+        done("message_agent", again.clone()).await;
+        done("message_agent", again).await;
+        let tasks = async || {
+            done("graph", json!({})).await["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|t| t.to_string().contains("send the report once"))
+                .count()
+        };
+        assert!(until(30, async || tasks().await > 0).await, "{name}");
+        assert_eq!(tasks().await, 1, "{name}: sent twice, run once");
+
+        // What did not arrive is an error, never "saved".
+        for (input, said) in [
+            (
+                json!({ "agent": "nobody", "text": "hello", "request_id": "m2" }),
+                "nobody",
+            ),
+            (json!({ "agent": name }), "not a message"),
+            (json!({ "agent": name, "text": " " }), "needs text"),
+            (
+                json!({ "agent": name, "text": "hi", "request_id": "" }),
+                "request is required",
+            ),
+        ] {
+            let error = op("message_agent", input).await.expect_err(said);
+            assert!(error.to_string().contains(said), "{name}: {error}");
+        }
+
         done("cancel_task", json!({ "task": sent["task"] })).await;
         done("resume_agent", json!({ "agent": name })).await;
     }
+
+    // The window's own agent takes the same input.
+    let own = project_call(
+        &t.a,
+        "message_agent",
+        json!({ "agent": "mine", "text": "and here", "request_id": "m3" }),
+    )
+    .await;
+    assert!(own["delivered"].is_boolean(), "{own}");
 }
 
 /// A member hears the output of the Terminals it opened, never those another computer opened.

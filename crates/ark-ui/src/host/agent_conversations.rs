@@ -504,12 +504,77 @@ impl Host {
     }
 }
 
-/// The optional `thread` of a call: one of the agent's conversations.
-pub(crate) fn thread_of(input: &Value) -> anyhow::Result<Option<String>> {
-    match &input["thread"] {
-        Value::Null => Ok(None),
-        Value::String(t) if !t.is_empty() && t.len() <= 128 => Ok(Some(t.clone())),
-        _ => anyhow::bail!("a conversation is named by its id"),
+/// The input of `message_agent`: the person's words for an agent's work in progress.
+#[derive(serde::Deserialize)]
+pub(crate) struct MessageInput {
+    pub(crate) agent: String,
+    pub(crate) text: String,
+    pub(crate) thread: Option<String>,
+    pub(crate) context: Option<String>,
+    /// The window's id of this send, reused when the person sends it again. It tells a
+    /// repeat apart on the computer the message crosses to.
+    pub(crate) request_id: Option<String>,
+}
+
+/// Why a message is refused.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum MessageRefusal {
+    #[error("that is not a message: {0}")]
+    Shape(#[from] serde_json::Error),
+    #[error("a message needs an agent")]
+    Agent,
+    #[error("a message needs text")]
+    Text,
+    #[error("a conversation is named by its id")]
+    Thread,
+    #[error("message context exceeds its size limit")]
+    Context,
+    #[error("a bounded message request is required")]
+    Request,
+}
+
+impl MessageInput {
+    pub(crate) fn parse(input: &Value) -> Result<Self, MessageRefusal> {
+        let message: Self = serde::Deserialize::deserialize(input)?;
+        let id = |id: &Option<String>| {
+            id.as_ref()
+                .is_none_or(|id| !id.is_empty() && id.len() <= 128)
+        };
+        if message.agent.is_empty() {
+            Err(MessageRefusal::Agent)
+        } else if message.text.trim().is_empty() {
+            Err(MessageRefusal::Text)
+        } else if !id(&message.thread) {
+            Err(MessageRefusal::Thread)
+        } else if message
+            .context
+            .as_ref()
+            .is_some_and(|c| c.len() > ark_runtime::steer::MAX_STEERING_CONTEXT)
+        {
+            Err(MessageRefusal::Context)
+        } else if !id(&message.request_id) {
+            Err(MessageRefusal::Request)
+        } else {
+            Ok(message)
+        }
+    }
+
+    /// The message as a task of its own, for an agent on another computer: it has a request
+    /// id, so it can cross (ADR 0170).
+    pub(crate) fn into_task(self) -> Value {
+        let mut task = serde_json::json!({ "objective": self.text });
+        if let Some(thread) = self.thread {
+            task["thread"] = thread.into();
+        }
+        if let Some(context) = self.context {
+            task["context"] = context.into();
+        }
+        let request = self
+            .request_id
+            .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+        serde_json::json!({ "kind": "submit_task", "input": {
+            "agent": self.agent, "request_id": request, "task": task,
+        } })
     }
 }
 

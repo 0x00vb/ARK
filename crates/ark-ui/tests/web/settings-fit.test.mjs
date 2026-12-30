@@ -148,3 +148,19 @@ test("every Settings section fits a narrow screen", async () => {
   }
   assert.deepEqual(found, []);
 });
+
+test("the cards of a Settings page keep one gap between them", async () => {
+  for (const [width, touch] of [[390, true], [1180, false]]) {
+    await fixture({ width, touch }, async (page) => {
+      for (const section of ["computers", "devices"]) {
+        await visit(page, [section, section]);
+        const gaps = await page.locator(`.settings-section[data-id="${section}"]`).evaluate((el) => {
+          const cards = [...el.querySelectorAll(".plugin-list")].map((c) => c.getBoundingClientRect()).filter((r) => r.height);
+          return cards.slice(1).map((r, i) => Math.round(r.top - cards[i].bottom));
+        });
+        assert.ok(gaps.length, `${width} ${section}: two cards`);
+        assert.deepEqual(gaps, gaps.map(() => 12), `${width} ${section}`);
+      }
+    });
+  }
+});

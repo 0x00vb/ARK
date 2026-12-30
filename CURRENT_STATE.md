@@ -1,3 +1,14 @@
+# Core 0.86.0: agents take fewer steps, and a failed step says what to do next (2026-12-30)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.86.0 (2026-12-30), over v0.85.0 |
+| Asked | The owner: agents that work well and do not run without end |
+| Change | `CHANGELOG.md` 0.86.0 |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit |
+| Limits | The benchmark has fixed replies, so it shows cost and not fewer steps |
+| Not verified | Fewer steps on real tasks (measured from the store after a day), a live model |
+
 # Core 0.85.0: agents kept on a chosen computer, steps in plain words (2026-12-30)
 
 | Item | State |

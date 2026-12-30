@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.86.0] - 2026-12-30
+
 ### Breaking
 
 - `ark_runtime::per_agent::Owner` has a new field, `browser`: whether the model has `browser.open`.

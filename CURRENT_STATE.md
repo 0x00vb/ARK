@@ -1,3 +1,14 @@
+# Core 0.88.0: a phone reads and changes tasks, who needs you comes first, files with keys stay home (2026-12-30)
+
+| Item | State |
+|---|---|
+| Latest tag | v0.88.0 (2026-12-30), over v0.87.0 |
+| Asked | The owner: keep releasing what is ready, everything like localhost, the same on every client |
+| Change | `CHANGELOG.md` 0.88.0 |
+| Checks | `ARK_UI_PAGE_TESTS=1 scripts/ci.sh` on the release commit |
+| Limits | Tasks of linked computers are not on the phone yet; on a computer so slow that its AI programs take over 8 seconds to answer, moving an agent waits and tries again before it says why not; a crash between a hand-over and its receipt can start a second run |
+| Not verified | A real iPhone on protocol 1.16, two real computers, a live model |
+
 # Core 0.87.0: an agent splits its work, more work at once, and no agent refuses another's commands (2026-12-30)
 
 | Item | State |

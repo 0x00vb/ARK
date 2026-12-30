@@ -126,6 +126,8 @@ reason, never a silent skip.
 | Typed enums over status strings | Keep the serde names, so stored data and the protocol do not change | `TaskState`, `WorkState` | review |
 | One scale on the page | Text is 11, 12, 13, 14, 15, 16 (touch fields), 17, 20 or 24 px; corners are 2 (lines), 4, 6, 8, 10, 12, 14, 16, 22 px (composer) or round; motion uses `var(--ease)` | `web/app.css` | `hygiene.sh` (sizes, corners), review |
 | No dead code | Delete it; never comment it out or keep it "for later" | | clippy `-D warnings`, review |
+| No function grows past 200 lines | A function over 200 lines in `crates/*/src` may not grow, and no new one appears. When one gets shorter, lower its number | `ALLOW_LONG` | `hygiene.sh` |
+| No unnamed CSS class | A class of `web/app.css` is named by a page, a script or Rust source, or is in the list with a reason. A test does not count | `ALLOW_CSS` | `hygiene.sh` |
 | No dashes in docs | The writing style below, in `AGENTS.md` and `docs/` | | `hygiene.sh` |
 
 ## Writing style (docs, comments, commit messages, reports)

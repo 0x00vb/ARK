@@ -41,6 +41,51 @@ crates/ark-ui/web/js/destination.js|c.mark === "asking"|mark is the attention wo
 crates/ark-ui/web/js/board.js|t.state === "running"|debt: a task state word, send it from state_view.rs
 '
 
+# Rule 8: functions over 200 lines today, "path|name|lines". Only lower a number or delete a line.
+ALLOW_LONG='
+crates/ark-bench/src/workload.rs|run|211
+crates/ark-computer/src/lib.rs|run|295
+crates/ark-files/src/formula.rs|call|297
+crates/ark-interact/src/team.rs|check|397
+crates/ark-interact/src/team.rs|apply|221
+crates/ark-interact/src/trace.rs|entry|235
+crates/ark-interact/src/work.rs|view|203
+crates/ark-orchestrate/src/conversation_tests.rs|work_contexts_isolate_state_and_explicit_files_and_survive_reopen_and_compaction|219
+crates/ark-orchestrate/src/orchestrator.rs|load|273
+crates/ark-orchestrate/src/orchestrator.rs|spawn_record_of|222
+crates/ark-orchestrate/src/orchestrator.rs|attempt|804
+crates/ark-orchestrate/src/orchestrator/admission.rs|try_admit_work_context|454
+crates/ark-orchestrate/src/tools.rs|run|469
+crates/ark-runtime/src/harness.rs|ask_inner|1253
+crates/ark-runtime/src/harness.rs|handle_meta|237
+crates/ark-store/src/lib.rs|compare_put_records_impl|393
+crates/ark-ui/src/desktop.rs|run|211
+crates/ark-ui/src/host.rs|apply_client_mutation|353
+crates/ark-ui/src/host.rs|resource_basics|590
+crates/ark-ui/src/host.rs|resource_work|409
+crates/ark-ui/src/host.rs|resource_more|515
+crates/ark-ui/src/host.rs|own_call|1258
+crates/ark-ui/src/host.rs|chat_call|392
+crates/ark-ui/src/host/copying.rs|copy_call|275
+crates/ark-ui/src/host/copying.rs|place_bring|274
+crates/ark-ui/src/host/held.rs|held_route|571
+crates/ark-ui/src/native_push.rs|http_registration_surface|250
+crates/ark-ui/src/serve.rs|handle|2326
+'
+
+# Rule 9: classes of web/app.css that no file names whole, "class|reason". "x-*" allows a prefix.
+ALLOW_CSS='
+status-*|built as status-${c.status} in js/conversation.js
+tone-*|built as tone-${tone} in js/conversation.js
+tk-*|built as tk-${cls} in js/highlight.js
+market-state|used by ark-desktop ui (blender.js, games.js, design/plugin.mjs)
+settings-add|used by ark-desktop ui/models.js
+game-plugin-actions|used by ark-desktop ui (games.js, blender.js, kits.js)
+game-plugin-connect|used by ark-desktop ui/games.js
+auto-icon|sized with the icon buttons; the controls tests of ARK and ark-desktop measure it
+work-questions|the docked box of questions pane.js takes from a view; project-work.test.mjs builds it
+'
+
 fails=0
 report() {
   if [ -n "$1" ]; then
@@ -169,6 +214,86 @@ report "$(SKIP_TESTS=1 scan "a link's read timing out is the TimedOut type (link
 report "$(scan 'a text size or a corner off the scale' \
   'font-size:[[:space:]]*([0-9]*\.[0-9]+|[0-9]|10|18|19|2[1-35-9]|[3-9][0-9])px|border-radius:[[:space:]]*([013579]|1[135789]|2[013-9]|[3-9][0-9])px' \
   '' crates/ark-ui/web/app.css)"
+
+# 8. A function over 200 lines does not grow, and no new one appears. The end of a function is
+# the first closing brace at its own indent, which holds for rustfmt output.
+long_functions() {
+  ALLOW="$ALLOW_LONG" node - <<'JS'
+const fs = require("fs");
+const allow = {};
+for (const line of process.env.ALLOW.split("\n").filter(Boolean)) {
+  const [path, name, lines] = line.split("|");
+  (allow[`${path}|${name}`] ||= []).push(Number(lines));
+}
+const found = {};
+for (const crate of fs.readdirSync("crates")) {
+  const src = `crates/${crate}/src`;
+  if (!fs.existsSync(src)) continue;
+  for (const file of fs.readdirSync(src, { recursive: true })) {
+    if (!file.endsWith(".rs")) continue;
+    const path = `${src}/${file.replaceAll("\\", "/")}`;
+    const text = fs.readFileSync(path, "utf8").split(/\r?\n/);
+    for (let i = 0; i < text.length; i++) {
+      const start = /^(\s*)(?:pub(?:\([^)]*\))? )?(?:(?:const|async|unsafe|extern "[^"]*") )*fn (\w+)/.exec(text[i]);
+      if (!start) continue;
+      let open = i;
+      while (open < text.length - 1 && !/[{;}]\s*(\/\/.*)?$/.test(text[open])) open++;
+      if (!/\{\s*(\/\/.*)?$/.test(text[open])) continue;
+      let end = open + 1;
+      while (end < text.length && text[end] !== `${start[1]}}`) end++;
+      const lines = end - i + 1;
+      if (lines > 200) (found[`${path}|${start[2]}`] ||= []).push({ lines, at: `${path}:${i + 1}` });
+    }
+  }
+}
+for (const key of new Set([...Object.keys(allow), ...Object.keys(found)])) {
+  const [path, name] = key.split("|");
+  const listed = (allow[key] || []).sort((a, b) => b - a);
+  const now = (found[key] || []).sort((a, b) => b.lines - a.lines);
+  for (let i = 0; i < Math.max(listed.length, now.length); i++) {
+    const was = listed[i], is = now[i];
+    if (!is) console.log(`${path}: ${name} is not over 200 lines any more: delete its line from ALLOW_LONG`);
+    else if (!was) console.log(`${is.at}: ${name} has ${is.lines} lines, over 200: split it`);
+    else if (is.lines > was) console.log(`${is.at}: ${name} grew from ${was} to ${is.lines} lines: a long function may not grow`);
+    else if (is.lines < was) console.log(`${is.at}: ${name} is down to ${is.lines} lines: lower its ${was} in ALLOW_LONG`);
+  }
+}
+JS
+}
+found=$(long_functions)
+report "$found"
+
+# 9. Every class web/app.css styles is named by some page, script or Rust source. A name in a
+# test does not count.
+unnamed_classes() {
+  ALLOW="$ALLOW_CSS" node - <<'JS'
+const fs = require("fs");
+const sheet = "crates/ark-ui/web/app.css";
+const allow = process.env.ALLOW.split("\n").filter(Boolean).map((l) => l.split("|")[0]);
+const named = new Set();
+for (const file of fs.readdirSync("crates", { recursive: true })) {
+  const path = file.replaceAll("\\", "/");
+  if (!/\.(js|mjs|html|rs)$/.test(path) || /(^|\/)(tests|target|node_modules)\//.test(path)) continue;
+  for (const word of fs.readFileSync(`crates/${path}`, "utf8").match(/[\w-]+/g) || []) named.add(word);
+}
+// Comments, strings and url() hold dots that are not classes; the line count stays.
+const blank = (m) => m.replace(/[^\n]/g, " ");
+const css = fs.readFileSync(sheet, "utf8").replace(/\/\*[\s\S]*?\*\/|url\([^)]*\)|"[^"\n]*"|'[^'\n]*'/g, blank);
+const seen = new Set();
+for (const selector of css.matchAll(/[^{};]+(?=\{)/g)) {
+  for (const found of selector[0].matchAll(/\.(-?[A-Za-z_][\w-]*)/g)) {
+    const name = found[1];
+    if (seen.has(name) || named.has(name)) continue;
+    seen.add(name);
+    if (allow.some((a) => (a.endsWith("*") ? name.startsWith(a.slice(0, -1)) : name === a))) continue;
+    const line = css.slice(0, selector.index + found.index).split("\n").length;
+    console.log(`${sheet}:${line}: no file names the class .${name}: delete it or add it to ALLOW_CSS`);
+  }
+}
+JS
+}
+found=$(unnamed_classes)
+report "$found"
 
 if [ "$fails" -gt 0 ]; then
   printf 'hygiene: %s violation(s). The rules are in AGENTS.md, "Code rules".\n' "$fails"

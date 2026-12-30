@@ -21,6 +21,7 @@
 
 ### Fixed
 
+- Signing in with a login of the Vault: a frame of another site that the page already had open is held before ARK types the password. A page made to send its form into such a frame could get the password out to that site, when the computer was slow.
 - A command that begins with `(`, a comment or a shell word such as `setopt` runs, instead of the answer that it is not installed.
 - Agents are now told to wait for a long command on the command itself, which answers the moment it ends, and not with a fixed pause of up to 15 minutes.
 - A new chat, another chat or another project chosen while ARK’s latest chat is still opening stays on screen: the late one no longer replaces it.

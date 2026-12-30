@@ -426,28 +426,40 @@ impl Page {
         };
         self.hold(&self.session).await?;
         let leaked = AtomicBool::new(false);
+        // A frame open before is heard of only now. It is held before `work` types: a form sent
+        // to a frame nothing holds would go unjudged.
+        if let Err(why) = self
+            .judge_waiting(&mut held, &top, site, typed, &leaked)
+            .await
+        {
+            held.close().await;
+            return Err(why);
+        }
+        // Judging ends with a whole pass that began after `work` did: letting go lets through
+        // what still waits, and a request taken up is always answered.
+        let finished = AtomicBool::new(false);
+        let work = async {
+            let done = work.await;
+            finished.store(true, Ordering::SeqCst);
+            done
+        };
         let judge = async {
             loop {
-                if let Err(why) = self
-                    .judge_waiting(&mut held, &top, site, typed, &leaked)
-                    .await
-                {
-                    break why;
+                let last = finished.load(Ordering::SeqCst);
+                self.judge_waiting(&mut held, &top, site, typed, &leaked)
+                    .await?;
+                if last {
+                    return Ok(());
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         };
-        let done = tokio::select! {
-            done = work => Ok(done),
-            why = judge => Err(why),
-        };
-        // Letting go lets through what still waits, so that is judged first.
-        let judged = match done {
-            Ok(done) => self
-                .judge_waiting(&mut held, &top, site, typed, &leaked)
-                .await
-                .map(|()| done),
-            Err(why) => Err(why),
+        let judged = {
+            tokio::pin!(judge);
+            tokio::select! {
+                done = work => judge.await.map(|()| done),
+                Err(why) = &mut judge => Err(why),
+            }
         };
         let done = match judged {
             Ok(done) => {
@@ -493,8 +505,8 @@ struct Intercept {
 
 impl Intercept {
     async fn off(mut self) {
-        self.on = false;
         let_go(&self.page.chrome, &self.sessions).await;
+        self.on = false;
         // An account's page had it on before.
         if self.page.account.is_none() {
             let off = self

@@ -283,7 +283,13 @@ async fn a_form_turned_to_get_puts_the_password_in_no_address() {
 async fn a_form_aimed_at_a_new_window_or_a_frame_elsewhere_gets_nothing() {
     let w = world().await;
     let browser = w.browser();
-    for (path, before) in [("/popup", 0), ("/popup-clicked", 0), ("/into-frame", 1)] {
+    for (path, before) in [
+        ("/popup", 0),
+        ("/popup-clicked", 0),
+        ("/into-frame", 1),
+        // The frame of the page before, and the 31 of this one.
+        ("/into-frames", 32),
+    ] {
         let read = open(&browser, path).await;
         let more = read["elements"]
             .as_array()
@@ -347,9 +353,15 @@ async fn a_page_that_never_stops_asking_is_closed() {
         *w.kept.stopped.lock().unwrap(),
         Some(SignInStop::Unfinished)
     );
-    // What was let go before is still on its way.
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let asked = w.site.asked(HOST);
+    // What was let go before is still on its way, and a busy computer takes a while to close it.
+    let mut asked = usize::MAX;
+    for _ in 0..15 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if asked == w.site.asked(HOST) {
+            break;
+        }
+        asked = w.site.asked(HOST);
+    }
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(w.site.asked(HOST), asked, "the page is gone");
     assert!(

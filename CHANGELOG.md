@@ -13,6 +13,7 @@
 - The approval of a kept command shows every line of it, as written, never cut.
 - An opened step shows what it did and what came back; the action's name, its arguments and its full output are one press away, under "Details".
 - The client API (protocol 1.13) lists an agent chat's `/` commands and runs `compact` and `skills`, so a phone app can offer them.
+- A subscription agent keeps its provider session up to three quarters of the model's window (64k to 200k tokens), not 64k: a long task reads the same things again less often. Each call of a long session is billed for more tokens, most of them cached. `ARK_SESSION_MAX_CONTEXT` still sets the limit.
 
 ## [0.84.0] - 2026-12-30
 

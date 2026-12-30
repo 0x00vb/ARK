@@ -201,7 +201,7 @@ flowchart LR
 | Mechanism | Module |
 |---|---|
 | Request assembled under a token budget from whole rounds; old rounds drop in chunks and leave a ledger of their calls; the task frame is pinned and never dropped (ADR 0050) | `ark-runtime::budget` |
-| The budget is a quarter of the reasoning model's window (6,000 to 48,000; a vendor session's window is its 64k rotation limit) unless the app sets one | `budget::budget_for`, `Provider::context_window` |
+| The budget is a quarter of the reasoning model's window (6,000 to 48,000; a vendor session's window is its rotation limit) unless the app sets one | `budget::budget_for`, `Provider::context_window` |
 | A turn after an unfinished one keeps that one's goal and adds the new message; the goal is stored with the turn | `session::Goal`, `Turn::goal` |
 | Tool output distilled to an evidence card; full rows read on demand | `distill`, `evidence` |
 | A compact action index; a schema is loaded only when needed | `catalog`, `capmap` |

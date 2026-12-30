@@ -91,7 +91,7 @@ rotates before its context passes the limit and rehydrates from ARK's own reques
 | Variable | Default | Meaning |
 |---|---|---|
 | `ARK_SESSION_REUSE` | `1` | `0`: every call opens a fresh vendor session |
-| `ARK_SESSION_MAX_CONTEXT` | `64000` | rotate before the vendor context passes this many tokens |
+| `ARK_SESSION_MAX_CONTEXT` | three quarters of the model's window, 64,000 to 200,000 | rotate before the vendor context passes this many tokens |
 | `ARK_SESSION_MAX_TURNS` | `100` | rotate after this many calls in one vendor session |
 | `ARK_SESSION_IDLE_S` | `1800` | `sweep_idle` releases a session unused this long |
 | `ARK_SESSION_KEEP_FILES` | `0` | `1`: keep the vendor's file of a session ARK let go |

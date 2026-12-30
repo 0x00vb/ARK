@@ -157,3 +157,12 @@ JSON object route has the same property. Each call still goes through the regist
 name fails) and the approvals of its tool. Test: `cli.rs`
 `opencode_calls_in_deepseeks_markup_come_back_as_ark_calls`.
 
+
+## Amendment (2026-12-30): a vendor session rotates by its model's window
+
+| Part | Detail |
+|---|---|
+| Problem | Every vendor session rotated at 64k tokens, so a model with a 200k window got a request budget of 16,000. About 12,000 of it is fixed, and 2,000 to 3,600 were left for what the agent had read. Measured on the owner's tasks: 17 rotations in 82 steps, and the same files read again after each |
+| Decision | The limit is three quarters of the model's window, never under 64k nor over 200k (`SessionPolicy::rotate_at`). A model with a small or unknown window keeps 64k. A limit set by hand wins |
+| Cost | Each call of a long session is billed for more tokens, most of them cached. It pays when the agent takes fewer steps |
+| Not decided | Whether 200k is the right most for a 1M window |

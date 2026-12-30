@@ -181,7 +181,8 @@ pub struct SessionPolicy {
     /// Keep vendor sessions between calls. Off: every call opens a new one (the old
     /// stateless behavior).
     pub reuse: bool,
-    /// Rotate before a call would take the vendor's context past this many tokens.
+    /// Rotate before a call would take the vendor's context past this many tokens. `0`, the
+    /// default, follows the model (see [`SessionPolicy::rotate_at`]).
     pub max_context_tokens: u32,
     /// Rotate after this many calls in one vendor session.
     pub max_turns: u32,
@@ -197,7 +198,7 @@ impl Default for SessionPolicy {
     fn default() -> Self {
         SessionPolicy {
             reuse: true,
-            max_context_tokens: 64_000,
+            max_context_tokens: 0,
             max_turns: 100,
             idle_secs: 30 * 60,
             keep_files: false,
@@ -206,6 +207,17 @@ impl Default for SessionPolicy {
 }
 
 impl SessionPolicy {
+    /// Where a thread on a model with this window rotates. A limit set by hand wins.
+    /// Otherwise three quarters of the window: rotating early made agents read again what
+    /// they had already read. Never under 64k, and never over 200k, since each call is
+    /// billed for the whole thread.
+    pub fn rotate_at(&self, window: Option<u32>) -> u32 {
+        match self.max_context_tokens {
+            0 => window.map_or(64_000, |w| (w / 4 * 3).clamp(64_000, 200_000)),
+            set => set,
+        }
+    }
+
     /// The default, overridden by `ARK_SESSION_REUSE` (`0` turns reuse off),
     /// `ARK_SESSION_MAX_CONTEXT`, `ARK_SESSION_MAX_TURNS`, `ARK_SESSION_IDLE_S` and
     /// `ARK_SESSION_KEEP_FILES` (`1` keeps the vendor's files).
@@ -515,7 +527,7 @@ impl ManagedSession {
                 SessionState::Closed
             },
             context_tokens: r.context_tokens,
-            max_context_tokens: self.policy.max_context_tokens,
+            max_context_tokens: self.policy.rotate_at(self.backend.context_window()),
             turns: r.turns,
             calls: r.calls,
             opens: r.opens,
@@ -625,7 +637,9 @@ impl ManagedSession {
             messages: fresh,
             tools: tools.to_vec(),
         };
-        if r.context_tokens + delta.tokens() > self.policy.max_context_tokens {
+        if r.context_tokens + delta.tokens()
+            > self.policy.rotate_at(self.backend.context_window())
+        {
             return Plan::Open(OpenReason::ContextFull);
         }
         Plan::Resume(delta)
@@ -851,7 +865,7 @@ impl Provider for ManagedSession {
         if !self.policy.reuse {
             return w;
         }
-        w.map(|w| w.min(self.policy.max_context_tokens))
+        w.map(|w| w.min(self.policy.rotate_at(Some(w))))
     }
 
     fn describe(&self) -> String {
@@ -1153,7 +1167,8 @@ impl SubscriptionRuntime {
             },
             vendor: r.vendor.clone(),
             context_tokens: r.context_tokens,
-            max_context_tokens: self.inner.policy.max_context_tokens,
+            // The model of a lane not loaded yet has no known window here.
+            max_context_tokens: self.inner.policy.rotate_at(None).max(r.context_tokens),
             turns: r.turns,
             calls: r.calls,
             opens: r.opens,

@@ -73,10 +73,27 @@ impl SessionBackend for Backend {
 
 #[tokio::test]
 async fn a_vendor_session_is_sized_by_its_rotation_limit() {
-    // Each call is billed for the whole vendor thread, which rotates at 64k by default.
+    // With no limit set, the thread rotates at three quarters of the model's window.
     let rt = SubscriptionRuntime::builder().build();
-    let s = rt.session_with("a", Arc::new(Backend(Some(272_000)))).await;
+    let s = rt.session_with("a", Arc::new(Backend(Some(200_000)))).await;
+    assert_eq!(s.context_window(), Some(150_000));
+    // A very large window stops at 200k.
+    let s = rt
+        .session_with("g", Arc::new(Backend(Some(1_000_000))))
+        .await;
+    assert_eq!(s.context_window(), Some(200_000));
+    // A window under that floor keeps the old 64k limit.
+    let s = rt.session_with("e", Arc::new(Backend(Some(80_000)))).await;
     assert_eq!(s.context_window(), Some(64_000));
+    // A limit set by hand wins over the window.
+    let set = SubscriptionRuntime::builder()
+        .policy(SessionPolicy {
+            max_context_tokens: 50_000,
+            ..Default::default()
+        })
+        .build();
+    let s = set.session_with("f", Arc::new(Backend(Some(200_000)))).await;
+    assert_eq!(s.context_window(), Some(50_000));
     // A smaller window than the limit is the window.
     let s = rt.session_with("b", Arc::new(Backend(Some(32_000)))).await;
     assert_eq!(s.context_window(), Some(32_000));

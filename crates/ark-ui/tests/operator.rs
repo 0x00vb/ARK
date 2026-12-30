@@ -57,7 +57,7 @@ fn saves(store: &Path) -> usize {
     std::fs::read_to_string(store.join("saves")).map_or(0, |s| s.len())
 }
 
-/// Does what the last message says (SAVE, TELL, HANG), else answers "Here.".
+/// Does what the last message says (SAVE, TELL, HANG, EMPTY), else answers "Here.".
 fn answer(req: &Recorded) -> Completion {
     let done = |content: &str| Completion {
         content: content.into(),
@@ -73,6 +73,9 @@ fn answer(req: &Recorded) -> Completion {
         return done("Done with it.");
     }
     let text = &req.messages[last].content;
+    if text.contains("EMPTY") || text.contains("reply was empty") {
+        return done("");
+    }
     let (name, arguments) = if text.contains("SAVE") {
         ("notes.save", json!({}))
     } else if text.contains("HANDOFF") {
@@ -788,6 +791,54 @@ async fn work_from_outside_sends_no_messages_into_other_work() {
     assert!(text.contains("sends no messages"), "{text}");
 }
 
+/// Two pieces of work for one agent run at once, each in a chat of its own, and work after
+/// them uses a chat that is free.
+#[tokio::test]
+async fn an_agent_does_several_tasks_of_a_program_at_once() {
+    let (host, dir, token) = runtime().await;
+    let mine = program(dir.path(), &token);
+    set(&mine, json!({ "agents": [{ "name": "a" }] }))
+        .await
+        .unwrap();
+    let first = send(&mine, "a", "say it").await;
+    team(
+        &mine,
+        json!({ "op": "result", "task": first, "wait_secs": 20 }),
+    )
+    .await
+    .unwrap();
+    let one = send(&mine, "a", "HANG").await;
+    let two = send(&mine, "a", "HANG again").await;
+    let mut seen = vec![];
+    for _ in 0..200 {
+        seen.clear();
+        for task in [&first, &one, &two] {
+            seen.push(window(&host, "task", json!({ "task": task })).await["task"].clone());
+        }
+        if seen[1]["state"] == "running" && seen[2]["state"] == "running" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(seen[1]["state"], "running", "{}", seen[1]);
+    assert_eq!(seen[2]["state"], "running", "{}", seen[2]);
+    assert_eq!(
+        seen[0]["thread"], seen[1]["thread"],
+        "a free chat is used again"
+    );
+    assert_ne!(seen[1]["thread"], seen[2]["thread"]);
+    // The sidebar shows each at work, named by the work it does now and not by who sent it.
+    let rows = window(&host, "agents", json!({ "all": true })).await;
+    let mut titles: Vec<&str> = rows[0]["live"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|chat| chat["title"].as_str().unwrap())
+        .collect();
+    titles.sort();
+    assert_eq!(titles, ["HANG", "HANG again"]);
+}
+
 #[tokio::test]
 async fn a_result_waits_at_most_fifty_seconds() {
     let (_host, dir, token) = runtime().await;
@@ -994,6 +1045,22 @@ async fn a_program_sets_up_a_team_and_reads_its_work_over_mcp() {
         .tool("get_result", json!({ "task": sent["task"] }))
         .await;
     assert_eq!(built["state"], "done", "{built}");
+    assert!(built.get("not_finished").is_none(), "{built}");
+
+    // A model that only sends empty replies did not do the work, and the program hears it.
+    let sent = mcp
+        .tool(
+            "send_task",
+            json!({ "project": "Startup", "agent": "B", "task": "EMPTY" }),
+        )
+        .await;
+    let stopped = mcp
+        .tool("get_result", json!({ "task": sent["task"] }))
+        .await;
+    assert_eq!(
+        stopped["not_finished"], "It stopped here before it was done.",
+        "{stopped}"
+    );
 
     mcp.tool(
         "plan_work",

@@ -52,12 +52,12 @@ impl Capacity {
     }
 
     /// The default for a provider name, overridable with `ARK_<NAME>_CONCURRENCY` (for
-    /// example `ARK_CLAUDE_CONCURRENCY=3`). Subscriptions get 2 requests at a time; local and
-    /// API providers 4.
+    /// example `ARK_CLAUDE_CONCURRENCY=3`). Subscriptions get 8 requests at a time, as many as
+    /// tasks run at once; local and API providers 4.
     pub fn for_provider(name: &str) -> Self {
         let name = crate::accounts::provider(name);
         let base = match name {
-            "claude" | "codex" | "opencode" => 2,
+            "claude" | "codex" | "opencode" => 8,
             _ => 4,
         };
         let var = format!("ARK_{}_CONCURRENCY", name.to_ascii_uppercase());

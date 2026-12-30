@@ -10,7 +10,7 @@
 //!
 //! | Rule | Why |
 //! |---|---|
-//! | One task at a time per agent | an agent has one context and one vendor session |
+//! | One task at a time per chat of an agent | a chat has one context and one vendor session |
 //! | At most `max_concurrent` running tasks per account | a subscription allows only so many requests at once |
 //! | At most `max_parallel` running tasks overall | a bound on local work |
 //! | A task waiting on tasks it delegated gives back its capacity | a parent never blocks its own children |
@@ -200,7 +200,6 @@ impl<'a> OrchestratorBuilder<'a> {
             computer: self.ark.computer().cloned(),
             folders: Mutex::new(HashMap::new()),
             holding: Mutex::new(HashMap::new()),
-            max_parallel: self.max_parallel,
             daily_tokens: self.daily_tokens,
             global: Arc::new(Semaphore::new(self.max_parallel)),
             accounts: Mutex::new(HashMap::new()),
@@ -210,6 +209,7 @@ impl<'a> OrchestratorBuilder<'a> {
             ticks,
             reflecting: std::sync::atomic::AtomicBool::new(false),
             conversations: tokio::sync::Mutex::new(()),
+            choosing: Mutex::new(()),
             execution_token: uuid::Uuid::new_v4().to_string(),
         });
         let recover = inner.load()?;
@@ -1790,7 +1790,6 @@ pub(crate) struct Inner {
     folders: Mutex<HashMap<std::path::PathBuf, Arc<tokio::sync::Mutex<()>>>>,
     /// The folder each such task holds, from its first run until it ends (a pause included).
     holding: Mutex<HashMap<String, tokio::sync::OwnedMutexGuard<()>>>,
-    pub max_parallel: usize,
     /// See [`OrchestratorBuilder::unattended_tokens_per_day`].
     daily_tokens: u64,
     global: Arc<Semaphore>,
@@ -1803,6 +1802,7 @@ pub(crate) struct Inner {
     /// A reflect is running (ADR 0166): at most one at a time, one per tick.
     reflecting: std::sync::atomic::AtomicBool,
     conversations: tokio::sync::Mutex<()>,
+    choosing: Mutex<()>,
     execution_token: String,
     /// (task, chat): a turn of that chat waits for the task in this process and takes its
     /// result as its call's answer, so it is not posted too. Lost with the process, as the
@@ -3791,6 +3791,8 @@ impl Inner {
         if spec.objective.trim().is_empty() {
             return Err(OrchError::NotAllowed("a task needs an objective".into()));
         }
+        // Held until the task is saved, so two tasks sent at once do not take the same free chat.
+        let _choosing = self.choosing.lock().unwrap();
         let spec = self.mark_outside(&agent, spec, &origin)?;
         let dest = self
             .scope_of(owner)
@@ -4167,7 +4169,7 @@ impl Inner {
             let guard = match lock.clone().try_lock_owned() {
                 Ok(g) => g,
                 Err(_) => {
-                    self.queued(id, TaskEvent::Queue, format!("agent {owner} is busy"));
+                    self.queued(id, TaskEvent::Queue, WAITING_TURN.into());
                     tokio::select! {
                         g = lock.clone().lock_owned() => g,
                         _ = cancel.cancelled() => return self.stopped_before_start(id),
@@ -4572,12 +4574,7 @@ impl Inner {
         let permit = match sem.clone().try_acquire_owned() {
             Ok(p) => p,
             Err(_) => {
-                let max = self.models.capacity_of(account).max_concurrent.max(1);
-                self.queued(
-                    id,
-                    TaskEvent::Queue,
-                    format!("capacity: {account} has {max} of {max} slots in use"),
-                );
+                self.queued(id, TaskEvent::Queue, WAITING_TURN.into());
                 tokio::select! {
                     p = sem.clone().acquire_owned() => p.expect("never closed"),
                     _ = cancel.cancelled() => return false,
@@ -4587,11 +4584,7 @@ impl Inner {
         let global = match self.global.clone().try_acquire_owned() {
             Ok(p) => p,
             Err(_) => {
-                self.queued(
-                    id,
-                    TaskEvent::Queue,
-                    format!("capacity: {} tasks running, the limit", self.max_parallel),
-                );
+                self.queued(id, TaskEvent::Queue, WAITING_TURN.into());
                 tokio::select! {
                     p = self.global.clone().acquire_owned() => p.expect("never closed"),
                     _ = cancel.cancelled() => return false,
@@ -5640,16 +5633,18 @@ impl Inner {
                             r.used_model = model.clone();
                         }
                         if r.schedule.is_some() {
-                            unattended_tokens =
-                                usage.prompt_tokens as u64 + usage.completion_tokens as u64;
+                            unattended_tokens = (usage.prompt_tokens as u64
+                                + usage.completion_tokens as u64)
+                                .saturating_sub(usage.cached_tokens as u64);
                         }
                         r.usage.prompt_tokens += usage.prompt_tokens as u64;
                         r.usage.completion_tokens += usage.completion_tokens as u64;
                         r.usage.cached_tokens += usage.cached_tokens as u64;
                         r.usage.model_calls += 1;
                         r.usage.measured &= usage.measured;
-                        if let Some(max) = r.budget.max_tokens.filter(|m| r.usage.tokens() > *m) {
-                            over = Some(format!("tokens: {} of {max}", r.usage.tokens()));
+                        if let Some(max) = r.budget.max_tokens.filter(|m| r.usage.new_tokens() > *m)
+                        {
+                            over = Some(format!("tokens: {} of {max}", r.usage.new_tokens()));
                         }
                         if let Some(max) = r
                             .budget
@@ -6483,15 +6478,53 @@ impl Inner {
             return Err(no_outside_work(&agent.name));
         }
         if matches!(origin, Origin::External) {
-            let mark = format!("From {}: ", spec.outside);
+            let mark = outside_mark(&spec.outside);
             if !spec.objective.starts_with(&mark) {
                 spec.objective = format!("{mark}{}", spec.objective);
             }
         }
         if spec.thread.is_none() || spec.thread == agent.session {
-            spec.thread = Some(self.outside_thread(&agent.name, &spec.outside)?);
+            // Work that waits for other work goes on in the program's chat. The rest takes one
+            // that is free, so an agent does several pieces at once.
+            spec.thread = Some(match spec.after.is_empty() {
+                true => self.free_outside_thread(agent, &spec.outside)?,
+                false => self.outside_thread(&agent.name, &spec.outside)?,
+            });
         }
         Ok(spec)
+    }
+
+    /// A chat of `agent` kept for `program` with no unfinished task in it, else a new one.
+    fn free_outside_thread(&self, agent: &AgentRecord, program: &str) -> Result<String, OrchError> {
+        let busy: std::collections::HashSet<String> = {
+            let st = self.state.lock().unwrap();
+            st.tasks
+                .values()
+                .filter(|t| t.record.owner == agent.name && !t.record.state.is_final())
+                .filter_map(|t| t.record.thread.clone())
+                .collect()
+        };
+        let known = self.outside_thread(&agent.name, program)?;
+        if !busy.contains(&known) {
+            return Ok(known);
+        }
+        let free = {
+            let st = self.state.lock().unwrap();
+            st.tasks
+                .values()
+                .filter(|t| t.record.owner == agent.name && t.record.outside == program)
+                .filter_map(|t| Some((t.record.created_ms, t.record.thread.clone()?)))
+                .filter(|(_, t)| !busy.contains(t) && Some(t) != agent.session.as_ref())
+                .max()
+                .map(|(_, thread)| thread)
+        };
+        match free {
+            Some(thread) => Ok(thread),
+            None => self.asking_chat(
+                &ProjectId(agent.scope.clone()),
+                ark_core::ExecutionMode::Manual,
+            ),
+        }
     }
 
     /// The chat of `agent` kept for `program`: the one its earlier work or schedule used,
@@ -7291,12 +7324,7 @@ impl Inner {
         let permit = match sem.clone().try_acquire_owned() {
             Ok(p) => p,
             Err(_) => {
-                let max = self.models.capacity_of(&account).max_concurrent.max(1);
-                self.queued(
-                    parent,
-                    TaskEvent::Queue,
-                    format!("capacity: {account} has {max} of {max} slots in use"),
-                );
+                self.queued(parent, TaskEvent::Queue, WAITING_TURN.into());
                 tokio::select! {
                     p = sem.clone().acquire_owned() => p.expect("never closed"),
                     _ = cancel.cancelled() => return,
@@ -7543,6 +7571,11 @@ impl Approver for OnBehalf {
     }
 }
 
+/// What the objective of work from `program` starts with.
+fn outside_mark(program: &str) -> String {
+    format!("From {program}: ")
+}
+
 /// Whether an agent on another computer or an outside program asked for `task`, itself or
 /// through the work that led to it (ADR 0179).
 fn from_elsewhere(st: &State, task: &str) -> bool {
@@ -7621,6 +7654,9 @@ pub const INTERRUPTED: &str = "interrupted: the process stopped while it ran";
 
 /// What a task waits on while its question waits for the person.
 pub const WAITING_PERSON: &str = "your answer";
+/// What a task waits for, in the person's words, while its chat works or its account or the
+/// computer has no free place.
+pub const WAITING_TURN: &str = "its turn";
 
 /// Why a task is queued again after a restart.
 pub const RESTARTED: &str = "continues after a restart";

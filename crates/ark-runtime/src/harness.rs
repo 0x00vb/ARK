@@ -893,7 +893,7 @@ impl Harness {
         let mut corrected_text_call = false;
         // Replies the model was asked to send again because they could not be used.
         let mut repairs: u32 = 0;
-        // The model gave its own answer (possibly empty), not the step limit or a stall.
+        // The model gave its own answer, not the step limit, a stall or empty replies.
         let mut answered = false;
         let mut repairs_in_row: u32 = 0;
         // Files of the project folder this turn's calls wrote, and whether the model was told
@@ -903,6 +903,8 @@ impl Harness {
         // A reply was sent back as a note and no call ran since (ADR 0127): the next text reply
         // is the answer.
         let mut noted = false;
+        // An empty reply was sent back and no call ran since.
+        let mut asked_again = false;
         let mut note_nudges: u32 = 0;
         // Some reply of this turn wrote text beside its tool calls, and some reply called a tool.
         let mut narrated_calls = false;
@@ -911,6 +913,8 @@ impl Harness {
         // reply is then expected, not a note.
         let mut refused_call = false;
         let mut short_closing = false;
+        // The last step wrote its answer beside a call that asks for a short closing reply.
+        let mut closed = false;
         // The answer the model last wrote beside a check of its own changes (see `rechecks`).
         let mut checked: Option<String> = None;
         // Calls run this turn in order: the last change, the last look, how many changes, and
@@ -1134,6 +1138,21 @@ impl Harness {
                     stall = 0;
                     continue;
                 }
+                // An empty reply says nothing about the work. It is sent back, again after each
+                // step that ran a call; a second one in a row ends the turn as not done.
+                if completion.content.trim().is_empty() {
+                    if asked_again {
+                        // The work is done when the model had given its answer before.
+                        answered =
+                            closed || (verify_nudged.is_some() && verify_nudged == last_mutation);
+                        break;
+                    }
+                    asked_again = true;
+                    tracing::info!("the reply is empty; asking again");
+                    ws.push_round(vec![Message::user(EMPTY_NOTE)]);
+                    retrieved.push(0);
+                    continue;
+                }
                 // A reply that writes a tool call as text ran nothing; taking it as the answer
                 // loses the step (a small model does this with the working state last). Say so
                 // once and let it try again.
@@ -1244,14 +1263,17 @@ impl Harness {
             }
 
             noted = false;
+            asked_again = false;
             ran_calls = true;
             narrated_calls |= !completion.content.trim().is_empty();
-            short_closing |= completion.tool_calls.iter().any(|c| {
+            let closes = completion.tool_calls.iter().any(|c| {
                 engine
                     .registry
                     .descriptor(&c.name)
                     .is_some_and(|d| d.ends_with_short_reply)
             });
+            closed = closes && !completion.content.trim().is_empty();
+            short_closing |= closes;
             show_held!();
             // The model's note with its calls stays in the round for the ledger (it is not sent
             // while the round is shown: `budget::sent`) and goes on each call's record, so work
@@ -3681,6 +3703,7 @@ impl Verify {
     }
 }
 
+const EMPTY_NOTE: &str = "Your last reply was empty: no text and no tool call. If work is left, go on with the next tool call. If you are done, reply with the final answer.";
 const REPAIR_NOTE: &str = "Your last reply could not be used, so nothing ran. Send it again with valid arguments for the tool you meant to call. Put long text in several smaller edits instead of one large one.";
 
 const DONE_BEFORE_NOTE: &str = "not run again: this exact change already ran before the work was interrupted, so running it again would make it twice. Its result";

@@ -1030,7 +1030,10 @@ pub async fn result(o: &Orchestrator, program: &str, id: &str, wait_secs: u64) -
             let mut out = json!({ "task": id, "agent": t.owner, "state": t.state });
             match t.state {
                 TaskState::Done => {
-                    out["result"] = json!(clipped(t.result.as_deref().unwrap_or(""), RESULT_CHARS))
+                    out["result"] = json!(clipped(t.result.as_deref().unwrap_or(""), RESULT_CHARS));
+                    if let Some(why) = t.stopped_early() {
+                        out["not_finished"] = json!(why);
+                    }
                 }
                 _ => out["error"] = json!(clipped(t.error.as_deref().unwrap_or(""), 2000)),
             }

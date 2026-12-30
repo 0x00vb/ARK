@@ -387,7 +387,7 @@ fn tools() -> Value {
         ),
         tool(
             "get_result",
-            "The result of a task, waiting up to wait_secs (at most 50). state is done, failed, cancelled, or working when it is not finished: call again. waiting_for_person means the person must answer in ARK.",
+            "The result of a task, waiting up to wait_secs (at most 50). state is done, failed, cancelled, or working when it is not finished: call again. not_finished means it stopped before the work was done: read the result and send the rest again. waiting_for_person means the person must answer in ARK.",
             json!({
                 "task": text("Task id."),
                 "project": project,

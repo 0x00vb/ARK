@@ -95,7 +95,7 @@ rotates before its context passes the limit and rehydrates from ARK's own reques
 | `ARK_SESSION_MAX_TURNS` | `100` | rotate after this many calls in one vendor session |
 | `ARK_SESSION_IDLE_S` | `1800` | `sweep_idle` releases a session unused this long |
 | `ARK_SESSION_KEEP_FILES` | `0` | `1`: keep the vendor's file of a session ARK let go |
-| `ARK_<ACCOUNT>_CONCURRENCY` | `2` for `claude`, `codex`; `4` otherwise | requests in flight per account (`ARK_CLAUDE_CONCURRENCY=3`) |
+| `ARK_<ACCOUNT>_CONCURRENCY` | `8` for `claude`, `codex`, `opencode`; `4` otherwise | requests in flight per account (`ARK_CLAUDE_CONCURRENCY=3`) |
 
 A usage or rate limit reported by a CLI is a temporary error: the account cools down and the
 harness retries. When ARK lets a vendor session go (rotation, release, eviction) it deletes

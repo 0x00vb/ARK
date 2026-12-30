@@ -372,7 +372,7 @@ pub fn agent_threads_with(
         }
     }
     let session = record.session.as_deref();
-    let objectives = first_objectives(record, tasks);
+    let objectives = chat_names(record, tasks);
     let mut out = Vec::new();
     for s in Session::list(engine, Some(&ProjectId(record.scope.clone())))? {
         let id = s.id.as_str();
@@ -427,9 +427,10 @@ pub fn person_tasks(engine: &Engine, project: &str) -> Result<Vec<TaskRecord>, O
     Ok(tasks)
 }
 
-/// What the person first asked in each of `agent`'s conversations, by session id. A turn of an
-/// agent stores its rendered brief as the session title, so the objective names a chat better.
-fn first_objectives(agent: &AgentRecord, tasks: &[TaskRecord]) -> HashMap<String, String> {
+/// What names each of `agent`'s conversations, by session id: what the person first asked in it,
+/// or the last work a program outside ARK gave it. A turn of an agent stores its rendered brief
+/// as the session title, so the objective names a chat better.
+fn chat_names(agent: &AgentRecord, tasks: &[TaskRecord]) -> HashMap<String, String> {
     let session = agent.session.as_deref();
     let mut out = HashMap::new();
     // A chat the agent opened keeps the title it was given, not its brief or the next message.
@@ -449,7 +450,14 @@ fn first_objectives(agent: &AgentRecord, tasks: &[TaskRecord]) -> HashMap<String
             },
         };
         let objective = task.objective.trim();
-        if !objective.is_empty() {
+        let mark = outside_mark(&task.outside);
+        let objective = objective.strip_prefix(&mark).unwrap_or(objective);
+        if objective.is_empty() {
+            continue;
+        }
+        if !task.outside.is_empty() && task.started_ms.is_some() {
+            out.insert(key.to_string(), clip_title(objective));
+        } else {
             out.entry(key.to_string())
                 .or_insert_with(|| clip_title(objective));
         }
@@ -497,7 +505,7 @@ pub fn latest_thread_preview(
     if let Some(answer) = answer {
         return Ok(Some(answer));
     }
-    let mut objectives = first_objectives(agent, tasks);
+    let mut objectives = chat_names(agent, tasks);
     Ok(Some(
         objectives
             .remove(latest.id.as_str())

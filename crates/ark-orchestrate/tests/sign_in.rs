@@ -212,7 +212,9 @@ async fn a_scheduled_run_with_nobody_there_waits_as_needs_you() {
         .unwrap();
     let started = w.orch.tick_schedules(schedule.next_ms().unwrap()).await;
     for _ in 0..600 {
-        if !w.orch.questions().is_empty() {
+        // The question is written a moment before the task's state.
+        let asked = w.orch.questions();
+        if asked.iter().any(|t| t.state == TaskState::Waiting) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;

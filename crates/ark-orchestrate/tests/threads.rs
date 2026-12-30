@@ -198,7 +198,7 @@ async fn one_conversation_queues_its_own_tasks() {
     assert_eq!(f.model.in_flight(), 1);
     let queued = f.o.task(&b).unwrap();
     assert_eq!(queued.state, TaskState::Queued);
-    assert_eq!(queued.waiting_on.as_deref(), Some("agent w is busy"));
+    assert_eq!(queued.waiting_on.as_deref(), Some(WAITING_TURN));
     // A chat whose first turn runs has no turn recorded yet, and the person must still reach it.
     let rows = f.o.threads("w").unwrap();
     assert_eq!(rows.len(), 1, "the running chat is listed: {rows:?}");
@@ -242,7 +242,7 @@ async fn the_default_conversation_and_work_still_queue_together_beside_a_thread(
     );
     assert_eq!(
         f.o.task(&work).unwrap().waiting_on.as_deref(),
-        Some("agent w is busy")
+        Some(WAITING_TURN)
     );
     // A Work conversation is no conversation of the agent's own.
     assert!(matches!(

@@ -31,3 +31,7 @@ steps, cost and repetition.
 One action that is silent for longer than the limit still ends its run: a command of over 90 minutes
 needs to run in the background. A run cut by a limit after
 making progress is continued up to 3 times, as before (ADR 0154).
+
+## Amendment 2026-12-30: cached tokens do not end a run
+
+The token limit counts new tokens: the prompt that did not come from the provider's cache, and the completion. A run that works was ended because each step sends the same conversation again (0154).

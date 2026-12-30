@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Changed
+
+- A program's tasks for one agent run at once: each takes a chat of its own that is free, else a new one. Before, they waited for each other.
+- A Claude, Codex or OpenCode subscription runs 8 tasks at a time, not 2: as many as ARK runs in all. `ARK_<ACCOUNT>_CONCURRENCY` still sets it.
+- The token limits of a run and of an agent's day count new tokens only, not the ones the provider had cached. A long run was ended at 4,000,000 when most of it was the same conversation sent again.
+
+### Fixed
+
+- An empty reply no longer ends a task as done. The model is asked again; a second one in a row ends the task as not finished.
+- `get_result` says `not_finished` when a task stopped before its work was done.
+- A chat with a program's work is named by the work it does now, not by its first task and the program's name.
+- A picture of a page taken right after it opened no longer fails with "Not attached to an active page".
+- A task that waits for its agent or for a free place says "waiting for its turn", not that the agent is busy or how many slots an account has.
+- A command with a wrong path says which path is missing, not that a program is not installed.
+
 ## [0.83.0] - 2026-12-30
 
 ### Fixed

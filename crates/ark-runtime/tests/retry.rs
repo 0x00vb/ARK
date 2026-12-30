@@ -590,3 +590,35 @@ async fn the_next_calls_text_starts_a_new_paragraph() {
     );
     assert!(!seen.text.contains("notes.Saved"), "{:?}", seen.text);
 }
+
+/// Task t-1d3f95c5 (2026-12-29): an empty reply in the middle of the work ended it as done.
+#[tokio::test]
+async fn an_empty_reply_is_asked_again_and_the_work_goes_on() {
+    let m = Flaky::new(vec![
+        Step::Ok(answer("")),
+        Step::Ok(call("notes.save")),
+        Step::Ok(answer("  ")),
+        Step::Ok(answer("saved")),
+    ]);
+    let (out, _, saves) = run(m.clone(), fast_policy(0), None).await;
+    let out = out.unwrap();
+    assert_eq!(out.answer, "saved");
+    assert!(!out.ran_out);
+    assert_eq!(saves.load(Ordering::SeqCst), 1);
+    assert_eq!(m.calls.load(Ordering::SeqCst), 4);
+    assert!(request_text(&m, 1).contains("Your last reply was empty"));
+}
+
+#[tokio::test]
+async fn two_empty_replies_in_a_row_end_the_turn_as_not_done() {
+    let m = Flaky::new(vec![
+        Step::Ok(answer("")),
+        Step::Ok(answer("")),
+        Step::Ok(answer("I stopped before the work.")),
+    ]);
+    let (out, _, _) = run(m.clone(), fast_policy(0), None).await;
+    let out = out.unwrap();
+    assert_eq!(out.answer, "I stopped before the work.");
+    assert!(out.ran_out, "the closing answer was asked for");
+    assert_eq!(m.calls.load(Ordering::SeqCst), 3);
+}

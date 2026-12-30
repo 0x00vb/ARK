@@ -1768,15 +1768,22 @@ impl Browser {
             let _ = page.navigate("about:blank").await;
             return Err(tool(why));
         }
-        let shot = page
-            .chrome
-            .call(
+        let capture = || {
+            page.chrome.call(
                 Some(&page.session),
                 "Page.captureScreenshot",
                 json!({ "format": "jpeg", "quality": 72, "fromSurface": true, "captureBeyondViewport": false }),
             )
-            .await
-            .map_err(tool)?;
+        };
+        let shot = match capture().await {
+            // Right after a page opens, Chrome is still putting it in place of the last one.
+            Err(e) if e.contains("Not attached to an active page") => {
+                page.settle().await;
+                capture().await
+            }
+            taken => taken,
+        }
+        .map_err(tool)?;
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(shot["data"].as_str().unwrap_or(""))
             .map_err(|e| tool(format!("the browser returned a bad picture: {e}")))?;

@@ -289,6 +289,11 @@ impl Usage {
     pub fn tokens(&self) -> u64 {
         self.prompt_tokens + self.completion_tokens
     }
+    /// What a token limit counts: each step sends the whole conversation again, so the part the
+    /// provider kept from the step before is not new work.
+    pub fn new_tokens(&self) -> u64 {
+        self.tokens().saturating_sub(self.cached_tokens)
+    }
     pub fn add(&mut self, o: &Usage) {
         self.prompt_tokens += o.prompt_tokens;
         self.completion_tokens += o.completion_tokens;

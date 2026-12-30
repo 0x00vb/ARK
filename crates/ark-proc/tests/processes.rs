@@ -214,6 +214,15 @@ async fn a_missing_program_is_not_run_and_names_its_install() {
         }
         other => panic!("{other:?}"),
     }
+    match p.start(dir.path(), &start("scripts/tree.sh list")).await {
+        Err(e @ Refused::Missing { .. }) => {
+            assert!(
+                e.to_string().contains("no program at `scripts/tree.sh`"),
+                "{e}"
+            )
+        }
+        other => panic!("{other:?}"),
+    }
     assert!(p.list().is_empty());
 }
 

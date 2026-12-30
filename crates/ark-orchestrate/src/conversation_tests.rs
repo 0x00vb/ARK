@@ -1523,7 +1523,7 @@ async fn live_work_has_one_executor_and_other_instances_observe_without_restarti
                     .unwrap()
                     .waiting_on
                     .as_deref()
-                    .is_some_and(|reason| reason.contains("reader is busy"))
+                    .is_some_and(|reason| reason == WAITING_TURN)
             {
                 break;
             }

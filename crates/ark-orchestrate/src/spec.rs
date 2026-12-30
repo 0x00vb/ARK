@@ -279,8 +279,8 @@ pub struct Budget {
     /// Reasoning steps (the harness forces an answer at the limit).
     #[serde(default)]
     pub max_steps: Option<usize>,
-    /// Prompt plus completion tokens across the task's model calls. Passing it stops the
-    /// task and fails it.
+    /// New tokens across the task's model calls: prompt not read from the provider's cache,
+    /// plus completion. Passing it stops the task and fails it.
     #[serde(default)]
     pub max_tokens: Option<u64>,
     #[serde(default)]

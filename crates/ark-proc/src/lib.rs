@@ -143,6 +143,10 @@ impl std::fmt::Display for Refused {
                 f,
                 "`{program}` is not installed on this computer. Call acquire_capability with need \"{id}\": it asks the person to install it. Then start the process again."
             ),
+            Refused::Missing { program, install: None, .. } if program.contains('/') => write!(
+                f,
+                "there is no program at `{program}` from the folder this ran in. Correct the path, or `folder`."
+            ),
             Refused::Missing { program, install: None, .. } => write!(
                 f,
                 "`{program}` is not installed on this computer, and ARK does not know how to install it. Tell the person what is missing."

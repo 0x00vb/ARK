@@ -8,7 +8,7 @@ use anyhow::Context as _;
 use ark_orchestrate::board::{Board, PERSON};
 use ark_orchestrate::{
     stopped_words, AgentState, BoardChange, Due, EventKind, Graph, OrchEvent, Origin, TaskNode,
-    TaskRecord, TaskState, WorkChange, WorkItem, WorkState,
+    TaskRecord, TaskState, WorkChange, WorkItem, WorkState, WAITING_TURN,
 };
 use ark_sdk::prelude::ark_model::SessionState;
 use ark_sdk::prelude::ApprovalDecision;
@@ -56,7 +56,7 @@ pub fn doing(g: &Graph, agent: &ark_orchestrate::AgentNode, labels: &Labels) -> 
             TaskState::Waiting | TaskState::Queued | TaskState::Pending
         )
     }) {
-        return Some(format!("Waiting for {on}"));
+        return Some(format!("Waiting for {}", on));
     }
     Some(match agent.step.as_ref().filter(|s| s.task == task.task) {
         Some(s) => labels.call_label(&s.action, &s.input),
@@ -659,14 +659,7 @@ pub fn schedule_runs(o: &ark_orchestrate::Orchestrator, id: &str, limit: usize) 
                 error: t.error.map(|e| crate::labels::person_error(&e)),
                 outputs: t.outputs,
                 attempts: t.attempts,
-                // In the person's words: a busy agent is a run waiting its turn.
-                waiting_on: t.waiting_on.filter(|_| !t.state.is_final()).map(|w| {
-                    if w.starts_with("agent ") || w.starts_with("capacity") {
-                        "its turn".to_string()
-                    } else {
-                        w
-                    }
-                }),
+                waiting_on: t.waiting_on.filter(|_| !t.state.is_final()),
             }
         })
         .collect()
@@ -974,7 +967,13 @@ pub fn event_line(k: &EventKind) -> Option<(String, Tone)> {
         EventKind::TaskCreated { objective, .. } => {
             (format!("created: {}", clip(objective, 80)), Tone::Normal)
         }
-        EventKind::TaskQueued { reason, .. } => (format!("waiting: {reason}"), Tone::Warning),
+        EventKind::TaskQueued { reason, .. } => {
+            let says = match reason.as_str() {
+                WAITING_TURN => format!("waiting for {WAITING_TURN}"),
+                other => format!("waiting: {other}"),
+            };
+            (says, Tone::Warning)
+        }
         EventKind::TaskStarted {
             attempt,
             model,
@@ -1601,6 +1600,26 @@ pub(crate) fn decision(word: &str) -> Result<ApprovalDecision, String> {
 mod end_tests {
     use super::*;
     use ark_orchestrate::End;
+
+    #[test]
+    fn a_wait_for_a_free_place_reads_as_a_wait_for_its_turn() {
+        let says = |reason: &str| {
+            let queued = EventKind::TaskQueued {
+                task: "t-1".into(),
+                reason: reason.into(),
+            };
+            event_line(&queued).unwrap().0
+        };
+        assert_eq!(says(WAITING_TURN), "waiting for its turn");
+        assert_eq!(
+            says("agent w is suspended"),
+            "waiting: agent w is suspended"
+        );
+        assert_eq!(
+            says("continues after a restart"),
+            "waiting: continues after a restart"
+        );
+    }
 
     #[test]
     fn a_run_that_did_not_complete_says_why_in_plain_words() {

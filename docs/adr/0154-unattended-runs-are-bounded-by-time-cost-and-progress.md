@@ -53,3 +53,7 @@ Automation steps no longer exist (ADR 0169), so the bounds, the daily cap and th
 ## Amendment 2026-12-28
 
 The time limit counts only silence: a run that works is not ended by the clock (ADR 0172).
+
+## Amendment 2026-12-30: a token limit counts new tokens
+
+The limits of a run and of a day count prompt tokens that did not come from the provider's cache, and completion tokens. A review of 82 steps was ended at 4,007,240 tokens, 3,155,480 of them cached. Model calls, steps, silence and repetition bound a run whose prompt is cached.

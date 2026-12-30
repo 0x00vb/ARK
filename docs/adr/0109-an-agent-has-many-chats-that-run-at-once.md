@@ -48,3 +48,7 @@ A conversation of an agent with `SessionRecord.model` set runs its turns on that
 ## Note 2026-12-27
 
 Where this decision says the default lane serves Work and automations, Automations are removed (ADR 0169): the lane serves the first chat and Work.
+
+## Amendment 2026-12-30: a program's work uses several chats
+
+Work of a program outside ARK (ADR 0163) had one chat per agent, so two pieces of it queued. A piece that waits for no other now takes one of the program's chats with no unfinished task, else a new one. Each is still set to ask.

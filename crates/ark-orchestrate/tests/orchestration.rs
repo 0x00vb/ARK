@@ -400,7 +400,7 @@ async fn work_queues_for_provider_capacity() {
     let mut queued_for_capacity = false;
     while let Ok(ev) = rx.try_recv() {
         if let EventKind::TaskQueued { reason, .. } = &ev.kind {
-            queued_for_capacity |= reason.starts_with("capacity: workers");
+            queued_for_capacity |= reason == WAITING_TURN;
         }
     }
     assert!(queued_for_capacity, "the second worker waited, visibly");
@@ -472,6 +472,29 @@ async fn delegating_back_up_a_waiting_chain_is_refused() {
     let b_task = o.task(&done.children[0]).unwrap();
     assert!(b_task.children.is_empty(), "b's delegation was refused");
     assert_eq!(b_task.tool_calls[0].ok, Some(false));
+}
+
+/// Every step sends the conversation again. What the provider had cached is not new work, so
+/// a long run that goes on is not ended for it (task t-34bc38a0, 2026-12-30).
+#[tokio::test]
+async fn a_token_limit_does_not_count_what_was_cached() {
+    let f = fixture();
+    let cached = |mut c: Completion| {
+        c.usage.cached_tokens = 90;
+        c
+    };
+    let w = Script::new("w", vec![cached(answer("done"))]);
+    let o = orch(&f, vec![("w", w)], vec![]);
+    o.spawn(AgentSpec::new("w").model("w")).await.unwrap();
+    let done = o
+        .run(
+            "w",
+            TaskSpec::new("x").budget(Budget::default().tokens(100)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(done.state, TaskState::Done, "{:?}", done.error);
+    assert_eq!(done.usage.tokens(), 120);
 }
 
 #[tokio::test]

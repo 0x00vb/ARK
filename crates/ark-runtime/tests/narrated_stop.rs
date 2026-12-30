@@ -87,6 +87,7 @@ const ANNOUNCED: &str = "Your reply says what you will do next";
 
 struct Run {
     answer: String,
+    ran_out: bool,
     requests: Vec<ark_model::mock::Recorded>,
     shown: String,
     withdrawn: Vec<String>,
@@ -140,6 +141,7 @@ async fn run_first_note(
         .unwrap();
     Run {
         answer: out.answer,
+        ran_out: out.ran_out,
         requests: model.recorded(),
         shown,
         withdrawn,
@@ -542,4 +544,22 @@ async fn notes_are_sent_back_at_most_eight_times_a_turn() {
     assert_eq!(nudges, 8);
     assert_eq!(r.requests.len(), 18);
     assert_eq!(r.answer, NOTE);
+}
+
+/// Two empty replies after an answer the model had already given do not make the work unfinished.
+#[tokio::test]
+async fn empty_replies_after_the_answer_leave_the_work_done() {
+    let empty = || reply("", vec![]);
+    let beside = run(vec![reply(RESULT, vec![later()]), empty(), empty()]).await;
+    assert!(!beside.ran_out, "answered beside the call");
+    let sent_back = run(vec![
+        reply("", vec![write("a.md")]),
+        reply(RESULT, vec![]),
+        empty(),
+        empty(),
+    ])
+    .await;
+    assert!(!sent_back.ran_out, "answered, then asked to check");
+    let worked = run(vec![reply("", vec![read("a.md")]), empty(), empty()]).await;
+    assert!(worked.ran_out, "it never answered");
 }

@@ -69,7 +69,7 @@ pub use orchestrator::{
     person_tasks, said, valid_name, AgentThread, GeneralWorkResult, GeneralWorkStart,
     GeneralWorkState, GroupChange, Known, NamedProfile, Orchestrator, OrchestratorBuilder, Said,
     WorkEntry, WorkFailure, WorkPage, WorkReceipt, WorkRunRef, WorkTarget, WorkTemplate,
-    EMPTY_ANSWER, INTERRUPTED, RESTARTED, UNATTENDED_TOKENS_PER_DAY, WAITING_PERSON,
+    EMPTY_ANSWER, INTERRUPTED, RESTARTED, UNATTENDED_TOKENS_PER_DAY, WAITING_PERSON, WAITING_TURN,
 };
 pub use participants::chat_participants;
 pub use record::{

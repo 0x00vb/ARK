@@ -612,7 +612,7 @@ impl Store {
 
     /// Hold while changing project locations or publishing files into a project workspace.
     #[cfg(unix)]
-    pub fn try_workspace_fence(&self) -> Result<std::fs::File> {
+    pub fn try_workspace_fence(&self) -> Result<ark_os::lock::Locked> {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         let mut options = std::fs::OpenOptions::new();
         options
@@ -632,6 +632,7 @@ impl Store {
         }
         match file.try_lock() {
             Ok(()) => {
+                let file = ark_os::lock::Locked(file);
                 self.verify_workspace_fence(&file)?;
                 Ok(file)
             }

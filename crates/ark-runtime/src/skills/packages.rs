@@ -1,4 +1,5 @@
 //! Person-installed, data-only skill packages supplied by the application.
+use ark_os::lock::Locked;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Write;
@@ -193,7 +194,7 @@ fn base(engine: &Engine) -> Result<PathBuf, AgentError> {
     child_directory(engine.store.root(), "skill-packages")
 }
 
-fn lock(root: &Path) -> Result<File, AgentError> {
+fn lock(root: &Path) -> Result<Locked, AgentError> {
     let path = root.join("operation.lock");
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
@@ -212,7 +213,7 @@ fn lock(root: &Path) -> Result<File, AgentError> {
         return Err(invalid("Invalid skill package operation lock"));
     }
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(Locked(file)),
         Err(TryLockError::WouldBlock) => Err(invalid("Another skill package operation is running")),
         Err(TryLockError::Error(e)) => Err(e.into()),
     }

@@ -438,7 +438,7 @@ impl Failure {
 }
 
 /// The lock of a fetch folder, held while the process fetches into it.
-struct Held(std::fs::File);
+struct Held(ark_os::lock::Locked);
 
 impl Held {
     fn take(folder: &Path) -> Result<Held, Failure> {
@@ -452,7 +452,7 @@ impl Held {
         file.try_lock().map_err(|e| {
             Failure::new(GetError::Disk, format!("the fetch folder is in use: {e}"))
         })?;
-        Ok(Held(file))
+        Ok(Held(ark_os::lock::Locked(file)))
     }
 
     fn beat(&self) {

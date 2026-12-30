@@ -4,10 +4,12 @@
 //! shares the lock; a second process gets [`StoreError::Busy`].
 
 use std::collections::HashMap;
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::{OpenOptions, TryLockError};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
+
+use ark_os::lock::Locked;
 
 use crate::{Result, StoreError};
 
@@ -15,17 +17,7 @@ use crate::{Result, StoreError};
 pub const LOCK_FILE: &str = "runtime.lock";
 
 /// Held while any handle of this process has the store open.
-pub(crate) struct WriterLock {
-    file: File,
-}
-
-impl Drop for WriterLock {
-    /// Unlock, not only close: a child being started shares the open file until its exec, and
-    /// the lock would stay with it.
-    fn drop(&mut self) {
-        let _ = self.file.unlock();
-    }
-}
+pub(crate) type WriterLock = Locked;
 
 fn held() -> &'static Mutex<HashMap<PathBuf, Weak<WriterLock>>> {
     static HELD: OnceLock<Mutex<HashMap<PathBuf, Weak<WriterLock>>>> = OnceLock::new();
@@ -63,7 +55,7 @@ pub(crate) fn acquire(root: &Path) -> Result<Arc<WriterLock>> {
     file.rewind()?;
     write!(file, "{}", std::process::id())?;
     file.flush()?;
-    let lock = Arc::new(WriterLock { file });
+    let lock = Arc::new(Locked(file));
     held.retain(|_, w| w.strong_count() > 0);
     held.insert(key, Arc::downgrade(&lock));
     Ok(lock)
@@ -138,6 +130,7 @@ mod tests {
     fn a_forked_child_does_not_keep_the_lock_of_a_closed_store() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
+        let fence = store.try_workspace_fence().unwrap();
         // SAFETY: the child only waits to be killed, which is safe after a fork.
         let child = unsafe { libc::fork() };
         if child == 0 {
@@ -146,12 +139,15 @@ mod tests {
             }
         }
         assert!(child > 0);
+        drop(fence);
+        let fenced = store.try_workspace_fence().map(drop);
         drop(store);
         let again = Store::open(dir.path()).map(drop);
         unsafe {
             libc::kill(child, libc::SIGKILL);
             libc::waitpid(child, std::ptr::null_mut(), 0);
         }
+        fenced.unwrap();
         again.unwrap();
     }
 

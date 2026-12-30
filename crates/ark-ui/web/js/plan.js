@@ -6,14 +6,15 @@
 // and it is asked again until it answers. Only this computer's own folders, still failing after
 // a few tries, are named with Try again.
 
-import { h, clear, agentFace } from "./dom.js";
+import { h, clear, icon, agentFace } from "./dom.js";
 import { emptyState } from "./empty.js";
 import { calendarView } from "./calendar.js";
 import { openOutside } from "./links.js";
 import { dateInZone, joinCalendars, minuteOfDay, startOfDate } from "./calendar-data.js";
 import { dayFrom, readDue, writeDue } from "./due.js";
 import { scheduleTone, viewOf } from "./state.js";
-import { detailsForm, firstHour, openChat, runsList, taskCard, taskForm, taskRow, timeFields, STATES } from "./task-form.js";
+import { detailsForm, firstHour, growing, headActions, manyBoards, openChat, runsList, taskCard, taskForm, taskRow, timeFields, timeMenu, STATES } from "./task-form.js";
+import { ticketProperty } from "./ticket.js";
 
 // Deletes still in their Undo time, or whose window closed before the host heard: sent again at
 // the next load so a deleted schedule never comes back paused.
@@ -237,7 +238,8 @@ function plan(el, ark, deps, params) {
     const left = all.filter((w) => w.state !== "done");
     const day = (w) => readDue(w.due)?.day;
     const soonest = (a, b) => readDue(a.due).ms - readDue(b.due).ms;
-    const line = (task) => taskRow({ store, ark, task, open: openTask, drop: dropping });
+    const where = manyBoards(all);
+    const line = (task) => taskRow({ store, ark, task, where, open: openTask, drop: dropping });
     const early = left.filter((w) => w.status === "ask" || w.status === "doing" && !day(w) || day(w) && day(w) <= today);
     const rest = left.filter((w) => !early.includes(w));
     return [
@@ -258,7 +260,7 @@ function plan(el, ark, deps, params) {
       const cards = all.filter((w) => w.status === state);
       if (state === "done") cards.sort((a, b) => (b.done_ms || 0) - (a.done_ms || 0));
       lanes.append(h("section.plan-lane", { "data-state": state, "aria-label": label }, h("h2", h("span.task-glyph", { "data-status": state, "aria-hidden": "true" }), label, h("span.plan-count", cards.length || "")),
-        h("div.plan-cards", cards.slice(0, state === "done" ? DONE_SHOWN * 2 : 200).map((task) => taskCard({ store, task, open: openTask, drop: dropping })))));
+        h("div.plan-cards", cards.slice(0, state === "done" ? DONE_SHOWN * 2 : 200).map((task) => taskCard({ store, task, where: manyBoards(all), open: openTask, drop: dropping })))));
     }
     lanes.querySelectorAll(".plan-cards").forEach((x, i) => { x.scrollTop = scroll[i] || 0; });
     if (focused) lanes.querySelector(`[data-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
@@ -268,7 +270,7 @@ function plan(el, ark, deps, params) {
     const waiting = view === "week" ? tasks().filter((w) => w.state !== "done" && !readDue(w.due)?.at && w.status !== "doing") : [];
     tray.hidden = view !== "week" || !waiting.length;
     clear(tray);
-    if (!tray.hidden) tray.append(h("h2", "No time yet"), ...waiting.map((task) => taskCard({ store, task, open: openTask, drop: dropping })));
+    if (!tray.hidden) tray.append(h("h2", "No time yet"), ...waiting.map((task) => taskCard({ store, task, where: manyBoards(waiting), open: openTask, drop: dropping })));
   }
 
   const lookOf = (event) => agents.find((a) => a.name === event.agent && a.project === event.origin?.project)?.look || "";
@@ -345,7 +347,7 @@ function plan(el, ark, deps, params) {
     const row = event.delivery === "agent_run" && rows.find((r) => r.id === event.source_record && r.project === event.origin.project);
     open = row ? editing(row) : { event };
     draw();
-    side.element?.querySelector(".btn, textarea")?.focus();
+    (side.element?.querySelector(".btn, textarea") || side.element)?.focus();
   }
 
   /// What is not a schedule: when it is, and the one thing to do with it.
@@ -358,14 +360,12 @@ function plan(el, ark, deps, params) {
     const action = event.delivery === "event"
       ? ahead && store.mine().length ? ["Ask an agent", () => create({ date, at, words: `Prepare for "${event.title}"` })] : null
             : agent ? ["Open chat", () => void ark.openAgentChat(agent.name, { project: agent.project, ...(agent.place ? { session: agent.session } : {}) })] : null;
-    const box = h("div.sched-form.identity-panel.sched-event", { role: "group", "aria-label": event.title },
-      event.agent ? h("div.sched-who", agentFace(event.agent, 28, lookOf(event)), h("span", event.agent)) : null,
+    const box = h("div.task-panel.task-event", { role: "group", "aria-label": event.title, tabindex: "-1" },
       h("p.sched-title", event.title),
       h("p.sched-says", calendar.when(event)),
       event.place ? h("p.sched-says", event.place) : null,
-      h("div.sched-actions", h("div.sched-left"), h("div.sched-right",
-        h("button.btn.ghost.small", { type: "button", onclick: leave }, "Close"),
-        action ? h("button.btn.primary.small", { type: "button", onclick: action[1] }, action[0]) : null)));
+      event.agent ? h("div.sched-who", agentFace(event.agent, 20, lookOf(event)), h("span", event.agent)) : null,
+      action ? h("div.task-actions", h("button.btn.primary.small", { type: "button", onclick: action[1] }, action[0])) : null);
     box.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); leave(); } };
     return box;
   }
@@ -385,7 +385,7 @@ function plan(el, ark, deps, params) {
   const acts = (r) => !r.away;
 
   function focusRow(id) {
-    if (view !== "list") return;
+    if (view !== "list") return (lanes.querySelector(`[data-id="${CSS.escape(id || "")}"]`) || (opener?.isConnected ? opener : add)).focus();
     (list.querySelector(`.sched-row[data-id="${CSS.escape(id || "")}"], [data-id="${CSS.escape(id || "")}"] .task-open`) || actionNow()).focus();
   }
 
@@ -397,9 +397,18 @@ function plan(el, ark, deps, params) {
       return made.element;
     }
     const task = open.task && (store.once().find((w) => w.id === open.task.id) || taskById(open.task.id));
-    if (open.task && !task) return null;
-    if (made?.of !== open) made = { of: open, element: taskForm({ store, ark, task, start: open.start, repeat, leave: (kept) => { const id = kept?.id || open?.task?.id; open = null; draw(); if (kept) void loadCalendar(); focusRow(id); } }) };
+    // Hidden while it moves to another computer: the panel stays for the answer.
+    if (open.task && !task) return store.removing.has(open.task.id) && made?.of === open ? made.element : null;
+    if (made?.of !== open) made = { of: open, element: taskForm({ store, ark, task, start: open.start, repeat, saved: (next) => followed(task, next), leave: (kept) => { const id = kept?.id || open?.task?.id; open = null; draw(); if (kept) void loadCalendar(); focusRow(id); } }) };
+    else made.element.update?.(task);
     return made.element;
+  }
+
+  function followed(task, next) {
+    if (next.id === task.id || open?.task?.id !== task.id) return;
+    open = { task: next };
+    draw();
+    side.element?.querySelector(".task-who")?.focus();
   }
 
   function draw(note) {
@@ -479,66 +488,65 @@ function plan(el, ark, deps, params) {
   }
 
   const focusWords = () => requestAnimationFrame(() => side.element?.querySelector("textarea")?.focus());
-  /// A schedule's form is made again when its fields change; the field in use keeps the focus.
-  function remake() {
-    const fields = () => [...side.element?.querySelectorAll("textarea, input, select, button") ?? []];
-    const at = fields().indexOf(document.activeElement);
-    made = null; draw();
-    if (at >= 0) fields()[at]?.focus({ preventScroll: true });
-  }
 
+  /// A schedule in the task's panel: its words, its agent and its time. Each change saves.
   function form(f) {
-    const r = f.row;
-    const why = h("p.sched-why", { role: "status" }, f.why || "");
-    const words = h("textarea.sched-words", { rows: 2, placeholder: "What should it do?", "aria-label": "What it does" });
-    words.value = f.words || "";
+    const agent = () => agents.find((a) => a.project === f.row.project && a.name === f.row.agent);
     // Its computer does not answer: what it last said shows, and nothing changes it.
-    const far = !!r?.away;
-    words.readOnly = far;
-    words.oninput = () => { f.words = words.value; save.disabled = !ready(); };
-    const save = h("button.btn.primary.small", { type: "button" }, "Save");
-    const ready = () => !f.saving && words.value.trim();
-    save.disabled = !ready();
-    save.onclick = () => void submit(f, save, why);
-    const keys = (e) => {
-      if (e.key === "Escape") { e.preventDefault(); leave(); }
-      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); if (ready()) void submit(f, save, why); }
+    const far = !!f.row.away;
+    const kept = store.draft(f.row.id)?.title;
+    if (kept) f.words = kept;
+    const why = h("p.sched-why", { role: "status" }, kept ? "Not saved. Try again." : "");
+    const words = h("textarea.task-panel-title", { rows: 1, placeholder: "What should it do?", "aria-label": "What it does", readOnly: far });
+    words.value = f.words || "";
+    const box = growing(words);
+    // A long one is a description more than a title, and reads as one.
+    const size = () => box.toggleAttribute("data-long", words.value.length > 80 || words.value.includes("\n"));
+    size();
+    words.oninput = () => { f.words = words.value; size(); };
+    const when = h("span.task-chips");
+    const who = () => ticketProperty(ark, { label: "Who", title: "Who", value: agent()?.title || f.row.agent, mark: agentFace(f.row.agent, 20, f.row.look) });
+    const drawWhen = () => {
+      const row = ticketProperty(ark, { label: "When", title: "When", value: f.row.says, mark: icon("schedule"), open: far ? null : pickWhen });
+      row.firstChild.classList.add("task-when");
+      const had = when.contains(document.activeElement);
+      when.replaceChildren(row);
+      if (had) row.firstChild.focus();
     };
-    const actions = [];
-    const pause = h("button.btn.ghost.small", { type: "button" }, r.paused ? "Resume" : "Pause");
-    pause.onclick = () => void act(r, r.paused ? "schedule_resume" : "schedule_pause");
-    const run = h("button.btn.ghost.small", { type: "button", disabled: !f.known }, "Run now");
-    run.onclick = () => void act(r, "schedule_run");
-    const del = h("button.btn.ghost.small.sched-delete", { type: "button" }, "Delete");
-    del.onclick = () => void remove(r);
-    if (acts(r)) actions.push(pause, run);
-    if (r.chat && f.known) {
-      const chat = h("button.btn.ghost.small", { type: "button" }, "Open chat");
-      const session = r.place ? agents.find((a) => a.project === r.project && a.name === r.agent)?.session : null;
-      chat.onclick = () => void ark.openAgentChat(r.agent, { project: r.project, conversation: r.chat, ...(session ? { session } : {}) });
-      actions.push(chat);
+    function pickWhen(anchor) {
+      timeMenu(ark, anchor, (again) => {
+        if (f.time) return timeFields(f.time, { kinds: [["daily", "Every day"], ["every", "Every"], ["once", "Once"]], changed: again });
+        const change = h("button.btn.ghost.small", { type: "button", onclick: () => { f.time = { kind: "daily", at: "09:00", days: [] }; again(); } }, "Change time");
+        return h("div.sched-time", change);
+      }, () => void commit());
     }
-    if (acts(r)) actions.push(del);
-    const cancel = h("button.btn.ghost.small", { type: "button" }, far ? "Close" : "Cancel");
-    cancel.onclick = leave;
-    const box = detailsForm({
-      label: r.objective, face: agentFace(r.agent, 72, r.look), words,
-      rows: [["Who", h("span.identity-row-value", agents.find((a) => a.project === r.project && a.name === r.agent)?.title || r.agent)], ["When", time(f)]],
-      why, after: [runsList(runsOf(r), (run) => { const a = agents.find((x) => x.project === run.project && x.name === run.owner); if (a) void openChat(ark, a, run); })],
-      actions: h("div.sched-actions", h("div.sched-left", ...actions), h("div.sched-right", cancel, far ? null : save)),
+    let queue = Promise.resolve();
+    const commit = () => (queue = queue.then(() => save(f, (said) => { if (why.isConnected) why.textContent = said; else if (said) ark.toast(said); }, drawWhen)));
+    words.onblur = () => { if (!far) void commit(); };
+    const chat = f.row.chat && f.known ? () => {
+      const session = f.row.place ? agent()?.session : null;
+      void ark.openAgentChat(f.row.agent, { project: f.row.project, conversation: f.row.chat, ...(session ? { session } : {}) });
+    } : null;
+    const head = h("span.pane-acts");
+    head.replaceChildren(...headActions({ chat, menu: !acts(f.row) ? [] : [
+      { label: f.row.paused ? "Resume" : "Pause", run: () => void act(f.row, f.row.paused ? "schedule_resume" : "schedule_pause") },
+      { label: "Run now", icon: "play", disabled: !f.known, run: () => void act(f.row, "schedule_run") },
+      { label: "Delete", icon: "trash", danger: true, run: () => void remove(f.row) },
+    ] }));
+    const panel = detailsForm({
+      label: f.row.objective, words: box, chips: [who(), when], why, head,
+      runs: runsList(runsOf(f.row), (run) => { const a = agents.find((x) => x.project === run.project && x.name === run.owner); if (a) void openChat(ark, a, run); }),
     });
-    box.onkeydown = keys;
-    return box;
-  }
-
-  function time(f) {
-    if (f.row?.away) return h("div.sched-time", h("span.sched-says", f.row.says));
-    if (!f.time) {
-      const change = h("button.link", { type: "button" }, "Change time");
-      change.onclick = () => { f.time = { kind: "daily", at: "09:00", days: [] }; remake(); };
-      return h("div.sched-time", h("span.sched-says", f.row.says), change);
-    }
-    return timeFields(f.time, { kinds: [["daily", "Every day"], ["every", "Every"], ["once", "Once"]], changed: remake });
+    if (far) panel.dataset.away = "true";
+    const keys = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); if (!far) void commit(); leave(); }
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void commit(); }
+    };
+    panel.onkeydown = keys;
+    head.onkeydown = (e) => { if (e.key === "Escape") keys(e); };
+    panel.flush = () => (far ? undefined : commit());
+    drawWhen();
+    return panel;
   }
 
   /// Whether the person changed the time: an edit of the words alone keeps the kept time and
@@ -549,22 +557,26 @@ function plan(el, ark, deps, params) {
     return !before || JSON.stringify(writeWhen(f.time, "")) !== JSON.stringify(writeWhen(before, ""));
   }
 
-  async function submit(f, save, why) {
-    f.saving = true; save.disabled = true; why.textContent = ""; f.why = "";
-    const input = { schedule: f.row.id, objective: f.words.trim(), ...(retimed(f) ? { when: writeWhen(f.time, f.row.when?.tz || tz) } : {}) };
+  async function save(f, say, saved) {
+    const objective = f.words.trim();
+    if (!objective || (objective === f.row.objective && !retimed(f))) return;
+    const input = { schedule: f.row.id, objective, ...(retimed(f) ? { when: writeWhen(f.time, f.row.when?.tz || tz) } : {}) };
+    store.setDraft(f.row.id, { title: f.words });
+    say("");
     try {
       await call(f.row.project, "schedule_set", input, f.row.place);
     } catch (error) {
-      if (!alive) return;
-      f.saving = false;
-      f.why = refusal(error);
-      if (open === f) { remake(); focusWords(); }
+      if (alive) say(refusal(error));
       return;
     }
+    store.setDraft(f.row.id, null);
+    f.row = { ...f.row, objective, ...(input.when ? { when: input.when } : {}) };
     // Saved: a list that then fails to read says so, not that the save failed.
-    open = null;
     await refresh();
-    if (!open) focusRow(f.row.id);
+    const row = rows.find((r) => sameRow(r, f.row));
+    if (row) f.row = { ...row, runtime: f.row.runtime };
+    saved();
+    void loadCalendar();
   }
 
   const FAILED = { schedule_pause: "It could not be paused.", schedule_resume: "It could not be resumed.", schedule_run: "It could not be started." };

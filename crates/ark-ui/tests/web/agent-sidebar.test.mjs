@@ -191,7 +191,7 @@ async function fixture(run, { agentView = true, agents = agentRows(4), general =
       if (op === "board_add") { const b = { id: `b-${++control.made}`, goal: input.goal, created_ms: now + control.made, body: "" }; part.boards.push(b); return structuredClone(b); }
       if (op === "add") { const w = { id: `w-${++control.made}`, state: "todo", tasks: [], ...input }; part.items.push(w); return structuredClone(w); }
       if (op === "change") { Object.assign(item, input.change); if (item.due === "") delete item.due; return structuredClone(item); }
-      if (op === "give") { item.owner = input.agent; item.state = "doing"; return {}; }
+      if (op === "give") { item.owner = input.agent; item.state = "doing"; delete item.blocked; return {}; }
       if (op === "remove") { part.items.splice(part.items.indexOf(item), 1); return {}; }
       if (op === "board_change") {
         if (control.refuseNotes) throw Error("fetch failed");
@@ -1416,9 +1416,34 @@ const newSchedule = async (page) => {
   await page.locator(".sched-list .sched-row, .sched-list > .empty, .sched-list .sched-down").first().waitFor();
   await page.locator(".sched-head .btn.primary:visible, .sched-list > .empty .empty-action").first().click();
 };
-const pickWho = async (page, name) => {
-  await page.locator(".task-who").click();
-  await page.locator(".popover.open .sched-agent", { hasText: name }).first().click();
+const choose = async (page, chip, name) => {
+  await page.locator(`.task-panel .task-${chip}`).click();
+  await page.locator(".popover.open [role=menuitemradio]", { hasText: name }).first().click();
+};
+const pickWho = (page, name) => choose(page, "who", name);
+/// The when of the panel, its popover open.
+const openWhen = async (page) => {
+  await page.locator(".task-panel .task-when").click();
+  const when = page.getByRole("dialog", { name: "When" });
+  await when.waitFor();
+  return when;
+};
+const closeWhen = async (page) => {
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "When" }).waitFor({ state: "detached" });
+};
+/// An item of the panel's "…" menu, beside Close.
+const more = async (page, name) => {
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name }).click();
+};
+const titleBox = (page) => page.getByRole("textbox", { name: "Task", exact: true });
+const aboutBox = (page) => page.getByRole("textbox", { name: "Description", exact: true });
+const panel = (page) => page.locator(".task-panel");
+/// What the page asked of a folder's board, once it has.
+const boardCall = async (page, control, test) => {
+  for (let i = 0; i < 100 && !(control.boardCalls || []).some(test); i++) await page.waitForTimeout(20);
+  return (control.boardCalls || []).find(test);
 };
 const rowTexts = (page) => page.locator(".sched-row .sched-what").allTextContents();
 
@@ -1442,9 +1467,12 @@ test("Schedules order by the state the runtime sent, not by a state name the pag
 test("a row opens in place: change the words, pause, run now; Esc closes and keeps focus", () => fixture(async (page, { control }) => {
   await openSchedules(page);
   await page.locator(".sched-row", { hasText: "Sum up the week" }).click();
-  const words = page.locator(".sched-form textarea");
-  await page.waitForFunction(() => document.activeElement?.matches(".sched-form textarea"), null, { timeout: 1000 });
-  assert.equal(await page.locator(".sched-form .seg[aria-pressed=true]").textContent(), "Every day");
+  const words = page.locator(".task-panel textarea");
+  await page.waitForFunction(() => document.activeElement?.matches(".task-panel textarea"), null, { timeout: 1000 });
+  let when = await openWhen(page);
+  assert.equal(await when.locator(".seg[aria-pressed=true]").textContent(), "Every day");
+  await closeWhen(page);
+  assert.equal(control.scheduleCalls.filter((c) => c.kind === "schedule_set").length, 0, "looking changes nothing");
   await shot(page, "schedules-open-light");
   await words.fill("Sum up the month");
   await page.keyboard.press("Meta+Enter");
@@ -1452,22 +1480,21 @@ test("a row opens in place: change the words, pause, run now; Esc closes and kee
   const set = control.scheduleCalls.find((c) => c.kind === "schedule_set");
   assert.deepEqual(set, { folder: "a", kind: "schedule_set", input: { schedule: "s-1", objective: "Sum up the month" } }, "words alone keep the kept time and its zone");
   // A new time is written in the schedule's own zone, not this browser's.
-  await page.locator(".sched-row", { hasText: "Sum up the month" }).click();
-  await page.locator(".sched-form input[type=time]").fill("10:30");
-  await page.keyboard.press("Meta+Enter");
-  await page.locator(".sched-form").waitFor({ state: "detached" });
+  when = await openWhen(page);
+  await when.locator("input[type=time]").fill("10:30");
+  await closeWhen(page);
+  for (let i = 0; i < 100 && control.scheduleCalls.filter((c) => c.kind === "schedule_set").length < 2; i++) await page.waitForTimeout(20);
   const retimed = control.scheduleCalls.filter((c) => c.kind === "schedule_set").at(-1);
   assert.deepEqual(retimed.input.when, { at: "10:30", days: [], tz: "UTC" });
-  await page.locator(".sched-row", { hasText: "Sum up the month" }).click();
-  await page.getByRole("button", { name: "Pause" }).click();
+  await more(page, "Pause");
   await page.waitForFunction(() => [...document.querySelectorAll(".sched-row.dim .sched-what")].some((el) => el.textContent === "Sum up the month"));
   await page.locator(".sched-row", { hasText: "Check the site" }).click();
-  await page.getByRole("button", { name: "Run now" }).click();
+  await more(page, "Run now");
   await page.waitForFunction(() => [...document.querySelectorAll(".sched-row")].some((el) => /Check the site.*running now/s.test(el.textContent)));
   await page.locator(".sched-row", { hasText: "Draft the newsletter" }).click();
-  await page.waitForFunction(() => document.activeElement?.matches(".sched-form textarea"));
+  await page.waitForFunction(() => document.activeElement?.matches(".task-panel textarea"));
   await page.keyboard.press("Escape");
-  assert.equal(await page.locator(".sched-form").count(), 0);
+  assert.equal(await panel(page).count(), 0);
   assert.equal(await page.evaluate(() => document.activeElement?.textContent?.includes("Draft the newsletter")), true);
 }, { scheds: twoFolders() }));
 
@@ -1475,9 +1502,9 @@ test("Schedules: a change of words sends only the words, and the form has no tim
   await openSchedules(page);
   await page.locator(".sched-row", { hasText: "Sum up the week" }).click();
   assert.equal(await page.getByLabel("Time limit").count(), 0);
-  await page.locator(".sched-form textarea").fill("Sum up the month");
+  await page.locator(".task-panel textarea").fill("Sum up the month");
   await page.keyboard.press("Meta+Enter");
-  await page.locator(".sched-form").waitFor({ state: "detached" });
+  await page.locator(".sched-row", { hasText: "Sum up the month" }).waitFor();
   assert.deepEqual(control.scheduleCalls.find((c) => c.kind === "schedule_set").input, { schedule: "s-1", objective: "Sum up the month" });
 }, { scheds: twoFolders() }));
 
@@ -1499,17 +1526,19 @@ test("Schedules: the run line says in words how the last run ended, only when it
 test("New: pick an agent, say what, Every on weekdays; Save once even when pressed twice; a refusal stays under Save", () => fixture(async (page, { control }) => {
   await openSchedules(page);
   await newSchedule(page);
-  const save = page.locator(".sched-form .btn.primary");
+  const save = page.locator(".task-panel .btn.primary");
   assert.equal(await save.isDisabled(), true, "no words yet");
   await pickWho(page, "Writer");
-  await page.locator(".sched-form").getByRole("button", { name: "Every day" }).click();
-  await page.locator(".sched-form textarea").fill("Post the weekly update");
+  const when = await openWhen(page);
+  await when.getByRole("button", { name: "Every day" }).click();
   for (const day of ["sat", "sun"]) await page.locator(`.sched-day[title=${day}]`).click();
+  await closeWhen(page);
+  await titleBox(page).fill("Post the weekly update");
   await shot(page, "schedules-new-light");
   control.refuseSave = "this folder keeps at most 50 schedules; delete one first";
   await save.click();
   await page.locator(".sched-why", { hasText: "at most 50" }).waitFor();
-  assert.equal(await page.locator(".sched-form textarea").inputValue(), "Post the weekly update");
+  assert.equal(await titleBox(page).inputValue(), "Post the weekly update");
   control.refuseSave = null;
   let release; control.holdSave = new Promise((done) => { release = done; });
   await save.click();
@@ -1527,7 +1556,7 @@ test("New: pick an agent, say what, Every on weekdays; Save once even when press
 test("Delete hides the row with Undo; Undo brings it back; after the toast it is gone; a reload inside it still deletes", () => fixture(async (page, { control }) => {
   await openSchedules(page);
   await page.locator(".sched-row", { hasText: "Sum up the week" }).click();
-  await page.locator(".sched-form").getByRole("button", { name: "Delete" }).click();
+  await more(page, "Delete");
   await page.waitForFunction(() => ![...document.querySelectorAll(".sched-row")].some((el) => el.textContent.includes("Sum up the week")));
   await page.locator("#toast button", { hasText: "Undo" }).click();
   await page.locator(".sched-row", { hasText: "Sum up the week" }).waitFor();
@@ -1607,19 +1636,18 @@ test("Schedules lists an agent's schedules on another computer, and changes, pau
   assert.deepEqual((await rowTexts(page)).sort(), ["Check the far build", "Sum up the week"]);
   assert.deepEqual(control.placedScheduleCalls, [{ project: "a", place: "laptop", op: "list" }], "asked once, through this computer");
   await page.locator(".sched-row", { hasText: "Check the far build" }).click();
-  const form = page.locator(".sched-form");
+  const form = panel(page);
   await form.waitFor();
   await form.locator("textarea").fill("Check the far build and say why");
-  await form.getByRole("button", { name: "Save" }).click();
+  await page.keyboard.press("Meta+Enter");
   await page.locator(".sched-row", { hasText: "Check the far build and say why" }).waitFor();
   assert.ok(control.placedScheduleCalls.some((c) => c.op === "set" && c.place === "laptop" && c.project === "a"));
-  await page.locator(".sched-row", { hasText: "Check the far build" }).click();
-  await form.getByRole("button", { name: "Pause" }).click();
+  await more(page, "Pause");
   await page.locator(".sched-row.dim", { hasText: "Check the far build" }).waitFor();
   assert.ok(control.scheduleCalls.some((c) => c.folder === "laptop/a" && c.kind === "schedule_pause" && c.input.schedule === "s-9"));
   assert.ok(control.placedScheduleCalls.some((c) => c.op === "pause" && c.place === "laptop" && c.project === "a"));
   await page.locator(".sched-row", { hasText: "Check the far build" }).click();
-  await page.locator(".sched-form").getByRole("button", { name: "Delete" }).click();
+  await more(page, "Delete");
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem("ark.schedules.deleting"))), [{ runtime: "fixture", project: "a", id: "s-9", place: "laptop" }], "a delete left for later knows its computer");
 }, {
   scheds: { a: [sched("s-1", "Mia", "Sum up the week")], b: [], c: [], "laptop/a": [sched("s-9", "Scout", "Check the far build", { place: "laptop" })] },
@@ -1631,7 +1659,8 @@ test("New offers the agents of every computer that answers", () => fixture(async
   await page.locator(".sched-row").first().waitFor();
   await page.locator(".sched-head .btn.primary").click();
   await page.locator(".task-who").click();
-  const names = await page.locator(".sched-agent").allTextContents();
+  await page.locator(".popover.open").waitFor();
+  const names = await page.locator(".popover.open [role=menuitemradio]").allTextContents();
   assert.ok(names.length >= 2, `${names}`);
   assert.ok(names.some((n) => /Scout/.test(n)), `${names}`);
 }, { scheds: { a: [sched("s-1", "Mia", "Sum up the week")], b: [], c: [], "laptop/a": [sched("s-9", "Scout", "Check the far build", { place: "laptop" })] }, agents: [...agentRows(3), farScout()], held: farHeld }));
@@ -1645,8 +1674,9 @@ test("a far computer that cannot be read is never an error: what it last said st
   assert.doesNotMatch(await page.locator(".schedules").innerText(), /did not answer|Try again|could not/);
   assert.match(await page.locator(".sched-row.dim .sched-when").innerText(), /laptop$/);
   await page.locator(".sched-row.dim").click();
-  assert.deepEqual(await page.locator(".sched-form .sched-actions button").allTextContents(), ["Open chat", "Close"], "nothing its computer cannot do now");
-  await page.locator(".sched-form").getByRole("button", { name: "Close" }).click();
+  assert.deepEqual(await page.locator(".pane-acts button").evaluateAll((all) => all.map((b) => b.getAttribute("aria-label"))), ["Open chat"], "nothing its computer cannot do now");
+  assert.equal(await page.locator(".task-panel textarea").evaluate((e) => e.readOnly), true);
+  await page.locator("#close-pane").click();
   control.failPlaced = null;
   await page.waitForFunction(() => !document.querySelector(".sched-row.dim"), null, { timeout: 8000 });
 }, {
@@ -1666,24 +1696,28 @@ test("a task is made for, given to and taken back from an agent on another compu
   await openSchedules(page);
   const calls = () => control.boardCalls || [];
   await page.locator(".empty-action").click();
-  await page.locator(".task-form textarea").fill("Fix the build");
+  await titleBox(page).fill("Fix the build");
+  await aboutBox(page).fill("The release job fails at signing.");
   await pickWho(page, "Scout");
   await page.locator(".task-form").getByRole("button", { name: "Start" }).click();
   await page.locator(".task-open", { hasText: "Fix the build" }).waitFor();
   // The page shows a change before the computer has it.
   const saved = async (done) => { for (let i = 0; i < 100 && !done(); i++) await page.waitForTimeout(20); };
   await saved(() => control.boards["laptop/a"].items[0]?.state === "doing");
-  assert.deepEqual(control.boards["laptop/a"].items.map((w) => [w.title, w.owner, w.state]), [["Fix the build", "Scout", "doing"]]);
+  assert.deepEqual(control.boards["laptop/a"].items.map((w) => [w.title, w.note, w.owner, w.state]), [["Fix the build", "The release job fails at signing.", "Scout", "doing"]]);
   assert.equal((control.boards.a?.items || []).length, 0, "nothing is left here");
 
   await page.locator(".task-open", { hasText: "Fix the build" }).click();
-  await page.locator(".task-form textarea").fill("Fix the build today");
+  await titleBox(page).fill("Fix the build today");
+  await titleBox(page).press("Meta+Enter");
+  await saved(() => control.boards["laptop/a"].items[0]?.title === "Fix the build today");
+  // To the person: it moves to their project, with its description, and stays open.
   await pickWho(page, "Me");
-  await page.locator(".task-form").getByRole("button", { name: "Save" }).click();
-  await page.waitForFunction(() => !document.querySelector(".task-form"));
+  await page.waitForFunction(() => document.activeElement?.matches(".task-who"));
+  assert.equal(await aboutBox(page).inputValue(), "The release job fails at signing.");
   await page.locator(".task-open", { hasText: "Fix the build today" }).waitFor();
   await saved(() => control.boards.a?.items?.length && !control.boards["laptop/a"].items.length);
-  assert.deepEqual(control.boards.a.items.map((w) => [w.title, w.owner]), [["Fix the build today", "user"]], "the person's own task is in their project");
+  assert.deepEqual(control.boards.a.items.map((w) => [w.title, w.note, w.owner]), [["Fix the build today", "The release job fails at signing.", "user"]], "the person's own task is in their project");
   assert.deepEqual(control.boards["laptop/a"].items, []);
   assert.equal(await page.locator(".task-open", { hasText: "Fix the build" }).count(), 1);
   assert.ok(calls().length > 0);
@@ -1707,6 +1741,170 @@ test("a note of another computer is written, foldered and deleted like any other
 }, {
   scheds: { a: [], b: [], c: [] }, agents: [...agentRows(3), farScout({ mirror: true })], held: farHeld,
 }));
+
+// The task's panel: the whole title, the description, chips, and each change saved at once.
+const BRIEF = "Read the ticket of 28 December and say why it stopped, with the file and the line.";
+const ended = { state: "done", view: { ended: true } };
+const boardOf = (items, extra = {}) => ({ a: { boards: [{ id: "list", goal: "Tasks", created_ms: 1, body: "" }], items: items.map((w) => ({ board: "list", tasks: [], state: "todo", created_ms: 1, ...w })), tasks: {}, ...extra } });
+const openTask = async (page, title) => {
+  await page.locator(".task-open", { hasText: title }).click();
+  await panel(page).waitFor();
+};
+
+test("a stopped task shows its whole words, one calm line and Continue, which goes on", () => fixture(async (page, { control }) => {
+  control.boards = boardOf([{ id: "w-1", title: BRIEF.slice(0, 79), note: BRIEF, owner: "Mia", state: "doing", tasks: ["t-1"], blocked: "It stopped here before it was done." }], { tasks: { "t-1": ended } });
+  await openSchedules(page);
+  await openTask(page, "Read the ticket");
+  assert.equal(await titleBox(page).inputValue(), BRIEF.slice(0, 79));
+  assert.equal(await aboutBox(page).inputValue(), BRIEF);
+  assert.equal(await panel(page).locator(".task-need p").textContent(), "It stopped here before it was done.");
+  assert.equal(await panel(page).locator(".segs, .identity-face").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "State: To do" }).count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Who: Mia" }).count(), 1);
+  assert.equal(await page.getByRole("button", { name: "When: Any time" }).innerText(), "");
+  await panel(page).getByRole("button", { name: "Continue" }).click();
+  assert.ok(await boardCall(page, control, (c) => c.op === "give" && c.input.item === "w-1" && c.input.agent === "Mia"));
+  await page.getByRole("button", { name: "State: Working" }).waitFor();
+  assert.equal(await panel(page).locator(".task-need").isVisible(), false);
+}, { scheds: {} }));
+
+test("state, who, when, title and description each save at once, by keyboard too, and are kept after a reload", () => fixture(async (page, { control }) => {
+  control.boards = boardOf([{ id: "w-1", title: "Plan the offsite", owner: "user" }]);
+  await openSchedules(page);
+  await openTask(page, "Plan the offsite");
+  assert.equal(await panel(page).locator(".btn").count(), 0, "no Save and no Cancel");
+  await titleBox(page).fill("Plan the autumn offsite");
+  await titleBox(page).press("Enter");
+  assert.ok(await boardCall(page, control, (c) => c.input.change?.title === "Plan the autumn offsite"));
+  assert.equal(await aboutBox(page).evaluate((e) => e === document.activeElement), true, "Return goes on to the description");
+  await page.keyboard.type("A room for twelve.");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Near the river.");
+  await page.keyboard.press("Meta+Enter");
+  assert.ok(await boardCall(page, control, (c) => c.input.change?.note === "A room for twelve.\nNear the river."));
+  await page.locator(".task-state").focus();
+  await page.keyboard.press("Enter");
+  await page.locator(".popover.open [role=menuitemradio]").first().waitFor();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  assert.ok(await boardCall(page, control, (c) => c.input.change?.state === "doing"));
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "State: Working", "the focus is back on the chip");
+  await pickWho(page, "Mia");
+  assert.ok(await boardCall(page, control, (c) => c.input.change?.owner === "Mia"));
+  const when = await openWhen(page);
+  await when.getByRole("button", { name: "On a day" }).click();
+  await when.locator("input[type=date]").fill("2027-03-04");
+  await closeWhen(page);
+  assert.ok(await boardCall(page, control, (c) => /^2027-03-04/.test(c.input.change?.due || "")));
+  assert.equal(await page.evaluate(() => document.activeElement?.classList.contains("task-when")), true);
+  await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+  assert.ok(await boardCall(page, control, (c) => c.input.change?.due === ""));
+  await page.reload();
+  await page.locator("#agents .agent-btn").first().waitFor({ state: "attached" });
+  await page.evaluate(() => window.ark.view({ id: "agent", title: "Agent", agentConversation: true, render: () => {} }));
+  await openSchedules(page);
+  await openTask(page, "Plan the autumn offsite");
+  assert.equal(await aboutBox(page).inputValue(), "A room for twelve.\nNear the river.");
+  assert.equal(await page.getByRole("button", { name: "State: Working" }).count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Who: Mia" }).count(), 1);
+  await titleBox(page).focus();
+  await page.keyboard.press("Escape");
+  await panel(page).waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent.includes("Plan the autumn offsite")), true, "the focus goes back to its line");
+}, { scheds: {} }));
+
+test("a save that fails keeps the words, says so in one line, and keeps them for the next time", () => fixture(async (page, { control }) => {
+  control.boards = boardOf([{ id: "w-1", title: "Call the bank", owner: "user" }]);
+  await openSchedules(page);
+  await openTask(page, "Call the bank");
+  control.refuseBoard = "fetch failed";
+  await aboutBox(page).fill("Ask for the statement of March.");
+  await aboutBox(page).press("Meta+Enter");
+  await panel(page).locator(".sched-why", { hasText: "Not saved. Try again." }).waitFor();
+  assert.equal(await aboutBox(page).inputValue(), "Ask for the statement of March.");
+  await page.locator("#close-pane").click();
+  await panel(page).waitFor({ state: "detached" });
+  await openTask(page, "Call the bank");
+  assert.equal(await aboutBox(page).inputValue(), "Ask for the statement of March.");
+  control.refuseBoard = null;
+  await aboutBox(page).focus();
+  await aboutBox(page).press("Meta+Enter");
+  for (let i = 0; i < 100 && control.boards.a.items[0].note !== "Ask for the statement of March."; i++) await page.waitForTimeout(20);
+  assert.equal(control.boards.a.items[0].note, "Ask for the statement of March.");
+}, { scheds: {} }));
+
+test("a description keeps its lines, its links open, and a click on its words edits there", () => fixture(async (page, { control }) => {
+  control.boards = boardOf([{ id: "w-1", title: "Read the notes", note: "First line of the notes.\nSee https://example.com/notes.\nLast line.", owner: "user" }]);
+  await openSchedules(page);
+  await openTask(page, "Read the notes");
+  await page.locator(".task-panel-title").evaluate((e) => e.blur());
+  const link = panel(page).getByRole("link", { name: "https://example.com/notes" });
+  assert.equal(await link.getAttribute("href"), "https://example.com/notes");
+  const copy = panel(page).locator(".growing[data-links] > .growing-copy");
+  assert.equal(await copy.isVisible(), true);
+  assert.ok((await copy.boundingBox()).height > 60, "three lines");
+  await copy.click({ position: { x: 12, y: 16 } });
+  assert.equal(await aboutBox(page).evaluate((e) => e === document.activeElement && e.selectionStart < 5), true, "the caret is where the press was");
+}, { scheds: {} }));
+
+const LONG = {
+  title: "REVIEW THE QUARTERLY NUMBERS FOR THE WAREHOUSE MOVE AND WRITE TO THE ACCOUNTANT", // 80
+  note: `Ünïcode, 中文, עברית, 🧾 https://example.com/${"a".repeat(300)}\n${"Antidisestablishmentarianism".repeat(12)}\n${"Every word of this brief counts.\n".repeat(230)}`.slice(0, 8000),
+};
+for (const theme of ["light", "dark"]) {
+  test(`the longest words fit a 390 px window, ${theme}: nothing is cut and nothing overflows`, () => fixture(async (page, { control }) => {
+    control.boards = boardOf([
+      { id: "w-1", title: LONG.title, note: LONG.note, owner: "Mia" },
+      { id: "w-2", title: "Pneumonoultramicroscopicsilicovolcanoconiosis".repeat(2).slice(0, 80), owner: "user" },
+    ]);
+    await openSchedules(page);
+    await page.setViewportSize({ width: 390, height: 800 });
+    const whole = (at = ".task-row") => page.locator(`${at} .task-title`).evaluateAll((all) => all.map((e) => e.scrollHeight <= e.clientHeight + 1 && e.scrollWidth <= e.clientWidth + 1));
+    await page.locator(".task-title").first().waitFor();
+    assert.deepEqual(await whole(), [true, true], "lines in the list");
+    await shot(page, `task-list-390-${theme}`);
+    await page.getByRole("button", { name: "Board", exact: true }).click();
+    await page.locator(".task-card").first().waitFor();
+    assert.deepEqual(await whole(".task-card"), [true, true], "cards on the board");
+    await page.getByRole("button", { name: "List", exact: true }).click();
+    await openTask(page, "REVIEW");
+    // The pane slides in.
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().map((a) => a.finished)));
+    await page.waitForFunction(() => document.querySelector("#pane").getBoundingClientRect().left < 1);
+    const over = await panel(page).evaluate((root) => [...root.querySelectorAll("textarea, .growing-copy, .ticket-property, .task-need")]
+      .filter((e) => e.scrollWidth > e.clientWidth + 1 || e.getBoundingClientRect().right > innerWidth + 0.5).map((e) => e.className));
+    assert.deepEqual(over, []);
+    const cut = await panel(page).locator("textarea").evaluateAll((all) => all.map((e) => e.scrollHeight <= e.clientHeight + 1));
+    assert.deepEqual(cut, [true, true], "title and description are whole, with no box of their own that scrolls");
+    assert.equal(await aboutBox(page).inputValue(), LONG.note);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    for (const box of [titleBox(page), aboutBox(page)]) assert.ok(await box.evaluate((e) => parseFloat(getComputedStyle(e).fontSize) >= 16));
+    assert.equal(await panel(page).locator(".growing:has(.task-panel-title)").evaluate((e) => [...e.children].map((x) => getComputedStyle(x).fontSize).join()), "20px,20px", "the title and what sizes it agree");
+    for (const chip of await panel(page).locator("button.ticket-property").all()) {
+      const size = await chip.boundingBox();
+      assert.ok(size.height >= 44 && size.width >= 44, JSON.stringify(size));
+    }
+    await shot(page, `task-panel-390-${theme}`);
+  }, { scheds: {}, width: 700, coarse: true, theme }));
+}
+
+test("a card names its board only when several boards show together", () => fixture(async (page, { control }) => {
+  control.boards = boardOf([{ id: "w-1", title: "One", board: "note" }, { id: "w-2", title: "Two", board: "note" }]);
+  control.boards.a.boards.push({ id: "note", goal: "Trip", created_ms: 2, body: "" });
+  await openSchedules(page);
+  await page.getByRole("button", { name: "Board", exact: true }).click();
+  await page.locator(".task-card").first().waitFor();
+  assert.equal(await page.locator(".task-card", { hasText: "Trip" }).count(), 0);
+  control.boards.a.items.push({ id: "w-3", title: "Three", board: "list", state: "todo", tasks: [], created_ms: 3 });
+  await page.evaluate(() => document.dispatchEvent(new Event("ark:scope")));
+  await page.locator(".task-card", { hasText: "Three" }).waitFor();
+  assert.equal(await page.locator(".task-card", { hasText: "Trip" }).count(), 2);
+  await page.locator(".task-card", { hasText: "Two" }).click();
+  await titleBox(page).waitFor();
+  await titleBox(page).focus();
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => document.activeElement?.matches(".task-card"));
+}, { scheds: {} }));
 
 // The calendar of Schedules (ADR 0165).
 const dayOf = (days) => { const d = new Date(now); d.setDate(d.getDate() + days); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -1762,22 +1960,30 @@ test("a schedule opens the list's own editor from the calendar, and an empty hou
   const day = await tomorrow(page);
   await day.locator(".cal-date").click();
   await day.locator(".cal-event", { hasText: "Sum up the week" }).click();
-  const form = page.locator(".sched-form");
+  const form = panel(page);
   assert.equal(await form.locator("textarea").inputValue(), "Sum up the week");
-  assert.deepEqual(await form.locator(".sched-left button").allTextContents(), ["Pause", "Run now", "Open chat", "Delete"]);
   await shot(page, "schedules-calendar-editor-light");
   await page.keyboard.press("Escape");
-  await page.locator(".sched-form").waitFor({ state: "detached" });
+  await form.waitFor({ state: "detached" });
   assert.equal(await page.evaluate(() => document.activeElement?.title), "Sum up the week", "focus goes back to the event");
+  await day.locator(".cal-event", { hasText: "Sum up the week" }).click();
+  await page.getByRole("button", { name: "More actions" }).click();
+  assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Pause", "Run now", "Delete"]);
+  await page.keyboard.press("Escape");
+  await form.locator("textarea").focus();
+  await page.keyboard.press("Escape");
+  await form.waitFor({ state: "detached" });
   const column = page.locator(".cal-days.day .cal-date-group");
   await page.locator(".cal-hours").evaluate((e) => { e.scrollTop = 0; });
   await column.click({ position: { x: 300, y: 48 * 6 + 30 } });
-  assert.equal(await form.getByLabel("Date").inputValue(), dayOf(1));
-  assert.equal(await form.getByLabel("Time", { exact: true }).inputValue(), "06:30");
-  await form.locator("textarea").fill("Water the plants");
+  const when = await openWhen(page);
+  assert.equal(await when.getByLabel("Date").inputValue(), dayOf(1));
+  assert.equal(await when.getByLabel("Time", { exact: true }).inputValue(), "06:30");
+  await closeWhen(page);
+  await titleBox(page).fill("Water the plants");
   await pickWho(page, "Mia");
   await form.getByRole("button", { name: "Add" }).click();
-  await page.locator(".sched-form").waitFor({ state: "detached" });
+  await form.waitFor({ state: "detached" });
   const made = control.boardCalls.find((c) => c.op === "add");
   assert.equal(made.input.owner, "Mia");
   assert.match(made.input.due, new RegExp(`^${dayOf(1)}T06:30\\[`), "a task of an agent with a time starts then");
@@ -1787,12 +1993,13 @@ test("an event of the connected calendar can be handed to an agent; with none co
   control.calendars = calendars(); control.connected = connected();
   const day = await tomorrow(page);
   await day.locator(".cal-event", { hasText: "Call with Ada" }).click();
-  await page.locator(".sched-form", { hasText: "Room 2" }).getByText("Call with Ada").waitFor();
+  await page.locator(".task-event", { hasText: "Room 2" }).getByText("Call with Ada").waitFor();
   await shot(page, "schedules-calendar-event-light");
   await page.getByRole("button", { name: "Ask an agent" }).click();
-  assert.equal(await page.locator(".sched-form textarea").inputValue(), 'Prepare for "Call with Ada"');
-  assert.equal(await page.locator(".sched-form").getByLabel("Time", { exact: true }).inputValue(), "10:00");
-  await page.locator(".sched-form").getByRole("button", { name: "Cancel" }).click();
+  assert.equal(await titleBox(page).inputValue(), 'Prepare for "Call with Ada"');
+  assert.equal(await (await openWhen(page)).getByLabel("Time", { exact: true }).inputValue(), "10:00");
+  await closeWhen(page);
+  await page.locator("#close-pane").click();
   control.connected = { state: "connect", capability: "calendar", provider: "Google", events: [] };
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await page.getByRole("button", { name: "Connect Google Calendar" }).click();
@@ -1829,7 +2036,7 @@ test("an empty Schedules view holds New schedule in its state, its one entry poi
   assert.equal(await stage.locator("button").innerText(), "New task");
   assert.equal(await page.locator(".sched-head .btn.primary").isVisible(), false, "one entry point");
   await stage.locator("button").click();
-  await page.locator(".sched-form textarea").waitFor();
+  await titleBox(page).waitFor();
   await page.waitForFunction(() => document.activeElement?.tagName === "TEXTAREA");
   await page.keyboard.press("Escape");
   await stage.waitFor();
@@ -1843,7 +2050,7 @@ test("when a folder does not answer, Schedules is not empty: it says so and a pe
   assert.equal(await page.locator(".sched-list > .empty").count(), 0);
   assert.equal(await page.locator(".sched-head .btn.primary").isVisible(), true);
   await page.locator(".sched-head .btn.primary").click();
-  await page.locator(".sched-form textarea").waitFor();
+  await titleBox(page).waitFor();
 }, { scheds: {} }));
 
 test("deleting the last schedule shows the empty state with focus on its action", () => fixture(async (page) => {
@@ -2062,11 +2269,12 @@ test("a Save whose answer is lost after the schedule was made shows that one, an
   await openSchedules(page);
   await newSchedule(page);
   await pickWho(page, "Writer");
-  await page.locator(".sched-form textarea").fill("Back up the notes");
-  await page.locator(".sched-form").getByRole("button", { name: "Every day" }).click();
+  await titleBox(page).fill("Back up the notes");
+  await (await openWhen(page)).getByRole("button", { name: "Every day" }).click();
+  await closeWhen(page);
   control.loseSave = true;
-  await page.locator(".sched-form").getByRole("button", { name: "Add" }).click();
-  await page.locator(".sched-form").waitFor({ state: "detached" });
+  await panel(page).getByRole("button", { name: "Add" }).click();
+  await panel(page).waitFor({ state: "detached" });
   assert.equal(await page.locator(".sched-row", { hasText: "Back up the notes" }).count(), 1);
   assert.equal(control.scheduleCalls.filter((c) => c.kind === "schedule_set").length, 1);
   await page.waitForFunction(() => document.activeElement?.closest(".sched-row")?.textContent.includes("Back up the notes"));
@@ -2075,18 +2283,19 @@ test("a Save whose answer is lost after the schedule was made shows that one, an
   control.refuseSave = "store: disk I/O error {code: 5}";
   await newSchedule(page);
   await pickWho(page, "Writer");
-  await page.locator(".sched-form textarea").fill("Water the plants");
-  await page.locator(".sched-form").getByRole("button", { name: "Every day" }).click();
-  await page.locator(".sched-form").getByRole("button", { name: "Add" }).click();
+  await titleBox(page).fill("Water the plants");
+  await (await openWhen(page)).getByRole("button", { name: "Every day" }).click();
+  await closeWhen(page);
+  await panel(page).getByRole("button", { name: "Add" }).click();
   await page.locator(".sched-why", { hasText: "Not saved. Try again." }).waitFor();
-  assert.equal(await page.locator(".sched-form").getByRole("button", { name: "Add" }).isDisabled(), false);
-  assert.equal(await page.locator(".sched-form textarea").inputValue(), "Water the plants");
+  assert.equal(await panel(page).getByRole("button", { name: "Add" }).isDisabled(), false);
+  assert.equal(await titleBox(page).inputValue(), "Water the plants");
 }, { scheds: {} }));
 
 test("words typed in a schedule's form keep the focus and the caret when the list updates behind it", () => fixture(async (page) => {
   await openSchedules(page);
   await page.locator('.sched-row[data-id="s-1"]').click();
-  await page.waitForFunction(() => document.activeElement?.matches(".sched-form textarea"));
+  await page.waitForFunction(() => document.activeElement?.matches(".task-panel textarea"));
   await page.keyboard.press("Meta+A");
   await page.keyboard.type("Sum up");
   await page.keyboard.press("ArrowLeft");
@@ -2097,7 +2306,7 @@ test("words typed in a schedule's form keep the focus and the caret when the lis
     await drawn;
   });
   await page.keyboard.type("X");
-  assert.equal(await page.locator(".sched-form textarea").inputValue(), "Sum uXp");
+  assert.equal(await page.locator(".task-panel textarea").inputValue(), "Sum uXp");
 }, { scheds: twoFolders() }));
 
 test("keyboard only: open a row, change it, pause, run now, delete and undo; focus stays on the row", () => fixture(async (page, { control }) => {
@@ -2109,17 +2318,20 @@ test("keyboard only: open a row, change it, pause, run now, delete and undo; foc
   const id = await focusedRow();
   assert.equal(id, "s-1");
   await page.keyboard.press("Enter");
-  await page.waitForFunction(() => document.activeElement?.matches(".sched-form textarea"));
+  await page.waitForFunction(() => document.activeElement?.matches(".task-panel textarea"));
   await page.keyboard.press("Meta+A");
   await page.keyboard.type("Sum up the month");
   await page.keyboard.press("Meta+Enter");
+  await page.locator(".sched-row", { hasText: "Sum up the month" }).waitFor();
+  await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.activeElement?.closest(".sched-row")?.dataset.id === "s-1");
   assert.match(await page.locator('.sched-row[data-id="s-1"]').textContent(), /Sum up the month/);
   for (const name of ["Pause", "Run now"]) {
     await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.activeElement?.matches(".sched-form textarea"));
-    const button = page.locator(".sched-form").getByRole("button", { name, exact: true });
-    await button.focus();
+    await page.waitForFunction(() => document.activeElement?.matches(".task-panel textarea"));
+    await page.getByRole("button", { name: "More actions" }).focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("menuitem", { name, exact: true }).focus();
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.activeElement?.closest(".sched-row")?.dataset.id === "s-1");
   }
@@ -2388,10 +2600,10 @@ test("a schedule's runs are one row: today's run while it is on, the rest in its
   assert.equal(await other.locator(".task-meta").textContent(), "Did not finish");
   await shot(page, "plan-runs-light");
   await page.locator(".sched-row", { hasText: words }).click();
-  const pane = page.locator(".pane .sched-form");
+  const pane = page.locator(".pane .task-panel");
   await pane.waitFor();
   assert.equal(await pane.locator(".task-runs button").count(), 10, "the latest runs");
-  assert.equal(await page.locator(".sched-list .sched-form").count(), 0, "nothing opens inside the list");
+  assert.equal(await page.locator(".sched-list .task-panel").count(), 0, "nothing opens inside the list");
   await shot(page, "plan-details-light");
   control.boards.a.items = control.boards.a.items.filter((w) => w.id !== "w-now");
   await page.evaluate(() => window.ark.openView("notes"));
@@ -2405,13 +2617,13 @@ test("words of a new task stay while another view is on screen, and a note's tas
   await seed(page, control, "plan");
   await page.locator(".task-row").first().waitFor();
   await page.locator(".sched-head .btn.primary").click();
-  await page.locator(".task-form textarea").fill("Half a thought");
+  await titleBox(page).fill("Half a thought");
   await page.locator('#rail [data-view="notes"]').click();
   await page.locator(".task-form").waitFor({ state: "detached" });
   await page.locator(".note-page .task-row .task-open").first().click();
-  assert.notEqual(await page.locator(".task-form textarea").inputValue(), "Half a thought");
+  assert.notEqual(await titleBox(page).inputValue(), "Half a thought");
   await page.locator('#rail [data-view="plan"]').click();
-  await page.waitForFunction(() => document.querySelector(".task-form textarea")?.value === "Half a thought");
+  await page.waitForFunction(() => document.querySelector(".task-form .task-panel-title")?.value === "Half a thought");
   assert.equal(await page.locator(".task-form").count(), 1);
 }, { scheds: twoFolders() }));
 
@@ -2449,23 +2661,24 @@ test("one form makes a task for the person, gives one to an agent, and changes i
   await seed(page, control, "plan");
   await page.locator(".task-row").first().waitFor();
   await page.locator(".sched-head .btn.primary").click();
-  await page.locator(".task-form textarea").fill("Buy cups");
+  await titleBox(page).fill("Buy cups");
   await shot(page, "plan-new-light");
   await page.keyboard.press("Enter");
   await page.locator(".task-row", { hasText: "Buy cups" }).waitFor();
   assert.deepEqual(control.boardCalls.at(-1), { project: "a", op: "add", input: { title: "Buy cups", owner: "user", board: "b-list" } });
   await page.locator(".sched-head .btn.primary").click();
-  await page.locator(".task-form textarea").fill("Find a printer");
+  await titleBox(page).fill("Find a printer");
   await pickWho(page, "Writer");
   await page.locator(".task-form").getByRole("button", { name: "Start" }).click();
   await page.locator('.task-row[data-status="doing"]', { hasText: "Find a printer" }).waitFor();
   assert.deepEqual(control.boardCalls.slice(-3).map((c) => [c.project, c.op]), [["b", "board_add"], ["b", "add"], ["b", "give"]], "its project gets a list, then the task, then the agent");
   await page.locator(".task-row", { hasText: "Choose a name" }).locator(".task-open").click();
-  await page.locator(".task-form").getByRole("button", { name: "On a day" }).click();
-  await page.locator(".task-form").getByLabel("Date").fill(dayOf(2));
+  const when = await openWhen(page);
+  await when.getByRole("button", { name: "On a day" }).click();
+  await when.getByLabel("Date").fill(dayOf(2));
   await shot(page, "plan-edit-light");
-  await page.locator(".task-form").getByRole("button", { name: "Save" }).click();
-  await page.locator(".task-form").waitFor({ state: "detached" });
+  await closeWhen(page);
+  await boardCall(page, control, (c) => c.input.item === "w-free");
   assert.deepEqual(control.boardCalls.at(-1).input, { item: "w-free", change: { due: dayOf(2) } });
 }, { scheds: twoFolders() }));
 
@@ -2751,7 +2964,7 @@ test("the search adds a task from one line, for an agent at a time, and finds it
   assert.equal(await page.locator(".palette-item").first().locator(".palette-item-main > span").first().textContent(), "Pay the invoice");
   await page.keyboard.press("Enter");
   await page.locator(".task-form").waitFor();
-  assert.equal(await page.locator(".task-form textarea").inputValue(), "Pay the invoice");
+  assert.equal(await titleBox(page).inputValue(), "Pay the invoice");
 }, { scheds: {} }));
 
 for (const [theme, width] of [["dark", 1180], ["light", 420]]) test(`Now, Plan and Notes in ${theme} at ${width} px fit the window`, () => fixture(async (page, { control }) => {

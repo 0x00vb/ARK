@@ -1,7 +1,12 @@
-// One task: what, who and when. The same few fields make it and change it, in Plan's list, on
-// its board and calendar, and in a note. A task that repeats is a schedule; Plan saves it.
+// One task: its title, its description, and a line of properties. The same panel makes it and
+// changes it, in Plan's list, on its board and calendar, and in a note. A task that exists saves
+// each change at once. A task that repeats is a schedule; Plan saves it.
 
 import { h, clear, icon, agentFace } from "./dom.js";
+import { contextMenu } from "./context-menu.js";
+import { drawnOffset } from "./md-inline.js";
+import { splitUrl } from "./links.js";
+import { ticketProperty } from "./ticket.js";
 import { dayFrom, dueWords, isLate, readDue, writeDue } from "./due.js";
 import { draggable } from "./drag.js";
 import { destination } from "./destination.js";
@@ -67,14 +72,67 @@ export function timeFields(t, { kinds, wholeDay = false, changed }) {
   return h("div.sched-time", parts);
 }
 
-/// One thing's details, as an agent's: who, the words as the title, a card of rows, then what
-/// can be done. `rows` are `[label, control]`; a control that is a button is the whole row.
-export function detailsForm({ label, face, before, words, rows, why, actions, after = [] }) {
-  return h("div.sched-form.identity-panel", { role: "group", "aria-label": label },
-    h("div.identity-face", face), before, words,
-    h("div.identity-card", rows.filter(Boolean).map(([name, control]) => control.matches?.("button.identity-row") ? control
-      : h("div.task-line", h("span.identity-row-label", name), control))),
-    why, actions, ...after.filter(Boolean));
+/// The words with their web addresses as links.
+const linked = (text) => text.split(/(https?:\/\/[^\s<>]+)/).flatMap((part, i) => {
+  const { url, rest } = i % 2 ? splitUrl(part) : { url: "", rest: part };
+  return [url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url) : "", rest].filter(Boolean);
+});
+
+/// A text box as tall as its words: a copy of them under it gives the height. With `links`, the
+/// copy shows while the box is not in use, so an address in it opens.
+export function growing(area, { links = false } = {}) {
+  const copy = h("div.growing-copy", links ? {} : { "aria-hidden": "true" });
+  const box = h("div.growing", copy, area);
+  box.fill = () => {
+    const parts = links ? linked(area.value) : [area.value];
+    box.toggleAttribute("data-links", parts.some((part) => part.nodeType));
+    copy.replaceChildren(...parts, "\u200b");
+  };
+  area.addEventListener("input", box.fill);
+  copy.addEventListener("click", (e) => {
+    if (e.target.closest("a") || String(getSelection())) return;
+    const at = drawnOffset(copy, e);
+    area.focus({ preventScroll: true });
+    if (at != null) area.setSelectionRange(at, at);
+  });
+  box.fill();
+  return box;
+}
+
+/// The when of something, in a popover at its chip. `fields(changed)` draws the choices, again
+/// after each change; `done` hears it close.
+export function timeMenu(ark, anchor, fields, done) {
+  const box = h("div.time-menu");
+  const controls = () => [...box.querySelectorAll("button, input")];
+  const fill = () => {
+    const at = controls().indexOf(document.activeElement);
+    clear(box).append(fields(fill));
+    controls()[at]?.focus();
+  };
+  // Filled before it opens, so it is placed by its size.
+  fill();
+  const menu = ark.popover(anchor, [box], { onClose: done });
+  menu.setAttribute("role", "dialog");
+  menu.setAttribute("aria-label", "When");
+  // The list of how often opens over it.
+  menu.dataset.holdsMenus = "";
+  box.querySelector('[aria-pressed="true"]')?.focus();
+  box.onkeydown = (e) => { if (e.key === "Enter" && e.target.matches("input")) { e.preventDefault(); menu.close(); } };
+}
+
+/// The buttons beside the pane's Close: the chat, and a menu of what else can be done.
+export function headActions({ chat, menu = [] }) {
+  const more = menu.length ? h("button.icon-btn", { type: "button", "aria-label": "More actions", title: "More actions", "aria-haspopup": "menu", onclick: (e) => contextMenu(e, more, menu) }, icon("more")) : null;
+  return [chat ? h("button.icon-btn", { type: "button", "aria-label": "Open chat", title: "Open chat", onclick: chat }, icon("chat")) : null, more].filter(Boolean);
+}
+
+/// One thing's panel: its words, its properties, what it needs, then its runs. `head` holds the
+/// buttons the pane shows beside its Close.
+export function detailsForm({ label, words, chips, need = null, why, actions = null, runs = null, head }) {
+  const box = h("div.task-panel", { role: "group", "aria-label": label },
+    words, h("div.ticket-properties", { role: "group", "aria-label": "Properties" }, chips), need, why, actions, runs);
+  box.head = head;
+  return box;
 }
 
 /// The runs of the same work, newest first: when, how it ended, and its chat on a click.
@@ -89,127 +147,219 @@ const RUNS_SHOWN = 10;
 /// A run that was closed without finishing says it in its last step, not `finished …`.
 const unfinished = (w) => w.state === "done" && !!w.log?.length && !w.log.some((step) => /^(finished |moved it to Done)/.test(step.text));
 
-/// The fields of `task`, or of a new one when it is null. `start`: `{ words, agent, time }`.
-/// `store` keeps it. `repeat(agent, words, time)` saves one that repeats. `leave(made)` closes.
-export function taskForm({ store, ark, task = null, start = {}, repeat = null, note = null, leave }) {
-  const due = readDue(task?.due);
-  const f = {
-    words: task?.title || start.words || "",
-    agent: task ? store.agent(task.project, task.owner) || null : start.agent || null,
-    time: start.time || { kind: due ? "once" : "none", date: due?.day, at: due?.at || null },
-    state: task?.state || "todo",
-    saving: false,
-  };
+/// The panel of `task`, or of a new one when it is null. `start`: `{ words, agent, time }`.
+/// `store` keeps it. `repeat(agent, words, time)` saves one that repeats. `leave(made)` closes;
+/// `saved(task)` hears a change the runtime took, with the new task when it moved computers.
+export function taskForm({ store, ark, task = null, start = {}, repeat = null, note = null, leave, saved = () => {} }) {
+  // The task as it is, and the words typed and not saved yet: nothing else is state.
+  let now = task;
+  const typed = task ? { ...store.draft(task.id) } : { title: start.words || "", note: "" };
+  const fresh = { agent: start.agent || null, time: start.time || { kind: "none", at: null } };
   const far = !!task?.away;
-  const why = h("p.sched-why", { role: "status" });
-  const words = h("textarea.sched-words", { rows: 2, placeholder: "What needs doing?", "aria-label": "Task", readOnly: far });
-  words.value = f.words;
-  words.oninput = () => { f.words = words.value; ready(); };
-  const face = h("span.task-face-big");
-  const who = h("button.identity-row.task-who", { type: "button", "aria-haspopup": "menu", disabled: far, onclick: () => pickWho() });
-  const when = h("div.task-when");
-  const save = h("button.btn.primary.small", { type: "button", onclick: () => void submit() });
-  const repeats = () => ["daily", "every"].includes(f.time.kind);
-  const ready = () => { save.disabled = f.saving || !f.words.trim() || (repeats() && !f.agent); };
+  let saving = false, queue = Promise.resolve(), drawn = "";
 
-  let people = [];
-  function pickWho() {
-    const menu = ark.popover(who, people.map((a) => {
-      const label = a ? a.title || a.name : "Me";
-      const twin = a && people.some((b) => b && b !== a && (b.title || b.name) === label);
-      return h("button.menu-item.sched-agent", {
-        type: "button", "aria-current": f.agent === a ? "true" : null, disabled: !a && repeats(),
-        onclick: () => {
-          menu.close();
-          f.agent = a;
-          // An agent starts at an hour; a day alone is enough for a person.
-          if (a && f.time.kind === "once") f.time.at ||= firstHour(f.time.date);
-          draw(); who.focus();
-        },
-      }, a ? agentFace(a.name, 20, a.look) : icon("person"), h("span", label), twin && a.project_name ? h("span.menu-sub", a.project_name) : null);
-    }), { end: true });
+  const why = h("p.sched-why", { role: "status" }, task && Object.keys(typed).length ? "Not saved. Try again." : "");
+  const title = h("textarea.task-panel-title", { rows: 1, "aria-label": "Task", placeholder: "What needs doing?", readOnly: far, enterkeyhint: "done" });
+  const about = h("textarea.task-panel-note", { rows: 1, "aria-label": "Description", placeholder: far ? "" : "Add a description", readOnly: far });
+  const fields = [["title", title, growing(title)], ["note", about, growing(about, { links: true })]];
+  const fill = () => {
+    for (const [key, area, box] of fields) {
+      const words = typed[key] ?? now?.[key] ?? "";
+      if (document.activeElement === area || area.value === words) continue;
+      area.value = words;
+      box.fill();
+    }
+  };
+
+  const owner = () => !now ? fresh.agent : now.owner && now.owner !== PERSON ? store.agent(now.project, now.owner) || null : null;
+  const repeats = () => !now && ["daily", "every"].includes(fresh.time.kind);
+  // Who it can go to: a task on a note stays on the note's computer.
+  const people = () => [null, ...(now
+    ? store.agents.filter((a) => a.project === now.project && (a.online !== false || a.name === now.owner) && (!now.boardName || (a.place || "") === (now.place || "")))
+    : store.mine().filter((a) => !note || (a.project === note.project && (a.place || "") === (note.place || ""))))];
+
+  const chips = [];
+  const properties = h("span.task-chips");
+  const need = h("div.task-need", { hidden: true });
+  const head = h("span.pane-acts");
+  const main = task ? null : h("button.btn.primary.small", { type: "button", onclick: () => void submit() });
+  const ready = () => {
+    if (!main) return;
+    main.textContent = owner() && fresh.time.kind === "none" ? "Start" : "Add";
+    main.disabled = saving || !typed.title.trim() || (repeats() && !owner());
+  };
+  const refused = (words) => { if (why.isConnected) why.textContent = words; else ark.toast(words); };
+
+  /// Saves `next` of the task at once, with its Undo.
+  async function change(next) {
+    const at = now;
+    const before = Object.fromEntries(Object.keys(next).map((key) => [key, at[key] || (key === "owner" ? PERSON : "")]));
+    why.textContent = "";
+    const made = await store.change(at, next, refused);
+    if (!made) {
+      // Refused: the task is as it was, also for a panel that is no longer drawn.
+      now = at;
+      return false;
+    }
+    // One that moved to another computer is a new task: there is no way back to hand out.
+    if (made === true) ark.toast("Saved", { action: { label: "Undo", run: () => void store.change(now, before).then(() => saved(now)) } });
+    saved(made === true ? now : made);
+    return true;
   }
 
-  function draw() {
-    people = [null, ...(task ? store.agents.filter((a) => a.project === task.project && (far || a.online !== false || a.name === task.owner) && (!task.note || (a.place || "") === (task.place || ""))) : store.mine().filter((a) => !note || (a.project === note.project && (a.place || "") === (note.place || ""))))];
-    const name = f.agent ? f.agent.title || f.agent.name : "Me";
-    // A task of the person's own needs no picture of them.
-    face.hidden = !f.agent;
-    clear(face);
-    if (f.agent) face.append(agentFace(f.agent.name, 72, f.agent.look));
-    clear(who).append(h("span.identity-row-label", "Who"), h("span.identity-row-value", h("span", name), far ? null : icon("chevron-down")));
-    who.setAttribute("aria-label", `Who: ${name}`);
-    clear(when);
-    when.append(far ? h("p.sched-says", dueWords(task.due)) : timeFields(f.time, {
-      kinds: [["none", f.agent && !task ? "Now" : "Any time"], ["once", "On a day"], ...(!task && repeat ? [["daily", "Every day"], ["every", "Every"]] : [])],
-      wholeDay: !f.agent,
+  async function save() {
+    if (!now || far) return;
+    if (typed.title !== undefined && !typed.title.trim()) delete typed.title;
+    const sent = { ...typed };
+    const next = {};
+    if (sent.title !== undefined && sent.title.trim() !== now.title) next.title = sent.title.trim();
+    if (sent.note !== undefined && sent.note !== (now.note || "")) next.note = sent.note;
+    if (Object.keys(next).length) {
+      store.setDraft(now.id, typed);
+      if (!await change(next)) return;
+    }
+    for (const key of Object.keys(sent)) if (typed[key] === sent[key]) delete typed[key];
+    store.setDraft(now.id, Object.keys(typed).length ? typed : null);
+    fill();
+  }
+  // One save at a time: a second look at the same words waits for the first answer.
+  const commit = () => (queue = queue.then(save));
+
+  function pickWho(a) {
+    if (now) {
+      const due = readDue(now.due);
+      // An agent starts at an hour; a day alone is enough for a person.
+      return void change({ owner: a?.name || PERSON, ...(a && due && !due.at ? { due: writeDue(due.day, firstHour(due.day)) } : {}) });
+    }
+    fresh.agent = a;
+    if (a && fresh.time.kind === "once") fresh.time.at ||= firstHour(fresh.time.date);
+    draw();
+  }
+
+  function pickWhen(anchor) {
+    const due = readDue(now?.due);
+    const t = now ? { kind: due ? "once" : "none", date: due?.day, at: due?.at || null } : fresh.time;
+    timeMenu(ark, anchor, (again) => timeFields(t, {
+      kinds: [["none", owner() && !now ? "Now" : "Any time"], ["once", "On a day"], ...(!now && repeat ? [["daily", "Every day"], ["every", "Every"]] : [])],
+      wholeDay: !owner(),
       changed: () => {
-        const at = [...when.querySelectorAll("button")].indexOf(document.activeElement);
-        if (repeats() && !f.agent) f.agent = people.find(Boolean) || null;
-        draw();
-        when.querySelectorAll("button")[at]?.focus();
+        if (repeats() && !fresh.agent) fresh.agent = people().find(Boolean) || null;
+        again();
+        ready();
       },
-    }));
-    save.textContent = task ? "Save" : f.agent && f.time.kind === "none" ? "Start" : "Add";
+    }), () => {
+      if (!now) return draw();
+      const next = t.kind === "once" ? writeDue(t.date, t.at) : "";
+      if (t.kind === "none" ? now.due : t.date !== due?.day || (t.at || null) !== (due?.at || null)) void change({ due: next });
+    });
+  }
+
+  function chip(name, props) {
+    const row = ticketProperty(ark, { label: name, title: name, quiet: true, ...props });
+    row.firstChild.classList.add(`task-${name.toLowerCase()}`);
+    chips.push(row);
+  }
+
+  function drawChips() {
+    const agent = owner();
+    const who = (a) => a ? a.title || a.name : "Me";
+    const face = (a) => a ? agentFace(a.name, 20, a.look) : icon("person");
+    chips.length = 0;
+    if (now) {
+      const glyph = h("span.task-glyph", { "data-status": now.status, "aria-hidden": "true" });
+      chip("State", { mark: glyph, value: STATES.find(([id]) => id === now.status)?.[1], entries: far ? null
+        : STATES.filter(([id]) => id !== "ask").map(([id, label]) => ({ label, current: now.state === id, run: () => { if (now.state !== id) void change({ state: id }); focusChip("State"); } })) });
+    }
+    const all = people();
+    chip("Who", { mark: face(agent), value: who(agent), entries: far ? null : all.map((a) => ({
+      label: who(a), mark: face(a), current: agent === a, disabled: !a && repeats(),
+      sub: a && all.some((b) => b && b !== a && who(b) === who(a)) ? a.project_name : "",
+      run: () => { if (agent !== a) pickWho(a); focusChip("Who"); },
+    })) });
+    const t = fresh.time;
+    const value = now ? dueWords(now.due) : t.kind === "once" ? dueWords(writeDue(t.date, t.at)) : t.kind === "daily" ? "Every day" : t.kind === "every" ? `Every ${EVERY.find(([m]) => m === t.every)?.[1]}` : "";
+    if (!far || value) chip("When", { mark: icon("schedule"), value, said: value || (agent && !now ? "Now" : "Any time"), open: far ? null : pickWhen });
+    const at = properties.contains(document.activeElement) ? document.activeElement.title : "";
+    properties.replaceChildren(...chips);
+    if (at) focusChip(at);
+  }
+  const focusChip = (name) => properties.querySelector(`.task-${name.toLowerCase()}`)?.focus();
+
+  function drawNeed(agent) {
+    const asks = now?.status === "ask";
+    const line = asks ? now.question?.title || now.question?.request?.line || now.blocked || "Needs you" : now?.stopped ? now.blocked : "";
+    const go = !agent || !line ? null
+      : now.stopped ? (far ? null : ["Continue", async () => { if (await store.give({ ...now, due: null }, agent)) saved(now); }])
+      : ["Open chat", () => void openChat(ark, agent, now)];
+    need.hidden = !line;
+    need.replaceChildren(...(line ? [h("p", line), go ? h("button.btn.primary.small", { type: "button", onclick: go[1] }, go[0]) : ""] : []));
+  }
+
+  const runs = h("div");
+  function draw() {
+    const agent = owner();
+    // Redrawn only when it changes: a menu stays on the chip it opened from.
+    const seen = JSON.stringify([now && [now.status, now.state, now.due, now.stopped, now.blocked, now.question, now.runs?.map((w) => [w.id, w.status, w.stopped])], agent?.name, fresh.time, people().map((a) => a && [a.project, a.name, a.title, a.look])]);
     ready();
+    if (seen === drawn) return;
+    drawn = seen;
+    drawChips();
+    drawNeed(agent);
+    head.replaceChildren(...headActions({
+      chat: task && agent ? () => void openChat(ark, agent, now) : null,
+      menu: !task || far ? [] : [
+        agent && now.status === "todo" && !now.stopped ? { label: "Start now", icon: "play", run: async () => { if (await store.give({ ...now, due: null }, agent)) saved(now); } } : null,
+        { label: "Delete", icon: "trash", danger: true, run: () => { removeTask(store, ark, now); leave(null); } },
+      ].filter(Boolean),
+    }));
+    const list = runsList(now?.runs, (run) => { const a = store.agent(run.project, run.owner); if (a) void openChat(ark, a, run); });
+    runs.replaceChildren(...(list ? [list] : []));
   }
 
   async function submit() {
-    if (save.disabled) return;
-    const title = f.words.trim(), t = f.time;
-    f.saving = true; ready(); why.textContent = "";
+    if (main.disabled) return;
+    const words = typed.title.trim(), body = typed.note.trim(), t = fresh.time;
+    saving = true; ready(); why.textContent = "";
     try {
-      if (repeats()) return leave(await repeat(f.agent, title, t));
-      const when = t.kind === "once" ? writeDue(t.date, t.at) : "";
-      if (!task) {
-        const at = f.agent || note || store.target();
-        if (!at) throw new Error("Pick a project first.");
-        const made = await store.add(at, title, { owner: f.agent?.name || PERSON, ...(when ? { due: when } : {}), ...(note ? { board: note.id } : {}) });
-        if (f.agent && !when) await store.give(made, f.agent);
-        return leave(made);
-      }
-      const change = {};
-      if (title !== task.title) change.title = title;
-      if (t.kind === "none" ? task.due : t.date !== due?.day || (t.at || null) !== (due?.at || null)) change.due = when;
-      const owner = f.agent?.name || (task.owner && store.agent(task.project, task.owner) ? PERSON : task.owner || PERSON);
-      if (owner !== (task.owner || PERSON)) change.owner = owner;
-      if (f.state !== task.state) change.state = f.state;
-      if (Object.keys(change).length && !await store.change(task, change)) { f.saving = false; return ready(); }
-      leave(task);
+      if (repeats()) return leave(await repeat(fresh.agent, [words, body].filter(Boolean).join("\n\n"), t));
+      const due = t.kind === "once" ? writeDue(t.date, t.at) : "";
+      const at = fresh.agent || note || store.target();
+      if (!at) throw new Error("Pick a project first.");
+      const made = await store.add(at, words, { owner: fresh.agent?.name || PERSON, ...(body ? { note: body } : {}), ...(due ? { due } : {}), ...(note ? { board: note.id } : {}) });
+      if (fresh.agent && !due) await store.give(made, fresh.agent);
+      leave(made);
     } catch (error) {
-      f.saving = false; ready();
+      saving = false; ready();
       const said = String(error?.message || "");
       why.textContent = /^[A-Z`].*\.$/.test(said) ? said : "Not saved. Try again.";
     }
   }
 
-  const states = task && !far ? h("div.segs", { role: "group", "aria-label": "State" }, STATES.filter(([id]) => id !== "ask").map(([id, label]) => h("button.seg", {
-    type: "button", "aria-pressed": String(f.state === id),
-    onclick: (e) => { f.state = id; for (const b of e.currentTarget.parentNode.children) b.setAttribute("aria-pressed", String(b === e.currentTarget)); },
-  }, label))) : null;
-  const left = [];
-  if (task?.owner && store.agent(task.project, task.owner)) {
-    const a = store.agent(task.project, task.owner);
-    left.push(h("button.btn.ghost.small", { type: "button", onclick: () => void openChat(ark, a, task) }, "Open chat"));
-    if (!far && task.status === "todo") left.push(h("button.btn.ghost.small", { type: "button", onclick: async () => { if (await store.give({ ...task, due: null }, a)) leave(task); } }, "Start now"));
+  for (const [key, area] of fields) {
+    area.addEventListener("input", () => { typed[key] = area.value; ready(); });
+    area.addEventListener("blur", () => { if (task) void commit(); });
   }
-  if (task && !far) left.push(h("button.btn.ghost.small.sched-delete", { type: "button", onclick: () => { removeTask(store, ark, task); leave(null); } }, "Delete"));
-  const ask = task?.status === "ask" ? h("p.task-ask", task.question?.title || task.question?.request?.line || task.blocked || "Needs you")
-    : task?.stopped ? h("p.task-ask", task.blocked) : null;
   const box = detailsForm({
-    label: task ? task.title : "New task", face, before: ask, words,
-    rows: [states && ["State", states], ["Who", who], ["When", when]],
-    why, after: [runsList(task?.runs, (run) => { const a = store.agent(run.project, run.owner); if (a) void openChat(ark, a, run); })],
-    actions: h("div.sched-actions", h("div.sched-left", left), h("div.sched-right",
-      h("button.btn.ghost.small", { type: "button", onclick: () => leave(null) }, far ? "Close" : "Cancel"), far ? null : save)),
+    label: task ? task.title : "New task", words: fields.map(([, , words]) => words), chips: properties, need, why, head,
+    actions: main && h("div.task-actions", main), runs,
   });
   box.classList.add("task-form");
-  box.onkeydown = (e) => {
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); leave(null); }
-    // Return saves a task's line, as in a list; Shift adds one.
-    if (e.key === "Enter" && !e.isComposing && (e.target === words ? !e.shiftKey : e.metaKey || e.ctrlKey)) { e.preventDefault(); void submit(); }
+  if (far) box.dataset.away = "true";
+  const keys = (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); if (task) void commit(); return leave(null); }
+    // Return in the title saves it, as a line of a list; in the description it adds a line.
+    if (e.key !== "Enter" || e.isComposing || !e.target.matches("textarea") || (e.target !== title && !e.metaKey && !e.ctrlKey)) return;
+    e.preventDefault();
+    if (!task) return void submit();
+    if (!e.metaKey && !e.ctrlKey) about.focus(); else void commit();
   };
+  box.onkeydown = keys;
+  head.onkeydown = (e) => { if (e.key === "Escape") keys(e); };
+  // A new task has none of its own: what is known around it is drawn again.
+  box.update = (next) => { now = next || now; draw(); fill(); };
+  box.flush = () => (task ? commit() : undefined);
   draw();
+  fill();
   return box;
 }
 
@@ -234,8 +384,11 @@ export function tick(store, ark, task) {
   });
 }
 
+/// Whether tasks shown together are on more than one board: only then does each say which.
+export const manyBoards = (tasks) => new Set(tasks.map((task) => task.boardName)).size > 1;
+
 /// A task as one line: its tick, its words, when it is due and whose it is.
-export function taskRow({ store, ark, task, open, drop }) {
+export function taskRow({ store, ark, task, open, drop, where = false }) {
   const done = task.state === "done";
   const agent = task.owner && task.owner !== PERSON ? store.agent(task.project, task.owner) : null;
   const meta = task.status === "ask" ? "Needs you" : done ? "" : dueWords(task.due) || (task.stopped ? "Did not finish" : task.status === "doing" ? "Working" : "");
@@ -244,7 +397,7 @@ export function taskRow({ store, ark, task, open, drop }) {
     h("button.task-open", { type: "button", onclick: () => open(task), onkeydown: (e) => {
       if ((e.key === "Delete" || e.key === "Backspace") && !task.away) { e.preventDefault(); removeTask(store, ark, task); }
     } }, h("span.task-title", task.title),
-      h("span.task-note", task.note),
+      h("span.task-where", where ? task.boardName : ""),
       h("span.task-meta", { "data-late": !done && task.status !== "ask" && isLate(task.due) ? "true" : null, "data-ask": task.status === "ask" ? "true" : null }, meta),
       h("span.task-face", agent ? agentFace(agent.name, 24, agent.look) : null)));
   if (drop && !task.away) draggable(row, { target: drop.target, drop: (value) => drop.on(task, value) });
@@ -252,13 +405,16 @@ export function taskRow({ store, ark, task, open, drop }) {
 }
 
 /// A task as a card on the board, or beside the week.
-export function taskCard({ store, task, open, drop }) {
+export function taskCard({ store, task, open, drop, where = false }) {
   const agent = task.owner && task.owner !== PERSON ? store.agent(task.project, task.owner) : null;
   const words = task.state === "done" ? "" : dueWords(task.due);
+  // The title has the card's whole width; whose it is goes under it.
   const card = h("button.task-card", { type: "button", "data-id": task.id, "data-status": task.status, onclick: () => open(task) },
     h("span.task-title", task.title),
-    h("span.task-face", { title: agent ? agent.title || agent.name : null }, agent ? agentFace(agent.name, 24, agent.look) : null),
-    task.note || words ? h("span.task-foot", h("span.task-note", task.note), h("span.task-meta", { "data-late": isLate(task.due) ? "true" : null }, words)) : null);
+    agent || (where && task.boardName) || words ? h("span.task-foot",
+      h("span.task-where", where ? task.boardName : ""),
+      h("span.task-meta", { "data-late": isLate(task.due) ? "true" : null }, words),
+      h("span.task-face", { title: agent ? agent.title || agent.name : null }, agent ? agentFace(agent.name, 24, agent.look) : null)) : null);
   if (!task.away) draggable(card, { target: drop.target, drop: (value) => drop.on(task, value) });
   return card;
 }

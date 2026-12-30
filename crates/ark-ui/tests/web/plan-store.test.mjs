@@ -81,3 +81,9 @@ test("a move that fails half way leaves one task", async () => {
   assert.deepEqual(await moved([]), { made: "i2", undone: false, said: 0 }, "gone from here: the answer was lost, the move is done");
   assert.deepEqual(await moved(null), { made: null, undone: false, said: 1 }, "not known: nothing is thrown away");
 });
+
+test("a task keeps its description, and its board's name has its own field", async () => {
+  const { store } = await open(() => ({ boards: [{ id: "b", goal: "Trip" }], items: [{ ...task("A"), note: "The whole brief." }] }));
+  assert.equal(store.items()[0].note, "The whole brief.");
+  assert.equal(store.items()[0].boardName, "Trip");
+});

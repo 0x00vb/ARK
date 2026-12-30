@@ -101,6 +101,13 @@ export class Pane {
     this.expandButton.setAttribute("aria-label", label);
     this.expandButton.setAttribute("title", label);
     this.expandButton.setAttribute("aria-pressed", String(this.expanded));
+    // A tab's own buttons (`actions`) stand beside Close.
+    const actions = current?.ctl?.actions || null;
+    if (actions !== this.actions) {
+      this.actions?.remove();
+      if (actions) document.getElementById("close-pane").before(actions);
+      this.actions = actions;
+    }
     const shown = [...this.tabs.values()].filter(tab => !tab.suspended);
     // The toggle shows only while the pane has a tab.
     const toggle = this.app.querySelector("#toggle-pane");
@@ -435,6 +442,7 @@ export class Pane {
     const t = this.active ? this.tabs.get(this.active) : null;
     this.app.dataset.pane = "closed";
     t?.onClose?.();
+    t?.ctl?.closed?.();
     this.reportFocus();
   }
 

@@ -86,7 +86,7 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
     return h("div.now-ask", { "data-id": q.id, "data-away": q.away ? "true" : null }, face(q.project, q.agent), card);
   }
 
-  const line = ({ id, mark, title, sub, end, open }) => h("button.now-row", { type: "button", "data-id": id, onclick: open }, mark, h("span.now-text", h("span.now-title", title), sub ? h("span.now-sub", sub) : null), end);
+  const line = ({ id, mark, title, sub, end, open, task }) => h("button.now-row", { type: "button", "data-id": id, "data-task": task ? "" : null, onclick: open }, mark, h("span.now-text", h("span.now-title", title), sub ? h("span.now-sub", sub) : null), end);
 
   /// The agent of an item: on another computer, its row here.
   const agentOf = (n) => agents.find((a) => a.name === n.agent && (n.runtime ? a.place === n.runtime : !a.place && a.project === n.project));
@@ -230,14 +230,14 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
     // A question being read or answered is not drawn again under the person.
     section("ask", "Needs you", [
       ...v.asked.map((q) => (kept.get(q.id)?.dataset.away === (q.away ? "true" : undefined) && kept.get(q.id)) || questionRow(q)),
-      ...v.waits.map((w) => line({ id: w.id, mark: h("span.now-face", icon("alert")), title: w.title, sub: w.blocked, open: () => ark.openView("plan", { task: w.id }) })),
+      ...v.waits.map((w) => line({ id: w.id, task: true, mark: h("span.now-face", icon("alert")), title: w.title, sub: w.blocked, open: () => ark.openView("plan", { task: w.id }) })),
       ...v.failed.map((n) => doneRow(n)),
     ]);
     section("work", "Working", v.working.map(({ agent: a, doing }) => line({
       id: `${a.project}/${a.name}`, mark: face(a.project, a.name), title: clip(doing || a.title || a.name, 90), sub: doing ? a.title || a.name : "", end: h("span.task-live", { role: "img", "aria-label": "Working" }),
       open: () => void ark.openAgentChat(a.name, { project: a.project, conversation: liveChat(a), ...(a.place ? { session: a.session } : {}) }),
     })));
-    section("today", "Today", v.today.map((w) => line({ id: w.id, mark: h("span.now-time", readDue(w.due).day < dayFrom(0) ? icon("alert") : readDue(w.due).at || icon("schedule")), title: w.title, end: w.owner && w.owner !== "user" ? face(w.project, w.owner, 24) : null, open: () => ark.openView("plan", { task: w.id }) })));
+    section("today", "Today", v.today.map((w) => line({ id: w.id, task: true, mark: h("span.now-time", readDue(w.due).day < dayFrom(0) ? icon("alert") : readDue(w.due).at || icon("schedule")), title: w.title, end: w.owner && w.owner !== "user" ? face(w.project, w.owner, 24) : null, open: () => ark.openView("plan", { task: w.id }) })));
     const days = new Set(v.days.map(({ day }) => day));
     for (const name of groups.keys()) if (name.startsWith("done:") && !days.has(name.slice(5))) section(name, "", []);
     for (const { day, rows } of v.days) {

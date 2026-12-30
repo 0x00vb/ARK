@@ -14,7 +14,7 @@ const blank = (l) => !l.trim();
 const split = (t) => String(t).replace(/\r\n/g, "\n").split("\n");
 
 /// Where a click landed, as characters of the block's drawn text (null: not inside it).
-function drawnOffset(block, e) {
+export function drawnOffset(block, e) {
   const hit = document.caretPositionFromPoint?.(e.clientX, e.clientY);
   const caret = hit ? null : document.caretRangeFromPoint?.(e.clientX, e.clientY);
   const node = hit?.offsetNode ?? caret?.startContainer;

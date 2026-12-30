@@ -31,7 +31,7 @@ function notes(el, ark, deps, params) {
   el.append(list, page);
   let closed = new Set();
   try { closed = new Set(JSON.parse(localStorage.getItem(CLOSED)) || []); } catch { /* nothing kept that can be read: every folder is open */ }
-  let shown = null, open = null, editor = null, parts = null, alive = true;
+  let shown = null, open = null, form = null, editor = null, parts = null, alive = true;
 
   const current = () => store.notes().find((n) => n.id === shown) || null;
 
@@ -270,14 +270,16 @@ function notes(el, ark, deps, params) {
 
   function openTask(task) {
     open = task;
-    deps.side.show(el, taskForm({ store, ark, task, note: current(), leave: (kept) => {
+    form = taskForm({ store, ark, task, note: current(), leave: (kept) => {
       open = null; deps.side.hide(el);
       parts?.tasks.querySelector(`[data-id="${CSS.escape(kept?.id || task.id)}"] .task-open`)?.focus();
-    } }), () => { open = null; });
-    deps.side.element.querySelector("textarea")?.focus();
+    } });
+    deps.side.show(el, form, () => { open = null; });
+    form.querySelector("textarea")?.focus();
   }
 
   function draw() {
+    if (open) form.update(store.items().find((w) => w.id === open.id));
     const all = store.notes();
     if (shown && !all.some((n) => n.id === shown)) { close(); shown = null; }
     if (!shown && all.length && el.clientWidth >= 700) shown = all[0].id;

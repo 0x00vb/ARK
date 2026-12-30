@@ -11,7 +11,9 @@ export function ticketShell(el) {
 }
 
 export function ticketMenu(api, anchor, choices) {
-  const menu = api.popover(anchor, choices, { end: true });
+  // From the side of the window its anchor is on, so it stays inside.
+  const at = anchor.getBoundingClientRect();
+  const menu = api.popover(anchor, choices, { end: at.left + at.right > innerWidth });
   const controls = () => [...menu.querySelectorAll("button:not(:disabled)")];
   (menu.querySelector('[aria-checked="true"]:not(:disabled)') || controls()[0])?.focus();
   menu.addEventListener("click", event => { if (event.target.closest("button:not(:disabled)")) menu.close(); });
@@ -23,14 +25,18 @@ export function ticketMenu(api, anchor, choices) {
   return menu;
 }
 
-export function ticketProperty(api, { label, value, mark, entries, disabled = false, title }) {
-  const control = h(entries ? "button.ticket-property" : "div.ticket-property", {
-    ...(entries ? { type: "button", disabled, "aria-haspopup": "menu", "aria-label": `${label}: ${value}` } : {}),
+/// A chip: `entries` are its menu, or `open(control)` its own popover; neither, and it only says.
+/// `quiet` leaves the chevron out; `said` names a value that shows as its mark alone.
+export function ticketProperty(api, { label, value, said = value, mark, entries, open, quiet = false, disabled = false, title }) {
+  const acts = entries || open;
+  const control = h(acts ? "button.ticket-property" : "div.ticket-property", {
+    ...(acts ? { type: "button", disabled, "aria-haspopup": entries ? "menu" : "dialog", "aria-label": `${label}: ${said}` } : {}),
     title,
-  }, mark, h("span.ticket-property-value", value), entries ? icon("chevron-down") : null);
+  }, mark, value ? h("span.ticket-property-value", value) : null, entries && !quiet ? icon("chevron-down") : null);
+  if (open) control.onclick = () => open(control);
   if (entries) control.onclick = () => ticketMenu(api, control, entries.map(entry => h("button.menu-item", {
     type: "button", role: "menuitemradio", "aria-checked": String(!!entry.current), "aria-current": entry.current ? "true" : null,
-    onclick: () => entry.run(),
-  }, h("span", entry.label), entry.sub ? h("span.menu-sub", entry.sub) : null)));
+    disabled: !!entry.disabled, onclick: () => entry.run(),
+  }, entry.mark, h("span", entry.label), entry.sub ? h("span.menu-sub", entry.sub) : null)));
   return h("div.ticket-property-row", control);
 }

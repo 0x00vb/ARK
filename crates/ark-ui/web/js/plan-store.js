@@ -14,7 +14,7 @@ const LIST = "Tasks";
 export const PERSON = "user";
 
 /// The name of the note a task is on; none for the project's own list.
-const noteOf = (part, item) => {
+const boardNameOf = (part, item) => {
   const goal = part.boards.find((b) => b.id === item.board)?.goal;
   return goal === LIST ? "" : goal || "";
 };
@@ -140,7 +140,7 @@ export class PlanStore {
   items() {
     return [...this.parts.values()].flatMap((part) => part.items
       .filter((w) => !this.removing.has(w.id) && this.shows(part, w.owner))
-      .map((w) => ({ ...w, project: part.project, place: part.place, away: !!part.away, note: noteOf(part, w), status: status(w, part.tasks), question: question(w, part.tasks), stopped: stopped(w, part.tasks), run: latestRun(w, (id) => part.tasks[id]) })));
+      .map((w) => ({ ...w, project: part.project, place: part.place, away: !!part.away, boardName: boardNameOf(part, w), status: status(w, part.tasks), question: question(w, part.tasks), stopped: stopped(w, part.tasks), run: latestRun(w, (id) => part.tasks[id]) })));
   }
 
   /// The tasks as a person counts them: work an agent does again and again in the same words is
@@ -212,7 +212,7 @@ export class PlanStore {
   }
 
   /// Shows `next` over the item or board at once, asks the runtime, and keeps its answer.
-  async over(kind, thing, next, ask) {
+  async over(kind, thing, next, ask, failed = this.deps.toast) {
     const part = this.parts.get(source(thing.project, thing.place));
     const at = () => part[kind].findIndex((x) => x.id === thing.id);
     const before = part[kind][at()];
@@ -230,7 +230,7 @@ export class PlanStore {
     } catch (error) {
       refused = true;
       if (part[kind][at()] === shown) part[kind][at()] = before;
-      this.deps.toast(words(error));
+      failed(words(error));
       return false;
     } finally {
       this.changes++;
@@ -240,9 +240,11 @@ export class PlanStore {
     }
   }
 
-  change(item, change) {
-    if (change.owner && (this.homeFor(item, change.owner) || "") !== (item.place || "")) return this.move(item, change, this.homeFor(item, change.owner)).then(Boolean);
-    return this.over("items", item, change, () => this.op(item, "change", { item: item.id, change }));
+  /// True, or the task as made anew when its new owner is on another computer. `failed(words)`
+  /// hears a refusal.
+  change(item, change, failed) {
+    if (change.owner && (this.homeFor(item, change.owner) || "") !== (item.place || "")) return this.move(item, change, this.homeFor(item, change.owner), failed);
+    return this.over("items", item, change, () => this.op(item, "change", { item: item.id, change }), failed);
   }
 
   changeNote(note, change) {
@@ -250,14 +252,14 @@ export class PlanStore {
   }
 
   /// A task goes to where its new owner works: made there first, so a failure loses nothing.
-  async move(item, change, place) {
+  async move(item, change, place, failed = this.deps.toast) {
     const at = { project: item.project, place };
     let made = null;
     this.removing.add(item.id);
     this.changed();
     try {
-      const { title, due, state } = { ...item, ...change };
-      made = await this.add(at, title, { owner: change.owner, ...(due ? { due } : {}) });
+      const { title, note, due, state } = { ...item, ...change };
+      made = await this.add(at, title, { owner: change.owner, ...(note ? { note } : {}), ...(due ? { due } : {}) });
       if (state && state !== made.state) this.put(at, "items", await this.op(at, "change", { item: made.id, change: { state } }));
       await this.op(item, "remove", { item: item.id });
       await this.readOne(item.project, item.place);
@@ -271,7 +273,7 @@ export class PlanStore {
         return made;
       }
       if (left) await this.op(at, "remove", { item: made.id }).then(() => this.readOne(at.project, at.place), () => {});
-      this.deps.toast(words(error));
+      failed(words(error));
       return null;
     } finally {
       this.removing.delete(item.id);
@@ -317,7 +319,7 @@ export class PlanStore {
     }
     const due = readDue(item.due);
     if (due && due.day > dayFrom(0)) return this.change(item, { owner: agent.name, ...(due.at ? {} : { due: startOn(due.day) }) });
-    if (!await this.over("items", item, { owner: agent.name, state: "doing" }, () => this.op(item, "give", { item: item.id, agent: agent.name }))) return false;
+    if (!await this.over("items", item, { owner: agent.name, state: "doing", blocked: null }, () => this.op(item, "give", { item: item.id, agent: agent.name }))) return false;
     void this.readOne(item.project, item.place);
     return true;
   }

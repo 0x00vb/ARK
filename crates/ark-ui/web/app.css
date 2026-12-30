@@ -1265,7 +1265,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .sched-row.dim { opacity: 0.55; }
 .sched-face { display: grid; place-items: center; }
 .sched-main { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
-.sched-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.sched-what { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 14px; }
 .sched-when { color: var(--text-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sched-when.err { color: var(--err); }
 .sched-when.warn { color: var(--warn); }
@@ -1274,11 +1274,6 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .sched-form { transition: opacity 180ms var(--ease), translate 180ms var(--ease); }
 @media (prefers-reduced-motion: reduce) { .sched-form { transition: opacity var(--ark-dur-1) var(--ease); translate: none; } }
 .sched-agents { display: flex; flex-wrap: wrap; gap: 6px; }
-.sched-agent > :first-child { flex: none; }
-.sched-agent > span:not(:first-child) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sched-agent { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 4px 10px 4px 4px; border: 0; border-radius: 999px; background: var(--hover); color: var(--text-2); font: 13px var(--font); cursor: pointer; transition: background-color var(--dur-ui) var(--ease), scale 160ms var(--ease); }
-.sched-agent:active { scale: 0.97; }
-.sched-agent[aria-checked="true"] { background: var(--seg-on); color: var(--text); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
 .sched-words { width: 100%; box-sizing: border-box; resize: none; field-sizing: content; max-height: 320px; min-height: 44px; padding: 10px 12px; border: 0; border-radius: 10px; background: var(--hover); color: var(--text); font: 14px/1.4 var(--font); outline: none; }
 .sched-words:focus, .sched-input:focus { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent), 0 0 0 4px color-mix(in srgb, var(--accent) 14%, transparent); }
 .sched-time { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -1299,7 +1294,6 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 .sched-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .sched-left, .sched-right { display: flex; gap: 4px; flex-wrap: wrap; }
 .btn.ghost.sched-delete { color: var(--err); }
-.sched-folder { color: var(--text-3); }
 @media (pointer: coarse) { .sched-words, .sched-input { font-size: 16px; } }
 
 /* Settings › Tool servers. */
@@ -1445,7 +1439,7 @@ a.cite:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); c
 @starting-style { .sched-panel { opacity: 0; translate: 0 -4px; } }
 .sched-panel .sched-form { margin: 0; background: transparent; box-shadow: none; transition: none; }
 .sched-title { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
-.sched-event .sched-says { margin: 0; }
+.task-event .sched-says { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .sched-panel { transition: opacity var(--ark-dur-1) var(--ease); translate: none; } }
 @container view (max-width: 640px) {
   /* The switcher lines up with what it switches; New stays at the far edge. */
@@ -3354,12 +3348,13 @@ button.ticket-property:disabled { cursor: default; }
 .task-tick[aria-checked="true"] { color: var(--accent-fg); }
 .task-tick:disabled { cursor: default; opacity: 0.6; }
 .task-open { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) fit-content(160px) 76px 24px; align-items: center; column-gap: 12px; min-height: 40px; padding: 0 12px 0 8px; border: 0; border-radius: 12px; background: transparent; color: var(--text); font: 14px var(--font); text-align: left; cursor: pointer; }
-.task-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-open > .task-title { margin-block: 6px; }
+.task-title { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
 .task-row[data-status="done"] .task-title, .task-card[data-status="done"] .task-title { color: var(--text-3); }
 .task-meta { flex: none; text-align: right; white-space: nowrap; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .task-meta[data-late] { color: var(--err); }
 .task-meta[data-ask] { color: var(--warn); }
-.task-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-3); }
+.task-where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--text-3); }
 .task-face { display: grid; place-items: center; width: 24px; height: 24px; }
 /* A task's state as one shape: open, half done, a question, done. */
 .task-glyph { position: relative; flex: none; width: 14px; height: 14px; box-sizing: border-box; border: 1.5px solid var(--text-3); border-radius: 50%; }
@@ -3368,26 +3363,46 @@ button.ticket-property:disabled { cursor: default; }
 .task-glyph[data-status="done"] { border-color: var(--accent); background: var(--accent); }
 .task-row[data-status="doing"] .task-tick::before { border-color: var(--accent); background: linear-gradient(90deg, transparent 50%, var(--accent) 50%) content-box; padding: 2px; }
 .task-row[data-status="ask"] .task-tick::before { border-color: var(--warn); }
-.task-ask { margin: 0; font-size: 13px; color: var(--warn); }
 /* One task or schedule in the side pane, drawn as an agent's details are. */
-.sched-form.identity-panel { margin: 0; padding: 22px 0 16px; gap: 10px; border-radius: 0; background: transparent; box-shadow: none; transition: none; }
-.sched-form.identity-panel .sched-words { text-align: center; font-size: 16px; font-weight: 600; line-height: 1.35; background: transparent; text-wrap: pretty; }
-.sched-form.identity-panel .sched-words:focus { box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
-.sched-form.identity-panel .sched-words:is(:hover, :focus):not(:read-only) { background: var(--hover); }
-.sched-form.identity-panel .identity-card { margin-top: 8px; text-align: left; }
-.task-face-big { display: grid; place-items: center; }
-.sched-form.identity-panel.task-form .sched-words { text-align: left; }
-.task-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 12px; min-height: 48px; padding: 9px 16px; box-sizing: border-box; font-size: 14px; }
-.task-line .sched-time { justify-content: flex-end; }
-.task-line .segs { max-width: 100%; }
-.identity-card > * + .task-line, .task-line + .identity-row { box-shadow: inset 0 1px 0 var(--hair); }
-.task-line + .identity-row::before { display: none; }
-.task-runs { text-align: left; }
-.task-runs .plan-group { margin: 10px 0 0 16px; }
+/* The task's panel: its title, its description, a line of properties, what it needs, its runs.
+   A schedule opens the same one. */
+.pane-acts { display: flex; align-items: center; gap: 2px; }
+.pane-acts:empty { display: none; }
+.task-panel { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 16px; outline: none; }
+.task-panel[data-away] { opacity: 0.65; }
+.growing { position: relative; min-width: 0; margin-inline: -8px; flex: none; }
+.growing > * { box-sizing: border-box; margin: 0; padding: 6px 8px; border: 0; border-radius: 10px; font: 14px/1.55 var(--font); letter-spacing: normal; white-space: pre-wrap; overflow-wrap: anywhere; }
+.growing > textarea { position: absolute; inset: 0; width: 100%; height: 100%; resize: none; overflow: hidden; outline: none; background: transparent; color: var(--text); }
+.growing > textarea::placeholder { color: var(--text-3); }
+.growing > textarea:focus-visible { outline: none; }
+.growing-copy { visibility: hidden; color: var(--text); cursor: text; }
+.growing-copy a { color: var(--accent); }
+.growing[data-links] > textarea:not(:focus) { color: transparent; pointer-events: none; }
+.growing[data-links]:not(:has(> textarea:focus)) > .growing-copy { visibility: visible; position: relative; z-index: 1; }
+.growing > .task-panel-title, .growing:has(> .task-panel-title) > .growing-copy { font-size: 20px; font-weight: 600; line-height: 1.3; letter-spacing: -0.015em; }
+.growing[data-long] > * { font-size: 14px; font-weight: 400; line-height: 1.55; letter-spacing: normal; }
+.task-panel .ticket-properties { padding: 0; margin-block: 4px; gap: 6px; }
+.task-chips { display: contents; }
+.task-panel .ticket-property { font-size: 13px; }
+.task-panel button.ticket-property { justify-content: center; min-width: 28px; padding: 3px 10px 3px 8px; }
+.task-panel button.ticket-property > .ico, .task-panel .ticket-property > .ico { width: 16px; height: 16px; color: var(--text-2); }
+.task-panel .ticket-property-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
+.task-need { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--warn) 11%, transparent); }
+.task-need[hidden] { display: none; }
+.task-need p { flex: 1 1 180px; min-width: 0; margin: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.task-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
+.sched-who { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
+.time-menu { padding: 4px; max-width: 320px; }
+.task-runs .plan-group { margin: 10px 0 0; }
 .task-runs .identity-card { margin-top: 6px; }
-.sched-form.identity-panel > :is(.sched-words, .sched-actions, .task-runs) { width: 100%; max-width: 520px; }
-.sched-form.identity-panel .sched-actions { margin-top: 8px; }
-.sched-form.identity-panel .sched-right { margin-left: auto; }
+@media (pointer: coarse) {
+  .growing > *, .growing[data-long] > * { font-size: 16px; min-height: 44px; }
+  /* The rule that keeps a phone from zooming sets every field to 16: the title stays large. */
+  .growing:not([data-long]) > .task-panel-title { font-size: 20px !important; }
+  .task-panel button.ticket-property { min-width: 44px; }
+  .time-menu .seg, .time-menu .sched-input, .time-menu .btn { min-height: 44px; }
+  .time-menu .sched-day { width: 40px; height: 40px; }
+}
 
 .plan-lanes { display: grid; grid-template-columns: repeat(4, minmax(200px, 1fr)); gap: 12px; height: 100%; box-sizing: border-box; padding: 0 24px 20px; overflow-x: auto; }
 .plan-lanes[hidden] { display: none; }
@@ -3395,10 +3410,12 @@ button.ticket-property:disabled { cursor: default; }
 .plan-lane h2, .plan-tray h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 20px 10px; font-size: 13px; font-weight: 600; }
 .plan-count { color: var(--text-3); font-weight: 400; font-variant-numeric: tabular-nums; }
 .plan-cards { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 6px; padding: 2px 8px 8px; }
-.task-card { display: grid; grid-template-columns: minmax(0, 1fr) 24px; align-items: start; gap: 6px 8px; flex: none; width: 100%; padding: 10px 10px 10px 12px; box-sizing: border-box; border: 0; border-radius: 12px; background: var(--card); color: var(--text); box-shadow: 0 0 0 1px var(--hair); font: 14px/1.35 var(--font); text-align: left; cursor: pointer; transition: scale var(--ark-dur-1) var(--ease); }
+.task-card { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 6px 8px; flex: none; width: 100%; padding: 10px 10px 10px 12px; box-sizing: border-box; border: 0; border-radius: 12px; background: var(--card); color: var(--text); box-shadow: 0 0 0 1px var(--hair); font: 14px/1.35 var(--font); text-align: left; cursor: pointer; transition: scale var(--ark-dur-1) var(--ease); }
 .task-card:active { scale: 0.985; }
-.task-card .task-title { align-self: center; white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
-.task-foot { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 16px; }
+.task-card .task-title { -webkit-line-clamp: 5; }
+.task-card .task-face:empty { display: none; }
+.task-card .task-face { justify-self: end; margin-inline-start: auto; }
+.task-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 16px; }
 .plan-tray { flex: none; width: 216px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin: 0 24px 20px 0; padding: 0 8px 8px; box-sizing: border-box; border-radius: 14px; background: var(--sunken); }
 .plan-tray[hidden] { display: none; }
 .plan-tray h2 { padding: 12px 4px 4px; }
@@ -3422,6 +3439,7 @@ button.ticket-property:disabled { cursor: default; }
 .now-row:active { scale: 0.99; }
 .now-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .now-title, .now-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now-row[data-task] .now-title { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
 .now-sub { font-size: 13px; color: var(--text-2); }
 .now-ask { display: flex; align-items: flex-start; gap: 12px; padding: 6px 12px; }
 .now-ask .approval { flex: 1; min-width: 0; margin: 0; }
@@ -3532,7 +3550,6 @@ button.ticket-property:disabled { cursor: default; }
 .note-body[data-empty="true"]::before { content: attr(data-placeholder); color: var(--text-3); pointer-events: none; position: absolute; }
 .note-tasks { margin-inline: auto; }
 .note-page .task-tick { margin-left: -11px; }
-.note-page .task-note { display: none; }
 .note-page .task-open { grid-template-columns: minmax(0, 1fr) 76px 24px; }
 .note-adding { display: flex; align-items: center; gap: 11px; min-height: 40px; color: var(--text-3); cursor: text; }
 .note-adding svg { width: 18px; height: 18px; flex: none; }
@@ -3555,8 +3572,13 @@ button.ticket-property:disabled { cursor: default; }
   .note-add { font-size: 16px; }
 }
 @container view (max-width: 640px) {
-  .task-row .task-note { display: none; }
-  .task-row .task-open { grid-template-columns: minmax(0, 1fr) auto 24px; }
+  /* A narrow list keeps the title's width: when it is due goes under it. */
+  .task-row .task-where { display: none; }
+  .task-row .task-open { grid-template-columns: minmax(0, 1fr) 24px; }
+  .task-row .task-title { grid-column: 1; }
+  .task-row .task-face { grid-column: 2; grid-row: 1; }
+  .task-row .task-meta { grid-column: 1; grid-row: 2; text-align: left; }
+  .task-row .task-meta:empty { display: none; }
   .plan-tray { display: none; }
   .plan-lanes { grid-template-columns: repeat(4, 78cqw); scroll-snap-type: x proximity; padding: 0 16px 16px; }
   .plan-lane { scroll-snap-align: center; }
@@ -3591,7 +3613,7 @@ button.ticket-property:disabled { cursor: default; }
   .settings-list .nav-row, .menu-item, .wb-crumb, .wb-entry { min-height: 44px; }
   .wb-input { height: 40px; font-size: 16px; }
   .wb-crumb { min-width: 44px; }
-  .seg, .sched-agent, .task-card, #market-plugins-tab, #market-skills-tab, .market-row > .btn, .wb-save, .sh-ref, .sh-fx { min-height: 40px; }
+  .seg, .task-card, #market-plugins-tab, #market-skills-tab, .market-row > .btn, .wb-save, .sh-ref, .sh-fx { min-height: 40px; }
   #market-plugins-tab, #market-skills-tab, .seg { min-width: 40px; }
   .market-search { min-height: 40px; font-size: 16px; }
 }

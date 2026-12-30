@@ -2269,7 +2269,7 @@ function known() {
   return [
     ...people.map((entry) => ({ title: entry.label, description: entry.place || entry.role || "", face: (size) => sidebar.face(entry, size),
       open: () => api.openAgentChat(entry.name, { project: entry.project, ...(entry.place ? { session: entry.session } : {}) }) })),
-    ...work.items().filter((w) => w.state !== "done").map((w) => ({ title: w.title, description: dueWords(w.due), icon: "check", kind: "Task", open: () => showView("plan", { task: w.id }) })),
+    ...work.items().filter((w) => w.state !== "done").map((w) => ({ title: w.title, description: dueWords(w.due), icon: "check", kind: "Task", words: w.note, open: () => showView("plan", { task: w.id }) })),
     ...work.notes().map((n) => ({ title: n.goal, description: work.projectName(n.project), icon: "file", kind: "Note", words: n.body, open: () => showView("notes", { note: n.id }) })),
   ];
 }

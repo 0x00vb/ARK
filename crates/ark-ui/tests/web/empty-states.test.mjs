@@ -484,7 +484,7 @@ test("Now, Plan and Notes, empty: one line and one action that works with no age
     await page.locator("#stage .empty-action:visible").click();
   };
   await open("plan", "Nothing planned");
-  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.locator("#close-pane").click();
   await open("notes", "Write a goal");
   await page.waitForFunction(() => document.querySelector("#stage input, #stage textarea"));
   assert.ok(calls.some((c) => c.method === "folder_board" && c.params.op === "board_add"));

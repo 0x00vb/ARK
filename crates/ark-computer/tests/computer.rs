@@ -1843,6 +1843,7 @@ fn owner_of<'a>(
         name,
         model,
         caller: Default::default(),
+        browser: false,
     }
 }
 

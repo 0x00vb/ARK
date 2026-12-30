@@ -1447,6 +1447,7 @@ async fn a_need_reaches_the_source_that_serves_it() {
                 name: "session:1",
                 model: &model,
                 caller: Default::default(),
+                browser: false,
             },
         )
         .unwrap();

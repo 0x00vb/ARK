@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Breaking
+
+- `ark_runtime::per_agent::Owner` has a new field, `browser`: whether the model has `browser.open`.
+
 ### Changed
 
 - A command that ended gives the agent up to 8,000 characters of output, not 2,000 (`process.start`) or 4,000 (the contained run): the start and the end, whole lines, and how many are missing between them. A process still running keeps 2,000.

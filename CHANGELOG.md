@@ -9,6 +9,7 @@
 
 ### Added
 
+- A paired phone is told when a chat's last turn stopped halfway and can go on (`canContinue` on a chat read, protocol 1.17): sending "Continue" goes on, as in the window.
 - Search finds finished work by what was asked, the answer or a file name, and opens its chat. Every typed word must be in a row, in any order; `-` and `_` count as spaces. Finished work is kept 7 days.
 - In the sidebar, what failed or stopped goes on a second line under its chat.
 - Agents are told before they try that a note does not reach another computer: `agents.start` does.

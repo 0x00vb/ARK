@@ -2369,6 +2369,8 @@ fn model() -> Arc<MockProvider> {
     )
 }
 
+static RECOVERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 struct BusyTurnGate {
     inner: Arc<MockProvider>,
     release: tokio::sync::watch::Receiver<bool>,
@@ -2399,6 +2401,17 @@ impl ark_model::Provider for BusyTurnGate {
                 detail: "busy turn was not released".into(),
             })?
             .expect("test retains the provider gate sender");
+        }
+        // The first message stays in the chat's working state: `RECOVERED` is what lets it go on.
+        if !RECOVERED.load(std::sync::atomic::Ordering::SeqCst)
+            && messages
+                .iter()
+                .any(|message| message.content.contains("Fail this turn."))
+        {
+            return Err(ark_model::ProviderError::Api {
+                provider: "test gate".into(),
+                detail: "the model failed".into(),
+            });
         }
         self.inner.complete(system, messages, tools).await
     }
@@ -4068,7 +4081,7 @@ async fn the_phone_lists_agents_and_their_chats_starts_one_and_sends_into_it() {
         .await
         .unwrap();
     let phone = Phone::open(served.port, &phone_token.token).await;
-    assert_eq!(phone.hello["protocolMinor"], 16);
+    assert_eq!(phone.hello["protocolMinor"], 17);
     let capabilities = phone.hello["capabilities"].as_array().unwrap();
     assert!(capabilities.contains(&json!("agents.threads")));
     assert!(capabilities.contains(&json!("agents.conversations")));
@@ -5762,4 +5775,84 @@ async fn the_phones_refusal_and_model_change_are_each_one_signal() {
     let changed = runtime.run("chat.model", &plain, model).await;
     assert_eq!(changed["status"], "completed", "{changed}");
     assert_eq!(signals("model_changed"), 1, "a plain chat has no agent");
+}
+
+/// The chat once `body` was said in it and nothing runs.
+async fn settled(phone: &Phone, chat: &str, body: &str) -> Value {
+    for _ in 0..200 {
+        let (_, read) = phone.get(&format!("/client/v1/chats/{chat}")).await;
+        let said = read["messages"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|m| m["body"] == body));
+        if said && read["activeTurnId"].is_null() {
+            return read;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the turn did not end")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_is_told_a_turn_stopped_halfway_can_go_on() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let phone = &runtime.phone;
+    let (project, _) = runtime.agent("researcher").await;
+    let plain = |request: &'static str| {
+        let body = json!({"project": project, "requestId": request}).to_string();
+        let create = post(
+            "/client/v1/chats",
+            "runtime.example",
+            None,
+            &phone.auth,
+            &body,
+        );
+        let port = runtime.served.port;
+        async move {
+            let created = raw(port, create).await;
+            let created: Value =
+                serde_json::from_str(created.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+            created["id"].as_str().unwrap().to_string()
+        }
+    };
+    // ARK's own chat, then an agent's.
+    let failing = [
+        plain("fails").await,
+        runtime.start_thread(&project, "researcher").await,
+    ];
+    for chat in failing {
+        RECOVERED.store(false, SeqCst);
+        runtime.chat_send(&chat, "Fail this turn.").await;
+        let failed = settled(phone, &chat, "Fail this turn.").await;
+        assert_eq!(failed["canContinue"], true, "{failed}");
+        let (_, later) = phone.get(&format!("/client/v1/chats/{chat}")).await;
+        assert_eq!(later["canContinue"], true, "{later}");
+
+        RECOVERED.store(true, SeqCst);
+        runtime.chat_send(&chat, "Go on.").await;
+        let finished = settled(phone, &chat, "Go on.").await;
+        assert_eq!(finished["canContinue"], false, "{finished}");
+    }
+    let stopping = [
+        plain("stops").await,
+        runtime.start_thread(&project, "researcher").await,
+    ];
+    for chat in stopping {
+        runtime.chat_send(&chat, "Hold this turn.").await;
+        let mut running = Value::Null;
+        for _ in 0..200 {
+            running = phone.get(&format!("/client/v1/chats/{chat}")).await.1;
+            if !running["activeTurnId"].is_null() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(running["canContinue"], false, "{running}");
+        let stopped = phone
+            .send(&phone.mutation("chat.stop", &chat, json!({})))
+            .await;
+        assert_eq!(stopped["status"], "completed", "{stopped}");
+        let stopped = settled(phone, &chat, "Hold this turn.").await;
+        assert_eq!(stopped["canContinue"], false, "{stopped}");
+    }
 }

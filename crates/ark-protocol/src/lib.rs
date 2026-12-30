@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const CURRENT_MAJOR: u16 = 1;
-pub const CURRENT_MINOR: u16 = 16;
+pub const CURRENT_MINOR: u16 = 17;
 pub const TERMINAL_WRITE_BYTES: u64 = 16 * 1024;
 pub const TERMINAL_REPLAY_BYTES: u64 = 256 * 1024;
 
@@ -602,6 +602,9 @@ wire!(
         active_turn_id: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         model: Option<ConversationModel>,
+        /// The last turn stopped halfway and can go on: send "Continue", as the window does.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        can_continue: Option<bool>,
     }
 );
 wire!(
@@ -908,6 +911,14 @@ mod tests {
             serde_json::from_str(include_str!("../fixtures/v1/tasks.json")).unwrap();
         let decoded: TaskList = serde_json::from_value(tasks.clone()).unwrap();
         assert_eq!(serde_json::to_value(decoded).unwrap(), tasks);
+    }
+
+    #[test]
+    fn conversation_fixture_decodes_and_round_trips() {
+        let chat: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/v1/conversation.json")).unwrap();
+        let decoded: ConversationSnapshot = serde_json::from_value(chat.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), chat);
     }
 
     #[test]

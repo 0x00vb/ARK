@@ -479,6 +479,7 @@ public struct ConversationModel: Codable, Equatable, Sendable {
 public struct ConversationSnapshot: Codable, Equatable, Sendable {
     public let activeTurnId: String?
     public let approvals: [AttentionItem]
+    public let canContinue: Bool?
     public let chat: ChatSummary
     public let messages: [ChatMessage]
     public let model: ConversationModel?
@@ -487,6 +488,7 @@ public struct ConversationSnapshot: Codable, Equatable, Sendable {
     public init(
         activeTurnId: String? = nil,
         approvals: [AttentionItem],
+        canContinue: Bool? = nil,
         chat: ChatSummary,
         messages: [ChatMessage],
         model: ConversationModel? = nil,
@@ -494,6 +496,7 @@ public struct ConversationSnapshot: Codable, Equatable, Sendable {
     ) {
         self.activeTurnId = activeTurnId
         self.approvals = approvals
+        self.canContinue = canContinue
         self.chat = chat
         self.messages = messages
         self.model = model

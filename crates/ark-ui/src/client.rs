@@ -253,6 +253,12 @@ fn thread_item(entry: &ClientAgent, thread: &AgentThread) -> Result<Value, time:
     Ok(item)
 }
 
+/// Whether a `chat_read` ends in a turn the window draws Continue for, with nothing running.
+fn can_continue(read: &Value) -> bool {
+    let last = read["transcript"].as_array().and_then(|turns| turns.last());
+    read["running"].is_null() && last.is_some_and(|turn| turn["resume"] == true)
+}
+
 async fn agent_conversation(
     host: &Arc<Host>,
     entry: ClientAgent,
@@ -295,10 +301,18 @@ async fn agent_conversation(
         None => agent_item(&entry),
     };
     chat["agent"]["schedules"] = json!(schedules);
+    let active = tasks.iter().find(|task| !task.state.is_final());
+    let goes_on = match thread.or(entry.agent.session.as_deref()) {
+        Some(session) if active.is_none() => host
+            .call("chat_read", json!({ "session": session, "limit": 1 }))
+            .await
+            .is_ok_and(|read| can_continue(&read)),
+        _ => false,
+    };
     Ok(
         json!({ "chat": chat, "model": model, "messages": messages, "approvals": approvals,
         "results": host.client_results(&entry.id()).map_err(|error| anyhow::anyhow!("could not read results: {error:?}"))?,
-        "activeTurnId": tasks.iter().find(|task| !task.state.is_final()).map(|task| &task.id) }),
+        "activeTurnId": active.map(|task| &task.id), "canContinue": goes_on }),
     )
 }
 
@@ -386,6 +400,7 @@ pub(crate) async fn conversation(host: &Arc<Host>, id: &str) -> anyhow::Result<V
         "approvals": approvals,
         "results": results,
         "activeTurnId": read["running"].as_str().map(|_| "running"),
+        "canContinue": can_continue(&read),
         "model": model,
     }))
 }

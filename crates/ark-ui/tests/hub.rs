@@ -9,7 +9,7 @@ use std::time::Duration;
 use ark_interact::ark_orchestrate::Orchestrator;
 use ark_interact::App;
 use ark_sdk::prelude::ark_connect::{FileSecrets, MemorySecrets};
-use ark_sdk::prelude::ark_model::MockProvider;
+use ark_sdk::prelude::ark_model::{self, MockProvider};
 use ark_sdk::prelude::*;
 use ark_ui::access::{CredentialScope, Tokens};
 use ark_ui::computers::ComputerSetup;
@@ -17,15 +17,49 @@ use ark_ui::remote::Client;
 use ark_ui::{Access, ArkUi, Host};
 use serde_json::{json, Value};
 
+/// The mock, except that a turn told to fail does.
+struct Fails(MockProvider);
+
+#[async_trait::async_trait]
+impl ark_model::Provider for Fails {
+    async fn complete(
+        &self,
+        system: &str,
+        messages: &[ark_model::Message],
+        tools: &[ark_model::ToolDef],
+    ) -> ark_model::Result<ark_model::Completion> {
+        if messages
+            .iter()
+            .any(|m| m.content.contains("Fail this turn."))
+        {
+            return Err(ark_model::ProviderError::Api {
+                provider: "test".into(),
+                detail: "the model failed".into(),
+            });
+        }
+        self.0.complete(system, messages, tools).await
+    }
+
+    fn describe(&self) -> String {
+        self.0.describe()
+    }
+
+    fn model_id(&self) -> String {
+        self.0.model_id()
+    }
+}
+
 fn app(dir: &Path) -> App {
     let ark = Ark::builder()
         .store_root(dir)
-        .provider(Arc::new(MockProvider::new("m", vec![]).with_fallback(
-            |_| ark_sdk::prelude::ark_model::Completion {
-                content: "Answered on the laptop.".into(),
-                tool_calls: vec![],
-                usage: ark_sdk::prelude::ark_model::Usage::default(),
-            },
+        .provider(Arc::new(Fails(
+            MockProvider::new("m", vec![]).with_fallback(|_| {
+                ark_sdk::prelude::ark_model::Completion {
+                    content: "Answered on the laptop.".into(),
+                    tool_calls: vec![],
+                    usage: ark_sdk::prelude::ark_model::Usage::default(),
+                }
+            }),
         )))
         .planner(false)
         .critic(false)
@@ -474,6 +508,28 @@ async fn the_hub_lists_a_computers_agents_and_sends_through_client_v1() {
         .filter(|m| m["body"] == "Look at the logs.")
         .count();
     assert_eq!(people, 1, "the message ran once: {read}");
+    assert_eq!(read["canContinue"], false, "{read}");
+
+    // A turn that fails there can go on, and the hub says what that computer says.
+    let input = json!({ "body": "Fail this turn.", "attachmentIds": [] });
+    let failing = json!({
+        "epoch": hello["mutationEpoch"], "counter": "2", "operation": "chat.send", "target": id,
+        "inputDigest": format!("{:x}", Sha256::digest(serde_json::to_vec(&input).unwrap())),
+        "input": input,
+    });
+    let sent = http
+        .post(format!("{}/client/v1/mutations", hub.url))
+        .bearer_auth(&phone)
+        .json(&failing)
+        .send();
+    let sent: Value = sent.await.unwrap().json().await.unwrap();
+    assert_eq!(sent["status"], "completed", "{sent}");
+    let goes_on = until(30, async || {
+        read = get(format!("/client/v1/chats/{id}")).await;
+        read["canContinue"] == true
+    })
+    .await;
+    assert!(goes_on, "{read}");
     let there = laptop.call("agents", json!({ "all": true })).await.unwrap();
     assert!(
         there

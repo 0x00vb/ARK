@@ -636,6 +636,13 @@
           },
           "type": "array"
         },
+        "canContinue": {
+          "description": "The last turn stopped halfway and can go on: send \"Continue\", as the window does.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "chat": {
           "$ref": "#/$defs/ChatSummary"
         },

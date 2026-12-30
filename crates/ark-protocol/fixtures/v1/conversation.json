@@ -1,0 +1,25 @@
+{
+  "chat": {
+    "id": "s-1",
+    "title": "Fix the build",
+    "project": "ark",
+    "computer": "This Mac",
+    "updatedAt": "2026-12-30T12:00:00Z",
+    "preview": "Fix the build",
+    "unread": false
+  },
+  "messages": [
+    {
+      "id": "s-1-0-person",
+      "role": "person",
+      "author": "You",
+      "body": "Fix the build",
+      "createdAt": "2026-12-30T12:00:00Z",
+      "delivery": "sent"
+    }
+  ],
+  "approvals": [],
+  "results": [],
+  "activeTurnId": null,
+  "canContinue": true
+}

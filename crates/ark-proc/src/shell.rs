@@ -169,8 +169,11 @@ pub fn program_of(command: &str) -> Option<String> {
         .flat_map(str::split_whitespace)
         .skip_while(|w| is_setting(w) && !w.contains(['$', '`', '"', '\'', '\\', ';', '&', '|']));
     let word = words.next().filter(|w| !is_setting(w))?;
-    // `ffmpeg<in`: the program ends where a redirection begins.
-    let word = word.split(['<', '>']).next().unwrap_or(word);
+    // `ffmpeg<in`: the program ends where a redirection begins. `2>log npm`: none is told yet.
+    let word = word
+        .split(['<', '>'])
+        .next()
+        .filter(|w| w.parse::<u8>().is_err())?;
     let word = word.trim_matches(|c| c == '"' || c == '\'');
     if word.is_empty()
         || SHELL_WORDS.contains(&word)
@@ -224,6 +227,8 @@ mod tests {
             "setopt no_nomatch; ls",
             "until curl -s localhost; do sleep 1; done",
             "exit 1",
+            "2>/dev/null ls",
+            ">log npm test",
         ] {
             assert_eq!(program_of(the_shell_decides), None, "{the_shell_decides}");
         }

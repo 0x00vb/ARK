@@ -359,7 +359,7 @@ ARK's state is canonical; a vendor session is a cache that can be thrown away.
 | Minimal rehydration | a new vendor session opens with the request the harness assembled, which is already under ARK's context budget, never the vendor's old history |
 | Crash recovery | lane state is in the store (`StoreLedger`). A lane found mid-call after a restart, or whose last call failed, rehydrates instead of resuming |
 | Idle cleanup | `Orchestrator::sweep_idle` / `spawn_sweeper` release sessions idle longer than `idle_secs` (30 min) |
-| Session limit | an account keeps at most `max_sessions` (8) open; the least recently used idle one is released |
+| Session limit | an account keeps at most `max_sessions` open (as many as tasks run at once); the least recently used idle one is released |
 | File cleanup | when ARK lets a vendor session go (rotation, release, eviction), it deletes the vendor's file for that id: `<CLAUDE_CONFIG_DIR or ~/.claude>/projects/<ARK's work dir>/<id>.jsonl`, or `rollout-*-<id>.jsonl` under `<CODEX_HOME or ~/.codex>/sessions`. Nothing else is touched |
 
 Settings: `ARK_SESSION_REUSE=0` (off: every call is stateless, the earlier behavior),

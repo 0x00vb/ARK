@@ -38,6 +38,15 @@ fn info_json(i: &Info) -> Json {
 }
 
 impl ProcessTool {
+    /// The last `tail` characters of a command that still runs, the result of one that ended.
+    fn shown(&self, info: &Info, tail: usize) -> String {
+        match info.state {
+            State::Running | State::Ready => self.0.output(&info.id, tail),
+            _ => self.0.result(&info.id, RESULT),
+        }
+        .unwrap_or_default()
+    }
+
     async fn start(&self, input: &Json, ctx: &RunCtx<'_>) -> Result<ActionOutput, AdapterError> {
         let root = ctx
             .workspace
@@ -86,11 +95,7 @@ impl ProcessTool {
             .settle(&started.id, Duration::from_secs(wait))
             .await
             .unwrap_or(started);
-        let output = match now.state {
-            State::Running | State::Ready => self.0.output(&now.id, START_TAIL),
-            _ => self.0.result(&now.id, RESULT),
-        }
-        .unwrap_or_default();
+        let output = self.shown(&now, START_TAIL);
         let mut out = info_json(&now);
         out["already_running"] = json!(already.is_some());
         out["output"] = json!(output);
@@ -112,7 +117,7 @@ impl ProcessTool {
             }
             .ok_or_else(|| bad(LIST, format!("there is no process `{id}`")))?;
             let mut out = info_json(&info);
-            out["output"] = json!(self.0.output(id, READ_TAIL).unwrap_or_default());
+            out["output"] = json!(self.shown(&info, READ_TAIL));
             return Ok(ActionOutput::json(out));
         }
         let all: Vec<Json> = self.0.list().iter().map(info_json).collect();
@@ -324,6 +329,19 @@ mod wait_tests {
             "exited"
         );
         assert!(tool.actions().iter().any(|a| a.waits));
+    }
+
+    #[tokio::test]
+    async fn a_wait_gives_the_start_of_the_result_too() {
+        let (_dir, tool, id) = run("sleep 1; seq 1 3000").await;
+        let input = json!({ "id": id, "wait": 60 });
+        let out = tool.list(&input).await.unwrap().output;
+        let shown = out["output"].as_str().unwrap();
+        assert!(
+            shown.trim_start().starts_with("1\n2\n") || shown.starts_with("1\r\n"),
+            "{shown}"
+        );
+        assert!(shown.contains("lines not shown"), "{shown}");
     }
 
     #[tokio::test]

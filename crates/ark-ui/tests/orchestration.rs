@@ -2453,12 +2453,12 @@ async fn turn(
     }
 }
 
-/// A runtime with `scribe`, whose changes wait for an answer.
+/// A runtime with `scribe`, whose changes wait for an answer, also outside a chat turn.
 async fn with_scribe(dir: &std::path::Path) -> Client {
     let host = open_with(dir, Arc::new(AtomicUsize::new(0)), learning_model()).await;
     host.call(
         "spawn_agent",
-        json!({ "spec": { "name": "scribe", "tools": ["notes.*"], "allow_mutate": true } }),
+        json!({ "spec": { "name": "scribe", "tools": ["notes.*"] } }),
     )
     .await
     .unwrap();

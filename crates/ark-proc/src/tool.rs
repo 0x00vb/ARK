@@ -222,7 +222,7 @@ impl Adapter for ProcessTool {
             })),
             ActionDescriptor::new(
                 LIST,
-                "The project processes: each one's state and address. With `id`, that one with the end of its output (errors, the address). If a command must end before your next step, add `wait`.",
+                "The project processes: each one's state and address. With `id`, that one with the end of its output (errors, the address). If a command must end before your next step, add `wait`: it answers the moment the command ends; wait again while it runs.",
                 RiskTier::Observe,
             )
             .volatile()

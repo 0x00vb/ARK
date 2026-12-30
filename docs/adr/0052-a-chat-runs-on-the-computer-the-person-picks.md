@@ -660,3 +660,8 @@ shows a bar, a typed address waits and opens, and nothing crosses the link but a
 (`getting` or `unavailable`). "Missing Chromium is shown with Try again" now applies when the
 computer could not get one: no build for it, a program that will not run, no space, or ten
 minutes with no byte.
+
+## Amendment 2026-12-30: files with keys stay
+
+A file that by its name holds keys (`holds_keys`) stays on the computer where the project lives while git there does not track it: it is not sent, replaced or counted as changed, and what comes back for it is dropped.
+The copy has no rule of its own, so a key file made only there comes back once, and a file deleted where the project lives is deleted on the copy.

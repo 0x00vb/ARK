@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 
 use ark_sdk::prelude::*;
-use ark_ui::copy::{self, Applied, Changes, Manifest};
+use ark_ui::copy::{self, Applied, Changes, Manifest, Side};
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -55,8 +55,14 @@ fn stream(dir: &Path, files: &[String], deleted: &[String], with_git: bool) -> V
     out
 }
 
+/// The copy takes a stream in.
 fn take(dir: &Path, tar: &[u8]) -> Applied {
-    copy::apply(dir, tar, &mut |_| Ok(())).unwrap()
+    copy::apply(dir, tar, Side::Copy, &mut |_| Ok(())).unwrap()
+}
+
+/// The origin takes a stream in.
+fn take_home(dir: &Path, tar: &[u8]) -> Applied {
+    copy::apply(dir, tar, Side::Origin, &mut |_| Ok(())).unwrap()
 }
 
 /// The first send from `mac` to `vps`: both manifests written, as the lead does after a send.
@@ -129,6 +135,122 @@ impl Raw {
 
 fn refused(a: &Applied) -> Vec<&str> {
     a.refused.iter().map(|(p, _)| p.as_str()).collect()
+}
+
+#[test]
+fn without_git_key_files_stay_and_their_examples_go() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mac, vps) = (a.path(), b.path());
+    for rel in [".env", ".env.example", "a.txt", "sub/id_ed25519"] {
+        write(mac, rel, "made up");
+    }
+    assert_eq!(
+        copy::select(mac).unwrap().files,
+        paths(&[".env.example", "a.txt"])
+    );
+    first_send(mac, vps);
+    assert!(vps.join(".env.example").exists());
+    assert!(!vps.join(".env").exists());
+    assert!(!vps.join("sub/id_ed25519").exists());
+}
+
+#[test]
+fn git_sends_a_key_file_only_when_it_tracks_it() {
+    let d = tempfile::tempdir().unwrap();
+    let mac = d.path();
+    git(mac, &["init", "-q"]);
+    write(mac, ".env", "tracked");
+    git(mac, &["add", ".env"]);
+    write(mac, "sub/.env", "untracked");
+    assert_eq!(copy::select(mac).unwrap().files, paths(&[".env"]));
+}
+
+#[test]
+fn a_key_file_an_old_manifest_lists_is_never_replaced_or_deleted() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mac, vps) = (a.path(), b.path());
+    for dir in [mac, vps] {
+        write(dir, ".env", "sent before");
+        write(dir, "a.txt", "1");
+    }
+    let sent = paths(&[".env", "a.txt"]);
+    let (mac_m, vps_m) = (
+        copy::scan(mac, &sent).unwrap(),
+        copy::scan(vps, &sent).unwrap(),
+    );
+
+    // A send: the key file changed here does not replace the one there.
+    write(mac, ".env", "this mac's");
+    let plan = copy::plan_send(mac, &mac_m, &[]).unwrap();
+    take(vps, &stream(mac, &plan.files, &plan.deleted, false));
+    assert_eq!(read(vps, ".env"), "sent before");
+    assert_eq!(read(mac, ".env"), "this mac's");
+
+    // A bring back: the one changed or deleted there is dropped.
+    write(vps, ".env", "the computer's");
+    let back = copy::changes(vps, &vps_m, Side::Copy).unwrap();
+    assert!(copy::without_keys(mac, back).is_empty());
+    std::fs::remove_file(vps.join(".env")).unwrap();
+    let back = copy::changes(vps, &vps_m, Side::Copy).unwrap();
+    assert!(copy::without_keys(mac, back).is_empty());
+    take_home(mac, &stream(vps, &[], &paths(&[".env"]), false));
+    assert_eq!(read(mac, ".env"), "this mac's");
+
+    // Gone from the origin, it is an ordinary deletion.
+    write(vps, ".env", "sent before");
+    std::fs::remove_file(mac.join(".env")).unwrap();
+    let plan = copy::plan_send(mac, &mac_m, &[]).unwrap();
+    assert_eq!(plan.deleted, paths(&[".env"]));
+}
+
+#[test]
+fn a_keynote_document_travels_though_it_ends_in_key() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mac, vps) = (a.path(), b.path());
+    write(mac, "Pitch.key", "PK made up");
+    write(mac, "Deck.key/Index.zip", "PK made up");
+    write(mac, "server.key", "-----BEGIN PRIVATE KEY-----");
+    assert_eq!(
+        copy::select(mac).unwrap().files,
+        paths(&["Deck.key/Index.zip", "Pitch.key"])
+    );
+    let (_, vps_m) = first_send(mac, vps);
+    assert!(!vps.join("server.key").exists());
+
+    // Changed there, or made there, a Keynote document comes back. A private key made there
+    // never replaces the one here.
+    write(vps, "Pitch.key", "PK changed there");
+    write(vps, "New.key", "PK made there");
+    write(vps, "server.key", "PK not the one here");
+    let theirs = copy::changes(vps, &vps_m, Side::Copy).unwrap();
+    let theirs = copy::without_keys(mac, theirs);
+    assert_eq!(theirs.all(), paths(&["New.key", "Pitch.key"]));
+    let applied = take_home(mac, &stream(vps, &theirs.all(), &[], false));
+    assert!(applied.refused.is_empty(), "{:?}", applied.refused);
+    assert_eq!(read(mac, "Pitch.key"), "PK changed there");
+    assert_eq!(read(mac, "New.key"), "PK made there");
+    assert_eq!(read(mac, "server.key"), "-----BEGIN PRIVATE KEY-----");
+}
+
+#[test]
+fn an_ark_from_before_cannot_replace_or_delete_a_key_file_here() {
+    let d = tempfile::tempdir().unwrap();
+    let mac = d.path();
+    write(mac, ".env", "mine");
+    write(mac, "sub/a.pem", "mine");
+
+    let applied = take_home(mac, &Raw::new(&["sub/a.pem"]).file(".env", "theirs").done());
+    assert_eq!(refused(&applied), vec![".env", "sub/a.pem"]);
+    assert_eq!(read(mac, ".env"), "mine");
+    assert_eq!(read(mac, "sub/a.pem"), "mine");
+
+    // What it says changed there is not even asked for.
+    let theirs = Changes {
+        changed: paths(&[".env"]),
+        deleted: paths(&["sub/a.pem"]),
+        ..Changes::default()
+    };
+    assert!(copy::without_keys(mac, theirs).is_empty());
 }
 
 #[test]
@@ -238,7 +360,7 @@ fn a_file_the_computer_changed_is_never_replaced() {
     write(mac, "mine.txt", "this mac's");
     std::fs::remove_file(mac.join("gone.txt")).unwrap();
 
-    let theirs = copy::changes(vps, &vps_m).unwrap();
+    let theirs = copy::changes(vps, &vps_m, Side::Copy).unwrap();
     assert_eq!(theirs.changed, paths(&["gone.txt", "shared.txt"]));
     let plan = copy::plan_send(mac, &mac_m, &theirs.all()).unwrap();
     assert_eq!(plan.files, paths(&["mine.txt"]));
@@ -274,7 +396,7 @@ fn bring_back_finds_a_file_a_process_wrote_and_one_in_a_hidden_folder() {
             .status()
             .unwrap();
         assert!(ok.success());
-        let c = copy::changes(&vps, &vps_m).unwrap();
+        let c = copy::changes(&vps, &vps_m, Side::Copy).unwrap();
         assert_eq!(
             c.added,
             paths(&[".config/x", "made.txt"]),
@@ -308,7 +430,9 @@ fn a_build_there_brings_back_nothing_from_target() {
     ] {
         write(d.path(), out, "built");
     }
-    assert!(copy::changes(d.path(), &m).unwrap().is_empty());
+    assert!(copy::changes(d.path(), &m, Side::Origin)
+        .unwrap()
+        .is_empty());
 
     // A git folder: what git ignores.
     let g = tempfile::tempdir().unwrap();
@@ -318,7 +442,9 @@ fn a_build_there_brings_back_nothing_from_target() {
     let m = copy::scan(g.path(), &copy::select(g.path()).unwrap().files).unwrap();
     write(g.path(), "target/debug/app", "built");
     write(g.path(), "target/debug/.fingerprint/x", "built");
-    assert!(copy::changes(g.path(), &m).unwrap().is_empty());
+    assert!(copy::changes(g.path(), &m, Side::Origin)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -410,7 +536,13 @@ fn paths_out_of_the_folder_and_odd_ones_are_refused() {
     let mut h = tar::Header::new_gnu();
     h.set_size(1);
     b.append_data(&mut h, "x", &b"x"[..]).unwrap();
-    assert!(copy::apply(&mac, &b.into_inner().unwrap()[..], &mut |_| Ok(())).is_err());
+    assert!(copy::apply(
+        &mac,
+        &b.into_inner().unwrap()[..],
+        Side::Origin,
+        &mut |_| Ok(())
+    )
+    .is_err());
 }
 
 #[test]
@@ -479,7 +611,7 @@ fn before_runs_before_a_file_is_touched_and_its_error_refuses_it() {
         .file("fresh.txt", "fresh")
         .done();
     let mut seen = Vec::new();
-    let applied = copy::apply(mac, &tar[..], &mut |rel| {
+    let applied = copy::apply(mac, &tar[..], Side::Origin, &mut |rel| {
         // The file is still as it was when its version is kept.
         seen.push((rel.to_string(), read(mac, rel)));
         Ok(())
@@ -498,7 +630,10 @@ fn before_runs_before_a_file_is_touched_and_its_error_refuses_it() {
     // When the version cannot be kept, the file is left alone.
     write(mac, "b.txt", "old b");
     let tar = Raw::new(&["b.txt"]).file("a.txt", "newer a").done();
-    let applied = copy::apply(mac, &tar[..], &mut |_| anyhow::bail!("the store is full")).unwrap();
+    let applied = copy::apply(mac, &tar[..], Side::Origin, &mut |_| {
+        anyhow::bail!("the store is full")
+    })
+    .unwrap();
     assert_eq!(refused(&applied), ["a.txt", "b.txt"]);
     assert!(applied.refused[0].1.contains("the store is full"));
     assert_eq!(read(mac, "a.txt"), "new a");
@@ -528,7 +663,7 @@ fn changed_on_both_sides_keep_or_take_and_the_next_send_goes_on() {
         write(dir, "keep.txt", who);
         std::fs::remove_file(dir.join("both-gone.txt")).unwrap();
     }
-    let theirs = copy::changes(vps, &vps_m).unwrap();
+    let theirs = copy::changes(vps, &vps_m, Side::Copy).unwrap();
     assert_eq!(
         copy::both_changed(mac, &theirs, &mac_m).unwrap(),
         paths(&["keep.txt", "take.txt"])
@@ -543,7 +678,7 @@ fn changed_on_both_sides_keep_or_take_and_the_next_send_goes_on() {
 
     // Take vps's: brought back, This Mac's version kept before it is replaced.
     let tar = stream(vps, &paths(&["take.txt"]), &[], false);
-    let applied = copy::apply(mac, &tar[..], &mut |rel| {
+    let applied = copy::apply(mac, &tar[..], Side::Origin, &mut |rel| {
         engine
             .keep_before(&pid, rel)
             .map(|_| ())
@@ -567,12 +702,12 @@ fn changed_on_both_sides_keep_or_take_and_the_next_send_goes_on() {
         .unwrap();
     assert_eq!(read(mac, "take.txt"), "mac");
     let tar = stream(vps, &paths(&["take.txt"]), &[], false);
-    copy::apply(mac, &tar[..], &mut |_| Ok(())).unwrap();
+    copy::apply(mac, &tar[..], Side::Origin, &mut |_| Ok(())).unwrap();
 
     // Keep This Mac's: sent, the computer's version kept before it is replaced there.
     let mut there = Vec::new();
     let tar = stream(mac, &paths(&["keep.txt"]), &[], false);
-    copy::apply(vps, &tar[..], &mut |rel| {
+    copy::apply(vps, &tar[..], Side::Copy, &mut |rel| {
         there.push((rel.to_string(), read(vps, rel)));
         Ok(())
     })
@@ -586,7 +721,7 @@ fn changed_on_both_sides_keep_or_take_and_the_next_send_goes_on() {
         mac_m.record_choice(rel, chosen.clone());
         vps_m.record_choice(rel, chosen);
     }
-    let theirs = copy::changes(vps, &vps_m).unwrap();
+    let theirs = copy::changes(vps, &vps_m, Side::Copy).unwrap();
     assert_eq!(theirs, Changes::default());
     assert!(copy::both_changed(mac, &theirs, &mac_m).unwrap().is_empty());
     write(mac, "later.txt", "later");
@@ -693,7 +828,198 @@ fn a_file_through_a_linked_folder_is_not_packed() {
     )
     .unwrap();
     let dst = tempfile::tempdir().unwrap();
-    let applied = ark_ui::copy::apply(dst.path(), tar.as_slice(), &mut |_| Ok(())).unwrap();
+    let applied =
+        ark_ui::copy::apply(dst.path(), tar.as_slice(), Side::Copy, &mut |_| Ok(())).unwrap();
     assert_eq!(applied.written, ["a.txt"]);
     assert!(!dst.path().join("out").exists());
+}
+
+// ---- only the origin keeps key files back -----------------------------------------------------
+
+/// A send as the host does it: the origin plans, the copy takes in, both record what was sent.
+fn send(mac: &Path, vps: &Path, mac_m: &mut Manifest, vps_m: &mut Manifest) -> Applied {
+    let theirs = copy::changes(vps, vps_m, Side::Copy).unwrap().all();
+    let plan = copy::plan_send(mac, mac_m, &theirs).unwrap();
+    let applied = take(vps, &stream(mac, &plan.files, &plan.deleted, false));
+    for p in plan.files.iter().chain(&plan.deleted) {
+        let sent = copy::entry(mac, p).unwrap();
+        mac_m.record_choice(p, sent.clone());
+        vps_m.record_choice(p, sent);
+    }
+    applied
+}
+
+/// A bring back as the host does it. Answers what the origin took.
+fn bring(mac: &Path, vps: &Path, mac_m: &mut Manifest, vps_m: &mut Manifest) -> Vec<String> {
+    let theirs = copy::changes(vps, vps_m, Side::Copy).unwrap();
+    let theirs = copy::without_keys(mac, theirs);
+    let (files, gone): (Vec<String>, Vec<String>) = theirs
+        .all()
+        .into_iter()
+        .partition(|p| vps.join(p).symlink_metadata().is_ok());
+    let applied = take_home(mac, &stream(vps, &files, &gone, false));
+    let taken: Vec<String> = applied.written.into_iter().chain(applied.deleted).collect();
+    for p in &taken {
+        let back = copy::entry(vps, p).unwrap();
+        mac_m.record_choice(p, back.clone());
+        vps_m.record_choice(p, back);
+    }
+    taken
+}
+
+fn commit(repo: &Path) {
+    git(repo, &["add", "-A"]);
+    git(
+        repo,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-qm",
+            "c",
+        ],
+    );
+}
+
+/// Edits go both ways, then a deletion.
+fn travels_both_ways(
+    mac: &Path,
+    vps: &Path,
+    mac_m: &mut Manifest,
+    vps_m: &mut Manifest,
+    rel: &str,
+) {
+    write(mac, rel, "two");
+    let applied = send(mac, vps, mac_m, vps_m);
+    assert!(applied.refused.is_empty(), "{:?}", applied.refused);
+    assert_eq!(read(vps, rel), "two");
+    write(vps, rel, "three");
+    assert_eq!(bring(mac, vps, mac_m, vps_m), paths(&[rel]));
+    assert_eq!(read(mac, rel), "three");
+}
+
+#[test]
+fn a_worktrees_tracked_key_file_goes_on_travelling() {
+    let (d, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (main, vps) = (d.path().join("main"), b.path());
+    std::fs::create_dir(&main).unwrap();
+    git(&main, &["init", "-q"]);
+    write(&main, ".env.production", "one");
+    commit(&main);
+    git(&main, &["worktree", "add", "-q", "../wt"]);
+    let mac = d.path().join("wt");
+    let (mut mac_m, mut vps_m) = (Manifest::default(), Manifest::default());
+    send(&mac, vps, &mut mac_m, &mut vps_m);
+    travels_both_ways(&mac, vps, &mut mac_m, &mut vps_m, ".env.production");
+}
+
+#[test]
+fn a_key_file_tracked_after_the_first_send_travels() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mac, vps) = (a.path(), b.path());
+    git(mac, &["init", "-q"]);
+    write(mac, "a.txt", "1");
+    commit(mac);
+    let (mut mac_m, mut vps_m) = first_send(mac, vps);
+    write(mac, "test.pem", "one");
+    commit(mac);
+    send(mac, vps, &mut mac_m, &mut vps_m);
+    travels_both_ways(mac, vps, &mut mac_m, &mut vps_m, "test.pem");
+}
+
+#[test]
+fn a_subfolder_of_a_repo_and_a_folder_of_repos_send_tracked_key_files() {
+    let d = tempfile::tempdir().unwrap();
+    let repo = d.path().join("repo");
+    write(&repo, "web/.env", "tracked");
+    write(&repo, "web/a.pem", "tracked");
+    git(&repo, &["init", "-q"]);
+    commit(&repo);
+    write(&repo, "web/.env.local", "untracked");
+    assert_eq!(
+        copy::select(&repo.join("web")).unwrap().files,
+        paths(&[".env", "a.pem"])
+    );
+    assert_eq!(
+        copy::select(d.path()).unwrap().files,
+        paths(&["repo/web/.env", "repo/web/a.pem"])
+    );
+}
+
+#[test]
+fn the_deletion_of_a_tracked_key_file_travels() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mac, vps) = (a.path(), b.path());
+    git(mac, &["init", "-q"]);
+    write(mac, ".env", "one");
+    commit(mac);
+    let (mut mac_m, mut vps_m) = (Manifest::default(), Manifest::default());
+    send(mac, vps, &mut mac_m, &mut vps_m);
+    git(mac, &["rm", "-q", ".env"]);
+    send(mac, vps, &mut mac_m, &mut vps_m);
+    assert!(!vps.join(".env").exists());
+}
+
+/// Sent by an ARK from before, untracked then and tracked now, and edited there since.
+#[test]
+fn a_key_file_edited_there_is_not_replaced_when_it_is_tracked_later() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mac, vps) = (a.path(), b.path());
+    write(mac, ".env", "sent before");
+    write(vps, ".env", "sent before");
+    let mut mac_m = copy::scan(mac, &paths(&[".env"])).unwrap();
+    let mut vps_m = copy::scan(vps, &paths(&[".env"])).unwrap();
+    write(vps, ".env", "edited there");
+    git(mac, &["init", "-q"]);
+    write(mac, ".env", "tracked now");
+    commit(mac);
+    send(mac, vps, &mut mac_m, &mut vps_m);
+    assert_eq!(read(vps, ".env"), "edited there");
+}
+
+#[test]
+fn a_key_file_git_stops_tracking_stays_from_then_on() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mac, vps) = (a.path(), b.path());
+    git(mac, &["init", "-q"]);
+    write(mac, ".env", "made up");
+    commit(mac);
+    let (mut mac_m, mut vps_m) = first_send(mac, vps);
+    git(mac, &["rm", "-q", "--cached", ".env"]);
+    write(mac, ".gitignore", ".env\n");
+    write(mac, ".env", "real");
+    send(mac, vps, &mut mac_m, &mut vps_m);
+    assert_eq!(read(vps, ".env"), "made up");
+    write(vps, ".env", "the computer's");
+    assert!(bring(mac, vps, &mut mac_m, &mut vps_m).is_empty());
+    assert_eq!(read(mac, ".env"), "real");
+}
+
+#[test]
+fn a_key_file_made_on_the_copy_comes_back_once_and_then_stays() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mac, vps) = (a.path(), b.path());
+    write(mac, "a.txt", "1");
+    let (mut mac_m, mut vps_m) = first_send(mac, vps);
+    write(vps, ".env", "made there");
+    assert_eq!(bring(mac, vps, &mut mac_m, &mut vps_m), paths(&[".env"]));
+    write(mac, ".env", "real");
+    send(mac, vps, &mut mac_m, &mut vps_m);
+    assert_eq!(read(vps, ".env"), "made there");
+    write(vps, ".env", "changed there");
+    assert!(bring(mac, vps, &mut mac_m, &mut vps_m).is_empty());
+    assert_eq!(read(mac, ".env"), "real");
+}
+
+#[test]
+fn a_deleted_keynote_document_is_deleted_on_the_copy() {
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (mac, vps) = (a.path(), b.path());
+    write(mac, "Pitch.key", "PK made up");
+    let (mut mac_m, mut vps_m) = first_send(mac, vps);
+    std::fs::remove_file(mac.join("Pitch.key")).unwrap();
+    send(mac, vps, &mut mac_m, &mut vps_m);
+    assert!(!vps.join("Pitch.key").exists());
 }

@@ -37,6 +37,7 @@
 - A new chat, another chat or another project chosen while ARK’s latest chat is still opening stays on screen: the late one no longer replaces it.
 - A task that goes on after a restart no longer hands a colleague the same work a second time: the hand-over made before the stop is the answer.
 - A trace now has a first-token time for a reply that only calls tools or starts by thinking, with Claude and with API and Ollama models. Codex and OpenCode send nothing that ARK reads before the reply ends.
+- Files that hold keys (`.env`, `*.pem`, `*.key`, SSH keys and the like) that git does not track stay on the computer where the project lives: they are not sent to another computer, and nothing brought back replaces or deletes them (ADR 0052).
 - Settings on a narrow screen: a row whose title and controls do not fit on one line puts the controls under the title, so nothing runs past the edge or gets squeezed.
 - Settings › Computers says how many agents stay on this computer, and why, beside "Keep agents on".
 - Agents no longer refuse each other's commands: each chat runs up to 8 at once (on the computer 2 per GB of memory ARK may use, 8 to 40), where 8 was the limit for everyone, and a refused one is told to wait or stop its own. The output of an ended command is no longer lost to other agents' commands.

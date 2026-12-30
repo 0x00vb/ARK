@@ -23,7 +23,7 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 
 use super::Host;
-use crate::copy::{self, Changes, Manifest};
+use crate::copy::{self, Changes, Manifest, Side};
 
 /// One part of a stream, decoded: well under what one call may carry (`upload::MAX_CALL`), and
 /// small enough for a slow link to carry within a call's time.
@@ -148,7 +148,8 @@ impl Host {
                     .is_none();
                 let base = Manifest::load(&self.engine.store, &key)?;
                 let changes =
-                    tokio::task::spawn_blocking(move || copy::changes(&dir, &base)).await??;
+                    tokio::task::spawn_blocking(move || copy::changes(&dir, &base, Side::Copy))
+                        .await??;
                 Ok(json!({
                     "project": { "id": p.id, "name": p.name },
                     "first": first,
@@ -201,14 +202,14 @@ impl Host {
                         engine.keep_before(&p.id, rel)?;
                         anyhow::Ok(())
                     };
+                    let mut m = Manifest::load(&engine.store, &key)?;
                     let applied = if first {
                         copy::apply_first(&dir, tar, &mut before)
                     } else {
-                        copy::apply(&dir, tar, &mut before)
+                        copy::apply(&dir, tar, Side::Copy, &mut before)
                     };
                     let _ = std::fs::remove_file(&file);
                     let applied = applied?;
-                    let mut m = Manifest::load(&engine.store, &key)?;
                     let touched: Vec<String> = applied
                         .written
                         .iter()
@@ -543,9 +544,12 @@ impl Host {
             &self.engine.store,
             &self.copy_key(&chat.place, &project.id)?,
         )?;
-        let r = remote.clone();
-        let both =
-            tokio::task::spawn_blocking(move || copy::both_changed(&dir, &r, &base)).await??;
+        let (remote, both) = tokio::task::spawn_blocking(move || {
+            let remote = copy::without_keys(&dir, remote);
+            let both = copy::both_changed(&dir, &remote, &base)?;
+            anyhow::Ok((remote, both))
+        })
+        .await??;
         Ok(json!({
             "count": remote.all().len(),
             "changes": remote,
@@ -727,7 +731,7 @@ impl Host {
                         engine.keep_before(&pid, rel)?;
                         anyhow::Ok(())
                     };
-                    let r = copy::apply(&d, tar, &mut before);
+                    let r = copy::apply(&d, tar, Side::Origin, &mut before);
                     let _ = std::fs::remove_file(&f);
                     r
                 })

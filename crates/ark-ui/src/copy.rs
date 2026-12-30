@@ -7,6 +7,7 @@
 //! | Step | Here |
 //! |---|---|
 //! | What goes | [`select`]: a git folder's `git ls-files -co --exclude-standard`, other folders all but the usual build and package folders |
+//! | What stays for its keys | on the origin only ([`Side`]): a file named as [`holds_keys`] that is there and git does not track, unless it is a Keynote document: never sent, replaced or counted as changed |
 //! | What the copy had | [`Manifest`]: path, size, mode, SHA-256 per file, kept per copy on both sides. `.git` is never in it |
 //! | What changed since | [`changes`]: the folder now against the manifest, whatever made the change |
 //! | A send | [`plan_send`], then [`pack`]: never a file the other side changed since the manifest |
@@ -16,6 +17,7 @@
 //! A stream starts with `.ark-copy.json` (`{"deleted": [...], "version": 1}`), then each file
 //! with its mode, links as links, and on the first send the `.git` folder.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -50,6 +52,108 @@ const MAX_HEAD: u64 = 64 * 1024 * 1024;
 
 // ---- what goes --------------------------------------------------------------------------------
 
+/// A file that by its name holds keys or passwords.
+pub fn holds_keys(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    match name.as_str() {
+        ".env" | "id_rsa" | "id_ecdsa" | "id_ed25519" | ".netrc" | ".npmrc" | ".pypirc" => true,
+        ".env.example" | ".env.sample" | ".env.template" => false,
+        _ => {
+            name.starts_with(".env.")
+                || [".pem", ".key", ".p12", ".pfx"]
+                    .iter()
+                    .any(|end| name.ends_with(end))
+        }
+    }
+}
+
+fn names_keys(rel: &str) -> bool {
+    holds_keys(rel.rsplit('/').next().unwrap_or(rel))
+}
+
+/// Which side of a copy a folder is on. Only the origin, where the project lives, keeps key
+/// files back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Origin,
+    Copy,
+}
+
+/// The key files of one folder that stay on their computer.
+struct Keys {
+    dir: PathBuf,
+    side: Side,
+    /// What git tracks in each folder asked about so far.
+    tracked: RefCell<BTreeMap<String, BTreeSet<String>>>,
+}
+
+impl Keys {
+    fn of(dir: &Path, side: Side) -> Keys {
+        Keys {
+            dir: dir.to_path_buf(),
+            side,
+            tracked: RefCell::default(),
+        }
+    }
+
+    /// Git is asked in the file's own folder, so it finds the repository: a worktree, one
+    /// above the project or one inside it. When it cannot say, the file is not tracked.
+    fn tracks(&self, rel: &str) -> bool {
+        if plain(rel).is_err() || parents(&self.dir, rel).is_err() {
+            return false;
+        }
+        let (folder, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+        self.tracked
+            .borrow_mut()
+            .entry(folder.to_string())
+            .or_insert_with(|| {
+                let files = git_files(&self.dir.join(folder), &["--cached"]);
+                files.into_iter().flatten().collect()
+            })
+            .contains(name)
+    }
+
+    fn stays(&self, rel: &str) -> bool {
+        self.side == Side::Origin
+            && !is_git(rel)
+            && names_keys(rel)
+            && self.dir.join(rel).symlink_metadata().is_ok()
+            && !self.tracks(rel)
+            && !is_keynote(&self.dir, rel)
+    }
+}
+
+/// `.key` is also Apple Keynote's extension. A Keynote file is a zip, so one that starts with
+/// `PK` is not keys. A Keynote folder `x.key/` travels: the rule looks only at a file's own name.
+fn is_keynote(dir: &Path, rel: &str) -> bool {
+    let path = dir.join(rel);
+    // Only a `.key` file is opened, never a link or a pipe.
+    if !rel.to_ascii_lowercase().ends_with(".key")
+        || !path.symlink_metadata().is_ok_and(|m| m.is_file())
+    {
+        return false;
+    }
+    let mut head = [0; 2];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .is_ok()
+        && head == *b"PK"
+}
+
+/// The copy's `changes` without the key files that stay as they are in `dir`, the origin.
+pub fn without_keys(dir: &Path, mut changes: Changes) -> Changes {
+    let keys = Keys::of(dir, Side::Origin);
+    for list in [
+        &mut changes.changed,
+        &mut changes.added,
+        &mut changes.deleted,
+        &mut changes.modes,
+    ] {
+        list.retain(|rel| !keys.stays(rel));
+    }
+    changes
+}
+
 /// The files of a folder that a copy carries.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selection {
@@ -72,10 +176,14 @@ impl Selection {
 /// The files of `dir` a copy carries. A git folder (a `.git` here): what git tracks plus what it
 /// does not ignore; submodules are left out. Other folders: every file except in the usual
 /// build and package folders (`target`, `node_modules`, ...). Links to folders are never
-/// followed. `.git` is never listed.
+/// followed. `.git` is never listed, nor a key file the origin keeps back ([`Side`]).
 pub fn select(dir: &Path) -> anyhow::Result<Selection> {
+    select_on(dir, Side::Origin)
+}
+
+fn select_on(dir: &Path, side: Side) -> anyhow::Result<Selection> {
     let listed = if dir.join(".git").exists() {
-        git_files(dir)
+        git_files(dir, &["-co", "--exclude-standard"])
     } else {
         None
     };
@@ -88,10 +196,11 @@ pub fn select(dir: &Path) -> anyhow::Result<Selection> {
             out
         }
     };
+    let keys = Keys::of(dir, side);
     let mut files = Vec::new();
     let mut bytes = 0;
     for rel in listed.into_iter().collect::<BTreeSet<_>>() {
-        if is_git(&rel) || plain(&rel).is_err() {
+        if is_git(&rel) || plain(&rel).is_err() || keys.stays(&rel) {
             continue;
         }
         // Git also lists what was deleted from the folder but not from its index, and a
@@ -114,14 +223,16 @@ pub fn select(dir: &Path) -> anyhow::Result<Selection> {
     })
 }
 
-/// What git tracks and does not ignore in `dir`, or `None` when git cannot say.
-fn git_files(dir: &Path) -> Option<Vec<String>> {
+/// The files `git ls-files` lists in `dir` for `which`, or `None` when git cannot say.
+fn git_files(dir: &Path, which: &[&str]) -> Option<Vec<String>> {
     let mut git = Command::new("git");
     ark_os::process::scrub_runtime_credentials(&mut git);
     let out = git
         .arg("-C")
         .arg(dir)
-        .args(["ls-files", "-co", "--exclude-standard", "-z"])
+        // A repository inside the project must not start a program from its settings.
+        .args(["-c", "core.fsmonitor=false", "ls-files", "-z"])
+        .args(which)
         // The folder decides, not the caller's environment.
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -331,10 +442,12 @@ impl Changes {
 /// What changed in `dir` since `base`, whatever made the change (a chat, a program, a process,
 /// the Terminal). A new file counts only when [`select`] would send it, so build output and
 /// ignored files stay where they are.
-pub fn changes(dir: &Path, base: &Manifest) -> anyhow::Result<Changes> {
+pub fn changes(dir: &Path, base: &Manifest, side: Side) -> anyhow::Result<Changes> {
     let mut c = Changes::default();
+    let keys = Keys::of(dir, side);
     for (rel, was) in &base.entries {
-        if is_git(rel) {
+        // A manifest from before may list a key file that stays: it is not changed.
+        if is_git(rel) || keys.stays(rel) {
             continue;
         }
         match entry(dir, rel)? {
@@ -347,7 +460,7 @@ pub fn changes(dir: &Path, base: &Manifest) -> anyhow::Result<Changes> {
             Some(_) => {}
         }
     }
-    for rel in select(dir)?.files {
+    for rel in select_on(dir, side)?.files {
         if !base.entries.contains_key(&rel) {
             if let Ok(m) = std::fs::symlink_metadata(dir.join(&rel)) {
                 if m.is_file() {
@@ -368,7 +481,7 @@ pub fn both_changed(
     remote: &Changes,
     base: &Manifest,
 ) -> anyhow::Result<Vec<String>> {
-    let mine = changes(local_dir, base)?;
+    let mine = changes(local_dir, base, Side::Origin)?;
     let theirs: BTreeSet<String> = remote.all().into_iter().collect();
     Ok(mine
         .all()
@@ -398,7 +511,7 @@ pub fn plan_send(
     base: &Manifest,
     remote_changed: &[String],
 ) -> anyhow::Result<SendPlan> {
-    let c = changes(local_dir, base)?;
+    let c = changes(local_dir, base, Side::Origin)?;
     let theirs: BTreeSet<&str> = remote_changed.iter().map(String::as_str).collect();
     let mut plan = SendPlan::default();
     let mut kept = BTreeSet::new();
@@ -548,19 +661,23 @@ pub struct Applied {
 pub fn apply(
     dir: &Path,
     tar: impl Read,
+    side: Side,
     before: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<Applied> {
-    take(dir, tar, false, before)
+    take(dir, tar, false, side, before)
 }
 
-/// [`apply`] for the first send, which also carries the `.git` folder.
+/// [`apply`] for the first send, which also carries the `.git` folder. Only a copy takes one.
 pub fn apply_first(
     dir: &Path,
     tar: impl Read,
     before: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<Applied> {
-    take(dir, tar, true, before)
+    take(dir, tar, true, Side::Copy, before)
 }
+
+/// Why a key file here is not taken from the stream.
+const KEPT: &str = "it holds keys: the file here stays as it is";
 
 /// What one entry did.
 enum Took {
@@ -572,6 +689,7 @@ fn take(
     dir: &Path,
     tar: impl Read,
     first: bool,
+    side: Side,
     before: &mut dyn FnMut(&str) -> anyhow::Result<()>,
 ) -> anyhow::Result<Applied> {
     std::fs::create_dir_all(dir)?;
@@ -598,6 +716,7 @@ fn take(
     );
     let mut done = Applied::default();
     let mut seq = 0u64;
+    let keys = Keys::of(&root, side);
     for e in entries {
         let mut e = e?;
         let raw = e.path_bytes().into_owned();
@@ -609,6 +728,11 @@ fn take(
         if e.header().entry_type() == tar::EntryType::Directory && rel.len() > 1 {
             rel = rel.strip_suffix('/').unwrap_or(&rel).to_string();
         }
+        // A copy sends key files too: none the origin keeps back is replaced.
+        if keys.stays(&rel) {
+            done.refused.push((rel, KEPT.into()));
+            continue;
+        }
         match take_entry(&root, &rel, &mut e, first, before, &mut seq) {
             Ok(Took::Written) => done.written.push(rel),
             Ok(Took::Nothing) => {}
@@ -616,6 +740,10 @@ fn take(
         }
     }
     for rel in head.deleted {
+        if keys.stays(&rel) {
+            done.refused.push((rel, KEPT.into()));
+            continue;
+        }
         match remove(&root, &rel, before) {
             Ok(true) => done.deleted.push(rel),
             Ok(false) => {}
@@ -924,5 +1052,40 @@ fn set_mode(path: &Path, mode: u32) -> std::io::Result<()> {
     {
         let _ = (path, mode);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::holds_keys;
+
+    #[test]
+    fn a_name_says_whether_a_file_holds_keys() {
+        for name in [
+            ".env",
+            ".env.local",
+            "a.pem",
+            "A.KEY",
+            "a.p12",
+            "a.pfx",
+            "id_rsa",
+            "id_ecdsa",
+            "id_ed25519",
+            ".netrc",
+            ".npmrc",
+            ".pypirc",
+        ] {
+            assert!(holds_keys(name), "{name}");
+        }
+        for name in [
+            ".env.example",
+            ".env.sample",
+            ".env.template",
+            "env",
+            "id_rsa.pub",
+            "key.rs",
+        ] {
+            assert!(!holds_keys(name), "{name}");
+        }
     }
 }

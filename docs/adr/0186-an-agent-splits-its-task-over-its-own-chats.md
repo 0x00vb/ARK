@@ -19,6 +19,7 @@ other agents, and a person had to make those first.
 | Who cannot | An agent that keeps one conversation with another program |
 | What it may do | What the chat it was split from may do, or less, on the same model. Work from outside ARK asks |
 | What it spends | It counts against the task it was split from: at that task's token limit the task ends, and its parts with it. A part of a scheduled run counts in the day's limit |
+| On the board | Nothing: a part is the same work, and its chat shows it |
 | When | The tool says it: parts that need nothing from each other, take many steps and change different files |
 
 | Work from another agent | While the first chat of an agent has unfinished work, a colleague's task runs in a free chat opened for such work, else a new one: the mode of the first chat or less, and its model. When the first chat is free it runs there, as before |

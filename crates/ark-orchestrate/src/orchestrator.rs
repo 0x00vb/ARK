@@ -7844,7 +7844,8 @@ fn from_elsewhere(st: &State, task: &str) -> bool {
 
 /// The board a hand-off without an item goes on, and who adds it (ADR 0134): work an agent
 /// starts or delegates, and work a turn hands on to later, gets a card on the board of the
-/// request it serves (the goal is that request's title), owned by the agent that does it.
+/// request it serves (the goal is that request's title), owned by the agent that does it. A part
+/// an agent hands to itself has none: it is the same work, and its chat shows it (ADR 0186).
 fn card_goal(
     st: &State,
     spec: &TaskSpec,
@@ -7855,6 +7856,7 @@ fn card_goal(
         return None;
     }
     let (from, by) = match origin {
+        Origin::Agent { agent, .. } if agent == owner => return None,
         Origin::Agent { agent, task } => (task.as_str(), agent.clone()),
         Origin::External if spec.later => (spec.work.as_deref()?, owner.to_string()),
         Origin::External => return None,

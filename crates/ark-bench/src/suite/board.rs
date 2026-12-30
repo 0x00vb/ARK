@@ -54,8 +54,8 @@ fn policy() -> Policy {
         if let Some(reply) = housekeeping(r) {
             return reply;
         }
-        // A writer's task: it drafts and answers.
-        if !r.has_tool("board.add") {
+        // A writer's task, not a turn of the chat: it drafts and answers.
+        if ![PLAN, NEXT].iter().any(|turn| r.task().contains(turn)) {
             return Reply::Text(format!(
                 "Drafted: {}",
                 r.task().lines().last().unwrap_or("")

@@ -3077,6 +3077,7 @@ async fn an_agent_splits_to_two_chats_that_run_at_once() {
     assert_eq!((a.owner.as_str(), b.owner.as_str()), ("solo", "solo"));
     assert_ne!(a.thread, b.thread, "each in its own chat");
     assert_ne!(a.thread, done.thread);
+    assert!(o.board().is_empty(), "a part is not other work: no card");
 }
 
 #[tokio::test]

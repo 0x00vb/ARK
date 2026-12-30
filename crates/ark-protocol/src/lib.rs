@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub const CURRENT_MAJOR: u16 = 1;
-pub const CURRENT_MINOR: u16 = 13;
+pub const CURRENT_MINOR: u16 = 14;
 pub const TERMINAL_WRITE_BYTES: u64 = 16 * 1024;
 pub const TERMINAL_REPLAY_BYTES: u64 = 256 * 1024;
 
@@ -467,6 +467,29 @@ wire!(
     }
 );
 wire!(
+    pub struct DoneRow {
+        id: String,
+        /// `finished` or `failed`.
+        kind: String,
+        title: String,
+        agent: Option<String>,
+        project: String,
+        computer: String,
+        said: String,
+        files: Vec<String>,
+        more_files: u64,
+        chat_id: Option<String>,
+        ran_ms: u64,
+        ended_ms: u64,
+        seen: bool,
+    }
+);
+wire!(
+    pub struct DoneList {
+        items: Vec<DoneRow>,
+    }
+);
+wire!(
     pub struct WorkingItem {
         id: String,
         title: String,
@@ -765,6 +788,7 @@ pub struct ProtocolSchema {
     agent_command_row: AgentCommandRow,
     agents_list: AgentsList,
     agent_conversations: AgentConversations,
+    done: DoneList,
     home: HomeSnapshot,
     chats: ChatsSnapshot,
     conversation: ConversationSnapshot,
@@ -854,6 +878,14 @@ mod tests {
             serde_json::from_str(include_str!("../fixtures/v1/agent_conversations.json")).unwrap();
         let decoded: AgentConversations = serde_json::from_value(conversations.clone()).unwrap();
         assert_eq!(serde_json::to_value(decoded).unwrap(), conversations);
+    }
+
+    #[test]
+    fn done_fixture_decodes_and_round_trips() {
+        let done: serde_json::Value =
+            serde_json::from_str(include_str!("../fixtures/v1/done.json")).unwrap();
+        let decoded: DoneList = serde_json::from_value(done.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), done);
     }
 
     #[test]

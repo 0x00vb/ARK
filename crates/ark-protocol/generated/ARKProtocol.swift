@@ -501,6 +501,62 @@ public struct ConversationSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+public struct DoneList: Codable, Equatable, Sendable {
+    public let items: [DoneRow]
+
+    public init(
+        items: [DoneRow]
+    ) {
+        self.items = items
+    }
+}
+
+public struct DoneRow: Codable, Equatable, Sendable {
+    public let agent: String?
+    public let chatId: String?
+    public let computer: String
+    public let endedMs: Int
+    public let files: [String]
+    public let id: String
+    public let kind: String
+    public let moreFiles: Int
+    public let project: String
+    public let ranMs: Int
+    public let said: String
+    public let seen: Bool
+    public let title: String
+
+    public init(
+        agent: String? = nil,
+        chatId: String? = nil,
+        computer: String,
+        endedMs: Int,
+        files: [String],
+        id: String,
+        kind: String,
+        moreFiles: Int,
+        project: String,
+        ranMs: Int,
+        said: String,
+        seen: Bool,
+        title: String
+    ) {
+        self.agent = agent
+        self.chatId = chatId
+        self.computer = computer
+        self.endedMs = endedMs
+        self.files = files
+        self.id = id
+        self.kind = kind
+        self.moreFiles = moreFiles
+        self.project = project
+        self.ranMs = ranMs
+        self.said = said
+        self.seen = seen
+        self.title = title
+    }
+}
+
 public struct ErrorEnvelope: Codable, Equatable, Sendable {
     public let code: String
     public let display: String

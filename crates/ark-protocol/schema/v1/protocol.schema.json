@@ -670,6 +670,93 @@
       ],
       "type": "object"
     },
+    "DoneList": {
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/DoneRow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "DoneRow": {
+      "properties": {
+        "agent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "chatId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "computer": {
+          "type": "string"
+        },
+        "endedMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`finished` or `failed`.",
+          "type": "string"
+        },
+        "moreFiles": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "project": {
+          "type": "string"
+        },
+        "ranMs": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "said": {
+          "type": "string"
+        },
+        "seen": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "project",
+        "computer",
+        "said",
+        "files",
+        "moreFiles",
+        "ranMs",
+        "endedMs",
+        "seen"
+      ],
+      "type": "object"
+    },
     "ErrorEnvelope": {
       "properties": {
         "code": {
@@ -1881,6 +1968,9 @@
     "conversation_model": {
       "$ref": "#/$defs/ConversationModel"
     },
+    "done": {
+      "$ref": "#/$defs/DoneList"
+    },
     "error": {
       "$ref": "#/$defs/ErrorEnvelope"
     },
@@ -2031,6 +2121,7 @@
     "agent_command_row",
     "agents_list",
     "agent_conversations",
+    "done",
     "home",
     "chats",
     "conversation",

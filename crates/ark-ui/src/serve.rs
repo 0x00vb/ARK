@@ -1498,6 +1498,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                     host.agent_conversations_enabled()
                         .then(|| "agents.commands".to_string()),
                 )
+                .chain(client_authed.then(|| "attention.done".to_string()))
                 .chain(
                     (native_push_authed && host.notifier.native.enabled(route_id.as_deref()))
                         .then(|| "push.native".to_string()),
@@ -1826,6 +1827,25 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(
                 .await;
             }
             let body = crate::client::home(&host).await?;
+            respond(
+                &mut sock,
+                "200 OK",
+                "application/json",
+                body.to_string().as_bytes(),
+            )
+            .await
+        }
+        ("GET", "/client/v1/done") => {
+            if !client_authed {
+                return client_error(
+                    &mut sock,
+                    "signed_out",
+                    "This device is no longer connected. Pair it again.",
+                    "401 Unauthorized",
+                )
+                .await;
+            }
+            let body = crate::client::done(&host).await?;
             respond(
                 &mut sock,
                 "200 OK",

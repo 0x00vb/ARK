@@ -15,6 +15,10 @@
 
 - Work that another agent hands over no longer waits while the agent works in its first chat: it takes a free chat, else a new one, that does no more than the first.
 
+### Added
+
+- The client API (protocol 1.14) lists what each agent did, `GET /client/v1/done` (capability `attention.done`), so a phone app can show it as Desktop does.
+
 ### Fixed
 
 - Agents no longer refuse each other's commands: each chat runs up to 8 at once (40 on the computer), where 8 was the limit for everyone, and a refused one is told to wait or stop its own. The output of an ended command is no longer lost to other agents' commands.

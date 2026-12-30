@@ -4068,7 +4068,7 @@ async fn the_phone_lists_agents_and_their_chats_starts_one_and_sends_into_it() {
         .await
         .unwrap();
     let phone = Phone::open(served.port, &phone_token.token).await;
-    assert_eq!(phone.hello["protocolMinor"], 13);
+    assert_eq!(phone.hello["protocolMinor"], 14);
     let capabilities = phone.hello["capabilities"].as_array().unwrap();
     assert!(capabilities.contains(&json!("agents.threads")));
     assert!(capabilities.contains(&json!("agents.conversations")));
@@ -5038,6 +5038,68 @@ async fn the_phone_runs_a_command_in_an_agents_chat() {
     runtime.run("chat.stop", &agent, json!({})).await;
     // The same mutation again is not run again: it answers what it answered.
     assert_eq!(runtime.phone.send(&compact).await, busy);
+}
+
+/// The phone's list of what was done, once it has something in it.
+async fn done_items(runtime: &PhoneRuntime) -> Vec<Value> {
+    for _ in 0..200 {
+        let (_, done) = runtime.phone.get("/client/v1/done").await;
+        let items = done["items"].as_array().cloned().unwrap_or_default();
+        if !items.is_empty() {
+            return items;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("nothing was done");
+}
+
+/// Change the stored task behind an item of the list.
+fn change_task(runtime: &PhoneRuntime, item: &Value, change: impl FnOnce(&mut Value)) {
+    let id = item["id"].as_str().unwrap().split('/').nth(1).unwrap();
+    let mut task = runtime.store.get_record("orch_task", id).unwrap().unwrap();
+    change(&mut task);
+    let project = task["project"].as_str().unwrap().to_string();
+    runtime
+        .store
+        .put_record("orch_task", id, &project, &task)
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_phone_reads_what_an_agent_did() {
+    let runtime = PhoneRuntime::open(&[("researcher", false)]).await;
+    let capabilities = runtime.phone.hello["capabilities"].as_array().unwrap();
+    assert!(capabilities.contains(&json!("attention.done")));
+    let (_, agent) = runtime.agent("researcher").await;
+    runtime.chat_send(&agent, "Read the notes.").await;
+    let item = done_items(&runtime).await.remove(0);
+    assert_eq!(item["kind"], "finished", "{item}");
+    assert_eq!(item["said"], "Read.", "{item}");
+    assert_eq!(item["chatId"], agent.as_str(), "{item}");
+    assert_eq!(item["computer"], "This computer", "{item}");
+
+    change_task(&runtime, &item, |task| {
+        task["written"] = json!(["notes.md", "../outside.md"]);
+    });
+    let item = done_items(&runtime).await.remove(0);
+    assert_eq!(item["files"], json!(["notes.md"]), "{item}");
+    assert_eq!(item["moreFiles"], 0, "{item}");
+
+    change_task(&runtime, &item, |task| {
+        task["state"] = json!("failed");
+        task["error"] = json!("the model did not answer");
+    });
+    let item = done_items(&runtime).await.remove(0);
+    assert_eq!(item["kind"], "failed", "{item}");
+    assert_eq!(item["said"], "the model did not answer", "{item}");
+
+    let anonymous = raw(
+        runtime.served.port,
+        "GET /client/v1/done HTTP/1.1\r\nHost: runtime.example\r\nConnection: close\r\n\r\n"
+            .to_string(),
+    )
+    .await;
+    assert!(anonymous.starts_with("HTTP/1.1 401"), "{anonymous}");
 }
 
 #[tokio::test]

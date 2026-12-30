@@ -447,3 +447,7 @@ Protocol1.13
 
 Each row of `GET /client/v1/agents` lists its `commands`: `{name, summary, runs_there}`. With
 `runs_there` false the app's own control does it (new, resume, model, stop) and nothing is sent.
+
+Protocol1.14 adds `GET /client/v1/done` (capability `attention.done`): what each agent did, as
+Desktop's list (ADR 0183), newest first, at most 100, linked computers included. `chatId` is null
+when the phone cannot open the chat. Marking as seen and clearing are not offered yet.

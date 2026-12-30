@@ -60,6 +60,79 @@ pub(crate) async fn home(host: &Arc<Host>) -> anyhow::Result<Value> {
     }))
 }
 
+/// At most this many items of finished work go to the phone.
+const DONE: usize = 100;
+
+/// What each agent did, as Desktop's list (ADR 0183), newest first. A linked computer too old to
+/// say what its work left is left out.
+pub(crate) async fn done(host: &Arc<Host>) -> anyhow::Result<Value> {
+    let attention = host.call("attention_all", json!({ "done": true })).await?;
+    let agents = host.client_agents()?;
+    let mut items = attention["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|item| item["done"].is_object())
+        .collect::<Vec<_>>();
+    items.sort_by_key(|item| std::cmp::Reverse(item["at_ms"].as_u64()));
+    let items = items
+        .into_iter()
+        .take(DONE)
+        .map(|item| done_item(item, done_chat(host, &agents, item)))
+        .collect::<Vec<_>>();
+    Ok(json!({ "items": items }))
+}
+
+/// The chat as the phone opens it: the agent's own id for its default one, else the thread's.
+/// None for a chat on a linked computer, or one that is gone.
+fn done_chat(host: &Host, agents: &[ClientAgent], item: &Value) -> Option<String> {
+    if !item["runtime"].is_null() {
+        return None;
+    }
+    let entry = agents.iter().find(|entry| {
+        entry.project.id.as_str() == item["project"] && entry.agent.name == item["agent"]
+    })?;
+    if entry.agent.state == AgentState::Terminated || !entry.agent.is_colleague() {
+        return None;
+    }
+    let Some(thread) = item["done"]["chat"]
+        .as_str()
+        .and_then(|chat| thread_of_chat(entry, chat))
+    else {
+        return Some(entry.id());
+    };
+    let threads = agent_threads(
+        host.engine_for_client(),
+        entry.project.id.as_str(),
+        &entry.agent.name,
+    )
+    .ok()?;
+    threads
+        .iter()
+        .any(|t| t.id == thread && !t.default)
+        .then(|| thread.to_string())
+}
+
+fn done_item(item: &Value, chat: Option<String>) -> Value {
+    let done = &item["done"];
+    json!({
+        "id": text_id(&item["id"]),
+        "kind": item["kind"],
+        "title": item["title"].as_str().unwrap_or("Result"),
+        "agent": item["who"].as_str().or_else(|| item["agent"].as_str()),
+        // `place` is the project's name, then the chat or the agent.
+        "project": item["place"].as_str().and_then(|p| p.split(" · ").next()).unwrap_or("ARK"),
+        "computer": item["runtime"].as_str().unwrap_or("This computer"),
+        "said": done["said"].as_str().unwrap_or(""),
+        "files": done["files"].as_array().cloned().unwrap_or_default(),
+        "moreFiles": done["more_files"].as_u64().unwrap_or(0),
+        "chatId": chat,
+        "ranMs": done["ran_ms"].as_u64().unwrap_or(0),
+        "endedMs": item["at_ms"].as_u64().unwrap_or(0),
+        "seen": done["seen"].as_bool().unwrap_or(false),
+    })
+}
+
 pub(crate) async fn chats(host: &Arc<Host>) -> anyhow::Result<Value> {
     let hello = host.call("hello", json!({})).await?;
     Ok(

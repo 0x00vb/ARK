@@ -669,6 +669,18 @@ impl OrchestratorSet {
         }
     }
 
+    /// See [`ark_orchestrate::Orchestrator::answer_card`].
+    pub fn answer_card(
+        &self,
+        task: &str,
+        invocation: &serde_json::Value,
+        decision: ApprovalDecision,
+    ) -> bool {
+        self.list()
+            .iter()
+            .all(|o| o.answer_card(task, invocation, decision))
+    }
+
     /// Answer the question a task keeps, in whichever project it waits. Errs when no task
     /// waits on that question any more.
     pub fn answer(&self, question: &str, decision: ApprovalDecision) -> anyhow::Result<()> {

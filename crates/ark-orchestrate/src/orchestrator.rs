@@ -888,6 +888,34 @@ impl Orchestrator {
         self.answer_current(task, Some(question), decision)
     }
 
+    /// A window's answer to the card of the call `invocation`, settled before the work it
+    /// starts (an install, a sign-in). False when another client answered first.
+    pub fn answer_card(
+        &self,
+        task: &str,
+        invocation: &serde_json::Value,
+        decision: ApprovalDecision,
+    ) -> bool {
+        let mut st = self.inner.state.lock().unwrap();
+        let Some(t) = st.tasks.get_mut(task) else {
+            return true;
+        };
+        // Another client takes the sender with its answer; a window leaves it, so the
+        // second card of one call (Install, then the start) is answered too.
+        let elsewhere = t.answer.is_none();
+        let asked = t.record.question.as_mut().filter(|q| {
+            serde_json::to_value(&q.request.invocation).is_ok_and(|i| i == *invocation)
+        });
+        match asked {
+            Some(q) if elsewhere && !q.open() => false,
+            Some(q) => {
+                q.answer = Some(decision);
+                true
+            }
+            None => true,
+        }
+    }
+
     fn answer_current(
         &self,
         task: &str,
@@ -4502,7 +4530,8 @@ impl Inner {
     }
 
     /// The answer that stands for `question`, asked by a window at the same time as by the
-    /// task: the first one settled, else `decision`. Every answer is settled under the state
+    /// task: the narrower of the first one settled and `decision` (a sign-in that failed, or
+    /// that allows one call only). Every answer is settled under the state
     /// lock alone, with no other lock taken while it is held, so it cannot deadlock. A question
     /// that is gone allows nothing.
     fn settle(&self, task: &str, question: &str, decision: ApprovalDecision) -> ApprovalDecision {
@@ -4512,7 +4541,13 @@ impl Inner {
             .and_then(|t| t.record.question.as_mut())
             .filter(|q| q.id == question)
             .map_or(ApprovalDecision::Deny, |q| {
-                *q.answer.get_or_insert(decision)
+                use ApprovalDecision::{AllowOnce, AllowSession, Deny};
+                match (*q.answer.get_or_insert(decision), decision) {
+                    (Deny, _) | (_, Deny) => Deny,
+                    (AllowOnce, _) | (_, AllowOnce) => AllowOnce,
+                    (AllowSession, _) | (_, AllowSession) => AllowSession,
+                    (first, _) => first,
+                }
             })
     }
 
@@ -7830,14 +7865,13 @@ impl Approver for OnBehalf {
                 self.gate.remember(&r, d);
                 d
             }
-            () = self.set_to_auto(request, &mut settings) => {
-                // An answer the person gives at the same moment stands.
-                if self.orch.close_question(&self.task) {
-                    ApprovalDecision::AllowOnce
-                } else {
-                    answer.await.unwrap_or(ApprovalDecision::Deny)
+            () = async {
+                self.set_to_auto(request, &mut settings).await;
+                // An answer the person gave stands: the branches above bring it.
+                if !self.orch.close_question(&self.task) {
+                    std::future::pending::<()>().await;
                 }
-            }
+            } => ApprovalDecision::AllowOnce,
         };
         self.orch.answered(&self.task, &question, decision).await;
         self.orch.decided(&self.task, &r, decision);

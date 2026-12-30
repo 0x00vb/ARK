@@ -206,7 +206,7 @@ impl ApprovalGate {
             };
         }
         if self.grants.lock().unwrap().contains(&request.class) {
-            return ApprovalDecision::AllowSession;
+            return settle(ApprovalDecision::AllowSession);
         }
         if self.lasting_has(&request.class) {
             return ApprovalDecision::AllowAlways;

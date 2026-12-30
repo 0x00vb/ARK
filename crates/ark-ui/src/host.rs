@@ -4827,8 +4827,19 @@ impl Host {
                                 .as_ref()
                                 .is_some_and(|q| q.id == question && q.open())
                         })
-                        .ok_or_else(|| anyhow::anyhow!("that approval is no longer pending"))?;
-                    o.answer_question(&task.id, question, decision)?;
+                        .ok_or_else(|| {
+                            self.emit(json!({ "kind": "approval_closed", "id": question }));
+                            anyhow::anyhow!("that approval is no longer pending")
+                        })?;
+                    o.answer_question(&task.id, question, decision)
+                        .inspect_err(|e| {
+                            if matches!(
+                                e,
+                                ark_interact::ark_orchestrate::OrchError::AlreadyAnswered
+                            ) {
+                                self.emit(json!({ "kind": "approval_closed", "id": question }));
+                            }
+                        })?;
                 } else {
                     let id = input["id"]
                         .as_u64()
@@ -4841,12 +4852,11 @@ impl Host {
                         shown["session"].as_str() == entry.item.conversation.as_deref(),
                         "that approval belongs to another conversation"
                     );
-                    let (_, reply) = approvals
+                    let (shown, reply) = approvals
                         .remove(&id)
                         .ok_or_else(|| anyhow::anyhow!("that approval is no longer pending"))?;
-                    reply
-                        .send(decision)
-                        .map_err(|_| anyhow::anyhow!("that approval is no longer pending"))?;
+                    drop(approvals);
+                    self.send_answer(id, &shown, reply, decision)?;
                 }
                 self.emit(json!({"kind":"approval_closed","id":input["id"]}));
                 Ok(json!({}))
@@ -6251,7 +6261,19 @@ impl Host {
                     let kept = self.kept_question(question);
                     answered_here(kept.as_ref().map(|(_, class)| class.as_str()))?;
                     let asked = kept.filter(|_| decision == ApprovalDecision::Deny);
-                    self.orchs.answer(question, decision)?;
+                    self.orchs.answer(question, decision).inspect_err(|e| {
+                        // Not found, or answered: the card is dead in every window.
+                        if e.downcast_ref::<ark_interact::ark_orchestrate::OrchError>()
+                            .is_none_or(|e| {
+                                matches!(
+                                    e,
+                                    ark_interact::ark_orchestrate::OrchError::AlreadyAnswered
+                                )
+                            })
+                        {
+                            self.emit(json!({ "kind": "approval_closed", "id": question }));
+                        }
+                    })?;
                     if let Some((task, class)) = asked {
                         self.learn_in_task(
                             &task,
@@ -6268,11 +6290,10 @@ impl Host {
                 if let Some((shown, _)) = self.approvals.lock().unwrap().get(&id) {
                     answered_here(shown["request"]["class"].as_str())?;
                 }
-                match self.approvals.lock().unwrap().remove(&id) {
+                let taken = self.approvals.lock().unwrap().remove(&id);
+                match taken {
                     Some((shown, reply)) => {
-                        reply
-                            .send(decision)
-                            .map_err(|_| anyhow::anyhow!("that approval is no longer pending"))?;
+                        self.send_answer(id, &shown, reply, decision)?;
                         if decision == ApprovalDecision::Deny {
                             let request = &shown["request"];
                             if let (Some(task), Some(class)) =
@@ -7810,14 +7831,14 @@ impl Host {
                     match approvals.get(&id) {
                         Some((q, _)) if q["session"] == json!(session) => {
                             answered_here(q["request"]["class"].as_str())?;
-                            approvals.remove(&id).map(|(_, r)| r)
+                            approvals.remove(&id)
                         }
                         _ => None,
                     }
                 };
-                let reply =
+                let (shown, reply) =
                     reply.ok_or_else(|| anyhow::anyhow!("that approval is no longer pending"))?;
-                let _ = reply.send(decision);
+                self.send_answer(id, &shown, reply, decision)?;
                 self.emit(json!({ "kind": "approval_closed", "id": id }));
                 Ok(json!({}))
             }
@@ -8200,6 +8221,30 @@ impl Host {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|_, c| !Arc::ptr_eq(c, conv));
+    }
+
+    /// A window's answer to a card just taken from the open ones, settled on its task before
+    /// any work it starts. One that came second closes the card in every window.
+    fn send_answer(
+        &self,
+        id: u64,
+        shown: &Value,
+        reply: tokio::sync::oneshot::Sender<ApprovalDecision>,
+        decision: ApprovalDecision,
+    ) -> anyhow::Result<()> {
+        let request = &shown["request"];
+        let first = request["task"].as_str().is_none_or(|task| {
+            self.orchs
+                .answer_card(task, &request["invocation"], decision)
+        });
+        if first && reply.send(decision).is_ok() {
+            return Ok(());
+        }
+        self.emit(json!({ "kind": "approval_closed", "id": id }));
+        if first {
+            anyhow::bail!("that approval is no longer pending");
+        }
+        Err(ark_interact::ark_orchestrate::OrchError::AlreadyAnswered.into())
     }
 
     /// No question outlives its turn; close them before saying the turn ended. Questions from

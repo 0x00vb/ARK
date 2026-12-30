@@ -86,7 +86,8 @@ function now(el, ark, { store, waiting, approvals, decide, loadAgents }) {
       try { await q.answer(decision); } catch (error) {
         card.classList.remove("decided");
         for (const b of card.querySelectorAll("button")) b.disabled = false;
-        ark.toast("Not answered. Try again.");
+        const gone = /already answered|no longer (pending|waiting)/i.test(String(error?.message ?? error));
+        ark.toast(gone ? "Already answered" : "Not answered. Try again.");
       }
     });
     const who = [nameOf(q.project, q.agent) || "ARK", q.where].filter(Boolean).join(" · ");

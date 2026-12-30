@@ -3395,3 +3395,83 @@ async fn live_shows_the_chat_not_its_parts() {
     assert_eq!(live[0]["asking"], true, "{live}");
     assert_eq!(live[0]["parts"].as_array().map(Vec::len), Some(2), "{live}");
 }
+
+/// An agent's question, waiting in the window: its card and the id the
+/// other clients answer it by.
+async fn a_card(dir: &std::path::Path, saves: Arc<AtomicUsize>) -> (Client, Card) {
+    let host = open(dir, saves).await;
+    let mut rx = host.subscribe();
+    host.call(
+        "spawn_agent",
+        json!({ "spec": { "name": "scribe", "tools": ["notes.*"] } }),
+    )
+    .await
+    .unwrap();
+    let chat = asking_chat(&host, "scribe").await;
+    let task = json!({ "objective": "save the notes", "thread": chat });
+    let r = host
+        .call("submit_task", json!({ "agent": "scribe", "task": task }))
+        .await
+        .unwrap();
+    let ask = wait_for(&mut rx, "agent approval", |v| v["kind"] == "approval").await;
+    let detail = host
+        .call("task", json!({ "task": r["task"] }))
+        .await
+        .unwrap();
+    let card = Card {
+        id: ask["id"].as_u64().unwrap(),
+        question: detail["task"]["question"]["id"].clone(),
+        rx,
+    };
+    (host, card)
+}
+
+struct Card {
+    id: u64,
+    question: Value,
+    rx: tokio::sync::broadcast::Receiver<Value>,
+}
+
+/// Whether the agent kept a lesson that the person refused it.
+fn refused_lesson(dir: &std::path::Path) -> bool {
+    let ark = Ark::builder().store_root(dir).build().unwrap();
+    let store = &ark.engine().store;
+    store
+        .list_records("learn_signal", None)
+        .unwrap()
+        .iter()
+        .any(|s| s.to_string().to_lowercase().contains("denied"))
+}
+
+#[tokio::test]
+async fn the_window_answers_first_and_a_client_after_it_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let saves = Arc::new(AtomicUsize::new(0));
+    let (host, mut card) = a_card(dir.path(), saves.clone()).await;
+    host.call("approve", json!({ "id": card.id, "decision": "deny" }))
+        .await
+        .unwrap();
+    let late = json!({ "id": card.question, "decision": "allow_once" });
+    assert!(host.call("approve", late).await.is_err());
+    wait_for(&mut card.rx, "task end", |v| orch_type(v, "task_finished")).await;
+    assert_eq!(saves.load(Ordering::SeqCst), 0);
+    assert!(refused_lesson(dir.path()));
+}
+
+/// A window's tap after a client answered, before the task has woken: it says so, closes the
+/// card and, a Deny, teaches nothing.
+#[tokio::test]
+async fn a_window_answer_that_came_second_closes_the_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, mut card) = a_card(dir.path(), Arc::new(AtomicUsize::new(0))).await;
+    let early = json!({ "id": card.question, "decision": "allow_once" });
+    host.call("approve", early).await.unwrap();
+    let tap = json!({ "id": card.id, "decision": "deny" });
+    let error = host.call("approve", tap).await.unwrap_err().to_string();
+    assert_eq!(error, "Already answered");
+    wait_for(&mut card.rx, "card closed", |v| {
+        v["kind"] == "approval_closed" && v["id"] == card.id
+    })
+    .await;
+    assert!(!refused_lesson(dir.path()));
+}

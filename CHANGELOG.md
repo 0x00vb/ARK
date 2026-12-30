@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.88.0] - 2026-12-30
+
 ### Breaking
 
 - `ark_orchestrate::OrchError` has a new variant, `AlreadyAnswered`.

@@ -5,7 +5,7 @@
 use ark_interact::{AgentChat, AgentCommand, AgentCommandCall, Reply};
 use std::path::PathBuf;
 
-use ark_interact::ark_orchestrate::{AgentState, Due, TaskState};
+use ark_interact::ark_orchestrate::{AgentState, Due, OrchError, TaskState};
 use ark_interact::state_view;
 use ark_sdk::prelude::ark_files;
 use ark_sdk::prelude::ark_runtime::learn::Signal;
@@ -232,10 +232,7 @@ impl Host {
             Ok(_) => Ok(("completed", "Saved")),
             Err(error) => {
                 tracing::info!(%error, "a client's task change did not apply");
-                // The board's two words for a run in progress: a status change, a hand over.
-                let said = error.to_string();
-                let busy = said.contains("wait for this execution")
-                    || said.contains("is being worked on by");
+                let busy = matches!(error.downcast_ref(), Some(OrchError::InProgress(_)));
                 Ok((
                     "refused",
                     if busy {

@@ -20,6 +20,7 @@
 
 ### Breaking
 
+- `OrchError::InProgress` is new: a run works on the item.
 - `ark_proc::Start` has a new field, `owner`; `Refused::Limit` names the caller's own commands, and `Refused::Full` is new.
 
 ### Added

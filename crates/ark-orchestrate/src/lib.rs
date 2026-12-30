@@ -101,6 +101,9 @@ pub enum OrchError {
     Terminated(String),
     #[error("{0}")]
     NotAllowed(String),
+    /// A run works on the item: it changes hands or status when that ends.
+    #[error("{0}")]
+    InProgress(String),
     /// An item's description was written longer than it holds; nothing was saved.
     #[error("a description holds at most {limit} characters; shorten it")]
     DescriptionTooLong { limit: usize },

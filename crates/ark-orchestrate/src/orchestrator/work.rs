@@ -214,7 +214,7 @@ pub(super) fn claimable(
     owner: &str,
 ) -> Result<(), OrchError> {
     if let Some(task) = blocking_task(tasks, item, owner) {
-        return Err(OrchError::NotAllowed(format!(
+        return Err(OrchError::InProgress(format!(
             "{} is being worked on by {} ({}); wait for it or pick another item",
             item.id, task.owner, task.id
         )));
@@ -607,7 +607,7 @@ impl Inner {
                     }
                 }
                 if active_task || active_general {
-                    return Err(OrchError::NotAllowed(if agent {
+                    return Err(OrchError::InProgress(if agent {
                         "its state follows the task working on it; change its note or what blocks it instead".into()
                     } else {
                         "wait for this execution to finish before changing its status".into()

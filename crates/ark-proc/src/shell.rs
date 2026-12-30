@@ -157,7 +157,9 @@ fn bytes_os(b: &[u8]) -> OsString {
 pub fn program_of(command: &str) -> Option<String> {
     const SHELL_WORDS: &[&str] = &[
         "cd", "export", "source", ".", "exec", "env", "set", "unset", "eval", "if", "for", "while",
-        "case", "{", "(", "!", "time", "nohup", "sudo",
+        "case", "until", "{", "[[", "!", "time", "nohup", "sudo", "trap", "ulimit", "umask",
+        "alias", "setopt", "unsetopt", "shopt", "declare", "typeset", "local", "function", "wait",
+        "command", "builtin", "pushd", "popd", ":",
     ];
     let is_setting = |w: &&str| w.contains('=') && !w.starts_with(['=', '-']);
     let mut words = command
@@ -165,7 +167,11 @@ pub fn program_of(command: &str) -> Option<String> {
         .skip_while(|w| is_setting(w) && !w.contains(['$', '`', '"', '\'', '\\', ';', '&', '|']));
     let word = words.next().filter(|w| !is_setting(w))?;
     let word = word.trim_matches(|c| c == '"' || c == '\'');
-    if word.is_empty() || SHELL_WORDS.contains(&word) || word.contains(['$', '`', ';', '&', '|']) {
+    if word.is_empty()
+        || SHELL_WORDS.contains(&word)
+        || word.contains(['$', '`', ';', '&', '|', '(', ')', '<', '>'])
+        || word.starts_with('#')
+    {
         return None;
     }
     Some(word.to_string())
@@ -208,6 +214,10 @@ mod tests {
             "NAME='two words' npm run dev",
             "A=1; npm run dev",
             "A=1",
+            "(cd web && npm run dev)",
+            "setopt no_nomatch; ls",
+            "until curl -s localhost; do sleep 1; done",
+            "# the tests\nnpm test",
         ] {
             assert_eq!(program_of(the_shell_decides), None, "{the_shell_decides}");
         }

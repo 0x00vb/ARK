@@ -1609,6 +1609,7 @@ mod tests {
             st.tasks.insert(
                 record.id.clone(),
                 TaskRt {
+                    handed_before: Vec::new(),
                     execution_lease: None,
                     execution_model: None,
                     acts_alone: false,

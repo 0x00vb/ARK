@@ -204,6 +204,7 @@ impl Orchestrator {
         state.tasks.entry(task.id.clone()).or_insert_with(|| {
             let (done, _) = watch::channel(task.state.is_final());
             TaskRt {
+                handed_before: Vec::new(),
                 execution_lease: None,
                 execution_model: None,
                 acts_alone: false,
@@ -822,6 +823,7 @@ impl Inner {
                 state.tasks.insert(
                     task.id.clone(),
                     TaskRt {
+                        handed_before: Vec::new(),
                         execution_lease: None,
                         execution_model: None,
                         acts_alone: false,

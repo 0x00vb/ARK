@@ -59,18 +59,11 @@ impl Brief<'_> {
                 "It was interrupted before it finished. Your working state holds what you found; continue from there.\n",
             );
             for c in &self.children {
-                let what = match (&c.result, c.state.is_final()) {
-                    (Some(r), _) => clip(r, DEP_RESULT_CHARS),
-                    (None, true) => c.error.clone().unwrap_or_default(),
-                    (None, false) => "not finished; agents.wait gets its result".into(),
-                };
-                let _ = writeln!(
-                    s,
-                    "- you delegated {} to {} ({}): {what}",
-                    c.id,
-                    c.owner,
-                    c.state.as_str()
-                );
+                let line = handed_off(c, DEP_RESULT_CHARS, "still under way");
+                let _ = writeln!(s, "- {line}");
+            }
+            if !self.children.is_empty() {
+                s.push_str("agents.wait with a task's id gives its result.\n");
             }
             for d in self.done {
                 let _ = writeln!(s, "- you already did, do not do again: {d}");
@@ -191,6 +184,26 @@ impl Brief<'_> {
         }
         s.trim_end().to_string()
     }
+}
+
+/// What a chat's turn or a task's run that continues is told of one task it had handed off.
+/// `open` says more about one still under way.
+pub(crate) fn handed_off(t: &TaskRecord, result_chars: usize, open: &str) -> String {
+    let state = if t.state.is_final() {
+        match (&t.result, &t.error) {
+            (_, Some(e)) => format!("{}: {}", t.state.as_str(), clip(e, 120)),
+            (Some(r), _) => format!("finished: {}", clip(r, result_chars)),
+            _ => t.state.as_str().to_string(),
+        }
+    } else {
+        format!("{}, {open}", t.state.as_str())
+    };
+    format!(
+        "handed off to {} (task {}): {} ({state})",
+        t.owner,
+        t.id,
+        clip(&t.objective, 100)
+    )
 }
 
 pub fn short_id(id: &str) -> &str {

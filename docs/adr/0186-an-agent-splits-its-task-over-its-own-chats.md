@@ -29,4 +29,5 @@ other agents, and a person had to make those first.
 - Stopping the task stops its parts. A task that has stopped hands nothing over: checked under the lock that saves the new task.
 - At the day's limit the run a part was split from ends too.
 - The parts share the project's folder. Two terminal commands can still collide there: work on the same files, a build or a commit is one part.
+- A run that continues after a stop is told what it had handed over, and the same hand-over (same agent, same objective) returns the task made before, once each, for parts and colleagues.
 - Every agent now has `agents.delegate`, also one with no contacts.

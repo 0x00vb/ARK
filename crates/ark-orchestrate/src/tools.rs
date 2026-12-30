@@ -1830,24 +1830,10 @@ impl Adapter for ChatTools {
             .tasks_of_work(works)
             .into_iter()
             .map(|t| {
-                let objective = crate::brief::clip(&t.objective, 100);
-                let state = if t.state.is_final() {
-                    match (&t.result, &t.error) {
-                        (_, Some(e)) => {
-                            format!("{}: {}", t.state.as_str(), crate::brief::clip(e, 120))
-                        }
-                        (Some(r), _) => format!("finished: {}", crate::brief::clip(r, 160)),
-                        _ => t.state.as_str().to_string(),
-                    }
-                } else {
-                    format!(
-                        "{}, still under way; its result is posted in this chat",
-                        t.state.as_str()
-                    )
-                };
-                format!(
-                    "handed off to {} (task {}): {objective} ({state})",
-                    t.owner, t.id
+                crate::brief::handed_off(
+                    &t,
+                    160,
+                    "still under way; its result is posted in this chat",
                 )
             })
             .collect()

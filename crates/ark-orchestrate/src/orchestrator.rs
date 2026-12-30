@@ -1739,6 +1739,9 @@ pub(crate) struct TaskRt {
     answered: Arc<tokio::sync::Notify>,
     /// Picked up again after a restart: its next run continues the interrupted one.
     recovering: bool,
+    /// The children it had when this run, which continues it, began: the same hand-over
+    /// again is that task, once each.
+    handed_before: Vec<String>,
     /// Messages into its run, while it runs.
     steering: Option<Steering>,
     /// When its run, or one of a task it delegated, last did something.
@@ -3190,6 +3193,7 @@ impl Inner {
                         answer: None,
                         answered: Default::default(),
                         recovering,
+                        handed_before: Vec::new(),
                         steering: None,
                         active: tokio::time::Instant::now(),
                     },
@@ -3957,6 +3961,7 @@ impl Inner {
                     answer: None,
                     answered: Default::default(),
                     recovering: false,
+                    handed_before: Vec::new(),
                     steering: None,
                     active: tokio::time::Instant::now(),
                 },
@@ -4758,6 +4763,13 @@ impl Inner {
     ) -> Attempt {
         let worker;
         let thread;
+        if let Some(t) = self.state.lock().unwrap().tasks.get_mut(id) {
+            t.handed_before = if resumed {
+                t.record.children.clone()
+            } else {
+                Vec::new()
+            };
+        }
         let (task, mut agent, deps, children, inbox, cancel, roster, item) = {
             let mut st = self.state.lock().unwrap();
             let task = st.tasks[id].record.clone();
@@ -7150,6 +7162,7 @@ impl Inner {
                     answer: None,
                     answered: Default::default(),
                     recovering: false,
+                    handed_before: Vec::new(),
                     steering: None,
                     active: tokio::time::Instant::now(),
                 },
@@ -7323,6 +7336,9 @@ impl Inner {
     ) -> Result<String, OrchError> {
         // An agent naming itself splits its task: a piece, run in a new chat of it.
         let piece = to == from_agent;
+        if let Some(id) = self.take_handed_before(from_task, to, &spec.objective) {
+            return Ok(id);
+        }
         // Held until the piece is a task, so pieces asked for at once are counted one by one.
         let _splitting = piece.then(|| self.splitting.lock().unwrap());
         let mut new_chat_for = None;
@@ -7429,6 +7445,17 @@ impl Inner {
         });
         self.start(&id)?;
         Ok(id)
+    }
+
+    /// The child `task` made before the stop it continues from, for this agent and objective.
+    fn take_handed_before(&self, task: &str, to: &str, objective: &str) -> Option<String> {
+        let mut st = self.state.lock().unwrap();
+        let at = st.tasks.get(task)?.handed_before.iter().position(|child| {
+            st.tasks
+                .get(child)
+                .is_some_and(|c| c.record.owner == to && c.record.objective == objective)
+        })?;
+        Some(st.tasks.get_mut(task)?.handed_before.remove(at))
     }
 
     /// Whether `task` is a part an agent handed to itself.

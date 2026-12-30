@@ -50,18 +50,7 @@ impl Model {
             .collect::<Vec<_>>()
             .join("\n");
         let last = results.last().cloned().unwrap_or_default();
-        if tools.contains(&"agents__delegate") {
-            self.log.lock().unwrap().push(format!("chat | {last}"));
-            return Some(if results.is_empty() {
-                call(
-                    "agents__delegate",
-                    json!({ "to": "scribe", "objective": "Save the notes to notes.md with manuscript.save" }),
-                )
-            } else {
-                say("The scribe saved the notes. [inv:1]")
-            });
-        }
-        if tools.contains(&"manuscript__save") && text.contains("== OBJECTIVE ==") {
+        if text.contains("== OBJECTIVE ==") && tools.contains(&"manuscript__save") {
             self.log.lock().unwrap().push(format!("agent | {last}"));
             if results.is_empty() {
                 return Some(call(
@@ -73,6 +62,17 @@ impl Model {
                 return None;
             }
             return Some(say("Saved notes.md. [inv:1]"));
+        }
+        if tools.contains(&"agents__delegate") {
+            self.log.lock().unwrap().push(format!("chat | {last}"));
+            return Some(if results.is_empty() {
+                call(
+                    "agents__delegate",
+                    json!({ "to": "scribe", "objective": "Save the notes to notes.md with manuscript.save" }),
+                )
+            } else {
+                say("The scribe saved the notes. [inv:1]")
+            });
         }
         Some(say("OK"))
     }

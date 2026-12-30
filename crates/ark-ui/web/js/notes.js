@@ -272,14 +272,17 @@ function notes(el, ark, deps, params) {
     open = task;
     form = taskForm({ store, ark, task, note: current(), leave: (kept) => {
       open = null; deps.side.hide(el);
-      parts?.tasks.querySelector(`[data-id="${CSS.escape(kept?.id || task.id)}"] .task-open`)?.focus();
+      parts?.tasks.querySelector(`[data-id="${CSS.escape(kept?.id || task?.id || "")}"] .task-open`)?.focus();
     } });
     deps.side.show(el, form, () => { open = null; });
     form.querySelector("textarea")?.focus();
   }
 
   function draw() {
-    if (open) form.update(store.items().find((w) => w.id === open.id));
+    if (open) {
+      if (!store.removing.has(open.id) && form.orphan()) openTask(null);
+      else form.update(store.items().find((w) => w.id === open.id));
+    }
     const all = store.notes();
     if (shown && !all.some((n) => n.id === shown)) { close(); shown = null; }
     if (!shown && all.length && el.clientWidth >= 700) shown = all[0].id;

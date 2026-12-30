@@ -13,6 +13,7 @@
 - The token limits of a run and of an agent's day count new tokens only, not the ones the provider had cached. A long run was ended at 4,000,000 when most of it was the same conversation sent again.
 - A board item's title is at most 80 characters and never cut with "…": longer words give a short title and the whole text as its description. `agents.start`, `agents.delegate` and `work.later` take an optional `title`, and `TaskSpec` has a `title` field (ADR 0134). A client's work item has `note`. A description over 8,000 characters is refused.
 - A task's panel reads like an issue: the whole title, a description under it (links open), and state, who and when as chips with icons. A task that exists saves each change at once, with Undo (schedules save too, without it); a failed save keeps the words. Open chat, Start now and Delete are beside Close. A stopped task shows one line and Continue. Schedules open the same panel.
+- A task's panel reads like an issue: the whole title, a description under it (links open), and state, who and when as chips with icons. A task or schedule that exists saves each change at once, with Undo; title and description save together, and typed words survive a reload or a failed save. Open chat, Start now and Delete are beside Close. A stopped task shows one line and Continue. Schedules open the same panel.
 - Titles show whole, up to three lines. A card names its note only when several boards show together.
 
 ### Fixed

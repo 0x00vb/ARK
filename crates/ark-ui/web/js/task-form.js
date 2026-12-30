@@ -17,6 +17,7 @@ const DAYS = [["mon", "M"], ["tue", "T"], ["wed", "W"], ["thu", "T"], ["fri", "F
 const EVERY = [[15, "15 minutes"], [30, "30 minutes"], [60, "hour"], [120, "2 hours"], [180, "3 hours"], [360, "6 hours"], [720, "12 hours"]];
 export const STATES = [["todo", "To do"], ["doing", "Working"], ["ask", "Needs you"], ["done", "Done"]];
 const UNDO_MS = 6000;
+const STOPPED = "Did not finish";
 
 /// The first free hour an agent can start on `day`: 9 in the morning, or the next half hour.
 export function firstHour(day) {
@@ -77,16 +78,19 @@ const linked = (text) => text.split(/(https?:\/\/[^\s<>]+)/).flatMap((part, i) =
   const { url, rest } = i % 2 ? splitUrl(part) : { url: "", rest: part };
   return [url ? h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url) : "", rest].filter(Boolean);
 });
+/// A screen reader has the box's words already: of its copy it gets only the links.
+const unread = (part) => part.nodeType ? part : h("span", { "aria-hidden": "true" }, part);
 
 /// A text box as tall as its words: a copy of them under it gives the height. With `links`, the
 /// copy shows while the box is not in use, so an address in it opens.
 export function growing(area, { links = false } = {}) {
-  const copy = h("div.growing-copy", links ? {} : { "aria-hidden": "true" });
+  // A press on a copy with links takes the focus without leaving the box.
+  const copy = h("div.growing-copy", links ? { tabindex: "-1" } : { "aria-hidden": "true" });
   const box = h("div.growing", copy, area);
   box.fill = () => {
     const parts = links ? linked(area.value) : [area.value];
     box.toggleAttribute("data-links", parts.some((part) => part.nodeType));
-    copy.replaceChildren(...parts, "\u200b");
+    copy.replaceChildren(...(links ? parts.map(unread) : parts), "\u200b");
   };
   area.addEventListener("input", box.fill);
   copy.addEventListener("click", (e) => {
@@ -153,19 +157,21 @@ const unfinished = (w) => w.state === "done" && !!w.log?.length && !w.log.some((
 export function taskForm({ store, ark, task = null, start = {}, repeat = null, note = null, leave, saved = () => {} }) {
   // The task as it is, and the words typed and not saved yet: nothing else is state.
   let now = task;
-  const typed = task ? { ...store.draft(task.id) } : { title: start.words || "", note: "" };
+  const typed = task ? { ...store.draft(task.id) } : { title: "", note: "", ...(start.words ? { title: start.words } : store.draft("new")) };
   const fresh = { agent: start.agent || null, time: start.time || { kind: "none", at: null } };
   const far = !!task?.away;
   let saving = false, queue = Promise.resolve(), drawn = "";
 
-  const why = h("p.sched-why", { role: "status" }, task && Object.keys(typed).length ? "Not saved. Try again." : "");
+  const unsaved = () => Object.entries(typed).some(([key, words]) => words !== (now[key] || ""));
+  const why = h("p.sched-why", { role: "status" }, task && unsaved() ? "Not saved. Try again." : "");
   const title = h("textarea.task-panel-title", { rows: 1, "aria-label": "Task", placeholder: "What needs doing?", readOnly: far, enterkeyhint: "done" });
   const about = h("textarea.task-panel-note", { rows: 1, "aria-label": "Description", placeholder: far ? "" : "Add a description", readOnly: far });
   const fields = [["title", title, growing(title)], ["note", about, growing(about, { links: true })]];
-  const fill = () => {
+  /// The box in use is left alone, unless its words were just saved.
+  const fill = (saved = []) => {
     for (const [key, area, box] of fields) {
       const words = typed[key] ?? now?.[key] ?? "";
-      if (document.activeElement === area || area.value === words) continue;
+      if ((document.activeElement === area && !saved.includes(key)) || area.value === words) continue;
       area.value = words;
       box.fill();
     }
@@ -193,7 +199,9 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
   /// Saves `next` of the task at once, with its Undo.
   async function change(next) {
     const at = now;
-    const before = Object.fromEntries(Object.keys(next).map((key) => [key, at[key] || (key === "owner" ? PERSON : "")]));
+    // Title and description are one edit: a long title goes on into the description.
+    const keys = "title" in next || "note" in next ? ["title", "note"] : Object.keys(next);
+    const before = Object.fromEntries(keys.map((key) => [key, at[key] || (key === "owner" ? PERSON : "")]));
     why.textContent = "";
     const made = await store.change(at, next, refused);
     if (!made) {
@@ -201,6 +209,7 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
       now = at;
       return false;
     }
+    if (made === true) now = store.items().find((w) => w.id === at.id) || now;
     // One that moved to another computer is a new task: there is no way back to hand out.
     if (made === true) ark.toast("Saved", { action: { label: "Undo", run: () => void store.change(now, before).then(() => saved(now)) } });
     saved(made === true ? now : made);
@@ -214,13 +223,10 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
     const next = {};
     if (sent.title !== undefined && sent.title.trim() !== now.title) next.title = sent.title.trim();
     if (sent.note !== undefined && sent.note !== (now.note || "")) next.note = sent.note;
-    if (Object.keys(next).length) {
-      store.setDraft(now.id, typed);
-      if (!await change(next)) return;
-    }
+    if (Object.keys(next).length && !await change(next)) return;
     for (const key of Object.keys(sent)) if (typed[key] === sent[key]) delete typed[key];
     store.setDraft(now.id, Object.keys(typed).length ? typed : null);
-    fill();
+    fill(Object.keys(sent));
   }
   // One save at a time: a second look at the same words waits for the first answer.
   const commit = () => (queue = queue.then(save));
@@ -285,11 +291,14 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
   }
   const focusChip = (name) => properties.querySelector(`.task-${name.toLowerCase()}`)?.focus();
 
+  /// Its computer answers, so it can be handed to it.
+  const takes = (agent) => !far && agent.online !== false;
+
   function drawNeed(agent) {
     const asks = now?.status === "ask";
     const line = asks ? now.question?.title || now.question?.request?.line || now.blocked || "Needs you" : now?.stopped ? now.blocked : "";
     const go = !agent || !line ? null
-      : now.stopped ? (far ? null : ["Continue", async () => { if (await store.give({ ...now, due: null }, agent)) saved(now); }])
+      : now.stopped ? (!takes(agent) ? null : ["Continue", async () => { if (await store.give({ ...now, due: null }, agent)) saved(now); }])
       : ["Open chat", () => void openChat(ark, agent, now)];
     need.hidden = !line;
     need.replaceChildren(...(line ? [h("p", line), go ? h("button.btn.primary.small", { type: "button", onclick: go[1] }, go[0]) : ""] : []));
@@ -299,7 +308,7 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
   function draw() {
     const agent = owner();
     // Redrawn only when it changes: a menu stays on the chip it opened from.
-    const seen = JSON.stringify([now && [now.status, now.state, now.due, now.stopped, now.blocked, now.question, now.runs?.map((w) => [w.id, w.status, w.stopped])], agent?.name, fresh.time, people().map((a) => a && [a.project, a.name, a.title, a.look])]);
+    const seen = JSON.stringify([now && [now.status, now.state, now.due, now.stopped, now.blocked, now.question, now.runs?.map((w) => [w.id, w.status, w.stopped])], agent?.name, agent?.online, fresh.time, people().map((a) => a && [a.project, a.name, a.title, a.look])]);
     ready();
     if (seen === drawn) return;
     drawn = seen;
@@ -308,7 +317,7 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
     head.replaceChildren(...headActions({
       chat: task && agent ? () => void openChat(ark, agent, now) : null,
       menu: !task || far ? [] : [
-        agent && now.status === "todo" && !now.stopped ? { label: "Start now", icon: "play", run: async () => { if (await store.give({ ...now, due: null }, agent)) saved(now); } } : null,
+        agent && takes(agent) && now.status === "todo" && !now.stopped ? { label: "Start now", icon: "play", run: async () => { if (await store.give({ ...now, due: null }, agent)) saved(now); } } : null,
         { label: "Delete", icon: "trash", danger: true, run: () => { removeTask(store, ark, now); leave(null); } },
       ].filter(Boolean),
     }));
@@ -321,11 +330,16 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
     const words = typed.title.trim(), body = typed.note.trim(), t = fresh.time;
     saving = true; ready(); why.textContent = "";
     try {
-      if (repeats()) return leave(await repeat(fresh.agent, [words, body].filter(Boolean).join("\n\n"), t));
+      if (repeats()) {
+        const kept = await repeat(fresh.agent, [words, body].filter(Boolean).join("\n\n"), t);
+        store.setDraft("new", null);
+        return leave(kept);
+      }
       const due = t.kind === "once" ? writeDue(t.date, t.at) : "";
       const at = fresh.agent || note || store.target();
       if (!at) throw new Error("Pick a project first.");
       const made = await store.add(at, words, { owner: fresh.agent?.name || PERSON, ...(body ? { note: body } : {}), ...(due ? { due } : {}), ...(note ? { board: note.id } : {}) });
+      store.setDraft("new", null);
       if (fresh.agent && !due) await store.give(made, fresh.agent);
       leave(made);
     } catch (error) {
@@ -335,9 +349,14 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
     }
   }
 
-  for (const [key, area] of fields) {
-    area.addEventListener("input", () => { typed[key] = area.value; ready(); });
-    area.addEventListener("blur", () => { if (task) void commit(); });
+  for (const [key, area, box] of fields) {
+    area.addEventListener("input", () => {
+      typed[key] = area.value;
+      if (!task || now) store.setDraft(task ? now.id : "new", task || typed.title || typed.note ? typed : null);
+      ready();
+    });
+    // Saved when the focus leaves the two, not on the way from one to the other.
+    box.addEventListener("focusout", (e) => { if (task && !fields.some(([, , other]) => other.contains(e.relatedTarget))) void commit(); });
   }
   const box = detailsForm({
     label: task ? task.title : "New task", words: fields.map(([, , words]) => words), chips: properties, need, why, head,
@@ -358,6 +377,14 @@ export function taskForm({ store, ark, task = null, start = {}, repeat = null, n
   // A new task has none of its own: what is known around it is drawn again.
   box.update = (next) => { now = next || now; draw(); fill(); };
   box.flush = () => (task ? commit() : undefined);
+  // Deleted elsewhere with words typed: they go on as a new task's.
+  box.orphan = () => {
+    if (!task || !now || store.has(now.id) || !unsaved()) return false;
+    store.setDraft("new", { title: now.title, note: now.note || "", ...typed });
+    store.setDraft(now.id, null);
+    now = null;
+    return true;
+  };
   draw();
   fill();
   return box;
@@ -391,7 +418,7 @@ export const manyBoards = (tasks) => new Set(tasks.map((task) => task.boardName)
 export function taskRow({ store, ark, task, open, drop, where = false }) {
   const done = task.state === "done";
   const agent = task.owner && task.owner !== PERSON ? store.agent(task.project, task.owner) : null;
-  const meta = task.status === "ask" ? "Needs you" : done ? "" : dueWords(task.due) || (task.stopped ? "Did not finish" : task.status === "doing" ? "Working" : "");
+  const meta = task.status === "ask" ? "Needs you" : done ? "" : dueWords(task.due) || (task.stopped ? STOPPED : task.status === "doing" ? "Working" : "");
   const row = h("div.task-row", { role: "listitem", "data-id": task.id, "data-status": task.status },
     h("button.task-tick", { type: "button", role: "checkbox", "aria-checked": String(done), "aria-label": `Done: ${task.title}`, disabled: !!task.away, "data-no-drag": "", onclick: () => tick(store, ark, task) }, icon("check")),
     h("button.task-open", { type: "button", onclick: () => open(task), onkeydown: (e) => {
@@ -407,7 +434,7 @@ export function taskRow({ store, ark, task, open, drop, where = false }) {
 /// A task as a card on the board, or beside the week.
 export function taskCard({ store, task, open, drop, where = false }) {
   const agent = task.owner && task.owner !== PERSON ? store.agent(task.project, task.owner) : null;
-  const words = task.state === "done" ? "" : dueWords(task.due);
+  const words = task.state === "done" ? "" : dueWords(task.due) || (task.stopped ? STOPPED : "");
   // The title has the card's whole width; whose it is goes under it.
   const card = h("button.task-card", { type: "button", "data-id": task.id, "data-status": task.status, onclick: () => open(task) },
     h("span.task-title", task.title),

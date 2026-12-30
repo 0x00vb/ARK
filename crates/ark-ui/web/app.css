@@ -3337,8 +3337,8 @@ button.ticket-property:disabled { cursor: default; }
 .plan-group { margin: 18px 12px 4px; font-size: 12px; font-weight: 600; color: var(--text-3); }
 .plan-group:first-child { margin-top: 4px; }
 
-.task-row { display: flex; align-items: center; border-radius: 12px; }
-.task-tick { position: relative; flex: none; display: grid; place-items: center; width: 32px; height: 40px; margin: 0; padding: 0 3px 0 11px; box-sizing: border-box; border: 0; border-radius: 12px; background: transparent; color: transparent; cursor: pointer; }
+.task-row { --row: 40px; display: flex; align-items: flex-start; border-radius: 12px; }
+.task-tick { position: relative; flex: none; display: grid; place-items: center; width: 32px; height: var(--row); margin: 0; padding: 0 3px 0 11px; box-sizing: border-box; border: 0; border-radius: 12px; background: transparent; color: transparent; cursor: pointer; }
 /* The ring and the check share one box, so the check is centred whatever the row's size. */
 .task-tick::before { content: ""; position: absolute; inset: 11px 3px 11px 11px; box-sizing: border-box; border: 1.5px solid var(--text-3); border-radius: 50%; transition: background-color var(--dur-ui) var(--ease), border-color var(--dur-ui) var(--ease), scale var(--dur-ui) var(--ease); }
 .task-tick:active::before { scale: 0.88; }
@@ -3347,8 +3347,11 @@ button.ticket-property:disabled { cursor: default; }
 .task-tick[aria-checked="true"]::before { background: var(--accent); border-color: var(--accent); }
 .task-tick[aria-checked="true"] { color: var(--accent-fg); }
 .task-tick:disabled { cursor: default; opacity: 0.6; }
-.task-open { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) fit-content(160px) 76px 24px; align-items: center; column-gap: 12px; min-height: 40px; padding: 0 12px 0 8px; border: 0; border-radius: 12px; background: transparent; color: var(--text); font: 14px var(--font); text-align: left; cursor: pointer; }
-.task-open > .task-title { margin-block: 6px; }
+.task-open { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) fit-content(160px) 76px 24px; align-content: start; align-items: start; column-gap: 12px; min-height: var(--row, 40px); padding: 0 12px 0 8px; border: 0; border-radius: 12px; background: transparent; color: var(--text); font: 14px var(--font); text-align: left; cursor: pointer; }
+/* Everything on the line sits level with the title's first line, where the check is. */
+.task-open > * { line-height: 20px; margin-block: calc((var(--row, 40px) - 20px) / 2); }
+.task-open > .task-title { line-height: 20px; }
+.task-open > .task-face { margin-block: calc((var(--row, 40px) - 24px) / 2); }
 .task-title { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.35; }
 .task-row[data-status="done"] .task-title, .task-card[data-status="done"] .task-title { color: var(--text-3); }
 .task-meta { flex: none; text-align: right; white-space: nowrap; font-size: 13px; color: var(--text-3); font-variant-numeric: tabular-nums; }
@@ -3413,7 +3416,7 @@ button.ticket-property:disabled { cursor: default; }
 .task-card { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 6px 8px; flex: none; width: 100%; padding: 10px 10px 10px 12px; box-sizing: border-box; border: 0; border-radius: 12px; background: var(--card); color: var(--text); box-shadow: 0 0 0 1px var(--hair); font: 14px/1.35 var(--font); text-align: left; cursor: pointer; transition: scale var(--ark-dur-1) var(--ease); }
 .task-card:active { scale: 0.985; }
 .task-card .task-title { -webkit-line-clamp: 5; }
-.task-card .task-face:empty { display: none; }
+.task-card .task-face:empty, .task-card .task-where:empty { display: none; }
 .task-card .task-face { justify-self: end; margin-inline-start: auto; }
 .task-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 16px; }
 .plan-tray { flex: none; width: 216px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin: 0 24px 20px 0; padding: 0 8px 8px; box-sizing: border-box; border-radius: 14px; background: var(--sunken); }
@@ -3567,7 +3570,8 @@ button.ticket-property:disabled { cursor: default; }
 }
 @media (pointer: coarse) {
   .side-row, .task-open, .note-item { min-height: 44px; }
-  .task-tick { width: 44px; height: 44px; padding: 0; }
+  .task-row { --row: 44px; }
+  .task-tick { width: 44px; padding: 0; }
   .task-tick::before { inset: 13px; }
   .note-add { font-size: 16px; }
 }
@@ -3577,7 +3581,7 @@ button.ticket-property:disabled { cursor: default; }
   .task-row .task-open { grid-template-columns: minmax(0, 1fr) 24px; }
   .task-row .task-title { grid-column: 1; }
   .task-row .task-face { grid-column: 2; grid-row: 1; }
-  .task-row .task-meta { grid-column: 1; grid-row: 2; text-align: left; }
+  .task-row .task-meta { grid-column: 1; grid-row: 2; margin-top: -8px; text-align: left; }
   .task-row .task-meta:empty { display: none; }
   .plan-tray { display: none; }
   .plan-lanes { grid-template-columns: repeat(4, 78cqw); scroll-snap-type: x proximity; padding: 0 16px 16px; }

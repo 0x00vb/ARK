@@ -1775,13 +1775,13 @@ test("state, who, when, title and description each save at once, by keyboard too
   assert.equal(await panel(page).locator(".btn").count(), 0, "no Save and no Cancel");
   await titleBox(page).fill("Plan the autumn offsite");
   await titleBox(page).press("Enter");
-  assert.ok(await boardCall(page, control, (c) => c.input.change?.title === "Plan the autumn offsite"));
   assert.equal(await aboutBox(page).evaluate((e) => e === document.activeElement), true, "Return goes on to the description");
+  assert.equal(control.boardCalls, undefined, "nothing is saved on the way to the description");
   await page.keyboard.type("A room for twelve.");
   await page.keyboard.press("Enter");
   await page.keyboard.type("Near the river.");
   await page.keyboard.press("Meta+Enter");
-  assert.ok(await boardCall(page, control, (c) => c.input.change?.note === "A room for twelve.\nNear the river."));
+  assert.ok(await boardCall(page, control, (c) => c.input.change?.note === "A room for twelve.\nNear the river." && c.input.change.title === "Plan the autumn offsite"));
   await page.locator(".task-state").focus();
   await page.keyboard.press("Enter");
   await page.locator(".popover.open [role=menuitemradio]").first().waitFor();
@@ -1904,6 +1904,116 @@ test("a card names its board only when several boards show together", () => fixt
   await titleBox(page).focus();
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.activeElement?.matches(".task-card"));
+}, { scheds: {} }));
+
+test("typed words are kept through a reload before anything saved them", () => fixture(async (page, { control }) => {
+  control.boards = boardOf([{ id: "w-1", title: "Call the bank", owner: "user" }]);
+  await openSchedules(page);
+  await openTask(page, "Call the bank");
+  await aboutBox(page).fill("Half a thought");
+  await page.reload();
+  await page.locator("#agents .agent-btn").first().waitFor({ state: "attached" });
+  await page.evaluate(() => window.ark.view({ id: "agent", title: "Agent", agentConversation: true, render: () => {} }));
+  await openSchedules(page);
+  await openTask(page, "Call the bank");
+  assert.equal(await aboutBox(page).inputValue(), "Half a thought");
+  await page.locator("#close-pane").click();
+  await panel(page).waitFor({ state: "detached" });
+  await page.locator(".sched-head .btn.primary:visible").click();
+  await titleBox(page).fill("Water the plants");
+  await page.locator("#close-pane").click();
+  await panel(page).waitFor({ state: "detached" });
+  await page.locator(".sched-head .btn.primary:visible").click();
+  assert.equal(await titleBox(page).inputValue(), "Water the plants", "a new one too");
+}, { scheds: {} }));
+
+test("a task deleted elsewhere while words are typed goes on as a new one with them", () => fixture(async (page, { control, emit }) => {
+  control.boards = boardOf([{ id: "w-1", title: "Call the bank", owner: "user" }]);
+  await openSchedules(page);
+  await openTask(page, "Call the bank");
+  await aboutBox(page).fill("Ask for the statement of March.");
+  control.boards.a.items.length = 0;
+  await emit({ kind: "attention", linked: true });
+  await panel(page).locator(".btn", { hasText: "Add" }).waitFor();
+  assert.equal(await titleBox(page).inputValue(), "Call the bank");
+  assert.equal(await aboutBox(page).inputValue(), "Ask for the statement of March.");
+}, { scheds: {} }));
+
+test("Undo of a title moved into the description brings back both as they were", () => fixture(async (page, { control }) => {
+  control.boards = boardOf([{ id: "w-1", title: "Call the bank", note: "In the morning.", owner: "user" }]);
+  await openSchedules(page);
+  await openTask(page, "Call the bank");
+  await titleBox(page).fill("Call the bank about March");
+  await page.locator(".task-state").focus();
+  await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+  const undone = await boardCall(page, control, (c) => c.input.change?.title === "Call the bank");
+  assert.equal(undone.input.change.note, "In the morning.");
+}, { scheds: {} }));
+
+test("a schedule's words and time save with Undo, and the time never takes words that were not saved", () => fixture(async (page, { control }) => {
+  await openSchedules(page);
+  await page.locator(".sched-row", { hasText: "Sum up the week" }).click();
+  const words = page.locator(".task-panel textarea");
+  const sets = () => control.scheduleCalls.filter((c) => c.kind === "schedule_set").map((c) => c.input);
+  const sent = async (n) => { for (let i = 0; i < 100 && sets().length < n; i++) await page.waitForTimeout(20); return sets()[n - 1]; };
+  await words.fill("Sum up the month");
+  await words.press("Meta+Enter");
+  await sent(1);
+  await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+  assert.deepEqual(await sent(2), { schedule: "s-1", objective: "Sum up the week" });
+  await page.waitForFunction(() => document.querySelector(".task-panel textarea").value === "Sum up the week");
+  control.refuseSave = "Load failed";
+  await words.fill("Half a thou");
+  await words.press("Meta+Enter");
+  await page.locator(".sched-why", { hasText: /./ }).waitFor();
+  const when = await openWhen(page);
+  await page.waitForTimeout(100);
+  control.refuseSave = null;
+  const refused = sets().length;
+  await when.locator("input[type=time]").fill("11:30");
+  await closeWhen(page);
+  const timed = await sent(refused + 1);
+  assert.equal(timed.when.at, "11:30");
+  assert.equal(timed.objective, "Sum up the week");
+  assert.equal(await words.inputValue(), "Half a thou", "the words are still there");
+}, { scheds: twoFolders() }));
+
+test("Continue shows only when the agent's computer answers", () => fixture(async (page, { control }) => {
+  control.boards = boardOf([{ id: "w-1", title: "Count the boxes", owner: "Scout", state: "doing", tasks: ["t-1"], blocked: "It stopped here before it was done." }], { tasks: { "t-1": ended } });
+  await openSchedules(page);
+  await openTask(page, "Count the boxes");
+  await panel(page).locator(".task-need p").waitFor();
+  assert.equal(await panel(page).locator(".task-need .btn").count(), 0);
+}, { scheds: { a: [], b: [], c: [] }, agents: [...agentRows(3), farScout({ online: false })], held: farHeld }));
+
+test("a screen reader gets a description's words once, and its links", () => fixture(async (page, { control }) => {
+  control.boards = boardOf([{ id: "w-1", title: "Read the notes", note: "Only once: https://example.com/notes", owner: "user" }]);
+  await openSchedules(page);
+  await openTask(page, "Read the notes");
+  await page.locator(".task-panel-title").evaluate((e) => e.blur());
+  const tree = await panel(page).ariaSnapshot();
+  assert.equal(tree.split("Only once").length - 1, 1, tree);
+  assert.match(tree, /link "https:\/\/example\.com\/notes"/);
+}, { scheds: {} }));
+
+test("the check sits level with a title's first line, and a card says a task did not finish", () => fixture(async (page, { control }) => {
+  control.boards = boardOf([
+    { id: "w-1", title: LONG.title, owner: "user" },
+    { id: "w-2", title: "Count the boxes", owner: "Mia", state: "doing", tasks: ["t-1"], blocked: "It stopped here before it was done." },
+  ], { tasks: { "t-1": ended } });
+  await openSchedules(page);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.locator(".task-row").nth(1).waitFor();
+  for (const id of ["w-1", "w-2"]) {
+    const off = await page.locator(`.task-row[data-id="${id}"]`).evaluate((row) => {
+      const tick = row.querySelector(".task-tick").getBoundingClientRect(), title = row.querySelector(".task-title");
+      return tick.top + tick.height / 2 - (title.getBoundingClientRect().top + 10);
+    });
+    assert.ok(Math.abs(off) <= 2, `${id}: ${off}`);
+  }
+  await page.setViewportSize({ width: 1180, height: 800 });
+  await page.getByRole("button", { name: "Board", exact: true }).click();
+  await page.locator(".task-card", { hasText: "Count the boxes" }).locator(".task-meta", { hasText: "Did not finish" }).waitFor();
 }, { scheds: {} }));
 
 // The calendar of Schedules (ADR 0165).
@@ -2752,6 +2862,18 @@ test("a note is a page with its tasks: written in place, with what an agent wrot
   await page.keyboard.press("Enter");
   await page.locator(".note-tasks .task-title", { hasText: "Print the menu" }).waitFor();
   assert.equal(control.boardCalls.at(-1).input.board, "b-launch");
+}, { scheds: {} }));
+
+test("a note's task deleted elsewhere while words are typed goes on as a new one with them", () => fixture(async (page, { control, emit }) => {
+  await seed(page, control, "notes");
+  await page.locator(".note-tasks .task-open", { hasText: "Draft the post" }).click();
+  await aboutBox(page).fill("Keep it short.");
+  const { items } = control.boards.a;
+  items.splice(items.findIndex((w) => w.title === "Draft the post"), 1);
+  await emit({ kind: "attention", linked: true });
+  await panel(page).locator(".btn", { hasText: /Add|Start/ }).waitFor();
+  assert.equal(await titleBox(page).inputValue(), "Draft the post");
+  assert.equal(await aboutBox(page).inputValue(), "Keep it short.");
 }, { scheds: {} }));
 
 test("on a phone the way back sits with the folder, and the title starts where the page does", () => fixture(async (page, { control }) => {

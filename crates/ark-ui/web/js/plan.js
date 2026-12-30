@@ -398,7 +398,11 @@ function plan(el, ark, deps, params) {
     }
     const task = open.task && (store.once().find((w) => w.id === open.task.id) || taskById(open.task.id));
     // Hidden while it moves to another computer: the panel stays for the answer.
-    if (open.task && !task) return store.removing.has(open.task.id) && made?.of === open ? made.element : null;
+    if (open.task && !task) {
+      if (store.removing.has(open.task.id) && made?.of === open) return made.element;
+      if (!made?.element.orphan?.()) return null;
+      open = {};
+    }
     if (made?.of !== open) made = { of: open, element: taskForm({ store, ark, task, start: open.start, repeat, saved: (next) => followed(task, next), leave: (kept) => { const id = kept?.id || open?.task?.id; open = null; draw(); if (kept) void loadCalendar(); focusRow(id); } }) };
     else made.element.update?.(task);
     return made.element;
@@ -496,14 +500,18 @@ function plan(el, ark, deps, params) {
     const far = !!f.row.away;
     const kept = store.draft(f.row.id)?.title;
     if (kept) f.words = kept;
-    const why = h("p.sched-why", { role: "status" }, kept ? "Not saved. Try again." : "");
+    const why = h("p.sched-why", { role: "status" }, kept && kept !== f.row.objective ? "Not saved. Try again." : "");
     const words = h("textarea.task-panel-title", { rows: 1, placeholder: "What should it do?", "aria-label": "What it does", readOnly: far });
     words.value = f.words || "";
     const box = growing(words);
     // A long one is a description more than a title, and reads as one.
     const size = () => box.toggleAttribute("data-long", words.value.length > 80 || words.value.includes("\n"));
     size();
-    words.oninput = () => { f.words = words.value; size(); };
+    words.oninput = () => {
+      f.words = words.value;
+      store.setDraft(f.row.id, f.words === f.row.objective ? null : { title: f.words });
+      size();
+    };
     const when = h("span.task-chips");
     const who = () => ticketProperty(ark, { label: "Who", title: "Who", value: agent()?.title || f.row.agent, mark: agentFace(f.row.agent, 20, f.row.look) });
     const drawWhen = () => {
@@ -518,10 +526,18 @@ function plan(el, ark, deps, params) {
         if (f.time) return timeFields(f.time, { kinds: [["daily", "Every day"], ["every", "Every"], ["once", "Once"]], changed: again });
         const change = h("button.btn.ghost.small", { type: "button", onclick: () => { f.time = { kind: "daily", at: "09:00", days: [] }; again(); } }, "Change time");
         return h("div.sched-time", change);
-      }, () => void commit());
+      // The time alone: words still being typed are not saved from here.
+      }, () => void commit(() => f.row.objective));
     }
+    const reshow = () => {
+      words.value = f.words;
+      box.fill();
+      size();
+      drawWhen();
+    };
+    const say = (said) => { if (why.isConnected) why.textContent = said; else if (said) ark.toast(said); };
     let queue = Promise.resolve();
-    const commit = () => (queue = queue.then(() => save(f, (said) => { if (why.isConnected) why.textContent = said; else if (said) ark.toast(said); }, drawWhen)));
+    const commit = (objective = () => f.words) => (queue = queue.then(() => save(f, objective().trim(), say, drawWhen, reshow)));
     words.onblur = () => { if (!far) void commit(); };
     const chat = f.row.chat && f.known ? () => {
       const session = f.row.place ? agent()?.session : null;
@@ -557,11 +573,10 @@ function plan(el, ark, deps, params) {
     return !before || JSON.stringify(writeWhen(f.time, "")) !== JSON.stringify(writeWhen(before, ""));
   }
 
-  async function save(f, say, saved) {
-    const objective = f.words.trim();
+  async function save(f, objective, say, saved, undone) {
     if (!objective || (objective === f.row.objective && !retimed(f))) return;
     const input = { schedule: f.row.id, objective, ...(retimed(f) ? { when: writeWhen(f.time, f.row.when?.tz || tz) } : {}) };
-    store.setDraft(f.row.id, { title: f.words });
+    const before = { objective: f.row.objective, ...(input.when ? { when: f.row.when } : {}) };
     say("");
     try {
       await call(f.row.project, "schedule_set", input, f.row.place);
@@ -569,13 +584,28 @@ function plan(el, ark, deps, params) {
       if (alive) say(refusal(error));
       return;
     }
-    store.setDraft(f.row.id, null);
+    if (store.draft(f.row.id)?.title.trim() === objective) store.setDraft(f.row.id, null);
     f.row = { ...f.row, objective, ...(input.when ? { when: input.when } : {}) };
+    ark.toast("Saved", { action: { label: "Undo", run: () => void unsave(f, before, say, undone) } });
     // Saved: a list that then fails to read says so, not that the save failed.
     await refresh();
     const row = rows.find((r) => sameRow(r, f.row));
     if (row) f.row = { ...row, runtime: f.row.runtime };
     saved();
+    void loadCalendar();
+  }
+
+  async function unsave(f, before, say, undone) {
+    try { await call(f.row.project, "schedule_set", { schedule: f.row.id, ...before }, f.row.place); }
+    catch (error) { say(refusal(error)); return; }
+    store.setDraft(f.row.id, null);
+    f.row = { ...f.row, ...before };
+    f.words = before.objective;
+    if (before.when) f.time = formWhen(before.when);
+    await refresh();
+    const row = rows.find((r) => sameRow(r, f.row));
+    if (row) f.row = { ...row, runtime: f.row.runtime };
+    undone();
     void loadCalendar();
   }
 

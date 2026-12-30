@@ -143,6 +143,11 @@ export class PlanStore {
       .map((w) => ({ ...w, project: part.project, place: part.place, away: !!part.away, boardName: boardNameOf(part, w), status: status(w, part.tasks), question: question(w, part.tasks), stopped: stopped(w, part.tasks), run: latestRun(w, (id) => part.tasks[id]) })));
   }
 
+  /// Whether a task is still there, shown under the picked project or not.
+  has(id) {
+    return [...this.parts.values()].some((part) => part.items.some((w) => w.id === id));
+  }
+
   /// The tasks as a person counts them: work an agent does again and again in the same words is
   /// one, the run that is on or the newest, with all of them in `runs`, newest first.
   once() {
